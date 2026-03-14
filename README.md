@@ -157,9 +157,6 @@ GET  /api/attendance/student/:studentId # Get student's attendance history
 
 ### **Reports**
 ```http
-GET  /api/reports/daily/:date
-GET  /api/reports/weekly/:classId
-GET  /api/reports/monthly/:classId
 POST /api/reports/export/csv
 POST /api/reports/export/pdf
 ```
