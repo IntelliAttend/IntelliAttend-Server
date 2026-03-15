@@ -1,0 +1,227 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>IntelliAttend - Real-Time Workflow Simulation</title>
+    <style>
+        :root {
+            --primary: #2563eb;
+            --success: #16a34a;
+            --bg: #f8fafc;
+            --card: #ffffff;
+            --text: #1e293b;
+        }
+        body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: var(--bg); color: var(--text); padding: 2rem; max-width: 1000px; margin: 0 auto; }
+        h1 { text-align: center; color: var(--primary); margin-bottom: 2rem; }
+        .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 1.5rem; }
+        .card { background: var(--card); padding: 1.5rem; border-radius: 12px; box-shadow: 0 4px 6px -1px rgb(0 0 0 / 0.1); border: 1px solid #e2e8f0; }
+        .card h2 { margin-top: 0; font-size: 1.25rem; border-bottom: 2px solid var(--bg); padding-bottom: 0.5rem; }
+        .step-num { display: inline-block; background: var(--primary); color: white; width: 24px; height: 24px; border-radius: 50%; text-align: center; font-size: 0.875rem; margin-right: 0.5rem; }
+        label { display: block; margin-top: 1rem; font-size: 0.875rem; font-weight: 600; color: #64748b; }
+        input, button { width: 100%; padding: 0.75rem; margin: 0.5rem 0; border-radius: 6px; border: 1px solid #cbd5e1; box-sizing: border-box; }
+        button { background: var(--primary); color: white; border: none; font-weight: 600; cursor: pointer; transition: all 0.2s; }
+        button:disabled { background: #cbd5e1; cursor: not-allowed; }
+        button.secondary { background: #64748b; }
+        .status { margin-top: 1rem; padding: 0.75rem; border-radius: 6px; font-size: 0.875rem; display: none; }
+        .status.success { background: #dcfce7; color: #166534; display: block; border-left: 4px solid #16a34a; }
+        .status.error { background: #fee2e2; color: #991b1b; display: block; border-left: 4px solid #ef4444; }
+        #qr-display { text-align: center; padding: 1rem; background: #f1f5f9; border-radius: 8px; margin-top: 1rem; font-family: monospace; word-break: break-all; font-size: 0.75rem; border: 2px dashed #cbd5e1; min-height: 40px; }
+        .log-container { margin-top: 2rem; background: #1e293b; color: #f8fafc; padding: 1rem; border-radius: 8px; font-family: monospace; font-size: 0.875rem; max-height: 200px; overflow-y: auto; }
+        .log-entry { margin-bottom: 0.25rem; border-left: 2px solid var(--primary); padding-left: 0.5rem; }
+        .fingerprint-hint { font-size: 0.75rem; color: #2563eb; margin-bottom: 0.5rem; }
+    </style>
+</head>
+<body>
+
+    <h1>🎓 IntelliAttend Simulation Dashboard</h1>
+
+    <div class="grid">
+        <!-- STEP 1: FACULTY APP -->
+        <div class="card">
+            <h2><span class="step-num">1</span> Faculty: Session Start</h2>
+            <label>1. Fingerprint Verification</label>
+            <div class="fingerprint-hint">Type "true" to verify biometrics</div>
+            <input type="text" id="fingerprint-input" placeholder="Enter fingerprint status..." oninput="checkFingerprint()">
+            
+            <label>2. Faculty & Course</label>
+            <input type="text" id="faculty-id" value="faculty_kannaiah">
+            <input type="text" id="course-id" value="R22A6602">
+            
+            <button id="otp-btn" onclick="startSession()" disabled>GENERATE OTP</button>
+            <div id="faculty-status" class="status"></div>
+        </div>
+
+        <!-- STEP 2: SMARTBOARD -->
+        <div class="card">
+            <h2><span class="step-num">2</span> SmartBoard: Link</h2>
+            <label>Enter OTP from Faculty App</label>
+            <input type="text" id="otp-input" placeholder="000000" maxlength="6">
+            <button onclick="linkSmartBoard()" class="secondary">LINK DEVICE</button>
+            
+            <div id="board-context" style="display:none; margin-top: 1rem;">
+                <label>Live QR Token (Refreshing every 3.5s)</label>
+                <div id="qr-display">Waiting for sync...</div>
+                <div style="font-size: 0.7rem; color: #64748b; margin-top:0.5rem">Master Key: <span id="ctx-secret">...</span></div>
+            </div>
+            <div id="board-status" class="status"></div>
+        </div>
+
+        <!-- STEP 3: STUDENT APP -->
+        <div class="card">
+            <h2><span class="step-num">3</span> Student: Mark Present</h2>
+            <label>Student Information</label>
+            <input type="text" id="student-id" value="23N31A6645">
+            <div style="font-size: 0.75rem; color: #64748b; margin: 0.5rem 0;">
+                📍 GPS: MRCET CI Block (17.5565, 78.5618)<br>
+                📡 WiFi: WIFI_4114 (Connected)
+            </div>
+            <button onclick="submitAttendance()">SCAN & SUBMIT</button>
+            <div id="student-status" class="status"></div>
+        </div>
+    </div>
+
+    <div class="log-container" id="log">
+        <div class="log-entry">System ready. Waiting for faculty biometric verification...</div>
+    </div>
+
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/crypto-js/4.1.1/crypto-js.min.js"></script>
+    <script>
+        const API_BASE = "http://localhost:8000/api/v1";
+        let sessionSecret = "";
+        let currentSessionId = "";
+        let lastToken = "";
+
+        function log(msg) {
+            const div = document.createElement('div');
+            div.className = 'log-entry';
+            div.innerText = `[${new Date().toLocaleTimeString()}] ${msg}`;
+            const container = document.getElementById('log');
+            container.appendChild(div);
+            container.scrollTop = container.scrollHeight;
+        }
+
+        function checkFingerprint() {
+            const input = document.getElementById('fingerprint-input').value.toLowerCase();
+            const btn = document.getElementById('otp-btn');
+            if (input === 'true') {
+                btn.disabled = false;
+                btn.style.background = "#16a34a";
+                log("Biometric verification SUCCESS.");
+            } else {
+                btn.disabled = true;
+                btn.style.background = "#2563eb";
+            }
+        }
+
+        async function startSession() {
+            const facultyId = document.getElementById('faculty-id').value;
+            const courseId = document.getElementById('course-id').value;
+            
+            log(`Starting session for ${facultyId}...`);
+            try {
+                const res = await fetch(`${API_BASE}/session/create`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        faculty_id: facultyId,
+                        course_id: courseId,
+                        biometric_verified: true
+                    })
+                });
+                
+                const data = await res.json();
+                if (data.session_id) {
+                    document.getElementById('faculty-status').innerHTML = `OTP: <strong style="font-size:1.5rem">${data.otp}</strong>`;
+                    document.getElementById('faculty-status').className = 'status success';
+                    log(`Session ${data.session_id} created. OTP ${data.otp} generated.`);
+                } else {
+                    throw new Error(data.detail || "Creation failed");
+                }
+            } catch (err) {
+                document.getElementById('faculty-status').innerText = err.message;
+                document.getElementById('faculty-status').className = 'status error';
+            }
+        }
+
+        async function linkSmartBoard() {
+            const otp = document.getElementById('otp-input').value;
+            log(`Linking SmartBoard with OTP ${otp}...`);
+            try {
+                const res = await fetch(`${API_BASE}/session/verify-otp`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ otp: otp })
+                });
+                
+                const data = await res.json();
+                if (data.status === "success") {
+                    currentSessionId = data.session_id;
+                    sessionSecret = data.session_secret;
+                    
+                    document.getElementById('board-status').innerText = "LINK SUCCESSFUL";
+                    document.getElementById('board-status').className = "status success";
+                    document.getElementById('board-context').style.display = "block";
+                    document.getElementById('ctx-secret').innerText = sessionSecret.substring(0, 16) + "...";
+                    
+                    log(`SmartBoard linked to ${data.course_name}. Master Key received.`);
+                    startQRRotation();
+                } else {
+                    throw new Error(data.detail || "Invalid OTP");
+                }
+            } catch (err) {
+                document.getElementById('board-status').innerText = err.message;
+                document.getElementById('board-status').className = "status error";
+            }
+        }
+
+        function startQRRotation() {
+            const WINDOW_SIZE_MS = 3500;
+            setInterval(() => {
+                const now = Date.now();
+                const epoch = Math.floor(now / WINDOW_SIZE_MS);
+                const hash = CryptoJS.HmacSHA256(epoch.toString(), sessionSecret);
+                lastToken = hash.toString(CryptoJS.enc.Hex);
+                document.getElementById('qr-display').innerText = lastToken;
+            }, 1000);
+            log("QR Rotation active (3.5s window).");
+        }
+
+        async function submitAttendance() {
+            if (!lastToken) { alert("Link SmartBoard first!"); return; }
+            const studentId = document.getElementById('student-id').value;
+            log(`Student ${studentId} scanning token ${lastToken.substring(0,8)}...`);
+
+            try {
+                const res = await fetch(`${API_BASE}/attendance/submit`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        student_id: studentId,
+                        session_id: currentSessionId,
+                        qr_token: lastToken,
+                        device_fingerprint_hash: "sim_device_xyz",
+                        proximity_data: {
+                            wifi: { ssid: "WIFI_4114", rssi: -45 },
+                            ble: [{ uuid: "BLE_4114", rssi: -50 }],
+                            gps: { latitude: 17.5565, longitude: 78.5618, accuracy: 10, timestamp: Date.now() }
+                        }
+                    })
+                });
+
+                const data = await res.json();
+                if (data.success) {
+                    document.getElementById('student-status').innerHTML = `✅ PRESENT! Trust Score: ${data.trust_score}`;
+                    document.getElementById('student-status').className = 'status success';
+                    log(`SUCCESS: ${studentId} marked PRESENT. Score: ${data.trust_score}`);
+                } else {
+                    throw new Error(data.detail?.message || "Verification failed");
+                }
+            } catch (err) {
+                document.getElementById('student-status').innerText = err.message;
+                document.getElementById('student-status').className = 'status error';
+            }
+        }
+    </script>
+</body>
+</html>

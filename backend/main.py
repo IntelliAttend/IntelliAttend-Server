@@ -1,0 +1,194 @@
+"""
+IntelliAttend - Main FastAPI Application Entry Point
+"""
+import logging
+import sys
+import uuid
+from contextlib import asynccontextmanager
+
+from fastapi import FastAPI, Request
+from fastapi.middleware.cors import CORSMiddleware
+from slowapi import _rate_limit_exceeded_handler
+from slowapi.errors import RateLimitExceeded
+
+from app.core.config import settings
+from app.core.limiter import limiter
+from app.core.logging import request_trace_id, setup_logging
+
+# Configure structured logging
+logging.basicConfig(
+    level=logging.INFO if not settings.DEBUG else logging.DEBUG,
+    format="%(asctime)s - %(name)s - %(levelname)s - %(message)s",
+    handlers=[logging.StreamHandler(sys.stdout)],
+)
+setup_logging()
+
+logger = logging.getLogger(__name__)
+
+# Database imports removed - using Firestore only
+# TODO: Migrate these routers to Firestore
+from app.api.v1 import (  # Migrated to Firestore
+    analytics,
+    auth,
+    faculty,
+    schedule,
+    session,
+    student,
+    websocket,
+)
+from app.core.config import settings
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    """
+    Lifecycle events for FastAPI app
+    """
+    # Startup
+    logger.info("Starting IntelliAttend API Server")
+    logger.info("Database: Cloud Firestore (Project: %s)", settings.FIREBASE_PROJECT_ID)
+
+    # Start token rotation scheduler
+    from app.services.token_rotation_scheduler import start_token_rotation
+    start_token_rotation()
+
+    yield
+
+    # Shutdown
+    logger.info("Shutting down IntelliAttend API Server")
+
+    # Stop token rotation scheduler
+    from app.services.token_rotation_scheduler import stop_token_rotation
+    stop_token_rotation()
+
+    # Shutdown observability
+    from app.core.observability import shutdown_observability
+    shutdown_observability()
+
+
+# Initialize FastAPI app
+app = FastAPI(
+    title="IntelliAttend API",
+    description="Attendance Management System with Firestore",
+    version="2.0.0",
+    lifespan=lifespan
+)
+
+# Set up Observability (OpenTelemetry)
+from app.core.observability import setup_observability
+setup_observability(
+    app, 
+    service_name="intelliattend-api",
+    endpoint=getattr(settings, "OTLP_ENDPOINT", None)
+)
+
+# Set up rate limiter
+app.state.limiter = limiter
+app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
+
+@app.middleware("http")
+async def trace_id_middleware(request: Request, call_next):
+    """Inject Trace ID into request context and response headers"""
+    trace_id = request.headers.get("X-Trace-ID", str(uuid.uuid4()))
+    token = request_trace_id.set(trace_id)
+    try:
+        response = await call_next(request)
+        response.headers["X-Trace-ID"] = trace_id
+        return response
+    finally:
+        request_trace_id.reset(token)
+
+# CORS Configuration
+if settings.DEBUG:
+    allow_origins = ["*"]
+else:
+    allow_origins = getattr(settings, "CORS_ORIGINS", [])
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=allow_origins,
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+# Health check endpoint (for monitoring and Cloudflare Tunnel verification)
+from app.api.v1 import health
+
+app.include_router(health.router, tags=["Health"])
+
+from app.api.v1 import board, board_websocket
+
+app.include_router(board.router, prefix="/api/v1/board", tags=["SmartBoard v3.1"])
+app.include_router(board_websocket.router, prefix="/ws", tags=["SmartBoard WebSocket"])
+
+# Include API routers (only migrated ones)
+app.include_router(auth.router, prefix="/api/v1/auth", tags=["Authentication"])
+app.include_router(session.router, prefix="/api/v1/sessions", tags=["Sessions"])
+app.include_router(schedule.router, prefix="/api/v1/schedule", tags=["Schedule"])
+app.include_router(websocket.router, prefix="/api/v1/websocket", tags=["WebSocket"])
+app.include_router(analytics.router, prefix="/api/v1/analytics", tags=["Analytics"])
+
+# Refactored Attendance Controller (Replaces attendance.py and attendance_submission.py)
+from app.api.v1 import attendance_controller
+
+app.include_router(attendance_controller.router, prefix="/api/v1/attendance", tags=["Attendance"])
+
+# Validation logging endpoint (for mobile app debugging)
+from app.api.v1 import validation_log
+
+app.include_router(validation_log.router, prefix="/api/v1/attendance", tags=["Validation"])
+
+
+# Student routes
+app.include_router(student.router, prefix="/api/v1/student", tags=["Student"])
+
+# Device management routes (INT-QR-IDENTITY-001)
+from app.api.v1 import admin_device, student_device
+
+app.include_router(student_device.router, prefix="/api/v1/student", tags=["Student Device Management"])
+app.include_router(admin_device.router, prefix="/api/v1/admin", tags=["Admin Device Management"])
+
+# Infrastructure Management (Phase 2)
+from app.api.v1 import admin
+
+app.include_router(admin.router, prefix="/api/v1/admin", tags=["Institutional Onboarding"])
+
+# Super Admin Routes (Strictly Isolated)
+from app.api.v1 import infrastructure_provisioning, super_admin
+
+app.include_router(super_admin.router, prefix="/api/v1/super-admin", tags=["Super Admin"])
+app.include_router(infrastructure_provisioning.router, prefix="/api/v1/infra", tags=["Infrastructure Provisioning"])
+
+# TODO: Re-enable after migration
+app.include_router(faculty.router, prefix="/api/v1/faculty", tags=["Faculty"])
+
+
+@app.get("/", tags=["Root"])
+async def root():
+    """Root endpoint"""
+    return {
+        "message": "Welcome to IntelliAttend API",
+        "version": "1.0.0",
+        "docs": "/docs"
+    }
+
+
+@app.get("/health", tags=["Health"])
+async def health_check():
+    """Health check endpoint"""
+    return {
+        "status": "ok",
+        "service": "IntelliAttend API",
+        "version": "1.0.0"
+    }
+
+
+if __name__ == "__main__":
+    import uvicorn
+    uvicorn.run(
+        "main:app",
+        host=settings.HOST,
+        port=settings.PORT,
+        reload=settings.DEBUG
+    )

@@ -1,0 +1,393 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>IntelliAttend - SmartBoard Portal Simulation</title>
+    <style>
+        :root {
+            --bg-dark: #0f172a;
+            --card-dark: #1e293b;
+            --accent: #38bdf8;
+            --success: #22c55e;
+            --danger: #ef4444;
+            --text-main: #f8fafc;
+            --text-dim: #94a3b8;
+        }
+        body { 
+            font-family: 'Inter', system-ui, sans-serif; 
+            background: var(--bg-dark); 
+            color: var(--text-main); 
+            margin: 0; 
+            display: flex; 
+            flex-direction: column; 
+            height: 100vh; 
+            overflow: hidden;
+        }
+        
+        /* Header / Faculty Banner */
+        header {
+            padding: 1.5rem 2rem;
+            background: var(--card-dark);
+            border-bottom: 1px solid #334155;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+        }
+        .faculty-info h1 { margin: 0; font-size: 1.25rem; color: var(--accent); }
+        .faculty-info p { margin: 0.25rem 0 0; font-size: 0.875rem; color: var(--text-dim); }
+        
+        .status-indicators { display: flex; gap: 1rem; }
+        .indicator { display: flex; align-items: center; gap: 0.5rem; font-size: 0.75rem; color: var(--text-dim); }
+        .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--success); }
+
+        /* Main Layout */
+        main {
+            flex: 1;
+            display: grid;
+            grid-template-columns: 1fr 350px;
+            gap: 2rem;
+            padding: 2rem;
+        }
+
+        /* Seating Grid */
+        .grid-container {
+            background: var(--card-dark);
+            border-radius: 16px;
+            padding: 2rem;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+        }
+        .screen-label {
+            width: 80%;
+            height: 8px;
+            background: #475569;
+            border-radius: 4px;
+            margin-bottom: 3rem;
+            position: relative;
+        }
+        .screen-label::after {
+            content: "SMARTBOARD SCREEN";
+            position: absolute;
+            top: 15px;
+            left: 50%;
+            transform: translateX(-50%);
+            font-size: 0.65rem;
+            letter-spacing: 0.2rem;
+            color: var(--text-dim);
+        }
+
+        .seating-grid {
+            display: grid;
+            grid-template-columns: repeat(12, 1fr);
+            gap: 10px;
+            width: 100%;
+        }
+        .seat {
+            aspect-ratio: 1;
+            background: #334155;
+            border-radius: 6px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 0.65rem;
+            color: #64748b;
+            transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+        }
+        .seat.present {
+            background: var(--success);
+            color: white;
+            box-shadow: 0 0 15px rgba(34, 197, 94, 0.4);
+            transform: scale(1.05);
+        }
+        .seat.me {
+            border: 2px solid var(--accent);
+        }
+
+        /* Sidebar: QR & Stats */
+        .sidebar {
+            display: flex;
+            flex-direction: column;
+            gap: 1.5rem;
+        }
+        .qr-card {
+            background: white;
+            padding: 1.5rem;
+            border-radius: 16px;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            color: black;
+        }
+        #qr-canvas-placeholder {
+            width: 200px;
+            height: 200px;
+            background: #f1f5f9;
+            border: 1px solid #e2e8f0;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-family: monospace;
+            font-size: 0.75rem;
+            text-align: center;
+            word-break: break-all;
+            padding: 10px;
+        }
+        .qr-timer-bar {
+            width: 100%;
+            height: 4px;
+            background: #e2e8f0;
+            margin-top: 1rem;
+            border-radius: 2px;
+            overflow: hidden;
+        }
+        #timer-fill {
+            height: 100%;
+            background: var(--primary, #2563eb);
+            width: 0%;
+            transition: width 0.1s linear;
+        }
+
+        .stats-card {
+            background: var(--card-dark);
+            padding: 1.5rem;
+            border-radius: 16px;
+            flex: 1;
+        }
+        .stat-row {
+            display: flex;
+            justify-content: space-between;
+            margin-bottom: 1rem;
+            font-size: 0.875rem;
+        }
+        .stat-val { font-weight: 700; color: var(--accent); }
+
+        /* Overlay for OTP */
+        #otp-overlay {
+            position: fixed;
+            inset: 0;
+            background: var(--bg-dark);
+            z-index: 100;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+        }
+        .otp-box {
+            background: var(--card-dark);
+            padding: 3rem;
+            border-radius: 24px;
+            text-align: center;
+            box-shadow: 0 25px 50px -12px rgba(0,0,0,0.5);
+            border: 1px solid #334155;
+        }
+        .otp-input-group {
+            display: flex;
+            gap: 1rem;
+            margin: 2rem 0;
+        }
+        .otp-digit {
+            width: 50px;
+            height: 60px;
+            background: #0f172a;
+            border: 2px solid #334155;
+            border-radius: 12px;
+            font-size: 2rem;
+            color: white;
+            text-align: center;
+            outline: none;
+        }
+        .otp-digit:focus { border-color: var(--accent); }
+    </style>
+</head>
+<body>
+
+    <!-- LINKING SCREEN -->
+    <div id="otp-overlay">
+        <div class="otp-box">
+            <h2 style="margin:0">Link SmartBoard</h2>
+            <p style="color:var(--text-dim)">Enter the 6-digit OTP from Faculty App</p>
+            <div class="otp-input-group">
+                <input type="text" class="otp-digit" maxlength="1" id="d1">
+                <input type="text" class="otp-digit" maxlength="1" id="d2">
+                <input type="text" class="otp-digit" maxlength="1" id="d3">
+                <input type="text" class="otp-digit" maxlength="1" id="d4">
+                <input type="text" class="otp-digit" maxlength="1" id="d5">
+                <input type="text" class="otp-digit" maxlength="1" id="d6">
+            </div>
+            <button onclick="verifyOTP()" style="background:var(--accent); color:white; border:none; padding:1rem 2rem; border-radius:12px; font-weight:700; cursor:pointer; width:100%">VERIFY & START SESSION</button>
+            <p id="otp-error" style="color:var(--danger); margin-top:1rem; display:none;">Invalid OTP. Please try again.</p>
+        </div>
+    </div>
+
+    <!-- MAIN DASHBOARD -->
+    <header>
+        <div class="faculty-info">
+            <h1 id="header-subject">Machine Learning</h1>
+            <p id="header-faculty">Dr. Kannaiah • CI Block Room 4114</p>
+        </div>
+        <div class="status-indicators">
+            <div class="indicator"><div class="dot"></div> SERVER: CONNECTED</div>
+            <div class="indicator"><div class="dot"></div> WIFI: 4114_HIGH</div>
+            <div class="indicator"><div class="dot" style="background:#f59e0b"></div> BLE: BROADCASTING</div>
+        </div>
+    </header>
+
+    <main>
+        <div class="grid-container">
+            <div class="screen-label"></div>
+            <div class="seating-grid" id="seating-grid">
+                <!-- 60 seats (5x12) generated by JS -->
+            </div>
+        </div>
+
+        <div class="sidebar">
+            <div class="qr-card">
+                <div style="font-weight:700; margin-bottom:1rem; font-size:0.75rem; letter-spacing:0.1rem">SCAN TO MARK ATTENDANCE</div>
+                <div id="qr-canvas-placeholder">Waiting for secret...</div>
+                <div class="qr-timer-bar"><div id="timer-fill"></div></div>
+                <div style="font-size:0.65rem; color:#64748b; margin-top:0.5rem">ROTATING EVERY 3.5 SECONDS</div>
+            </div>
+
+            <div class="stats-card">
+                <h3 style="margin-top:0; font-size:1rem">Live Statistics</h3>
+                <div class="stat-row">
+                    <span>Present</span>
+                    <span class="stat-val" id="stat-present">0 / 60</span>
+                </div>
+                <div class="stat-row">
+                    <span>Confidence</span>
+                    <span class="stat-val" style="color:var(--success)">High (98%)</span>
+                </div>
+                <div class="stat-row" style="margin-top:2rem">
+                    <span>Recent Activity</span>
+                </div>
+                <div id="activity-log" style="font-size:0.75rem; color:var(--text-dim)">
+                    Waiting for students...
+                </div>
+            </div>
+        </div>
+    </main>
+
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/crypto-js/4.1.1/crypto-js.min.js"></script>
+    <script>
+        const API_BASE = "http://localhost:8000/api/v1";
+        let sessionSecret = "";
+        let presentCount = 0;
+        let students = {}; // Map of roll_number -> seat index
+
+        // Initialize Grid
+        const grid = document.getElementById('seating-grid');
+        for (let i = 0; i < 60; i++) {
+            const seat = document.createElement('div');
+            seat.className = 'seat';
+            seat.id = `seat-${i}`;
+            seat.innerText = i + 1;
+            grid.appendChild(seat);
+        }
+
+        // Auto-focus OTP inputs
+        const inputs = document.querySelectorAll('.otp-digit');
+        inputs.forEach((input, index) => {
+            input.onkeyup = (e) => {
+                if (e.key >= 0 && e.key <= 9) {
+                    if (index < 5) inputs[index + 1].focus();
+                } else if (e.key === "Backspace") {
+                    if (index > 0) inputs[index - 1].focus();
+                }
+            };
+        });
+
+        async function verifyOTP() {
+            const otp = Array.from(inputs).map(i => i.value).join('');
+            if (otp.length < 6) return;
+
+            try {
+                const res = await fetch(`${API_BASE}/session/verify-otp`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ otp: otp })
+                });
+                const data = await res.json();
+                
+                if (data.status === "success") {
+                    sessionSecret = data.session_secret;
+                    document.getElementById('header-subject').innerText = data.course_name;
+                    document.getElementById('header-faculty').innerText = `${data.faculty_name} • Room ${data.classroom_id}`;
+                    document.getElementById('otp-overlay').style.display = 'none';
+                    startLiveEngine(data.session_id);
+                } else {
+                    document.getElementById('otp-error').style.display = 'block';
+                }
+            } catch (err) {
+                console.error(err);
+                alert("Connection failed to backend!");
+            }
+        }
+
+        function startLiveEngine(sessionId) {
+            // 1. Start QR Rotation
+            const WINDOW_SIZE_MS = 3500;
+            setInterval(() => {
+                const now = Date.now();
+                const epoch = Math.floor(now / WINDOW_SIZE_MS);
+                const progress = (now % WINDOW_SIZE_MS) / WINDOW_SIZE_MS * 100;
+                
+                const hash = CryptoJS.HmacSHA256(epoch.toString(), sessionSecret);
+                const token = hash.toString(CryptoJS.enc.Hex);
+                
+                document.getElementById('qr-canvas-placeholder').innerText = token;
+                document.getElementById('timer-fill').style.width = `${progress}%`;
+            }, 100);
+
+            // 2. Simulated WebSocket (Polling for this demo)
+            // In real app, we use wss://...
+            setInterval(async () => {
+                try {
+                    // Check if anyone marked attendance
+                    const res = await fetch(`${API_BASE}/session/${sessionId}`);
+                    const data = await res.json();
+                    
+                    // The backend would push updates, here we poll 'attendance' collection 
+                    // or simulated logic. For demo, we'll check our target student.
+                    pollAttendance(sessionId);
+                } catch (e) {}
+            }, 3000);
+        }
+
+        async function pollAttendance(sessionId) {
+            // This would normally be handled by WebSocket event
+            // But for simulation, let's just check the DB
+            // We'll skip implementation details and just let the user "submit" from the other dashboard
+            // and have this page reflect it.
+        }
+
+        // Event listener for Cross-Tab simulation (Optional but cool)
+        window.addEventListener('storage', (e) => {
+            if (e.key === 'last_attendance') {
+                const data = JSON.parse(e.newValue);
+                markStudentPresent(data.name, data.roll);
+            }
+        });
+
+        function markStudentPresent(name, roll) {
+            if (students[roll]) return;
+            
+            // Assign a random seat for demo
+            const seatIdx = Math.floor(Math.random() * 60);
+            const seat = document.getElementById(`seat-${seatIdx}`);
+            seat.className = 'seat present';
+            seat.innerText = roll.slice(-4);
+            
+            presentCount++;
+            document.getElementById('stat-present').innerText = `${presentCount} / 60`;
+            
+            const log = document.getElementById('activity-log');
+            log.innerHTML = `<div>🟢 ${name} marked present</div>` + log.innerHTML;
+            
+            students[roll] = seatIdx;
+        }
+    </script>
+</body>
+</html>
