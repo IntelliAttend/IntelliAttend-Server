@@ -66,21 +66,21 @@ class ActiveSessionsService:
 
         # Create ActiveSessions document
         doc_data = {
-            "sessionId": session_id,
-            "currentToken": token_data["token"],
-            "previousToken": None,
-            "currentTimestamp": token_data["timestamp"],
-            "previousTimestamp": None,
-            "currentExpiry": token_data["expiry"],
-            "previousExpiry": None,
-            "serverTime": SERVER_TIMESTAMP,
-            "sequence": 1,
+            "session_id": session_id,
+            "current_token": token_data["token"],
+            "previous_token": None,
+            "current_token_generated_at": token_data["timestamp"],
+            "previous_token_generated_at": None,
+            "current_token_expires_at": token_data["expiry"],
+            "previous_token_expires_at": None,
+            "server_time": SERVER_TIMESTAMP,
+            "rotation_sequence": 1,
             "status": "active",
-            "classId": class_id,
-            "roomId": room_id,
-            "subjectId": subject_id,
-            "createdAt": SERVER_TIMESTAMP,
-            "lastRotation": SERVER_TIMESTAMP,
+            "class_id": class_id,
+            "room_id": room_id,
+            "subject_id": subject_id,
+            "created_at": SERVER_TIMESTAMP,
+            "last_rotation_at": SERVER_TIMESTAMP,
         }
 
         active_session_ref = db.collection(ActiveSessionsService.COLLECTION_NAME).document(
@@ -115,26 +115,26 @@ class ActiveSessionsService:
             return None
 
         # Generate new token
-        next_sequence = active_data.get("sequence", 0) + 1
+        next_sequence = active_data.get("rotation_sequence", 0) + 1
         new_token_data = TokenGenerator.generate_token(
             session_id=session_id,
-            class_id=active_data.get("classId", "UNKNOWN"),
-            room_id=active_data.get("roomId", "UNKNOWN"),
-            subject_id=active_data.get("subjectId", "UNKNOWN"),
+            class_id=active_data.get("class_id", "UNKNOWN"),
+            room_id=active_data.get("room_id", "UNKNOWN"),
+            subject_id=active_data.get("subject_id", "UNKNOWN"),
             sequence=next_sequence,
         )
 
         # Update document
         update_data = {
-            "previousToken": active_data.get("currentToken"),
-            "previousTimestamp": active_data.get("currentTimestamp"),
-            "previousExpiry": active_data.get("currentExpiry"),
-            "currentToken": new_token_data["token"],
-            "currentTimestamp": new_token_data["timestamp"],
-            "currentExpiry": new_token_data["expiry"],
-            "sequence": next_sequence,
-            "serverTime": SERVER_TIMESTAMP,
-            "lastRotation": SERVER_TIMESTAMP,
+            "previous_token": active_data.get("current_token"),
+            "previous_token_generated_at": active_data.get("current_token_generated_at"),
+            "previous_token_expires_at": active_data.get("current_token_expires_at"),
+            "current_token": new_token_data["token"],
+            "current_token_generated_at": new_token_data["timestamp"],
+            "current_token_expires_at": new_token_data["expiry"],
+            "rotation_sequence": next_sequence,
+            "server_time": SERVER_TIMESTAMP,
+            "last_rotation_at": SERVER_TIMESTAMP,
         }
 
         await active_session_ref.update(update_data)
@@ -245,8 +245,8 @@ class ActiveSessionsService:
             return False, "Session is not active"
 
         # Check if token matches current OR previous token
-        current_token = active_session_data.get("currentToken")
-        previous_token = active_session_data.get("previousToken")
+        current_token = active_session_data.get("current_token")
+        previous_token = active_session_data.get("previous_token")
 
         if token == current_token or token == previous_token:
             return True, None

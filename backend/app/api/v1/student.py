@@ -45,17 +45,28 @@ async def complete_registration(request: RegistrationCompleteRequest):
     Step 3: Set password and bind device ID.
     """
     success = await StudentRegistrationService.complete_registration(
-        request.roll_number, request.password, request.device_id
+        request.roll_number, 
+        request.password, 
+        request.device_info.device_id, 
+        request.device_info.device_fingerprint
     )
     if success:
         # Fetch full profile for local storage on mobile device
         profile = await StudentService.get_full_profile(request.roll_number)
+        
+        if not profile or "error" in profile:
+             return {
+                "status": "partial_success",
+                "message": "Registration complete, but profile enrichment failed. Please login normally.",
+                "profile": None
+            }
+
         return {
             "status": "success",
             "message": "Registration complete. Device bound.",
             "profile": profile,
         }
-    return {"status": "error", "message": "Registration failed"}
+    return {"status": "error", "message": "Registration logic failed. Check if OTP was verified."}
 
 
 @router.post("/register-device")

@@ -90,9 +90,20 @@ class RegistrationVerifyRequest(BaseModel):
     otp: str
 
 
-class RegistrationCompleteRequest(BaseModel):
-    """Step 3: Completion with password and device_id"""
+class DeviceInfo(BaseModel):
+    device_id: str
+    device_fingerprint: str
+    brand: str | None = None
+    model: str | None = None
+    os_version: str | None = None
 
+class SecurityMetadata(BaseModel):
+    integrity_nonce: str | None = None
+    integrity_token: str | None = None
+
+class RegistrationCompleteRequest(BaseModel):
+    """Step 3: Completion with nested mobile payload"""
     roll_number: str
     password: str
-    device_id: str
+    device_info: DeviceInfo
+    security_metadata: SecurityMetadata | None = None

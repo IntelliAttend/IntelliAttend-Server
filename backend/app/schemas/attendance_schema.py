@@ -56,14 +56,26 @@ class AttendanceSubmitResponse(BaseModel):
     verification: VerificationResult  # Changed from 'result'
 
 
+class GPSCoords(BaseModel):
+    lat: float
+    lng: float
+    acc: float
+
+class BLESignal(BaseModel):
+    uuid: str
+    rssi: int
+
 class AttendanceSubmissionRequest(BaseModel):
-    """Attendance submission from mobile app (Controller Version)"""
+    """Attendance submission from mobile app (v1.2.1)"""
 
     student_id: str
     session_id: str
-    qr_token: str | None = None
-    device_fingerprint_hash: str | None = None
-    proximity_data: dict | None = None
+    qr_token: str
+    gps_coords: GPSCoords
+    wifi_bssid: str
+    ble_signal: BLESignal
+    timestamp: int  # Unix milliseconds
+    device_fingerprint_hash: str
     integrity_token: str | None = None
     integrity_nonce: str | None = None
     is_offline: bool | None = False

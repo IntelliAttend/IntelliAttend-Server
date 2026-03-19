@@ -90,49 +90,72 @@ class StudentRegistrationService:
         return True
 
     @staticmethod
-    async def complete_registration(roll_number: str, password: str, device_id: str) -> bool:
+    async def complete_registration(roll_number: str, password: str, device_id: str, device_fingerprint: str) -> bool:
         """
         Step 3: Complete registration.
         - Save password hash.
-        - Bind device ID.
+        - Bind device ID & SHA-256 Fingerprint.
         - Mark as registered.
         """
         normalized_roll = roll_number.strip().lower()
-        student_ref = db.collection("students").document(normalized_roll)
-        student_doc = await student_ref.get()
+        logger.info("🏁 Starting registration completion for: %s", normalized_roll)
+        logger.debug("Device ID: %s, Fingerprint: %s", device_id, device_fingerprint)
+        
+        try:
+            student_ref = db.collection("students").document(normalized_roll)
+            student_doc = await student_ref.get()
 
-        if not student_doc.exists:
-            raise HTTPException(status_code=404, detail="Student not found")
+            if not student_doc.exists:
+                # Fallback to uppercase
+                upper_roll = roll_number.strip().upper()
+                logger.debug("Lower doc not found, trying upper: %s", upper_roll)
+                student_ref = db.collection("students").document(upper_roll)
+                student_doc = await student_ref.get()
+                if not student_doc.exists:
+                    logger.error("❌ Student %s NOT FOUND in database", roll_number)
+                    raise HTTPException(status_code=404, detail="Student not found")
 
-        data = student_doc.to_dict()
-        if not data.get("otp_verified"):
-            raise HTTPException(status_code=400, detail="OTP not verified")
+            data = student_doc.to_dict()
+            logger.debug("Student document found. Current data: %s", {k:v for k,v in data.items() if 'otp' not in k})
+            
+            if not data.get("otp_verified"):
+                logger.error("❌ OTP NOT VERIFIED for student %s", normalized_roll)
+                raise HTTPException(status_code=400, detail="OTP not verified")
 
-        logger.debug("Hashing password of length %d", len(password))
-        password_hash = get_password_hash(password)
+            logger.info("⚙️ Hashing password...")
+            password_hash = get_password_hash(password)
 
-        await student_ref.set(
-            {
+            update_payload = {
                 "password_hash": password_hash,
-                "registered_device_id": device_id,
+                "device_id": device_id,
+                "device_fingerprint": device_fingerprint,
                 "is_registered": True,
-                "otp_verified": False,  # Reset for security
+                "otp_verified": False,
                 "registration_otp": None,
+                "account_status": "ACTIVE",
                 "updated_at": datetime.utcnow(),
-            },
-            merge=True,
-        )
+            }
+            
+            logger.info("💾 Writing to 'students' collection...")
+            await student_ref.set(update_payload, merge=True)
 
-        # Also ensure entry in 'users' collection for unified login
-        user_ref = db.collection("users").document(normalized_roll)
-        await user_ref.set(
-            {
-                "email": data.get("email"),
-                "role": "student",
-                "password_hash": password_hash,
-                "name": data.get("name", normalized_roll),  # Fallback
-            },
-            merge=True,
-        )
-
-        return True
+            logger.info("💾 Writing to 'users' collection for unified auth...")
+            user_ref = db.collection("users").document(normalized_roll)
+            await user_ref.set(
+                {
+                    "email": data.get("email"),
+                    "role": "student",
+                    "password_hash": password_hash,
+                    "name": data.get("name", normalized_roll),
+                    "id": normalized_roll,
+                    "roll_number": normalized_roll
+                },
+                merge=True,
+            )
+            
+            logger.info("✅ Registration SUCCESSFUL for student %s", normalized_roll)
+            return True
+            
+        except Exception as e:
+            logger.exception("🔥 CRITICAL FAILURE in complete_registration for %s: %s", normalized_roll, str(e))
+            raise

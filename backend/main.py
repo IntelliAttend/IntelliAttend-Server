@@ -86,6 +86,9 @@ setup_observability(
 app.state.limiter = limiter
 app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
 
+from app.core.logging import log_request_middleware
+app.middleware("http")(log_request_middleware)
+
 @app.middleware("http")
 async def trace_id_middleware(request: Request, call_next):
     """Inject Trace ID into request context and response headers"""
@@ -124,7 +127,7 @@ app.include_router(board_websocket.router, prefix="/ws", tags=["SmartBoard WebSo
 
 # Include API routers (only migrated ones)
 app.include_router(auth.router, prefix="/api/v1/auth", tags=["Authentication"])
-app.include_router(session.router, prefix="/api/v1/sessions", tags=["Sessions"])
+app.include_router(session.router, prefix="/api/v1/session", tags=["Sessions"])
 app.include_router(schedule.router, prefix="/api/v1/schedule", tags=["Schedule"])
 app.include_router(websocket.router, prefix="/api/v1/websocket", tags=["WebSocket"])
 app.include_router(analytics.router, prefix="/api/v1/analytics", tags=["Analytics"])
@@ -162,6 +165,19 @@ app.include_router(infrastructure_provisioning.router, prefix="/api/v1/infra", t
 
 # TODO: Re-enable after migration
 app.include_router(faculty.router, prefix="/api/v1/faculty", tags=["Faculty"])
+
+
+@app.get("/api/v1/time", tags=["SmartBoard v3.1 Fallback"])
+async def get_high_precision_server_time():
+    """
+    UTC Milliseconds source for SmartBoard clock synchronization (Fallback).
+    Used if UDP NTP is blocked by firewalls.
+    """
+    from datetime import datetime, UTC
+    return { 
+        "status": "success",
+        "timestamp": int(datetime.now(UTC).timestamp() * 1000) 
+    }
 
 
 @app.get("/", tags=["Root"])

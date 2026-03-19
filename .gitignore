@@ -12,6 +12,7 @@ yarn-error.log*
 
 # Service Account Keys
 serviceAccountKey.json
+intelliattend-*.json
 
 # IDEs
 .vscode/

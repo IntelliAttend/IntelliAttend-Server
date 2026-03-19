@@ -54,9 +54,8 @@ class RoomCreate(RoomBase):
     campus_id: str = Field(..., description="Parent campus ID (for quick lookups)")
 
     # GPS Configuration
-    center_coordinates: Coordinate | None = Field(
-        None, description="Room center point (if available)"
-    )
+    latitude: float | None = Field(None, ge=-90, le=90, description="Room center latitude")
+    longitude: float | None = Field(None, ge=-180, le=180, description="Room center longitude")
     gps_override_radius: int | None = Field(
         None, ge=10, le=100, description="GPS tolerance radius for this room (meters)"
     )
@@ -76,7 +75,8 @@ class RoomUpdate(BaseModel):
     room_type: str | None = None
     capacity: int | None = Field(None, ge=0, le=500)
     description: str | None = None
-    center_coordinates: Coordinate | None = None
+    latitude: float | None = Field(None, ge=-90, le=90)
+    longitude: float | None = Field(None, ge=-180, le=180)
     gps_override_radius: int | None = Field(None, ge=10, le=100)
     assigned_section: str | None = None
     status: str | None = Field(None, pattern="^(ACTIVE|INACTIVE|MAINTENANCE)$")
@@ -89,7 +89,8 @@ class RoomResponse(RoomBase):
     floor_id: str
     building_id: str
     campus_id: str
-    center_coordinates: Coordinate | None = None
+    latitude: float | None = None
+    longitude: float | None = None
     gps_override_radius: int | None = None
     assigned_section: str | None = None
     lab_name: str | None = None

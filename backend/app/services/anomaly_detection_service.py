@@ -92,8 +92,8 @@ class AnomalyDetectionService:
         # Note: In production, use a small epsilon or geohash
         query = db.collection("student_attendance") \
             .where("session_id", "==", session_id) \
-            .where("location_metadata.gps.latitude", "==", lat) \
-            .where("location_metadata.gps.longitude", "==", lng) \
+            .where("location_gps_latitude", "==", lat) \
+            .where("location_gps_longitude", "==", lng) \
             .limit(5)
             
         docs = []

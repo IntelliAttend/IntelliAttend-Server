@@ -13,7 +13,8 @@ async def check():
     collections = [
         "rooms", "classrooms", "campuses", "blocks", "floors",
         "departments", "sections", "subjects", "faculty",
-        "timetable_slots", "section_subjects", "students", "users"
+        "timetable_slots", "section_subjects", "students", "users",
+        "student_attendance", "sessions", "device_registry"
     ]
     for col in collections:
         print(f"\nCollection: {col}")

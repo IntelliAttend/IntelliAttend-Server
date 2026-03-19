@@ -60,13 +60,27 @@ class AttendanceService:
             "session_id": session["id"],
             "status": attendance_status,
             "trust_score": trust_result["score"],
-            "trust_breakdown": trust_result["breakdown"],
+            "trust_qr_score": trust_result.get("trust_qr_score", 0),
+            "trust_gps_score": trust_result.get("trust_gps_score", 0),
+            "trust_wifi_score": trust_result.get("trust_wifi_score", 0),
+            "trust_ble_score": trust_result.get("trust_ble_score", 0),
+            "trust_gps_distance": trust_result.get("trust_gps_distance"),
+            "trust_wifi_bssid": trust_result.get("trust_wifi_bssid"),
+            "trust_ble_beacons_matched": trust_result.get("trust_ble_beacons_matched"),
             "trust_flags": trust_flags,
             "device_fid": device_fid,
+            "location_validation_valid": trust_result.get("location_validation_valid"),
         }
 
         if location_data:
-            attendance_data["location_metadata"] = location_data
+            gps = location_data.get("gps", {})
+            attendance_data.update({
+                "location_gps_latitude": gps.get("latitude"),
+                "location_gps_longitude": gps.get("longitude"),
+                "location_gps_accuracy": gps.get("accuracy"),
+                "location_wifi_bssid": location_data.get("wifi", {}).get("bssid"),
+                "location_bluetooth_beacons": [b.get("uuid") for b in location_data.get("ble", []) if b.get("uuid")],
+            })
 
         record_id = await self.attendance_repo.create_attendance_record(attendance_data)
 
@@ -122,8 +136,8 @@ class AttendanceService:
             proximity_data=location_data or {},
             expected_context={
                 "room_id": session.get("classroom_id") or session.get("room_id"),
-                "latitude": session.get("expected_location", {}).get("latitude"),
-                "longitude": session.get("expected_location", {}).get("longitude"),
+                "latitude": session.get("expected_latitude") or session.get("latitude"),
+                "longitude": session.get("expected_longitude") or session.get("longitude"),
             }
         )
 

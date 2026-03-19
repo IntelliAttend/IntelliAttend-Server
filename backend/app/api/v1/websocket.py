@@ -217,9 +217,11 @@ async def notify_attendance_marked(session_id: str, student_name: str = None):
             pass
 
         success_payload = {
-            "type": "attendance_success",
-            "student_id": latest["id"],
+            "event": "ATTENDANCE_MARKED",
+            "roll_number": latest["id"],
+            "student_name": student_name or latest["name"],
             "grid_index": grid_index,
-            "total_present": present_count
+            "total_present": present_count,
+            "type": "attendance_success" # For backward compatibility
         }
         await manager.broadcast_to_session(session_id, success_payload)

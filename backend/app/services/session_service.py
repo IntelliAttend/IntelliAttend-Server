@@ -27,7 +27,7 @@ class SessionService:
     def __init__(self, session_repo: SessionRepository = None):
         self.session_repo = session_repo or SessionRepository()
 
-    async def verify_otp_and_mark_faculty(self, otp: str):
+    async def verify_otp_and_mark_faculty(self, otp: str, board_mac: str | None = None):
         """
         Verify OTP and mark faculty attendance using repository
         """
@@ -79,18 +79,95 @@ class SessionService:
             subject_doc = await db.collection("subjects").document(subject_id).get()
             course_name = subject_doc.to_dict().get("name", subject_id) if subject_doc.exists else subject_id
 
+        # CRITICAL: Validate Board MAC if provided (Identity Pinning)
+        expected_mac = session_data.get("smartboard_id")
+        if board_mac and expected_mac and board_mac != expected_mac:
+            logger.error(f"MAC Mismatch for session {session_id}: expected {expected_mac}, got {board_mac}")
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN, 
+                detail={
+                    "error_code": "UNAUTHORIZED_HARDWARE",
+                    "message": f"Hardware MAC mismatch. Expected {expected_mac}"
+                }
+            )
+
         # Update session to mark it as "linked to SmartBoard"
         await self.session_repo.update(
-            session_id, {"smartboard_linked": True, "smartboard_link_time": SERVER_TIMESTAMP}
+            session_id, {
+                "smartboard_linked": True, 
+                "smartboard_link_time": SERVER_TIMESTAMP,
+                "linked_board_mac": board_mac
+            }
         )
 
-        # Fetch Classroom Grid Dimensions
+        # Fetch Classroom info and Grid Dimensions
         grid_config = {"rows": 5, "columns": 10} # Default fallback
+        classroom_info = {}
         if classroom_id:
             classroom_doc = await db.collection("classrooms").document(classroom_id).get()
             if classroom_doc.exists:
                 classroom_data = classroom_doc.to_dict()
                 grid_config = classroom_data.get("grid_dimensions") or classroom_data.get("layout", grid_config)
+                classroom_info = {
+                    "id": classroom_id,
+                    "name": classroom_data.get("name") or classroom_id,
+                    "building": classroom_data.get("building"),
+                    "floor": classroom_data.get("floor_id")
+                }
+
+        # Detailed SmartBoard metadata (The Hardware Identity)
+        board_details = {}
+        if expected_mac:
+            # Look up board by smartboard_id
+            board_stream = db.collection("smartboards").where("smartboard_id", "==", expected_mac).stream()
+            async for doc in board_stream:
+                b_data = doc.to_dict()
+                board_details = {
+                    "id": b_data.get("smartboard_id"),
+                    "serial_number": b_data.get("serial_number"),
+                    "model": b_data.get("model"),
+                    "mac_address": b_data.get("mac_address"),
+                    "registered_room": b_data.get("classroom_id")
+                }
+                break
+
+        # Detailed Faculty Profile
+        faculty_profile = {}
+        if faculty_doc.exists:
+            f_data = faculty_doc.to_dict()
+            faculty_profile = {
+                "id": faculty_id,
+                "name": f_data.get("name"),
+                "email": f_data.get("email"),
+                "department": f_data.get("department_id"),
+                "avatar": f_data.get("avatar_url")
+            }
+
+        # Slot/Timetable Context (The "When")
+        slot_details = {}
+        slot_id = session_data.get("slot_id")
+        if slot_id:
+            slot_doc = await db.collection("timetable_slots").document(slot_id).get()
+            if slot_doc.exists:
+                sl_data = slot_doc.to_dict()
+                slot_details = {
+                    "id": slot_doc.id,
+                    "start_time": sl_data.get("start_time"),
+                    "end_time": sl_data.get("end_time"),
+                    "is_lab": sl_data.get("is_lab", False)
+                }
+
+        # Structural Integrity Check
+        structural_warnings = []
+        if board_details.get("registered_room") and classroom_id:
+            # Normalize for comparison
+            reg_room = str(board_details["registered_room"]).replace("room_", "")
+            curr_room = str(classroom_id).replace("room_", "")
+            if reg_room != curr_room:
+                 structural_warnings.append({
+                     "code": "ROOM_MISMATCH",
+                     "message": f"Hardware belongs to {reg_room}, but session is in {curr_room}"
+                 })
 
         # Generate JWT for SmartBoard WebSocket Auth (Valid for 4 hours as per v1.0)
         access_token = create_access_token(
@@ -98,21 +175,30 @@ class SessionService:
             expires_delta=timedelta(hours=4)
         )
 
-        # Get total students enrolled in the section
+        # Get total students enrolled in the section (The "Map")
         section_id = session_data.get("section_id")
-        total_students = 0
+        roster = []
         if section_id:
             student_docs = db.collection("students").where("section_id", "==", section_id).stream()
-            async for _ in student_docs:
-                total_students += 1
-
-        # V3.0 Offline-First TOTP Support
-        session_secret = session_data.get("session_secret")
-        # If missing (legacy session), we can generate one on the fly or return null
+            async for doc in student_docs:
+                s_data = doc.to_dict()
+                roster.append({
+                    "student_id": doc.id,
+                    "name": s_data.get("name"),
+                    "roll_number": s_data.get("roll_number")
+                })
         
+        total_students = len(roster)
+
         # Calculate scheduled end time (default 1 hour for now, or from slot)
         scheduled_end = session_data.get("scheduled_end")
-        if not scheduled_end:
+        
+        # Ensure it's a string
+        if scheduled_end:
+            if hasattr(scheduled_end, "isoformat"): # It's a datetime
+                scheduled_end = scheduled_end.isoformat()
+            # If it's already a string, do nothing
+        else:
             # Fallback: created_at + 1 hour
             created_at = session_data.get("created_at")
             if created_at and hasattr(created_at, "timestamp"):
@@ -120,19 +206,34 @@ class SessionService:
             else:
                 scheduled_end = datetime.now(UTC).isoformat()
 
+        # V3.0 Offline-First TOTP Support (The "Key")
+        session_secret = session_data.get("session_secret")
+
         return {
             "status": "success",
             "session_id": session_id,
-            "classroom_id": classroom_id or "UNKNOWN",
-            "faculty_name": faculty_name,
-            "course_name": course_name,
-            "section_id": section_id,
-            "total_students_enrolled": total_students,
-            "grid_dimensions": grid_config,
-            "access_token": access_token,
-            # V3.0 Fields
             "session_secret": session_secret,
-            "scheduled_end_time": scheduled_end
+            "access_token": access_token,
+            "scheduled_end_time": scheduled_end,
+            "roster_count": total_students,
+            "roster": roster, 
+            "context": {
+                "faculty": faculty_profile,
+                "classroom": classroom_info,
+                "smartboard": board_details,
+                "slot": slot_details,
+                "subject": {
+                    "id": subject_id,
+                    "name": course_name
+                },
+                "section_id": section_id,
+                "grid_dimensions": grid_config,
+            },
+            "security": {
+                "mac_verified": True if board_mac else False,
+                "structural_integrity": "COMPROMISED" if structural_warnings else "SECURE",
+                "warnings": structural_warnings
+            }
         }
 
     async def get_active_session_by_room(self, room_id: str):
@@ -278,16 +379,14 @@ class SessionService:
                     "campus_id": classroom_data.get("campus_id"),
                     "block_id": classroom_data.get("block_id"),
                     "floor_id": classroom_data.get("floor_id"),
-                    "smartboard_id": classroom_data.get("devices", {}).get("smartboard_id"),
-                    "wifi_router_id": classroom_data.get("devices", {}).get("wifi_router_id"),
-                    "bluetooth_beacon_id": classroom_data.get("devices", {}).get(
+                    "smartboard_id": classroom_data.get("smartboard_id") or classroom_data.get("devices", {}).get("smartboard_id"),
+                    "wifi_router_id": classroom_data.get("wifi_router_id") or classroom_data.get("devices", {}).get("wifi_router_id"),
+                    "bluetooth_beacon_id": classroom_data.get("bluetooth_beacon_id") or classroom_data.get("devices", {}).get(
                         "bluetooth_beacon_id"
                     ),
-                    "expected_location": {
-                        "latitude": classroom_data.get("coordinates", {}).get("latitude"),
-                        "longitude": classroom_data.get("coordinates", {}).get("longitude"),
-                        "radius_meters": 50,
-                    },
+                    "expected_latitude": classroom_data.get("latitude") or classroom_data.get("coordinates", {}).get("latitude"),
+                    "expected_longitude": classroom_data.get("longitude") or classroom_data.get("coordinates", {}).get("longitude"),
+                    "expected_radius_meters": 50,
                 }
             )
 

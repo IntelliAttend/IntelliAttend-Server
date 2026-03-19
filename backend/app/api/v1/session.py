@@ -2,7 +2,7 @@
 Session API routes
 """
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Header
 from pydantic import BaseModel
 
 from app.core.security import role_checker
@@ -14,6 +14,7 @@ router = APIRouter()
 
 class OTPVerifyRequest(BaseModel):
     otp: str
+    board_mac: str | None = None
 
 
 class SessionCreateRequest(BaseModel):
@@ -102,16 +103,25 @@ async def sync_offline_vault(request: BatchAttendanceSync):
 
 
 @router.post("/verify-otp")
-async def verify_otp(request: OTPVerifyRequest):
+async def verify_otp(
+    request: OTPVerifyRequest,
+    x_board_mac: str | None = Header(None, alias="X-Board-MAC")
+):
     """
     Verify OTP entered on SmartBoard
 
     This endpoint:
     1. Validates the OTP against active sessions
     2. Marks faculty as PRESENT (attendance logging)
-    3. Authorizes SmartBoard to display QR code
+    3. Authorizes SmartBoard to display QR code (Identity Pinning)
     """
-    return await SessionService().verify_otp_and_mark_faculty(request.otp)
+    # Prefer header if present, otherwise use payload
+    board_mac = x_board_mac or request.board_mac
+    
+    return await SessionService().verify_otp_and_mark_faculty(
+        otp=request.otp, 
+        board_mac=board_mac
+    )
 
 
 @router.post("/create", dependencies=[Depends(role_checker(["faculty", "admin"]))])

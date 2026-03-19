@@ -45,15 +45,23 @@ def initialize_firebase():
 
 
 # Global Firestore client instance (Async)
-# Since we initialized the app above, AsyncClient will pick up the credentials context automatically if set via env
-# However, explicit project passing is safer.
 try:
-    if settings.GOOGLE_APPLICATION_CREDENTIALS:
-        db = AsyncClient.from_service_account_json(settings.GOOGLE_APPLICATION_CREDENTIALS)
+    google_creds_path = (
+        settings.GOOGLE_APPLICATION_CREDENTIALS
+        or os.getenv("GOOGLE_APPLICATION_CREDENTIALS")
+        or "serviceAccountKey.json"
+    )
+
+    if not os.path.isabs(google_creds_path):
+        backend_root = os.getcwd()
+        google_creds_path = os.path.join(backend_root, google_creds_path)
+
+    if os.path.exists(google_creds_path):
+        db = AsyncClient.from_service_account_json(google_creds_path)
     else:
         db = AsyncClient()
-except Exception:
-    # Fallback if specific credential loading fails (e.g. emulators)
+except Exception as e:
+    logger.error("Failed to initialize Firestore AsyncClient: %s", str(e))
     db = AsyncClient()
 
 

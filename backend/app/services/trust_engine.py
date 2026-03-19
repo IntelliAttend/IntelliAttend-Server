@@ -78,19 +78,6 @@ class TrustEngine:
         total_score += wifi_result["score"]
         total_score += ble_result["score"]
 
-        # Merge breakdowns and flags
-        breakdown.update(
-            {
-                "qr": qr_score,
-                **gps_result.get("breakdown", {}),
-                **wifi_result.get("breakdown", {}),
-                **ble_result.get("breakdown", {}),
-            }
-        )
-        flags.extend(gps_result.get("flags", []))
-        flags.extend(wifi_result.get("flags", []))
-        flags.extend(ble_result.get("flags", []))
-
         # Determine final status
         status = cls._determine_status(total_score, calibration_mode, location_validation)
 
@@ -100,10 +87,13 @@ class TrustEngine:
         return {
             "score": total_score,
             "status": status,
-            "breakdown": breakdown,
+            "trust_qr_score": qr_score,
+            **gps_result.get("breakdown", {}),
+            **wifi_result.get("breakdown", {}),
+            **ble_result.get("breakdown", {}),
             "flags": flags,
             "calibration_active": calibration_mode,
-            "location_validation": location_validation,
+            "location_validation_valid": location_validation.get("valid", False) if location_validation else None,
         }
 
     @staticmethod
@@ -174,7 +164,7 @@ class TrustEngine:
         """
         gps_data = proximity_data.get("gps")
         if not gps_data:
-            return {"score": 0, "breakdown": {"gps": 0}, "flags": []}
+            return {"score": 0, "breakdown": {"trust_gps_score": 0}, "flags": []}
 
         flags = []
         breakdown = {}
@@ -186,7 +176,7 @@ class TrustEngine:
 
             if campus_valid:
                 score = cls.POINTS_GPS
-                breakdown["gps_distance"] = campus_layer.get("distance_from_center", 0)
+                breakdown["trust_gps_distance"] = campus_layer.get("distance_from_center", 0)
             else:
                 score = 0
                 flags.append("GPS_OUTSIDE_CAMPUS")
@@ -203,7 +193,7 @@ class TrustEngine:
                 expected_context["latitude"],
                 expected_context["longitude"],
             )
-            breakdown["gps_distance"] = round(dist, 2)
+            breakdown["trust_gps_distance"] = round(dist, 2)
 
             if dist <= settings.GPS_GEOFENCE_RADIUS_METERS:
                 score = cls.POINTS_GPS
@@ -214,7 +204,7 @@ class TrustEngine:
         else:
             score = 0
 
-        breakdown["gps"] = score
+        breakdown["trust_gps_score"] = score
         return {"score": score, "breakdown": breakdown, "flags": flags}
 
     @classmethod
@@ -232,7 +222,7 @@ class TrustEngine:
         """
         wifi_data = proximity_data.get("wifi")
         if not wifi_data:
-            return {"score": 0, "breakdown": {"wifi": 0}, "flags": []}
+            return {"score": 0, "breakdown": {"trust_wifi_score": 0}, "flags": []}
 
         flags = []
         breakdown = {}
@@ -242,7 +232,7 @@ class TrustEngine:
             wifi_layer = location_validation.get("layers", {}).get("wifi", {})
             if wifi_layer.get("valid"):
                 score = cls.POINTS_WIFI
-                breakdown["wifi_bssid"] = wifi_data.get("bssid")
+                breakdown["trust_wifi_bssid"] = wifi_data.get("bssid")
             else:
                 score = 0
 
@@ -271,7 +261,7 @@ class TrustEngine:
         else:
             score = 0
 
-        breakdown["wifi"] = score
+        breakdown["trust_wifi_score"] = score
         return {"score": score, "breakdown": breakdown, "flags": flags}
 
     @classmethod
@@ -289,7 +279,7 @@ class TrustEngine:
         """
         ble_samples = proximity_data.get("ble", [])
         if not ble_samples:
-            return {"score": 0, "breakdown": {"ble": 0}, "flags": []}
+            return {"score": 0, "breakdown": {"trust_ble_score": 0}, "flags": []}
 
         flags = []
         breakdown = {}
@@ -300,7 +290,7 @@ class TrustEngine:
             if ble_layer.get("valid"):
                 score = cls.POINTS_BLE
                 matched = ble_layer.get("matched_beacons", [])
-                breakdown["ble_beacons_matched"] = len(matched)
+                breakdown["trust_ble_beacons_matched"] = len(matched)
             else:
                 score = 0
 
@@ -327,7 +317,7 @@ class TrustEngine:
         else:
             score = 0
 
-        breakdown["ble"] = score
+        breakdown["trust_ble_score"] = score
         return {"score": score, "breakdown": breakdown, "flags": flags}
 
     @staticmethod

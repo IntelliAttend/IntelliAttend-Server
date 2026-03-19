@@ -2,7 +2,22 @@
 
 This document provides a comprehensive technical reference for the IntelliAttend Firestore database schema, security implementation, and relational mapping.
 
-## 🛡️ 1. Security-First Design Principles
+## 🏗️ 1. The Spatial Authentication Philosophy
+
+IntelliAttend is not just a database; it is a **Spatial Authentication System**. Because we are dealing with real-time geolocation, hardware MAC addresses, and cryptographic attendance handshakes, the architecture must strictly follow these engineering principles:
+
+*   **No Data Duplication:** We separate entities into distinct collections (Tables) and connect them using unique IDs (`subject_id`, `faculty_id`).
+*   **Time is Absolute:** We never use "AM/PM" or loose periods. Every time value is stored in a strict 24-hour format (e.g., `14:50`) enabling instant server-side mathematical comparisons (`if current_time >= start_time`).
+*   **Flat over Nested:** The weekly timetable grid is completely flattened into individual "Slot" documents within the `timetable_slots` collection to enable sub-millisecond querying.
+
+### **The Real-Time Validation Loop**
+Because of the flat schema, backend validation is lightweight. When a faculty member generates a QR code, the server performs a fast spatial and temporal lookup:
+`SELECT * FROM timetable_slots WHERE classroom_id == "room_4210" AND day_of_week == "Tuesday" AND start_time <= "11:25" AND end_time >= "11:25"`
+The system verifies the matching document, validates the faculty's authorization, checks the hardware identity, and generates a cryptographic, time-rotating QR code.
+
+---
+
+## 🛡️ 2. Security-First Design Principles
 IntelliAttend follows a **"Zero-Knowledge"** pattern for sensitive identifiers. We never store plain-text hardware IDs, passwords, or infrastructure secrets.
 
 ### **Salting & Hashing Protocol**
@@ -12,72 +27,69 @@ IntelliAttend follows a **"Zero-Knowledge"** pattern for sensitive identifiers. 
 
 ---
 
-## 📂 2. Core Collections
+## 📂 3. Core Collections (The Foundation & Entities)
 
-### **`users` (Identity & Auth)**
-The primary collection for authentication and RBAC.
-*   **Doc ID:** User ID (e.g., `23N31A6645_user` or `faculty_kannaiah`)
-*   **Fields:**
-    *   `email`: string (Unique)
-    *   `role`: string (`student` | `faculty` | `admin`)
-    *   `password_hash`: string (Hashed)
-    *   `registered_device_fingerprint`: string (Hash of Device ID) -> **Links to `device_registry`**
-    *   `biometrics_enabled`: boolean
-    *   `roll_number`: string (For students)
-
-### **`device_registry` (Hardware Binding)**
-The master registry of all authorized physical phones.
-*   **Doc ID:** `SHA256(device_id + salt)`
-*   **Fields:**
-    *   `current_owner`: string (Roll Number)
-    *   `is_locked`: boolean (Prevents re-binding to other accounts)
-    *   `last_seen`: timestamp
-    *   `hardware_info_hash`: string (Hashed brand/model/os)
-
-### **`students` (Academic Profiles)**
-Detailed student information.
-*   **Doc ID:** Roll Number (e.g., `23N31A6645`)
-*   **Fields:**
-    *   `name`: string
-    *   `section_id`: string -> **Links to `sections`**
-    *   `branch`: string
-    *   `is_registered`: boolean
-    *   `attendance_percentage`: float
-
-### **`classrooms` (Infrastructure Anchors)**
+### **`classrooms` (The "Where" - Infrastructure Anchors)**
 Physical room data and trust anchors.
 *   **Doc ID:** Room ID (e.g., `room_4114`)
 *   **Fields:**
     *   `room_number`: string
     *   `building`: string
+    *   `capacity`: int
+    *   `smartboard_id`: string (Used to block proxy QR codes)
     *   `coordinates`: `{ latitude: float, longitude: float }`
     *   `trusted_wifi_aps`: array of `{ bssid_hash: string, ssid: string }`
-    *   `trusted_ble_beacons`: array of `{ uuid_hash: string, major: int, minor: int }`
 
-### **`otps` (Security PINs)**
-Temporary tokens for verification.
-*   **Doc ID:** `{user_id}_{purpose}` (e.g., `23n31a6645_password_reset`)
+### **`faculty` (The "Who" - Authority)**
+The professors authorized to unlock rooms.
+*   **Doc ID:** Faculty ID (e.g., `faculty_dr_m_gayatri`)
 *   **Fields:**
-    *   `otp`: string (6-digit PIN)
-    *   `expiry`: timestamp (10-minute TTL)
-    *   `used`: boolean
-    *   `email`: string
+    *   `name`: string
+    *   `department_id`: string
+    *   `biometric_hash`: string (Future-proofing for secure login)
+
+### **`subjects` (The "What")**
+The course definitions.
+*   **Doc ID:** Subject Code (e.g., `R22A0517`)
+*   **Fields:**
+    *   `subject_name`: string
+    *   `type`: string (`Theory` | `Laboratory`)
+
+### **`students` (The "Who" - Users)**
+Detailed student information representing the user base.
+*   **Doc ID:** Roll Number (e.g., `23N31A6645` - Ultimate Primary Key)
+*   **Fields:**
+    *   `name`: string
+    *   `section_id`: string -> **Links to `sections`**
+    *   `device_fingerprint`: string (Logs phone UUID to prevent login sharing)
+
+### **`users` (Identity & Auth)**
+*   **Doc ID:** User ID (e.g., `23N31A6645_user`)
+*   **Fields:**
+    *   `email`: string (Unique)
+    *   `role`: string (`student` | `faculty` | `admin`)
+    *   `password_hash`: string (Hashed)
 
 ---
 
-## 🔗 3. Key Relationships (ER Diagram Logic)
+## 📅 4. The Junction Engine (Timetable Slots)
 
-| Source Collection | Field | Target Collection | Relationship |
-| :--- | :--- | :--- | :--- |
-| `users` | `registered_device_fingerprint` | `device_registry` | **1:1** (One user, one phone) |
-| `users` | `roll_number` | `students` | **1:1** (Auth to Profile) |
-| `students` | `section_id` | `sections` | **N:1** (Students in a Class) |
-| `timetable_slots` | `classroom_id` | `classrooms` | **N:1** (Slot in a Room) |
-| `student_attendance`| `session_id` | `sessions` | **N:1** (Records in a Class) |
+### **`timetable_slots`**
+The flattened representation of the physical schedule. One document = one grid cell.
+*   **Doc ID:** `slot_{section_id}_{day}_{slot_number}` (e.g., `slot_ci_2025_b_tue_3`)
+*   **Fields:**
+    *   `day_of_week`: string (`Tuesday`)
+    *   `start_time`: string (`11:20` - Absolute 24hr)
+    *   `end_time`: string (`12:10` - Absolute 24hr)
+    *   `section_id`: string (`ci_2025_b`)
+    *   `classroom_id`: string (`room_4210`)
+    *   `subject_id`: string (`R22A0513`)
+    *   `faculty_ids`: array of strings (e.g., `["faculty_ms_p_swapna"]` - supports multiple for labs)
+    *   `is_lab`: boolean (Flags multi-slot or multi-faculty sessions)
 
 ---
 
-## ⚡ 4. Real-Time Collections
+## ⚡ 5. Real-Time Collections
 
 ### **`ActiveSessions`**
 Used for real-time WebSocket distribution of rolling QR codes.
@@ -90,6 +102,6 @@ The live stream of incoming attendance submissions.
 
 ---
 
-## 🛠️ 5. Maintenance & Migrations
-*   **Salt Updates:** If the `DEVICE_FINGERPRINT_SALT` is changed in `.env`, all `device_registry` and `classrooms` trust anchors must be re-calculated.
-*   **Archiving:** Attendance records are archived to BigQuery (simulated via `WarehouseService`) after each semester to keep Firestore fast.
+## 🛠️ 6. Maintenance & Migrations
+*   **Salt Updates:** If the `DEVICE_FINGERPRINT_SALT` is changed, all `device_registry` and `classrooms` trust anchors must be re-calculated.
+*   **Archiving:** Attendance records are archived to BigQuery after each semester to keep Firestore fast.

@@ -40,6 +40,27 @@ def get_attendance_service() -> AttendanceService:
     return AttendanceService()
 
 
+@router.post("/mock-scan", response_model=AttendanceSubmissionResponse)
+async def mock_scan_test(
+    submission: AttendanceSubmissionRequest,
+):
+    """
+    Mock endpoint for high-speed scanning UI performance measurement.
+    Simulates the 17ms server-side latency target without DB overhead.
+    """
+    import asyncio
+    await asyncio.sleep(0.017) # Simulate 17ms target latency
+    
+    return AttendanceSubmissionResponse(
+        success=True,
+        message="MOCK: High-speed validation successful",
+        attendance_id="mock_id_123",
+        status="PRESENT",
+        trust_score=100,
+        flags=[]
+    )
+
+
 @router.post("/submit", response_model=AttendanceSubmissionResponse)
 @limiter.limit("1/10seconds")
 async def submit_attendance(
@@ -64,56 +85,31 @@ async def submit_attendance(
     7. Record attendance
     """
     try:
+        # 0. AUTHENTICATION & IDENTITY BINDING
         # Ensure student can only submit their own attendance
         if submission.student_id != current_user.id:
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
-                detail="Cannot submit attendance for another student",
+                detail={"error_code": "IDENTITY_MISMATCH", "message": "Cannot submit attendance for another student"},
             )
         
-        # 1. Get and verify session is active (MUST happen first for context)
+        # 1. NONCE & REPLAY PROTECTION (The Gate)
+        from app.utils.nonce_validator import NonceValidator
+        if submission.integrity_nonce:
+            await NonceValidator.validate_integrity_nonce(submission.integrity_nonce, current_user.id)
+        
+        # 2. GET SESSION & VERIFY ACTIVE
         session = await session_service.get_and_verify_active_session(submission.session_id)
 
-        # 2. Parallel Validation Layer (Independent checks)
+        # 3. PARALLEL VALIDATION LAYER
         import asyncio
-        from app.repositories.nonce_repository import NonceRepository
-        nonce_repo = NonceRepository()
-
         validation_tasks = [
             attendance_service.check_for_duplicates(submission.student_id, submission.session_id),
-            session_service.verify_student_enrollment(current_user, session)
+            session_service.verify_student_enrollment(current_user, session),
+            device_service.verify_student_device(submission.student_id, submission.device_fingerprint_hash)
         ]
 
-        # 2a. Integrity Nonce Protection
-        if submission.integrity_nonce:
-            if await nonce_repo.is_nonce_used(submission.integrity_nonce, "play_integrity"):
-                raise HTTPException(
-                    status_code=status.HTTP_403_FORBIDDEN,
-                    detail={"error_code": "REPLAY_ATTACK", "message": "Security token already used"}
-                )
-            # We will mark it used AFTER other validations pass, or here if we prefer fail-fast
-            validation_tasks.append(nonce_repo.mark_nonce_used(submission.integrity_nonce, "play_integrity"))
-
-        # 2b. QR Token Replay Protection (Student-specific)
-        # Parse QR to get timestamp for synthetic nonce
-        if submission.qr_token:
-            qr_components = TokenValidator.parse_qr_format(submission.qr_token)
-            if qr_components:
-                # Synthetic nonce: student + session + timestamp
-                # Prevents reusing the same 5-second window token multiple times by same student
-                student_qr_nonce = f"{submission.student_id}_{submission.session_id}_{qr_components.timestamp}"
-                if await nonce_repo.is_nonce_used(student_qr_nonce, "qr_token"):
-                    raise HTTPException(
-                        status_code=status.HTTP_403_FORBIDDEN,
-                        detail={"error_code": "QR_REPLAY", "message": "This QR scan has already been processed"}
-                    )
-                validation_tasks.append(nonce_repo.mark_nonce_used(student_qr_nonce, "qr_token"))
-
-        if submission.device_fingerprint_hash:
-            validation_tasks.append(device_service.verify_student_device(
-                submission.student_id, submission.device_fingerprint_hash
-            ))
-        
+        # 4. PLAY INTEGRITY VERDICT
         if settings.PLAY_INTEGRITY_ENABLED and submission.integrity_token:
             validation_tasks.append(PlayIntegrityService.validate_integrity_token(
                 token=submission.integrity_token,
@@ -123,79 +119,59 @@ async def submit_attendance(
             ))
 
         # Execute independent checks in parallel
-        # Note: We don't use return_exceptions=True here because we want any HTTPException to bubble up immediately
         validation_results = await asyncio.gather(*validation_tasks)
 
-        # Process results that aren't just None (like integrity_result)
-        integrity_result = None
-        for res in validation_results:
-            if isinstance(res, dict) and "verdict" in res: # Heuristic for PlayIntegrity result
-                integrity_result = res
-
-        if integrity_result and not integrity_result["valid"] and integrity_result["should_block"]:
-            logger.warning("Play Integrity Blocked Scan: %s", integrity_result["reason"])
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail={"error_code": "INTEGRITY_FAILURE", "message": integrity_result["reason"]},
-            )
-
-        # 5. Validate QR token (Fast, synchronous logic)
-        qr_valid = False
+        # 5. VALIDATE QR TOKEN (TOTP refresh window)
         import time
         from app.utils.totp_validator import TOTPValidator
         
-        # Use provided scan timestamp or fallback to current server time
-        scan_ts = int(submission.proximity_data.get("gps", {}).get("timestamp", time.time()))
-        
+        # Use provided scan timestamp (Unix ms)
+        scan_ts_ms = submission.timestamp
         session_secret = session.get("session_secret")
+        
+        qr_valid = False
         if session_secret:
-            # V3.0 TOTP Flow
             qr_valid = TOTPValidator.validate_token(
                 secret=session_secret,
                 token=submission.qr_token,
-                current_timestamp_ms=scan_ts * 1000 if scan_ts < 10000000000 else scan_ts # handle ms vs s
+                current_timestamp_ms=scan_ts_ms
             )
-        elif submission.qr_token:
-            # V1.0/V2.0 Legacy Flow
-            token_result = TokenValidator.validate_qr_token(
-                submission.qr_token, 
-                scan_timestamp=scan_ts,
-                allow_offline=submission.is_offline or False
-            )
-            qr_valid = token_result.is_valid
-            
-            # Additional check: Does token belong to this session?
-            if qr_valid and token_result.details:
-                if token_result.details.get("session_id") != submission.session_id:
-                    logger.warning("QR Session Mismatch: Token=%s, Request=%s", 
-                                   token_result.details.get("session_id"), submission.session_id)
-                    qr_valid = False
 
-        # 6. Evaluate trust score (Layer 1 Metrics Instrumented)
-        import time
-        start_time = time.time()
-        
+        if not qr_valid:
+             raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail={"error_code": "INVALID_QR", "message": "QR token is invalid or has expired"}
+            )
+
+        # 6. EVALUATE TRUST SCORE
+        # Map v1.2.1 payload to Trust Engine proximity format
+        proximity_data = {
+            "gps": {
+                "latitude": submission.gps_coords.lat,
+                "longitude": submission.gps_coords.lng,
+                "accuracy": submission.gps_coords.acc,
+            },
+            "wifi": {"bssid": submission.wifi_bssid},
+            "ble": [{"uuid": submission.ble_signal.uuid, "rssi": submission.ble_signal.rssi}]
+        }
+
         trust_result = await TrustEngine.evaluate_trust(
             qr_valid=qr_valid,
-            proximity_data=submission.proximity_data or {},
+            proximity_data=proximity_data,
             expected_context={
                 "room_id": session.get("classroom_id") or session.get("room_id"),
-                "latitude": session.get("expected_location", {}).get("latitude") if session.get("expected_location") else session.get("latitude"),
-                "longitude": session.get("expected_location", {}).get("longitude") if session.get("expected_location") else session.get("longitude"),
+                "latitude": session.get("expected_latitude") or session.get("latitude"),
+                "longitude": session.get("expected_longitude") or session.get("longitude"),
                 "calibration_mode": session.get("calibration_mode", False),
             },
         )
         
-        duration_ms = (time.time() - start_time) * 1000
-        trust_validation_duration.record(duration_ms, {"session_id": submission.session_id})
-        trust_score_gauge.set(trust_result["score"], {"student_id": submission.student_id})
-
-        # 7. Record attendance
+        # 7. RECORD ATTENDANCE (Flattened Log)
         attendance_record = await attendance_service.record_attendance(
             student_id=submission.student_id,
             session=session,
             trust_result=trust_result,
-            location_data=submission.proximity_data,
+            location_data=proximity_data,
             device_fid=submission.device_fingerprint_hash,
         )
 

@@ -25,11 +25,13 @@ class RoomCreate(BaseModel):
     capacity: int
 
     # Physical Trusted Anchors
-    center_gps: GeoPoint
+    latitude: float = Field(..., ge=-90, le=90)
+    longitude: float = Field(..., ge=-180, le=180)
     gps_tolerance_meters: float = 20.0
 
-    trusted_wifi_aps: list[WifiFingerprint]
-    trusted_ble_beacons: list[BleBeacon]
+    wifi_bssids: list[str] = Field(default_factory=list)
+    wifi_ssids: list[str] = Field(default_factory=list)
+    ble_uuids: list[str] = Field(default_factory=list)
 
     smartboard_id: str | None = None
 
@@ -42,6 +44,8 @@ class RoomResponse(RoomCreate):
 
 class FingerprintSubmission(BaseModel):
     """Data submitted by Super Admin's device while standing in the room"""
-    gps_readings: list[GeoPoint]
-    wifi_scan: list[WifiFingerprint]
-    ble_scan: list[BleBeacon]
+    gps_latitudes: list[float]
+    gps_longitudes: list[float]
+    wifi_bssids: list[str]
+    wifi_ssids: list[str]
+    ble_uuids: list[str]

@@ -16,7 +16,8 @@ from app.utils.email_utils import send_otp_email
 
 logger = logging.getLogger(__name__)
 
-...
+class OTPService:
+    COLLECTION_OTPS = "otps"
 
     @staticmethod
     async def generate_otp(user_id: str, email: str, purpose: str = "password_reset") -> str:

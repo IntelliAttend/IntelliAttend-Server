@@ -7,7 +7,7 @@ import logging
 from datetime import datetime, UTC
 from typing import List, Optional
 
-from fastapi import APIRouter, Depends, HTTPException, status, BackgroundTasks
+from fastapi import APIRouter, Depends, HTTPException, status, BackgroundTasks, Header
 from pydantic import BaseModel
 
 from app.services.session_service import SessionService
@@ -20,6 +20,7 @@ router = APIRouter()
 
 class InitiateRequest(BaseModel):
     otp: str
+    board_mac: str | None = None
 
 class QueuedScan(BaseModel):
     student_id: str
@@ -33,26 +34,27 @@ class VaultSyncRequest(BaseModel):
 # --- REST Endpoints ---
 
 @router.post("/session/initiate")
-async def initiate_session(request: InitiateRequest):
+async def initiate_session(
+    request: InitiateRequest,
+    x_board_mac: str | None = Header(None, alias="X-Board-MAC")
+):
     """
     Verifies OTP and ignites the SmartBoard session (v3.1)
-    Returns the cryptographic seed (session_secret) for TOTP generation.
+    Supports Identity Pinning via X-Board-MAC header.
     """
     try:
-        # Delegate to SessionService (already generates secret in v3.0 update)
-        handshake = await SessionService().verify_otp_and_mark_faculty(request.otp)
+        # Prefer header if present
+        board_mac = x_board_mac or request.board_mac
+        
+        # Delegate to SessionService
+        handshake = await SessionService().verify_otp_and_mark_faculty(
+            otp=request.otp, 
+            board_mac=board_mac
+        )
         
         return {
             "status": "success",
-            "data": {
-                "session_id": handshake["session_id"],
-                "session_secret": handshake["session_secret"],
-                "faculty_name": handshake["faculty_name"],
-                "course_name": handshake["course_name"],
-                "roster_count": handshake["total_students_enrolled"],
-                "scheduled_end_time": handshake["scheduled_end_time"],
-                "access_token": handshake["access_token"]
-            }
+            "data": handshake
         }
     except HTTPException as e:
         raise e

@@ -66,11 +66,9 @@ IntelliAttend uses **Google Cloud Firestore** (NoSQL) as its primary database. T
   "department": "string",
   "year": "number",
   "phone_number": "string",
-  "emergency_contact": {
-    "name": "string",
-    "phone": "string",
-    "relationship": "string"
-  },
+  "emergency_contact_name": "string",
+  "emergency_contact_phone": "string",
+  "emergency_contact_relationship": "string",
   "created_at": "timestamp",
   "status": "active | suspended | graduated"
 }
@@ -110,11 +108,9 @@ IntelliAttend uses **Google Cloud Firestore** (NoSQL) as its primary database. T
   "created_at": "timestamp",
   "started_at": "timestamp",
   "ended_at": "timestamp (nullable)",
-  "expected_location": {
-    "latitude": "number",
-    "longitude": "number",
-    "radius_meters": "number"
-  },
+  "expected_latitude": "number",
+  "expected_longitude": "number",
+  "expected_radius_meters": "number",
   "calibration_mode": "boolean",
   "total_students_present": "number",
   "total_students_enrolled": "number"
@@ -146,12 +142,10 @@ IntelliAttend uses **Google Cloud Firestore** (NoSQL) as its primary database. T
   "session_id": "string (document ID)",
   "faculty_id": "string",
   "room_id": "string",
-  "current_token": {
-    "token": "string (IATT::base64::signature)",
-    "generated_at": "timestamp",
-    "expires_at": "timestamp",
-    "sequence": "number"
-  },
+  "current_token": "string (IATT::base64::signature)",
+  "current_token_generated_at": "timestamp",
+  "current_token_expires_at": "timestamp",
+  "current_token_sequence": "number",
   "status": "active | expired",
   "created_at": "timestamp",
   "last_rotation_at": "timestamp",
@@ -184,24 +178,18 @@ IntelliAttend uses **Google Cloud Firestore** (NoSQL) as its primary database. T
   "session_id": "string (reference to sessions)",
   "status": "present | suspicious | rejected",
   "trust_score": "number (0-100)",
-  "trust_breakdown": {
-    "qr": "number",
-    "gps": "number",
-    "wifi": "number",
-    "ble": "number",
-    "gps_distance": "number (meters)"
-  },
+  "trust_qr_score": "number",
+  "trust_gps_score": "number",
+  "trust_wifi_score": "number",
+  "trust_ble_score": "number",
+  "trust_gps_distance": "number (meters)",
   "trust_flags": ["string array (e.g., LOW_GPS_ACCURACY)"],
   "marked_at": "timestamp",
-  "location_metadata": {
-    "gps": {
-      "latitude": "number",
-      "longitude": "number",
-      "accuracy": "number"
-    },
-    "wifi_bssid": "string",
-    "bluetooth_beacons": ["array of beacon UUIDs"]
-  }
+  "location_gps_latitude": "number",
+  "location_gps_longitude": "number",
+  "location_gps_accuracy": "number",
+  "location_wifi_bssid": "string",
+  "location_bluetooth_beacons": ["array of beacon UUIDs"]
 }
 ```
 
@@ -229,12 +217,10 @@ IntelliAttend uses **Google Cloud Firestore** (NoSQL) as its primary database. T
 {
   "student_id": "string (document ID)",
   "device_fingerprint_hash": "string (SHA-256)",
-  "device_info": {
-    "manufacturer": "string",
-    "model": "string",
-    "os_version": "string",
-    "app_version": "string"
-  },
+  "device_manufacturer": "string",
+  "device_model": "string",
+  "device_os_version": "string",
+  "device_app_version": "string",
   "registered_at": "timestamp",
   "status": "active | pending_approval | suspended",
   "pending_device_hash": "string (nullable)",
@@ -266,15 +252,15 @@ IntelliAttend uses **Google Cloud Firestore** (NoSQL) as its primary database. T
   "building": "string",
   "floor": "number",
   "capacity": "number",
-  "location": {
-    "latitude": "number",
-    "longitude": "number",
-    "campus_id": "string"
-  },
-  "infrastructure": {
-    "wifi_bssids": ["array of registered BSSIDs"],
-    "bluetooth_beacons": ["array of beacon UUIDs"]
-  },
+  "latitude": "number",
+  "longitude": "number",
+  "campus_id": "string",
+  "wifi_bssids": ["array of registered BSSIDs"],
+  "wifi_ssids": ["array of registered SSIDs"],
+  "ble_uuids": ["array of beacon UUIDs"],
+  "smartboard_id": "string",
+  "wifi_router_id": "string",
+  "bluetooth_beacon_id": "string",
   "status": "active | maintenance | disabled"
 }
 ```
