@@ -48,13 +48,13 @@ def slugify(text):
 
 async def run():
     print("🚀 Populating Section E Timetable (Spatial Flattening)...")
-    
+
     meta = SECTION_E_DATA["meta"]
     allocs = SECTION_E_DATA["allocations"]
     schedule = SECTION_E_DATA["schedule"]
     sec_id = meta["sec_id"]
     room_id = f"room_{meta['room']}"
-    
+
     # 1. Ensure Room 4103 exists
     print(f"📦 Preparing classroom {room_id}...")
     await db.collection("classrooms").document(room_id).set({
@@ -78,7 +78,7 @@ async def run():
     # 3. Faculty & Subjects
     alias_to_subject = {}
     alias_to_faculty = {}
-    
+
     for alias, (sub_code, faculty_names) in allocs.items():
         # Subject
         await db.collection("subjects").document(sub_code).set({
@@ -88,7 +88,7 @@ async def run():
             "academic_year": 3,
             "created_at": datetime.now()
         }, merge=True)
-        
+
         # Faculty
         faculty_ids = []
         for f_name in faculty_names:
@@ -103,7 +103,7 @@ async def run():
                     "created_at": datetime.now()
                 }, merge=True)
                 faculty_ids.append(f_id)
-        
+
         alias_to_subject[alias] = sub_code
         alias_to_faculty[alias] = faculty_ids
 
@@ -121,9 +121,9 @@ async def run():
                 sub_id = alias_to_subject[alias]
                 fac_ids = alias_to_faculty[alias]
                 start_t, end_t = SLOT_TIMES[slot_num]
-                
+
                 slot_id = f"slot_{sec_id}_{day[:3].lower()}_{slot_num}"
-                
+
                 await slots_ref.document(slot_id).set({
                     "section_id": sec_id,
                     "classroom_id": room_id,

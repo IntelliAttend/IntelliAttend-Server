@@ -3,7 +3,7 @@ Pydantic schemas for authentication endpoints
 """
 
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel
 
 
 class LoginRequest(BaseModel):

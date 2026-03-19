@@ -9,7 +9,6 @@ from app.schemas.student_schema import (
     RegistrationCompleteRequest,
     RegistrationInitiateRequest,
     RegistrationVerifyRequest,
-    StudentProfile,
     TimetableResponse,
 )
 from app.services.device_service import DeviceService
@@ -45,15 +44,15 @@ async def complete_registration(request: RegistrationCompleteRequest):
     Step 3: Set password and bind device ID.
     """
     success = await StudentRegistrationService.complete_registration(
-        request.roll_number, 
-        request.password, 
-        request.device_info.device_id, 
+        request.roll_number,
+        request.password,
+        request.device_info.device_id,
         request.device_info.device_fingerprint
     )
     if success:
         # Fetch full profile for local storage on mobile device
         profile = await StudentService.get_full_profile(request.roll_number)
-        
+
         if not profile or "error" in profile:
              return {
                 "status": "partial_success",

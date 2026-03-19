@@ -3,9 +3,9 @@ Trust Engine - Refactored with Single Responsibility Principle
 ENHANCED: Methods broken down for testability and maintainability
 """
 
+import hashlib
 import logging
 import math
-import hashlib
 from typing import Any
 
 from app.core.config import settings
@@ -297,12 +297,12 @@ class TrustEngine:
         # Fallback to registry check
         elif expected_context.get("registered_beacons"):
             registered_beacons = expected_context["registered_beacons"]
-            
+
             ble_verified = False
             for sample in ble_samples:
                 sample_id = sample.get("id") or sample.get("uuid")
                 hashed_sample_id = cls._hash_signal(sample_id)
-                
+
                 for reg_b in registered_beacons:
                     if reg_b.get("uuid_hash") == hashed_sample_id or reg_b.get("uuid") == sample_id:
                         min_rssi = reg_b.get("rssi_profile", {}).get("min", settings.BLE_RSSI_THRESHOLD)

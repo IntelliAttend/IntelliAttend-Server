@@ -1,5 +1,7 @@
 import asyncio
+
 from app.core.firebase import db
+
 
 async def get_doc():
     doc_id = '23n31a66q7'

@@ -5,10 +5,9 @@ Heuristic and pattern-based detection of proxy attendance attempts
 
 import logging
 from typing import Any
-from datetime import datetime
 
-from app.repositories.attendance_repository import AttendanceRepository
 from app.core.firebase import db
+from app.repositories.attendance_repository import AttendanceRepository
 
 logger = logging.getLogger(__name__)
 
@@ -33,15 +32,15 @@ class AnomalyDetectionService:
         """
         import asyncio
         flags = []
-        
+
         # Execute checks in parallel
         tasks = [
             AnomalyDetectionService._check_shared_device(session_id, device_fid, student_id),
             AnomalyDetectionService._check_gps_cloning(session_id, location_data, student_id)
         ]
-        
+
         results = await asyncio.gather(*tasks, return_exceptions=True)
-        
+
         is_shared = results[0] if not isinstance(results[0], Exception) else False
         is_gps_duplicate = results[1] if not isinstance(results[1], Exception) else False
 
@@ -62,7 +61,7 @@ class AnomalyDetectionService:
         """Check if this device ID has already been used for this session by another student"""
         if not device_fid:
             return False
-            
+
         # Query attendance for this session with this device_fid
         attendance_repo = AttendanceRepository()
         others = await attendance_repo.find_many(
@@ -71,7 +70,7 @@ class AnomalyDetectionService:
                 "device_fid": device_fid
             }
         )
-        
+
         # Filter out the current student (in case of retry)
         other_students = [a for a in others if a.get("student_id") != current_student_id]
         return len(other_students) > 0
@@ -81,10 +80,10 @@ class AnomalyDetectionService:
         """Check if multiple students have EXACT same GPS coordinates (sign of script/spoofing)"""
         if not location_data or "gps" not in location_data:
             return False
-            
+
         lat = location_data["gps"].get("latitude")
         lng = location_data["gps"].get("longitude")
-        
+
         if lat is None or lng is None:
             return False
 
@@ -95,10 +94,10 @@ class AnomalyDetectionService:
             .where("location_gps_latitude", "==", lat) \
             .where("location_gps_longitude", "==", lng) \
             .limit(5)
-            
+
         docs = []
         async for doc in query.stream():
             if doc.get("student_id") != current_student_id:
                 docs.append(doc)
-                
+
         return len(docs) > 0

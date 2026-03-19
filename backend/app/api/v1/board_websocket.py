@@ -5,9 +5,9 @@ URL: ws://<host>/ws/board?session_id={id}&token={jwt}
 
 import json
 import logging
+
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 
-from app.core.firebase import db
 from app.core.security import decode_token
 from app.services.websocket_manager import manager
 

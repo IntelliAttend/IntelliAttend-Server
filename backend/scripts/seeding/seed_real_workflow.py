@@ -8,6 +8,7 @@ sys.path.append(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(
 
 import firebase_admin
 from firebase_admin import firestore
+
 from app.core.firebase import initialize_firebase
 
 if not firebase_admin._apps:
@@ -110,12 +111,12 @@ def seed_real_workflow():
 
     # 7. Add Timetable Slot for TODAY (Sunday)
     # Today's day name
-    today_day = datetime.now().strftime('%A') 
+    today_day = datetime.now().strftime('%A')
     print(f"Adding slot for {today_day}...")
-    
+
     # Clean up old slots for this section and day to avoid duplicates during testing
     # (Optional, but good for repeatability)
-    
+
     db.collection('timetable_slots').add({
         'section_id': section_id,
         'day': today_day,

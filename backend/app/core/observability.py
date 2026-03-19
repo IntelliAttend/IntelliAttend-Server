@@ -1,24 +1,19 @@
 import logging
 import os
-from typing import Optional
 
 from fastapi import FastAPI
-from opentelemetry import trace
+from opentelemetry import metrics, trace
 from opentelemetry.exporter.otlp.proto.grpc.trace_exporter import OTLPSpanExporter
+from opentelemetry.exporter.prometheus import PrometheusMetricReader
 from opentelemetry.instrumentation.fastapi import FastAPIInstrumentor
+from opentelemetry.sdk.metrics import MeterProvider
 from opentelemetry.sdk.resources import SERVICE_NAME, Resource
 from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.sdk.trace.export import BatchSpanProcessor, ConsoleSpanExporter
 
-from opentelemetry import metrics
-from opentelemetry.sdk.metrics import MeterProvider
-from opentelemetry.sdk.metrics.export import PeriodicExportingMetricReader, ConsoleMetricExporter
-from opentelemetry.exporter.prometheus import PrometheusMetricReader
-from prometheus_client import start_http_server
-
 logger = logging.getLogger(__name__)
 
-def setup_observability(app: FastAPI, service_name: str, endpoint: Optional[str] = None):
+def setup_observability(app: FastAPI, service_name: str, endpoint: str | None = None):
     """
     Sets up OpenTelemetry tracing and instrumentation for the FastAPI application.
     
@@ -35,7 +30,7 @@ def setup_observability(app: FastAPI, service_name: str, endpoint: Optional[str]
 
         # Set up TracerProvider
         provider = TracerProvider(resource=resource)
-        
+
         # Add Exporters
         if endpoint:
             # OTLP Exporter for Jaeger/Grafana/Collector
@@ -58,7 +53,7 @@ def setup_observability(app: FastAPI, service_name: str, endpoint: Optional[str]
 
         # Instrument FastAPI
         FastAPIInstrumentor.instrument_app(app)
-        
+
         logger.info("✅ OpenTelemetry tracing & Prometheus metrics initialized for '%s'", service_name)
 
     except Exception as e:

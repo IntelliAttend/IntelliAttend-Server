@@ -4,7 +4,7 @@ Schedule Service - Fetch faculty schedules from Firestore
 
 from datetime import datetime
 
-from app.core.firebase import db, SERVER_TIMESTAMP
+from app.core.firebase import db
 
 
 class ScheduleService:
@@ -50,8 +50,9 @@ class ScheduleService:
             faculty_id: Faculty ID
             date: Date in YYYY-MM-DD format (defaults to today)
         """
-        from app.core.firebase import db
         import asyncio
+
+        from app.core.firebase import db
 
         # Parse date or use today
         if date:
@@ -70,27 +71,27 @@ class ScheduleService:
         )
 
         slots_stream = slots_query.stream()
-        
+
         slot_docs = []
         async for doc in slots_stream:
             slot_docs.append(doc)
 
         async def fetch_slot_details(slot_doc):
             slot_data = slot_doc.to_dict()
-            
+
             # Fetch details in parallel
             details_tasks = [
                 db.collection("subjects").document(slot_data["subject_id"]).get(),
                 db.collection("classrooms").document(slot_data["classroom_id"]).get(),
                 db.collection("sections").document(slot_data["section_id"]).get()
             ]
-            
+
             details_results = await asyncio.gather(*details_tasks)
-            
+
             subject_doc = details_results[0]
             classroom_doc = details_results[1]
             section_doc = details_results[2]
-            
+
             subject_data = subject_doc.to_dict() if subject_doc.exists else {}
             classroom_data = classroom_doc.to_dict() if classroom_doc.exists else {}
             section_data = section_doc.to_dict() if section_doc.exists else {}
@@ -162,7 +163,7 @@ class ScheduleService:
         Returns slot details if valid, raises exception otherwise
         """
         from fastapi import HTTPException, status
-        
+
         # Get slot
         slot_ref = db.collection("timetable_slots").document(slot_id)
         slot_doc = await slot_ref.get()

@@ -2,25 +2,24 @@
 import asyncio
 import os
 import sys
-import time
 
 # Add backend to sys.path
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from app.services.session_service import SessionService
-from app.core.firebase import db
+
 
 async def interactive_simulation():
     service = SessionService()
-    
+
     print("\n" + "="*50)
     print("🎓 INTELLIATTEND REAL-TIME WORKFLOW SIMULATOR")
     print("="*50)
-    
+
     # 1. Faculty Fingerprint Verification
     print("\n[STEP 1: FACULTY TERMINAL]")
     verified = input("👉 Faculty Fingerprint Verification (Enter 'true' to proceed): ").lower()
-    
+
     if verified != 'true':
         print("❌ Biometric verification failed. Aborting.")
         return
@@ -33,24 +32,24 @@ async def interactive_simulation():
         device_id="FACULTY_PHONE_001",
         biometric_verified=True
     )
-    
+
     session_id = session_result['session_id']
     generated_otp = session_result['otp']
-    
+
     print(f"✅ Session Created: {session_id}")
     print(f"🔑 DISPLAYING OTP ON FACULTY PHONE: {generated_otp}")
-    
+
     # 2. SmartBoard OTP Entry
     print("\n[STEP 2: SMARTBOARD TERMINAL]")
-    entered_otp = input(f"👉 Enter the OTP shown on Faculty Phone to link SmartBoard: ")
-    
+    entered_otp = input("👉 Enter the OTP shown on Faculty Phone to link SmartBoard: ")
+
     if entered_otp != generated_otp:
         print("❌ Invalid OTP. SmartBoard linking failed.")
         return
-        
+
     print("\n⏳ Verifying OTP and linking SmartBoard...")
     link_result = await service.verify_otp_and_mark_faculty(entered_otp)
-    
+
     print("\n" + "-"*30)
     print("📡 SMARTBOARD LINKED SUCCESSFULLY")
     print(f"🔑 Access Token: {link_result['access_token'][:30]}...")
@@ -59,18 +58,18 @@ async def interactive_simulation():
     print(f"👨‍🏫 Faculty: {link_result['faculty_name']}")
     print(f"📖 Course: {link_result['course_name']}")
     print("-"*30)
-    
+
     # 3. Server Verification
     print("\n[STEP 3: SERVER VERIFICATION]")
     confirm = input("👉 Does the SmartBoard data match the classroom records? (yes/no): ").lower()
-    
+
     if confirm != 'yes':
         print("❌ Data mismatch reported. Investigation required.")
         return
 
     print("\n✅ WORKFLOW VERIFIED: SYSTEM IS NOW BROADCASTING QR TOKENS.")
     print("📱 Student 'Balaseetharamanjaneyulu' can now mark attendance.")
-    
+
     # 4. Generate Student Payload
     print("\n[STEP 4: STUDENT PAYLOAD GENERATION]")
     print("Copy this JSON for your student device terminal simulation:")

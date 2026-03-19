@@ -1,6 +1,8 @@
 
 import asyncio
+
 from app.core.firebase import db
+
 
 async def run():
     docs = db.collection("classrooms").limit(1).stream()

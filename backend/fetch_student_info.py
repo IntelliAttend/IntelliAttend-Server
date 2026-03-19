@@ -1,24 +1,22 @@
 import asyncio
 import os
 import sys
-import json
-from datetime import datetime
 
 # Add project root to path to ensure imports work correctly
 sys.path.append(os.getcwd())
 
 # Import the core database and student service
-from app.core.firebase import db
 from app.services.student_service import StudentService
+
 
 async def fetch_student(roll_number: str):
     print(f"\n🔍 Fetching data for Roll Number: {roll_number.upper()}...")
     print("-" * 50)
-    
+
     try:
         # Call the unified service used by the mobile app
         profile = await StudentService.get_full_profile(roll_number)
-        
+
         if "error" in profile:
             print(f"❌ Error: {profile['error']}")
             return
@@ -31,11 +29,11 @@ async def fetch_student(roll_number: str):
         print(f"📅 Year/Sem: {profile.get('year_of_study', 'N/A')} / {profile.get('semester', 'N/A')}")
         print(f"🏫 Section: {section.get('section_name', 'N/A')} (ID: {profile.get('section_id', 'N/A')})")
         print(f"📍 Primary Classroom: {profile.get('primary_classroom', 'N/A')}")
-        
+
         print("\n👨‍👩‍👦 Emergency/Guardian Info:")
         print(f"   Name: {profile.get('guardian_name') or profile.get('parent_name', 'N/A')}")
         print(f"   Phone: {profile.get('guardian_phone') or profile.get('parent_phone', 'N/A')}")
-        
+
         # Display Schedule
         schedule = profile.get("today_schedule", [])
         print(f"\n📅 Today's Schedule ({len(schedule)} sessions):")

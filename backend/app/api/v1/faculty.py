@@ -7,22 +7,22 @@ from datetime import datetime, timedelta
 from fastapi import APIRouter, Depends, HTTPException, status
 
 from app.core.config import settings
+from app.core.firebase import db
 from app.core.security import role_checker
 from app.schemas.auth_schema import UserProfile
 from app.schemas.faculty_schema import (
+    FacultyCohort,
+    FacultyCohortsResponse,
+    FacultyScheduleResponse,
     LiveStatusResponse,
     OTPResponse,
     QRGenerateRequest,
     QRTokenResponse,
     SessionCreateRequest,
-    FacultyScheduleResponse,
-    FacultyCohortsResponse,
-    FacultyCohort,
 )
 from app.services.active_sessions_service import ActiveSessionsService
-from app.services.session_service import SessionService
 from app.services.schedule_service import ScheduleService
-from app.core.firebase import db
+from app.services.session_service import SessionService
 
 router = APIRouter()
 
@@ -46,18 +46,18 @@ async def get_faculty_cohorts(
     Get all unique cohorts (Year + Section + Subject) assigned to this faculty
     """
     faculty_id = current_user.id
-    
+
     # Query all slots for this faculty across all days
     slots_query = db.collection("timetable_slots").where("faculty_id", "==", faculty_id)
     slots_stream = slots_query.stream()
-    
+
     cohorts_map = {}
-    
+
     async for doc in slots_stream:
         data = doc.to_dict()
         # Create a unique key for the cohort
         key = f"{data['section_id']}_{data['subject_id']}"
-        
+
         if key not in cohorts_map:
             # Fetch names in parallel for efficiency
             import asyncio
@@ -66,10 +66,10 @@ async def get_faculty_cohorts(
                 db.collection("sections").document(data["section_id"]).get()
             ]
             details_results = await asyncio.gather(*details_tasks)
-            
+
             subject_data = details_results[0].to_dict() if details_results[0].exists else {}
             section_data = details_results[1].to_dict() if details_results[1].exists else {}
-            
+
             cohorts_map[key] = FacultyCohort(
                 year=section_data.get("year", 0),
                 section_id=data["section_id"],
@@ -78,7 +78,7 @@ async def get_faculty_cohorts(
                 subject_name=subject_data.get("name", "Unknown"),
                 subject_code=subject_data.get("code", "Unknown")
             )
-            
+
     return FacultyCohortsResponse(
         faculty_id=faculty_id,
         cohorts=list(cohorts_map.values())

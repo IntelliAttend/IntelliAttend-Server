@@ -88,16 +88,16 @@ DATA_B = {
 
 async def run():
     print("🚀 Starting data population for section ci_2025_b (CSE_AIML_B)...")
-    
+
     section_id = "ci_2025_b"
     room_id = "room_4209"
     class_id = "4209"
-    
+
     sections_coll = db.collection("sections")
     students_coll = db.collection("students")
     users_coll = db.collection("users")
     classrooms_coll = db.collection("classrooms")
-    
+
     # 1. Create/Update Classroom 4209
     print(f"📦 Preparing classroom {room_id}...")
     await classrooms_coll.document(room_id).set({
@@ -131,7 +131,7 @@ async def run():
 
     # Default values for students
     default_student_data = {
-        "class_id": class_id, 
+        "class_id": class_id,
         "department_id": "dept_ci_001",
         "semester": "II-Sem",
         "branch": "AIML",
@@ -145,12 +145,12 @@ async def run():
 
     created_count = 0
     print(f"👥 Processing {len(DATA_B['students'])} students...")
-    
+
     for roll_number, info in DATA_B["students"].items():
         # 3. Create/Update Student Record
         name = info["student_name"]
         attendance = float(info["attendance_percentage"])
-        
+
         student_data = default_student_data.copy()
         student_data.update({
             "roll_number": roll_number,
@@ -161,7 +161,7 @@ async def run():
             "created_at": datetime.now()
         })
         await students_coll.document(roll_number).set(student_data)
-        
+
         # 4. Create/Update User Record
         user_id = f"{roll_number}_user"
         user_data = {
@@ -174,12 +174,12 @@ async def run():
             "created_at": datetime.now()
         }
         await users_coll.document(user_id).set(user_data)
-        
+
         created_count += 1
         if created_count % 20 == 0:
             print(f"   Processed {created_count} students...")
 
-    print(f"\n📊 Final Summary for Section B:")
+    print("\n📊 Final Summary for Section B:")
     print(f"   Room Created: {room_id}")
     print(f"   Section Prepared: {section_id}")
     print(f"   Total Students Created/Updated: {created_count}")

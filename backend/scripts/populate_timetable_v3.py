@@ -1,7 +1,6 @@
 import asyncio
 import os
 import sys
-from datetime import datetime
 
 # Add project root to path
 sys.path.append(os.getcwd())
@@ -117,14 +116,14 @@ async def run():
     print("✅ Database cleared.")
 
     print("🚀 Populating normalized timetable slots...")
-    
+
     for entry in TIMETABLE_DATA["timetables"]:
         meta = entry["meta"]
         allocs = entry["allocations"]
         schedule = entry["schedule"]
         sec_id = meta["sec_id"]
         room_id = f"room_{meta['room']}"
-        
+
         print(f"   Processing Section: {sec_id}")
 
         for day, aliases in schedule.items():
@@ -133,12 +132,12 @@ async def run():
                 if alias in allocs:
                     sub_id, faculty_names = allocs[alias]
                     start_t, end_t = SLOT_TIMES[slot_num]
-                    
+
                     # Convert names to IDs
                     faculty_ids = [f"faculty_{slugify(name)}" for name in faculty_names if name != "H&S"]
-                    
+
                     slot_id = f"slot_{sec_id}_{day[:3].lower()}_{slot_num}"
-                    
+
                     doc_data = {
                         "section_id": sec_id,
                         "classroom_id": room_id,
@@ -150,7 +149,7 @@ async def run():
                         "faculty_ids": faculty_ids,
                         "is_lab": False # Theory slots
                     }
-                    
+
                     await slots_ref.document(slot_id).set(doc_data)
 
     print("\n📊 Final Summary:")

@@ -7,6 +7,7 @@ sys.path.append(os.getcwd())
 
 from app.core.firebase import db
 
+
 async def run():
     print("--- Device Registry (Sample) ---")
     async for doc in db.collection("device_registry").limit(5).stream():

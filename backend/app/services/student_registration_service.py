@@ -24,7 +24,7 @@ class StudentRegistrationService:
         # Normalize roll number and create email
         normalized_roll = roll_number.strip().lower()
         email = f"{normalized_roll}@mrcet.ac.in"
-        
+
         otp = "".join(random.choices(string.digits, k=6))
         expiry = datetime.utcnow() + timedelta(minutes=10)
 
@@ -100,7 +100,7 @@ class StudentRegistrationService:
         normalized_roll = roll_number.strip().lower()
         logger.info("🏁 Starting registration completion for: %s", normalized_roll)
         logger.debug("Device ID: %s, Fingerprint: %s", device_id, device_fingerprint)
-        
+
         try:
             student_ref = db.collection("students").document(normalized_roll)
             student_doc = await student_ref.get()
@@ -117,7 +117,7 @@ class StudentRegistrationService:
 
             data = student_doc.to_dict()
             logger.debug("Student document found. Current data: %s", {k:v for k,v in data.items() if 'otp' not in k})
-            
+
             if not data.get("otp_verified"):
                 logger.error("❌ OTP NOT VERIFIED for student %s", normalized_roll)
                 raise HTTPException(status_code=400, detail="OTP not verified")
@@ -135,7 +135,7 @@ class StudentRegistrationService:
                 "account_status": "ACTIVE",
                 "updated_at": datetime.utcnow(),
             }
-            
+
             logger.info("💾 Writing to 'students' collection...")
             await student_ref.set(update_payload, merge=True)
 
@@ -152,10 +152,10 @@ class StudentRegistrationService:
                 },
                 merge=True,
             )
-            
+
             logger.info("✅ Registration SUCCESSFUL for student %s", normalized_roll)
             return True
-            
+
         except Exception as e:
             logger.exception("🔥 CRITICAL FAILURE in complete_registration for %s: %s", normalized_roll, str(e))
             raise

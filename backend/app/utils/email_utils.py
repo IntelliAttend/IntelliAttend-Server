@@ -1,7 +1,8 @@
-import smtplib
 import logging
-from email.mime.text import MIMEText
+import smtplib
 from email.mime.multipart import MIMEMultipart
+from email.mime.text import MIMEText
+
 from app.core.config import settings
 
 logger = logging.getLogger(__name__)
@@ -48,7 +49,7 @@ async def send_otp_email(recipient_email: str, otp: str, subject: str = "Intelli
             server.starttls() # Secure the connection
             server.login(settings.SMTP_USER, settings.SMTP_PASSWORD)
             server.sendmail(settings.SMTP_USER, recipient_email, message.as_string())
-        
+
         logger.info("Successfully sent OTP email to %s", recipient_email)
         return True
     except Exception as e:

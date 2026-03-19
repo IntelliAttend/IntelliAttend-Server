@@ -5,7 +5,7 @@ Refactored from monolithic controller to clean service orchestration
 
 import logging
 
-from fastapi import APIRouter, Depends, HTTPException, Request, status, BackgroundTasks
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, status
 
 from app.core.config import settings
 from app.core.limiter import limiter
@@ -16,10 +16,8 @@ from app.services.attendance_service import AttendanceService
 from app.services.device_service import DeviceService
 from app.services.play_integrity_service import PlayIntegrityService
 from app.services.session_service import SessionService
-from app.services.token_validator import TokenValidator
 from app.services.trust_engine import TrustEngine
 from app.services.warehouse_service import WarehouseService
-from app.core.observability import trust_score_gauge, trust_validation_duration
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -50,7 +48,7 @@ async def mock_scan_test(
     """
     import asyncio
     await asyncio.sleep(0.017) # Simulate 17ms target latency
-    
+
     return AttendanceSubmissionResponse(
         success=True,
         message="MOCK: High-speed validation successful",
@@ -92,12 +90,12 @@ async def submit_attendance(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail={"error_code": "IDENTITY_MISMATCH", "message": "Cannot submit attendance for another student"},
             )
-        
+
         # 1. NONCE & REPLAY PROTECTION (The Gate)
         from app.utils.nonce_validator import NonceValidator
         if submission.integrity_nonce:
             await NonceValidator.validate_integrity_nonce(submission.integrity_nonce, current_user.id)
-        
+
         # 2. GET SESSION & VERIFY ACTIVE
         session = await session_service.get_and_verify_active_session(submission.session_id)
 
@@ -122,13 +120,12 @@ async def submit_attendance(
         validation_results = await asyncio.gather(*validation_tasks)
 
         # 5. VALIDATE QR TOKEN (TOTP refresh window)
-        import time
         from app.utils.totp_validator import TOTPValidator
-        
+
         # Use provided scan timestamp (Unix ms)
         scan_ts_ms = submission.timestamp
         session_secret = session.get("session_secret")
-        
+
         qr_valid = False
         if session_secret:
             qr_valid = TOTPValidator.validate_token(
@@ -165,7 +162,7 @@ async def submit_attendance(
                 "calibration_mode": session.get("calibration_mode", False),
             },
         )
-        
+
         # 7. RECORD ATTENDANCE (Flattened Log)
         attendance_record = await attendance_service.record_attendance(
             student_id=submission.student_id,
@@ -178,14 +175,14 @@ async def submit_attendance(
         # 8. Trigger WebSocket Notification (Real-time update for SmartBoard)
         from app.api.v1.websocket import notify_attendance_marked
         background_tasks.add_task(
-            notify_attendance_marked, 
-            submission.session_id, 
+            notify_attendance_marked,
+            submission.session_id,
             current_user.name
         )
 
         # 9. Async Warehouse Ingestion (Layer 3)
         background_tasks.add_task(
-            WarehouseService.ingest_attendance_event, 
+            WarehouseService.ingest_attendance_event,
             {**attendance_record, "verification_data": submission.proximity_data}
         )
 

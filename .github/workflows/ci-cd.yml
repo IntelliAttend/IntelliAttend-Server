@@ -36,6 +36,7 @@ jobs:
       - name: Run Tests (Pytest)
         env:
           # Mock environment for CI (Avoids real Firebase calls if tests are unit)
+          PYTHONPATH: .
           JWT_SECRET: "ci-testing-secret-key-minimum-32-chars"
           DEBUG: "true"
           FIREBASE_PROJECT_ID: "intelliattend-test"

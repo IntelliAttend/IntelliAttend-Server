@@ -8,9 +8,9 @@ sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from app.core.firebase import db
 
+
 async def check():
     doc = await db.collection("rooms").document("CI-301").get()
-    import json
     # Convert SERVER_TIMESTAMP or other non-serializable objects
     data = doc.to_dict()
     for k, v in data.items():

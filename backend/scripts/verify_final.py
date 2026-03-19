@@ -7,6 +7,7 @@ sys.path.append(os.getcwd())
 
 from app.core.firebase import db
 
+
 async def run():
     doc = await db.collection("students").document("23N31A6645").get()
     if doc.exists:

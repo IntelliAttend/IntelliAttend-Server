@@ -21,7 +21,7 @@ API_BASE = "http://localhost:8000/api/v1"
 
 async def setup_test_data():
     print("🌱 Setting up test data for attendance flow (Roll Number Centric)...")
-    
+
     # 1. Initialize Firebase
     try:
         initialize_firebase()
@@ -84,14 +84,14 @@ def generate_qr_token(session_id: str, secret_key: str):
     payload = {"sid": session_id, "ts": timestamp}
     payload_json = json.dumps(payload, separators=(",", ":"))
     payload_b64 = base64.urlsafe_b64encode(payload_json.encode("utf-8")).decode("utf-8").rstrip("=")
-    
+
     # Sign
     key = secret_key.encode("utf-8")
     message = payload_b64.encode("utf-8")
     computed_bytes = hmac.new(key, message, hashlib.sha256).digest()
     computed_b64 = base64.urlsafe_b64encode(computed_bytes).decode("utf-8")
     signature = computed_b64[:16]
-    
+
     return f"IATT::{payload_b64}::{signature}"
 
 async def run_test():
@@ -103,14 +103,14 @@ async def run_test():
         "password": password,
         "role": "student"
     }
-    
+
     try:
         res = requests.post(f"{API_BASE}/auth/login", json=login_payload)
         res.raise_for_status()
         data = res.json()
         token = data["access_token"]
         print("✅ Student Authenticated via Roll Number")
-        
+
         # Verify if the token contains the Roll Number as 'sub'
         # (This is just for our verification, real app doesn't need to decode)
         import jose.jwt

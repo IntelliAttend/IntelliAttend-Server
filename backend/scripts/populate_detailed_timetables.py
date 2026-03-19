@@ -127,23 +127,23 @@ def slugify(text):
 
 async def run():
     print("🚀 Starting Detailed Timetable Population...")
-    
+
     for tt in TIMETABLE_DATA["timetables"]:
         meta = tt["class_metadata"]
         allocs = tt["course_allocations"]
         weekly = tt["weekly_schedule"]
         sec_id = meta["internal_section_id"]
-        
+
         print(f"\nProcessing Section: {sec_id}")
-        
+
         # 1. Update Faculty & Create ID mapping
         alias_to_subject = {}
         alias_to_faculty = {}
-        
+
         for alloc in allocs:
             f_name = alloc["faculty_name"]
             f_id = f"faculty_{slugify(f_name)}"
-            
+
             # Subject
             sub_id = alloc["subject_code"]
             await db.collection("subjects").document(sub_id).set({
@@ -154,7 +154,7 @@ async def run():
                 "academic_year": 3,
                 "created_at": datetime.now()
             }, merge=True)
-            
+
             # Faculty
             if f_name != "H&S":
                 await db.collection("faculty").document(f_id).set({
@@ -166,16 +166,16 @@ async def run():
                     "status": "active",
                     "created_at": datetime.now()
                 }, merge=True)
-            
+
             if alloc["schedule_alias"]:
                 alias_to_subject[alloc["schedule_alias"]] = sub_id
                 alias_to_faculty[alloc["schedule_alias"]] = f_id
-                
+
         # 2. Update Section Meta
         cic = meta["class_in_charge"]
         cic_id = f"faculty_{slugify(cic['faculty_name'])}"
         room_id = f"room_{meta['allocated_room_id']}" if meta['allocated_room_id'] else None
-        
+
         section_updates = {
             "class_teacher_id": cic_id,
             "class_teacher_name": cic["faculty_name"],
@@ -183,7 +183,7 @@ async def run():
         }
         if room_id:
             section_updates["default_classroom_id"] = room_id
-            
+
         await db.collection("sections").document(sec_id).update(section_updates)
 
         # 3. Clear and Populate Timetable Slots
@@ -191,18 +191,18 @@ async def run():
         existing_slots = db.collection("timetable_slots").where("section_id", "==", sec_id).stream()
         async for slot in existing_slots:
             await db.collection("timetable_slots").document(slot.id).delete()
-            
+
         for day, slots in weekly.items():
             for slot_num, alias in slots.items():
                 # Cleanup alias if needed (some had IOT & A)
                 alias = "IOTA" if alias == "IOT & A" else alias
                 alias = "PSD" if alias == "PDS" else alias
-                
+
                 if alias in alias_to_subject:
                     sub_id = alias_to_subject[alias]
                     fac_id = alias_to_faculty[alias]
                     start_t, end_t = SLOT_TIMES[slot_num]
-                    
+
                     slot_id = f"slot_{sec_id}_{day[:3].lower()}_{slot_num}"
                     await db.collection("timetable_slots").document(slot_id).set({
                         "section_id": sec_id,

@@ -31,7 +31,7 @@ async def run():
             found_count += 1
             data = doc.to_dict()
             print(f"Found {roll}: Section {data.get('section_id')}, Name {data.get('name')}")
-    
+
     print(f"\nSummary: Found {found_count} of {len(STUDENTS_B)} roll numbers in students collection.")
 
 if __name__ == "__main__":

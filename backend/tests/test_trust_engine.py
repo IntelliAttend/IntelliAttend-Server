@@ -13,6 +13,7 @@ os.environ['DATABASE_URL'] = 'sqlite:///:memory:'
 os.environ['GOOGLE_APPLICATION_CREDENTIALS'] = os.path.join(os.getcwd(), 'intelliattend-a2564-firebase-adminsdk-fbsvc-7f2846438c.json')
 
 import asyncio
+
 import pytest
 
 from app.services.trust_engine import TrustEngine

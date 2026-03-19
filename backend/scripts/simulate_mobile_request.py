@@ -3,21 +3,21 @@ import asyncio
 import os
 import sys
 import time
+
 import httpx
-from datetime import datetime, UTC
 
 # Add backend to sys.path
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+from app.core.firebase import db
 from app.core.security import create_access_token
 from app.services.session_service import SessionService
 from app.utils.totp_validator import TOTPValidator
-from app.core.config import settings
-from app.core.firebase import db
+
 
 async def simulate():
     print("📱 Starting Mobile Request Simulation...")
-    
+
     # 0. Fix campus document for high-trust validation
     campus_id = "mrcet_main"
     print(f"📍 Fixing campus document: {campus_id}...")
@@ -69,7 +69,7 @@ async def simulate():
         slot_id=None
     )
     session_id = session_result['session_id']
-    
+
     # Update session to use our test room and expected location
     await db.collection("sessions").document(session_id).update({
         "classroom_id": room_id,
@@ -81,17 +81,17 @@ async def simulate():
             "radius_meters": 100
         }
     })
-    
+
     # Fetch session details to get the secret
     session_details = await session_service.get_session_details(session_id)
     session_secret = session_details.get('session_secret')
-    
+
     if not session_secret:
         print("❌ Error: session_secret not found in session details")
         return
 
     print(f"✅ Session Created: {session_id}")
-    
+
     # 2. Generate JWT for student 23N31A6645
     print("🔐 Generating student JWT...")
     student_id = "23N31A6645"
@@ -104,19 +104,19 @@ async def simulate():
         "section_id": "ci_2025_a"
     }
     access_token = create_access_token(token_data)
-    print(f"✅ JWT Generated")
+    print("✅ JWT Generated")
 
     # 2a. Register Device Fingerprint
     print("📱 Registering device fingerprint...")
-    from app.services.device_service import DeviceService
     from app.repositories.user_repository import StudentRepository
+    from app.services.device_service import DeviceService
     device_service = DeviceService()
     student_repo = StudentRepository()
-    
+
     raw_fingerprint = "simulation_device_12345"
     # Use the same hashing logic as the service
     hashed_fingerprint = DeviceService._hash_device_fingerprint(raw_fingerprint, student_id)
-    
+
     # Update student record to match this device
     await student_repo.update(student_id, {"registered_device_fingerprint": hashed_fingerprint})
     print(f"✅ Device Registered: {hashed_fingerprint[:10]}...")
@@ -165,7 +165,7 @@ async def simulate():
             headers={"Authorization": f"Bearer {access_token}"},
             timeout=10.0
         )
-    
+
     print("\n" + "="*50)
     print("🏁 SIMULATION RESULT")
     print("="*50)

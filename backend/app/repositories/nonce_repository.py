@@ -4,16 +4,15 @@ Nonce Repository - Tracks used nonces to prevent replay attacks
 
 import logging
 from datetime import datetime, timedelta
-from typing import Any
 
-from app.core.firebase import db, SERVER_TIMESTAMP
+from app.core.firebase import SERVER_TIMESTAMP
 from app.repositories.base_repository import BaseRepository
 
 logger = logging.getLogger(__name__)
 
 class NonceRepository(BaseRepository):
     """Repository for managing nonces and preventing replays"""
-    
+
     collection_name = "used_nonces"
 
     async def is_nonce_used(self, nonce: str, scope: str) -> bool:
@@ -42,14 +41,14 @@ class NonceRepository(BaseRepository):
         """
         doc_id = f"{scope}_{nonce}"
         expiry = datetime.utcnow() + timedelta(hours=expires_in_hours)
-        
+
         await self.create({
             "nonce": nonce,
             "scope": scope,
             "used_at": SERVER_TIMESTAMP,
             "expires_at": expiry
         }, doc_id=doc_id)
-        
+
         logger.debug(f"Nonce marked as used: {doc_id}")
 
     async def cleanup_expired_nonces(self):
@@ -57,14 +56,14 @@ class NonceRepository(BaseRepository):
         now = datetime.utcnow()
         expired_query = self.db.collection(self.collection_name) \
             .where("expires_at", "<", now)
-            
+
         # We process in batches for efficiency
         docs = expired_query.limit(100).stream()
         deleted = 0
         async for doc in docs:
             await doc.reference.delete()
             deleted += 1
-            
+
         if deleted > 0:
             logger.info(f"Cleaned up {deleted} expired nonces")
         return deleted

@@ -5,13 +5,11 @@ OTP Service - Handles generation and verification of 6-digit PINs using Firestor
 import logging
 import secrets
 import string
-from datetime import datetime, timedelta, timezone
-from typing import Any
+from datetime import UTC, datetime, timedelta
 
 from app.core.firebase import db
 
 logger = logging.getLogger(__name__)
-from app.core.firebase import db
 from app.utils.email_utils import send_otp_email
 
 logger = logging.getLogger(__name__)
@@ -28,7 +26,7 @@ class OTPService:
         otp = "".join(secrets.choice(string.digits) for _ in range(6))
 
         # Set expiry (10 minutes)
-        expiry = datetime.now(timezone.utc) + timedelta(minutes=10)
+        expiry = datetime.now(UTC) + timedelta(minutes=10)
 
         otp_data = {
             "user_id": user_id,
@@ -37,7 +35,7 @@ class OTPService:
             "purpose": purpose,
             "expiry": expiry,
             "used": False,
-            "created_at": datetime.now(timezone.utc)
+            "created_at": datetime.now(UTC)
         }
 
         # Use a deterministic ID to ensure only one active OTP per user/purpose
@@ -70,20 +68,20 @@ class OTPService:
         doc_id = f"{user_id}_{purpose}".lower()
         otp_ref = db.collection(OTPService.COLLECTION_OTPS).document(doc_id)
         doc = await otp_ref.get()
-        
+
         if not doc.exists:
             return False
-            
+
         data = doc.to_dict()
-        
+
         if data.get("used") or data.get("otp") != otp:
             return False
-            
+
         # Check expiry
         expiry = data.get("expiry")
-        if expiry < datetime.now(timezone.utc):
+        if expiry < datetime.now(UTC):
             return False
-            
+
         # Success: Mark as used
         await otp_ref.update({"used": True})
         return True

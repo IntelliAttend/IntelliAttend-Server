@@ -4,7 +4,8 @@ Pydantic schemas for student endpoints
 
 from datetime import time
 
-from pydantic import BaseModel, EmailStr, Field, field_validator, ConfigDict
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
+
 
 class StudentProfile(BaseModel):
     """
@@ -27,7 +28,7 @@ class StudentProfile(BaseModel):
     attendance_percentage: float = 0.0
     is_registered: bool = False
     profile_pic_url: str | None = None
-    
+
     @field_validator("roll_number", "student_id", mode="before")
     @classmethod
     def normalize_roll(cls, v):

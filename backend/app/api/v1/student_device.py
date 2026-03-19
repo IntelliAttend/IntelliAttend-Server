@@ -5,11 +5,11 @@ Endpoints for students to manage their device binding
 
 from typing import Any
 
-from app.core.security import role_checker
-from app.schemas.auth_schema import UserProfile
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
+from app.core.security import role_checker
+from app.schemas.auth_schema import UserProfile
 from app.services.device_service import DeviceService
 from app.services.security_audit_service import SecurityAuditService
 

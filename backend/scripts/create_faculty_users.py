@@ -16,27 +16,27 @@ def slugify(text):
 
 async def run():
     print("🚀 Creating User accounts for all Faculty members...")
-    
+
     faculty_coll = db.collection("faculty")
     users_coll = db.collection("users")
-    
+
     faculty_docs = faculty_coll.stream()
     created_count = 0
     existing_count = 0
-    
+
     async for doc in faculty_docs:
         fac_data = doc.to_dict()
         fac_id = doc.id
         name = fac_data.get("name", "Unknown")
-        
+
         # Construct consistent email and user ID
         user_id = f"{fac_id}_user"
         email_prefix = slugify(name)
         email = f"{email_prefix}@mrcet.ac.in"
-        
+
         # Check if user already exists
         user_doc = await users_coll.document(user_id).get()
-        
+
         if not user_doc.exists:
             await users_coll.document(user_id).set({
                 "id": user_id,
@@ -53,7 +53,7 @@ async def run():
         else:
             existing_count += 1
 
-    print(f"\n📊 Faculty Auth Summary:")
+    print("\n📊 Faculty Auth Summary:")
     print(f"   Created: {created_count}")
     print(f"   Existing: {existing_count}")
     print(f"   Total Faculty Users: {created_count + existing_count}")

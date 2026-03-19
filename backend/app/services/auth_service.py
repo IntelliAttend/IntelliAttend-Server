@@ -13,15 +13,15 @@ from app.core.config import settings
 from app.core.security import (
     create_access_token,
     create_refresh_token,
-    verify_password,
-    get_password_hash,
     decode_token,
+    get_password_hash,
+    verify_password,
 )
-from app.repositories.user_repository import StudentRepository, UserRepository
+from app.repositories.user_repository import UserRepository
 from app.schemas.auth_schema import FirebaseLoginRequest, LoginRequest, TokenResponse
 from app.services.audit_service import AuditService
-from app.services.student_service import StudentService
 from app.services.otp_service import OTPService
+from app.services.student_service import StudentService
 
 logger = logging.getLogger(__name__)
 
@@ -119,7 +119,7 @@ class AuthService:
 
         uid = decoded_token.get("uid")
         email = decoded_token.get("email")
-        
+
         user_data = {
             "email": email,
             "role": login_data.role,
@@ -179,10 +179,10 @@ class AuthService:
         payload = decode_token(refresh_token)
         if payload.get("type") != "refresh":
             raise HTTPException(status_code=401, detail="Invalid refresh token")
-            
+
         user_id = payload.get("sub")
         role = payload.get("role")
-        
+
         token_data = {"sub": user_id, "role": role, "id": user_id}
         if payload.get("section_id"):
             token_data["section_id"] = payload.get("section_id")
@@ -198,7 +198,7 @@ class AuthService:
     async def initiate_password_reset(username: str, email: str) -> bool:
         """Initiate password reset: Generate a 6-digit PIN."""
         user_repo = UserRepository()
-        
+
         # Try finding user
         user_data = await user_repo.get_by_id(username)
         if not user_data:
@@ -216,7 +216,7 @@ class AuthService:
         # Generate 6-digit PIN using original document ID or roll number
         primary_id = user_data.get("id") # Always has 'id' from BaseRepository
         await OTPService.generate_otp(primary_id, email, purpose="password_reset")
-        
+
         return True
 
     @staticmethod
@@ -226,12 +226,12 @@ class AuthService:
         user_data = await user_repo.get_by_id(username)
         if not user_data:
             user_data = await user_repo.get_user_by_roll_number(username)
-        
+
         if not user_data:
             return None
-            
+
         primary_id = user_data.get("id")
-        
+
         if await OTPService.verify_otp(primary_id, otp, purpose="password_reset"):
             return create_access_token(
                 data={"sub": primary_id, "type": "password_reset_action"},
@@ -247,15 +247,15 @@ class AuthService:
             if payload.get("type") != "password_reset_action":
                 logger.error(f"RESET_FAILED: Invalid token type {payload.get('type')}")
                 return False
-                
+
             user_id = payload.get("sub")
             logger.info(f"RESET_DEBUG: Attempting update for user_id: {user_id}")
             user_repo = UserRepository()
-            
+
             # Update password hash
             hashed_password = get_password_hash(new_password)
             await user_repo.update_user(user_id, {"password_hash": hashed_password})
-            
+
             logger.info(f"RESET_SUCCESS: Password updated for user {user_id}")
             return True
         except Exception as e:

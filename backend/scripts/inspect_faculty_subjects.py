@@ -7,6 +7,7 @@ sys.path.append(os.getcwd())
 
 from app.core.firebase import db
 
+
 async def run():
     print("--- Current Faculty (Sample) ---")
     async for doc in db.collection("faculty").limit(5).stream():

@@ -2,10 +2,11 @@
 """
 Direct SQL approach to create test session (bypasses ORM schema issues)
 """
-import mysql.connector
-from datetime import datetime, timedelta
 import random
 import string
+from datetime import datetime, timedelta
+
+import mysql.connector
 
 # Database connection
 conn = mysql.connector.connect(
@@ -44,7 +45,7 @@ try:
     VALUES 
     (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
     """
-    
+
     values = (
         session_id,
         otp,
@@ -57,11 +58,11 @@ try:
         now,  # created_at
         now   # updated_at
     )
-    
+
     cursor.execute(query, values)
     conn.commit()
-    
-    print(f"✅ Session created successfully!")
+
+    print("✅ Session created successfully!")
     print("="*60)
     print(f"Session ID: {session_id}")
     print(f"OTP: {otp}")
@@ -69,19 +70,19 @@ try:
     print("="*60)
     print("\n📋 TESTING INSTRUCTIONS:")
     print(f"1. Update main.js line 131 to use: '{session_id}'")
-    print(f"2. Reload http://localhost:8080/index.html")
-    print(f"3. Type anything in OTP field and click Verify")
-    print(f"4. Click START SESSION")
-    print(f"5. Watch backend terminal for encrypted tokens!")
+    print("2. Reload http://localhost:8080/index.html")
+    print("3. Type anything in OTP field and click Verify")
+    print("4. Click START SESSION")
+    print("5. Watch backend terminal for encrypted tokens!")
     print("="*60 + "\n")
-    
+
     # Save to file
     with open('/tmp/test_session.txt', 'w') as f:
         f.write(f"SESSION_ID={session_id}\n")
         f.write(f"OTP={otp}\n")
-    
-    print(f"✅ Session info saved to /tmp/test_session.txt\n")
-    
+
+    print("✅ Session info saved to /tmp/test_session.txt\n")
+
 except Exception as e:
     print(f"❌ Error: {e}")
     import traceback

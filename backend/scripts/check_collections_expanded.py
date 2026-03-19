@@ -8,6 +8,7 @@ sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from app.core.firebase import db
 
+
 async def check():
     print("Checking collections...")
     collections = [

@@ -5,9 +5,9 @@ Implements HMAC-SHA256 validation with a custom 3.5s sliding window.
 
 import hashlib
 import hmac
-import math
 import logging
-from datetime import datetime, UTC
+import math
+from datetime import UTC, datetime
 
 logger = logging.getLogger(__name__)
 
@@ -19,9 +19,9 @@ class TOTPValidator:
     Epoch Window: 3500ms
     Validity: Sliding window of 3 slots (T-1, T, T+1)
     """
-    
+
     WINDOW_SIZE_MS = 3500  # 3.5 seconds
-    
+
     @staticmethod
     def _calculate_epoch(timestamp_ms: int) -> int:
         """Calculate the current epoch window index"""
@@ -36,7 +36,7 @@ class TOTPValidator:
         epoch = TOTPValidator._calculate_epoch(timestamp_ms)
         message = str(epoch).encode("utf-8")
         key = secret.encode("utf-8")
-        
+
         signature = hmac.new(key, message, hashlib.sha256).hexdigest()
         return signature
 
@@ -58,19 +58,19 @@ class TOTPValidator:
 
         if current_timestamp_ms is None:
             current_timestamp_ms = int(datetime.now(UTC).timestamp() * 1000)
-            
+
         current_epoch = TOTPValidator._calculate_epoch(current_timestamp_ms)
-        
+
         # Check T-1, T, T+1
         for offset in [-1, 0, 1]:
             epoch = current_epoch + offset
             message = str(epoch).encode("utf-8")
             key = secret.encode("utf-8")
-            
+
             expected_signature = hmac.new(key, message, hashlib.sha256).hexdigest()
-            
+
             # Use hmac.compare_digest for timing attack protection
             if hmac.compare_digest(expected_signature, token):
                 return True
-                
+
         return False

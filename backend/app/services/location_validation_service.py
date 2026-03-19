@@ -102,7 +102,7 @@ class LocationValidationService:
         import asyncio
 
         tasks = []
-        
+
         # Task 1: Campus Validation
         if campus_id and gps_coords:
             tasks.append(CampusService.validate_point_in_campus(
@@ -133,7 +133,7 @@ class LocationValidationService:
 
         # Execute all validation tasks in parallel
         task_results = await asyncio.gather(*tasks, return_exceptions=True)
-        
+
         campus_validation = task_results[0]
         building_validation = task_results[1]
         registered_wifis = task_results[2]
@@ -169,7 +169,7 @@ class LocationValidationService:
                     matched_ap = ap
                     wifi_verified = True
                     break
-            
+
             result["layers"]["wifi"] = {
                 "bssid": wifi_bssid,
                 "valid": wifi_verified,
@@ -197,7 +197,7 @@ class LocationValidationService:
                             "rssi": sample.get("rssi"),
                         })
                         ble_verified = True
-            
+
             result["layers"]["ble"] = {
                 "valid": ble_verified,
                 "registered_count": len(registered_beacons),
@@ -257,7 +257,7 @@ class LocationValidationService:
             room = room_doc.to_dict()
 
         context = {"room": room}
-        
+
         import asyncio
         tasks = []
         task_keys = []
@@ -281,13 +281,13 @@ class LocationValidationService:
         # Fetch infrastructure
         tasks.append(InfrastructureService.get_wifi_by_location(room_id))
         task_keys.append("registered_wifis")
-        
+
         tasks.append(InfrastructureService.get_beacons_by_location(room_id))
         task_keys.append("registered_beacons")
 
         # Execute all in parallel
         results = await asyncio.gather(*tasks, return_exceptions=True)
-        
+
         for key, result in zip(task_keys, results):
             if not isinstance(result, Exception):
                 context[key] = result

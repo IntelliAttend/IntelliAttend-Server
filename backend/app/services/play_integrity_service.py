@@ -3,13 +3,10 @@ Play Integrity Validation Service
 Validates Google Play Integrity tokens with cryptographic nonce binding
 """
 
-import hashlib
 import logging
 import os
-from typing import Any
 
 from googleapiclient.discovery import build
-from google.oauth2 import service_account
 
 logger = logging.getLogger(__name__)
 
@@ -78,7 +75,7 @@ class PlayIntegrityService:
 
             # Determine if we should block based on policy
             from app.core.config import settings
-            
+
             should_block = not valid
             if settings.ROOTED_DEVICE_POLICY == "ALLOW_ALL":
                 should_block = False

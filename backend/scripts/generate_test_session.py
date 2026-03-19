@@ -1,8 +1,8 @@
 
 import asyncio
-import json
+
 from app.services.session_service import SessionService
-from app.core.firebase import db
+
 
 async def generate():
     service = SessionService()
@@ -12,7 +12,7 @@ async def generate():
         course_id="R22A6602",
         slot_id=None
     )
-    
+
     # Enrich with some test data if needed
     session_id = result['session_id']
     print("\n" + "="*50)
@@ -21,11 +21,11 @@ async def generate():
     print(f"STATION URL:  http://{get_local_ip()}:8000")
     print(f"OTP CODE:     {result['otp']}")
     print(f"SESSION ID:   {session_id}")
-    print(f"COURSE:       Machine Learning (R22A6602)")
-    print(f"FACULTY:      Dr. Kannaiah")
+    print("COURSE:       Machine Learning (R22A6602)")
+    print("FACULTY:      Dr. Kannaiah")
     print("="*50)
     print("\nNext Steps for your SmartBoard Computer:")
-    print(f"1. Open your SmartBoard app/portal.")
+    print("1. Open your SmartBoard app/portal.")
     print(f"2. Point the API Base URL to: http://{get_local_ip()}:8000")
     print(f"3. Enter the OTP: {result['otp']}")
     print("="*50 + "\n")

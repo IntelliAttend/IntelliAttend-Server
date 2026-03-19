@@ -4,16 +4,15 @@ Session service for managing attendance sessions
 
 import logging
 import secrets
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from cachetools import TTLCache
 from fastapi import HTTPException, status
 
+from app.core.security import create_access_token
 from app.repositories.session_repository import SessionRepository
 from app.schemas.auth_schema import UserProfile
-
-from app.core.security import create_access_token
-from datetime import datetime, UTC, timedelta
 
 logger = logging.getLogger(__name__)
 
@@ -84,7 +83,7 @@ class SessionService:
         if board_mac and expected_mac and board_mac != expected_mac:
             logger.error(f"MAC Mismatch for session {session_id}: expected {expected_mac}, got {board_mac}")
             raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN, 
+                status_code=status.HTTP_403_FORBIDDEN,
                 detail={
                     "error_code": "UNAUTHORIZED_HARDWARE",
                     "message": f"Hardware MAC mismatch. Expected {expected_mac}"
@@ -94,7 +93,7 @@ class SessionService:
         # Update session to mark it as "linked to SmartBoard"
         await self.session_repo.update(
             session_id, {
-                "smartboard_linked": True, 
+                "smartboard_linked": True,
                 "smartboard_link_time": SERVER_TIMESTAMP,
                 "linked_board_mac": board_mac
             }
@@ -187,12 +186,12 @@ class SessionService:
                     "name": s_data.get("name"),
                     "roll_number": s_data.get("roll_number")
                 })
-        
+
         total_students = len(roster)
 
         # Calculate scheduled end time (default 1 hour for now, or from slot)
         scheduled_end = session_data.get("scheduled_end")
-        
+
         # Ensure it's a string
         if scheduled_end:
             if hasattr(scheduled_end, "isoformat"): # It's a datetime
@@ -216,7 +215,7 @@ class SessionService:
             "access_token": access_token,
             "scheduled_end_time": scheduled_end,
             "roster_count": total_students,
-            "roster": roster, 
+            "roster": roster,
             "context": {
                 "faculty": faculty_profile,
                 "classroom": classroom_info,
@@ -242,10 +241,10 @@ class SessionService:
         Used by SmartBoard to recover state after refresh/crash.
         """
         from app.core.firebase import db
-        
+
         # Query for active sessions in this room
         sessions = await self.session_repo.find_many(
-            filters={"classroom_id": room_id, "status": "active"}, 
+            filters={"classroom_id": room_id, "status": "active"},
             limit=1
         )
 
@@ -458,14 +457,14 @@ class SessionService:
         Used by attendance submission flow.
         """
         session = await self.get_session_details(session_id)
-        
+
         if session.get("status") != "active":
             logger.warning("Attempted attendance on inactive session: %s", session_id)
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail={"error_code": "SESSION_INACTIVE", "message": "Session is no longer active"}
             )
-            
+
         return session
 
     async def verify_student_enrollment(self, user: UserProfile, session: dict[str, Any]) -> bool:
@@ -475,16 +474,16 @@ class SessionService:
         """
         student_id = user.id
         session_section = session.get("section_id")
-        
+
         # 1. Try using cached section_id from JWT
         student_section = user.section_id
-        
+
         # 2. Fallback to DB if not in JWT
         if not student_section:
             from app.repositories.user_repository import StudentRepository
             student_repo = StudentRepository()
             student = await student_repo.get_student_by_roll_number(student_id)
-            
+
             if not student:
                 logger.warning("Enrollment check failed: Student roll number %s not found", student_id)
                 raise HTTPException(
@@ -492,9 +491,9 @@ class SessionService:
                     detail={"error_code": "STUDENT_NOT_FOUND", "message": "Student record not found by roll number"}
                 )
             student_section = student.get("section_id")
-        
+
         if session_section and student_section and session_section != student_section:
-            logger.warning("Enrollment mismatch: student=%s (%s), session=%s (%s)", 
+            logger.warning("Enrollment mismatch: student=%s (%s), session=%s (%s)",
                            student_id, student_section, session.get("session_id"), session_section)
             # In production, this would raise a 403. For now, we log and allow.
             # raise HTTPException(
@@ -502,6 +501,6 @@ class SessionService:
             #     detail={"error_code": "ENROLLMENT_MISMATCH", "message": "You are not enrolled in this section"}
             # )
             pass
-            
+
         return True
 

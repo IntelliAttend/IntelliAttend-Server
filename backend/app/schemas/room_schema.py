@@ -8,8 +8,6 @@ from typing import Any
 
 from pydantic import BaseModel, Field
 
-from app.schemas.campus_schema import Coordinate
-
 
 class RoomType(str):
     """Room type constants"""

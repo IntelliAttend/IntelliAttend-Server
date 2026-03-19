@@ -4,14 +4,13 @@ Handles specialized handshake, time-sync, and offline vault synchronization.
 """
 
 import logging
-from datetime import datetime, UTC
-from typing import List, Optional
+from datetime import UTC, datetime
 
-from fastapi import APIRouter, Depends, HTTPException, status, BackgroundTasks, Header
+from fastapi import APIRouter, BackgroundTasks, Header, HTTPException
 from pydantic import BaseModel
 
-from app.services.session_service import SessionService
 from app.services.attendance_service import AttendanceService
+from app.services.session_service import SessionService
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -29,7 +28,7 @@ class QueuedScan(BaseModel):
 
 class VaultSyncRequest(BaseModel):
     session_id: str
-    queued_scans: List[QueuedScan]
+    queued_scans: list[QueuedScan]
 
 # --- REST Endpoints ---
 
@@ -45,13 +44,13 @@ async def initiate_session(
     try:
         # Prefer header if present
         board_mac = x_board_mac or request.board_mac
-        
+
         # Delegate to SessionService
         handshake = await SessionService().verify_otp_and_mark_faculty(
-            otp=request.otp, 
+            otp=request.otp,
             board_mac=board_mac
         )
-        
+
         return {
             "status": "success",
             "data": handshake
@@ -77,12 +76,12 @@ async def sync_vault(request: VaultSyncRequest, background_tasks: BackgroundTask
     """
     from app.api.v1.websocket import notify_attendance_marked
     service = AttendanceService()
-    
+
     async def process_single_scan(scan: QueuedScan):
         try:
             # Convert ISO to ms for our TOTP validator
             ts_ms = int(datetime.fromisoformat(scan.timestamp.replace("Z", "+00:00")).timestamp() * 1000)
-            
+
             await service.mark_attendance(
                 session_id=request.session_id,
                 student_id=scan.student_id,
@@ -97,7 +96,7 @@ async def sync_vault(request: VaultSyncRequest, background_tasks: BackgroundTask
     import asyncio
     all_results = []
     chunk_size = 20
-    
+
     for i in range(0, len(request.queued_scans), chunk_size):
         chunk = request.queued_scans[i:i+chunk_size]
         tasks = [process_single_scan(scan) for scan in chunk]

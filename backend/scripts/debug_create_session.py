@@ -1,7 +1,9 @@
 
 import asyncio
 import traceback
+
 from app.services.session_service import SessionService
+
 
 async def debug():
     service = SessionService()
@@ -15,7 +17,7 @@ async def debug():
             biometric_verified=False
         )
         print("✅ Success:", result)
-    except Exception as e:
+    except Exception:
         print("❌ Failed!")
         traceback.print_exc()
 

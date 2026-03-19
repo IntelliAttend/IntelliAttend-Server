@@ -4,14 +4,12 @@ Analytics Service - Generate attendance reports and statistics
 
 from collections import defaultdict
 from datetime import datetime, timedelta
-import math
-import numpy as np
 
 import firebase_admin
+import numpy as np
 from firebase_admin import firestore
 
 from app.core import firebase
-from app.services.anomaly_service import AnomalyService
 
 
 class AnalyticsService:
@@ -350,8 +348,8 @@ class AnalyticsService:
         cutoff_date = datetime.now() - timedelta(days=days)
 
         # Query suspicious records or records with flags
-        # Firestore doesn't support "not empty" array queries easily, 
-        # so we primarily rely on the 'status' being 'suspicious' 
+        # Firestore doesn't support "not empty" array queries easily,
+        # so we primarily rely on the 'status' being 'suspicious'
         # and then filter others if needed.
         query = (
             db.collection("student_attendance")
@@ -368,7 +366,7 @@ class AnalyticsService:
             data = doc.to_dict()
             student_id = data.get("student_id")
             offender_counts[student_id] += 1
-            
+
             suspicious_records.append({
                 "id": doc.id,
                 "student_id": student_id,
@@ -400,7 +398,7 @@ class AnalyticsService:
         Consistency = 1 - (σ of daily attendance times / µ of class start times)
         """
         db = AnalyticsService._get_db()
-        
+
         # Get last 30 attendance records
         records = (
             db.collection("student_attendance")
@@ -410,13 +408,13 @@ class AnalyticsService:
             .limit(30)
             .stream()
         )
-        
+
         timedeltas = []
         for doc in records:
             data = doc.to_dict()
             session_id = data.get("session_id")
             marked_at = data.get("marked_at")
-            
+
             # Get session start time
             session_doc = await db.collection("sessions").document(session_id).get()
             if session_doc.exists:
@@ -425,17 +423,17 @@ class AnalyticsService:
                     # Difference in minutes
                     diff = abs((marked_at - session_start).total_seconds() / 60.0)
                     timedeltas.append(diff)
-        
+
         if not timedeltas or len(timedeltas) < 3:
             return {"student_id": student_id, "consistency_score": 1.0, "insufficient_data": True}
-        
+
         mean_diff = float(np.mean(timedeltas))
         std_dev = float(np.std(timedeltas))
-        
+
         # Normalized score (0 to 1)
         # Higher variation = lower consistency
         consistency = max(0.0, 1.0 - (std_dev / (mean_diff + 1e-6)))
-        
+
         return {
             "student_id": student_id,
             "consistency_score": round(float(consistency), 2),
@@ -451,13 +449,13 @@ class AnalyticsService:
         """
         db = AnalyticsService._get_db()
         cutoff_date = datetime.now() - timedelta(days=days)
-        
+
         query = db.collection("student_attendance").where("marked_at", ">=", cutoff_date)
         records = query.stream()
-        
+
         # Matrix: Day (0-6) x Hour (0-23)
         matrix = np.zeros((7, 24))
-        
+
         for doc in records:
             data = doc.to_dict()
             dt = data.get("marked_at")
@@ -465,13 +463,13 @@ class AnalyticsService:
                 day = dt.weekday()
                 hour = dt.hour
                 matrix[day][hour] = matrix[day][hour] + 1
-        
+
         days_labels = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
         result = {}
-        
+
         for i, day_name in enumerate(days_labels):
             result[day_name] = matrix[i].tolist()
-            
+
         return {
             "period_days": days,
             "heatmap": result,
@@ -484,13 +482,13 @@ class AnalyticsService:
         Room Efficiency Score = (Actual_attendance / Room_capacity) * (Session_duration / Scheduled_duration)
         """
         db = AnalyticsService._get_db()
-        
+
         room_doc = await db.collection("classrooms").document(classroom_id).get()
         if not room_doc.exists:
             return {"error": "Classroom not found"}
-        
+
         capacity = room_doc.to_dict().get("capacity", 1)
-        
+
         # Get last 10 sessions in this room
         sessions = (
             db.collection("sessions")
@@ -499,24 +497,24 @@ class AnalyticsService:
             .limit(10)
             .stream()
         )
-        
+
         efficiency_scores = []
         for sess_doc in sessions:
             sess_data = sess_doc.to_dict()
-            
+
             # Count attendance
             attendance_count = await db.collection("student_attendance").where("session_id", "==", sess_doc.id).count().get()
             present = attendance_count[0][0].value
-            
+
             utilization = present / capacity if capacity > 0 else 0
-            
+
             # Duration factor (assumed 1.0 for now unless we have actual vs scheduled)
-            duration_factor = 1.0 
-            
+            duration_factor = 1.0
+
             efficiency_scores.append(utilization * duration_factor)
-            
+
         avg_efficiency = float(np.mean(efficiency_scores)) if efficiency_scores else 0.0
-        
+
         return {
             "classroom_id": classroom_id,
             "room_name": room_doc.to_dict().get("name"),
@@ -532,17 +530,17 @@ class AnalyticsService:
         """
         db = AnalyticsService._get_db()
         cutoff_1h = datetime.now() - timedelta(hours=1)
-        
+
         # 1. Active Sessions
         active_sessions_count = 0
         active_query = db.collection("ActiveSessions").where("status", "==", "active").count().get()
         active_sessions_count = active_query[0][0].value
-        
+
         # 2. RPS (proxy using last hour attendance)
         attendance_1h = db.collection("student_attendance").where("marked_at", ">=", cutoff_1h).count().get()
         requests_1h = attendance_1h[0][0].value
         rps = requests_1h / 3600.0
-        
+
         # 3. Avg Trust (rolling 100)
         recent_trust = (
             db.collection("student_attendance")
@@ -553,18 +551,18 @@ class AnalyticsService:
         trust_scores = []
         async for doc in recent_trust:
             trust_scores.append(doc.to_dict().get("trust_score", 0.0))
-        
+
         avg_trust = np.mean(trust_scores) if trust_scores else 0.0
-        
+
         # 4. Error Rate (Last 100 validation failures)
         failures_count = 0
         failures_query = db.collection("ValidationFailures").where("logged_at", ">=", cutoff_1h).count().get()
         failures_count = failures_query[0][0].value
-        
+
         # Total interactions = successes + failures
         total_interactions = requests_1h + failures_count
         error_rate = (failures_count / total_interactions * 100) if total_interactions > 0 else 0.0
-        
+
         return {
             "active_sessions": int(active_sessions_count),
             "requests_per_second": round(float(rps), 4),
@@ -580,25 +578,25 @@ class AnalyticsService:
         Completely strictly wired to live data.
         """
         db = AnalyticsService._get_db()
-        
+
         # 1. Pulse (Real-time)
         pulse = await AnalyticsService.get_pulse_metrics()
-        
+
         # 2. Main Trend (Layer 2)
         # Fetch last 24 hours of attendance buckets
         cutoff = datetime.now() - timedelta(days=1)
         attendance_stream = db.collection("student_attendance").where("marked_at", ">=", cutoff).order_by("marked_at").stream()
-        
+
         hourly_hits = [0] * 24
         trust_hits = [0] * 24
-        
+
         async for doc in attendance_stream:
             data = doc.to_dict()
             hour = data["marked_at"].hour
             hourly_hits[hour] += 1
             if data.get("trust_score", 0) > 0.8:
                 trust_hits[hour] += 1
-        
+
         # 3. Enhanced Anomalies with "Faces" (identicons/avatars)
         suspicious_records = []
         suspicious_stream = (
@@ -608,15 +606,15 @@ class AnalyticsService:
             .limit(10)
             .stream()
         )
-        
+
         async for doc in suspicious_stream:
             data = doc.to_dict()
             student_id = data.get("student_id")
-            
+
             # Hydrate student name/avatar
             student_doc = await db.collection("students").document(student_id).get()
             student_info = student_doc.to_dict() if student_doc.exists else {}
-            
+
             suspicious_records.append({
                 "id": doc.id,
                 "student_id": student_id,

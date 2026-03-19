@@ -1,5 +1,5 @@
 import logging
-from typing import Any, Dict, Optional
+from typing import Any
 
 from app.core.firebase import SERVER_TIMESTAMP, db
 from app.services.audit_service import AuditService
@@ -15,7 +15,7 @@ class TenantService:
     COLLECTION_TENANTS = "campuses"  # Mapping 'Tenants' to existing 'campuses' collection logic for now, but treating them as tenants
 
     @staticmethod
-    async def onboard_tenant(data: Dict[str, Any], actor_id: str) -> str:
+    async def onboard_tenant(data: dict[str, Any], actor_id: str) -> str:
         """
         Register a new college/tenant.
         """
@@ -102,7 +102,7 @@ class TenantService:
         return True
 
     @staticmethod
-    async def get_tenant_details(tenant_id: str) -> Optional[Dict[str, Any]]:
+    async def get_tenant_details(tenant_id: str) -> dict[str, Any] | None:
         doc = await db.collection(TenantService.COLLECTION_TENANTS).document(tenant_id).get()
         if doc.exists:
             return {"tenant_id": doc.id, **doc.to_dict()}

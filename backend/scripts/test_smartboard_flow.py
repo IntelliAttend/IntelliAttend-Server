@@ -1,8 +1,9 @@
 
 import asyncio
-import httpx
 import json
 import logging
+
+import httpx
 from websockets import connect
 
 logging.basicConfig(level=logging.INFO)
@@ -23,7 +24,7 @@ async def test_flow():
         device_id="test_device",
         biometric_verified=False
     )
-    
+
     session_id = session_init["session_id"]
     otp = session_init["otp"]
     room_id = "4114" # Default for test
@@ -35,11 +36,11 @@ async def test_flow():
         verify_resp = await client.post(f"{BASE_URL}/sessions/verify-otp", json={
             "otp": otp
         })
-        
+
         if verify_resp.status_code != 200:
             logger.error(f"Failed to verify OTP: {verify_resp.text}")
             return
-            
+
         handshake = verify_resp.json()
         access_token = handshake["access_token"]
         logger.info(f"✅ OTP Verified. Faculty: {handshake['faculty_name']}, Course: {handshake['course_name']}")
@@ -56,20 +57,20 @@ async def test_flow():
         # 4. WebSocket Connection
         logger.info("Step 4: Connecting to WebSocket...")
         ws_uri = f"{WS_URL}/session/{session_id}?token={access_token}"
-        
+
         try:
             async with connect(ws_uri) as websocket:
                 logger.info("✅ WebSocket Connected")
-                
+
                 # Wait for full_state_sync
                 msg = await websocket.recv()
                 data = json.loads(msg)
                 if data["type"] == "full_state_sync":
                     logger.info(f"✅ Received Full State Sync: {len(data['students'])} students")
-                
+
                 # Start a background task to simulate student attendance
                 asyncio.create_task(simulate_attendance(session_id))
-                
+
                 # Listen for updates (qr_update and attendance_update)
                 updates_received = 0
                 while updates_received < 3:
@@ -82,9 +83,9 @@ async def test_flow():
                             logger.info(f"✅ Latest Student: {data['latest_student']}")
                     elif data["type"] == "qr_update":
                         logger.info(f"✅ QR Update: Token={data['qr_token'][:10]}... Expires at {data['expires_at']}")
-                    
+
                     updates_received += 1
-                
+
         except Exception as e:
             logger.error(f"WebSocket Error: {e}")
 
@@ -95,7 +96,7 @@ async def simulate_attendance(session_id):
         # We need to bypass some auth or use a real student token
         # For simplicity in this test, we call notify_attendance_marked directly if we had an internal trigger
         # But let's try the real endpoint
-        
+
         # Note: This will fail without a student JWT, but we can see the server log attempt
         # In a real test we'd login a student first.
         # For now, let's just use a dummy student and see if we can trigger it.

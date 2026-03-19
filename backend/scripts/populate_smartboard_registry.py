@@ -37,14 +37,14 @@ DEVICE_REGISTRY_DATA = {
 
 async def run():
     print("🚀 Registering SmartBoard hardware in device_registry...")
-    
+
     for device in DEVICE_REGISTRY_DATA["device_registry"]:
         room_id = device["allocation"]["room_id"]
-        
+
         # 1. Ensure the Classroom exists for this board
         classroom_ref = db.collection("classrooms").document(room_id)
         classroom_doc = await classroom_ref.get()
-        
+
         if not classroom_doc.exists:
             print(f"📦 Creating classroom document for {room_id}...")
             await classroom_ref.set({

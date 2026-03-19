@@ -2,6 +2,8 @@
 Authentication API routes (updated to use repository-based service)
 """
 
+import logging
+
 from fastapi import APIRouter, Depends, Request
 
 from app.schemas.auth_schema import (
@@ -9,16 +11,18 @@ from app.schemas.auth_schema import (
     ForgotPasswordRequest,
     ForgotUsernameRequest,
     LoginRequest,
+    OTPVerifyRequest,
     ResetPasswordRequest,
     TokenRefreshRequest,
     TokenResponse,
     UserProfile,
-    OTPVerifyRequest,
 )
 from app.schemas.student_schema import RegistrationCompleteRequest
 from app.services.admin_management_service import AdminManagementService
 from app.services.auth_service import AuthService
 from app.services.student_service import StudentService
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter()
 
@@ -136,11 +140,13 @@ async def initiate_device_registration(roll_number: str):
     email = f"{normalized_roll}@mrcet.ac.in"
 
     try:
-        from firebase_admin import auth
-        from app.core.config import settings
         import smtplib
-        from email.mime.text import MIMEText
         from email.mime.multipart import MIMEMultipart
+        from email.mime.text import MIMEText
+
+        from firebase_admin import auth
+
+        from app.core.config import settings
 
         # 1. Generate Firebase Magic Link
         action_code_settings = auth.ActionCodeSettings(
@@ -154,7 +160,7 @@ async def initiate_device_registration(roll_number: str):
 
         # 2. Direct API Link
         direct_link = f"https://api-dev.balaseetharamanjaneyulu.com/api/v1/auth/verify?email={email}"
-        
+
         # 3. Custom Scheme Link
         custom_scheme_link = f"intelliattend://verify?email={email}"
 
@@ -198,7 +204,7 @@ async def initiate_device_registration(roll_number: str):
         else:
             logger.warning("SMTP not configured. Links for %s: FB=%s, Direct=%s", email, firebase_link, direct_link)
             return {
-                "success": True, 
+                "success": True,
                 "message": "Registration initiated (Debug: Check server logs for links)",
                 "debug": {
                     "firebase_link": firebase_link,
@@ -219,10 +225,10 @@ async def verify_registration_direct(email: str):
     Redirects to the mobile app or shows a success page.
     """
     from fastapi.responses import HTMLResponse
-    
+
     # In a real scenario, we'd mark a flag in DB that the email is verified.
     # For now, we'll assume the link itself is the verification.
-    
+
     html_content = f"""
     <html>
         <head>
@@ -264,14 +270,14 @@ async def complete_device_registration_v2(
     """
     from app.services.student_registration_service import StudentRegistrationService
     from app.services.student_service import StudentService
-    
+
     success = await StudentRegistrationService.complete_registration(
-        request.roll_number, 
-        request.password, 
-        request.device_info.device_id, 
+        request.roll_number,
+        request.password,
+        request.device_info.device_id,
         request.device_info.device_fingerprint
     )
-    
+
     if success:
         profile = await StudentService.get_full_profile(request.roll_number)
         return {
@@ -317,7 +323,7 @@ async def complete_device_registration_legacy(
 
         # Update student record (doc_id is roll_number)
         from app.core.firebase import SERVER_TIMESTAMP
-        
+
         student_ref = student_repo.db.collection(student_repo.collection_name).document(normalized_roll)
         await student_ref.set({
             "registered_device_fingerprint": device_fingerprint,

@@ -1,17 +1,18 @@
 
 import asyncio
-import json
 import logging
+
 from fastapi.testclient import TestClient
-from main import app
+
 from app.services.session_service import SessionService
+from main import app
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 
 def test_flow_internal():
     client = TestClient(app)
-    
+
     # 1. Create Session
     logger.info("Step 1: Creating Session...")
     # Bypass auth check by calling service directly
@@ -21,7 +22,7 @@ def test_flow_internal():
         course_id="R22A6602",
         slot_id=None
     ))
-    
+
     session_id = session_init["session_id"]
     otp = session_init["otp"]
     logger.info(f"✅ Session Created: ID={session_id}, OTP={otp}")
@@ -36,7 +37,7 @@ def test_flow_internal():
 
     # 3. Resume Flow
     logger.info("Step 3: Testing Resume Flow...")
-    resume_resp = client.get(f"/api/v1/sessions/active/4114")
+    resume_resp = client.get("/api/v1/sessions/active/4114")
     assert resume_resp.status_code == 200
     logger.info("✅ Resume Flow Successful")
 
@@ -48,7 +49,7 @@ def test_flow_internal():
         logger.info(f"📡 Received WS Message: {data['type']}")
         assert data["type"] == "full_state_sync"
         logger.info("✅ Full State Sync received")
-        
+
         # Test Ping/Pong
         websocket.send_json({"type": "ping"})
         data = websocket.receive_json()

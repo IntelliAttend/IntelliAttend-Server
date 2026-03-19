@@ -70,15 +70,15 @@ async def websocket_session_endpoint(websocket: WebSocket, session_id: str):
     # 4. Send INITIAL STATE (Full Sync)
     # This fulfills the "full_state_sync" requirement for reconnection recovery
     attendance_count = await get_attendance_count(session_id)
-    
+
     # Fetch initial student list
     attendance_query = db.collection("student_attendance").where("session_id", "==", session_id).order_by("timestamp", direction="DESCENDING").limit(50)
-    
+
     initial_students = []
     async for doc in attendance_query.stream():
         data = doc.to_dict()
         stu_id = data.get("student_id")
-        
+
         # Quick lookup in users collection
         stu_doc = await db.collection("users").document(stu_id).get()
         stu_name = stu_doc.to_dict().get("name", stu_id) if stu_doc.exists else stu_id
@@ -131,7 +131,7 @@ async def websocket_session_endpoint(websocket: WebSocket, session_id: str):
 async def get_attendance_count(session_id: str) -> int:
     """Get current attendance count for a session using AsyncClient"""
     attendance_query = db.collection("student_attendance").where("session_id", "==", session_id).where("status", "==", "present")
-    
+
     # In older google-cloud-firestore versions, we count manually or use count()
     count = 0
     async for _ in attendance_query.stream():
@@ -162,16 +162,16 @@ async def notify_attendance_marked(session_id: str, student_name: str = None):
 
     # 3. Get All Attendance Records for this session
     attendance_query = db.collection("student_attendance").where("session_id", "==", session_id).order_by("timestamp", direction="DESCENDING").limit(20)
-    
+
     present_students = []
     present_count = await get_attendance_count(session_id)
-    
+
     async for doc in attendance_query.stream():
         data = doc.to_dict()
-        
+
         stu_id = data.get("student_id")
         stu_name = "Unknown"
-        
+
         if stu_id:
             # Quick lookup in users collection
             stu_doc = await db.collection("users").document(stu_id).get()
@@ -186,7 +186,7 @@ async def notify_attendance_marked(session_id: str, student_name: str = None):
         })
 
     # 4. Broadcast updated stats (Legacy + v3.1)
-    
+
     # Standard update
     legacy_payload = {
         "type": "attendance_update",
@@ -196,7 +196,7 @@ async def notify_attendance_marked(session_id: str, student_name: str = None):
         },
         "students": present_students
     }
-    
+
     if student_name:
         legacy_payload["latest_student"] = student_name
 
@@ -206,14 +206,14 @@ async def notify_attendance_marked(session_id: str, student_name: str = None):
     # Try to find the student_id from the name if possible, or use the latest record
     if present_students:
         latest = present_students[0] # Since it's order_by timestamp DESC
-        
+
         # Fetch grid_index from student record if exists
         grid_index = None
         try:
             student_doc = await db.collection("students").document(latest["id"]).get()
             if student_doc.exists:
                 grid_index = student_doc.to_dict().get("grid_index")
-        except:
+        except Exception:
             pass
 
         success_payload = {

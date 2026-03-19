@@ -10,15 +10,16 @@ import sys
 # Add backend to path
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from app.repositories.nonce_repository import NonceRepository
 from app.core.firebase import initialize_firebase
+from app.repositories.nonce_repository import NonceRepository
+
 
 async def main():
     print("🧹 Cleaning up expired nonces...")
     try:
         # Ensure firebase is initialized
         initialize_firebase()
-        
+
         repo = NonceRepository()
         deleted = await repo.cleanup_expired_nonces()
         print(f"✅ Cleanup complete. Deleted {deleted} nonces.")

@@ -76,8 +76,9 @@ app = FastAPI(
 
 # Set up Observability (OpenTelemetry)
 from app.core.observability import setup_observability
+
 setup_observability(
-    app, 
+    app,
     service_name="intelliattend-api",
     endpoint=getattr(settings, "OTLP_ENDPOINT", None)
 )
@@ -87,6 +88,7 @@ app.state.limiter = limiter
 app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
 
 from app.core.logging import log_request_middleware
+
 app.middleware("http")(log_request_middleware)
 
 @app.middleware("http")
@@ -173,10 +175,10 @@ async def get_high_precision_server_time():
     UTC Milliseconds source for SmartBoard clock synchronization (Fallback).
     Used if UDP NTP is blocked by firewalls.
     """
-    from datetime import datetime, UTC
-    return { 
+    from datetime import UTC, datetime
+    return {
         "status": "success",
-        "timestamp": int(datetime.now(UTC).timestamp() * 1000) 
+        "timestamp": int(datetime.now(UTC).timestamp() * 1000)
     }
 
 

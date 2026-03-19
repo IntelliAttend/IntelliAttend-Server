@@ -7,6 +7,7 @@ sys.path.append(os.getcwd())
 
 from app.core.firebase import db
 
+
 async def run():
     print("--- Timetable Slots (Sample) ---")
     async for doc in db.collection("timetable_slots").limit(3).stream():

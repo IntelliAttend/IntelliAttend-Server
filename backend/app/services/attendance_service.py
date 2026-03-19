@@ -91,18 +91,18 @@ class AttendanceService:
         }
 
     async def mark_attendance(
-        self, 
-        session_id: str, 
-        student_id: str, 
-        qr_token: str, 
+        self,
+        session_id: str,
+        student_id: str,
+        qr_token: str,
         location_data: Any = None,
         scan_timestamp: int = None
     ):
         """Standard entry point for QR-based attendance"""
         from app.services.session_service import SessionService
+        from app.services.token_validator import TokenValidator
         from app.services.trust_engine import TrustEngine
         from app.utils.totp_validator import TOTPValidator
-        from app.services.token_validator import TokenValidator
 
         # 1. Fetch Session
         session_service = SessionService()
@@ -114,7 +114,7 @@ class AttendanceService:
         # 3. QR Validation
         qr_valid = False
         session_secret = session.get("session_secret")
-        
+
         if session_secret:
             # V3.0 TOTP Flow
             qr_valid = TOTPValidator.validate_token(
@@ -125,7 +125,7 @@ class AttendanceService:
         else:
             # V1.0/V2.0 Legacy Flow
             token_result = TokenValidator.validate_qr_token(
-                qr_token, 
+                qr_token,
                 scan_timestamp=(scan_timestamp // 1000) if scan_timestamp else None
             )
             qr_valid = token_result.is_valid
@@ -143,9 +143,9 @@ class AttendanceService:
 
         # 5. Record
         return await self.record_attendance(
-            student_id, 
-            session, 
-            trust_result, 
+            student_id,
+            session,
+            trust_result,
             location_data
         )
 

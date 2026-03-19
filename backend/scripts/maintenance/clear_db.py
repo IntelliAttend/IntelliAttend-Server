@@ -1,5 +1,4 @@
 
-import asyncio
 import os
 import sys
 
@@ -8,6 +7,7 @@ sys.path.append(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(
 
 import firebase_admin
 from firebase_admin import firestore
+
 from app.core.firebase import initialize_firebase
 
 if not firebase_admin._apps:
@@ -27,12 +27,12 @@ def delete_collection(collection_name, batch_size=20):
 
     if deleted >= batch_size:
         return delete_collection(collection_name, batch_size)
-    
+
     print(f"✅ {collection_name} cleared.")
 
 def clear_all():
     collections = [
-        "campuses", "departments", "classrooms", "sections", "subjects", 
+        "campuses", "departments", "classrooms", "sections", "subjects",
         "faculty", "timetable_slots", "section_subjects", "students", "users",
         "attendance", "sessions", "active_sessions", "nonces", "rooms", "blocks", "floors"
     ]

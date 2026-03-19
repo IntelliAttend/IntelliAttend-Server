@@ -1,11 +1,9 @@
 """
 Anomaly Detection Service - Identify suspicious attendance patterns
 """
-import math
 import logging
-from typing import List, Dict, Any
-from datetime import datetime, timedelta
-import numpy as np
+import math
+from typing import Any
 
 logger = logging.getLogger(__name__)
 
@@ -18,21 +16,21 @@ class AnomalyService:
         return (value - mean) / std_dev
 
     @staticmethod
-    async def detect_attendance_drop(current_rate: float, historical_rates: List[float]) -> Dict[str, Any]:
+    async def detect_attendance_drop(current_rate: float, historical_rates: list[float]) -> dict[str, Any]:
         """
         Detect sudden drop in attendance using Z-Score
         """
         if not historical_rates:
             return {"is_anomaly": False, "score": 0.0}
-        
+
         mean = sum(historical_rates) / len(historical_rates)
         std_dev = math.sqrt(sum((x - mean) ** 2 for x in historical_rates) / len(historical_rates))
-        
+
         z_score = AnomalyService.calculate_z_score(current_rate, mean, std_dev)
-        
+
         # Threshold: -2.0 (2 standard deviations below mean)
         is_anomaly = float(z_score) < -2.0
-        
+
         return {
             "current_rate": float(current_rate),
             "mean": round(float(mean), 2),
@@ -40,9 +38,9 @@ class AnomalyService:
             "is_anomaly": bool(is_anomaly),
             "severity": "high" if z_score < -3.0 else "medium" if is_anomaly else "low"
         }
-    
+
     @staticmethod
-    async def analyze_fraud_patterns(student_id: str, events: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    async def analyze_fraud_patterns(student_id: str, events: list[dict[str, Any]]) -> list[dict[str, Any]]:
         """
         Multi-dimensional fraud detection
         - Submit from different locations in short time
@@ -50,7 +48,7 @@ class AnomalyService:
         - Device loyalty breach
         """
         alerts = []
-        
+
         if not events or len(events) < 2:
             return alerts
 
@@ -60,10 +58,10 @@ class AnomalyService:
         for i in range(1, len(sorted_events)):
             e1 = sorted_events[i-1]
             e2 = sorted_events[i]
-            
+
             t1 = e1.get('timestamp')
             t2 = e2.get('timestamp')
-            
+
             if t1 and t2:
                 time_diff = (t2 - t1).total_seconds() / 60.0 # minutes
                 if time_diff < 5 and e1.get('location_metadata') != e2.get('location_metadata'):
@@ -74,14 +72,14 @@ class AnomalyService:
                     })
 
         # 2. Trust Score Degradation
-        trust_scores: List[float] = [float(e.get('trust_score', 0)) for e in events]
+        trust_scores: list[float] = [float(e.get('trust_score', 0)) for e in events]
         if len(trust_scores) >= 3:
             recent_scores = trust_scores[-3:]
             historical_scores = trust_scores[:-3]
-            
+
             recent_avg = sum(recent_scores) / len(recent_scores)
             historical_avg = sum(historical_scores) / len(historical_scores) if historical_scores else 1.0
-            
+
             if recent_avg < historical_avg - 0.3:
                 alerts.append({
                     "type": "trust_degradation",

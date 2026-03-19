@@ -3,9 +3,7 @@ Unified Device Service - Static-method pattern with Firestore integration
 Standardized for production usage across all portals.
 """
 
-import hashlib
 import logging
-import os
 from datetime import datetime
 
 logger = logging.getLogger(__name__)
@@ -37,7 +35,7 @@ class DeviceService:
         """Verify if the provided device fingerprint hash matches the registered one"""
         # Mobile app sends SHA-256("$fid|$androidId|$appInstanceKey")
         registered_details = await self.get_registered_device(student_id)
-        
+
         if not registered_details or not registered_details.get("fingerprint"):
             # If no fingerprint is bound, we bind it now (First-use Trust)
             # In production, this is typically handled during the /register/complete phase
@@ -60,7 +58,7 @@ class DeviceService:
         Flipping to LOCKED status if mismatch detected (Zero-Trust Enforcement).
         """
         from fastapi import HTTPException, status
-        
+
         # Check if account is already locked
         student_data = await self.student_repo.get_by_id(student_id)
         if student_data and student_data.get("account_status") == "LOCKED":
@@ -70,12 +68,12 @@ class DeviceService:
             )
 
         is_valid = await self.verify_device(student_id, device_fingerprint_hash)
-        
+
         if not is_valid:
             # Side Effect: Flip status to LOCKED
             await self.student_repo.update(student_id, {"account_status": "LOCKED"})
             logger.warning("SECURITY ALERT: Device mismatch for student %s. Account LOCKED.", student_id)
-            
+
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail={"error_code": "DEVICE_MISMATCH", "message": "Device does not match registered device. Your account has been locked for security."}
@@ -90,13 +88,13 @@ class DeviceService:
         """
         import secrets
         reset_token = secrets.token_urlsafe(32)
-        
+
         await self.student_repo.update(student_id, {
             "account_status": "PENDING_RESET",
             "device_reset_token": reset_token,
             "pending_reset_flag": True
         })
-        
+
         logger.info("Device reset requested for student %s. Status: PENDING_RESET.", student_id)
         return reset_token
 
@@ -108,7 +106,7 @@ class DeviceService:
         student_data = await self.student_repo.get_by_id(student_id)
         if not student_data or student_data.get("device_reset_token") != reset_token:
             return False
-            
+
         await self.student_repo.update(student_id, {
             "device_fingerprint": None,
             "device_id": None,
@@ -117,7 +115,7 @@ class DeviceService:
             "pending_reset_flag": False,
             "last_reset_at": datetime.utcnow()
         })
-        
+
         logger.info("Device reset confirmed for student %s. Ready for new binding.", student_id)
         return True
 

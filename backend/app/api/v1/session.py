@@ -42,7 +42,7 @@ async def get_server_time():
     """
     Get high-precision server time for TOTP synchronization
     """
-    from datetime import datetime, UTC
+    from datetime import UTC, datetime
     now = datetime.now(UTC)
     return {
         "status": "success",
@@ -74,16 +74,17 @@ async def sync_offline_vault(request: BatchAttendanceSync):
     """
     Batch process offline attendance scans from SmartBoard Vault
     """
-    from app.services.attendance_service import AttendanceService
     from datetime import datetime
+
+    from app.services.attendance_service import AttendanceService
     service = AttendanceService()
-    
+
     results = []
     for record in request.records:
         try:
             # Convert ISO timestamp to ms
             ts_ms = int(datetime.fromisoformat(record.timestamp.replace("Z", "+00:00")).timestamp() * 1000)
-            
+
             res = await service.mark_attendance(
                 session_id=record.session_id,
                 student_id=record.student_id,
@@ -94,7 +95,7 @@ async def sync_offline_vault(request: BatchAttendanceSync):
             results.append({"student_id": record.student_id, "status": "success"})
         except Exception as e:
             results.append({"student_id": record.student_id, "status": "failed", "error": str(e)})
-            
+
     return {
         "status": "success",
         "processed_count": len(request.records),
@@ -117,9 +118,9 @@ async def verify_otp(
     """
     # Prefer header if present, otherwise use payload
     board_mac = x_board_mac or request.board_mac
-    
+
     return await SessionService().verify_otp_and_mark_faculty(
-        otp=request.otp, 
+        otp=request.otp,
         board_mac=board_mac
     )
 

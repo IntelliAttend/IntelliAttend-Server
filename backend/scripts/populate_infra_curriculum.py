@@ -35,7 +35,7 @@ ORG_DATA = {
 
 async def run():
     print("🚀 Populating Infrastructure, Curriculum and Schedules...")
-    
+
     # 1. Labs (Classrooms)
     for lab in ORG_DATA["infrastructure"]["laboratories"]:
         room_id = f"room_{lab['room_id']}"
@@ -88,13 +88,13 @@ async def run():
     for sch in ORG_DATA["schedules"]:
         start_time = "09:30" if sch["session_type"] == "forenoon" else "13:30"
         end_time = "12:30" if sch["session_type"] == "forenoon" else "16:30"
-        
+
         # Determine correct internal section_id
         if sch["academic_year"] == 3:
             internal_sec_id = f"ci_2025_{sch['section_id'].lower()}"
         else:
             internal_sec_id = f"ci_2026_{sch['section_id'].lower()}"
-            
+
         slot_data = {
             "schedule_id": sch["schedule_id"],
             "section_id": internal_sec_id,
