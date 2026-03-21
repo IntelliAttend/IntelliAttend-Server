@@ -3,7 +3,7 @@ import os
 
 import firebase_admin
 from firebase_admin import credentials
-from google.cloud.firestore import AsyncClient
+from google.cloud.firestore import AsyncClient, SERVER_TIMESTAMP
 
 from app.core.config import settings
 

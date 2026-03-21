@@ -82,6 +82,7 @@ class Settings(BaseSettings):
     ENV: str = "development"
     BASE_URL: str = "http://localhost:8000"
     PLAY_INTEGRITY_ENABLED: bool = True
+    OTLP_ENDPOINT: str | None = None
 
     # Email Configuration
     SMTP_HOST: str = "smtp.gmail.com"

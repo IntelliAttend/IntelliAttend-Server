@@ -1,0 +1,14 @@
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+
+scrape_configs:
+  - job_name: "prometheus"
+    static_configs:
+      - targets: ["localhost:9090"]
+
+  - job_name: "intelliattend-backend"
+    metrics_path: "/metrics"
+    static_configs:
+      # As docker-compose runs with network_mode: "host", localhost hits the host machine where FastAPI runs.
+      - targets: ["localhost:8000"]

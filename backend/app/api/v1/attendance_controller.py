@@ -183,7 +183,7 @@ async def submit_attendance(
         # 9. Async Warehouse Ingestion (Layer 3)
         background_tasks.add_task(
             WarehouseService.ingest_attendance_event,
-            {**attendance_record, "verification_data": submission.proximity_data}
+            {**attendance_record, "verification_data": proximity_data}
         )
 
         return AttendanceSubmissionResponse(

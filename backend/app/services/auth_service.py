@@ -207,15 +207,37 @@ class AuthService:
                 user_data = await user_repo.get_user_by_email(username)
 
         if not user_data:
+            await AuditService.log_action(
+                actor_id=username,
+                action_type="PASSWORD_RESET_FAILED",
+                resource="AUTH",
+                resource_id=username,
+                details={"reason": "User not found"}
+            )
             return False
 
         # Verify email
         if user_data.get("email", "").strip().lower() != email.strip().lower():
+            await AuditService.log_action(
+                actor_id=username,
+                action_type="PASSWORD_RESET_FAILED",
+                resource="AUTH",
+                resource_id=username,
+                details={"reason": "Email mismatch"}
+            )
             return False
 
         # Generate 6-digit PIN using original document ID or roll number
         primary_id = user_data.get("id") # Always has 'id' from BaseRepository
         await OTPService.generate_otp(primary_id, email, purpose="password_reset")
+
+        await AuditService.log_action(
+            actor_id=primary_id,
+            action_type="PASSWORD_RESET_OTP_REQUESTED",
+            resource="AUTH",
+            resource_id=primary_id,
+            details={"email": email}
+        )
 
         return True
 
@@ -233,10 +255,25 @@ class AuthService:
         primary_id = user_data.get("id")
 
         if await OTPService.verify_otp(primary_id, otp, purpose="password_reset"):
+            await AuditService.log_action(
+                actor_id=primary_id,
+                action_type="OTP_VERIFICATION_SUCCESS",
+                resource="AUTH",
+                resource_id=primary_id,
+                details={"purpose": "password_reset"}
+            )
             return create_access_token(
                 data={"sub": primary_id, "type": "password_reset_action"},
                 expires_delta=timedelta(minutes=15)
             )
+            
+        await AuditService.log_action(
+            actor_id=primary_id,
+            action_type="OTP_VERIFICATION_FAILED",
+            resource="AUTH",
+            resource_id=primary_id,
+            details={"purpose": "password_reset"}
+        )
         return None
 
     @staticmethod
@@ -257,7 +294,21 @@ class AuthService:
             await user_repo.update_user(user_id, {"password_hash": hashed_password})
 
             logger.info(f"RESET_SUCCESS: Password updated for user {user_id}")
+            await AuditService.log_action(
+                actor_id=user_id,
+                action_type="PASSWORD_RESET_COMPLETED",
+                resource="AUTH",
+                resource_id=user_id,
+                details={}
+            )
             return True
         except Exception as e:
             logger.error(f"RESET_COMPLETE_FAILED: {str(e)}", exc_info=True)
+            await AuditService.log_action(
+                actor_id="UNKNOWN",
+                action_type="PASSWORD_RESET_COMPLETION_FAILED",
+                resource="AUTH",
+                resource_id="UNKNOWN",
+                details={"error": str(e)}
+            )
             return False

@@ -74,6 +74,11 @@ app = FastAPI(
     lifespan=lifespan
 )
 
+# Set up Metrics Endpoint
+from prometheus_client import make_asgi_app
+metrics_app = make_asgi_app()
+app.mount("/metrics", metrics_app)
+
 # Set up Observability (OpenTelemetry)
 from app.core.observability import setup_observability
 
