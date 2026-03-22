@@ -29,6 +29,12 @@ class AuditService:
         """
         try:
             from app.core.firebase import SERVER_TIMESTAMP
+            from datetime import timedelta, timezone
+            
+            # Calculate IST (UTC + 5:30)
+            ist_tz = timezone(timedelta(hours=5, minutes=30))
+            now_ist = datetime.now(ist_tz)
+            
             log_entry = {
                 "actor_id": actor_id,
                 "action_type": action_type.upper(),
@@ -37,7 +43,8 @@ class AuditService:
                 "details": details,
                 "ip_address": ip_address,
                 "timestamp": SERVER_TIMESTAMP,
-                "created_at_iso": datetime.utcnow().isoformat() # Backup for easy querying
+                "timestamp_ist": now_ist.strftime("%Y-%m-%d %H:%M:%S"), # Indian Standard Time string
+                "created_at_iso": datetime.utcnow().isoformat()
             }
 
 

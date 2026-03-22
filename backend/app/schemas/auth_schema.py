@@ -9,9 +9,9 @@ from pydantic import BaseModel
 class LoginRequest(BaseModel):
     """Login credentials"""
 
-    username: str  # Can be student_id or faculty_id
+    user_id: str
     password: str
-    role: str  # "student" or "faculty"
+    device_id: str | None = None
 
 
 class ForgotPasswordRequest(BaseModel):

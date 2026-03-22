@@ -65,9 +65,8 @@ async def test_create_admin_user(mock_db):
 async def test_admin_login_success(mock_db):
     # Setup
     login_data = LoginRequest(
-        username="admin1",
-        password="password123",
-        role="admin"
+        user_id="admin1",
+        password="password123"
     )
 
     user_data = {
@@ -85,7 +84,7 @@ async def test_admin_login_success(mock_db):
         mock_get_user.return_value = user_data
 
         # Act
-        response = await AuthService.authenticate_user(login_data)
+        response = await AuthService.authenticate_user(login_data, "admin")
 
         # Assert
         assert response.access_token == "access_token"
@@ -101,9 +100,8 @@ async def test_admin_login_success(mock_db):
 async def test_admin_login_failure_audit(mock_db):
     # Setup
     login_data = LoginRequest(
-        username="admin1",
-        password="wrongpassword",
-        role="admin"
+        user_id="admin1",
+        password="wrongpassword"
     )
 
     user_data = {
@@ -120,7 +118,7 @@ async def test_admin_login_failure_audit(mock_db):
 
         # Act & Assert
         with pytest.raises(HTTPException):
-            await AuthService.authenticate_user(login_data)
+            await AuthService.authenticate_user(login_data, "admin")
 
         mock_audit.assert_called_with(
             actor_id="admin1",

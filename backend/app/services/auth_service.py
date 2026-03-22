@@ -4,6 +4,7 @@ Handles JWT generation, user verification, and Firebase integration.
 """
 
 import logging
+import hashlib
 from datetime import timedelta
 
 from fastapi import HTTPException, Request, status
@@ -29,33 +30,34 @@ class AuthService:
     """Handle authentication and token management with static methods"""
 
     @staticmethod
-    async def authenticate_user(login_data: LoginRequest, request: Request = None) -> TokenResponse:
+    async def authenticate_user(login_data: LoginRequest, role: str, request: Request = None) -> TokenResponse:
         """Authenticate user and return JWT tokens"""
         user_repo = UserRepository()
-        username = login_data.username
+        user_id = login_data.user_id
 
         # Capture metadata
         ip_address = request.client.host if request and request.client else "Unknown"
         user_agent = request.headers.get("User-Agent", "Unknown") if request else "Unknown"
-        metadata = {"device": user_agent, "role": login_data.role}
+        metadata = {"device": user_agent, "role": role}
 
         user_data = None
-        if login_data.role == "student":
+        if role == "student":
             # For students, we prioritize Roll Number as the ID
-            user_data = await user_repo.get_user_by_roll_number(username)
-            if not user_data and "@" in username:
-                user_data = await user_repo.get_user_by_email(username)
+            user_data = await user_repo.get_user_by_roll_number(user_id)
+            if not user_data and "@" in user_id:
+                user_data = await user_repo.get_user_by_email(user_id)
         else:
             # For other roles, use traditional ID/Email lookup
-            user_data = await user_repo.get_by_id(username)
+            user_data = await user_repo.get_by_id(user_id)
             if not user_data:
-                user_data = await user_repo.get_user_by_email(username)
+                user_data = await user_repo.get_user_by_email(user_id)
 
-        if not user_data or user_data.get("role") != login_data.role:
-            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid username or role")
+        # CRITICAL: Verify the role matches exactly what the endpoint expects
+        if not user_data or user_data.get("role") != role:
+            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=f"Invalid credentials for {role} role")
 
         # Determine primary ID
-        primary_id = user_data.get("roll_number") if login_data.role == "student" else user_data.get("id")
+        primary_id = user_data.get("roll_number") if role == "student" else user_data.get("id")
         if not primary_id:
             primary_id = user_data.get("id")
 
@@ -71,7 +73,7 @@ class AuthService:
             raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid password")
 
         # Log success for admins
-        if login_data.role in ["admin", "super_admin"]:
+        if role in ["admin", "super_admin"]:
             await AuditService.log_action(
                 actor_id=primary_id,
                 action_type="LOGIN_SUCCESS",
@@ -81,12 +83,19 @@ class AuthService:
                 ip_address=ip_address
             )
 
-        token_data = {"sub": primary_id, "role": login_data.role, "id": primary_id}
+        token_data = {"sub": primary_id, "role": role, "id": primary_id}
+        
+        # Hardware binding: embed a hash of the device_id if provided
+        if login_data.device_id:
+            device_hash = hashlib.sha256(login_data.device_id.encode()).hexdigest()
+            token_data["dhsh"] = device_hash
+            metadata["device_id"] = login_data.device_id
+
         profile_data = user_data.copy()
         if "password_hash" in profile_data:
             del profile_data["password_hash"]
 
-        if login_data.role == "student":
+        if role == "student":
             student_info = await StudentService.get_full_profile(primary_id)
             if student_info and "error" not in student_info:
                 token_data["section_id"] = student_info.get("section_id")

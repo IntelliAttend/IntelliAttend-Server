@@ -89,15 +89,15 @@ class DeviceRegistrationRequest(BaseModel):
 
 
 class RegistrationInitiateRequest(BaseModel):
-    """Step 1: Initiation with roll number"""
+    """Step 1: Initiation with user ID"""
 
-    roll_number: str  # e.g., 23N31A6645
+    user_id: str  # unified identifier
 
 
 class RegistrationVerifyRequest(BaseModel):
     """Step 2: Verification with OTP"""
 
-    roll_number: str
+    user_id: str
     otp: str
 
 
@@ -105,8 +105,16 @@ class DeviceInfo(BaseModel):
     device_id: str
     device_fingerprint: str
     brand: str | None = None
+    manufacturer: str | None = None
     model: str | None = None
+    hardware: str | None = None
     os_version: str | None = None
+    api_level: int | None = None
+    device_status: str | None = None
+    biometrics_enabled: bool | None = False
+    is_rooted: bool | None = False
+    app_version: str | None = None
+    firebase_fid: str | None = None
 
 class SecurityMetadata(BaseModel):
     integrity_nonce: str | None = None
@@ -114,7 +122,7 @@ class SecurityMetadata(BaseModel):
 
 class RegistrationCompleteRequest(BaseModel):
     """Step 3: Completion with nested mobile payload"""
-    roll_number: str
+    user_id: str
     password: str
     device_info: DeviceInfo
     security_metadata: SecurityMetadata | None = None
