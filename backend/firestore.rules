@@ -18,56 +18,125 @@ service cloud.firestore {
       return isAuthenticated() && 
              request.auth.token.role == 'student';
     }
+
+    // Helper function to check if user is admin
+    function isAdmin() {
+      return isAuthenticated() &&
+             (request.auth.token.role == 'admin' || request.auth.token.role == 'super_admin');
+    }
     
+    // ================================================================
     // ActiveSessions Collection - Real-time QR token distribution
-    // Write: Faculty only (via backend)
-    // Read: All authenticated users (students need to listen for tokens)
+    // Students NEED read access for live token updates on their devices
+    // ================================================================
     match /ActiveSessions/{sessionId} {
       allow read: if isAuthenticated();
       allow create, update: if isFaculty();
       allow delete: if isFaculty();
     }
     
-    // Sessions Collection - Core attendance sessions
+    // ================================================================
+    // SESSIONS COLLECTION — CRITICAL LOCKDOWN
+    // Contains session_secret (plain-text TOTP key).
+    // Client-side reads MUST be blocked to prevent key extraction.
+    // All session operations go through the backend service account.
+    // ================================================================
     match /sessions/{sessionId} {
-      allow read: if isAuthenticated();
-      allow create: if isFaculty();
-      allow update: if isFaculty() || 
-                      (isStudent() && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['smartboard_linked']));
-      allow delete: if isFaculty();
+      allow read: if false;
+      allow write: if false;
     }
     
-    // Student Attendance Records
+    // ================================================================
+    // STUDENT ATTENDANCE — Backend-only
+    // Attendance recording uses atomic transactions via service account.
+    // No direct client reads/writes allowed.
+    // ================================================================
     match /student_attendance/{recordId} {
-      allow read: if isAuthenticated();
-      allow create: if isStudent();
-      allow update: if isFaculty();
-      allow delete: if false;  // Never delete attendance records
+      allow read, write: if false;
     }
     
-    // Faculty Attendance Records (OTP verification)
+    // ================================================================
+    // Faculty Attendance Records (OTP verification) — Backend-only
+    // ================================================================
     match /faculty_attendance/{recordId} {
-      allow read: if isAuthenticated();
-      allow create: if isFaculty();
-      allow update: if isFaculty();
-      allow delete: if false;
+      allow read, write: if false;
     }
     
-    // Classrooms - Reference data
+    // ================================================================
+    // PENDING OFFLINE SCANS — Backend-only
+    // Orphaned scan buffer for reconciliation
+    // ================================================================
+    match /pending_offline_scans/{scanId} {
+      allow read, write: if false;
+    }
+
+    // ================================================================
+    // SECURITY AUDIT LOG — Backend-only
+    // ================================================================
+    match /security_audit_log/{logId} {
+      allow read, write: if false;
+    }
+
+    // ================================================================
+    // ADMIN ALERTS — Backend-only
+    // ================================================================
+    match /admin_alerts/{alertId} {
+      allow read, write: if false;
+    }
+
+    // ================================================================
+    // REPORTS (Shortage, etc.) — Backend-only
+    // ================================================================
+    match /reports/{reportId} {
+      allow read, write: if false;
+    }
+
+    // ================================================================
+    // USER PROFILES — Own-profile read only
+    // Students/Faculty can read their own profile for app display.
+    // All writes go through backend service account.
+    // ================================================================
+    match /students/{studentId} {
+      allow read: if isAuthenticated() && request.auth.uid == studentId;
+      allow write: if false;
+    }
+
+    match /users/{userId} {
+      allow read: if isAuthenticated() && request.auth.uid == userId;
+      allow write: if false;
+    }
+    
+    // Classrooms — Reference data (read-only for authenticated users)
     match /classrooms/{classroomId} {
       allow read: if isAuthenticated();
-      allow write: if isFaculty();
+      allow write: if false;
     }
     
-    // Timetable/Schedule
+    // Timetable/Schedule — Reference data (read-only for authenticated users)
     match /timetable/{scheduleId} {
       allow read: if isAuthenticated();
-      allow write: if isFaculty();
+      allow write: if false;
+    }
+
+    // Smartboards — Reference data (read-only for authenticated users)
+    match /smartboards/{boardId} {
+      allow read: if isAuthenticated();
+      allow write: if false;
+    }
+
+    // Subjects — Reference data (read-only for authenticated users)
+    match /subjects/{subjectId} {
+      allow read: if isAuthenticated();
+      allow write: if false;
     }
     
-    // Default: Deny all other access
+    // ================================================================
+    // DEFAULT — Deny all other access
+    // All other collections are backend-only via service account
+    // ================================================================
     match /{document=**} {
       allow read, write: if false;
     }
   }
 }
+

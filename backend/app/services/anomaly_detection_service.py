@@ -6,10 +6,12 @@ Heuristic and pattern-based detection of proxy attendance attempts
 import logging
 from typing import Any
 
+from opentelemetry import trace
 from app.core.firebase import db
 from app.repositories.attendance_repository import AttendanceRepository
 
 logger = logging.getLogger(__name__)
+tracer = trace.get_tracer(__name__)
 
 class AnomalyDetectionService:
     """
@@ -34,12 +36,13 @@ class AnomalyDetectionService:
         flags = []
 
         # Execute checks in parallel
-        tasks = [
-            AnomalyDetectionService._check_shared_device(session_id, device_fid, student_id),
-            AnomalyDetectionService._check_gps_cloning(session_id, location_data, student_id)
-        ]
+        with tracer.start_as_current_span("parallel_anomaly_checks"):
+            tasks = [
+                AnomalyDetectionService._check_shared_device(session_id, device_fid, student_id),
+                AnomalyDetectionService._check_gps_cloning(session_id, location_data, student_id)
+            ]
 
-        results = await asyncio.gather(*tasks, return_exceptions=True)
+            results = await asyncio.gather(*tasks, return_exceptions=True)
 
         is_shared = results[0] if not isinstance(results[0], Exception) else False
         is_gps_duplicate = results[1] if not isinstance(results[1], Exception) else False

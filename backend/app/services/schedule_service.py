@@ -156,6 +156,100 @@ class ScheduleService:
         return None
 
     @staticmethod
+    async def get_student_schedule(section_id: str, date: str = None):
+        """
+        Get student schedule for a specific date (based on section)
+
+        Args:
+            section_id: Student's Section ID
+            date: Date in YYYY-MM-DD format (defaults to today)
+        """
+        import asyncio
+
+        # Parse date or use today
+        if date:
+            target_date = datetime.strptime(date, "%Y-%m-%d")
+        else:
+            target_date = datetime.now()
+
+        day_name = ScheduleService._get_day_name(target_date)
+        current_time = target_date.strftime("%H:%M")
+
+        # Query timetable slots for this section and day
+        slots_query = (
+            db.collection("timetable_slots")
+            .where("section_id", "==", section_id)
+            .where("day", "==", day_name)
+        )
+
+        slots_stream = slots_query.stream()
+
+        slot_docs = []
+        async for doc in slots_stream:
+            slot_docs.append(doc)
+
+        async def fetch_slot_details(slot_doc):
+            slot_data = slot_doc.to_dict()
+
+            # Fetch details in parallel
+            details_tasks = [
+                db.collection("subjects").document(slot_data["subject_id"]).get(),
+                db.collection("classrooms").document(slot_data["classroom_id"]).get(),
+                db.collection("faculty").document(slot_data.get("faculty_id", "")).get()
+            ]
+
+            details_results = await asyncio.gather(*details_tasks)
+
+            subject_doc = details_results[0]
+            classroom_doc = details_results[1]
+            faculty_doc = details_results[2]
+
+            subject_data = subject_doc.to_dict() if subject_doc.exists else {}
+            classroom_data = classroom_doc.to_dict() if classroom_doc.exists else {}
+            faculty_data = faculty_doc.to_dict() if faculty_doc.exists else {}
+
+            # Calculate status
+            slot_status = ScheduleService._calculate_status(
+                slot_data["start_time"], slot_data["end_time"], current_time
+            )
+
+            return {
+                "slot_id": slot_doc.id,
+                "slot_number": slot_data.get("slot_number"),
+                "subject_id": slot_data["subject_id"],
+                "subject_name": subject_data.get("name", "Unknown"),
+                "subject_code": subject_data.get("code", ""),
+                "faculty_id": slot_data.get("faculty_id"),
+                "faculty_name": faculty_data.get("name", "Unknown Faculty"),
+                "classroom_id": slot_data["classroom_id"],
+                "room_number": classroom_data.get("room_number", ""),
+                "geofence": {
+                    "latitude": classroom_data.get("latitude"),
+                    "longitude": classroom_data.get("longitude"),
+                    "radius": classroom_data.get("radius", settings.GPS_GEOFENCE_RADIUS_METERS)
+                },
+                "start_time": slot_data["start_time"],
+                "end_time": slot_data["end_time"],
+                "status": slot_status,
+            }
+
+        # Process all slots in parallel
+        schedule_tasks = [fetch_slot_details(doc) for doc in slot_docs]
+        schedule = await asyncio.gather(*schedule_tasks)
+
+        # Sort by start time
+        schedule.sort(key=lambda x: x["start_time"])
+
+        return {
+            "date": target_date.strftime("%Y-%m-%d"),
+            "day": day_name,
+            "current_time": current_time,
+            "section_id": section_id,
+            "total_classes": len(schedule),
+            "classes": schedule,
+        }
+
+    @staticmethod
     async def validate_session_start(faculty_id: str, slot_id: str) -> dict:
         """
         Validate if faculty can start a session

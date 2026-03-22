@@ -36,7 +36,7 @@ class LocationValidationService:
         gps_coords: dict[str, float],
         wifi_bssid: str | None = None,
         ble_samples: list[dict] | None = None,
-        require_wifi: bool = True,
+        require_wifi: bool = False,
         require_ble: bool = False,
     ) -> dict[str, Any]:
         """
@@ -220,10 +220,18 @@ class LocationValidationService:
                 return result
 
         # ====================================================================
-        # GPS ACCURACY CHECK (Flag only)
+        # GPS ACCURACY CHECK (Mandatory for V2.0 High-Quality Focus)
         # ====================================================================
-        if gps_coords and gps_coords.get("accuracy", 0) > 50:  # meters
+        from app.core.config import settings
+        accuracy = gps_coords.get("accuracy", 100)
+        if accuracy > settings.GPS_MAX_ACCURACY_METERS:
             result["flags"].append("LOW_GPS_ACCURACY")
+            
+        # If accuracy is extremely poor (>100m), we reject even if within radius
+        if accuracy > 100:
+            result["valid"] = False
+            result["reject_reason"] = "EXTREMELY_LOW_GPS_ACCURACY"
+            return result
 
         # ====================================================================
         # FINAL VERDICT

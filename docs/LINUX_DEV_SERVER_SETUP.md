@@ -106,3 +106,26 @@ To keep the server running even if you close the terminal, use **Screen**:
 2. Run the `uvicorn` command.
 3. Press `Ctrl+A` then `D` to detach.
 4. To go back, run `screen -r backend`.
+
+---
+
+## 9. Secure Public Access (Optional but Recommended) 🌐
+To use a domain like `api.intelliattend.balaseetharamanjaneyulu.com` instead of a local IP, use a **Cloudflare Tunnel**. This eliminates the need for port forwarding.
+
+1.  **Install Cloudflared**:
+    ```bash
+    curl -L --output cloudflared.deb https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64.deb
+    sudo dpkg -i cloudflared.deb
+    ```
+2.  **Authenticate**:
+    ```bash
+    cloudflared tunnel login
+    ```
+3.  **Create & Run Tunnel**:
+    ```bash
+    cloudflared tunnel create intelliattend
+    # Route your domain (e.g., api.intelliattend.balaseetharamanjaneyulu.com) 
+    # in your Cloudflare Dashboard to point to localhost:8000
+    cloudflared tunnel run intelliattend
+    ```
+4.  **Update Config**: Ensure `backend/.env` has `BASE_URL=https://api.intelliattend.balaseetharamanjaneyulu.com`.

@@ -1,6 +1,7 @@
 """
 IntelliAttend - Main FastAPI Application Entry Point
 """
+import asyncio
 import logging
 import sys
 import uuid
@@ -14,6 +15,9 @@ from slowapi.errors import RateLimitExceeded
 from app.core.config import settings
 from app.core.limiter import limiter
 from app.core.logging import request_trace_id, setup_logging
+from app.core.metrics_middleware import MetricsMiddleware
+from app.core import metrics as app_metrics
+import psutil
 
 # Configure structured logging
 logging.basicConfig(
@@ -51,6 +55,27 @@ async def lifespan(app: FastAPI):
     # Start token rotation scheduler
     from app.services.token_rotation_scheduler import start_token_rotation
     start_token_rotation()
+
+    # Start Real-Time Telemetry Background Tasks
+    from app.services.websocket_manager import manager
+    from app.services.telemetry_service import telemetry
+    asyncio.create_task(manager.heartbeat())
+    asyncio.create_task(telemetry.throttled_admin_broadcast())
+
+    # Start System Metrics Background Task
+    async def sample_system_metrics():
+        while True:
+            try:
+                # Update the global stats that OTel Gauges use via callbacks
+                app_metrics.update_system_stats()
+                
+                # Active WebSockets
+                app_metrics.set_active_websockets(len(manager.active_sockets))
+            except Exception as e:
+                logger.error(f"Error in system metrics loop: {e}")
+            await asyncio.sleep(settings.METRICS_SYSTEM_INTERVAL_SECONDS)
+
+    asyncio.create_task(sample_system_metrics())
 
     yield
 
@@ -94,6 +119,8 @@ app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
 
 from app.core.logging import log_request_middleware
 
+# Order matters: Metrics -> Tracing -> Logging
+app.add_middleware(MetricsMiddleware)
 app.middleware("http")(log_request_middleware)
 
 @app.middleware("http")
@@ -141,8 +168,10 @@ app.include_router(analytics.router, prefix="/api/v1/analytics", tags=["Analytic
 
 # Refactored Attendance Controller (Replaces attendance.py and attendance_submission.py)
 from app.api.v1 import attendance_controller
+from app.modules.attendance.resolution.api import router as sync_router
 
 app.include_router(attendance_controller.router, prefix="/api/v1/attendance", tags=["Attendance"])
+app.include_router(sync_router, prefix="/api/v1/sync", tags=["Offline Sync Engine"])
 
 # Validation logging endpoint (for mobile app debugging)
 from app.api.v1 import validation_log
@@ -155,9 +184,11 @@ app.include_router(student.router, prefix="/api/v1/student", tags=["Student"])
 
 # Device management routes (INT-QR-IDENTITY-001)
 from app.api.v1 import admin_device, student_device
+from app.modules.gatepass.router import router as gatepass_router
 
 app.include_router(student_device.router, prefix="/api/v1/student", tags=["Student Device Management"])
 app.include_router(admin_device.router, prefix="/api/v1/admin", tags=["Admin Device Management"])
+app.include_router(gatepass_router, prefix="/api/v1", tags=["Gate Pass & Perimeter"])
 
 # Infrastructure Management (Phase 2)
 from app.api.v1 import admin
@@ -192,7 +223,7 @@ async def root():
     """Root endpoint"""
     return {
         "message": "Welcome to IntelliAttend API",
-        "version": "1.0.0",
+        "version": "2.1.0",
         "docs": "/docs"
     }
 

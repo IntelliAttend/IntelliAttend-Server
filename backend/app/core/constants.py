@@ -18,6 +18,8 @@ class AttendanceStatus:
 class UserRole:
     STUDENT = "student"
     FACULTY = "faculty"
+    HOD = "hod"
+    WATCHMAN = "watchman"
     ADMIN = "admin"
     INFRASTRUCTURE_ADMIN = "infrastructure_admin"
     SUPER_ADMIN = "super_admin"

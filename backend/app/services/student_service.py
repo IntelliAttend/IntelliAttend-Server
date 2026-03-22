@@ -116,3 +116,14 @@ class StudentService:
         )
 
         return student_data
+
+    @staticmethod
+    async def get_by_roll_number(roll_number: str) -> dict[str, Any] | None:
+        """Fetch student by roll number."""
+        normalized_roll = roll_number.strip().upper()
+        docs = db.collection("students").where("roll_number", "==", normalized_roll).limit(1).stream()
+        async for doc in docs:
+            data = doc.to_dict()
+            data["id"] = doc.id
+            return data
+        return None

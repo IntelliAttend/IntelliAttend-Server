@@ -46,6 +46,12 @@ def initialize_firebase():
 
 # Global Firestore client instance (Async)
 try:
+    from google.cloud.firestore import SERVER_TIMESTAMP
+except ImportError:
+    # Some older versions or specific setups might need a different import path
+    from google.cloud.firestore_v1 import SERVER_TIMESTAMP
+
+try:
     google_creds_path = (
         settings.GOOGLE_APPLICATION_CREDENTIALS
         or os.getenv("GOOGLE_APPLICATION_CREDENTIALS")

@@ -6,6 +6,7 @@ Refactored from monolithic controller to clean service orchestration
 import logging
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, status
+from fastapi.responses import JSONResponse
 
 from app.core.config import settings
 from app.core.limiter import limiter
@@ -14,6 +15,7 @@ from app.schemas.attendance_schema import AttendanceSubmissionRequest, Attendanc
 from app.schemas.auth_schema import UserProfile
 from app.services.attendance_service import AttendanceService
 from app.services.device_service import DeviceService
+from app.services.pending_scans_service import PendingScansService
 from app.services.play_integrity_service import PlayIntegrityService
 from app.services.session_service import SessionService
 from app.services.trust_engine import TrustEngine
@@ -21,6 +23,9 @@ from app.services.warehouse_service import WarehouseService
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
+
+# Error codes that indicate session doesn't exist yet (eligible for buffering)
+_BUFFERABLE_ERROR_CODES = {"SESSION_INACTIVE", "SESSION_NOT_FOUND"}
 
 
 def get_session_service() -> SessionService:
@@ -36,6 +41,11 @@ def get_device_service() -> DeviceService:
 def get_attendance_service() -> AttendanceService:
     """Dependency injection for AttendanceService"""
     return AttendanceService()
+
+
+def get_pending_scans_service() -> PendingScansService:
+    """Dependency injection for PendingScansService"""
+    return PendingScansService()
 
 
 @router.post("/mock-scan", response_model=AttendanceSubmissionResponse)
@@ -60,7 +70,7 @@ async def mock_scan_test(
 
 
 @router.post("/submit", response_model=AttendanceSubmissionResponse)
-@limiter.limit("1/10seconds")
+@limiter.limit("1/10seconds")  # Prevents client-side spamming
 async def submit_attendance(
     request: Request,
     submission: AttendanceSubmissionRequest,
@@ -68,6 +78,7 @@ async def submit_attendance(
     session_service: SessionService = Depends(get_session_service),
     device_service: DeviceService = Depends(get_device_service),
     attendance_service: AttendanceService = Depends(get_attendance_service),
+    pending_scans_service: PendingScansService = Depends(get_pending_scans_service),
     current_user: UserProfile = Depends(role_checker(["student"])),
 ):
     """
@@ -81,6 +92,10 @@ async def submit_attendance(
     5. Validate QR token
     6. Evaluate trust score
     7. Record attendance
+
+    Orphaned Scan Handling:
+    If the session doesn't exist yet (faculty hasn't synced) and this is an
+    offline scan, the payload is buffered for later reconciliation (HTTP 202).
     """
     try:
         # 0. AUTHENTICATION & IDENTITY BINDING
@@ -96,8 +111,49 @@ async def submit_attendance(
         if submission.integrity_nonce:
             await NonceValidator.validate_integrity_nonce(submission.integrity_nonce, current_user.id)
 
-        # 2. GET SESSION & VERIFY ACTIVE
-        session = await session_service.get_and_verify_active_session(submission.session_id)
+        # 2. GET SESSION & VERIFY VALIDITY (Supports Offline Sync)
+        # >>> ORPHANED SCANS FIX: Intercept session-not-found for offline scans <<<
+        try:
+            session = await session_service.get_and_verify_session_for_attendance(
+                submission.session_id, 
+                submission.timestamp, 
+                submission.is_offline or False
+            )
+        except HTTPException as session_err:
+            # Extract error code from detail (may be dict or string)
+            error_code = ""
+            if isinstance(session_err.detail, dict):
+                error_code = session_err.detail.get("error_code", "")
+            elif session_err.status_code == 404:
+                error_code = "SESSION_NOT_FOUND"
+
+            # Buffer only offline scans when session doesn't exist yet
+            is_offline = submission.is_offline or False
+            if is_offline and (error_code in _BUFFERABLE_ERROR_CODES or session_err.status_code == 404):
+                # Store the full payload for later reconciliation
+                buffered_id = await pending_scans_service.buffer_scan(
+                    student_id=submission.student_id,
+                    session_id=submission.session_id,
+                    submission_payload=submission.model_dump(),
+                )
+                logger.info(
+                    "Orphaned scan buffered: student=%s, session=%s, buffered_id=%s",
+                    submission.student_id,
+                    submission.session_id,
+                    buffered_id,
+                )
+                return JSONResponse(
+                    status_code=status.HTTP_202_ACCEPTED,
+                    content={
+                        "success": True,
+                        "message": "Scan buffered for reconciliation. Session not yet available.",
+                        "status": "BUFFERED",
+                        "buffered_id": buffered_id,
+                    },
+                )
+
+            # Not an offline scan or not a bufferable error — re-raise as normal
+            raise
 
         # 3. PARALLEL VALIDATION LAYER
         import asyncio
@@ -107,8 +163,10 @@ async def submit_attendance(
             device_service.verify_student_device(submission.student_id, submission.device_fingerprint_hash)
         ]
 
-        # 4. PLAY INTEGRITY VERDICT
+        # 4. PLAY INTEGRITY VERDICT (Layer 2)
+        integrity_task_index = -1
         if settings.PLAY_INTEGRITY_ENABLED and submission.integrity_token:
+            integrity_task_index = len(validation_tasks)
             validation_tasks.append(PlayIntegrityService.validate_integrity_token(
                 token=submission.integrity_token,
                 expected_nonce=submission.integrity_nonce or "",
@@ -118,6 +176,11 @@ async def submit_attendance(
 
         # Execute independent checks in parallel
         validation_results = await asyncio.gather(*validation_tasks)
+        
+        # Extract Integrity Verdict if it was run
+        integrity_verdict = None
+        if integrity_task_index != -1:
+            integrity_verdict = validation_results[integrity_task_index]
 
         # 5. VALIDATE QR TOKEN (TOTP refresh window)
         from app.utils.totp_validator import TOTPValidator
@@ -133,14 +196,15 @@ async def submit_attendance(
                 token=submission.qr_token,
                 current_timestamp_ms=scan_ts_ms
             )
-
+        
+        # If QR failed but it is an offline sync, we might need to check legacy or handle khusus
         if not qr_valid:
              raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
                 detail={"error_code": "INVALID_QR", "message": "QR token is invalid or has expired"}
             )
 
-        # 6. EVALUATE TRUST SCORE
+        # 6. EVALUATE TRUST SCORE (Multi-Factor)
         # Map v1.2.1 payload to Trust Engine proximity format
         proximity_data = {
             "gps": {
@@ -161,6 +225,7 @@ async def submit_attendance(
                 "longitude": session.get("expected_longitude") or session.get("longitude"),
                 "calibration_mode": session.get("calibration_mode", False),
             },
+            integrity_verdict=integrity_verdict
         )
 
         # 7. RECORD ATTENDANCE (Flattened Log)
@@ -170,14 +235,18 @@ async def submit_attendance(
             trust_result=trust_result,
             location_data=proximity_data,
             device_fid=submission.device_fingerprint_hash,
+            is_offline=submission.is_offline or False,
+            integrity_verdict=integrity_verdict,
         )
 
-        # 8. Trigger WebSocket Notification (Real-time update for SmartBoard)
-        from app.api.v1.websocket import notify_attendance_marked
+        # 8. Trigger WebSocket Notification (Real-time telemetry)
+        from app.services.telemetry_service import telemetry
         background_tasks.add_task(
-            notify_attendance_marked,
+            telemetry.publish_attendance_event,
             submission.session_id,
-            current_user.name
+            submission.student_id,
+            current_user.name,
+            session.get("classroom_id") or session.get("room_id")
         )
 
         # 9. Async Warehouse Ingestion (Layer 3)

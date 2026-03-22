@@ -40,24 +40,34 @@ class StudentProfile(BaseModel):
 
 
 class ClassSchedule(BaseModel):
-    """Class schedule item"""
+    """Refined Class schedule item for mobile usage"""
 
-    class_code: str
-    name: str
-    section: str | None
-    day_of_week: int
-    start_time: time
-    end_time: time
+    slot_id: str
+    subject_name: str
+    subject_code: str
+    faculty_name: str
     room_number: str
-    building: str | None
+    start_time: str # HH:MM format
+    end_time: str # HH:MM format
+    status: str # current, upcoming, completed
+    geofence: dict | None = None
 
+
+class StudentTimetableResponse(BaseModel):
+    """Unified timetable response for students"""
+
+    date: str
+    day: str
+    current_time: str
+    section_id: str
+    total_classes: int
+    classes: list[ClassSchedule]
 
 class TimetableResponse(BaseModel):
-    """Student timetable"""
+    """Student timetable (Legacy wrapper)"""
 
     student: StudentProfile
-    classes: list[ClassSchedule]
-    geofence_data: dict  # Room GPS coordinates and Wi-Fi/BLE info
+    timetable: StudentTimetableResponse
 
 
 class RoomData(BaseModel):

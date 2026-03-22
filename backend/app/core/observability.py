@@ -50,9 +50,16 @@ def setup_observability(app: FastAPI, service_name: str, endpoint: str | None = 
         metric_reader = PrometheusMetricReader()
         meter_provider = MeterProvider(resource=resource, metric_readers=[metric_reader])
         metrics.set_meter_provider(meter_provider)
+        
+        # Define Core Application Meter (global)
+        # Note: Actual metrics are defined in app.core.metrics
 
         # Instrument FastAPI
         FastAPIInstrumentor.instrument_app(app)
+
+        # Instrument Logging (Log ↔ Trace bridge)
+        from opentelemetry.instrumentation.logging import LoggingInstrumentor
+        LoggingInstrumentor().instrument(set_logging_format=True)
 
         logger.info("✅ OpenTelemetry tracing & Prometheus metrics initialized for '%s'", service_name)
 
@@ -61,27 +68,8 @@ def setup_observability(app: FastAPI, service_name: str, endpoint: str | None = 
 
 def get_meter(name: str):
     """Utility to get a meter for a specific module"""
+    from opentelemetry import metrics
     return metrics.get_meter(name)
-
-# Define Core Application Metrics
-meter = get_meter("intelliattend-core")
-
-trust_validation_duration = meter.create_histogram(
-    name="trust_validation_duration",
-    description="Time spent validating trust tokens",
-    unit="ms"
-)
-
-trust_score_gauge = meter.create_gauge(
-    name="trust_score_current",
-    description="Current trust score of incoming attendance marks"
-)
-
-error_counter = meter.create_counter(
-    name="api_exceptions_total",
-    description="Total number of exceptions caught by middleware",
-    unit="1"
-)
 
 def get_tracer(name: str):
     """Utility to get a tracer for a specific module"""

@@ -1,9 +1,12 @@
 """
-WebSocket Manager - Handle real-time connections
+WebSocket Manager - Advanced Real-Time Telemetry & Pub/Sub
 """
 
 import asyncio
 import logging
+import json
+from datetime import datetime, UTC
+from typing import Dict, Set, Any
 
 from fastapi import WebSocket
 
@@ -11,100 +14,123 @@ logger = logging.getLogger(__name__)
 
 
 class ConnectionManager:
-    """Manage WebSocket connections for real-time updates"""
+    """
+    Manages WebSocket connections with Room-based isolation and Global broadcasting.
+    Supports PRD requirements for high-concurrency telemetry.
+    """
 
     def __init__(self):
-        # session_id -> set of WebSocket connections
-        self.active_connections: dict[str, set[WebSocket]] = {}
-        # websocket -> session_id mapping
-        self.connection_sessions: dict[WebSocket, str] = {}
+        # session_id -> set of WebSockets (The Rooms)
+        self.rooms: Dict[str, Set[WebSocket]] = {}
+        
+        # global_channel -> set of WebSockets (For Deans/Admins)
+        self.global_channels: Dict[str, Set[WebSocket]] = {
+            "admin_heatmap": set()
+        }
+        
+        # Track all active sockets for health monitoring
+        self.active_sockets: Set[WebSocket] = set()
 
-    async def connect(self, websocket: WebSocket, session_id: str):
-        """Accept new WebSocket connection"""
+    async def connect(self, websocket: WebSocket, room_id: str = None, global_channel: str = None):
+        """
+        Connect and subscribe a client to a specific room or global channel.
+        """
         await websocket.accept()
+        self.active_sockets.add(websocket)
 
-        if session_id not in self.active_connections:
-            self.active_connections[session_id] = set()
+        if room_id:
+            if room_id not in self.rooms:
+                self.rooms[room_id] = set()
+            self.rooms[room_id].add(websocket)
+            logger.info(f"Client joined room: {room_id}")
 
-        self.active_connections[session_id].add(websocket)
-        self.connection_sessions[websocket] = session_id
-
-        logger.info("WebSocket connected for session: %s", session_id)
+        if global_channel:
+            if global_channel in self.global_channels:
+                self.global_channels[global_channel].add(websocket)
+                logger.info(f"Client joined global channel: {global_channel}")
 
     def disconnect(self, websocket: WebSocket):
-        """Remove WebSocket connection"""
-        session_id = self.connection_sessions.get(websocket)
+        """
+        Gracefully remove socket from all subscriptions.
+        """
+        if websocket in self.active_sockets:
+            self.active_sockets.remove(websocket)
 
-        if session_id and session_id in self.active_connections:
-            self.active_connections[session_id].discard(websocket)
+        # Remove from all rooms
+        for room_id, sockets in list(self.rooms.items()):
+            if websocket in sockets:
+                sockets.remove(websocket)
+                if not sockets:
+                    del self.rooms[room_id]
 
-            # Clean up empty session
-            if not self.active_connections[session_id]:
-                del self.active_connections[session_id]
+        # Remove from global channels
+        for channel, sockets in self.global_channels.items():
+            if websocket in sockets:
+                sockets.remove(websocket)
 
-        if websocket in self.connection_sessions:
-            del self.connection_sessions[websocket]
-
-        logger.info("WebSocket disconnected for session: %s", session_id)
-
-    async def send_personal_message(self, message: dict, websocket: WebSocket):
-        """Send message to specific connection"""
-        try:
-            await websocket.send_json(message)
-        except Exception as e:
-            logger.error("Error sending message: %s", e)
-            self.disconnect(websocket)
-
-    async def broadcast_to_session(self, session_id: str, message: dict):
-        """Broadcast message to all connections for a session"""
-        if session_id not in self.active_connections:
+    async def broadcast_to_room(self, room_id: str, message: Any):
+        """
+        Instant broadcast to a specific session room.
+        Used for StudentJoined events (Faculty Telemetry).
+        """
+        if room_id not in self.rooms:
             return
 
-        connections = self.active_connections[session_id]
-        disconnected = set()
+        payload = message if isinstance(message, str) else json.dumps(message)
+        dead_sockets = set()
 
-        for connection in connections:
+        for socket in self.rooms[room_id]:
             try:
-                await connection.send_json(message)
-            except Exception as e:
-                logger.error("Error broadcasting: %s", e)
-                disconnected.add(connection)
+                await socket.send_text(payload)
+            except Exception:
+                dead_sockets.add(socket)
 
-        # Clean up disconnected connections
-        for connection in disconnected:
-            self.disconnect(connection)
+        for socket in dead_sockets:
+            self.disconnect(socket)
 
-    async def send_attendance_update(
-        self, session_id: str, student_count: int, student_name: str = None
-    ):
-        """Send attendance count update to all connected clients"""
-        message = {
-            "type": "attendance_update",
-            "session_id": session_id,
-            "total_present": student_count,
-            "timestamp": asyncio.get_event_loop().time(),
-        }
+    async def broadcast_to_global(self, channel: str, message: Any):
+        """
+        Broadcast to all subscribers of a global metric channel (Throttled).
+        """
+        if channel not in self.global_channels:
+            return
 
-        if student_name:
-            message["latest_student"] = student_name
+        payload = message if isinstance(message, str) else json.dumps(message)
+        dead_sockets = set()
 
-        await self.broadcast_to_session(session_id, message)
+        for socket in self.global_channels[channel]:
+            try:
+                await socket.send_text(payload)
+            except Exception:
+                dead_sockets.add(socket)
 
-    async def send_session_status(self, session_id: str, status: str, data: dict = None):
-        """Send session status update"""
-        message = {
-            "type": "session_status",
-            "session_id": session_id,
-            "status": status,
-            "data": data or {},
-            "timestamp": asyncio.get_event_loop().time(),
-        }
+        for socket in dead_sockets:
+            self.disconnect(socket)
 
-        await self.broadcast_to_session(session_id, message)
+    async def heartbeat(self):
+        """
+        PRD 5.1: Detect ghost connections via Ping/Pong.
+        Runs as a background task.
+        """
+        while True:
+            await asyncio.sleep(30)
+            dead_sockets = set()
+            
+            for socket in list(self.active_sockets):
+                try:
+                    # Simple ping
+                    await socket.send_json({"type": "heartbeat", "ts": datetime.now(UTC).isoformat()})
+                except Exception:
+                    dead_sockets.add(socket)
+            
+            if dead_sockets:
+                logger.info(f"Pruning {len(dead_sockets)} dead WebSocket connections")
+                for socket in dead_sockets:
+                    self.disconnect(socket)
 
-    def get_connection_count(self, session_id: str) -> int:
-        """Get number of active connections for a session"""
-        return len(self.active_connections.get(session_id, set()))
+
+# Global connection manager instance
+manager = ConnectionManager()
 
 
 # Global connection manager instance

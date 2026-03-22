@@ -8,21 +8,23 @@ import logging
 import math
 from typing import Any
 
+from opentelemetry import trace
 from app.core.config import settings
 from app.services.location_validation_service import LocationValidationService
 
 logger = logging.getLogger(__name__)
+tracer = trace.get_tracer(__name__)
 
 
 class TrustEngine:
     """
     Computes trust score based on multiple weak signals.
     """
-    # Points according to PRD FR-BE-01 to FR-BE-05
-    POINTS_QR = 20
-    POINTS_GPS = 20
-    POINTS_WIFI = 30
-    POINTS_BLE = 30
+    # High-Quality GPS + Dynamic QR Focus (100 pts total)
+    POINTS_QR = 50
+    POINTS_GPS = 50
+    POINTS_WIFI = 0
+    POINTS_BLE = 0
 
     @staticmethod
     def _hash_signal(value: str) -> str:
@@ -42,7 +44,11 @@ class TrustEngine:
 
     @classmethod
     async def evaluate_trust(
-        cls, qr_valid: bool, proximity_data: dict[str, Any], expected_context: dict[str, Any]
+        cls, 
+        qr_valid: bool, 
+        proximity_data: dict[str, Any], 
+        expected_context: dict[str, Any],
+        integrity_verdict: dict[str, Any] | None = None
     ) -> dict[str, Any]:
         """
         Main orchestrator for trust scoring (REFACTORED - thin orchestrator)
@@ -54,23 +60,36 @@ class TrustEngine:
         calibration_mode = expected_context.get("calibration_mode", False)
 
         # Hierarchical location validation
-        location_validation = await cls._perform_location_validation(
-            proximity_data, expected_context
-        )
+        with tracer.start_as_current_span("location_validation_hierarchical"):
+            location_validation = await cls._perform_location_validation(
+                proximity_data, expected_context
+            )
 
         if location_validation:
             flags.extend(location_validation.get("flags", []))
             breakdown["location_validation"] = location_validation
 
         # Evaluate individual signals
-        qr_score = cls._evaluate_qr(qr_valid)
-        gps_result = await cls._evaluate_gps(proximity_data, expected_context, location_validation)
-        wifi_result = await cls._evaluate_wifi(
-            proximity_data, expected_context, location_validation
-        )
-        ble_result = await cls._evaluate_bluetooth(
-            proximity_data, expected_context, location_validation
-        )
+        with tracer.start_as_current_span("evaluate_qr"):
+            qr_score = cls._evaluate_qr(qr_valid)
+            
+        with tracer.start_as_current_span("evaluate_gps"):
+            gps_result = await cls._evaluate_gps(proximity_data, expected_context, location_validation)
+            
+        with tracer.start_as_current_span("evaluate_wifi"):
+            wifi_result = await cls._evaluate_wifi(
+                proximity_data, expected_context, location_validation
+            )
+            
+        with tracer.start_as_current_span("evaluate_ble"):
+            ble_result = await cls._evaluate_bluetooth(
+                proximity_data, expected_context, location_validation
+            )
+
+        # Integrity Validation (Layer 2)
+        integrity_result = cls._evaluate_integrity(integrity_verdict)
+        if integrity_result.get("flags"):
+            flags.extend(integrity_result["flags"])
 
         # Aggregate scores
         total_score += qr_score
@@ -79,7 +98,7 @@ class TrustEngine:
         total_score += ble_result["score"]
 
         # Determine final status
-        status = cls._determine_status(total_score, calibration_mode, location_validation)
+        status = cls._determine_status(total_score, calibration_mode, location_validation, integrity_verdict)
 
         if calibration_mode:
             flags.append("CALIBRATION_MODE")
@@ -94,6 +113,7 @@ class TrustEngine:
             "flags": flags,
             "calibration_active": calibration_mode,
             "location_validation_valid": location_validation.get("valid", False) if location_validation else None,
+            "integrity_valid": integrity_verdict.get("valid") if integrity_verdict else None
         }
 
     @staticmethod
@@ -321,8 +341,27 @@ class TrustEngine:
         return {"score": score, "breakdown": breakdown, "flags": flags}
 
     @staticmethod
+    def _evaluate_integrity(integrity_verdict: dict[str, Any] | None) -> dict[str, Any]:
+        """Check for integrity violations"""
+        if not integrity_verdict:
+            return {"flags": []}
+        
+        flags = []
+        if not integrity_verdict.get("device_integrity", True):
+            flags.append("FAIL_INTEGRITY_CHECK")
+        if integrity_verdict.get("is_rooted", False):
+            flags.append("DEVICE_ROOTED")
+        if not integrity_verdict.get("nonce_match", True):
+            flags.append("INTEGRITY_NONCE_MISMATCH")
+            
+        return {"flags": flags}
+
+    @staticmethod
     def _determine_status(
-        total_score: int, calibration_mode: bool, location_validation: dict[str, Any] | None
+        total_score: int, 
+        calibration_mode: bool, 
+        location_validation: dict[str, Any] | None,
+        integrity_verdict: dict[str, Any] | None = None
     ) -> str:
         """
         Determine final acceptance status
@@ -331,12 +370,18 @@ class TrustEngine:
             total_score: Aggregated trust score
             calibration_mode: Whether in calibration mode
             location_validation: Hierarchical validation result
+            integrity_verdict: Play Integrity result
 
         Returns:
             "ACCEPT" or "REJECT"
         """
         if calibration_mode:
             return "ACCEPT"
+
+        # Critical: Play Integrity failure can override score based on should_block
+        if integrity_verdict and integrity_verdict.get("should_block"):
+            logger.warning("Rejecting due to Play Integrity failure: %s", integrity_verdict.get("reason"))
+            return "REJECT"
 
         # Critical: Hierarchical validation failure overrides score
         if location_validation and not location_validation.get("valid"):

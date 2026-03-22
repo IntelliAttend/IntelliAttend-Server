@@ -55,6 +55,25 @@ class SessionRepository(BaseRepository):
 
         await self.update(session_id, {"status": "ended", "ended_at": SERVER_TIMESTAMP})
 
+    async def get_total_present_count(self, session_id: str) -> int:
+        """
+        Get total number of students present by aggregating distributed shards.
+
+        Args:
+            session_id: Session identifier
+
+        Returns:
+            Total count
+        """
+        shards_ref = self.db.collection(self.collection_name).document(session_id).collection("shards")
+        shards = await shards_ref.get()
+        
+        total = 0
+        for shard in shards:
+            total += shard.to_dict().get("count", 0)
+        
+        return total
+
 
 class ActiveSessionRepository(BaseRepository):
     """Repository for active session token management"""

@@ -208,6 +208,9 @@ class SessionService:
         # V3.0 Offline-First TOTP Support (The "Key")
         session_secret = session_data.get("session_secret")
 
+        # Aggregate sharded count (Distributed Counter)
+        total_present = await self.session_repo.get_total_present_count(session_id)
+
         return {
             "status": "success",
             "session_id": session_id,
@@ -215,6 +218,7 @@ class SessionService:
             "access_token": access_token,
             "scheduled_end_time": scheduled_end,
             "roster_count": total_students,
+            "total_students_present": total_present,
             "roster": roster,
             "context": {
                 "faculty": faculty_profile,
@@ -297,6 +301,9 @@ class SessionService:
             else:
                 scheduled_end = datetime.now(UTC).isoformat()
 
+        # Distributed Counter aggregation
+        total_present = await self.session_repo.get_total_present_count(session_id)
+
         return {
             "status": "success",
             "session_id": session_id,
@@ -305,6 +312,7 @@ class SessionService:
             "course_name": course_name,
             "section_id": section_id,
             "total_students_enrolled": total_students,
+            "total_students_present": total_present,
             "grid_dimensions": grid_config,
             "access_token": access_token,
             # V3.0 Fields
@@ -407,6 +415,16 @@ class SessionService:
         except Exception as e:
             logger.warning("Failed to create ActiveSession: %s", e)
 
+        # Reconcile any orphaned scans that arrived before this session was created
+        try:
+            from app.services.pending_scans_service import PendingScansService
+            pending_service = PendingScansService()
+            reconciled = await pending_service.reconcile_session(session_id)
+            if reconciled > 0:
+                logger.info("Reconciled %d orphaned scans for new session %s", reconciled, session_id)
+        except Exception as e:
+            logger.warning("Failed to reconcile pending scans on session create: %s", e)
+
         return {
             "session_id": session_id,
             "otp": otp,
@@ -424,6 +442,10 @@ class SessionService:
 
         if not session:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Session not found")
+
+        # Aggregate sharded count
+        total_present = await self.session_repo.get_total_present_count(session_id)
+        session["total_students_present"] = total_present
 
         _session_cache[session_id] = session
         return session
@@ -449,23 +471,71 @@ class SessionService:
         except Exception as e:
             logger.warning("Failed to end ActiveSession: %s", e)
 
+        # Final reconciliation pass for any remaining orphaned scans
+        try:
+            from app.services.pending_scans_service import PendingScansService
+            pending_service = PendingScansService()
+            reconciled = await pending_service.reconcile_session(session_id)
+            if reconciled > 0:
+                logger.info("Reconciled %d orphaned scans on session end %s", reconciled, session_id)
+        except Exception as e:
+            logger.warning("Failed to reconcile pending scans on session end: %s", e)
+
         return {"success": True, "message": "Session ended"}
 
     async def get_and_verify_active_session(self, session_id: str) -> dict[str, Any]:
         """
         Get session and verify it is currently active.
-        Used by attendance submission flow.
+        Legacy wrapper for get_and_verify_session_for_attendance.
+        """
+        return await self.get_and_verify_session_for_attendance(session_id, int(datetime.now(UTC).timestamp() * 1000), False)
+
+    async def get_and_verify_session_for_attendance(
+        self, session_id: str, scan_timestamp_ms: int, is_offline: bool = False
+    ) -> dict[str, Any]:
+        """
+        Get session and verify it is valid for the given scan timestamp.
+        Handles offline sync by allowing ended sessions if the scan occurred while active.
         """
         session = await self.get_session_details(session_id)
+        status = session.get("status")
+        
+        # 1. Basic Active Check
+        if status == "active":
+            return session
+            
+        # 2. Offline Sync Check (INT-QR-OFFLINE-001)
+        if is_offline and status == "ended":
+            # Convert scan_timestamp_ms to datetime for comparison
+            scan_dt = datetime.fromtimestamp(scan_timestamp_ms / 1000, UTC)
+            
+            created_at = session.get("created_at")
+            ended_at = session.get("ended_at")
+            
+            # Ensure scan happened during session
+            # We allow 60s grace period for clock skew/last QR
+            if created_at and ended_at:
+                if (created_at - timedelta(seconds=60)) <= scan_dt <= (ended_at + timedelta(seconds=60)):
+                    # Check if the sync is within the max offline delay (1 hour default)
+                    server_time = datetime.now(UTC)
+                    delay_seconds = (server_time - scan_dt).total_seconds()
+                    
+                    if delay_seconds <= settings.QR_MAX_OFFLINE_DELAY_SECONDS:
+                        logger.info(f"Accepting offline sync for ended session {session_id} (delay: {delay_seconds:.1f}s)")
+                        return session
+                    else:
+                        logger.warning(f"Offline sync rejected: Sync delay too long ({delay_seconds:.1f}s > {settings.QR_MAX_OFFLINE_DELAY_SECONDS}s)")
+                        raise HTTPException(
+                            status_code=400,
+                            detail={"error_code": "OFFLINE_SYNC_EXPIRED", "message": "Offline sync period has expired"}
+                        )
 
-        if session.get("status") != "active":
-            logger.warning("Attempted attendance on inactive session: %s", session_id)
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail={"error_code": "SESSION_INACTIVE", "message": "Session is no longer active"}
-            )
-
-        return session
+        # 3. Rejection
+        logger.warning(f"Attendance rejected: status={status}, is_offline={is_offline}, session={session_id}")
+        raise HTTPException(
+            status_code=400,
+            detail={"error_code": "SESSION_INACTIVE", "message": "Session is no longer active or sync period expired"}
+        )
 
     async def verify_student_enrollment(self, user: UserProfile, session: dict[str, Any]) -> bool:
         """

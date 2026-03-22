@@ -63,36 +63,58 @@ class AttendanceRepository(BaseRepository):
 
     async def create_attendance_record(self, attendance_data: dict[str, Any]) -> str:
         """
-        Create new attendance record using a transaction and increment session count.
-
-        Args:
-            attendance_data: Attendance record data
-
-        Returns:
-            Created record ID
+        Create new attendance record using a transaction with a unique document ID
+        (student_id + session_id) to enforce strict idempotency.
+        
+        This prevents duplicate attendance records and double-counting in high-concurrency
+        scenarios like the "Desperate Student" test case.
         """
+        import random
         from google.cloud import firestore
         from google.cloud.firestore import Increment
-
         from app.core.firebase import SERVER_TIMESTAMP
 
-        attendance_ref = self.db.collection(self.collection_name).document()
+        student_id = attendance_data.get("student_id")
         session_id = attendance_data.get("session_id")
+        
+        # Unique document ID for strict idempotency
+        doc_id = f"{student_id}_{session_id}"
+        attendance_ref = self.db.collection(self.collection_name).document(doc_id)
+        
+        # Determine which shard to increment (0-49)
+        NUM_SHARDS = 50
+        shard_id = str(random.randint(0, NUM_SHARDS - 1))
 
         @firestore.async_transactional
-        async def create_in_transaction(transaction, att_ref, sess_id, data):
-            # 1. Add attendance record
+        async def create_in_transaction(transaction, att_ref, sess_id, data, s_id):
+            # 1. Check for existence (Strict Idempotency)
+            snapshot = await att_ref.get(transaction=transaction)
+            if snapshot.exists:
+                # Instead of error here, we return the existing ID to signify "already done"
+                # The service layer checks for duplicates beforehand, but this is the safety net.
+                return snapshot.id, True
+
+            # 2. Add attendance record
             data["marked_at"] = SERVER_TIMESTAMP
             transaction.set(att_ref, data)
 
-            # 2. Increment present_count in session if exists
+            # 3. Increment sharded present_count
             if sess_id:
-                session_ref = self.db.collection("sessions").document(sess_id)
-                transaction.update(session_ref, {"total_students_present": Increment(1)})
+                shard_ref = self.db.collection("sessions").document(sess_id).collection("shards").document(s_id)
+                transaction.set(shard_ref, {"count": Increment(1)}, merge=True)
 
-            return att_ref.id
+            return att_ref.id, False
 
-        return await create_in_transaction(
-            self.db.transaction(), attendance_ref, session_id, attendance_data
+        record_id, already_exists = await create_in_transaction(
+            self.db.transaction(), attendance_ref, session_id, attendance_data, shard_id
         )
-
+        
+        if already_exists:
+            # Re-raise as 409 if the race condition happened
+            from fastapi import HTTPException
+            raise HTTPException(
+                status_code=409,
+                detail={"error_code": "DUPLICATE_ATTENDANCE", "message": "Attendance already marked"}
+            )
+            
+        return record_id

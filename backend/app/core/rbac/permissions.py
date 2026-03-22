@@ -25,6 +25,13 @@ class Permission(str, Enum):
     SESSION_CREATE = "session:create"
     ATTENDANCE_OVERRIDE = "attendance:override"
 
+    # Gate Pass & Perimeter (New)
+    GATEPASS_ISSUE = "gatepass:issue"
+    PERIMETER_SCAN = "perimeter:scan"
+    PERIMETER_SYNC = "perimeter:sync"
+    PERIMETER_LOOKUP = "perimeter:lookup"
+    PERIMETER_MANUAL_EXIT = "perimeter:manual_exit"
+
 class UserMode(str, Enum):
     PLATFORM = "platform"       # Default for Super Admin
     INFRASTRUCTURE = "infra"    # For physical mapping

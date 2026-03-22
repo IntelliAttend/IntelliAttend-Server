@@ -26,6 +26,16 @@ ROLE_PERMISSIONS = {
     UserRole.FACULTY: [
         Permission.SESSION_CREATE,
     ],
+    UserRole.HOD: [
+        Permission.SESSION_CREATE,
+        Permission.GATEPASS_ISSUE,
+    ],
+    UserRole.WATCHMAN: [
+        Permission.PERIMETER_SCAN,
+        Permission.PERIMETER_SYNC,
+        Permission.PERIMETER_LOOKUP,
+        Permission.PERIMETER_MANUAL_EXIT,
+    ],
     UserRole.STUDENT: []
 }
 

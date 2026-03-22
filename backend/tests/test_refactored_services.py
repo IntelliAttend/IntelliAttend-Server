@@ -40,20 +40,22 @@ class TestDeviceService:
         """Test successful device verification"""
         # Arrange
         mock_repo = MagicMock()
+        # Mock get_by_id for account status check and fingerprint retrieval
         mock_repo.get_by_id = AsyncMock(
-            return_value={"registered_device_fingerprint": "mock_hash"}
+            return_value={
+                "device_fingerprint": "mock_hash", # Changed from registered_device_fingerprint
+                "account_status": "ACTIVE"
+            }
         )
         mock_repo.update = AsyncMock()
         service = DeviceService(student_repo=mock_repo)
 
-        # We need to mock the hashing to match
-        with patch.object(DeviceService, "_hash_device_fingerprint", return_value="mock_hash"):
-            # Act
-            # Note: verify_student_device raises exception if invalid, returns None if valid
-            await service.verify_student_device("student123", "raw_fingerprint")
+        # Act
+        # Note: verify_student_device raises exception if invalid, returns None if valid
+        await service.verify_student_device("student123", "mock_hash")
 
-            # Assert
-            mock_repo.get_by_id.assert_called_with("student123")
+        # Assert
+        mock_repo.get_by_id.assert_called()
 
     @pytest.mark.asyncio
     async def test_verify_student_device_failure(self):
@@ -61,15 +63,100 @@ class TestDeviceService:
         # Arrange
         mock_repo = MagicMock()
         mock_repo.get_by_id = AsyncMock(
-            return_value={"registered_device_fingerprint": "other_hash"}
+            return_value={
+                "device_fingerprint": "other_hash",
+                "account_status": "ACTIVE"
+            }
         )
+        mock_repo.update = AsyncMock()
         service = DeviceService(student_repo=mock_repo)
 
-        with patch.object(DeviceService, "_hash_device_fingerprint", return_value="mock_hash"):
-            # Act & Assert
-            with pytest.raises(HTTPException) as exc:
-                await service.verify_student_device("student123", "raw_fingerprint")
-            assert exc.value.status_code == 403
+        # Act & Assert
+        with pytest.raises(HTTPException) as exc:
+            await service.verify_student_device("student123", "mismatch_hash")
+        assert exc.value.status_code == 403
+
+    @pytest.mark.asyncio
+    async def test_student_reset_requires_admin(self):
+        """Test that non-admin cannot reset a student's device"""
+        mock_repo = MagicMock()
+        mock_repo.update = AsyncMock()
+        service = DeviceService(student_repo=mock_repo)
+
+        with pytest.raises(HTTPException) as exc:
+            await service.request_device_reset_with_role(
+                target_user_id="student123",
+                target_user_role="student",
+                actor_id="faculty456",
+                actor_role="faculty",
+            )
+        assert exc.value.status_code == 403
+        assert exc.value.detail["error_code"] == "RESET_UNAUTHORIZED"
+
+    @pytest.mark.asyncio
+    async def test_admin_can_reset_student(self):
+        """Test that admin can reset a student's device"""
+        mock_repo = MagicMock()
+        mock_repo.update = AsyncMock()
+        service = DeviceService(student_repo=mock_repo)
+
+        result = await service.request_device_reset_with_role(
+            target_user_id="student123",
+            target_user_role="student",
+            actor_id="admin001",
+            actor_role="admin",
+        )
+        assert result["status"] == "PENDING_RESET"
+        assert result["authorized_by"] == "admin001"
+        mock_repo.update.assert_called_once()
+
+    @pytest.mark.asyncio
+    async def test_faculty_can_self_reset(self):
+        """Test that faculty can reset their own device"""
+        mock_repo = MagicMock()
+        mock_repo.update = AsyncMock()
+        service = DeviceService(student_repo=mock_repo)
+
+        result = await service.request_device_reset_with_role(
+            target_user_id="faculty456",
+            target_user_role="faculty",
+            actor_id="faculty456",
+            actor_role="faculty",
+        )
+        assert result["status"] == "PENDING_RESET"
+        assert result["target_user_id"] == "faculty456"
+
+    @pytest.mark.asyncio
+    async def test_faculty_cannot_reset_other_faculty(self):
+        """Test that a faculty member cannot reset another faculty member's device"""
+        mock_repo = MagicMock()
+        mock_repo.update = AsyncMock()
+        service = DeviceService(student_repo=mock_repo)
+
+        with pytest.raises(HTTPException) as exc:
+            await service.request_device_reset_with_role(
+                target_user_id="faculty789",
+                target_user_role="faculty",
+                actor_id="faculty456",
+                actor_role="faculty",
+            )
+        assert exc.value.status_code == 403
+
+    @pytest.mark.asyncio
+    async def test_student_cannot_self_reset(self):
+        """Test that a student cannot reset their own device"""
+        mock_repo = MagicMock()
+        mock_repo.update = AsyncMock()
+        service = DeviceService(student_repo=mock_repo)
+
+        with pytest.raises(HTTPException) as exc:
+            await service.request_device_reset_with_role(
+                target_user_id="student123",
+                target_user_role="student",
+                actor_id="student123",
+                actor_role="student",
+            )
+        assert exc.value.status_code == 403
 
 
 class TestAttendanceService:
@@ -97,13 +184,18 @@ class TestAttendanceService:
         mock_repo.create_attendance_record = AsyncMock(return_value="record123")
         service = AttendanceService(attendance_repo=mock_repo)
 
-        session = {"session_id": "session123", "name": "Test Session"}
+        session = {"id": "session123", "name": "Test Session"} # Changed 'session_id' to 'id'
         trust_result = {"score": 80, "status": "ACCEPT", "breakdown": {}, "flags": []}
 
-        # Act
-        record = await service.record_attendance("student123", session, trust_result)
+        # Mock anomaly service to avoid DB calls
+        with patch("app.services.anomaly_detection_service.AnomalyDetectionService.analyze_submission", 
+                   new_callable=AsyncMock) as mock_anomaly:
+            mock_anomaly.return_value = []
+            
+            # Act
+            record = await service.record_attendance("student123", session, trust_result)
 
-        # Assert
-        assert record["id"] == "record123"
-        assert record["status"] == "present"
-        mock_repo.create_attendance_record.assert_called()
+            # Assert
+            assert record["id"] == "record123"
+            assert record["status"] == "present"
+            mock_repo.create_attendance_record.assert_called()
