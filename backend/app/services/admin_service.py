@@ -147,6 +147,9 @@ class AdminService:
     @staticmethod
     async def onboard_faculty(data: FacultyOnboarding) -> str:
         """ Onboard a faculty member """
+        from app.services.faculty_service import FacultyService
+        import asyncio
+
         user_data = {
             "email": data.email,
             "name": data.name,
@@ -157,7 +160,11 @@ class AdminService:
             "updated_at": SERVER_TIMESTAMP
         }
         await db.collection("users").document(data.email).set(user_data)
-        logger.info(f"Faculty onboarded: {data.email}")
+        
+        # Phase 4.1: Pre-compute timetable view (Background task)
+        asyncio.create_task(FacultyService.rebuild_timetable_view(data.email, persist=True))
+        
+        logger.info(f"Faculty onboarded and view rebuild triggered: {data.email}")
         return data.email
 
     @staticmethod

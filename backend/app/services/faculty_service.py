@@ -14,33 +14,64 @@ from app.core.config import settings
 logger = logging.getLogger(__name__)
 
 class FacultyService:
+    COLLECTION_VIEWS = "timetable_views"
+
     @staticmethod
     async def get_sync_data(faculty_id: str) -> dict[str, Any]:
         """
         Fetches all data needed for faculty mobile app synchronization.
         
-        Phase 3 Optimization: Redis Caching.
-        Check cache-aside before performing Firestore Stage 1 & 2.
+        Phase 4 Optimization: Extreme Performance (Redis -> Firestore View -> Parallel Fetch)
         """
         import json
         from app.core.redis import redis_client
         
         cache_key = f"timetable:{faculty_id}"
         
-        # 1. Check Redis Cache (The Ultra-Fast Path < 10ms)
+        # 1. Tier 1: Redis Cache (The Ultra-Fast Path < 10ms)
         if redis_client:
             try:
                 cached_data = await redis_client.get(cache_key)
                 if cached_data:
-                    logger.info("⚡ Cache Hit: Returning timetable for %s from Redis", faculty_id)
-                    # Parse and return, but update current_server_time for accurate UX
+                    logger.info("⚡ Tier 1 Hit: Returning timetable for %s from Redis", faculty_id)
                     data = json.loads(cached_data)
                     data["current_server_time"] = datetime.utcnow().isoformat()
                     return data
             except Exception as e:
                 logger.error("Redis cache read error: %s", e)
 
-        # 2. Stage 1: Broad Parallel Fetch (Firestore fallback)
+        # 2. Tier 2: Pre-Computed Firestore View (The "True" Flatten Fix ~100ms)
+        try:
+            view_doc = await db.collection(FacultyService.COLLECTION_VIEWS).document(faculty_id).get()
+            if view_doc.exists:
+                logger.info("🚀 Tier 2 Hit: Returning pre-computed view for %s from Firestore", faculty_id)
+                view_data = view_doc.to_dict()
+                view_data["current_server_time"] = datetime.utcnow().isoformat()
+                
+                # Re-hydrate Redis in the background (Self-Healing)
+                if redis_client:
+                    asyncio.create_task(redis_client.set(
+                        cache_key, json.dumps(view_data), ex=settings.REDIS_CACHE_TTL_HOURS * 3600
+                    ))
+                return view_data
+        except Exception as e:
+            logger.error("Firestore View read error: %s", e)
+
+        # 3. Tier 3: Parallel Fetch (The "Heavy" Fallback ~1.1s)
+        logger.warning("⚠️ Tier 3 Fallback: Rebuilding view for %s on the fly", faculty_id)
+        response_data = await FacultyService.rebuild_timetable_view(faculty_id, persist=True)
+        return response_data
+
+    @staticmethod
+    async def rebuild_timetable_view(faculty_id: str, persist: bool = True) -> dict[str, Any]:
+        """
+        Stage 1 & 2 Parallel Fetch.
+        Assembles the full timetable payload and optionally persists it as a View.
+        """
+        import json
+        from app.core.redis import redis_client
+
+        # Stage 1: Broad Parallel Fetch
         tasks = {
             "profile": db.collection("faculty").document(faculty_id).get(),
             "slots": db.collection("timetable_slots").where("faculty_ids", "array_contains", faculty_id).get(),
@@ -63,16 +94,16 @@ class FacultyService:
         prefetched_slots = mapped["slots"]
         adhoc_sessions = mapped["adhoc_sessions"] if not isinstance(mapped["adhoc_sessions"], Exception) else []
 
-        # 3. Stage 2: Deep Parallel Fetch (Schedule + Cohorts)
-        enrichmet_tasks = {
+        # Stage 2: Deep Parallel Fetch
+        enrichment_tasks = {
             "weekly_schedule": ScheduleService.get_full_week_schedule(faculty_id, prefetched_slots=prefetched_slots),
             "cohorts": FacultyService._get_faculty_cohorts(faculty_id, prefetched_slots=prefetched_slots)
         }
         
-        enrich_results = await asyncio.gather(*enrichmet_tasks.values(), return_exceptions=True)
-        mapped_enrich = dict(zip(enrichmet_tasks.keys(), enrich_results))
+        enrich_results = await asyncio.gather(*enrichment_tasks.values(), return_exceptions=True)
+        mapped_enrich = dict(zip(enrichment_tasks.keys(), enrich_results))
 
-        # 4. Assemble final response
+        # Assemble final response
         response_data = {
             "faculty_id": faculty_id,
             "name": faculty_data.get("name", "Unknown"),
@@ -86,17 +117,21 @@ class FacultyService:
             "timezone": "UTC"
         }
 
-        # 5. Hydrate Cache (for next request)
-        if redis_client:
-            try:
-                await redis_client.set(
-                    cache_key, 
-                    json.dumps(response_data), 
-                    ex=settings.REDIS_CACHE_TTL_HOURS * 3600
-                )
-                logger.info("💾 Cache Hydrated: Saved timetable for %s to Redis", faculty_id)
-            except Exception as e:
-                logger.error("Redis cache write error: %s", e)
+        if persist:
+            # Update Firestore View (The "Golden" Document)
+            await db.collection(FacultyService.COLLECTION_VIEWS).document(faculty_id).set(response_data)
+            logger.info("📀 View Persisted: Timetable for %s saved to Firestore views", faculty_id)
+
+            # Update Redis Cache
+            if redis_client:
+                try:
+                    await redis_client.set(
+                        f"timetable:{faculty_id}", 
+                        json.dumps(response_data), 
+                        ex=settings.REDIS_CACHE_TTL_HOURS * 3600
+                    )
+                except Exception as e:
+                    logger.error("Redis cache write during rebuild error: %s", e)
 
         return response_data
 
