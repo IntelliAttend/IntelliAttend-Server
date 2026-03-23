@@ -43,6 +43,8 @@ from app.api.v1 import (  # Migrated to Firestore
 from app.core.config import settings
 
 
+from app.core.redis import close_redis, init_redis
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """
@@ -52,12 +54,19 @@ async def lifespan(app: FastAPI):
     logger.info("Starting IntelliAttend API Server")
     logger.info("Database: Cloud Firestore (Project: %s)", settings.FIREBASE_PROJECT_ID)
 
+    # Initialize Redis
+    await init_redis()
+
     # Start token rotation scheduler
     from app.services.token_rotation_scheduler import start_token_rotation
     start_token_rotation()
 
     # Start Real-Time Telemetry Background Tasks
     from app.services.websocket_manager import manager
+    yield
+    # Shutdown
+    await close_redis()
+    logger.info("IntelliAttend API Server Shutdown")
     from app.services.telemetry_service import telemetry
     asyncio.create_task(manager.heartbeat())
     asyncio.create_task(telemetry.throttled_admin_broadcast())

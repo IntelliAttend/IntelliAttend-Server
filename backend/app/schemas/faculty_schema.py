@@ -52,10 +52,17 @@ class FacultyScheduleResponse(BaseModel):
 
 
 class OTPResponse(BaseModel):
-    """OTP for SmartBoard linking"""
+    """OTP for SmartBoard linking with rotation metadata"""
 
     otp: str
     expires_at: datetime
+    current_time: datetime
+    seconds_remaining: int
+    session_id: str
+
+
+class OTPRefreshRequest(BaseModel):
+    """Request to refresh OTP for an existing session"""
     session_id: str
 
 
@@ -101,3 +108,42 @@ class LiveStatusResponse(BaseModel):
     status: str  # active/expired/completed
     stats: AttendanceStats
     students: list[StudentAttendanceStatus]
+
+
+class DaySchedule(BaseModel):
+    """Schedule for a specific day"""
+    day: str
+    classes: list[SlotDetail]
+
+
+class AdhocSlotDetail(SlotDetail):
+    """Detail of an ad-hoc/unexpected class"""
+    date: str
+    assignment_note: str | None = None
+
+
+class FacultySyncResponse(BaseModel):
+    """Unified synchronization response for faculty"""
+    faculty_id: str
+    name: str
+    email: str
+    department_id: str
+    designation: str | None = None
+    cohorts: list[FacultyCohort]
+    weekly_schedule: list[DaySchedule]
+    adhoc_sessions: list[AdhocSlotDetail]
+    current_server_time: datetime
+    timezone: str = "UTC"
+
+
+class AdhocAssignmentRequest(BaseModel):
+    """Request to assign an unexpected class to a faculty"""
+    faculty_id: str
+    subject_id: str
+    section_id: str
+    classroom_id: str
+    date: str  # YYYY-MM-DD
+    start_time: str  # HH:MM
+    end_time: str  # HH:MM
+    slot_number: int | None = None
+    note: str | None = None

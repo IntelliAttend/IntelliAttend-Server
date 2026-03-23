@@ -1,61 +1,54 @@
+"""
+Notification Service - Handles FCM silent pings and sync invalidation
+"""
+
 import logging
 from firebase_admin import messaging
-from typing import Dict, Any
+from app.core.config import settings
 
 logger = logging.getLogger(__name__)
 
 class NotificationService:
     @staticmethod
-    async def send_gate_pass_notification(student_id: str, token: str, expires_in_minutes: int):
+    async def send_silent_sync_ping(faculty_id: str, action: str = "INVALIDATE_LOCAL_DB", target: str = "timetable"):
         """
-        Send a silent push notification to the student with the gate pass token.
+        Send a silent FCM data message to a faculty member's device(s).
+        This triggers an immediate background /sync call in the mobile app.
+        """
+        from app.core.firebase import db
         
-        Args:
-            student_id: The ID of the student to receive the notification.
-            token: The cryptographic JWT token.
-            expires_in_minutes: Expiry time in minutes for display.
-        """
-        try:
-            # In a real scenario, we would fetch the student's FCM token from the database
-            # For this MVP, we assume the student is subscribed to a topic or we have their token
-            # For now, let's use a topic based on student_id
-            topic = f"student_{student_id}"
+        # 1. Fetch faculty's device tokens from Firestore
+        # Assuming devices are stored in a subcollection under 'faculty' or a 'tokens' property
+        faculty_doc = await db.collection("faculty").document(faculty_id).get()
+        if not faculty_doc.exists:
+            logger.warning("FCM: Faculty %s not found for silent ping", faculty_id)
+            return False
             
-            message = messaging.Message(
-                notification=messaging.Notification(
-                    title="Gate Pass Issued",
-                    body=f"Valid for {expires_in_minutes} minutes. Present the QR code at the gate.",
-                ),
-                data={
-                    "type": "GATE_PASS",
-                    "token": token,
-                    "expires_in": str(expires_in_minutes),
-                },
-                topic=topic,
-            )
-            
-            response = messaging.send(message)
-            logger.info(f"Successfully sent FCM message: {response}")
-            return True
-        except Exception as e:
-            logger.error(f"Error sending FCM notification: {str(e)}")
+        # For simplicity, we assume 'fcm_tokens' is a list of Strings on the faculty record
+        tokens = faculty_doc.to_dict().get("fcm_tokens", [])
+        if not tokens:
+            logger.info("FCM: No device tokens found for faculty %s", faculty_id)
             return False
 
-    @staticmethod
-    async def send_to_token(fcm_token: str, title: str, body: str, data: Dict[str, str] = None):
-        """Send notification to a specific device token"""
-        try:
-            message = messaging.Message(
-                notification=messaging.Notification(
-                    title=title,
-                    body=body,
-                ),
-                data=data or {},
-                token=fcm_token,
-            )
-            response = messaging.send(message)
-            logger.info(f"Successfully sent FCM message to token: {response}")
-            return True
-        except Exception as e:
-            logger.error(f"Error sending FCM notification to token: {str(e)}")
-            return False
+        # 2. Build the message
+        data_payload = {
+            "action": action,
+            "target": target,
+            "message": "Dynamic schedule update received."
+        }
+
+        # 3. Send message to all registered devices
+        success_count = 0
+        for token in tokens:
+            try:
+                message = messaging.Message(
+                    data=data_payload,
+                    token=token
+                )
+                messaging.send(message)
+                success_count += 1
+            except Exception as e:
+                logger.error("FCM: Failed to send ping to token %s...: %s", token[:10], e)
+
+        logger.info("FCM: Sent silent sync ping to %d device(s) for faculty %s", success_count, faculty_id)
+        return success_count > 0

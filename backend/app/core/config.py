@@ -20,6 +20,11 @@ class Settings(BaseSettings):
     GOOGLE_APPLICATION_CREDENTIALS: str | None = None
     DATABASE_URL: str | None = None
 
+    # Redis
+    REDIS_URL: str = "redis://localhost:6379/0"
+    REDIS_CACHE_TTL_HOURS: int = 12
+    REDIS_ENABLED: bool = True
+
     # JWT
     JWT_SECRET: str
     JWT_ALGORITHM: str = "HS256"
@@ -35,6 +40,7 @@ class Settings(BaseSettings):
     PENDING_SCAN_TTL_HOURS: int = 24  # How long orphaned scans are kept before expiry
     QR_CLOCK_SKEW_TOLERANCE_SECONDS: int = 2
     OTP_EXPIRY_MINUTES: int = 5
+    OTP_EXPIRY_SECONDS: int = 30
     OTP_LENGTH: int = 6
 
     # Verification Thresholds

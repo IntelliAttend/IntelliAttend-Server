@@ -33,7 +33,13 @@ class AuthService:
     async def authenticate_user(login_data: LoginRequest, role: str, request: Request = None) -> TokenResponse:
         """Authenticate user and return JWT tokens"""
         user_repo = UserRepository()
-        user_id = login_data.user_id
+        raw_id = login_data.user_id
+
+        # Normalize user_id for students and faculty to handle mobile client inconsistencies
+        if role == "student" or (role == "faculty" and raw_id.lower().startswith("fac")):
+            normalized_user_id = raw_id.strip().upper()
+        else:
+            normalized_user_id = raw_id.strip()
 
         # Capture metadata
         ip_address = request.client.host if request and request.client else "Unknown"
@@ -42,9 +48,17 @@ class AuthService:
 
         user_data = None
         if role == "student":
-            # For students, we prioritize Roll Number as the ID
-            user_data = await user_repo.get_user_by_roll_number(user_id)
-            if not user_data and "@" in user_id:
+            # For students, we standardize on ALL-CAPS Roll Numbers (e.g., 23N31A6645)
+            # 1. Priority: Direct Document ID Lookup (Standardized)
+            user_data = await user_repo.get_by_id(normalized_user_id)
+            
+            # 2. Fallback: Search by roll_number field
+            if not user_data:
+                user_data = await user_repo.get_user_by_roll_number(normalized_user_id)
+        elif role == "faculty":
+            # For faculty, we prioritize the new sequential FACXX ID
+            user_data = await user_repo.get_by_id(normalized_user_id)
+            if not user_data:
                 user_data = await user_repo.get_user_by_email(user_id)
         else:
             # For other roles, use traditional ID/Email lookup
@@ -204,59 +218,72 @@ class AuthService:
         )
 
     @staticmethod
-    async def initiate_password_reset(username: str, email: str) -> bool:
+    async def initiate_password_reset(user_id: str, email: str | None = None) -> bool:
         """Initiate password reset: Generate a 6-digit PIN."""
         user_repo = UserRepository()
+        
+        # Normalize user_id (Students/FACXX should be All-Caps)
+        normalized_id = user_id.strip().upper() if (user_id[0].isdigit() or user_id.upper().startswith("FAC")) else user_id.strip()
 
         # Try finding user
-        user_data = await user_repo.get_by_id(username)
+        user_data = await user_repo.get_by_id(normalized_id)
         if not user_data:
-            user_data = await user_repo.get_user_by_roll_number(username)
+            user_data = await user_repo.get_user_by_roll_number(normalized_id)
             if not user_data:
-                user_data = await user_repo.get_user_by_email(username)
+                user_data = await user_repo.get_user_by_email(normalized_id)
 
         if not user_data:
             await AuditService.log_action(
-                actor_id=username,
+                actor_id=normalized_id,
                 action_type="PASSWORD_RESET_FAILED",
                 resource="AUTH",
-                resource_id=username,
+                resource_id=normalized_id,
                 details={"reason": "User not found"}
             )
             return False
 
-        # Verify email
-        if user_data.get("email", "").strip().lower() != email.strip().lower():
+        # Verify email: If email was provided in request, check it. 
+        # Otherwise, use the one from user_data if it exists.
+        target_email = email.strip().lower() if email else user_data.get("email", "").strip().lower()
+        
+        if not target_email:
+            logger.warning("❌ No email found for user %s during password reset", normalized_id)
+            return False
+
+        if email and user_data.get("email", "").strip().lower() != email.strip().lower():
             await AuditService.log_action(
-                actor_id=username,
+                actor_id=normalized_id,
                 action_type="PASSWORD_RESET_FAILED",
                 resource="AUTH",
-                resource_id=username,
+                resource_id=normalized_id,
                 details={"reason": "Email mismatch"}
             )
             return False
 
-        # Generate 6-digit PIN using original document ID or roll number
-        primary_id = user_data.get("id") # Always has 'id' from BaseRepository
-        await OTPService.generate_otp(primary_id, email, purpose="password_reset")
+        # Proceed with generation using target_email
+        otp_service = OTPService()
+        otp = await otp_service.generate_otp(normalized_id, purpose="password_reset", email=target_email)
 
         await AuditService.log_action(
-            actor_id=primary_id,
+            actor_id=normalized_id, # Use normalized_id as actor_id for consistency with lookup
             action_type="PASSWORD_RESET_OTP_REQUESTED",
             resource="AUTH",
-            resource_id=primary_id,
-            details={"email": email}
+            resource_id=normalized_id,
+            details={"email": target_email}
         )
 
         return True
 
     @staticmethod
-    async def verify_password_reset_otp(username: str, otp: str) -> str | None:
+    async def verify_password_reset_otp(user_id: str, otp: str) -> str | None:
         """Verify the 6-digit PIN and return a temporary reset token."""
         user_repo = UserRepository()
-        user_data = await user_repo.get_by_id(username)
+        # Normalize
+        normalized_id = user_id.strip().upper() if (user_id[0].isdigit() or user_id.upper().startswith("FAC")) else user_id.strip()
+        
+        user_data = await user_repo.get_by_id(normalized_id)
         if not user_data:
-            user_data = await user_repo.get_user_by_roll_number(username)
+            user_data = await user_repo.get_user_by_roll_number(normalized_id)
 
         if not user_data:
             return None

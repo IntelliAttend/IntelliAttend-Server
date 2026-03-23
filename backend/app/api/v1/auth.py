@@ -180,7 +180,7 @@ async def forgot_password(
     """
     Initiate password reset: Generate and "send" a 6-digit PIN.
     """
-    success = await auth_service.initiate_password_reset(request.id, request.email)
+    success = await auth_service.initiate_password_reset(request.user_id, request.email)
     if success:
         return {"success": "True", "message": "A 6-digit PIN has been sent to your college email."}
     return {"success": "False", "message": "Invalid ID or email mismatch."}
@@ -194,7 +194,7 @@ async def verify_otp(
     """
     Verify the 6-digit PIN and return a temporary reset token.
     """
-    reset_token = await auth_service.verify_password_reset_otp(request.username, request.otp)
+    reset_token = await auth_service.verify_password_reset_otp(request.user_id, request.otp)
     if reset_token:
         return {"success": "True", "reset_token": reset_token}
     return {"success": "False", "message": "Invalid or expired PIN."}

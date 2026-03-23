@@ -11,16 +11,20 @@ from app.core.firebase import db
 from app.core.security import role_checker
 from app.schemas.auth_schema import UserProfile
 from app.schemas.faculty_schema import (
+    AdhocAssignmentRequest,
     FacultyCohort,
     FacultyCohortsResponse,
     FacultyScheduleResponse,
+    FacultySyncResponse,
     LiveStatusResponse,
     OTPResponse,
+    OTPRefreshRequest,
     QRGenerateRequest,
     QRTokenResponse,
     SessionCreateRequest,
 )
 from app.services.active_sessions_service import ActiveSessionsService
+from app.services.faculty_service import FacultyService
 from app.services.schedule_service import ScheduleService
 from app.services.session_service import SessionService
 
@@ -110,12 +114,26 @@ async def start_session(
         )
 
         return OTPResponse(
-            otp=result["otp"], expires_at=expires_at, session_id=result["session_id"]
+            otp=result["otp"], 
+            expires_at=expires_at, 
+            current_time=datetime.utcnow(),
+            seconds_remaining=settings.OTP_EXPIRY_SECONDS,
+            session_id=result["session_id"]
         )
     except Exception as e:
         import logging
         logging.error(f"Error starting session: {str(e)}", exc_info=True)
         raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(e))
+@router.post("/refresh_otp", response_model=OTPResponse)
+async def refresh_otp(
+    refresh_data: OTPRefreshRequest,
+    current_user: UserProfile = Depends(role_checker(["faculty", "admin", "super_admin"])),
+):
+    """
+    Generate a new 30-second OTP for an active session (Body-based for SPEC alignment)
+    """
+    session_service = SessionService()
+    return await session_service.refresh_otp(refresh_data.session_id)
 
 
 @router.post("/generate_qr", response_model=QRTokenResponse)
@@ -184,3 +202,55 @@ async def get_live_status(
         )
     except Exception:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Session not found")
+
+
+@router.get("/sync", response_model=FacultySyncResponse)
+async def sync_faculty_data(
+    current_user: UserProfile = Depends(role_checker(["faculty", "admin", "super_admin"])),
+):
+    """
+    Unified synchronization endpoint for faculty mobile app.
+    Dumps all profile, cohorts, weekly schedule, and ad-hoc sessions.
+    """
+    result = await FacultyService.get_sync_data(current_user.id)
+    if "error" in result:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, 
+            detail=result["error"]
+        )
+    return result
+
+
+@router.post("/adhoc/assign", status_code=status.HTTP_201_CREATED)
+async def assign_adhoc_class(
+    assignment: AdhocAssignmentRequest,
+    current_user: UserProfile = Depends(role_checker(["admin", "super_admin"])),
+):
+    """
+    Admin endpoint to assign an 'unexpected' or ad-hoc class to a faculty.
+    """
+    try:
+        from app.repositories.adhoc_session_repository import AdhocSessionRepository
+        repo = AdhocSessionRepository()
+        
+        # Verify faculty exists
+        faculty_ref = db.collection("faculty").document(assignment.faculty_id)
+        if not (await faculty_ref.get()).exists:
+            # Fallback check in users
+            user_ref = db.collection("users").document(assignment.faculty_id)
+            if not (await user_ref.get()).exists:
+                raise HTTPException(status_code=404, detail="Faculty not found")
+
+        # Create adhoc assignment
+        data = assignment.model_dump()
+        doc_id = await repo.create(data)
+        
+        # Optional: Trigger notification here
+        
+        return {"success": True, "assignment_id": doc_id, "message": "Ad-hoc class assigned successfully"}
+    except HTTPException:
+        raise
+    except Exception as e:
+        import logging
+        logging.error(f"Error assigning ad-hoc class: {e}")
+        raise HTTPException(status_code=500, detail=str(e))

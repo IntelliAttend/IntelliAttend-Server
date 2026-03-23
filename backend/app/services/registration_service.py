@@ -26,7 +26,10 @@ class RegistrationService:
         - Generates 6-digit PIN via OTPService.
         """
         # 1. Normalize and Lookup
-        normalized_id = identifier.strip().lower()
+        normalized_id = identifier.strip().upper() if role in ["student", "faculty"] else identifier.strip().lower()
+        # For faculty, strictly ensure 'FAC' prefix is uppercase if present
+        if role == "faculty" and normalized_id.startswith("FAC"):
+            normalized_id = normalized_id.upper()
         
         # Check specific profile collection based on role
         profile_collection = "students" if role == "student" else "faculty"
@@ -61,6 +64,7 @@ class RegistrationService:
         user_ref = db.collection("users").document(normalized_id)
         await user_ref.set({
             "id": normalized_id,
+            "roll_number": normalized_id, # Ensure field search works
             "email": email,
             "role": role,
             "account_status": "PENDING_REGISTRATION",
@@ -101,7 +105,8 @@ class RegistrationService:
         """
         Step 2: Verify the 6-digit registration PIN.
         """
-        normalized_id = identifier.strip().lower()
+        # Normalize based on role if needed, but for students/faculty we standardized on UPPER
+        normalized_id = identifier.strip().upper()
         
         is_valid = await OTPService.verify_otp(normalized_id, pin, purpose="registration")
         
@@ -133,7 +138,8 @@ class RegistrationService:
         """
         Step 3: Complete registration and bind hardware.
         """
-        normalized_id = identifier.strip().lower()
+        # Standardize ALL-CAPS for students and Faculty IDs (FACXX)
+        normalized_id = identifier.strip().upper()
         logger.info("🏁 Completing registration for %s (role: %s)", normalized_id, role)
 
         try:
@@ -177,6 +183,7 @@ class RegistrationService:
                 "is_rooted": get_val(["is_rooted", "isRooted", "rooted"]),
                 "app_version": get_val(["app_version", "appVersion", "version"]),
                 "firebase_fid": get_val(["firebase_fid", "firebaseFid", "fid"]),
+                "roll_number": normalized_id,
                 "account_status": "ACTIVE",
                 "is_registered": True,
                 "pin_verified_at": None, # Consume the gate

@@ -17,8 +17,8 @@ class LoginRequest(BaseModel):
 class ForgotPasswordRequest(BaseModel):
     """Request for password reset"""
 
-    id: str
-    email: str
+    user_id: str
+    email: str | None = None
 
 
 class ResetPasswordRequest(BaseModel):
@@ -37,7 +37,7 @@ class ForgotUsernameRequest(BaseModel):
 class OTPVerifyRequest(BaseModel):
     """Request to verify 6-digit PIN"""
 
-    username: str
+    user_id: str
     otp: str
 
 

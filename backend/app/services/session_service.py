@@ -10,6 +10,7 @@ from typing import Any
 from cachetools import TTLCache
 from fastapi import HTTPException, status
 
+from app.core.config import settings
 from app.core.security import create_access_token
 from app.repositories.session_repository import SessionRepository
 from app.schemas.auth_schema import UserProfile
@@ -239,6 +240,46 @@ class SessionService:
             }
         }
 
+    async def refresh_otp(self, session_id: str):
+        """
+        Rotate OTP for an active session (30-second lifetime)
+        """
+        from app.core.firebase import SERVER_TIMESTAMP, db
+
+        # 1. Fetch current session
+        session = await self.session_repo.get_by_id(session_id)
+        if not session or session.get("status") != "active":
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Active session not found"
+            )
+
+        # 2. Generate new 6-digit OTP
+        import secrets
+        otp = "".join([str(secrets.randbelow(10)) for _ in range(settings.OTP_LENGTH)])
+
+        # 3. Calculate new expiration
+        now = datetime.now(UTC)
+        expires_at = now + timedelta(seconds=settings.OTP_EXPIRY_SECONDS)
+
+        # 4. Update Firestore
+        await self.session_repo.update(
+            session_id,
+            {
+                "otp": otp,
+                "otp_expires_at": expires_at,
+                "otp_updated_at": SERVER_TIMESTAMP
+            }
+        )
+
+        return {
+            "otp": otp,
+            "expires_at": expires_at,
+            "current_time": now,
+            "seconds_remaining": settings.OTP_EXPIRY_SECONDS,
+            "session_id": session_id
+        }
+
     async def get_active_session_by_room(self, room_id: str):
         """
         Resume Flow: Find an active session for a specific classroom.
@@ -338,8 +379,29 @@ class SessionService:
         # If slot_id provided, validate schedule
         if slot_id:
             validation = await ScheduleService.validate_session_start(faculty_id, slot_id)
-            slot_data = validation["slot_data"]
+            
+            # SPEC ALIGNMENT: If session already exists for this slot, return it
+            if "existing_session" in validation:
+                existing = validation["existing_session"]
+                # Calculate current remaining time for OTP
+                now = datetime.now(UTC)
+                expires_at = existing.get("otp_expires_at")
+                if expires_at and isinstance(expires_at, datetime):
+                    seconds_remaining = max(0, int((expires_at - now).total_seconds()))
+                else:
+                    seconds_remaining = 0
+                
+                return {
+                    "session_id": existing["id"],
+                    "otp": existing.get("otp"),
+                    "expires_at": expires_at or (now + timedelta(seconds=settings.OTP_EXPIRY_SECONDS)),
+                    "current_time": now,
+                    "seconds_remaining": seconds_remaining,
+                    "classroom_id": existing.get("classroom_id"),
+                    "message": "Resuming existing active session for this slot.",
+                }
 
+            slot_data = validation["slot_data"]
             # Use slot data for session
             course_id = slot_data["subject_id"]
             section_id = slot_data["section_id"]
@@ -372,6 +434,7 @@ class SessionService:
             "slot_id": slot_id,
             "device_id": device_id,
             "otp": otp,
+            "otp_expires_at": datetime.now(UTC) + timedelta(seconds=settings.OTP_EXPIRY_SECONDS),
             "session_secret": session_secret,
             "status": "active",
             "biometric_verified": biometric_verified,
@@ -425,9 +488,15 @@ class SessionService:
         except Exception as e:
             logger.warning("Failed to reconcile pending scans on session create: %s", e)
 
+        now = datetime.now(UTC)
+        expires_at = now + timedelta(seconds=settings.OTP_EXPIRY_SECONDS)
+
         return {
             "session_id": session_id,
             "otp": otp,
+            "expires_at": expires_at,
+            "current_time": now,
+            "seconds_remaining": settings.OTP_EXPIRY_SECONDS,
             "classroom_id": classroom_id,
             "room_number": classroom_data.get("room_number"),
             "message": "Session created. Enter OTP on SmartBoard to start.",

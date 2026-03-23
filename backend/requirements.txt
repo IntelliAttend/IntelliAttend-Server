@@ -62,3 +62,5 @@ ruff>=0.1.0
 firebase-admin>=6.2.0
 google-api-python-client>=2.111.0
 google-auth>=2.25.2
+redis>=5.0.0
+hiredis>=2.3.2
