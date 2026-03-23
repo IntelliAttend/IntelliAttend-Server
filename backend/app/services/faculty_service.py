@@ -74,7 +74,7 @@ class FacultyService:
         # Stage 1: Broad Parallel Fetch
         tasks = {
             "profile": db.collection("faculty").document(faculty_id).get(),
-            "slots": db.collection("timetable_slots").where("faculty_ids", "array_contains", faculty_id).get(),
+            "slots": db.collection("timetable_slots").where(field_path="faculty_ids", op_string="array_contains", value=faculty_id).get(),
             "adhoc_sessions": ScheduleService.get_adhoc_sessions(faculty_id)
         }
 
@@ -169,7 +169,7 @@ class FacultyService:
         Optimized to avoid N+1 queries.
         """
         if prefetched_slots is None:
-            slots_query = db.collection("timetable_slots").where("faculty_ids", "array_contains", faculty_id)
+            slots_query = db.collection("timetable_slots").where(field_path="faculty_ids", op_string="array_contains", value=faculty_id)
             slots_stream = slots_query.stream()
             all_slots = [doc.to_dict() async for doc in slots_stream]
         else:

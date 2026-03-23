@@ -66,8 +66,8 @@ class ScheduleService:
         # Query timetable slots for this faculty and day
         slots_query = (
             db.collection("timetable_slots")
-            .where("faculty_ids", "array_contains", faculty_id)
-            .where("day_of_week", "==", day_name)
+            .where(field_path="faculty_ids", op_string="array_contains", value=faculty_id)
+            .where(field_path="day_of_week", op_string="==", value=day_name)
         )
 
         slots_stream = slots_query.stream()
@@ -178,8 +178,8 @@ class ScheduleService:
         # Query timetable slots for this section and day
         slots_query = (
             db.collection("timetable_slots")
-            .where("section_id", "==", section_id)
-            .where("day_of_week", "==", day_name)
+            .where(field_path="section_id", op_string="==", value=section_id)
+            .where(field_path="day_of_week", op_string="==", value=day_name)
         )
 
         slots_stream = slots_query.stream()
@@ -336,7 +336,7 @@ class ScheduleService:
         if prefetched_slots is None:
             slots_query = (
                 db.collection("timetable_slots")
-                .where("faculty_ids", "array_contains", faculty_id)
+                .where(field_path="faculty_ids", op_string="array_contains", value=faculty_id)
             )
             slots_stream = slots_query.stream()
             all_slot_docs = [doc async for doc in slots_stream]

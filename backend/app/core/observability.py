@@ -55,13 +55,21 @@ def setup_observability(app: FastAPI, service_name: str, endpoint: str | None = 
         # Note: Actual metrics are defined in app.core.metrics
 
         # Instrument FastAPI
-        FastAPIInstrumentor.instrument_app(app)
+        try:
+            FastAPIInstrumentor.instrument_app(app)
+        except Exception as e:
+            logger.warning("Observability: FastAPI instrumentation skipped (%s)", e)
 
         # Instrument Logging (Log ↔ Trace bridge)
-        from opentelemetry.instrumentation.logging import LoggingInstrumentor
-        LoggingInstrumentor().instrument(set_logging_format=True)
+        try:
+            from opentelemetry.instrumentation.logging import LoggingInstrumentor
+            LoggingInstrumentor().instrument(set_logging_format=True)
+        except ImportError:
+            logger.debug("Observability: Logging instrumentation skipped (dependency missing)")
+        except Exception as e:
+            logger.warning("Observability: Logging instrumentation skipped (%s)", e)
 
-        logger.info("✅ OpenTelemetry tracing & Prometheus metrics initialized for '%s'", service_name)
+        logger.info("✅ OpenTelemetry context initialized for '%s'", service_name)
 
     except Exception as e:
         logger.error("Failed to initialize observability: %s", str(e))
