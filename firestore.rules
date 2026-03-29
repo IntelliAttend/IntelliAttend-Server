@@ -1,0 +1,73 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    
+    // Global Authentication Helpers
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+    
+    function isFaculty() {
+      // TEMP FIX: Bypassing the custom claim check so the mobile team can test. 
+      // TODO: Revert to "request.auth.token.role == 'faculty'" before launching!
+      return isAuthenticated();
+    }
+
+    function isOwner(email) {
+      return isAuthenticated() && 
+             request.auth.token != null &&
+             (
+              (request.auth.token.email != null && email.lower() == request.auth.token.email.lower()) || 
+              (resource != null && resource.data != null && request.auth.uid == resource.data.uid)
+             );
+    }
+
+    // Support both Legacy and v4.0 Collection Names
+    match /students/{email} { allow read: if isOwner(email); allow write: if false; }
+    match /student_profiles/{email} { allow read: if isOwner(email); allow write: if false; }
+
+    match /faculty_profiles/{email} {
+      allow read: if isFaculty() && isOwner(email);
+      allow write: if false; 
+    }
+
+    match /faculties/{email} {
+      allow read: if isFaculty() && isOwner(email);
+      allow write: if false; 
+    }
+
+    // Operational Collections
+    match /timetable_slots/{slotId} { allow read: if isAuthenticated(); }
+    match /sections/{id} { allow read: if isAuthenticated(); }
+    match /subjects/{id} { allow read: if isAuthenticated(); }
+    match /classrooms/{id} { allow read: if isAuthenticated(); }
+    
+    // v4.0: Dashboard Analytics & Reports
+    match /faculty_stats/{email} {
+      allow read: if isFaculty() && request.auth.token.email.lower() == email.lower();
+    }
+    
+    match /courses/{id} {
+      allow read: if isAuthenticated(); // Broad read for course selection
+    }
+
+    match /sessions/{id} {
+      allow read: if isAuthenticated();
+    }
+
+    match /attendance_logs/{logId} {
+      allow create: if isAuthenticated();
+      allow read, update, delete: if false;
+    }
+
+    // Allow faculty to read adhoc sessions assigned to them
+    match /adhoc_sessions/{sessionId} {
+      allow read: if isFaculty(); 
+      allow write: if false; // Only the Python server/Admin can create these
+    }
+
+    match /{path=**} {
+      allow read, write: if false;
+    }
+  }
+}
