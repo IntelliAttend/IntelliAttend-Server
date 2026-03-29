@@ -4,7 +4,7 @@ Faculty API routes - complete implementation for Phase 2
 
 from datetime import datetime, timedelta
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 
 from app.core.config import settings
 from app.core.firebase import db
@@ -12,6 +12,8 @@ from app.core.security import role_checker
 from app.schemas.auth_schema import UserProfile
 from app.schemas.faculty_schema import (
     AdhocAssignmentRequest,
+    DeviceRegisterRequest,
+    DeviceRegisterResponse,
     FacultyCohort,
     FacultyCohortsResponse,
     FacultyScheduleResponse,
@@ -27,8 +29,70 @@ from app.services.active_sessions_service import ActiveSessionsService
 from app.services.faculty_service import FacultyService
 from app.services.schedule_service import ScheduleService
 from app.services.session_service import SessionService
+from app.repositories.faculty_repository import FacultyRepository
 
 router = APIRouter()
+
+
+@router.post("/register-device", response_model=DeviceRegisterResponse)
+async def register_faculty_device(
+    device_data: DeviceRegisterRequest,
+    current_user: UserProfile = Depends(role_checker(["faculty", "admin", "super_admin"])),
+):
+    """
+    First-time Hardware Handshake.
+    Binds a physical device ID to the faculty's account.
+    Only the Backend Admin SDK can perform this write.
+    """
+    faculty_id = current_user.id
+    repo = FacultyRepository()
+    
+    # 1. Check if faculty exists in the 'faculty' collection
+    faculty_profile = await repo.get_by_id(faculty_id)
+    if not faculty_profile:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Faculty profile not found in database."
+        )
+    
+    # 2. Check if device is already registered
+    existing_device_id = faculty_profile.get("device_id")
+    if existing_device_id and existing_device_id != device_data.device_id:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail={
+                "error_code": "DEVICE_ALREADY_BOUND",
+                "message": "This account is already bound to another device. Please contact IT for a reset."
+            }
+        )
+    
+    # 3. Perform the binding (Stateless Handshake)
+    update_data = {
+        "device_id": device_data.device_id,
+        "device_model": device_data.device_model,
+        "device_brand": device_data.device_brand,
+        "os_version": device_data.os_version,
+        "device_fingerprint": device_data.fingerprint,
+        "is_registered": True,
+        "account_status": "ACTIVE"
+    }
+    
+    await repo.update_faculty(faculty_id, update_data)
+    
+    # 4. Optional: Sync to 'users' collection for Auth consistency
+    from app.repositories.user_repository import UserRepository
+    user_repo = UserRepository()
+    await user_repo.update_user(faculty_id, {
+        "device_id": device_data.device_id,
+        "account_status": "ACTIVE"
+    })
+    
+    return DeviceRegisterResponse(
+        success=True,
+        message="Device successfully bound to account.",
+        device_id=device_data.device_id,
+        registered_at=datetime.utcnow()
+    )
 
 
 @router.get("/schedule", response_model=FacultyScheduleResponse)
@@ -92,21 +156,21 @@ async def get_faculty_cohorts(
 @router.post("/start_session", response_model=OTPResponse)
 async def start_session(
     session_data: SessionCreateRequest,
+    request: Request,
     current_user: UserProfile = Depends(role_checker(["faculty", "admin", "super_admin"])),
 ):
     """
     Start new attendance session and generate OTP.
     Supports either explicit slot_id (from schedule) or legacy class_id.
     """
-    faculty_id = current_user.id
-
+    faculty_id = current_user.email  # [CRITICAL] Align with ScheduleService & FacultyRepository IDs
     try:
         session_service = SessionService()
         result = await session_service.create_session(
             faculty_id=faculty_id,
             course_id=session_data.class_id,
             slot_id=session_data.slot_id,
-            device_id=None,
+            device_id=getattr(current_user, "device_id", None), # Use device_id from authenticated profile
         )
 
         expires_at = datetime.utcnow() + timedelta(
@@ -120,10 +184,16 @@ async def start_session(
             seconds_remaining=settings.OTP_EXPIRY_SECONDS,
             session_id=result["session_id"]
         )
+    except HTTPException as e:
+        # Re-raise HTTP exceptions (403, 400, etc.) from logic services
+        raise e
     except Exception as e:
         import logging
-        logging.error(f"Error starting session: {str(e)}", exc_info=True)
-        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(e))
+        logging.error(f"CRITICAL SERVER ERROR: {str(e)}", exc_info=True)
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, 
+            detail={"message": "Internal Server Error"}
+        )
 @router.post("/refresh_otp", response_model=OTPResponse)
 async def refresh_otp(
     refresh_data: OTPRefreshRequest,
@@ -245,9 +315,14 @@ async def assign_adhoc_class(
         data = assignment.model_dump()
         doc_id = await repo.create(data)
         
-        # Optional: Trigger notification here
+        # Trigger real-time synchronization (Silent Sync)
+        try:
+            from app.services.faculty_service import FacultyService
+            await FacultyService.invalidate_cache(assignment.faculty_id)
+        except Exception as e:
+            logging.warning(f"Failed to trigger silent sync for {assignment.faculty_id}: {e}")
         
-        return {"success": True, "assignment_id": doc_id, "message": "Ad-hoc class assigned successfully"}
+        return {"success": True, "assignment_id": doc_id, "message": "Ad-hoc class assigned successfully and sync triggered"}
     except HTTPException:
         raise
     except Exception as e:

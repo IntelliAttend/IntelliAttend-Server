@@ -2,6 +2,7 @@
 Security utilities - JWT, password hashing, RBAC
 """
 
+import logging
 import uuid
 import hashlib
 from datetime import datetime, timedelta
@@ -14,18 +15,31 @@ from passlib.context import CryptContext
 from app.core.config import settings
 from app.schemas.auth_schema import UserProfile
 
+import anyio
+
+logger = logging.getLogger(__name__)
 pwd_context = CryptContext(schemes=["pbkdf2_sha256"], deprecated="auto")
 security = HTTPBearer()
 
 
 def verify_password(plain_password: str, hashed_password: str) -> bool:
-    """Verify a password against its hash"""
+    """Verify a password against its hash (Sync)"""
     return pwd_context.verify(plain_password, hashed_password)
 
 
+async def verify_password_async(plain_password: str, hashed_password: str) -> bool:
+    """Verify a password against its hash (Async - Offloaded to thread)"""
+    return await anyio.to_thread.run_sync(pwd_context.verify, plain_password, hashed_password)
+
+
 def get_password_hash(password: str) -> str:
-    """Hash a password using pbkdf2_sha256"""
+    """Hash a password using pbkdf2_sha256 (Sync)"""
     return pwd_context.hash(password)
+
+
+async def get_password_hash_async(password: str) -> str:
+    """Hash a password using pbkdf2_sha256 (Async - Offloaded to thread)"""
+    return await anyio.to_thread.run_sync(pwd_context.hash, password)
 
 
 def create_access_token(data: dict, expires_delta: timedelta | None = None) -> str:
@@ -61,86 +75,117 @@ def decode_token(token: str) -> dict:
         )
 
 
+from firebase_admin import auth as firebase_auth
+from app.core.firebase import db
+
 async def get_current_user(
     request: Request,
     credentials: HTTPAuthorizationCredentials = Depends(security),
 ) -> UserProfile:
     """
-    Dependency to get current authenticated user from JWT token with hardware binding check
-
-    Args:
-        request: The incoming request object
-        credentials: HTTP Bearer token from request
-
-    Returns:
-        UserProfile of authenticated user
-
-    Raises:
-        HTTPException: If token invalid, blacklisted, or device mismatch
+    Dependency to get current authenticated user from Firebase ID Token with hardware binding check.
+    
+    This fulfills the "Firebase Only" login requirement (v3.1).
     """
-    token = credentials.credentials
+    id_token = credentials.credentials
 
     try:
-        payload = decode_token(token)
-        user_id = payload.get("sub")
-        role = payload.get("role")
-        jti = payload.get("jti")
-        token_dhsh = payload.get("dhsh")
-
-        if not user_id or not role:
-            raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid token payload"
-            )
+        # 1. Verify the Firebase ID Token
+        decoded_token = firebase_auth.verify_id_token(id_token)
+        uid = decoded_token.get("uid")
+        email = decoded_token.get("email")
         
-        # 1. Check if token is blacklisted
-        from app.services.token_blacklist_service import TokenBlacklistService
-        if jti and await TokenBlacklistService.is_token_blacklisted(jti):
-            raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED, detail="Token has been revoked"
+        if not uid:
+             logger.error(f"Firebase token verified but UID missing: {decoded_token}")
+             raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED, 
+                detail={"message": "Invalid Firebase token: UID missing"}
             )
 
-        # 2. Hardware Binding Enforcement (Zero-Trust)
-        # If the token contains a device hash, the request must provide the matching hardware ID
-        if token_dhsh:
+        # 2. Resolve User & Hardware Profile from Firestore
+        # We need to find the user by firebase_uid to get their registered device_id
+        # We also check 'email' as a fallback if firebase_uid isn't indexed yet
+        user_data = None
+        
+        # Priority 1: firebase_uid lookup
+        user_query = db.collection("users").where("firebase_uid", "==", uid).limit(1).stream()
+        async for doc in user_query:
+            user_data = doc.to_dict()
+            user_data["id"] = doc.id
+            break
+
+        if not user_data and email:
+            # Priority 2: email lookup (for newly migrated users)
+            email_query = db.collection("users").where("email", "==", email).limit(1).stream()
+            async for doc in email_query:
+                user_data = doc.to_dict()
+                user_data["id"] = doc.id
+                # Backfill firebase_uid for future lookups
+                await db.collection("users").document(doc.id).update({"firebase_uid": uid})
+                logger.info(f"Backfilled firebase_uid for user {doc.id}")
+                break
+
+        if not user_data:
+            # Fallback for students where ID might be the Roll Number
+            if email and "@mrcet.ac.in" in email.lower():
+                roll_number = email.split("@")[0].upper()
+                user_doc = await db.collection("users").document(roll_number).get()
+                if user_doc.exists:
+                    user_data = user_doc.to_dict()
+                    user_data["id"] = roll_number
+
+        if not user_data:
+             raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED, 
+                detail={"message": "User profile not found. Please complete registration."}
+            )
+
+        # 3. Zero-Trust Hardware Binding Enforcement (INT-QR-IDENTITY-001)
+        # Every request must match the device_id registered during the OTP process
+        registered_device_id = user_data.get("device_id")
+        if registered_device_id:
             request_device_id = request.headers.get("X-Device-ID")
-            if not request_device_id:
-                raise HTTPException(
-                    status_code=status.HTTP_401_UNAUTHORIZED,
-                    detail="Hardware binding required: Missing X-Device-ID header"
-                )
             
-            # Verify the hash
-            current_device_hash = hashlib.sha256(request_device_id.encode()).hexdigest()
-            if current_device_hash != token_dhsh:
-                # Log this as a potential session hijack attempt
+            if not request_device_id:
+                 raise HTTPException(
+                    status_code=status.HTTP_401_UNAUTHORIZED,
+                    detail={"message": "Hardware identity required: Missing X-Device-ID header"}
+                )
+
+            # Strict comparison (No hashing needed if stored as plain device_id, 
+            # or hash if preferred. Here we assume registration saved it as is.)
+            if request_device_id != registered_device_id:
+                # Security Alert: Potential account sharing or session hijack
                 from app.services.audit_service import AuditService
                 await AuditService.log_action(
-                    actor_id=user_id,
-                    action_type="SECURITY_ALERT",
+                    actor_id=user_data["id"],
+                    action_type="HARDWARE_MISMATCH",
                     resource="AUTH",
-                    resource_id=user_id,
+                    resource_id=user_data["id"],
                     details={
-                        "reason": "Hardware binding mismatch (potential session hijack)",
+                        "expected": registered_device_id,
+                        "received": request_device_id,
                         "ip": request.client.host if request.client else "Unknown"
                     }
                 )
                 raise HTTPException(
                     status_code=status.HTTP_401_UNAUTHORIZED,
-                    detail="Security violation: This session is bound to different hardware"
+                    detail={"message": "Security violation: Hardware mismatch. Use your registered device."}
                 )
 
         return UserProfile(
-            id=user_id,
-            user_id=user_id,
-            name=payload.get("name", "Unknown"),
-            email=payload.get("email", ""),
-            role=role,
-            section_id=payload.get("section_id"),
+            id=user_data["id"],
+            user_id=user_data["id"],
+            name=user_data.get("name", "User"),
+            email=email or user_data.get("email", ""),
+            role=user_data.get("role", "student"),
+            section_id=user_data.get("section_id"),
         )
-    except JWTError as e:
+    except Exception as e:
+        logger.error(f"Firebase Auth Error: {e}")
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail=f"Could not validate credentials: {str(e)}",
+            detail={"message": f"Could not validate Firebase credentials: {str(e)}"},
         )
 
 

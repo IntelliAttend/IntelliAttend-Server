@@ -63,10 +63,10 @@ class ScheduleService:
         day_name = ScheduleService._get_day_name(target_date)
         current_time = target_date.strftime("%H:%M")
 
-        # Query timetable slots for this faculty and day
+        # Query timetable slots for this faculty (Email) and day
         slots_query = (
             db.collection("timetable_slots")
-            .where(field_path="faculty_ids", op_string="array_contains", value=faculty_id)
+            .where(field_path="faculty_emails", op_string="array_contains", value=faculty_id)
             .where(field_path="day_of_week", op_string="==", value=day_name)
         )
 
@@ -195,7 +195,7 @@ class ScheduleService:
             details_tasks = [
                 db.collection("subjects").document(slot_data["subject_id"]).get(),
                 db.collection("classrooms").document(slot_data["classroom_id"]).get(),
-                db.collection("faculty").document(slot_data.get("faculty_ids", [""])[0]).get()
+                db.collection("faculty").document(slot_data.get("faculty_emails", [""])[0]).get()
             ]
 
             details_results = await asyncio.gather(*details_tasks)
@@ -219,7 +219,7 @@ class ScheduleService:
                 "subject_id": slot_data["subject_id"],
                 "subject_name": subject_data.get("subject_name", "Unknown"),
                 "subject_code": subject_data.get("subject_code", ""),
-                "faculty_id": slot_data.get("faculty_ids", [""])[0],
+                "faculty_email": slot_data.get("faculty_emails", [""])[0],
                 "faculty_name": faculty_data.get("name", "Unknown Faculty"),
                 "classroom_id": slot_data["classroom_id"],
                 "room_number": classroom_data.get("room_number", ""),
@@ -269,10 +269,10 @@ class ScheduleService:
 
         slot_data = slot_doc.to_dict()
 
-        # Verify faculty owns this slot
-        if faculty_id not in slot_data.get("faculty_ids", []):
+        # Verify faculty owns this slot (Email check)
+        if faculty_id not in slot_data.get("faculty_emails", []):
             raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN, detail="This class is not assigned to you"
+                status_code=status.HTTP_403_FORBIDDEN, detail="This class is not assigned to your email"
             )
 
         # Check day
@@ -332,11 +332,11 @@ class ScheduleService:
         import asyncio
         days = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
 
-        # 1. Single query: fetch ALL slots for this faculty (unless prefetched)
+        # 1. Single query: fetch ALL slots for this faculty email (unless prefetched)
         if prefetched_slots is None:
             slots_query = (
                 db.collection("timetable_slots")
-                .where(field_path="faculty_ids", op_string="array_contains", value=faculty_id)
+                .where(field_path="faculty_emails", op_string="array_contains", value=faculty_id)
             )
             slots_stream = slots_query.stream()
             all_slot_docs = [doc async for doc in slots_stream]
@@ -420,12 +420,10 @@ class ScheduleService:
         
         today = date.today().strftime("%Y-%m-%d")
         
-        # Query adhoc_sessions for this faculty and date >= today
-        # Note: Firestore inequality filters requires composite index if combined with other fields.
-        # For now, we fetch all for this faculty and filter in-memory to avoid index requirement
+        # Query adhoc_sessions for this faculty email
         sessions_query = (
             db.collection("adhoc_sessions")
-            .where("faculty_id", "==", faculty_id)
+            .where("faculty_email", "==", faculty_id)
         )
         
         sessions_stream = sessions_query.stream()

@@ -4,8 +4,6 @@ import uuid
 import json
 import time
 import os
-from datetime import datetime, UTC
-from typing import Any
 
 from app.core.config import settings
 
@@ -106,9 +104,11 @@ async def log_request_middleware(request, call_next):
     # Try to extract user ID and role if already set by previous middleware
     user_id = getattr(request.state, "user_id", "anonymous")
     
+    auth_header = request.headers.get("authorization", "MISSING")
+    device_id_header = request.headers.get("x-device-id", "MISSING")
+
     logging.info(
-        f"➡️ {method} {url} | Client: {client_ip} | User: {user_id}",
-        extra={"extra_info": {"user_id": user_id, "client_ip": client_ip, "user_agent": user_agent}}
+        f"➡️ {method} {url} | User: {user_id} | Device: {device_id_header}"
     )
 
     try:
