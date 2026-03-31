@@ -9,6 +9,7 @@ from typing import Any
 
 from google.cloud import firestore
 
+from google.cloud.firestore import FieldFilter
 from app.core.firebase import db
 from app.core.security import get_password_hash
 from app.schemas.super_admin_schema import AdminUserCreate
@@ -68,7 +69,7 @@ class AdminManagementService:
     @staticmethod
     async def list_admins() -> list[dict[str, Any]]:
         """List all administrative users"""
-        query = db.collection(AdminManagementService.COLLECTION_USERS).where("role", "in", ["admin", "super_admin"])
+        query = db.collection(AdminManagementService.COLLECTION_USERS).where(filter=FieldFilter("role", "in", ["admin", "super_admin"]))
         docs = query.stream()
 
         admins = []
@@ -87,7 +88,7 @@ class AdminManagementService:
         Recover admin ID by email.
         In production, this would send an email.
         """
-        query = db.collection(AdminManagementService.COLLECTION_USERS).where("email", "==", email).where("role", "in", ["admin", "super_admin"])
+        query = db.collection(AdminManagementService.COLLECTION_USERS).where(filter=FieldFilter("email", "==", email)).where(filter=FieldFilter("role", "in", ["admin", "super_admin"]))
         docs = query.stream()
 
         found = False

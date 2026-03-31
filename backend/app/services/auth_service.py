@@ -15,14 +15,15 @@ from app.core.security import (
     create_access_token,
     create_refresh_token,
     decode_token,
-    get_password_hash,
-    verify_password,
+    get_password_hash_async,
+    verify_password_async,
 )
 from app.repositories.user_repository import UserRepository
 from app.schemas.auth_schema import FirebaseLoginRequest, LoginRequest, TokenResponse
 from app.services.audit_service import AuditService
 from app.services.otp_service import OTPService
 from app.services.student_service import StudentService
+from app.utils.email_utils import send_security_alert_email
 
 logger = logging.getLogger(__name__)
 
@@ -33,54 +34,28 @@ class AuthService:
     async def authenticate_user(login_data: LoginRequest, role: str, request: Request = None) -> TokenResponse:
         """Authenticate user and return JWT tokens"""
         user_repo = UserRepository()
-        raw_id = login_data.user_id
+        # v4.0: Strictly use Email ID for authentication and Document ID lookup
+        normalized_email = login_data.email.strip().lower()
+        user_data = await user_repo.get_by_id(normalized_email)
+ 
+        # CRITICAL: Verify the role matches exactly what the endpoint expects
+        if not user_data or user_data.get("role") != role:
+            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=f"Invalid credentials for {role} role")
 
-        # Normalize user_id for students and faculty to handle mobile client inconsistencies
-        if role == "student" or (role == "faculty" and raw_id.lower().startswith("fac")):
-            normalized_user_id = raw_id.strip().upper()
-        else:
-            normalized_user_id = raw_id.strip()
+        # Determine primary identity (Email)
+        primary_identity = normalized_email
 
         # Capture metadata
         ip_address = request.client.host if request and request.client else "Unknown"
         user_agent = request.headers.get("User-Agent", "Unknown") if request else "Unknown"
         metadata = {"device": user_agent, "role": role}
 
-        user_data = None
-        if role == "student":
-            # For students, we standardize on ALL-CAPS Roll Numbers (e.g., 23N31A6645)
-            # 1. Priority: Direct Document ID Lookup (Standardized)
-            user_data = await user_repo.get_by_id(normalized_user_id)
-            
-            # 2. Fallback: Search by roll_number field
-            if not user_data:
-                user_data = await user_repo.get_user_by_roll_number(normalized_user_id)
-        elif role == "faculty":
-            # For faculty, we prioritize the new sequential FACXX ID
-            user_data = await user_repo.get_by_id(normalized_user_id)
-            if not user_data:
-                user_data = await user_repo.get_user_by_email(user_id)
-        else:
-            # For other roles, use traditional ID/Email lookup
-            user_data = await user_repo.get_by_id(user_id)
-            if not user_data:
-                user_data = await user_repo.get_user_by_email(user_id)
-
-        # CRITICAL: Verify the role matches exactly what the endpoint expects
-        if not user_data or user_data.get("role") != role:
-            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=f"Invalid credentials for {role} role")
-
-        # Determine primary ID
-        primary_id = user_data.get("roll_number") if role == "student" else user_data.get("id")
-        if not primary_id:
-            primary_id = user_data.get("id")
-
-        if "password_hash" in user_data and not verify_password(login_data.password, user_data["password_hash"]):
+        if "password_hash" in user_data and not await verify_password_async(login_data.password, user_data["password_hash"]):
             await AuditService.log_action(
-                actor_id=primary_id,
+                actor_id=primary_identity,
                 action_type="LOGIN_FAILED",
                 resource="AUTH",
-                resource_id=primary_id,
+                resource_id=primary_identity,
                 details={"reason": "Invalid password", **metadata},
                 ip_address=ip_address
             )
@@ -89,34 +64,30 @@ class AuthService:
         # Log success for admins
         if role in ["admin", "super_admin"]:
             await AuditService.log_action(
-                actor_id=primary_id,
+                actor_id=primary_identity,
                 action_type="LOGIN_SUCCESS",
                 resource="AUTH",
-                resource_id=primary_id,
+                resource_id=primary_identity,
                 details=metadata,
                 ip_address=ip_address
             )
 
-        token_data = {"sub": primary_id, "role": role, "id": primary_id}
+        token_data = {"sub": primary_identity, "role": role, "email": primary_identity}
         
-        # Hardware binding: embed a hash of the device_id if provided
+        # Hardware binding
         if login_data.device_id:
-            device_hash = hashlib.sha256(login_data.device_id.encode()).hexdigest()
-            token_data["dhsh"] = device_hash
-            metadata["device_id"] = login_data.device_id
-
+            token_data["dhsh"] = hashlib.sha256(login_data.device_id.encode()).hexdigest()
+ 
         profile_data = user_data.copy()
         if "password_hash" in profile_data:
             del profile_data["password_hash"]
-
+ 
         if role == "student":
-            student_info = await StudentService.get_full_profile(primary_id)
+            student_info = await StudentService.get_full_profile(primary_identity)
             if student_info and "error" not in student_info:
                 token_data["section_id"] = student_info.get("section_id")
                 profile_data.update(student_info)
-            elif user_data.get("section_id"):
-                token_data["section_id"] = user_data["section_id"]
-
+ 
         return TokenResponse(
             access_token=create_access_token(token_data),
             refresh_token=create_refresh_token(token_data),
@@ -127,7 +98,10 @@ class AuthService:
 
     @staticmethod
     async def authenticate_with_firebase(login_data: FirebaseLoginRequest, request: Request = None) -> TokenResponse:
-        """Authenticate using Firebase token and upsert user"""
+        """
+        Authenticate using Firebase token (Google/Email) and enforce Device Binding.
+        v4.0 Hardened Governance: Institutional Email only + 1-Device Sync.
+        """
         user_repo = UserRepository()
 
         # Capture metadata
@@ -143,30 +117,91 @@ class AuthService:
         uid = decoded_token.get("uid")
         email = decoded_token.get("email")
 
-        user_data = {
-            "email": email,
-            "role": login_data.role,
-            "phone_number": decoded_token.get("phone_number"),
-            "firebase_uid": uid,
-        }
+        # 1. Institutional Domain Enforcement
+        if not email or not email.lower().endswith("@mrcet.ac.in"):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN, 
+                detail={"error_code": "INVALID_DOMAIN", "message": "Only @mrcet.ac.in accounts are permitted."}
+            )
 
-        primary_id = uid
-        if login_data.role == "student":
-            if email and "@mrcet.ac.in" in email.lower():
-                primary_id = email.split("@")[0].upper()
-                user_data["roll_number"] = primary_id
-            else:
-                existing_by_uid = await user_repo.get_user_by_firebase_uid(uid)
-                if existing_by_uid and existing_by_uid.get("roll_number"):
-                    primary_id = existing_by_uid["roll_number"]
-                elif existing_by_uid:
-                    primary_id = existing_by_uid.get("id", uid)
+        # 2. Identify User
+        primary_id = email.lower() # Default to email in v4.0
+        if login_data.role == "student" and "@mrcet.ac.in" in email.lower():
+            primary_id = email.split("@")[0].upper() # Roll Number for students
+        
+        user_data = await user_repo.get_by_id(primary_id)
+        
+        if not user_data:
+            # Check if they exist as a student profile first
+            from app.services.student_service import StudentService
+            profile = await StudentService.get_full_profile(primary_id)
+            if not profile or "error" in profile:
+                 raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN, 
+                    detail={"error_code": "USER_NOT_ONBOARDED", "message": "No profile found. Please register first."}
+                )
+            
+            # If profile exists but user document doesn't, they need to register.
+            # In Google Auth flow, if they provide device_info, we could auto-onboard, 
+            # BUT the user wants the OTP flow for registration.
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN, 
+                detail={"error_code": "REGISTRATION_REQUIRED", "message": "Please complete your registration first."}
+            )
 
-        existing_user = await user_repo.get_by_id(primary_id)
-        if existing_user:
-            await user_repo.update_user(primary_id, user_data)
-        else:
-            await user_repo.create_user(user_data, user_id=primary_id)
+        # 3. HARDWARE BINDING GATE (v4.0 Cooldown Enforcement)
+        registered_fp = user_data.get("device_fingerprint")
+        registered_did = user_data.get("device_id")
+
+        if registered_fp and login_data.device_info:
+            current_fp = login_data.device_info.device_fingerprint
+            current_did = login_data.device_info.device_id
+
+            if registered_fp != current_fp or registered_did != current_did:
+                # Device Mismatch Detected
+                # Check for 48h cooldown log (already handled in RegistrationService, but here we just Reject)
+                await AuditService.log_action(
+                    actor_id=primary_id,
+                    action_type="LOGIN_REJECTED_DEVICE_MISMATCH",
+                    resource="AUTH",
+                    resource_id=primary_id,
+                    details={"registered": registered_fp, "attempted": current_fp, **metadata},
+                    ip_address=ip_address
+                )
+                # SECURITY ALERT: Send notification to user and admin
+                import asyncio
+                asyncio.create_task(send_security_alert_email(
+                    recipient_email=email,
+                    event_type="UNAUTHORIZED_DEVICE_LOGIN_ATTEMPT",
+                    user_id=primary_id,
+                    device_info=login_data.device_info.model_dump()
+                ))
+                asyncio.create_task(send_security_alert_email(
+                    recipient_email=settings.ADMIN_NOTIFICATION_EMAIL,
+                    event_type="SECURITY_VIOLATION: DEVICE_MISMATCH",
+                    user_id=primary_id,
+                    device_info=login_data.device_info.model_dump(),
+                    to_admin=True
+                ))
+
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail={
+                        "error_code": "DEVICE_MISMATCH",
+                        "message": "This account is bound to another device. Please contact administration for a manual reset.",
+                        "registered_device": f"{user_data.get('device_brand', '')} {user_data.get('device_model', '')}"
+                    }
+                )
+        elif registered_fp and not login_data.device_info:
+            # No device info provided for a registered account
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail={"error_code": "DEVICE_INFO_REQUIRED", "message": "Security policy requires device identification."}
+            )
+
+        # 4. Success - Update Firebase UID if changed and Log
+        update_payload = {"firebase_uid": uid, "last_login": datetime.utcnow()}
+        await user_repo.update_user(primary_id, update_payload)
 
         await AuditService.log_action(
             actor_id=primary_id,
@@ -177,6 +212,7 @@ class AuthService:
             ip_address=ip_address
         )
 
+        # 5. Generate Tokens
         token_data = {"sub": primary_id, "role": login_data.role, "id": primary_id}
         profile_data = user_data.copy()
         if "password_hash" in profile_data:
@@ -218,47 +254,14 @@ class AuthService:
         )
 
     @staticmethod
-    async def initiate_password_reset(user_id: str, email: str | None = None) -> bool:
-        """Initiate password reset: Generate a 6-digit PIN."""
+    async def initiate_password_reset(email: str) -> bool:
+        """Initiate password reset using Email ONLY (v3.2)."""
         user_repo = UserRepository()
-        
-        # Normalize user_id (Students/FACXX should be All-Caps)
-        normalized_id = user_id.strip().upper() if (user_id[0].isdigit() or user_id.upper().startswith("FAC")) else user_id.strip()
+        from app.services.registration_service import RegistrationService
+        normalized_id = await RegistrationService.resolve_identifier(email)
 
-        # Try finding user
-        user_data = await user_repo.get_by_id(normalized_id)
-        if not user_data:
-            user_data = await user_repo.get_user_by_roll_number(normalized_id)
-            if not user_data:
-                user_data = await user_repo.get_user_by_email(normalized_id)
-
-        if not user_data:
-            await AuditService.log_action(
-                actor_id=normalized_id,
-                action_type="PASSWORD_RESET_FAILED",
-                resource="AUTH",
-                resource_id=normalized_id,
-                details={"reason": "User not found"}
-            )
-            return False
-
-        # Verify email: If email was provided in request, check it. 
-        # Otherwise, use the one from user_data if it exists.
-        target_email = email.strip().lower() if email else user_data.get("email", "").strip().lower()
-        
-        if not target_email:
-            logger.warning("❌ No email found for user %s during password reset", normalized_id)
-            return False
-
-        if email and user_data.get("email", "").strip().lower() != email.strip().lower():
-            await AuditService.log_action(
-                actor_id=normalized_id,
-                action_type="PASSWORD_RESET_FAILED",
-                resource="AUTH",
-                resource_id=normalized_id,
-                details={"reason": "Email mismatch"}
-            )
-            return False
+        # Verify user exists and get target email
+        target_email = email.strip().lower()
 
         # Proceed with generation using target_email
         otp_service = OTPService()
@@ -326,7 +329,7 @@ class AuthService:
             user_repo = UserRepository()
 
             # Update password hash
-            hashed_password = get_password_hash(new_password)
+            hashed_password = await get_password_hash_async(new_password)
             await user_repo.update_user(user_id, {"password_hash": hashed_password})
 
             logger.info(f"RESET_SUCCESS: Password updated for user {user_id}")

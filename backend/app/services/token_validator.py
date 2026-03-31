@@ -28,10 +28,12 @@ class ValidationResult:
 
 @dataclass
 class QRComponents:
-    """Parsed QR token components"""
+    """Parsed QR token components (Protocol v5.1)"""
 
     session_id: str
+    room_id: str
     timestamp: int
+    version: str
     signature: str
     raw_payload: str
 
@@ -40,6 +42,39 @@ class TokenValidator:
     """
     Token validation for Rich IATT Tokens (JSON Payload)
     """
+
+    @staticmethod
+    async def get_session_secret_from_cache(session_id: str) -> dict[str, str] | None:
+        """
+        Fetch session secret and room_id from Redis cache (Microsecond Fetch).
+        Falls back to Firestore if Redis is unavailable or cache miss.
+        """
+        try:
+            from app.core.redis import get_redis
+            redis = await get_redis()
+            if redis:
+                cache_key = f"session_secret:{session_id}"
+                data = await redis.get(cache_key)
+                if data:
+                    return json.loads(data)
+        except Exception as e:
+            logger.warning(f"Redis secret fetch failed for {session_id}: {e}")
+
+        # Fallback to Firestore (Slow Path)
+        try:
+            from app.core.firebase import db
+            session_ref = db.collection("sessions").document(session_id)
+            doc = await session_ref.get()
+            if doc.exists:
+                data = doc.to_dict()
+                return {
+                    "secret": data.get("session_secret"),
+                    "room_id": data.get("classroom_id") or data.get("room_id")
+                }
+        except Exception as e:
+            logger.error(f"Firestore fallback failed for {session_id}: {e}")
+        
+        return None
 
     @staticmethod
     def parse_qr_format(qr_payload: str) -> QRComponents | None:
@@ -89,7 +124,9 @@ class TokenValidator:
 
             return QRComponents(
                 session_id=data.get("sid", ""),
+                room_id=data.get("rid", ""),
                 timestamp=int(data.get("ts", 0)),
+                version=data.get("v", "5.0"),
                 signature=signature,
                 raw_payload=qr_payload,
             )
@@ -113,6 +150,13 @@ class TokenValidator:
 
             prefix, payload_b64, signature = parts
 
+            # SECURITY FIX (v5.2.1): Strict prefix validation
+            # Discovered via stress test S36 — tokens with forged prefixes
+            # (e.g. "HACK::") were passing HMAC since only payload was checked.
+            if prefix != "IATT":
+                logger.warning("SECURITY: Token with invalid prefix '%s' rejected", prefix)
+                return False
+
             # Re-compute signature
             key = secret_key.encode("utf-8")
             message = payload_b64.encode("utf-8")
@@ -128,83 +172,60 @@ class TokenValidator:
             return False
 
     @staticmethod
-    def validate_timestamp(
+    def validate_timestamp_v5(
         token_timestamp: int,
         scan_timestamp: int,
-        max_scan_window: int = 7,
-        max_network_delay: int = 10,
-        max_offline_delay: int = 3600,
-        skew_tolerance: int = 2,
-        allow_offline: bool = False,
+        server_received_at: int,
+        max_scan_window: float = 3.5,  # THE SILVER BULLET: Tight window to kill WhatsApp relay attacks
+        max_offline_sync: int = 14400, # Relaxed sync check (e.g. 4 hours)
+        skew_tolerance: float = 0.5,  # Minimal allowance for millisecond-synced CPUs
     ) -> ValidationResult:
         """
-        Validate token timestamp based on INT-QR-TIME-002:
-        - delta_scan = scan_timestamp - issued_at (Must be <= max_scan_window)
-        - delta_network = server_received_at - scan_timestamp (Must be <= max_network_delay OR max_offline_delay)
+        OFFLINE RESILIENCE (v5.1 Protocol)
+        1. Presence Check: Were you at the board when it showed the QR? (scan_timestamp vs token_timestamp)
+        2. Sync Check: Is this a reasonably recent scan? (server_received_at vs scan_timestamp)
         """
         try:
-            # Use server time as source of truth for receipt-time guard
-            server_time = int(time.time())
-
-            # 1. Calculate delta_scan (Fairness check)
+            # 1. Presence Math (Delta between Board and Phone)
+            # Proof of proximity - Student must scan immediately
             delta_scan = scan_timestamp - token_timestamp
-
-            # 2. Calculate delta_network (Security backstop)
-            delta_network = server_time - scan_timestamp
-
-            effective_max_delay = max_offline_delay if allow_offline else max_network_delay
+            
+            # 2. Sync Math (Delta between Phone and Server)
+            # Allowance for poor internet - Upload can be delayed
+            delta_network = server_received_at - scan_timestamp
 
             details = {
                 "issued_at": token_timestamp,
-                "scan_timestamp": scan_timestamp,
-                "received_at": server_time,
+                "scanned_at": scan_timestamp,
+                "received_at": server_received_at,
                 "delta_scan": delta_scan,
                 "delta_network": delta_network,
                 "max_scan_window": max_scan_window,
-                "max_network_delay": max_network_delay,
-                "max_offline_delay": max_offline_delay,
-                "effective_max_delay": effective_max_delay,
-                "skew_tolerance": skew_tolerance,
-                "offline_mode": allow_offline,
+                "max_offline_sync": max_offline_sync,
             }
 
-            # --- GUARD 1: Scan-Time Validation (Step 2 in requirement) ---
-            # Handle clock skew (scan before issuance - unexpected)
-            if delta_scan < -skew_tolerance:
+            # A. Presence Check (Abs diff to handle small bi-directional drift)
+            if abs(delta_scan) > (max_scan_window + skew_tolerance):
                 return ValidationResult(
                     is_valid=False,
-                    error_code="TOKEN_FROM_FUTURE",
-                    error_message=f"Scan time is before token issuance (delta: {delta_scan}s). Check device clock.",
-                    details=details,
+                    error_code="STALE_QR_SCAN",
+                    error_message=f"QR Presence Check Failed (~{abs(delta_scan)}s). Possible stale photo/spoof.",
+                    details=details
                 )
 
-            # Handle expiry window
-            if delta_scan > max_scan_window:
+            # B. Sync Check (Network Delay)
+            if delta_network > max_offline_sync:
                 return ValidationResult(
                     is_valid=False,
-                    error_code="TOKEN_EXPIRED",
-                    error_message=f"QR expired. Scanned {delta_scan}s after issuance (max: {max_scan_window}s).",
-                    details=details,
-                )
-
-            # --- GUARD 2: Receipt-Time Guard (Step 3 in requirement) ---
-            if delta_network > effective_max_delay:
-                error_code = "OFFLINE_SYNC_EXPIRED" if allow_offline else "SUSPICIOUS_DELAY"
-                return ValidationResult(
-                    is_valid=False,
-                    error_code=error_code,
-                    error_message=f"Suspicious network delay ({delta_network}s). Possible replay or connection failure.",
-                    details=details,
+                    error_code="SYNC_WINDOW_EXPIRED",
+                    error_message="Offline scan sync window expired (max 4h).",
+                    details=details
                 )
 
             return ValidationResult(is_valid=True, details=details)
 
         except Exception as e:
-            return ValidationResult(
-                is_valid=False,
-                error_code="TIMESTAMP_VALIDATION_ERROR",
-                error_message=f"Failed to validate timestamp: {str(e)}",
-            )
+            return ValidationResult(is_valid=False, error_code="MATH_ERROR", error_message=str(e))
 
     @classmethod
     def validate_qr_token(
@@ -217,6 +238,7 @@ class TokenValidator:
         max_offline_delay: int = settings.QR_MAX_OFFLINE_DELAY_SECONDS,
         skew_tolerance: int = settings.QR_CLOCK_SKEW_TOLERANCE_SECONDS,
         allow_offline: bool = False,
+        ingress_timestamp: float | None = None,
     ) -> ValidationResult:
         """
         Complete QR token validation pipeline
@@ -239,15 +261,13 @@ class TokenValidator:
                 details={"session_id": components.session_id},
             )
 
-        # Step 3: Validate timestamp (INT-QR-TIME-002)
-        time_validation = cls.validate_timestamp(
+        # Step 3: Dual-Timestamp Validation (Offline Resilience v5.1)
+        # PERFORMANCE FIX (v5.2.2): Use ingress_timestamp to prevent queue-based rejection
+        server_now = int(ingress_timestamp) if ingress_timestamp else int(time.time())
+        time_validation = cls.validate_timestamp_v5(
             components.timestamp,
             scan_timestamp,
-            max_scan_window=max_scan_window,
-            max_network_delay=max_network_delay,
-            max_offline_delay=max_offline_delay,
-            skew_tolerance=skew_tolerance,
-            allow_offline=allow_offline,
+            server_now
         )
 
         if not time_validation.is_valid:

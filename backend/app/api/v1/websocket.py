@@ -6,10 +6,10 @@ import logging
 
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 
+from google.cloud.firestore import FieldFilter
 from app.core.firebase import db
-from app.core.security import decode_token, role_checker
+from app.core.security import decode_token
 from app.services.websocket_manager import manager
-from app.services.telemetry_service import telemetry
 
 logger = logging.getLogger(__name__)
 
@@ -94,8 +94,10 @@ async def websocket_session_endpoint(websocket: WebSocket, session_id: str):
 
     try:
         while True:
+            # Heartbeat and keep-alive
             data = await websocket.receive_text()
-            # Handle incoming client messages if any
+            if data == "ping":
+                await websocket.send_text(json.dumps({"type": "pong"}))
     except WebSocketDisconnect:
         manager.disconnect(websocket)
     except Exception:
@@ -103,14 +105,22 @@ async def websocket_session_endpoint(websocket: WebSocket, session_id: str):
 
 
 async def get_attendance_count(session_id: str) -> int:
-    """Get current attendance count for a session using AsyncClient"""
-    attendance_query = db.collection("student_attendance").where("session_id", "==", session_id).where("status", "==", "present")
-
-    # In older google-cloud-firestore versions, we count manually or use count()
-    count = 0
-    async for _ in attendance_query.stream():
-        count += 1
-    return count
+    """Get current attendance count for a session using efficient Firestore aggregation"""
+    try:
+        attendance_query = db.collection("student_attendance")\
+            .where(filter=FieldFilter("session_id", "==", session_id))\
+            .where(filter=FieldFilter("status", "==", "present"))
+        
+        # Use aggregation query for performance (O(1) database cost)
+        snapshot = await attendance_query.count().get()
+        return snapshot[0][0].value
+    except Exception as e:
+        logger.error(f"Error getting attendance count: {e}")
+        # Fallback to manual stream if count() fails (unlikely)
+        count = 0
+        async for _ in attendance_query.stream():
+            count += 1
+        return count
 
 
 async def notify_attendance_marked(session_id: str, student_name: str = None):
@@ -130,12 +140,12 @@ async def notify_attendance_marked(session_id: str, student_name: str = None):
     # 2. Get Total Students in Section
     total_students = 0
     if section_id:
-        student_docs = db.collection("students").where("section_id", "==", section_id).stream()
+        student_docs = db.collection("students").where(filter=FieldFilter("section_id", "==", section_id)).stream()
         async for _ in student_docs:
             total_students += 1
 
     # 3. Get All Attendance Records for this session
-    attendance_query = db.collection("student_attendance").where("session_id", "==", session_id).order_by("timestamp", direction="DESCENDING").limit(20)
+    attendance_query = db.collection("student_attendance").where(filter=FieldFilter("session_id", "==", session_id)).order_by("timestamp", direction="DESCENDING").limit(20)
 
     present_students = []
     present_count = await get_attendance_count(session_id)

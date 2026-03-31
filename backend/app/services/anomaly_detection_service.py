@@ -7,6 +7,7 @@ import logging
 from typing import Any
 
 from opentelemetry import trace
+from google.cloud.firestore import FieldFilter
 from app.core.firebase import db
 from app.repositories.attendance_repository import AttendanceRepository
 
@@ -93,9 +94,9 @@ class AnomalyDetectionService:
         # Find other attendance in same session with exact same coords
         # Note: In production, use a small epsilon or geohash
         query = db.collection("student_attendance") \
-            .where("session_id", "==", session_id) \
-            .where("location_gps_latitude", "==", lat) \
-            .where("location_gps_longitude", "==", lng) \
+            .where(filter=FieldFilter("session_id", "==", session_id)) \
+            .where(filter=FieldFilter("location_gps_latitude", "==", lat)) \
+            .where(filter=FieldFilter("location_gps_longitude", "==", lng)) \
             .limit(5)
 
         docs = []

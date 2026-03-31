@@ -2,7 +2,6 @@ import asyncio
 import os
 import sys
 import httpx
-from datetime import datetime, UTC
 
 # Configure path to allow imports
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))

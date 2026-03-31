@@ -61,12 +61,13 @@ async def get_active_sessions():
 
 
 @router.get("/active/{room_id}")
-async def get_active_session_by_room(room_id: str):
+async def get_active_session_by_room(room_id: str, device_hash: str | None = None):
     """
     Resume Flow for SmartBoard
-    Returns session context if an active session exists for this room
+    Returns session context if an active session exists for this room.
+    Verifies hardware binding if device_hash is provided.
     """
-    return await SessionService().get_active_session_by_room(room_id)
+    return await SessionService().get_active_session_by_room(room_id, device_hash)
 
 
 @router.post("/sync/vault")

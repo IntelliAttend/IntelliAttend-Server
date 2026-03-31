@@ -1,6 +1,7 @@
 import logging
-from typing import Any, List, Optional
 from datetime import datetime
+from typing import Optional
+from google.cloud.firestore import FieldFilter
 from app.repositories.base_repository import BaseRepository
 from app.modules.gatepass.schemas import GatePassStatus
 
@@ -14,9 +15,9 @@ class GatePassRepository(BaseRepository):
         try:
             now = datetime.utcnow()
             query = self.db.collection(self.collection_name)\
-                .where("student_roll_number", "==", roll_number)\
-                .where("status", "==", GatePassStatus.ACTIVE)\
-                .where("expires_at", ">", now)\
+                .where(filter=FieldFilter("student_roll_number", "==", roll_number))\
+                .where(filter=FieldFilter("status", "==", GatePassStatus.ACTIVE))\
+                .where(filter=FieldFilter("expires_at", ">", now))\
                 .limit(1)
             
             docs = query.stream()

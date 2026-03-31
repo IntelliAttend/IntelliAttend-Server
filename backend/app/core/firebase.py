@@ -2,7 +2,7 @@ import logging
 import os
 
 import firebase_admin
-from firebase_admin import credentials
+from firebase_admin import credentials, auth
 from google.cloud.firestore import AsyncClient, SERVER_TIMESTAMP
 
 from app.core.config import settings
@@ -49,7 +49,7 @@ try:
     from google.cloud.firestore import SERVER_TIMESTAMP
 except ImportError:
     # Some older versions or specific setups might need a different import path
-    from google.cloud.firestore_v1 import SERVER_TIMESTAMP
+    pass
 
 try:
     google_creds_path = (

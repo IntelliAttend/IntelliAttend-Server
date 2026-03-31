@@ -13,7 +13,6 @@ mock_db = MagicMock()
 sys.modules['app.core.firebase'] = MagicMock(db=mock_db, SERVER_TIMESTAMP=datetime.utcnow())
 
 from app.services.resolution_service import ResolutionService
-from app.services.attendance_service import AttendanceService
 from app.services.token_validator import TokenValidator
 
 async def test_store_and_forward():

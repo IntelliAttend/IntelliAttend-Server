@@ -2,6 +2,7 @@
 """
 Direct SQL approach to create test session (bypasses ORM schema issues)
 """
+import os
 import random
 import string
 from datetime import datetime, timedelta
@@ -10,10 +11,10 @@ import mysql.connector
 
 # Database connection
 conn = mysql.connector.connect(
-    host="localhost",
-    user="intelligrade_user",
-    password="intelligrade_secure_2025",
-    database="intelligrade_db"
+    host=os.getenv("DB_HOST", "localhost"),
+    user=os.getenv("DB_USER", "intelligrade_user"),
+    password=os.getenv("DB_PASSWORD", "intelligrade_secure_2025"),
+    database=os.getenv("DB_NAME", "intelligrade_db")
 )
 
 cursor = conn.cursor()

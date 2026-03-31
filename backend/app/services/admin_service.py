@@ -6,7 +6,10 @@ Handles Institutions (Campuses), Departments, and User Onboarding
 import logging
 from typing import Any
 
-from app.core.firebase import SERVER_TIMESTAMP, db
+from datetime import datetime
+from google.cloud.firestore import FieldFilter, SERVER_TIMESTAMP, Increment
+from app.core.firebase import db
+from app.services.audit_service import AuditService
 from app.schemas.admin_schema import (
     BlockCreate,
     DepartmentCreate,
@@ -46,7 +49,7 @@ class AdminService:
         """ List all departments, optionally for a specific institution """
         query = db.collection(AdminService.COLLECTION_DEPTS)
         if institution_id:
-            query = query.where("institution_id", "==", institution_id)
+            query = query.where(filter=FieldFilter("institution_id", "==", institution_id))
 
         docs = query.stream()
         results = []
@@ -124,7 +127,13 @@ class AdminService:
     async def onboard_student(data: StudentOnboarding) -> str:
         """ 
         Onboard a student: Creates user and student record.
+        Verification: Ensures section_id exists.
         """
+        # 0. Academic Integrity Check
+        section_ref = db.collection("sections").document(data.section_id)
+        if not (await section_ref.get()).exists:
+             raise ValueError(f"Section {data.section_id} does not exist.")
+
         # 1. Create User Record (Auth)
         user_data = {
             "email": data.email,
@@ -142,13 +151,25 @@ class AdminService:
 
         await db.collection("students").document(data.roll_number).set(student_data)
         logger.info(f"Student onboarded: {data.roll_number}")
+        
+        # 3. Update Section Count
+        await section_ref.update({"students_count": Increment(1)})
+        
         return data.roll_number
 
     @staticmethod
     async def onboard_faculty(data: FacultyOnboarding) -> str:
-        """ Onboard a faculty member """
+        """ 
+        Onboard a faculty member.
+        Verification: Ensures department_id exists.
+        """
         from app.services.faculty_service import FacultyService
         import asyncio
+
+        # 0. Integrity Check
+        dept_ref = db.collection("departments").document(data.department_id)
+        if not (await dept_ref.get()).exists:
+             raise ValueError(f"Department {data.department_id} does not exist.")
 
         user_data = {
             "email": data.email,
@@ -166,6 +187,84 @@ class AdminService:
         
         logger.info(f"Faculty onboarded and view rebuild triggered: {data.email}")
         return data.email
+
+    @staticmethod
+    async def create_timetable_slot(data: dict) -> str:
+        """
+        Professional Timetable Slot Creation:
+        - Checks room availability (double-booking).
+        - Checks faculty availability.
+        - Enforces Room Capacity vs Section Size.
+        """
+        from app.services.schedule_service import ScheduleService
+        from app.services.academic_assignment_service import AcademicAssignmentService
+        
+        room_id = data["classroom_id"]
+        section_id = data["section_id"]
+        faculty_emails = data.get("faculty_emails", [])
+        day = data["day_of_week"]
+        start = data["start_time"]
+        end = data["end_time"]
+
+        # 0. Resolve Tenant & Config
+        from app.services.config_service import ConfigService
+        # Derive tenant from classroom or section (for now room is more authoritative for capacity)
+        room_doc = await db.collection("rooms").document(room_id).get()
+        tenant_id = room_doc.to_dict().get("institution_id") if room_doc.exists else "default"
+        config = await ConfigService.get_institution_config(tenant_id)
+        max_margin = config.get("scheduling", {}).get("max_capacity_utilization", 1.15)
+
+        # 1. Capacity Enforcement (Production Gate)
+        cap_check = await AcademicAssignmentService.check_capacity(section_id, room_id)
+        if not cap_check["is_safe"]:
+            error_msg = f"Capacity Warning: Section {section_id} ({cap_check['section_size']} px) exceeds Room {room_id} capacity ({cap_check['room_capacity']} seats)."
+            logger.warning(error_msg)
+            # Use dynamic safety margin (e.g. 1.2 for 120%)
+            if cap_check["utilization_rate"] > (max_margin * 100):
+                 raise ValueError(f"Room {room_id} is severely undersized for this section. Limit: {max_margin * 100}%. Current: {cap_check['utilization_rate']:.1f}%")
+
+        # 2. Conflict Detection: Room
+        if not await ScheduleService.check_room_availability(room_id, day, start, end):
+            raise ValueError(f"Room {room_id} is already occupied during this time.")
+
+        # 3. Conflict Detection: Faculty
+        for email in faculty_emails:
+            if not await ScheduleService.check_faculty_availability(email, day, start, end):
+                 raise ValueError(f"Faculty {email} is already teaching another class during this time.")
+
+        # 4. Success: Create Slot
+        slot_id = f"{day[:3].upper()}_{start.replace(':','')}_{section_id}".lower()
+        data["created_at"] = SERVER_TIMESTAMP
+        await db.collection("timetable_slots").document(slot_id).set(data)
+        
+        return slot_id
+
+    @staticmethod
+    async def create_slot_template(tenant_id: str, data: dict) -> str:
+        """
+        Create a reusable slot template (e.g. P1, Lab Block).
+        """
+        template_id = data.get("template_code", f"tpl_{data['start_time'].replace(':','')}").lower()
+        template_ref = db.collection("campuses").document(tenant_id).collection("slot_templates").document(template_id)
+        
+        await template_ref.set({
+            **data,
+            "tenant_id": tenant_id,
+            "created_at": SERVER_TIMESTAMP
+        })
+        
+        logger.info("📐 Slot Template Created: %s for %s", template_id, tenant_id)
+        return template_id
+
+    @staticmethod
+    async def list_slot_templates(tenant_id: str) -> list[dict]:
+        """
+        List all reusable slot templates for a tenant.
+        """
+        templates_ref = db.collection("campuses").document(tenant_id).collection("slot_templates")
+        docs = templates_ref.stream()
+        
+        return [{"id": d.id, **d.to_dict()} async for d in docs]
 
     @staticmethod
     async def register_room_complete(data: RoomOnboarding) -> str:
@@ -205,6 +304,107 @@ class AdminService:
         logger.info(f"Room and infrastructure registered: {data.room_id}")
 
     @staticmethod
+    async def force_clear_device(identifier: str, actor_id: str, reason: str) -> bool:
+        """
+        HARD RECOVERY: Senior Admin action to completely wipe a user's device binding.
+        Used when a device is lost, stolen, or compromised.
+        """
+        from app.services.security_alert_service import SecurityAlertService
+        from app.schemas.security_schema import SecurityEventCreate
+        
+        # 1. Standardize identifier (Emails are primary doc IDs)
+        target_id = identifier.strip().lower()
+        
+        user_ref = db.collection("users").document(target_id)
+        user_doc = await user_ref.get()
+        if not user_doc.exists:
+            return False
+
+        # 2. Wipe Binding
+        await user_ref.update({
+            "device_id": None,
+            "last_registration_at": None,
+            "permit_swap": True, # Allow immediate re-reg
+            "updated_at": SERVER_TIMESTAMP
+        })
+
+        # 3. Audit Trail
+        alert_event = SecurityEventCreate(
+            event_type="UNAUTHORIZED_ACCESS", # Re-used as a 'Manual Override' type
+            user_id=target_id,
+            description=f"ADMIN FORCE CLEAR: Device binding wiped by {actor_id}. Reason: {reason}",
+            severity="MEDIUM",
+            metadata={"actor": actor_id, "action": "FORCE_CLEAR"}
+        )
+        await SecurityAlertService.log_and_notify(alert_event)
+        
+        logger.info("🛠️ Force Clear: Device binding wiped for %s by Admin %s", target_id, actor_id)
+        return True
+
+    @staticmethod
+    async def list_security_events(limit: int = 50, unresolved_only: bool = False) -> list[dict]:
+        """
+        Institutional Audit: List all security violations for the Admin Dashboard.
+        """
+        from app.services.security_alert_service import SecurityAlertService
+        return await SecurityAlertService.list_events(limit, unresolved_only)
+
+    @staticmethod
+    async def permit_device_swap(identifier: str, actor_id: str) -> bool:
+        """ 
+        Administrative Action: Permits a device migration by clearing binding and bypassing cooldown.
+        """
+        from datetime import timedelta
+        
+        # 1. Standardize identifier
+        target_id = identifier.strip().lower()
+        if "@mrcet.ac.in" in target_id and not target_id.endswith("@mrcet.ac.in"):
+             pass # Fallback for Roll Numbers
+        elif "@" not in target_id:
+             target_id = target_id.lower() # Roll number
+        
+        # In v4.0, 'users' collection is the source of truth for bindings
+        user_ref = db.collection("users").document(target_id)
+        user_doc = await user_ref.get()
+        
+        if not user_doc.exists:
+            # Try searching by email field if identifier was a roll number
+            query = db.collection("users").where(filter=FieldFilter("email", "==", target_id)).limit(1)
+            docs = [d async for d in query.stream()]
+            if docs:
+                user_ref = docs[0].reference
+            else:
+                return False
+
+        # 2. Reset Binding and Set Bypass Flag
+        # Cooldown is bypassed by setting bypass_cooldown_until to 1 hour in the future
+        bypass_expiry = datetime.utcnow() + timedelta(hours=1)
+        
+        update_payload = {
+            "device_fingerprint": None,
+            "device_id": None,
+            "device_brand": None,
+            "device_model": None,
+            "is_registered": False,
+            "bypass_cooldown_until": bypass_expiry,
+            "updated_at": SERVER_TIMESTAMP
+        }
+        
+        await user_ref.update(update_payload)
+        
+        # 3. Log Audit
+        await AuditService.log_action(
+            actor_id=actor_id,
+            action_type="ADMIN_PERMIT_DEVICE_SWAP",
+            resource="USER",
+            resource_id=target_id,
+            details={"bypass_expiry": bypass_expiry.isoformat()}
+        )
+        
+        logger.info("🛠️ Admin %s PERMITTED device swap for %s (Until: %s)", actor_id, target_id, bypass_expiry)
+        return True
+
+    @staticmethod
     async def get_snapshot() -> dict[str, Any]:
         """ Fetch a full snapshot of the enterprise hierarchy """
         snapshot = {
@@ -217,8 +417,39 @@ class AdminService:
             # list_documents is not available on AsyncCollectionReference in some versions or mapped differently
             # For simplicity and correctness with AsyncClient, we stream and count
             "students_count": len([d async for d in db.collection("students").stream()]),
-            "faculty_count": len([doc async for doc in db.collection("users").where("role", "==", "faculty").stream()]),
+            "faculty_count": len([doc async for doc in db.collection("users").where(filter=FieldFilter("role", "==", "faculty")).stream()]),
             "wifi_count": len([d async for d in db.collection("infrastructure_wifi").stream()])
         }
         return snapshot
 
+    @staticmethod
+    async def list_smartboards(institution_id: str) -> list[dict]:
+        """
+        List all hardware assigned to a specific college/campus. 
+        Interfaces with SmartBoardService for hardware-level data.
+        """
+        from app.services.smartboard_service import SmartBoardService
+        return await SmartBoardService.list_institutional_hardware(institution_id)
+
+    @staticmethod
+    async def update_smartboard_status(device_id: str, status: str, admin_id: str, reason: str = None) -> bool:
+        """
+        Update the operational status of a SmartBoard (Approve, Flag, or Maintenance).
+        """
+        from app.services.smartboard_service import SmartBoardService
+        doc_ref = db.collection(SmartBoardService.COLLECTION_NAME).document(device_id)
+        doc = await doc_ref.get()
+        
+        if not doc.exists:
+            return False
+            
+        update_payload = {
+            "status": status,
+            "status_reason": reason,
+            "last_audit_by": admin_id,
+            "last_audit_at": SERVER_TIMESTAMP
+        }
+        
+        await doc_ref.update(update_payload)
+        logger.info("📐 SmartBoard %s Status Updated: %s by %s", device_id[:8], status, admin_id)
+        return True

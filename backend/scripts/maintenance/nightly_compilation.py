@@ -37,7 +37,7 @@ async def compile_attendance_percentages():
     Task 5: Calculate subject-wise and overall attendance percentages
     for all active students and push results to their Firestore profiles.
     """
-    from app.core.firebase import db
+    from app.core.firebase import FieldFilter, db
 
     logger.info("=== Starting Attendance Percentage Compilation ===")
 
@@ -62,8 +62,8 @@ async def compile_attendance_percentages():
             # Get all sessions for this student's section
             section_sessions = []
             async for sess_doc in sessions_ref.where(
-                "section_id", "==", section_id
-            ).where("status", "==", "ended").stream():
+                filter=FieldFilter("section_id", "==", section_id)
+            ).where(filter=FieldFilter("status", "==", "ended")).stream():
                 sess_data = sess_doc.to_dict()
                 sess_data["id"] = sess_doc.id
                 section_sessions.append(sess_data)
@@ -74,7 +74,7 @@ async def compile_attendance_percentages():
             # Get all attendance records for this student
             student_attendance = []
             async for att_doc in attendance_ref.where(
-                "student_id", "==", student_id
+                filter=FieldFilter("student_id", "==", student_id)
             ).stream():
                 att_data = att_doc.to_dict()
                 student_attendance.append(att_data)

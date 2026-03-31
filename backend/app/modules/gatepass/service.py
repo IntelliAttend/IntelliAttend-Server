@@ -1,11 +1,10 @@
 import logging
 import uuid
 from datetime import datetime, timedelta
-from typing import List, Optional, Dict, Any
+from typing import List, Dict, Any
 
-from fastapi import HTTPException, status
+from fastapi import HTTPException
 from app.core.security import create_access_token, decode_token
-from app.core.config import settings
 from app.modules.gatepass.repository import GatePassRepository, BoundaryAuditRepository, TokenBlacklistRepository
 from app.modules.gatepass.schemas import GatePassStatus, SyncType
 from app.services.student_service import StudentService

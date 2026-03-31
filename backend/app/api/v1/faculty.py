@@ -7,6 +7,7 @@ from datetime import datetime, timedelta
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 
 from app.core.config import settings
+from google.cloud.firestore import FieldFilter
 from app.core.firebase import db
 from app.core.security import role_checker
 from app.schemas.auth_schema import UserProfile
@@ -116,7 +117,7 @@ async def get_faculty_cohorts(
     faculty_id = current_user.id
 
     # Query all slots for this faculty across all days
-    slots_query = db.collection("timetable_slots").where("faculty_id", "==", faculty_id)
+    slots_query = db.collection("timetable_slots").where(filter=FieldFilter("faculty_id", "==", faculty_id))
     slots_stream = slots_query.stream()
 
     cohorts_map = {}

@@ -8,64 +8,51 @@ from datetime import datetime
 
 from fastapi import HTTPException, status
 
-from app.core.firebase import db
-from app.core.security import get_password_hash
-from app.services.otp_service import OTPService
-from app.services.student_service import StudentService
 from app.services.audit_service import AuditService
+from app.services.otp_service import OTPService
+from app.utils.email_utils import send_security_alert_email
+from app.core.config import settings
 
 logger = logging.getLogger(__name__)
 
 class RegistrationService:
     @staticmethod
-    async def initiate_registration(identifier: str, role: str) -> dict:
+    async def resolve_identifier(email: str) -> str:
         """
-        Step 1: Initiate registration for any role.
-        - Normalizes identifier (lowercase).
-        - Resolves user from the specific profile collection based on role.
-        - Generates 6-digit PIN via OTPService.
+        v4.0: Standardizes identification strictly on the lowercase Email ID.
+        Ensures the email belongs to a registered institutional domain.
         """
-        # 1. Normalize and Lookup
-        normalized_id = identifier.strip().upper() if role in ["student", "faculty"] else identifier.strip().lower()
-        # For faculty, strictly ensure 'FAC' prefix is uppercase if present
-        if role == "faculty" and normalized_id.startswith("FAC"):
-            normalized_id = normalized_id.upper()
+        from app.services.config_service import ConfigService
+        normalized_email = email.strip().lower()
+        
+        tenant_id = await ConfigService.resolve_tenant_id(normalized_email)
+        if not tenant_id:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail={
+                    "error_code": "INVALID_DOMAIN", 
+                    "message": "Only officially registered college email domains are allowed."
+                }
+            )
+        return normalized_email
+
+    @staticmethod
+    async def initiate_registration(email: str, role: str) -> dict:
+        """
+        Step 1: Initiate registration for any role using Email ONLY (v3.2).
+        """
+        # 1. Standardize on Email as the Doc ID
+        normalized_email = await RegistrationService.resolve_identifier(email)
         
         # Check specific profile collection based on role
-        profile_collection = "students" if role == "student" else "faculty"
-        profile_ref = db.collection(profile_collection).document(normalized_id)
+        profile_collection = "students" if role == "student" else "faculty_profiles"
+        profile_ref = db.collection(profile_collection).document(normalized_email)
         profile_doc = await profile_ref.get()
         
-        if not profile_doc.exists:
-            # Check 'users' collection as fallback, but role must match
-            user_ref = db.collection("users").document(normalized_id)
-            user_doc = await user_ref.get()
-            
-            if user_doc.exists:
-                user_data = user_doc.to_dict()
-                if user_data.get("role") != role:
-                    raise HTTPException(
-                        status_code=status.HTTP_400_BAD_REQUEST,
-                        detail={"error_code": "ROLE_MISMATCH", "message": f"Identifier '{identifier}' is not a {role}."}
-                    )
-                email = user_data.get("email")
-            else:
-                # If it still doesn't exist in any profile collection, reject
-                logger.error("❌ Identifier %s NOT FOUND in %s collection", normalized_id, profile_collection)
-                raise HTTPException(
-                    status_code=status.HTTP_404_NOT_FOUND,
-                    detail={"error_code": "USER_NOT_FOUND", "message": f"Identifier '{identifier}' not recognized in {role} records."}
-                )
-        else:
-            profile_data = profile_doc.to_dict()
-            email = profile_data.get("email") or f"{normalized_id}@mrcet.ac.in"
-
-        # Ensure 'users' document exists for auth synchronization
-        user_ref = db.collection("users").document(normalized_id)
+        # Ensure 'users' document exists for auth synchronization, keyed by Email
+        user_ref = db.collection("users").document(normalized_email)
         await user_ref.set({
-            "id": normalized_id,
-            "roll_number": normalized_id, # Ensure field search works
-            "email": email,
+            "email": normalized_email,
             "role": role,
             "account_status": "PENDING_REGISTRATION",
             "created_at": datetime.utcnow()
@@ -74,41 +61,86 @@ class RegistrationService:
         user_doc = await user_ref.get()
         user_data = user_doc.to_dict()
 
-        # 2. Check if already registered
+        # 2. Check Device Cooldown (v4.0)
+        # If user is ACTIVE and has a fingerprint, they are already registered.
+        # Check if they are trying to re-register too soon.
         if user_data.get("account_status") == "ACTIVE" and user_data.get("device_fingerprint"):
+            last_reg = user_data.get("last_device_registration_at")
+            if last_reg:
+                # Ensure last_reg is datetime
+                if not isinstance(last_reg, datetime):
+                    from google.api_core.datetime_helpers import DatetimeWithNanoseconds
+                    if isinstance(last_reg, DatetimeWithNanoseconds):
+                        last_reg = last_reg.replace(nanosecond=0).replace(tzinfo=None)
+                
+                # Fetch institutional configuration
+                from app.services.config_service import ConfigService
+                tenant_id = await ConfigService.resolve_tenant_id(normalized_email)
+                config = await ConfigService.get_institution_config(tenant_id)
+                cooldown_hrs = config.get("scheduling", {}).get("device_registration_cooldown_hours", 48)
+
+                diff = datetime.utcnow() - last_reg.replace(tzinfo=None)
+                def raise_cooldown_error(diff):
+                    hours_left = cooldown_hrs - (diff.total_seconds() / 3600)
+                    raise HTTPException(
+                        status_code=status.HTTP_403_FORBIDDEN,
+                        detail={
+                            "error_code": "REGISTRATION_COOLDOWN_ACTIVE",
+                            "message": f"Device registration cooldown is active. Please wait {int(hours_left)} hours.",
+                            "cooldown_hours_remaining": int(hours_left)
+                        }
+                    )
+
+                # 2.1 CHECK COOLDOWN BYPASS (Administrative Permission)
+                bypass_expiry = user_data.get("bypass_cooldown_until")
+                if bypass_expiry:
+                    # Handle Firestore timestamp
+                    if not isinstance(bypass_expiry, datetime):
+                        from google.api_core.datetime_helpers import DatetimeWithNanoseconds
+                        if isinstance(bypass_expiry, DatetimeWithNanoseconds):
+                            bypass_expiry = bypass_expiry.replace(nanosecond=0).replace(tzinfo=None)
+                    
+                    if datetime.utcnow().replace(tzinfo=None) < bypass_expiry.replace(tzinfo=None):
+                        logger.info("⚡ Cooldown Bypassed: User %s has administrative permission to re-register.", normalized_email)
+                        # We continue and don't raise the exception
+                    else:
+                        raise_cooldown_error(diff)
+                else:
+                    raise_cooldown_error(diff)
+
             return {
-                "status": "already_registered",
-                "message": "This account is already bound to a device. Please use Login or Reset Protocol.",
-                "id": normalized_id
+                "status": "device_migration_initiated",
+                "message": "A 6-digit PIN has been sent for device migration.",
+                "id": normalized_email
             }
 
         # 3. Generate PIN via OTPService
-        otp = await OTPService.generate_otp(normalized_id, email, purpose="registration")
+        otp = await OTPService.generate_otp(normalized_email, email, purpose="registration")
 
         # 4. Audit Log
         await AuditService.log_action(
-            actor_id=normalized_id,
+            actor_id=normalized_email,
             action_type="REGISTRATION_INITIATED",
             resource="AUTH",
-            resource_id=normalized_id,
-            details={"email": email}
+            resource_id=normalized_email,
+            details={"email": email, "mode": "strictly_email_id_v4.0"}
         )
 
         return {
             "status": "success",
             "message": f"A 6-digit PIN has been sent to {email}",
-            "debug_otp": otp  # Strip in production-hardened mode
+            "id": normalized_email, # Return ID so mobile app can store it if needed
+            "debug_otp": otp
         }
 
     @staticmethod
-    async def verify_registration_pin(identifier: str, pin: str) -> dict:
+    async def verify_registration_pin(email: str, pin: str) -> dict:
         """
-        Step 2: Verify the 6-digit registration PIN.
+        Step 2: Verify the 6-digit registration PIN using Email (v4.0).
         """
-        # Normalize based on role if needed, but for students/faculty we standardized on UPPER
-        normalized_id = identifier.strip().upper()
+        normalized_email = await RegistrationService.resolve_identifier(email)
         
-        is_valid = await OTPService.verify_otp(normalized_id, pin, purpose="registration")
+        is_valid = await OTPService.verify_otp(normalized_email, pin, purpose="registration")
         
         if not is_valid:
             raise HTTPException(
@@ -116,109 +148,210 @@ class RegistrationService:
                 detail={"error_code": "INVALID_PIN", "message": "The 6-digit PIN is incorrect or has expired."}
             )
 
-        # Mark as verified in the user document temporarily
-        # (This acts as a gate for the 'complete' step)
-        await db.collection("users").document(normalized_id).set({
+        await db.collection("users").document(normalized_email).set({
             "pin_verified_at": datetime.utcnow()
         }, merge=True)
 
         return {
             "status": "success",
-            "message": "PIN verified. You can now complete your registration.",
-            "id": normalized_id
+            "message": "PIN verified.",
+            "email": normalized_email
         }
 
     @staticmethod
     async def complete_registration(
-        identifier: str, 
+        email_input: str, 
         password: str, 
         device_info: dict,
         role: str = "student"
     ) -> bool:
         """
-        Step 3: Complete registration and bind hardware.
+        REACTIVE v3.2: Complete registration strictly using Email ID.
         """
-        # Standardize ALL-CAPS for students and Faculty IDs (FACXX)
-        normalized_id = identifier.strip().upper()
-        logger.info("🏁 Completing registration for %s (role: %s)", normalized_id, role)
+        from app.core.firebase import auth
+        email = await RegistrationService.resolve_identifier(email_input)
+        
+        logger.info("🏁 Completing registration for %s (role: %s, email: %s)", email, role, email)
 
         try:
             # 1. Verify the 'PIN Verified' gate
-            user_ref = db.collection("users").document(normalized_id)
+            user_ref = db.collection("users").document(email)
             user_doc = await user_ref.get()
             
             if not user_doc.exists:
                 raise HTTPException(status_code=404, detail="User not found")
             
             user_data = user_doc.to_dict()
-            
-            # Simple 15-minute gate for security
-            pin_verified_at = user_data.get("pin_verified_at")
-            if not pin_verified_at:
-                raise HTTPException(status_code=400, detail="PIN verification required before completion")
-            
-            # 2. Hash Password
-            password_hash = get_password_hash(password)
+            if not user_data.get("pin_verified_at"):
+                raise HTTPException(status_code=400, detail="PIN verification required")
 
-            # 3. Build Unified Payload with Fuzzy Extraction
-            # This ensures that even if mobile team uses slightly different keys, we capture the data.
+            # 2. HARDWARE VALIDATION (Server-Side Enforcement)
             def get_val(keys):
                 for k in keys:
-                    if device_info.get(k):
-                        return device_info.get(k)
+                    v = device_info.get(k)
+                    if v and str(v).lower() not in ["error", "unknown", "null", "none"]:
+                        return v
                 return None
+
+            device_id = get_val(["device_id", "deviceId", "id"])
+            fingerprint = get_val(["device_fingerprint", "fingerprint"])
+
+            if not device_id or not fingerprint:
+                logger.error("❌ Hardware Binding Rejected: Mobile sent invalid data (ID: %s, FP: %s)", device_id, fingerprint)
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail={
+                        "error_code": "INVALID_HARDWARE_DATA", 
+                        "message": "Your device failed to provide secure hardware IDs. Check permissions."
+                    }
+                )
+
+            # 2.1 Root Detection (Hardened Governance v6.0)
+            if device_info.get("is_rooted", False):
+                from app.services.security_alert_service import SecurityAlertService
+                from app.schemas.security_schema import SecurityEventCreate
+                
+                logger.warning("🚫 Registration Rejected: Rooted device detected for %s", email)
+                
+                # Institutional Security Audit (High Severity)
+                await SecurityAlertService.log_and_notify(SecurityEventCreate(
+                    event_type="ROOTED_DEVICE",
+                    user_id=email,
+                    description=f"Registration attempt from rooted/jailbroken device rejected. Model: {device_info.get('model')}",
+                    severity="CRITICAL",
+                    metadata={"device_info": device_info}
+                ))
+
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail={
+                        "error_code": "ROOTED_DEVICE_REJECTED",
+                        "message": "Security Policy Violation: IntelliAttend cannot be used on rooted or jailbroken devices."
+                    }
+                )
+
+            # 3. FIREBASE AUTH SYNC (Keyed by Email)
+            auth_sync_success = False
+            try:
+                try:
+                    # Try to find existing user by email
+                    user = auth.get_user_by_email(email)
+                    auth.update_user(
+                        user.uid,
+                        password=password,
+                        display_name=user_data.get("name", email)
+                    )
+                    logger.info("✅ Updated existing Firebase Auth account for %s", email)
+                except auth.UserNotFoundError:
+                    # Create new user
+                    user = auth.create_user(
+                        email=email,
+                        password=password,
+                        display_name=user_data.get("name", email)
+                    )
+                    logger.info("✅ Created new Firebase Auth account for %s", email)
+                
+                # Set custom claims (v4.0 RBAC)
+                auth.set_custom_user_claims(user.uid, {"role": role})
+                logger.info("🛡️ Set custom claim 'role': '%s' for %s", role, email)
+                
+                auth_sync_success = True
+            except Exception as auth_err:
+                logger.error("⚠️ Firebase Auth Sync Failed: %s", str(auth_err))
+
+            # 4. Hash Password for local backup
+            password_hash = await get_password_hash_async(password)
 
             update_payload = {
                 "password_hash": password_hash,
-                "device_id": get_val(["device_id", "deviceId", "id"]),
-                "device_fingerprint": get_val(["device_fingerprint", "fingerprint", "deviceFingerprint"]),
-                "device_brand": get_val(["brand", "device_brand", "deviceBrand"]),
-                "device_manufacturer": get_val(["manufacturer", "device_manufacturer", "deviceManufacturer"]),
-                "device_model": get_val(["model", "device_model", "deviceModel"]),
-                "device_hardware": get_val(["hardware", "device_hardware", "deviceHardware"]),
-                "os_version": get_val(["os_version", "osVersion", "androidVersion"]),
-                "api_level": get_val(["api_level", "apiLevel", "sdkVersion"]),
-                "device_status": get_val(["device_status", "deviceStatus", "status"]),
-                "biometrics_enabled": get_val(["biometrics_enabled", "biometricsEnabled", "biometrics"]),
-                "is_rooted": get_val(["is_rooted", "isRooted", "rooted"]),
-                "app_version": get_val(["app_version", "appVersion", "version"]),
-                "firebase_fid": get_val(["firebase_fid", "firebaseFid", "fid"]),
-                "roll_number": normalized_id,
+                "device_id": device_id,
+                "device_fingerprint": fingerprint,
+                "device_brand": get_val(["brand", "device_brand"]),
+                "device_model": get_val(["model", "device_model"]),
+                "device_manufacturer": get_val(["manufacturer", "device_manufacturer"]),
+                "os_version": get_val(["os_version", "osVersion"]),
+                "is_rooted": device_info.get("is_rooted", False),
+                "biometrics_enabled": device_info.get("biometrics_enabled", False),
                 "account_status": "ACTIVE",
                 "is_registered": True,
-                "pin_verified_at": None, # Consume the gate
+                "pin_verified_at": None,
+                "last_device_registration_at": datetime.utcnow(),
                 "updated_at": datetime.utcnow()
             }
 
-            # 4. Atomically update both Auth (users) and Profile (students/faculty)
-            # Use a batch or manual sequential update
-            await user_ref.set(update_payload, merge=True)
+            # 5. Atomically update Firestore (Keyed by Email)
+            batch = db.batch()
+            batch.set(user_ref, update_payload, merge=True)
             
-            # Update specific profile collection
-            profile_collection = "students" if role == "student" else "faculty"
-            profile_ref = db.collection(profile_collection).document(normalized_id)
-            await profile_ref.set(update_payload, merge=True)
+            profile_collection = "student_profiles" if role == "student" else "faculty_profiles"
+            profile_ref = db.collection(profile_collection).document(email)
+            batch.set(profile_ref, update_payload, merge=True)
+            
+            await batch.commit()
 
-            # Audit Log for Completion
+            # 6. Audit Log
             await AuditService.log_action(
-                actor_id=normalized_id,
+                actor_id=email,
                 action_type="REGISTRATION_COMPLETED",
                 resource="AUTH",
-                resource_id=normalized_id,
-                details={
-                    "role": role,
-                    "device_id": device_info.get("device_id"),
-                    "brand": device_info.get("brand"),
-                    "model": device_info.get("model"),
-                    "manufacturer": device_info.get("manufacturer"),
-                    "os": device_info.get("os_version"),
-                    "biometrics": device_info.get("biometrics_enabled")
-                }
+                resource_id=email,
+                details={"role": role, "sync": "FIREBASE_AUTH_ACTIVE"}
             )
 
-            logger.info("✅ Registration SUCCESSFUL for %s", normalized_id)
             return True
 
-        except Exception as e:
-            logger.exception("🔥 Registration completion failed for %s: %s", normalized_id, str(e))
+        except HTTPException:
             raise
+        except Exception as e:
+            logger.exception("🔥 Registration failed for %s: %s", email, str(e))
+            raise
+
+    @staticmethod
+    async def onboard_with_firebase(reg_data, request) -> dict:
+        """
+        Hardened Firebase Identity Service - Unified Onboarding.
+        Bypasses OTP if the @mrcet.ac.in token is verified via Firebase and profile exists.
+        """
+        from firebase_admin import auth
+        from app.services.auth_service import AuthService
+        
+        # 1. Verify Identity via Firebase
+        try:
+            decoded_token = auth.verify_id_token(reg_data.token)
+        except Exception as e:
+            raise HTTPException(status_code=401, detail=f"Invalid Firebase Token: {str(e)}")
+
+        email = decoded_token.get("email")
+        if not email or not email.lower().endswith("@mrcet.ac.in"):
+             raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN, 
+                detail={"error_code": "INVALID_DOMAIN", "message": "Only @mrcet.ac.in accounts permitted."}
+            )
+
+        # 2. Complete Device Binding
+        # Use shared logic from complete_registration
+        # We temporarily set pin_verified_at since Firebase Identity is the verification source
+        normalized_email = await RegistrationService.resolve_identifier(email)
+        await db.collection("users").document(normalized_email).set({
+            "pin_verified_at": datetime.utcnow()
+        }, merge=True)
+
+        success = await RegistrationService.complete_registration(
+            email_input=normalized_email,
+            password=reg_data.password or "FIREBASE_IDENTITY_PROTECTED",
+            device_info=reg_data.device_info.model_dump(),
+            role=reg_data.role
+        )
+
+        if success:
+             # Link Firebase UID to Cloud Firestore document
+             await db.collection("users").document(normalized_email).update({
+                 "firebase_uid": decoded_token.get("uid")
+             })
+             
+             return {
+                 "success": True,
+                 "message": "Institutional account registered and device bound successfully."
+             }
+        
+        return {"success": False, "message": "Firebase Identity registration failed."}

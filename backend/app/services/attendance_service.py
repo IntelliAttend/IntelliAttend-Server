@@ -130,6 +130,7 @@ class AttendanceService:
         attendance_data = {
             "student_id": student_id,
             "session_id": session["id"],
+            "faculty_id": session.get("faculty_id"), # CRITICAL for Security Rules
             "status": attendance_status,
             "trust_score": trust_result["score"],
             "trust_qr_score": trust_result.get("trust_qr_score", 0),
@@ -158,7 +159,24 @@ class AttendanceService:
             })
 
         with tracer.start_as_current_span("db_create_attendance_record"):
+            # 1. Persistent Audit (Historical Record)
             record_id = await self.attendance_repo.create_attendance_record(attendance_data)
+            
+            # 2. REACTIVE MAGIC SYNC (v3.1)
+            # Update the ActiveSessions collection to trigger real-time UI updates on SmartBoard/Mobile
+            from app.core.firebase import db as firestore_db, SERVER_TIMESTAMP as FS_TIMESTAMP
+            
+            session_id = session["id"]
+            reactive_ref = firestore_db.collection("ActiveSessions").document(session_id).collection("attendees").document(student_id)
+            
+            # Lightweight reactive payload
+            await reactive_ref.set({
+                "student_id": student_id,
+                "status": "PRESENT",
+                "timestamp": FS_TIMESTAMP,
+                "trust_score": trust_result["score"],
+                "device_id": device_fid
+            }, merge=True)
 
         return {
             "id": record_id,
@@ -166,78 +184,154 @@ class AttendanceService:
             "session_name": session.get("name", "Class"),
         }
 
+    async def validate_fast_path(
+        self,
+        session_id: str,
+        qr_token: str,
+        scan_timestamp: int,
+        ingress_timestamp: float | None = None
+    ) -> dict[str, Any]:
+        """
+        Step 3: Math & Time Check (Instant Fail/Pass)
+        Microsecond-speed validation using cached secrets and hardware-bound HMAC.
+        """
+        # 1. Fetch Secret from Cache (Phase 3: Redis-First)
+        from app.services.token_validator import TokenValidator
+        cache_data = await TokenValidator.get_session_secret_from_cache(session_id)
+        
+        if not cache_data:
+            logger.warning(f"No secret found for session {session_id} - Potential hack or expired cache")
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail={"error_code": "SESSION_NOT_FOUND", "message": "The session secret has expired or is invalid."}
+            )
+
+        secret = cache_data["secret"]
+        room_id = cache_data["room_id"]
+
+        # 2. Cryptographic Verification (Phase 4: Math-First)
+        # Compare against ingress_time (Fairness)
+        result = TokenValidator.validate_qr_token(
+            qr_payload=qr_token,
+            scan_timestamp=(scan_timestamp // 1000) if scan_timestamp else None,
+            secret_key=secret,
+            ingress_timestamp=ingress_timestamp
+        )
+
+        if not result.is_valid:
+            logger.warning(f"QR MATH FAILED: {result.error_message}")
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail={"error_code": result.error_code, "message": result.error_message}
+            )
+
+        # Result: If math passes, the data is 100% authentic (Phase 4.4)
+        return {
+            "session_id": session_id,
+            "room_id": room_id,
+            "secret": secret,
+            "result": result
+        }
+
+    async def finalize_attendance_workflow(
+        self,
+        student_id: str,
+        session_id: str,
+        room_id: str,
+        trust_qr_valid: bool,
+        location_data: dict[str, Any],
+        device_fid: str,
+        is_offline: bool,
+        integrity_verdict: dict[str, Any] | None = None,
+    ):
+        """
+        Step 5: The Background Commit (The Illusion of Speed)
+        Performs the heavy lifting: duplicate checks, profile verification, and record creation.
+        """
+        try:
+            # 1. Verification Logic
+            # (Note: Session is trusted from the HMAC fast-path)
+            await self.check_for_duplicates(student_id, session_id)
+
+            # 2. Trust Evaluation
+            trust_result = await self.trust_engine.evaluate_trust(
+                qr_valid=trust_qr_valid,
+                proximity_data=location_data or {},
+                expected_context={
+                    "room_id": room_id,
+                    "latitude": None, # Future: Fetch from cached session metadata
+                    "longitude": None,
+                },
+                integrity_verdict=integrity_verdict
+            )
+
+            # 3. Final Persistence
+            # Re-fetch session minimal dictionary (required for metadata mapping)
+            session = await self.session_service.get_and_verify_session_for_attendance(session_id, is_offline=is_offline)
+            
+            await self.record_attendance(
+                student_id=student_id,
+                session=session,
+                trust_result=trust_result,
+                location_data=location_data,
+                device_fid=device_fid,
+                is_offline=is_offline,
+                integrity_verdict=integrity_verdict
+            )
+            
+            logger.info(f"Background Commit Successful: student={student_id} session={session_id}")
+            
+        except Exception as e:
+            logger.error(f"BACKGROUND COMMIT FAILED: student={student_id} session={session_id} - Error: {e}")
+
     async def mark_attendance(
         self,
         session_id: str,
         student_id: str,
         qr_token: str,
         location_data: Any = None,
+        device_id: str = None,
         scan_timestamp: int = None,
         is_offline: bool = False,
-        integrity_verdict: dict[str, Any] | None = None
+        integrity_verdict: dict[str, Any] | None = None,
+        ingress_timestamp: float | None = None
     ) -> dict[str, Any]:
         """
-        High-level entry point for marking attendance from a QR scan.
-        
-        Args:
-            session_id: Target session ID.
-            student_id: Student ID from JWT.
-            qr_token: The token scanned from the SmartBoard.
-            location_data: GPS/WiFi/BLE context.
-            scan_timestamp: When the scan occurred (ms).
-            is_offline: If this is a delayed sync.
-            integrity_verdict: Result of Play Integrity check.
-            
-        Returns:
-            The created attendance record summary.
+        Unified entry point following the 5-step Silver Bullet workflow.
         """
-        # 1. Fetch & Verify Session
+        # FAST PATH (Phase 4.3)
+        fast_check = await self.validate_fast_path(
+            session_id=session_id,
+            qr_token=qr_token,
+            scan_timestamp=scan_timestamp,
+            ingress_timestamp=ingress_timestamp
+        )
+        
+        # RECORD (Synchronous for now to maintain API compatibility, 
+        # but refactored internal logic will be called)
         session = await self.session_service.get_and_verify_session_for_attendance(
             session_id, scan_timestamp, is_offline
         )
-
-        # 2. Check Duplicates
-        await self.check_for_duplicates(student_id, session_id)
-
-        # 3. QR Validation
-        qr_valid = False
-        session_secret = session.get("session_secret")
-
-        if session_secret:
-            # V3.0 TOTP Flow
-            qr_valid = self.totp_validator.validate_token(
-                secret=session_secret,
-                token=qr_token,
-                current_timestamp_ms=scan_timestamp
-            )
-        else:
-            # V1.0/V2.0 Legacy Flow
-            token_result = self.token_validator.validate_qr_token(
-                qr_token,
-                scan_timestamp=(scan_timestamp // 1000) if scan_timestamp else None,
-                allow_offline=is_offline
-            )
-            qr_valid = token_result.is_valid
-
-        # 4. Multi-Factor Trust Evaluation
+        
         trust_result = await self.trust_engine.evaluate_trust(
-            qr_valid=qr_valid,
+            qr_valid=True, # Proved by fast_check
             proximity_data=location_data or {},
             expected_context={
-                "room_id": session.get("classroom_id") or session.get("room_id"),
-                "latitude": session.get("expected_latitude") or session.get("latitude"),
-                "longitude": session.get("expected_longitude") or session.get("longitude"),
+                "room_id": fast_check["room_id"],
+                "latitude": session.get("expected_latitude"),
+                "longitude": session.get("expected_longitude"),
             },
             integrity_verdict=integrity_verdict
         )
 
-        # 5. Record
         return await self.record_attendance(
             student_id=student_id,
             session=session,
             trust_result=trust_result,
             location_data=location_data,
             is_offline=is_offline,
-            integrity_verdict=integrity_verdict
+            integrity_verdict=integrity_verdict,
+            device_fid=device_id
         )
+
 

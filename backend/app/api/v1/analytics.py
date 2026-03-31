@@ -115,3 +115,19 @@ async def get_intelligence_report(days: int = 7):
     High-fidelity intelligence report combining all layers
     """
     return await AnalyticsService.get_intelligence_report(days)
+
+
+@router.get("/course/{course_id}/performance")
+async def get_course_performance(course_id: str):
+    """
+    Get all student performances for a specific course (used for Eligibility and Defaulters lists)
+    """
+    return await AnalyticsService.get_course_performance(course_id)
+
+
+@router.get("/faculty/{faculty_email}/stats")
+async def get_faculty_stats(faculty_email: str):
+    """
+    Get aggregated analytics and trends for a specific faculty
+    """
+    return await AnalyticsService.get_faculty_stats(faculty_email)

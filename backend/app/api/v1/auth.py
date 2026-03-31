@@ -11,6 +11,7 @@ from app.schemas.auth_schema import (
     FirebaseLoginRequest,
     ForgotPasswordRequest,
     ForgotUsernameRequest,
+    FirebaseIdentityRegistration,
     LoginRequest,
     OTPVerifyRequest,
     ResetPasswordRequest,
@@ -27,6 +28,7 @@ from app.services.admin_management_service import AdminManagementService
 from app.services.auth_service import AuthService
 from app.services.student_service import StudentService
 from app.services.registration_service import RegistrationService
+from app.services.audit_service import AuditService
 from app.core.limiter import limiter, get_auth_key
 from app.core.security import decode_token, get_current_user
 from app.services.token_blacklist_service import TokenBlacklistService
@@ -41,230 +43,101 @@ def get_auth_service() -> AuthService:
     return AuthService()
 
 
-@router.post("/student/login", response_model=TokenResponse)
-@limiter.limit("5/15minute", key_func=get_auth_key)
-async def student_login(
-    login_data: LoginRequest,
-    request: Request,
-    auth_service: AuthService = Depends(get_auth_service)
-):
-    """
-    Authenticate student and return JWT tokens (with Hardware Binding)
-    """
-    return await auth_service.authenticate_user(login_data, "student", request)
-
-
-@router.post("/faculty/login", response_model=TokenResponse)
-@limiter.limit("5/15minute", key_func=get_auth_key)
-async def faculty_login(
-    login_data: LoginRequest,
-    request: Request,
-    auth_service: AuthService = Depends(get_auth_service)
-):
-    """
-    Authenticate faculty and return JWT tokens (with Hardware Binding)
-    """
-    return await auth_service.authenticate_user(login_data, "faculty", request)
-
-
-@router.post("/watchman/login", response_model=TokenResponse)
-@limiter.limit("5/15minute", key_func=get_auth_key)
-async def watchman_login(
-    login_data: LoginRequest,
-    request: Request,
-    auth_service: AuthService = Depends(get_auth_service)
-):
-    """
-    Authenticate watchman and return JWT tokens
-    """
-    return await auth_service.authenticate_user(login_data, "watchman", request)
-
-
-@router.post("/admin/login", response_model=TokenResponse)
-@limiter.limit("5/15minute", key_func=get_auth_key)
-async def admin_login(
-    login_data: LoginRequest,
-    request: Request,
-    auth_service: AuthService = Depends(get_auth_service)
-):
-    """
-    Authenticate admin/super_admin and return JWT tokens
-    """
-    try:
-        return await auth_service.authenticate_user(login_data, "admin", request)
-    except:
-        return await auth_service.authenticate_user(login_data, "super_admin", request)
-
-
 @router.post("/logout")
-async def logout(request: Request, current_user: UserProfile = Depends(get_current_user)):
+async def logout(current_user: UserProfile = Depends(get_current_user)):
     """
-    Revoke the current access token.
+    Logout is primarily handled by Firebase SDK on the client. 
+    This endpoint exists to log the logout event on the server.
     """
-    auth_header = request.headers.get("Authorization")
-    if not auth_header or not auth_header.startswith("Bearer "):
-        return {"success": True, "message": "Already logged out or no token provided"}
-    
-    token = auth_header.split(" ")[1]
-    try:
-        payload = decode_token(token)
-        jti = payload.get("jti")
-        exp = payload.get("exp")
-        
-        if jti and exp:
-            expires_at = datetime.fromtimestamp(exp)
-            await TokenBlacklistService.blacklist_token(jti, expires_at)
-            
-        return {"success": True, "message": "Successfully logged out"}
-    except Exception as e:
-        logger.error(f"Logout error: {e}")
-        return {"success": True, "message": "Successfully logged out (token was already invalid)"}
-
-
-@router.post("/login", response_model=TokenResponse, deprecated=True)
-async def login(
-    login_data: LoginRequest,
-    request: Request,
-    auth_service: AuthService = Depends(get_auth_service)
-):
-    """
-    DEPRECATED: Use role-specific endpoints.
-    """
-    raise HTTPException(status_code=400, detail="Deprecated. Use /student/login or /faculty/login")
-
-
-@router.post("/login/firebase", response_model=TokenResponse)
-async def login_firebase(
-    login_data: FirebaseLoginRequest,
-    request: Request,
-    auth_service: AuthService = Depends(get_auth_service)
-):
-    """
-    Authenticate user using Firebase Phone Auth token
-    """
-    return await auth_service.authenticate_with_firebase(login_data, request)
-
-
-@router.post("/refresh", response_model=TokenResponse)
-async def refresh_token(refresh_data: TokenRefreshRequest):
-    """
-    Refresh access token using refresh token
-    """
-    return AuthService.refresh_access_token(refresh_data.refresh_token)
-
-
-@router.get("/me", response_model=UserProfile)
-async def get_current_user_info(token: str, auth_service: AuthService = Depends(get_auth_service)):
-    """
-    Get current user profile from JWT token
-    """
-    return await auth_service.get_current_user(token)
-
-
-@router.post("/forgot-username", response_model=dict[str, str])
-async def forgot_username(request: ForgotUsernameRequest):
-    """
-    Recover ID by email for all users.
-    """
-    found = await AdminManagementService.recover_username(request.email)
-    if found:
-        return {"success": "True", "message": "If the account exists, your ID has been sent to your email."}
-    return {"success": "False", "message": "Account not found."}
-
-
-@router.post("/forgot-password", response_model=dict[str, str])
-async def forgot_password(
-    request: ForgotPasswordRequest,
-    auth_service: AuthService = Depends(get_auth_service)
-):
-    """
-    Initiate password reset: Generate and "send" a 6-digit PIN.
-    """
-    success = await auth_service.initiate_password_reset(request.user_id, request.email)
-    if success:
-        return {"success": "True", "message": "A 6-digit PIN has been sent to your college email."}
-    return {"success": "False", "message": "Invalid ID or email mismatch."}
-
-
-@router.post("/verify-otp", response_model=dict[str, str])
-async def verify_otp(
-    request: OTPVerifyRequest,
-    auth_service: AuthService = Depends(get_auth_service)
-):
-    """
-    Verify the 6-digit PIN and return a temporary reset token.
-    """
-    reset_token = await auth_service.verify_password_reset_otp(request.user_id, request.otp)
-    if reset_token:
-        return {"success": "True", "reset_token": reset_token}
-    return {"success": "False", "message": "Invalid or expired PIN."}
-
-
-@router.post("/reset-password", response_model=dict[str, str])
-async def reset_password(
-    request: ResetPasswordRequest,
-    auth_service: AuthService = Depends(get_auth_service)
-):
-    """
-    Complete password reset using the temporary reset token.
-    """
-    success = await auth_service.complete_password_reset(
-        request.token, request.new_password
+    await AuditService.log_action(
+        actor_id=current_user.id,
+        action_type="LOGOUT",
+        resource="AUTH",
+        resource_id=current_user.id,
+        details={"message": "User initiated logout"}
     )
-    if success:
-        return {"success": "True", "message": "Password updated successfully."}
-    return {"success": "False", "message": "Invalid or expired reset token."}
+    return {"success": True, "message": "Successfully logged out"}
+
+
+@router.post("/login", response_model=TokenResponse)
+async def login(
+    request: Request,
+    login_data: LoginRequest,
+    role: str = "student"
+):
+    """
+    Standard Login (Email + Password)
+    Returns Backend JWT
+    """
+    return await AuthService.authenticate_user(login_data, role, request)
+
+
+@router.post("/firebase-login", response_model=TokenResponse)
+async def firebase_login(
+    request: Request,
+    login_data: FirebaseLoginRequest
+):
+    """
+    Firebase/Google Login (ID Token Exchange)
+    Returns Backend JWT
+    """
+    return await AuthService.authenticate_with_firebase(login_data, request)
 
 
 @router.post("/student/register/initiate")
+@router.post("/Student/register/initiate", include_in_schema=False)
 async def initiate_student_registration(
     request: RegistrationInitiateRequest
 ):
     """
-    Step 1: Student enters ID (Roll Number).
+    Step 1: Student enters Email (v3.2).
     """
-    return await RegistrationService.initiate_registration(request.user_id, "student")
+    return await RegistrationService.initiate_registration(request.email, "student")
 
 
 @router.post("/faculty/register/initiate")
+@router.post("/Faculty/register/initiate", include_in_schema=False)
 async def initiate_faculty_registration(
     request: RegistrationInitiateRequest
 ):
     """
-    Step 1: Faculty enters ID.
+    Step 1: Faculty enters Email (v3.2).
     """
-    return await RegistrationService.initiate_registration(request.user_id, "faculty")
+    return await RegistrationService.initiate_registration(request.email, "faculty")
 
 
 @router.post("/student/register/verify")
+@router.post("/Student/register/verify", include_in_schema=False)
 async def verify_student_registration(
     request: RegistrationVerifyRequest
 ):
     """
-    Step 2: Student enters the 6-digit PIN received via email.
+    Step 2: Student enters the 6-digit PIN and Email (v3.2).
     """
-    return await RegistrationService.verify_registration_pin(request.user_id, request.otp)
+    return await RegistrationService.verify_registration_pin(request.email, request.otp)
 
 
 @router.post("/faculty/register/verify")
+@router.post("/Faculty/register/verify", include_in_schema=False)
 async def verify_faculty_registration(
     request: RegistrationVerifyRequest
 ):
     """
-    Step 2: Faculty enters the 6-digit PIN received via email.
+    Step 2: Faculty enters the 6-digit PIN and Email (v3.2).
     """
-    return await RegistrationService.verify_registration_pin(request.user_id, request.otp)
+    return await RegistrationService.verify_registration_pin(request.email, request.otp)
 
 
 @router.post("/student/register/complete")
+@router.post("/Student/register/complete", include_in_schema=False)
 async def complete_student_registration(
     request: RegistrationCompleteRequest
 ):
     """
-    Step 3: Student sets password and binds device hardware.
+    Step 3: Student sets password and binds device hardware (v3.2).
     """
     success = await RegistrationService.complete_registration(
-        identifier=request.user_id,
+        email_input=request.email,
         password=request.password,
         device_info=request.device_info.model_dump(),
         role="student"
@@ -273,22 +146,22 @@ async def complete_student_registration(
     if success:
         return {
             "success": True,
-            "message": "Registration complete. Device successfully bound.",
-            "id": request.user_id.lower()
+            "message": "Registration complete. Device successfully bound."
         }
     
     return {"success": False, "message": "Registration failed."}
 
 
 @router.post("/faculty/register/complete")
+@router.post("/Faculty/register/complete", include_in_schema=False)
 async def complete_faculty_registration(
     request: RegistrationCompleteRequest
 ):
     """
-    Step 3: Faculty sets password and binds device hardware.
+    Step 3: Faculty sets password and binds device hardware (v3.2).
     """
     success = await RegistrationService.complete_registration(
-        identifier=request.user_id,
+        email_input=request.email,
         password=request.password,
         device_info=request.device_info.model_dump(),
         role="faculty"
@@ -297,11 +170,23 @@ async def complete_faculty_registration(
     if success:
         return {
             "success": True,
-            "message": "Registration complete. Device successfully bound.",
-            "id": request.user_id.lower()
+            "message": "Registration complete. Device successfully bound."
         }
     
     return {"success": False, "message": "Registration failed."}
+    
+
+@router.post("/firebase-onboard")
+async def firebase_onboard(
+    request: Request,
+    reg_data: FirebaseIdentityRegistration
+):
+    """
+    Seamless Firebase Identity onboarding with hardware binding.
+    No PIN required if Firebase Identity is successful for @mrcet.ac.in domain.
+    """
+    from app.services.registration_service import RegistrationService
+    return await RegistrationService.onboard_with_firebase(reg_data, request)
 
 
 @router.post("/device-registration/initiate", deprecated=True)

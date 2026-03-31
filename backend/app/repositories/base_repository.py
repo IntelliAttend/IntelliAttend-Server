@@ -6,7 +6,7 @@ Provides common CRUD operations and query utilities
 import logging
 from typing import Any, Generic, TypeVar
 
-from google.cloud.firestore import AsyncClient
+from google.cloud.firestore import AsyncClient, FieldFilter
 
 from app.core import firebase
 
@@ -126,7 +126,7 @@ class BaseRepository(Generic[T]):
             query = self.db.collection(self.collection_name)
 
             for field, value in filters.items():
-                query = query.where(field, "==", value)
+                query = query.where(filter=FieldFilter(field, "==", value))
 
             query = query.limit(1)
             docs = query.stream()
@@ -167,7 +167,7 @@ class BaseRepository(Generic[T]):
 
             if filters:
                 for field, value in filters.items():
-                    query = query.where(field, "==", value)
+                    query = query.where(filter=FieldFilter(field, "==", value))
 
             if order_by:
                 from google.cloud.firestore import Query

@@ -640,3 +640,63 @@ class AnalyticsService:
             "heatmap": heatmap_res.get("heatmap", {}),
             "generated_at": datetime.now()
         }
+
+    @staticmethod
+    async def get_course_performance(course_id: str):
+        """
+        Get all student performances for a specific course.
+        Queries the 'course_performance' collection.
+        This powers the Eligibility and Defaulters lists in the mobile app.
+        """
+        db = AnalyticsService._get_db()
+
+        # Query all performance records for this course
+        records_stream = db.collection("course_performance").where("course_id", "==", course_id).stream()
+        
+        students = []
+        async for doc in records_stream:
+            data = doc.to_dict()
+            students.append({
+                "student_id": data.get("student_id"),
+                "student_name": data.get("student_name", "Unknown"),
+                "attended_count": data.get("attended_count", 0),
+                "total_classes": data.get("total_classes", 0),
+                "percentage": data.get("percentage", 0.0)
+            })
+
+        # Calculate some summary stats for convenience
+        total_students = len(students)
+        avg_percentage = np.mean([s["percentage"] for s in students]) * 100 if students else 0.0
+
+        return {
+            "course_id": course_id,
+            "total_students": total_students,
+            "average_percentage": round(float(avg_percentage), 2),
+            "students": students
+        }
+
+    @staticmethod
+    async def get_faculty_stats(faculty_email: str):
+        """
+        Get aggregated analytics and trends for a specific faculty.
+        Queries the 'faculty_stats' pre-calculated collection.
+        This powers the Analytics Hub in the mobile app.
+        """
+        db = AnalyticsService._get_db()
+
+        doc_ref = db.collection("faculty_stats").document(faculty_email)
+        doc = await doc_ref.get()
+
+        if not doc.exists:
+            # Return empty/default structure if not found
+            return {
+                "faculty_email": faculty_email,
+                "department_average": 0.0,
+                "total_expected_strength": 0,
+                "live_present_count": 0,
+                "attendance_trend": [],
+                "section_performance": [],
+                "message": "Stats not yet calculated for this faculty"
+            }
+
+        return doc.to_dict()

@@ -18,13 +18,9 @@ tracer = trace.get_tracer(__name__)
 
 class TrustEngine:
     """
-    Computes trust score based on multiple weak signals.
+    Computes trust score based on GPS Geofence and Dynamic QR signals (v3.2).
+    Wi-Fi and Bluetooth signals are ignored in this version.
     """
-    # High-Quality GPS + Dynamic QR Focus (100 pts total)
-    POINTS_QR = 50
-    POINTS_GPS = 50
-    POINTS_WIFI = 0
-    POINTS_BLE = 0
 
     @staticmethod
     def _hash_signal(value: str) -> str:
@@ -75,16 +71,6 @@ class TrustEngine:
             
         with tracer.start_as_current_span("evaluate_gps"):
             gps_result = await cls._evaluate_gps(proximity_data, expected_context, location_validation)
-            
-        with tracer.start_as_current_span("evaluate_wifi"):
-            wifi_result = await cls._evaluate_wifi(
-                proximity_data, expected_context, location_validation
-            )
-            
-        with tracer.start_as_current_span("evaluate_ble"):
-            ble_result = await cls._evaluate_bluetooth(
-                proximity_data, expected_context, location_validation
-            )
 
         # Integrity Validation (Layer 2)
         integrity_result = cls._evaluate_integrity(integrity_verdict)
@@ -94,8 +80,6 @@ class TrustEngine:
         # Aggregate scores
         total_score += qr_score
         total_score += gps_result["score"]
-        total_score += wifi_result["score"]
-        total_score += ble_result["score"]
 
         # Determine final status
         status = cls._determine_status(total_score, calibration_mode, location_validation, integrity_verdict)
@@ -108,8 +92,6 @@ class TrustEngine:
             "status": status,
             "trust_qr_score": qr_score,
             **gps_result.get("breakdown", {}),
-            **wifi_result.get("breakdown", {}),
-            **ble_result.get("breakdown", {}),
             "flags": flags,
             "calibration_active": calibration_mode,
             "location_validation_valid": location_validation.get("valid", False) if location_validation else None,
@@ -132,8 +114,6 @@ class TrustEngine:
 
         calibration_mode = expected_context.get("calibration_mode", False)
         gps_data = proximity_data.get("gps", {})
-        wifi_data = proximity_data.get("wifi", {})
-        ble_samples = proximity_data.get("ble", [])
 
         try:
             return await LocationValidationService.validate_location_hierarchically(
@@ -147,9 +127,9 @@ class TrustEngine:
                     if gps_data
                     else {}
                 ),
-                wifi_bssid=wifi_data.get("bssid"),
-                ble_samples=ble_samples,
-                require_wifi=not calibration_mode,
+                wifi_bssid=None,
+                ble_samples=[],
+                require_wifi=False,
                 require_ble=False,
             )
         except Exception as e:
@@ -167,7 +147,7 @@ class TrustEngine:
         Returns:
             Points earned (0 or POINTS_QR)
         """
-        return TrustEngine.POINTS_QR if qr_valid else 0
+        return settings.POINTS_QR if qr_valid else 0
 
     @classmethod
     async def _evaluate_gps(
@@ -195,7 +175,7 @@ class TrustEngine:
             campus_valid = campus_layer.get("valid", False)
 
             if campus_valid:
-                score = cls.POINTS_GPS
+                score = settings.POINTS_GPS
                 breakdown["trust_gps_distance"] = campus_layer.get("distance_from_center", 0)
             else:
                 score = 0
@@ -216,7 +196,7 @@ class TrustEngine:
             breakdown["trust_gps_distance"] = round(dist, 2)
 
             if dist <= settings.GPS_GEOFENCE_RADIUS_METERS:
-                score = cls.POINTS_GPS
+                score = settings.POINTS_GPS
                 if gps_data.get("accuracy", 0) > settings.GPS_MAX_ACCURACY_METERS:
                     flags.append("LOW_GPS_ACCURACY")
             else:
@@ -225,119 +205,6 @@ class TrustEngine:
             score = 0
 
         breakdown["trust_gps_score"] = score
-        return {"score": score, "breakdown": breakdown, "flags": flags}
-
-    @classmethod
-    async def _evaluate_wifi(
-        cls,
-        proximity_data: dict[str, Any],
-        expected_context: dict[str, Any],
-        location_validation: dict[str, Any] | None,
-    ) -> dict[str, Any]:
-        """
-        Evaluate Wi-Fi signal
-
-        Returns:
-            {"score": int, "breakdown": dict, "flags": list}
-        """
-        wifi_data = proximity_data.get("wifi")
-        if not wifi_data:
-            return {"score": 0, "breakdown": {"trust_wifi_score": 0}, "flags": []}
-
-        flags = []
-        breakdown = {}
-
-        # Use hierarchical validation result
-        if location_validation:
-            wifi_layer = location_validation.get("layers", {}).get("wifi", {})
-            if wifi_layer.get("valid"):
-                score = cls.POINTS_WIFI
-                breakdown["trust_wifi_bssid"] = wifi_data.get("bssid")
-            else:
-                score = 0
-
-        # Fallback to registry check
-        elif expected_context.get("registered_wifis"):
-            registered_wifis = expected_context["registered_wifis"]
-            provided_bssid = wifi_data.get("bssid", "").upper()
-            hashed_bssid = cls._hash_signal(provided_bssid)
-
-            wifi_verified = False
-            for reg_wifi in registered_wifis:
-                # Compare hashed signals
-                if reg_wifi.get("bssid_hash") == hashed_bssid or reg_wifi.get("bssid", "").upper() == provided_bssid:
-                    rssi_profile = reg_wifi.get("rssi_profile", {})
-                    min_rssi = rssi_profile.get("min", settings.WIFI_RSSI_MIN_DBM)
-
-                    if wifi_data.get("rssi", -100) >= min_rssi:
-                        wifi_verified = True
-                        break
-                    else:
-                        flags.append("WEAK_WIFI_SIGNAL")
-
-            score = cls.POINTS_WIFI if wifi_verified else 0
-            if not wifi_verified and wifi_data.get("bssid"):
-                flags.append("UNREGISTERED_WIFI")
-        else:
-            score = 0
-
-        breakdown["trust_wifi_score"] = score
-        return {"score": score, "breakdown": breakdown, "flags": flags}
-
-    @classmethod
-    async def _evaluate_bluetooth(
-        cls,
-        proximity_data: dict[str, Any],
-        expected_context: dict[str, Any],
-        location_validation: dict[str, Any] | None,
-    ) -> dict[str, Any]:
-        """
-        Evaluate Bluetooth signal
-
-        Returns:
-            {"score": int, "breakdown": dict, "flags": list}
-        """
-        ble_samples = proximity_data.get("ble", [])
-        if not ble_samples:
-            return {"score": 0, "breakdown": {"trust_ble_score": 0}, "flags": []}
-
-        flags = []
-        breakdown = {}
-
-        # Use hierarchical validation result
-        if location_validation:
-            ble_layer = location_validation.get("layers", {}).get("ble", {})
-            if ble_layer.get("valid"):
-                score = cls.POINTS_BLE
-                matched = ble_layer.get("matched_beacons", [])
-                breakdown["trust_ble_beacons_matched"] = len(matched)
-            else:
-                score = 0
-
-        # Fallback to registry check
-        elif expected_context.get("registered_beacons"):
-            registered_beacons = expected_context["registered_beacons"]
-
-            ble_verified = False
-            for sample in ble_samples:
-                sample_id = sample.get("id") or sample.get("uuid")
-                hashed_sample_id = cls._hash_signal(sample_id)
-
-                for reg_b in registered_beacons:
-                    if reg_b.get("uuid_hash") == hashed_sample_id or reg_b.get("uuid") == sample_id:
-                        min_rssi = reg_b.get("rssi_profile", {}).get("min", settings.BLE_RSSI_THRESHOLD)
-
-                        if sample.get("rssi", -100) >= min_rssi:
-                            ble_verified = True
-                            break
-                if ble_verified:
-                    break
-
-            score = cls.POINTS_BLE if ble_verified else 0
-        else:
-            score = 0
-
-        breakdown["trust_ble_score"] = score
         return {"score": score, "breakdown": breakdown, "flags": flags}
 
     @staticmethod

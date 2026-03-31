@@ -1,11 +1,11 @@
 import asyncio
 import os
 import sys
-from datetime import datetime
 
 # Add project root to path
 sys.path.append(os.getcwd())
 
+from google.cloud.firestore import FieldFilter
 from app.core.firebase import db
 
 async def audit_data():
@@ -45,7 +45,7 @@ async def audit_data():
     # 3. Check for specific mobile telemetry in the Security Audit Log
     print("\n📂 SECURITY AUDIT LOG (Last 3 events):")
     logs = db.collection("security_audit_log")\
-             .where("actor_id", "==", student_id)\
+             .where(filter=FieldFilter("actor_id", "==", student_id))\
              .order_by("timestamp", direction="DESCENDING")\
              .limit(3).stream()
     

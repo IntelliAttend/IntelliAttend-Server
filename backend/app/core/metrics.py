@@ -1,6 +1,5 @@
 import logging
 import psutil
-import os
 from opentelemetry import metrics
 from opentelemetry.metrics import CallbackOptions, Observation
 

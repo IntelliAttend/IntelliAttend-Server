@@ -8,6 +8,7 @@ from datetime import datetime
 
 from google.cloud import firestore
 
+from google.cloud.firestore import FieldFilter
 from app.core.firebase import db
 
 logger = logging.getLogger(__name__)
@@ -165,7 +166,7 @@ class SecurityAuditService:
         """Retrieve security logs for a specific student"""
         logs_ref = (
             db.collection("security_logs")
-            .where("student_id", "==", student_id)
+            .where(filter=FieldFilter("student_id", "==", student_id))
             .order_by("timestamp", direction=firestore.Query.DESCENDING)
             .limit(limit)
         )
@@ -181,10 +182,10 @@ class SecurityAuditService:
         query = db.collection("security_logs")
 
         if event_type:
-            query = query.where("event_type", "==", event_type)
+            query = query.where(filter=FieldFilter("event_type", "==", event_type))
 
         if severity:
-            query = query.where("severity", "==", severity)
+            query = query.where(filter=FieldFilter("severity", "==", severity))
 
         query = query.order_by("timestamp", direction=firestore.Query.DESCENDING).limit(limit)
 

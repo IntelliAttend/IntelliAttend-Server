@@ -160,64 +160,9 @@ class LocationValidationService:
             result["layers"]["building"] = {"valid": False, "skipped": True}
             result["flags"].append("NO_BUILDING_VALIDATION")
 
-        # Process Wifi Result
-        if wifi_bssid and not isinstance(registered_wifis, Exception) and registered_wifis is not None:
-            wifi_verified = False
-            matched_ap = None
-            for ap in registered_wifis:
-                if ap.get("bssid", "").upper() == wifi_bssid.upper():
-                    matched_ap = ap
-                    wifi_verified = True
-                    break
-
-            result["layers"]["wifi"] = {
-                "bssid": wifi_bssid,
-                "valid": wifi_verified,
-                "registered_count": len(registered_wifis),
-                "matched_ap": matched_ap.get("display_name") if matched_ap else None,
-            }
-            if not wifi_verified:
-                result["flags"].append("WIFI_NOT_REGISTERED")
-        else:
-            result["layers"]["wifi"] = {"valid": False, "skipped": True}
-            if require_wifi:
-                result["flags"].append("NO_WIFI_SIGNAL")
-
-        # Process BLE Result
-        if ble_samples and not isinstance(registered_beacons, Exception) and registered_beacons is not None:
-            ble_verified = False
-            matched_beacons = []
-            for sample in ble_samples:
-                beacon_uuid = sample.get("id") or sample.get("uuid")
-                for beacon in registered_beacons:
-                    if beacon.get("uuid") == beacon_uuid:
-                        matched_beacons.append({
-                            "uuid": beacon_uuid,
-                            "name": beacon.get("name"),
-                            "rssi": sample.get("rssi"),
-                        })
-                        ble_verified = True
-
-            result["layers"]["ble"] = {
-                "valid": ble_verified,
-                "registered_count": len(registered_beacons),
-                "detected_count": len(ble_samples),
-                "matched_beacons": matched_beacons,
-            }
-            if not ble_verified and require_ble:
-                result["valid"] = False
-                result["reject_reason"] = "UNREGISTERED_BLE"
-                result["flags"].append("BLE_NOT_IN_REGISTRY")
-                return result
-            elif not ble_verified:
-                result["flags"].append("BLE_NOT_REGISTERED")
-        else:
-            result["layers"]["ble"] = {"valid": False, "skipped": True}
-            if require_ble:
-                result["valid"] = False
-                result["reject_reason"] = "BLE_REQUIRED"
-                result["flags"].append("NO_BLE_SIGNAL")
-                return result
+        # Wi-Fi and BLE validation are disabled in v3.2 (GPS + QR only).
+        result["layers"]["wifi"] = {"valid": False, "skipped": True}
+        result["layers"]["ble"] = {"valid": False, "skipped": True}
 
         # ====================================================================
         # GPS ACCURACY CHECK (Mandatory for V2.0 High-Quality Focus)
@@ -249,9 +194,7 @@ class LocationValidationService:
                 "room": {...},
                 "floor": {...},
                 "building": {...},
-                "campus": {...},
-                "registered_wifis": [...],
-                "registered_beacons": [...]
+                "campus": {...}
             }
         """
         # Fetch room

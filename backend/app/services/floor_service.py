@@ -7,7 +7,8 @@ from typing import Any
 
 from google.cloud import firestore
 
-from app.core.firebase import SERVER_TIMESTAMP, db
+from google.cloud.firestore import FieldFilter, SERVER_TIMESTAMP
+from app.core.firebase import db
 from app.schemas.campus_schema import AuditAction, FloorCreate, FloorUpdate
 from app.services.building_service import BuildingService
 
@@ -53,7 +54,7 @@ class FloorService:
         if doc.exists:
             data = doc.to_dict()
             # Count rooms on this floor
-            rooms = db.collection("rooms").where("floor_id", "==", floor_id).stream()
+            rooms = db.collection("rooms").where(filter=FieldFilter("floor_id", "==", floor_id)).stream()
             count = 0
             async for _ in rooms:
                 count += 1
@@ -69,16 +70,16 @@ class FloorService:
         query = db.collection(FloorService.COLLECTION)
 
         if building_id:
-            query = query.where("building_id", "==", building_id)
+            query = query.where(filter=FieldFilter("building_id", "==", building_id) )
         if status:
-            query = query.where("status", "==", status)
+            query = query.where(filter=FieldFilter("status", "==", status))
 
         docs = query.stream()
         floors = []
         async for doc in docs:
             data = doc.to_dict()
             # Add room count
-            rooms = db.collection("rooms").where("floor_id", "==", doc.id).stream()
+            rooms = db.collection("rooms").where(filter=FieldFilter("floor_id", "==", doc.id)).stream()
             count = 0
             async for _ in rooms:
                 count += 1
@@ -144,8 +145,8 @@ class FloorService:
         """Retrieve audit history for a floor"""
         docs = (
             db.collection("audit_logs")
-            .where("entity_type", "==", "floor")
-            .where("entity_id", "==", floor_id)
+            .where(filter=FieldFilter("entity_type", "==", "floor"))
+            .where(filter=FieldFilter("entity_id", "==", floor_id))
             .order_by("timestamp", direction=firestore.Query.DESCENDING)
             .stream()
         )

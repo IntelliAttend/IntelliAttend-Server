@@ -35,7 +35,10 @@ class TOTPValidator:
         """
         epoch = TOTPValidator._calculate_epoch(timestamp_ms)
         message = str(epoch).encode("utf-8")
-        key = secret.encode("utf-8")
+        
+        # Normalize secret (remove dashes from v3.1 protocol format)
+        normalized_secret = secret.replace("-", "").lower()
+        key = normalized_secret.encode("utf-8")
 
         signature = hmac.new(key, message, hashlib.sha256).hexdigest()
         return signature
@@ -46,7 +49,7 @@ class TOTPValidator:
         Validate a token against a sliding window of 3 slots.
         
         Args:
-            secret: The session_secret
+            secret: The session_secret (handles hyphenated v3.1 format)
             token: The scanned QR token
             current_timestamp_ms: Current server time in ms
             
@@ -55,6 +58,9 @@ class TOTPValidator:
         """
         if not secret or not token:
             return False
+
+        # Normalize secret (remove dashes from v3.1 protocol format)
+        normalized_secret = secret.replace("-", "").lower()
 
         if current_timestamp_ms is None:
             current_timestamp_ms = int(datetime.now(UTC).timestamp() * 1000)
@@ -65,7 +71,7 @@ class TOTPValidator:
         for offset in [-1, 0, 1]:
             epoch = current_epoch + offset
             message = str(epoch).encode("utf-8")
-            key = secret.encode("utf-8")
+            key = normalized_secret.encode("utf-8")
 
             expected_signature = hmac.new(key, message, hashlib.sha256).hexdigest()
 

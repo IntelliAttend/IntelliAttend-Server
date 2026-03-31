@@ -63,58 +63,36 @@ class AttendanceRepository(BaseRepository):
 
     async def create_attendance_record(self, attendance_data: dict[str, Any]) -> str:
         """
-        Create new attendance record using a transaction with a unique document ID
-        (student_id + session_id) to enforce strict idempotency.
-        
-        This prevents duplicate attendance records and double-counting in high-concurrency
-        scenarios like the "Desperate Student" test case.
+        Create new attendance record via the Micro-Batch Queue (v5.3).
+
+        ARCHITECTURE CHANGE: Instead of writing directly to Firestore (which
+        drains the gRPC connection pool under load), we enqueue the record into
+        a Redis list. The singleton BatchWriter loop flushes all pending records
+        as one db.batch().commit() every 500ms.
+
+        MATH: 500 students scanning = 1 Firestore network call (not 500).
+
+        IDEMPOTENCY: doc_id = student_id_session_id ensures no duplicate records
+        even if the same student enqueues twice (Firestore set + merge=True is safe).
         """
         import random
-        from google.cloud import firestore
-        from google.cloud.firestore import Increment
-        from app.core.firebase import SERVER_TIMESTAMP
 
         student_id = attendance_data.get("student_id")
         session_id = attendance_data.get("session_id")
-        
-        # Unique document ID for strict idempotency
+
+        # Unique document ID — the idempotency key
         doc_id = f"{student_id}_{session_id}"
-        attendance_ref = self.db.collection(self.collection_name).document(doc_id)
-        
-        # Determine which shard to increment (0-49)
-        NUM_SHARDS = 50
-        shard_id = str(random.randint(0, NUM_SHARDS - 1))
+        shard_id = str(random.randint(0, 49))
 
-        @firestore.async_transactional
-        async def create_in_transaction(transaction, att_ref, sess_id, data, s_id):
-            # 1. Check for existence (Strict Idempotency)
-            snapshot = await att_ref.get(transaction=transaction)
-            if snapshot.exists:
-                # Instead of error here, we return the existing ID to signify "already done"
-                # The service layer checks for duplicates beforehand, but this is the safety net.
-                return snapshot.id, True
-
-            # 2. Add attendance record
-            data["marked_at"] = SERVER_TIMESTAMP
-            transaction.set(att_ref, data)
-
-            # 3. Increment sharded present_count
-            if sess_id:
-                shard_ref = self.db.collection("sessions").document(sess_id).collection("shards").document(s_id)
-                transaction.set(shard_ref, {"count": Increment(1)}, merge=True)
-
-            return att_ref.id, False
-
-        record_id, already_exists = await create_in_transaction(
-            self.db.transaction(), attendance_ref, session_id, attendance_data, shard_id
+        # ── Fast Path: enqueue into Redis batch queue (<1ms) ──────────────
+        from app.services.batch_writer import BatchWriter
+        await BatchWriter.enqueue_attendance(
+            doc_id=doc_id,
+            collection=self.collection_name,
+            data=attendance_data,
+            session_id=session_id,
+            shard_id=shard_id,
         )
-        
-        if already_exists:
-            # Re-raise as 409 if the race condition happened
-            from fastapi import HTTPException
-            raise HTTPException(
-                status_code=409,
-                detail={"error_code": "DUPLICATE_ATTENDANCE", "message": "Attendance already marked"}
-            )
-            
-        return record_id
+
+        # Return the doc_id immediately — the write will complete within 500ms
+        return doc_id

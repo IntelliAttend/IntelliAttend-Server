@@ -76,6 +76,7 @@ def decode_token(token: str) -> dict:
 
 
 from firebase_admin import auth as firebase_auth
+from google.cloud.firestore import FieldFilter
 from app.core.firebase import db
 
 async def get_current_user(
@@ -108,7 +109,7 @@ async def get_current_user(
         user_data = None
         
         # Priority 1: firebase_uid lookup
-        user_query = db.collection("users").where("firebase_uid", "==", uid).limit(1).stream()
+        user_query = db.collection("users").where(filter=FieldFilter("firebase_uid", "==", uid)).limit(1).stream()
         async for doc in user_query:
             user_data = doc.to_dict()
             user_data["id"] = doc.id
@@ -116,7 +117,7 @@ async def get_current_user(
 
         if not user_data and email:
             # Priority 2: email lookup (for newly migrated users)
-            email_query = db.collection("users").where("email", "==", email).limit(1).stream()
+            email_query = db.collection("users").where(filter=FieldFilter("email", "==", email)).limit(1).stream()
             async for doc in email_query:
                 user_data = doc.to_dict()
                 user_data["id"] = doc.id

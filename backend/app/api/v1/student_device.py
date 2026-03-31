@@ -8,6 +8,7 @@ from typing import Any
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
+from google.cloud.firestore import FieldFilter
 from app.core.security import role_checker
 from app.schemas.auth_schema import UserProfile
 from app.services.device_service import DeviceService
@@ -131,8 +132,8 @@ async def get_device_change_status(current_user: UserProfile = Depends(role_chec
         # Get most recent pending request
         requests_query = (
             db.collection("device_change_requests")
-            .where("student_id", "==", student_id)
-            .where("status", "==", "pending")
+            .where(filter=FieldFilter("student_id", "==", student_id))
+            .where(filter=FieldFilter("status", "==", "pending"))
             .order_by("requested_at", direction="DESCENDING")
             .limit(1)
         )

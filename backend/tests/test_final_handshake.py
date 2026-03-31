@@ -2,9 +2,8 @@ import pytest
 import hashlib
 from unittest.mock import AsyncMock, MagicMock, patch
 from fastapi import HTTPException, status
-from datetime import datetime, timedelta
 
-from app.schemas.auth_schema import LoginRequest, TokenResponse
+from app.schemas.auth_schema import LoginRequest
 from app.services.auth_service import AuthService
 from app.core.security import create_access_token, decode_token
 

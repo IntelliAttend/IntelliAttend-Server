@@ -23,6 +23,18 @@ else
   echo "⚠️  Warning: venv directory not found. Using global python environment."
 fi
 
+echo "[2.5/3] Verifying Redis Connectvity..."
+if command -v redis-cli &> /dev/null; then
+  if redis-cli ping | grep -q PONG; then
+    echo "✅ Redis is running and reachable."
+  else
+    echo "❌ Redis is NOT running! Please start redis-server."
+    exit 1
+  fi
+else
+  echo "⚠️  Warning: redis-cli not found. Skipping Redis check."
+fi
+
 echo "[2/3] Verifying Database Connectvity (Firestore)..."
 
 python - << 'EOF'
@@ -54,5 +66,12 @@ if __name__ == "__main__":
     asyncio.run(check_db())
 EOF
 
-echo "[3/3] All checks passed! Starting Server..."
-exec python -m uvicorn main:app --host 0.0.0.0 --port 8000 --reload
+# [3/3] All checks passed! Starting Server...
+# v5.3 Scaling Strategy:
+# 1. Enable gRPC fork support (Critical for Gunicorn + Firestore)
+export GRPC_ENABLE_FORK_SUPPORT=1
+
+# 2. Production-ready: Gunicorn with Uvicorn workers.
+# 3. Scaling factor: 8 workers (Matched to CPU cores for high-throughput batching)
+exec python -m gunicorn main:app -w 8 -k uvicorn.workers.UvicornWorker --bind 0.0.0.0:8000
+

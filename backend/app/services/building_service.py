@@ -7,7 +7,8 @@ from typing import Any
 
 from google.cloud import firestore
 
-from app.core.firebase import SERVER_TIMESTAMP, db
+from google.cloud.firestore import FieldFilter, SERVER_TIMESTAMP
+from app.core.firebase import db
 from app.schemas.campus_schema import AuditAction, BuildingCreate, BuildingUpdate
 from app.services.campus_service import CampusService
 
@@ -67,13 +68,13 @@ class BuildingService:
             data = doc.to_dict()
             if include_counts:
                 # Count floors and rooms
-                floors = db.collection("floors").where("building_id", "==", building_id).stream()
+                floors = db.collection("floors").where(filter=FieldFilter("building_id", "==", building_id)).stream()
                 f_count = 0
                 async for _ in floors:
                     f_count += 1
                 data["floor_count"] = f_count
 
-                rooms = db.collection("rooms").where("building_id", "==", building_id).stream()
+                rooms = db.collection("rooms").where(filter=FieldFilter("building_id", "==", building_id)).stream()
                 r_count = 0
                 async for _ in rooms:
                     r_count += 1
@@ -90,22 +91,22 @@ class BuildingService:
         query = db.collection(BuildingService.COLLECTION)
 
         if campus_id:
-            query = query.where("campus_id", "==", campus_id)
+            query = query.where(filter=FieldFilter("campus_id", "==", campus_id))
         if status:
-            query = query.where("status", "==", status)
+            query = query.where(filter=FieldFilter("status", "==", status))
 
         docs = query.stream()
         buildings = []
         async for doc in docs:
             data = doc.to_dict()
             # Add counts
-            floors = db.collection("floors").where("building_id", "==", doc.id).stream()
+            floors = db.collection("floors").where(filter=FieldFilter("building_id", "==", doc.id)).stream()
             f_count = 0
             async for _ in floors:
                 f_count += 1
             data["floor_count"] = f_count
 
-            rooms = db.collection("rooms").where("building_id", "==", doc.id).stream()
+            rooms = db.collection("rooms").where(filter=FieldFilter("building_id", "==", doc.id)).stream()
             r_count = 0
             async for _ in rooms:
                 r_count += 1
@@ -235,8 +236,8 @@ class BuildingService:
         """Retrieve audit history for a building"""
         docs = (
             db.collection("audit_logs")
-            .where("entity_type", "==", "building")
-            .where("entity_id", "==", building_id)
+            .where(filter=FieldFilter("entity_type", "==", "building"))
+            .where(filter=FieldFilter("entity_id", "==", building_id))
             .order_by("timestamp", direction=firestore.Query.DESCENDING)
             .stream()
         )

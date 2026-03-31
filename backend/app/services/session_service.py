@@ -27,7 +27,7 @@ class SessionService:
     def __init__(self, session_repo: SessionRepository = None):
         self.session_repo = session_repo or SessionRepository()
 
-    async def register_board(self, classroom_id: str, fingerprint: str, device_name: str | None = None) -> bool:
+    async def register_board(self, classroom_id: str, fingerprint: str, device_name: str | None = None, roster_count: int | None = 60) -> bool:
         """
         Register a physical SmartBoard with its classroom.
         Binds the SHA-256 Silicon Signature to the RoomID.
@@ -47,6 +47,7 @@ class SessionService:
             "smartboard_id": fingerprint,
             "classroom_id": classroom_id,
             "device_name": device_name or f"SmartBoard-{classroom_id}",
+            "roster_count": roster_count, # Fleet Capacity Metadata
             "last_active": datetime.now(UTC),
             "status": "authorized",
             "type": "WINDOWS_PC",
@@ -89,17 +90,20 @@ class SessionService:
                 status_code=status.HTTP_400_BAD_REQUEST, detail="Session has no associated faculty"
             )
 
-        # 2. Identity Pinning (Zero-Trust)
-        expected_mac = session_data.get("smartboard_id")
-        if board_mac and expected_mac and board_mac != expected_mac:
-            logger.error(f"ALARM: Hardware MAC Mismatch for session {session_id}: expected {expected_mac}, got {board_mac}")
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail={
-                    "error_code": "UNAUTHORIZED_HARDWARE",
-                    "message": "This hardware is not registered to this classroom."
-                }
-            )
+        # 2. Hardware Binding Enforcement (Zero-Trust v5.0)
+        from app.services.smartboard_service import SmartBoardService
+        if board_mac:
+            # We treat the input as a device_hash for the v5.0 .EXE apps
+            is_valid_hardware = await SmartBoardService.verify_device_binding(classroom_id, board_mac)
+            if not is_valid_hardware:
+                logger.error(f"🛑 SECURITY ALERT: Unauthorized hardware access for room {classroom_id} using device {board_mac[:8]}")
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail={
+                        "error_code": "UNAUTHORIZED_HARDWARE",
+                        "message": "This device is not authorized for this classroom. Please use the official SmartBoard."
+                    }
+                )
 
         # 3. State Change: Mark faculty as PRESENT (Audit Trail)
         from app.core.firebase import SERVER_TIMESTAMP, db
@@ -124,10 +128,8 @@ class SessionService:
             }
         )
 
-        # 5. TRIGGER MAGIC SYNC: Update the Reactive State document
-        # The SmartBoard app is listening to this document. 
-        # Writing here causes the Board to "Ignite" and start its own roster streaming.
-        active_session_ref = db.collection("active_sessions").document(session_id)
+        # B. The Reactive Hook (Targeted by SmartBoard & Mobile Live Monitor)
+        active_session_ref = db.collection("ActiveSessions").document(session_id)
         
         # Mobile Handover Alignment: Include faculty_email and present_count
         faculty_email = f"{faculty_id.lower()}@mrcet.ac.in"
@@ -151,11 +153,15 @@ class SessionService:
         )
 
         # Minimalist Reactive Response
+        import time
+        server_ts_ms = int(time.time() * 1000)
+
         return {
             "status": "success",
             "message": "Handshake successful. Session ignited.",
             "session_id": session_id,
             "session_secret": session_data.get("session_secret"),
+            "server_timestamp_ms": server_ts_ms, # For Millisecond-Precision .EXE Sync
             "access_token": access_token,
             "context_ids": {
                 "faculty_id": faculty_id,
@@ -226,15 +232,24 @@ class SessionService:
             "session_id": session_id
         }
 
-    async def get_active_session_by_room(self, room_id: str):
+    async def get_active_session_by_room(self, room_id: str, device_hash: str = None):
         """
         REACTIVE Recovery Flow: Find an active session for a specific classroom.
-        Returns the same minimalist context as the ignition flow.
+        Verifies hardware binding if device_hash is provided (v5.0).
         """
         from app.core.firebase import db
         from app.core.security import create_access_token
+        from app.services.smartboard_service import SmartBoardService
 
-        # Query for active sessions in this room
+        # 1. Hardware Verification (Zero-Trust)
+        if device_hash:
+            if not await SmartBoardService.verify_device_binding(room_id, device_hash):
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="This hardware is not authorized for this room."
+                )
+
+        # 2. Query for active sessions in this room
         sessions = await self.session_repo.find_many(
             filters={"classroom_id": room_id, "status": "active"},
             limit=1
@@ -358,11 +373,11 @@ class SessionService:
         # Generate 6-digit OTP
         otp = "".join([str(secrets.randbelow(10)) for _ in range(6)])
 
-        # Generate cryptographic secret for V3.0 Offline TOTP (v3.1 Human-Readable Format)
-        # Format: k3j7-m9n2-p4l1 (12 alphanumeric chars with dashes)
-        chars = "abcdefghjkmnpqrstuvwxyz23456789" # Ambiguity-free chars
-        raw_seed = "".join([secrets.choice(chars) for _ in range(12)])
-        session_secret = f"{raw_seed[:4]}-{raw_seed[4:8]}-{raw_seed[8:]}"
+        # Generate cryptographic secret for Professional HMAC-SHA256 QR (Protocol v5.1)
+        # 32 bytes (256 bits) of entropy Base64Encoded for transport
+        import secrets
+        import base64
+        session_secret = base64.urlsafe_b64encode(secrets.token_bytes(32)).decode("utf-8")
 
         # Get classroom details if available
         classroom_data = {}
@@ -413,6 +428,22 @@ class SessionService:
             session_data["actual_start"] = SERVER_TIMESTAMP
 
         session_id = await self.session_repo.create(session_data)
+
+        # SECURITY CACHE (v5.2.2): Cache secret in Redis for sub-millisecond Math-First validation
+        try:
+            from app.core.redis import get_redis
+            redis = await get_redis()
+            if redis:
+                cache_key = f"session_secret:{session_id}"
+                cache_data = {
+                    "secret": session_secret,
+                    "room_id": classroom_id or "UNKNOWN"
+                }
+                # Cache for 3 hours (Session typically lasts 1-2 hours)
+                await redis.setex(cache_key, 10800, json.dumps(cache_data))
+                logger.info(f"⚡ Performance: Cached secret for session {session_id} in Redis")
+        except Exception as e:
+            logger.warning(f"Failed to cache session secret in Redis: {e}")
 
         # Initialize ActiveSessions collection for real-time token distribution
         try:

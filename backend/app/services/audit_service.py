@@ -3,6 +3,7 @@ from datetime import datetime
 
 from google.cloud import firestore
 
+from google.cloud.firestore import FieldFilter
 from app.core.firebase import db
 
 logger = logging.getLogger(__name__)
@@ -70,9 +71,9 @@ class AuditService:
         query = db.collection(AuditService.COLLECTION_LOGS).order_by("timestamp", direction=firestore.Query.DESCENDING)
 
         if actor_id:
-            query = query.where("actor_id", "==", actor_id)
+            query = query.where(filter=FieldFilter("actor_id", "==", actor_id))
         if resource:
-            query = query.where("resource", "==", resource)
+            query = query.where(filter=FieldFilter("resource", "==", resource))
 
         results = []
         async for doc in query.limit(limit).stream():

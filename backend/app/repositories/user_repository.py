@@ -50,7 +50,7 @@ class UserRepository(BaseRepository):
         Returns:
             User data or None
         """
-        return await self.find_one({"roll_number": roll_number.strip().upper(), "role": "student"})
+        return await self.find_one({"roll_number": roll_number.strip().lower(), "role": "student"})
 
     async def create_user(self, user_data: dict[str, Any], user_id: str | None = None) -> str:
         """
@@ -102,20 +102,21 @@ class StudentRepository(BaseRepository):
 
     async def get_student_by_roll_number(self, roll_number: str) -> dict[str, Any] | None:
         """
-        Get student by roll number
+        Get student by roll number (normalized to lowercase)
 
         Args:
             roll_number: Student roll number
 
         Returns:
-            Student data or None
+            Student data
         """
-        return await self.get_by_id(roll_number)
+        normalized_roll = roll_number.strip().lower()
+        return await self.get_by_id(normalized_roll)
 
     async def get_students_by_class(self, class_id: str) -> list[dict[str, Any]]:
         """
         Get all students in a class
-
+...
         Args:
             class_id: Class/section identifier
 

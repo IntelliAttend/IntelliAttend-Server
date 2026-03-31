@@ -50,8 +50,9 @@ async def fetch_student(roll_number: str):
             print("\n📡 Status: No active class session currently.")
 
         # Full Data dump if requested
-        # print("\nRAW DATA:")
-        # print(json.dumps(profile, indent=2, default=str))
+        import json
+        print("\n📦 RAW DATABASE DATA:")
+        print(json.dumps(profile, indent=2, default=str))
 
     except Exception as e:
         print(f"💥 Fatal Error: {str(e)}")

@@ -3,22 +3,24 @@ Pydantic schemas for authentication endpoints
 """
 
 
-from pydantic import BaseModel
+from pydantic import BaseModel, EmailStr
+from app.schemas.student_schema import DeviceInfo, SecurityMetadata
 
 
 class LoginRequest(BaseModel):
     """Login credentials"""
 
-    user_id: str
+    email: str  # Strictly Email ID as per v3.2
     password: str
+    user_id: str | None = None  # Optional/Legacy
     device_id: str | None = None
 
 
 class ForgotPasswordRequest(BaseModel):
     """Request for password reset"""
 
-    user_id: str
-    email: str | None = None
+    email: str
+    user_id: str | None = None
 
 
 class ResetPasswordRequest(BaseModel):
@@ -37,17 +39,27 @@ class ForgotUsernameRequest(BaseModel):
 class OTPVerifyRequest(BaseModel):
     """Request to verify 6-digit PIN"""
 
-    user_id: str
+    email: str
     otp: str
+    user_id: str | None = None
 
 
 class FirebaseLoginRequest(BaseModel):
-    """Firebase Login request"""
+    """Firebase Login request with Device verification"""
 
     token: str
-    role: str | None = (
-        "student"  # Default to student if not specified, but should be handled by logic
-    )
+    role: str | None = "student"
+    device_info: DeviceInfo | None = None
+
+
+class FirebaseIdentityRegistration(BaseModel):
+    """Seamless Firebase Identity onboarding with hardware binding"""
+
+    token: str  # Firebase ID Token
+    role: str   # 'student' or 'faculty'
+    password: str | None = None # Optional password for dual-auth
+    device_info: DeviceInfo
+    security_metadata: SecurityMetadata | None = None
 
 
 class TokenResponse(BaseModel):

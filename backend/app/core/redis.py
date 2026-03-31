@@ -39,3 +39,11 @@ async def close_redis():
     if redis_client:
         await redis_client.close()
         logger.info("Redis connection closed")
+
+async def get_redis() -> redis.Redis | None:
+    """Return initialized Redis client"""
+    global redis_client
+    if redis_client is None:
+        # Lazy initialization if needed
+        return await init_redis()
+    return redis_client

@@ -86,6 +86,9 @@ def setup_logging():
     file_handler.setFormatter(formatter)
     root_logger.addHandler(file_handler)
 
+    # 3. Silence apscheduler log spam (Interval Heartbeat)
+    logging.getLogger('apscheduler').setLevel(logging.WARNING)
+
     logging.info("Logging system initialized. Persistent log at: %s", log_file)
 
 async def log_request_middleware(request, call_next):

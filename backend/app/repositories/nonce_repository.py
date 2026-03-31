@@ -5,6 +5,7 @@ Nonce Repository - Tracks used nonces to prevent replay attacks
 import logging
 from datetime import datetime, timedelta
 
+from google.cloud.firestore import FieldFilter
 from app.core.firebase import SERVER_TIMESTAMP
 from app.repositories.base_repository import BaseRepository
 
@@ -55,7 +56,7 @@ class NonceRepository(BaseRepository):
         """Delete nonces that have passed their expiration time"""
         now = datetime.utcnow()
         expired_query = self.db.collection(self.collection_name) \
-            .where("expires_at", "<", now)
+            .where(filter=FieldFilter("expires_at", "<", now))
 
         # We process in batches for efficiency
         docs = expired_query.limit(100).stream()

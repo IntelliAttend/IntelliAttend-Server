@@ -5,7 +5,6 @@ Handles queueing of offline sync payloads and resolution state.
 
 import logging
 from typing import Any
-from datetime import datetime
 
 from app.repositories.base_repository import BaseRepository
 from app.core.firebase import SERVER_TIMESTAMP

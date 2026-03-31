@@ -62,6 +62,12 @@ class Settings(BaseSettings):
     WEIGHT_WIFI: float = 0.0
     WEIGHT_GPS: float = 0.5
 
+    # Trust Points (Derived from weights or hardcoded for V2.0)
+    POINTS_QR: int = 50
+    POINTS_GPS: int = 50
+    POINTS_WIFI: int = 0
+    POINTS_BLE: int = 0
+
     # Security
     BCRYPT_ROUNDS: int = 12
     QR_SECRET_KEY: str = "your-secret-key-here-change-in-production"  # For HMAC token signing
@@ -98,6 +104,7 @@ class Settings(BaseSettings):
     SMTP_PORT: int = 587
     SMTP_USER: str | None = None
     SMTP_PASSWORD: str | None = None
+    ADMIN_NOTIFICATION_EMAIL: str = "admin-security@mrcet.ac.in"
 
     model_config = SettingsConfigDict(env_file=".env", case_sensitive=True, extra="ignore")
 

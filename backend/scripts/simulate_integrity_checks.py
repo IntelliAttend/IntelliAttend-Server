@@ -12,7 +12,6 @@ sys.modules['app.core.firebase'] = MagicMock(db=mock_db)
 
 from app.services.play_integrity_service import PlayIntegrityService
 from app.services.trust_engine import TrustEngine
-from app.core.config import settings
 
 async def run_integrity_simulation():
     print("🛡️ Starting Play Integrity & Trust Engine Integration Simulation...")

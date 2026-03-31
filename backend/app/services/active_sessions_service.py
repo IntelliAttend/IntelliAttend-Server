@@ -5,6 +5,7 @@ Handles token rotation, storage, and cleanup for active attendance sessions
 
 import logging
 from datetime import UTC, datetime
+from google.cloud.firestore import FieldFilter
 
 from app.utils.token_generator import TokenGenerator
 
@@ -13,7 +14,6 @@ logger = logging.getLogger(__name__)
 
 import json
 from app.core.redis import redis_client
-from app.core.config import settings
 
 class ActiveSessionsService:
     """
@@ -38,7 +38,7 @@ class ActiveSessionsService:
 
         # STABILIZATION: Expire any existing active sessions in Firestore
         try:
-            old_sessions = db.collection(ActiveSessionsService.COLLECTION_NAME).where("status", "==", "active").stream()
+            old_sessions = db.collection(ActiveSessionsService.COLLECTION_NAME).where(filter=FieldFilter("status", "==", "active")).stream()
             async for doc in old_sessions:
                 if doc.id != session_id:
                     await doc.reference.update({"status": "expired", "endedAt": SERVER_TIMESTAMP})
@@ -94,6 +94,15 @@ class ActiveSessionsService:
         await active_session_ref.set(firestore_data)
 
         return token_data
+
+    @staticmethod
+    async def get_all_active_sessions() -> list[str]:
+        """
+        Fetch all session IDs currently marked as active in Firestore.
+        """
+        from app.core.firebase import db
+        active_sessions = db.collection(ActiveSessionsService.COLLECTION_NAME).where(filter=FieldFilter("status", "==", "active")).stream()
+        return [doc.id async for doc in active_sessions]
 
     @staticmethod
     async def rotate_token(session_id: str) -> dict | None:
@@ -170,18 +179,41 @@ class ActiveSessionsService:
 
     @staticmethod
     async def end_active_session(session_id: str) -> bool:
-        # 1. Clear Redis
+        """
+        End a session and perform clean up across Redis and all Firestore collections.
+        """
+        # 1. Clear Redis (The Fast Path)
         if redis_client:
-            await redis_client.delete(f"{ActiveSessionsService.REDIS_PREFIX}{session_id}")
+            try:
+                await redis_client.delete(f"{ActiveSessionsService.REDIS_PREFIX}{session_id}")
+                logger.info("🗑️ Redis: Session %s evicted from cache", session_id)
+            except Exception as e:
+                logger.error("Redis eviction failed: %s", e)
 
-        # 2. Update Firestore
+        # 2. Update Firestore (The Source of Truth)
         from app.core.firebase import SERVER_TIMESTAMP, db
-        active_session_ref = db.collection(ActiveSessionsService.COLLECTION_NAME).document(session_id)
-        doc = await active_session_ref.get()
-        if doc.exists:
-            await active_session_ref.update({"status": "expired", "endedAt": SERVER_TIMESTAMP})
+        
+        batch = db.batch()
+
+        # A. Update ActiveSessions (Legacy/QR distribution)
+        as_ref = db.collection(ActiveSessionsService.COLLECTION_NAME).document(session_id)
+        batch.update(as_ref, {"status": "expired", "endedAt": SERVER_TIMESTAMP})
+
+        # B. Update ActiveSessions (New Reactive Bus)
+        reactive_ref = db.collection("ActiveSessions").document(session_id)
+        batch.update(reactive_ref, {"status": "ended", "ended_at": SERVER_TIMESTAMP})
+
+        # C. Update sessions (Audit/Permanent record)
+        audit_ref = db.collection("sessions").document(session_id)
+        batch.update(audit_ref, {"status": "ended", "ended_at": SERVER_TIMESTAMP})
+
+        try:
+            await batch.commit()
+            logger.info("📀 Firestore: Session %s marked as ended across all collections", session_id)
             return True
-        return False
+        except Exception as e:
+            logger.error("Failed to commit session end batch for %s: %s", session_id, e)
+            return False
 
     @staticmethod
     async def validate_token_against_session(token: str, session_id: str) -> tuple[bool, str | None]:

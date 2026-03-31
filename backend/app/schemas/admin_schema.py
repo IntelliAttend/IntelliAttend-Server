@@ -130,3 +130,37 @@ class DatabaseSnapshot(BaseModel):
     students_count: int
     faculty_count: int
     wifi_count: int
+
+
+class DeviceSwapRequest(BaseModel):
+    """Schema for permitting a device swap"""
+    identifier: str = Field(..., description="Roll number or Email ID of the user")
+
+
+class AcademicAssignmentRequest(BaseModel):
+    """Schema for assigning faculty to a section/subject"""
+    faculty_id: str
+    subject_id: str
+    section_id: str
+    is_primary: bool = True
+
+
+class SubstitutionRequest(BaseModel):
+    """Schema for a date-specific faculty substitution"""
+    slot_id: str
+    date: str  # YYYY-MM-DD
+    substitute_id: str
+    reason: str = "Faculty Absent"
+
+
+class CancellationRequest(BaseModel):
+    """Schema for a date-specific class cancellation"""
+    slot_id: str
+    date: str  # YYYY-MM-DD
+    reason: str = "Class Cancelled"
+
+
+class SmartBoardStatusUpdate(BaseModel):
+    """Schema for updating SmartBoard hardware status (Approve, Flag, etc.)"""
+    status: str = Field(..., pattern="^(ACTIVE|FLAGGED|MAINTENANCE|PENDING_REPLACEMENT)$")
+    reason: str | None = None

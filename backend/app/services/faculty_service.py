@@ -7,6 +7,7 @@ import logging
 from datetime import datetime
 from typing import Any
 
+from google.cloud.firestore import FieldFilter
 from app.core.firebase import db
 from app.services.schedule_service import ScheduleService
 from app.core.config import settings
@@ -74,7 +75,7 @@ class FacultyService:
         # Stage 1: Broad Parallel Fetch
         tasks = {
             "profile": db.collection("faculty").document(faculty_id).get(),
-            "slots": db.collection("timetable_slots").where(field_path="faculty_ids", op_string="array_contains", value=faculty_id).get(),
+            "slots": db.collection("timetable_slots").where(filter=FieldFilter("faculty_ids", "array_contains", faculty_id)).get(),
             "adhoc_sessions": ScheduleService.get_adhoc_sessions(faculty_id)
         }
 
@@ -151,6 +152,13 @@ class FacultyService:
             deleted = await redis_client.delete(cache_key)
             if deleted:
                 logger.info("🗑️ Cache Evicted: Timetable for %s removed from Redis", faculty_id)
+        
+        # 1.1 Clear Firestore View (Tier 2) - Mandatory for real-time consistency
+        try:
+            await db.collection(FacultyService.COLLECTION_VIEWS).document(faculty_id).delete()
+            logger.info("📀 View Purged: Pre-computed timetable for %s deleted from Firestore", faculty_id)
+        except Exception as e:
+            logger.warning("Failed to clear Firestore view for %s: %s", faculty_id, e)
 
         # 2. Trigger Silent FCM Sync Ping (Pulse 3.2)
         # Mobile app Kotlin background worker will wake up and call /sync
@@ -169,7 +177,7 @@ class FacultyService:
         Optimized to avoid N+1 queries.
         """
         if prefetched_slots is None:
-            slots_query = db.collection("timetable_slots").where(field_path="faculty_ids", op_string="array_contains", value=faculty_id)
+            slots_query = db.collection("timetable_slots").where(filter=FieldFilter("faculty_ids", "array_contains", faculty_id))
             slots_stream = slots_query.stream()
             all_slots = [doc.to_dict() async for doc in slots_stream]
         else:

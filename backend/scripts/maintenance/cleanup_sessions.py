@@ -5,7 +5,7 @@ Use this to reset the system before testing
 """
 import asyncio
 
-from google.cloud import firestore
+from google.cloud.firestore import FieldFilter, Client as FirestoreClient
 
 from app.core.firebase import initialize_firebase
 
@@ -13,12 +13,12 @@ from app.core.firebase import initialize_firebase
 async def cleanup_active_sessions():
     """End all active sessions in Firestore"""
     initialize_firebase()
-    db = firestore.Client()
+    db = FirestoreClient()
 
     print("🧹 Cleaning up active sessions...")
 
     # Get all active sessions
-    active_sessions = db.collection('ActiveSessions').where('status', '==', 'active').stream()
+    active_sessions = db.collection('ActiveSessions').where(filter=FieldFilter('status', '==', 'active')).stream()
 
     count = 0
     for session_doc in active_sessions:

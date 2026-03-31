@@ -18,6 +18,7 @@ from app.core.config import settings
 from app.core.limiter import limiter
 from app.core.logging import request_trace_id, setup_logging
 from app.core.metrics_middleware import MetricsMiddleware
+from fastapi.responses import JSONResponse
 from app.core import metrics as app_metrics
 from app.core.redis import close_redis, init_redis
 
@@ -63,10 +64,19 @@ async def lifespan(app: FastAPI):
 
     metrics_task = asyncio.create_task(sample_system_metrics())
 
+    # Start the BatchWriter flush loop (v5.3 Scaling Strategy)
+    from app.services.batch_writer import BatchWriter
+    batch_writer = BatchWriter.get_instance()
+    batch_writer_task = asyncio.create_task(batch_writer.start_flush_loop())
+
     yield
 
     # Shutdown
     logger.info("Shutting down IntelliAttend API Server")
+    
+    # Stop the BatchWriter flush loop
+    await batch_writer.stop_flush_loop()
+    batch_writer_task.cancel()
     
     # Cancel background tasks
     heartbeat_task.cancel()
@@ -90,6 +100,21 @@ app = FastAPI(
     lifespan=lifespan
 )
 
+# Global Exception Handler
+@app.exception_handler(Exception)
+async def global_exception_handler(request: Request, exc: Exception):
+    """Catch-all for unhandled exceptions to prevent silent failures"""
+    logger.exception(f"Unhandled exception: {exc}")
+    return JSONResponse(
+        status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+        content={
+            "success": False,
+            "error_code": "INTERNAL_SERVER_ERROR",
+            "message": "An unexpected error occurred. Please try again later.",
+            "trace_id": request_trace_id.get()
+        }
+    )
+
 # Metrics & Observability
 from prometheus_client import make_asgi_app
 from app.core.observability import setup_observability
@@ -108,6 +133,16 @@ app.add_middleware(MetricsMiddleware)
 
 from app.core.logging import log_request_middleware
 app.middleware("http")(log_request_middleware)
+
+@app.middleware("http")
+async def add_ingress_timestamp(request: Request, call_next):
+    """
+    Step 1: Capture the EXACT millisecond the server received the network packet.
+    This prevents students from being rejected due to server queue latency.
+    """
+    request.state.ingress_time = datetime.now(UTC).timestamp()
+    response = await call_next(request)
+    return response
 
 @app.middleware("http")
 async def trace_id_middleware(request: Request, call_next):
@@ -154,8 +189,9 @@ async def health_check_v1():
 # Standard Health Router
 app.include_router(health.router, tags=["Health"])
 
-# V1 API Routes
+# V1 API Routes (Case-insensitive support for Mobile Apps)
 app.include_router(auth.router, prefix="/api/v1/auth", tags=["Authentication"])
+app.include_router(auth.router, prefix="/api/v1/Auth", tags=["Authentication"], include_in_schema=False)
 app.include_router(session.router, prefix="/api/v1/session", tags=["Sessions"])
 app.include_router(schedule.router, prefix="/api/v1/schedule", tags=["Schedule"])
 app.include_router(websocket.router, prefix="/api/v1/websocket", tags=["WebSocket"])

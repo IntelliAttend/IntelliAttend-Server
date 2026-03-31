@@ -4,6 +4,7 @@ Service for managing blacklisted JWT tokens using Firestore
 
 import logging
 from datetime import datetime
+from google.cloud.firestore import FieldFilter
 from app.core.firebase import db
 
 logger = logging.getLogger(__name__)
@@ -52,7 +53,7 @@ class TokenBlacklistService:
         """
         try:
             now = datetime.utcnow()
-            expired_query = db.collection(TokenBlacklistService.COLLECTION_NAME).where("expires_at", "<", now)
+            expired_query = db.collection(TokenBlacklistService.COLLECTION_NAME).where(filter=FieldFilter("expires_at", "<", now))
             
             async for doc in expired_query.stream():
                 await doc.reference.delete()

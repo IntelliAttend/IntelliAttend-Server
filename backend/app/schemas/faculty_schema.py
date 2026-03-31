@@ -147,3 +147,20 @@ class AdhocAssignmentRequest(BaseModel):
     end_time: str  # HH:MM
     slot_number: int | None = None
     note: str | None = None
+
+
+class DeviceRegisterRequest(BaseModel):
+    """Request to bind a hardware device to a faculty account"""
+    device_id: str
+    device_model: str | None = None
+    device_brand: str | None = None
+    os_version: str | None = None
+    fingerprint: str | None = None
+
+
+class DeviceRegisterResponse(BaseModel):
+    """Response after device binding"""
+    success: bool
+    message: str
+    device_id: str
+    registered_at: datetime

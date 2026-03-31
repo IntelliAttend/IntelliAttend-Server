@@ -11,7 +11,6 @@ mock_db = MagicMock()
 sys.modules['app.core.firebase'] = MagicMock(db=mock_db)
 
 from app.services.trust_engine import TrustEngine
-from app.core.config import settings
 
 async def run_v2_simulation():
     print("🎯 Starting V2.0 Focus Simulation (GPS + Dynamic QR)...")

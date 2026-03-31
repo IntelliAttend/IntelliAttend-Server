@@ -8,6 +8,7 @@ import logging
 from datetime import datetime
 from typing import Any
 
+from google.cloud.firestore import FieldFilter
 from app.core.firebase import db
 from app.services.schedule_service import ScheduleService
 
@@ -22,13 +23,13 @@ class StudentService:
         - Section Details
         - Today's Timetable
         """
-        # 1. Normalize ID to lowercase (System Standard)
-        normalized_id = student_id.strip().lower()
+        # 1. Standardize on Email as the Doc ID
+        email = student_id.strip().lower()
 
-        # 2. Sequential Document Recovery (Lower -> Upper)
-        student_ref = db.collection("students").document(normalized_id)
+        # 2. Document Recovery via Email
+        student_ref = db.collection("students").document(email)
         student_doc = await student_ref.get()
-
+ 
         if not student_doc.exists:
             # Fallback for legacy uppercase records
             legacy_ref = db.collection("students").document(student_id.strip().upper())
@@ -37,16 +38,14 @@ class StudentService:
                 logger.warning(f"Student {student_id} not found after normalization check")
                 return {"error": "STUDENT_NOT_FOUND"}
 
-            # AUTO-MIGRATION: Move legacy data to normalized ID
-            logger.info(f"Auto-migrating legacy record {student_id.upper()} to {normalized_id}")
+            # AUTO-MIGRATION: Link legacy records to Email Doc ID
+            logger.info(f"Auto-linking legacy record {student_id} to {email}")
             await student_ref.set(student_doc.to_dict(), merge=True)
 
         student_data = student_doc.to_dict()
 
-        # 2.5 Ensure profile_pic_url (Use existing field or fallback to identicon)
         if not student_data.get("profile_pic_url"):
-            # Fallback if the field isn't set
-            student_data["profile_pic_url"] = student_data.get("profile_pic") or f"https://api.dicebear.com/7.x/identicon/svg?seed={normalized_id}"
+            student_data["profile_pic_url"] = f"https://api.dicebear.com/7.x/identicon/svg?seed={email}"
 
         section_id = student_data.get("section_id")
 
@@ -70,8 +69,8 @@ class StudentService:
         if section_id:
             day_name = ScheduleService._get_day_name(datetime.now())
             slots_stream = db.collection("timetable_slots") \
-                .where("section_id", "==", section_id) \
-                .where("day", "==", day_name).stream()
+                .where(filter=FieldFilter("section_id", "==", section_id)) \
+                .where(filter=FieldFilter("day", "==", day_name)).stream()
 
             slot_docs = [doc async for doc in slots_stream]
 
@@ -119,11 +118,12 @@ class StudentService:
 
     @staticmethod
     async def get_by_roll_number(roll_number: str) -> dict[str, Any] | None:
-        """Fetch student by roll number."""
+        """Fetch student by roll number (Secondary lookup)."""
         normalized_roll = roll_number.strip().upper()
-        docs = db.collection("students").where("roll_number", "==", normalized_roll).limit(1).stream()
+        # Query by field, not Doc ID
+        docs = db.collection("students").where(filter=FieldFilter("roll_number", "==", normalized_roll)).limit(1).stream()
         async for doc in docs:
             data = doc.to_dict()
-            data["id"] = doc.id
+            data["email_id"] = doc.id
             return data
         return None

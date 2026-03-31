@@ -2,7 +2,6 @@
 Pydantic schemas for student endpoints
 """
 
-from datetime import time
 
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
 
@@ -89,16 +88,16 @@ class DeviceRegistrationRequest(BaseModel):
 
 
 class RegistrationInitiateRequest(BaseModel):
-    """Step 1: Initiation with user ID"""
-
-    user_id: str  # unified identifier
+    """Step 1: Initiation with email ONLY (v3.2)"""
+    email: EmailStr
+    user_id: str | None = None  # Deprecated in v3.2
 
 
 class RegistrationVerifyRequest(BaseModel):
-    """Step 2: Verification with OTP"""
-
-    user_id: str
+    """Step 2: Verification with OTP and email (v3.2)"""
+    email: EmailStr
     otp: str
+    user_id: str | None = None  # Deprecated in v3.2
 
 
 class DeviceInfo(BaseModel):
@@ -121,8 +120,33 @@ class SecurityMetadata(BaseModel):
     integrity_token: str | None = None
 
 class RegistrationCompleteRequest(BaseModel):
-    """Step 3: Completion with nested mobile payload"""
-    user_id: str
+    """Step 3: Completion with email and device info (v3.2)"""
+    email: EmailStr
     password: str
     device_info: DeviceInfo
+    user_id: str | None = None  # Deprecated in v3.2
     security_metadata: SecurityMetadata | None = None
+
+
+class GPSData(BaseModel):
+    latitude: float
+    longitude: float
+    accuracy: float
+
+
+class LocationData(BaseModel):
+    gps: GPSData | None = None
+    # wifi and ble are deprecated/unused in current phase
+    wifi_bssid: str | None = None
+    wifi_rssi: int | None = None
+    ble_uuid: str | None = None
+    ble_rssi: int | None = None
+
+
+class AttendanceSubmissionRequest(BaseModel):
+    """Request for marking attendance via QR scan"""
+    session_id: str
+    qr_token: str
+    location_data: LocationData
+    device_info: DeviceInfo
+    is_offline: bool = False

@@ -8,6 +8,7 @@ from typing import Any
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 
+from google.cloud.firestore import FieldFilter
 from app.core.firebase import db
 from app.services.device_service import DeviceService
 from app.services.security_audit_service import SecurityAuditService
@@ -57,7 +58,7 @@ async def list_device_change_requests(
         query = db.collection("device_change_requests")
 
         if status:
-            query = query.where("status", "==", status)
+            query = query.where(filter=FieldFilter("status", "==", status))
 
         query = query.order_by("requested_at", direction="DESCENDING").limit(limit)
 
@@ -175,22 +176,22 @@ async def get_device_change_stats():
     try:
         # Get counts for each status
         pending_count = len(
-            list(db.collection("device_change_requests").where("status", "==", "pending").stream())
+            list(db.collection("device_change_requests").where(filter=FieldFilter("status", "==", "pending")).stream())
         )
 
         approved_count = len(
-            list(db.collection("device_change_requests").where("status", "==", "approved").stream())
+            list(db.collection("device_change_requests").where(filter=FieldFilter("status", "==", "approved")).stream())
         )
 
         rejected_count = len(
-            list(db.collection("device_change_requests").where("status", "==", "rejected").stream())
+            list(db.collection("device_change_requests").where(filter=FieldFilter("status", "==", "rejected")).stream())
         )
 
         # Get auto-approved count (resolved_by = "SYSTEM_AUTO_APPROVE")
         auto_approved_docs = (
             db.collection("device_change_requests")
-            .where("status", "==", "approved")
-            .where("resolved_by", "==", "SYSTEM_AUTO_APPROVE")
+            .where(filter=FieldFilter("status", "==", "approved"))
+            .where(filter=FieldFilter("resolved_by", "==", "SYSTEM_AUTO_APPROVE"))
             .stream()
         )
         auto_approved_count = len(list(auto_approved_docs))

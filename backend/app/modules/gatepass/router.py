@@ -1,5 +1,4 @@
-from fastapi import APIRouter, Depends, HTTPException, status
-from typing import List, Dict, Any
+from fastapi import APIRouter, Depends, status
 
 from app.core.security import get_current_user, role_checker
 from app.schemas.auth_schema import UserProfile

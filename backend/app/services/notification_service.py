@@ -4,7 +4,6 @@ Notification Service - Handles FCM silent pings and sync invalidation
 
 import logging
 from firebase_admin import messaging
-from app.core.config import settings
 
 logger = logging.getLogger(__name__)
 
