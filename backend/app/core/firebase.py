@@ -24,9 +24,30 @@ def initialize_firebase():
 
             # Absolute path check
             if not os.path.isabs(google_creds_path):
-                # Try relative to current file or backend root
-                backend_root = os.getcwd()
-                google_creds_path = os.path.join(backend_root, google_creds_path)
+                # Search in priority:
+                # 1. Current Working Directory
+                # 2. Relative to this file's location (app/core/firebase.py)
+                #    ../../../../config/ (project-level config)
+                
+                cwd = os.getcwd()
+                file_dir = os.path.dirname(os.path.abspath(__file__))
+                
+                # Candidate 1: CWD
+                candidate_1 = os.path.join(cwd, google_creds_path)
+                # Candidate 2: Project Root Config (relative to this file: ../../../config/)
+                candidate_2 = os.path.abspath(os.path.join(file_dir, "..", "..", "..", "config", google_creds_path))
+                # Candidate 3: Backend Root (relative to this file: ../../)
+                candidate_3 = os.path.abspath(os.path.join(file_dir, "..", "..", google_creds_path))
+                
+                if os.path.exists(candidate_1):
+                    google_creds_path = candidate_1
+                elif os.path.exists(candidate_2):
+                    google_creds_path = candidate_2
+                elif os.path.exists(candidate_3):
+                    google_creds_path = candidate_3
+                else:
+                    # Fallback to CWD path for the warning message
+                    google_creds_path = candidate_1
 
             if os.path.exists(google_creds_path):
                 logger.info(f"Using service account from: {google_creds_path}")
@@ -59,8 +80,21 @@ try:
     )
 
     if not os.path.isabs(google_creds_path):
-        backend_root = os.getcwd()
-        google_creds_path = os.path.join(backend_root, google_creds_path)
+        cwd = os.getcwd()
+        file_dir = os.path.dirname(os.path.abspath(__file__))
+        
+        candidate_1 = os.path.join(cwd, google_creds_path)
+        candidate_2 = os.path.abspath(os.path.join(file_dir, "..", "..", "..", "config", google_creds_path))
+        candidate_3 = os.path.abspath(os.path.join(file_dir, "..", "..", google_creds_path))
+        
+        if os.path.exists(candidate_1):
+            google_creds_path = candidate_1
+        elif os.path.exists(candidate_2):
+            google_creds_path = candidate_2
+        elif os.path.exists(candidate_3):
+            google_creds_path = candidate_3
+        else:
+            google_creds_path = candidate_1
 
     if os.path.exists(google_creds_path):
         db = AsyncClient.from_service_account_json(google_creds_path)

@@ -5,12 +5,14 @@ Handles specialized native-app handshake, time-sync, and offline vault synchroni
 
 import logging
 from datetime import UTC, datetime
+from typing import Any
 
 from fastapi import APIRouter, BackgroundTasks, Header, HTTPException, Depends
 from pydantic import BaseModel
 
 from app.services.attendance_service import AttendanceService
 from app.services.session_service import SessionService
+from app.schemas.smartboard_schema import SmartBoardLiveScanRequest
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -31,6 +33,7 @@ class BoardRegistrationRequest(BaseModel):
     hardware_fingerprint: str  # The SHA-256 hash of SMBIOS + MachineGUID + CPU ID
     device_name: str | None = None
     roster_count: int | None = 60 # Default capacity for attendance grid
+    os_version: str | None = None
 
 class VaultSyncRequest(BaseModel):
     session_id: str
@@ -62,6 +65,79 @@ async def verify_board_signature(x_board_mac: str = Header(None, alias="X-Board-
 from app.core.security import role_checker, get_current_user, UserProfile
 from app.services.audit_service import AuditService
 
+@router.get("/sync-context")
+async def sync_board_context(
+    board_data: dict = Depends(verify_board_signature)
+):
+    """
+    Step 2: The Daily Context Sync (v5.2)
+    Figures out the room and returns the day's schedule.
+    """
+    from app.services.schedule_service import ScheduleService
+    from app.core.firebase import db
+    
+    room_id = board_data.get("room_id")
+    if not room_id:
+        raise HTTPException(status_code=400, detail="Board not bound to a room")
+
+    # 1. Fetch Room Details
+    room_doc = await db.collection("classrooms").document(room_id).get()
+    room_name = room_doc.to_dict().get("room_number", room_id) if room_doc.exists else room_id
+
+    # 2. Fetch Today's Schedule for this Room
+    # We need a specialized method or query in ScheduleService for Room-based schedule
+    # For now, we'll query timetable_slots directly for the room
+    now = datetime.now()
+    days = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
+    day_name = days[now.weekday()]
+
+    slots_query = (
+        db.collection("timetable_slots")
+        .where("classroom_id", "==", room_id)
+        .where("day_of_week", "==", day_name)
+    )
+    
+    slots_stream = slots_query.stream()
+    today_schedule = []
+    
+    async for doc in slots_stream:
+        data = doc.to_dict()
+        
+        # Resolve Subject & Faculty Name
+        subject_doc = await db.collection("subjects").document(data["subject_id"]).get()
+        subject_name = subject_doc.to_dict().get("subject_name", "Unknown") if subject_doc.exists else "Unknown"
+        
+        # Resolve Faculty Name (First one in list)
+        faculty_name = "Unknown"
+        faculty_email = "unknown@mrcet.ac.in"
+        if data.get("faculty_ids"):
+            f_id = data["faculty_ids"][0]
+            f_doc = await db.collection("faculty_profiles").document(f_id).get()
+            if f_doc.exists:
+                f_data = f_doc.to_dict()
+                faculty_name = f_data.get("name", f_id)
+                faculty_email = f_data.get("email", f"{f_id}@mrcet.ac.in")
+
+        today_schedule.append({
+            "session_id": doc.id,
+            "start_time": data["start_time"],
+            "end_time": data["end_time"],
+            "course_name": subject_name,
+            "faculty_name": faculty_name,
+            "faculty_email": faculty_email
+        })
+
+    # Sort by time
+    today_schedule.sort(key=lambda x: x["start_time"])
+
+    return {
+        "board_status": board_data.get("status", "active"),
+        "location": {
+            "room_id": room_id,
+            "room_name": f"Room {room_name}"
+        },
+        "today_schedule": today_schedule
+    }
 @router.post("/register", dependencies=[Depends(role_checker(["admin", "super_admin"]))])
 async def register_smartboard(
     request: BoardRegistrationRequest,
@@ -77,7 +153,8 @@ async def register_smartboard(
             classroom_id=request.classroom_id,
             fingerprint=request.hardware_fingerprint,
             device_name=request.device_name,
-            roster_count=request.roster_count
+            roster_count=request.roster_count,
+            os_version=request.os_version
         )
         
         # Log the registration for security auditing
@@ -231,3 +308,42 @@ async def sync_vault(
         "processed_count": len(request.queued_scans),
         "results": all_results
     }
+
+
+@router.post("/session/attendance/record-live")
+async def record_live_attendance(
+    request: SmartBoardLiveScanRequest,
+    board_data: dict = Depends(verify_board_signature)
+):
+    """
+    Step 4: The Live Pulse (v5.2)
+    Processes a single, real-time registration attempt from the SmartBoard.
+    - Zero-Trust: Hardware PIN/MAC must match.
+    - Speed: Uses record_board_attendance (Trust-Bypass logic).
+    """
+    try:
+        service = AttendanceService()
+        
+        # Room matching is handled inside the service logic with session verification
+        result = await service.record_board_attendance(
+            student_id=request.student_id,
+            session_id=request.session_id,
+            room_id=request.room_id,
+            entry_type=request.entry_type,
+            timestamp_ms=request.timestamp_ms
+        )
+        
+        return {
+            "status": "success",
+            "message": "Registration attempt successfully recorded.",
+            "attendance_id": result.get("id"),
+            "student_id": request.student_id
+        }
+    except HTTPException as e:
+        raise e
+    except Exception as e:
+        logger.error(f"Live scan failed for student {request.student_id}: {e}")
+        raise HTTPException(
+            status_code=500, 
+            detail={"error_code": "LIVE_SCAN_FAILED", "message": str(e)}
+        )

@@ -14,7 +14,7 @@ class SmartBoardService:
     Protects classroom sessions from unauthorized laptop/BYOD access.
     """
 
-    COLLECTION_NAME = "SmartBoards"
+    COLLECTION_NAME = "smart_boards"
 
     @staticmethod
     def _generate_fingerprint(hardware: SmartBoardHardwareInfo) -> str:

@@ -27,12 +27,13 @@ class SessionService:
     def __init__(self, session_repo: SessionRepository = None):
         self.session_repo = session_repo or SessionRepository()
 
-    async def register_board(self, classroom_id: str, fingerprint: str, device_name: str | None = None, roster_count: int | None = 60) -> bool:
+    async def register_board(self, classroom_id: str, fingerprint: str, device_name: str | None = None, roster_count: int | None = 60, os_version: str | None = None) -> bool:
         """
         Register a physical SmartBoard with its classroom.
         Binds the SHA-256 Silicon Signature to the RoomID.
         """
-        from app.core.firebase import db
+        from app.core.firebase import db, SERVER_TIMESTAMP
+        from app.services.smartboard_service import SmartBoardService
         
         # 1. Verify classroom exists
         classroom_ref = db.collection("classrooms").document(classroom_id)
@@ -42,19 +43,19 @@ class SessionService:
         
         # 2. Save hardware fingerprint to smartboards vault
         # Document ID is the fingerprint itself for O(1) Zero-Trust lookup
-        board_ref = db.collection("smartboards").document(fingerprint)
+        board_ref = db.collection(SmartBoardService.COLLECTION_NAME).document(fingerprint)
         await board_ref.set({
-            "smartboard_id": fingerprint,
-            "classroom_id": classroom_id,
+            "device_id": fingerprint,
+            "room_id": classroom_id,
             "device_name": device_name or f"SmartBoard-{classroom_id}",
-            "roster_count": roster_count, # Fleet Capacity Metadata
-            "last_active": datetime.now(UTC),
-            "status": "authorized",
-            "type": "WINDOWS_PC",
-            "os": "Windows"
+            "os": os_version or "Windows",
+            "status": "active",
+            "registered_at": SERVER_TIMESTAMP,
+            "last_seen_at": SERVER_TIMESTAMP,
+            "roster_count": roster_count
         }, merge=True)
         
-        # 3. Update classroom to link this board ID (optional but recommended)
+        # 3. Update classroom to link this board ID
         await classroom_ref.update({
             "smartboard_id": fingerprint
         })

@@ -60,6 +60,12 @@ service cloud.firestore {
       allow read, update, delete: if false;
     }
 
+    // Allow faculty to read adhoc sessions assigned to them
+    match /adhoc_sessions/{sessionId} {
+      allow read: if isFaculty(); 
+      allow write: if false; // Only the Python server/Admin can create these
+    }
+
     match /{path=**} {
       allow read, write: if false;
     }

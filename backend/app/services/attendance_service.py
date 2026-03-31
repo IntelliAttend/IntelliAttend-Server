@@ -284,6 +284,52 @@ class AttendanceService:
         except Exception as e:
             logger.error(f"BACKGROUND COMMIT FAILED: student={student_id} session={session_id} - Error: {e}")
 
+    async def record_board_attendance(
+        self,
+        student_id: str,
+        session_id: str,
+        room_id: str,
+        entry_type: str = "RFID",
+        timestamp_ms: int = None
+    ) -> dict[str, Any]:
+        """
+        Specialized entry point for Native SmartBoard (v5.2). 
+        Bypasses QR/TOTP math-first checks as the board itself is a trusted hardware node.
+        """
+        # 1. Verify Session & Room Alignment (Zero-Trust)
+        # We allow a slightly wider grace period for SmartBoard clocks
+        session = await self.session_service.get_and_verify_session_for_attendance(
+            session_id, timestamp_ms or int(datetime.utcnow().timestamp() * 1000), False
+        )
+        
+        if session.get("classroom_id") != room_id:
+            logger.error(f"🛑 ROOM MISMATCH: Board in {room_id} tried to mark attendance for session in {session.get('classroom_id')}")
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail={"error_code": "ROOM_MISMATCH", "message": "This session is not scheduled for this room."}
+            )
+
+        # 2. Duplicate Check
+        await self.check_for_duplicates(student_id, session_id)
+
+        # 3. Simple Trust (Hardware Is Trusted)
+        trust_result = {
+            "status": "ACCEPT",
+            "score": 100.0,
+            "flags": [f"SMARTBOARD_{entry_type}", "HARDWARE_TRUSTED"],
+            "trust_qr_score": 100.0,
+            "location_validation_valid": True
+        }
+
+        # 4. Record & Sync (Using Micro-Batching Repo)
+        return await self.record_attendance(
+            student_id=student_id,
+            session=session,
+            trust_result=trust_result,
+            device_fid=f"SB_{room_id}",
+            is_offline=False
+        )
+
     async def mark_attendance(
         self,
         session_id: str,

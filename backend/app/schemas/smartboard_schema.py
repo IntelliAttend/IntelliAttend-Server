@@ -30,3 +30,15 @@ class SmartBoardTelemetry(BaseModel):
     uptime_seconds: int
     app_version: str
     network_latency_ms: Optional[float] = None
+
+class SmartBoardLiveScanRequest(BaseModel):
+    """
+    Live registration attempt directly from the SmartBoard hardware (v5.2).
+    Used for RFID, NFC, or manual ID entry on the board itself.
+    """
+    student_id: str
+    session_id: str
+    room_id: str
+    entry_type: str = "RFID" # RFID, MANUAL, NFC, BIOMETRIC
+    timestamp_ms: int        # SmartBoard local clock (sync with server/time)
+    device_hash: str         # The hardware fingerprint for zero-trust verification
