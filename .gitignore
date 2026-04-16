@@ -25,6 +25,7 @@ intelliattend-*.json
 Thumbs.db
 
 # Python
+.venv/
 venv/
 __pycache__/
 *.py[cod]
