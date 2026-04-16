@@ -2,8 +2,8 @@
 Pydantic schemas for authentication endpoints
 """
 
-
 from pydantic import BaseModel, EmailStr
+
 from app.schemas.student_schema import DeviceInfo, SecurityMetadata
 
 
@@ -56,8 +56,8 @@ class FirebaseIdentityRegistration(BaseModel):
     """Seamless Firebase Identity onboarding with hardware binding"""
 
     token: str  # Firebase ID Token
-    role: str   # 'student' or 'faculty'
-    password: str | None = None # Optional password for dual-auth
+    role: str  # 'student' or 'faculty'
+    password: str | None = None  # Optional password for dual-auth
     device_info: DeviceInfo
     security_metadata: SecurityMetadata | None = None
 

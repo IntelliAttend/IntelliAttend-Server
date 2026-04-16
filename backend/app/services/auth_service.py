@@ -3,10 +3,9 @@ Unified Auth Service - Static-method pattern with repository integration
 Handles JWT generation, user verification, and Firebase integration.
 """
 
-import logging
 import hashlib
+import logging
 from datetime import datetime, timedelta
-
 
 from fastapi import HTTPException, Request, status
 from firebase_admin import auth
@@ -28,20 +27,26 @@ from app.utils.email_utils import send_security_alert_email
 
 logger = logging.getLogger(__name__)
 
+
 class AuthService:
     """Handle authentication and token management with static methods"""
 
     @staticmethod
-    async def authenticate_user(login_data: LoginRequest, role: str, request: Request = None) -> TokenResponse:
+    async def authenticate_user(
+        login_data: LoginRequest, role: str, request: Request = None
+    ) -> TokenResponse:
         """Authenticate user and return JWT tokens"""
         user_repo = UserRepository()
         # v4.0: Strictly use Email ID for authentication and Document ID lookup
         normalized_email = login_data.email.strip().lower()
         user_data = await user_repo.get_by_id(normalized_email)
- 
+
         # CRITICAL: Verify the role matches exactly what the endpoint expects
         if not user_data or user_data.get("role") != role:
-            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=f"Invalid credentials for {role} role")
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail=f"Invalid credentials for {role} role",
+            )
 
         # Determine primary identity (Email)
         primary_identity = normalized_email
@@ -51,14 +56,16 @@ class AuthService:
         user_agent = request.headers.get("User-Agent", "Unknown") if request else "Unknown"
         metadata = {"device": user_agent, "role": role}
 
-        if "password_hash" in user_data and not await verify_password_async(login_data.password, user_data["password_hash"]):
+        if "password_hash" in user_data and not await verify_password_async(
+            login_data.password, user_data["password_hash"]
+        ):
             await AuditService.log_action(
                 actor_id=primary_identity,
                 action_type="LOGIN_FAILED",
                 resource="AUTH",
                 resource_id=primary_identity,
                 details={"reason": "Invalid password", **metadata},
-                ip_address=ip_address
+                ip_address=ip_address,
             )
             raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid password")
 
@@ -70,35 +77,37 @@ class AuthService:
                 resource="AUTH",
                 resource_id=primary_identity,
                 details=metadata,
-                ip_address=ip_address
+                ip_address=ip_address,
             )
 
         token_data = {"sub": primary_identity, "role": role, "email": primary_identity}
-        
+
         # Hardware binding
         if login_data.device_id:
             token_data["dhsh"] = hashlib.sha256(login_data.device_id.encode()).hexdigest()
- 
+
         profile_data = user_data.copy()
         if "password_hash" in profile_data:
             del profile_data["password_hash"]
- 
+
         if role == "student":
             student_info = await StudentService.get_full_profile(primary_identity)
             if student_info and "error" not in student_info:
                 token_data["section_id"] = student_info.get("section_id")
                 profile_data.update(student_info)
- 
+
         return TokenResponse(
             access_token=create_access_token(token_data),
             refresh_token=create_refresh_token(token_data),
             token_type="bearer",
             expires_in=settings.JWT_EXPIRES_IN,
-            user=profile_data
+            user=profile_data,
         )
 
     @staticmethod
-    async def authenticate_with_firebase(login_data: FirebaseLoginRequest, request: Request = None) -> TokenResponse:
+    async def authenticate_with_firebase(
+        login_data: FirebaseLoginRequest, request: Request = None
+    ) -> TokenResponse:
         """
         Authenticate using Firebase token (Google/Email) and enforce Device Binding.
         v4.0 Hardened Governance: Institutional Email only + 1-Device Sync.
@@ -121,33 +130,42 @@ class AuthService:
         # 1. Institutional Domain Enforcement
         if not email or not email.lower().endswith("@mrcet.ac.in"):
             raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN, 
-                detail={"error_code": "INVALID_DOMAIN", "message": "Only @mrcet.ac.in accounts are permitted."}
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail={
+                    "error_code": "INVALID_DOMAIN",
+                    "message": "Only @mrcet.ac.in accounts are permitted.",
+                },
             )
 
         # 2. Identify User
-        primary_id = email.lower() # Default to email in v4.0
+        primary_id = email.lower()  # Default to email in v4.0
         if login_data.role == "student" and "@mrcet.ac.in" in email.lower():
-            primary_id = email.split("@")[0].upper() # Roll Number for students
-        
+            primary_id = email.split("@")[0].upper()  # Roll Number for students
+
         user_data = await user_repo.get_by_id(primary_id)
-        
+
         if not user_data:
             # Check if they exist as a student profile first
             profile = await StudentService.get_full_profile(primary_id)
 
             if not profile or "error" in profile:
-                 raise HTTPException(
-                    status_code=status.HTTP_403_FORBIDDEN, 
-                    detail={"error_code": "USER_NOT_ONBOARDED", "message": "No profile found. Please register first."}
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail={
+                        "error_code": "USER_NOT_ONBOARDED",
+                        "message": "No profile found. Please register first.",
+                    },
                 )
-            
+
             # If profile exists but user document doesn't, they need to register.
-            # In Google Auth flow, if they provide device_info, we could auto-onboard, 
+            # In Google Auth flow, if they provide device_info, we could auto-onboard,
             # BUT the user wants the OTP flow for registration.
             raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN, 
-                detail={"error_code": "REGISTRATION_REQUIRED", "message": "Please complete your registration first."}
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail={
+                    "error_code": "REGISTRATION_REQUIRED",
+                    "message": "Please complete your registration first.",
+                },
             )
 
         # 3. HARDWARE BINDING GATE (v4.0 Cooldown Enforcement / v4.1 Last-Login-Wins)
@@ -173,23 +191,33 @@ class AuthService:
                     # Step A: Revoke all tokens for the OLD device / session
                     if old_uid:
                         from app.services.token_blacklist_service import TokenBlacklistService
+
                         await TokenBlacklistService.revoke_all_user_tokens(
                             uid=old_uid,
                             ttl_seconds=settings.JWT_EXPIRES_IN,
                         )
                         logger.warning(
                             "Last-Login-Wins: Old session revoked for user %s (old_uid=%s)",
-                            primary_id, old_uid,
+                            primary_id,
+                            old_uid,
                         )
 
                     # Step B: Rewrite device binding in Firestore + consume the swap permit
                     new_device_data = {
                         "device_fingerprint": current_fp,
                         "device_id": current_did,
-                        "device_brand": login_data.device_info.device_brand if hasattr(login_data.device_info, "device_brand") else None,
-                        "device_model": login_data.device_info.device_model if hasattr(login_data.device_info, "device_model") else None,
-                        "permit_swap": False,            # Consume the permit
-                        "bypass_cooldown_until": None,   # Clear bypass window
+                        "device_brand": (
+                            login_data.device_info.device_brand
+                            if hasattr(login_data.device_info, "device_brand")
+                            else None
+                        ),
+                        "device_model": (
+                            login_data.device_info.device_model
+                            if hasattr(login_data.device_info, "device_model")
+                            else None
+                        ),
+                        "permit_swap": False,  # Consume the permit
+                        "bypass_cooldown_until": None,  # Clear bypass window
                         "updated_at": datetime.utcnow(),
                     }
                     await user_repo.update_user(primary_id, new_device_data)
@@ -231,35 +259,42 @@ class AuthService:
                         ip_address=ip_address,
                     )
                     import asyncio as _asyncio
-                    _asyncio.create_task(send_security_alert_email(
-                        recipient_email=email,
-                        event_type="UNAUTHORIZED_DEVICE_LOGIN_ATTEMPT",
-                        user_id=primary_id,
-                        device_info=login_data.device_info.model_dump()
-                    ))
-                    _asyncio.create_task(send_security_alert_email(
-                        recipient_email=settings.ADMIN_NOTIFICATION_EMAIL,
-                        event_type="SECURITY_VIOLATION: DEVICE_MISMATCH",
-                        user_id=primary_id,
-                        device_info=login_data.device_info.model_dump(),
-                        to_admin=True
-                    ))
+
+                    _asyncio.create_task(
+                        send_security_alert_email(
+                            recipient_email=email,
+                            event_type="UNAUTHORIZED_DEVICE_LOGIN_ATTEMPT",
+                            user_id=primary_id,
+                            device_info=login_data.device_info.model_dump(),
+                        )
+                    )
+                    _asyncio.create_task(
+                        send_security_alert_email(
+                            recipient_email=settings.ADMIN_NOTIFICATION_EMAIL,
+                            event_type="SECURITY_VIOLATION: DEVICE_MISMATCH",
+                            user_id=primary_id,
+                            device_info=login_data.device_info.model_dump(),
+                            to_admin=True,
+                        )
+                    )
 
                     raise HTTPException(
                         status_code=status.HTTP_403_FORBIDDEN,
                         detail={
                             "error_code": "DEVICE_MISMATCH",
                             "message": "This account is bound to another device. Please contact administration for a manual reset.",
-                            "registered_device": f"{user_data.get('device_brand', '')} {user_data.get('device_model', '')}"
-                        }
+                            "registered_device": f"{user_data.get('device_brand', '')} {user_data.get('device_model', '')}",
+                        },
                     )
         elif registered_fp and not login_data.device_info:
             # No device info provided for a registered account
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                detail={"error_code": "DEVICE_INFO_REQUIRED", "message": "Security policy requires device identification."}
+                detail={
+                    "error_code": "DEVICE_INFO_REQUIRED",
+                    "message": "Security policy requires device identification.",
+                },
             )
-
 
         # 4. Success - Update Firebase UID if changed and Log
         update_payload = {"firebase_uid": uid, "last_login": datetime.utcnow()}
@@ -271,7 +306,7 @@ class AuthService:
             resource="AUTH",
             resource_id=primary_id,
             details=metadata,
-            ip_address=ip_address
+            ip_address=ip_address,
         )
 
         # 5. Generate Tokens
@@ -293,6 +328,7 @@ class AuthService:
             # The old uid IS the current uid (Firebase UID doesn't change per login), so
             # we must clear the revocation key we just set to allow the new token through.
             from app.services.token_blacklist_service import TokenBlacklistService
+
             await TokenBlacklistService.clear_user_revocation(uid)
 
         return TokenResponse(
@@ -300,9 +336,8 @@ class AuthService:
             refresh_token=create_refresh_token(token_data),
             token_type="bearer",
             expires_in=settings.JWT_EXPIRES_IN,
-            user=profile_data
+            user=profile_data,
         )
-
 
     @staticmethod
     def refresh_access_token(refresh_token: str) -> TokenResponse:
@@ -322,7 +357,7 @@ class AuthService:
             access_token=create_access_token(token_data),
             refresh_token=create_refresh_token(token_data),
             token_type="bearer",
-            expires_in=settings.JWT_EXPIRES_IN
+            expires_in=settings.JWT_EXPIRES_IN,
         )
 
     @staticmethod
@@ -330,6 +365,7 @@ class AuthService:
         """Initiate password reset using Email ONLY (v3.2)."""
         user_repo = UserRepository()
         from app.services.registration_service import RegistrationService
+
         normalized_id = await RegistrationService.resolve_identifier(email)
 
         # Verify user exists and get target email
@@ -337,14 +373,16 @@ class AuthService:
 
         # Proceed with generation using target_email
         otp_service = OTPService()
-        otp = await otp_service.generate_otp(normalized_id, purpose="password_reset", email=target_email)
+        otp = await otp_service.generate_otp(
+            normalized_id, purpose="password_reset", email=target_email
+        )
 
         await AuditService.log_action(
-            actor_id=normalized_id, # Use normalized_id as actor_id for consistency with lookup
+            actor_id=normalized_id,  # Use normalized_id as actor_id for consistency with lookup
             action_type="PASSWORD_RESET_OTP_REQUESTED",
             resource="AUTH",
             resource_id=normalized_id,
-            details={"email": target_email}
+            details={"email": target_email},
         )
 
         return True
@@ -354,8 +392,12 @@ class AuthService:
         """Verify the 6-digit PIN and return a temporary reset token."""
         user_repo = UserRepository()
         # Normalize
-        normalized_id = user_id.strip().upper() if (user_id[0].isdigit() or user_id.upper().startswith("FAC")) else user_id.strip()
-        
+        normalized_id = (
+            user_id.strip().upper()
+            if (user_id[0].isdigit() or user_id.upper().startswith("FAC"))
+            else user_id.strip()
+        )
+
         user_data = await user_repo.get_by_id(normalized_id)
         if not user_data:
             user_data = await user_repo.get_user_by_roll_number(normalized_id)
@@ -371,19 +413,19 @@ class AuthService:
                 action_type="OTP_VERIFICATION_SUCCESS",
                 resource="AUTH",
                 resource_id=primary_id,
-                details={"purpose": "password_reset"}
+                details={"purpose": "password_reset"},
             )
             return create_access_token(
                 data={"sub": primary_id, "type": "password_reset_action"},
-                expires_delta=timedelta(minutes=15)
+                expires_delta=timedelta(minutes=15),
             )
-            
+
         await AuditService.log_action(
             actor_id=primary_id,
             action_type="OTP_VERIFICATION_FAILED",
             resource="AUTH",
             resource_id=primary_id,
-            details={"purpose": "password_reset"}
+            details={"purpose": "password_reset"},
         )
         return None
 
@@ -410,7 +452,7 @@ class AuthService:
                 action_type="PASSWORD_RESET_COMPLETED",
                 resource="AUTH",
                 resource_id=user_id,
-                details={}
+                details={},
             )
             return True
         except Exception as e:
@@ -420,6 +462,6 @@ class AuthService:
                 action_type="PASSWORD_RESET_COMPLETION_FAILED",
                 resource="AUTH",
                 resource_id="UNKNOWN",
-                details={"error": str(e)}
+                details={"error": str(e)},
             )
             return False

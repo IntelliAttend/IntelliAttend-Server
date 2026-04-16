@@ -9,10 +9,12 @@ from datetime import datetime
 from typing import Any
 
 from google.cloud.firestore import FieldFilter
+
 from app.core.firebase import db
 from app.services.schedule_service import ScheduleService
 
 logger = logging.getLogger(__name__)
+
 
 class StudentService:
     @staticmethod
@@ -29,7 +31,7 @@ class StudentService:
         # 2. Document Recovery via Email
         student_ref = db.collection("students").document(email)
         student_doc = await student_ref.get()
- 
+
         if not student_doc.exists:
             # Fallback for legacy uppercase records
             legacy_ref = db.collection("students").document(student_id.strip().upper())
@@ -45,7 +47,9 @@ class StudentService:
         student_data = student_doc.to_dict()
 
         if not student_data.get("profile_pic_url"):
-            student_data["profile_pic_url"] = f"https://api.dicebear.com/7.x/identicon/svg?seed={email}"
+            student_data["profile_pic_url"] = (
+                f"https://api.dicebear.com/7.x/identicon/svg?seed={email}"
+            )
 
         section_id = student_data.get("section_id")
 
@@ -68,9 +72,12 @@ class StudentService:
         schedule = []
         if section_id:
             day_name = ScheduleService._get_day_name(datetime.now())
-            slots_stream = db.collection("timetable_slots") \
-                .where(filter=FieldFilter("section_id", "==", section_id)) \
-                .where(filter=FieldFilter("day", "==", day_name)).stream()
+            slots_stream = (
+                db.collection("timetable_slots")
+                .where(filter=FieldFilter("section_id", "==", section_id))
+                .where(filter=FieldFilter("day", "==", day_name))
+                .stream()
+            )
 
             slot_docs = [doc async for doc in slots_stream]
 
@@ -79,8 +86,10 @@ class StudentService:
                 # Use bulk fetch logic or parallel relations
                 rel_tasks = {
                     "subj": db.collection("subjects").document(data.get("subject_id", "")).get(),
-                    "room": db.collection("classrooms").document(data.get("classroom_id", "")).get(),
-                    "fac": db.collection("faculty").document(data.get("faculty_id", "")).get()
+                    "room": db.collection("classrooms")
+                    .document(data.get("classroom_id", ""))
+                    .get(),
+                    "fac": db.collection("faculty").document(data.get("faculty_id", "")).get(),
                 }
                 r_keys = list(rel_tasks.keys())
                 r_vals = await asyncio.gather(*rel_tasks.values(), return_exceptions=True)
@@ -98,7 +107,7 @@ class StudentService:
                     "end_time": data.get("end_time"),
                     "subject": get_val("subj", "name", data.get("subject_id")),
                     "room": get_val("room", "room_number", data.get("classroom_id")),
-                    "faculty": get_val("fac", "name", "Unknown Faculty")
+                    "faculty": get_val("fac", "name", "Unknown Faculty"),
                 }
 
             if slot_docs:
@@ -110,8 +119,7 @@ class StudentService:
         # 4. State Calculation (Ongoing Class)
         current_time = datetime.now().strftime("%H:%M")
         student_data["ongoing_class"] = next(
-            (s for s in schedule if s["start_time"] <= current_time <= s["end_time"]),
-            None
+            (s for s in schedule if s["start_time"] <= current_time <= s["end_time"]), None
         )
 
         return student_data
@@ -121,7 +129,12 @@ class StudentService:
         """Fetch student by roll number (Secondary lookup)."""
         normalized_roll = roll_number.strip().upper()
         # Query by field, not Doc ID
-        docs = db.collection("students").where(filter=FieldFilter("roll_number", "==", normalized_roll)).limit(1).stream()
+        docs = (
+            db.collection("students")
+            .where(filter=FieldFilter("roll_number", "==", normalized_roll))
+            .limit(1)
+            .stream()
+        )
         async for doc in docs:
             data = doc.to_dict()
             data["email_id"] = doc.id

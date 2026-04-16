@@ -6,20 +6,24 @@ import sys
 sys.path.append(os.getcwd())
 
 from google.cloud.firestore import FieldFilter
+
 from app.core.firebase import db
+
 
 async def delete_classes():
     faculty_email = "fac99@mrcet.ac.in"
     faculty_id = "FAC99"
-    
+
     print(f"🧹 Deleting AI and FSD classes for {faculty_email}...")
 
     # 1. Delete Timetable Slots
     slots_ref = db.collection("timetable_slots")
-    
+
     # We know some IDs, but let's query to be safe
     deleted_slots = 0
-    async for doc in slots_ref.where(filter=FieldFilter("faculty_emails", "array_contains", faculty_email)).stream():
+    async for doc in slots_ref.where(
+        filter=FieldFilter("faculty_emails", "array_contains", faculty_email)
+    ).stream():
         data = doc.to_dict()
         subj = str(data.get("subject_id", "")).upper()
         # Check for AI or FSD (or the test ID we found earlier)
@@ -31,7 +35,9 @@ async def delete_classes():
     # 2. Delete Live Sessions
     sessions_ref = db.collection("sessions")
     deleted_sessions = 0
-    async for doc in sessions_ref.where(filter=FieldFilter("faculty_email", "==", faculty_email)).stream():
+    async for doc in sessions_ref.where(
+        filter=FieldFilter("faculty_email", "==", faculty_email)
+    ).stream():
         data = doc.to_dict()
         course_id = str(data.get("course_id", "")).upper()
         if any(x in course_id for x in ["AI", "FSD"]):
@@ -49,10 +55,11 @@ async def delete_classes():
             await courses_ref.document(cid).delete()
             deleted_courses += 1
 
-    print(f"\n✅ Cleanup Complete:")
+    print("\n✅ Cleanup Complete:")
     print(f"   - Slots deleted: {deleted_slots}")
     print(f"   - Sessions deleted: {deleted_sessions}")
     print(f"   - Courses deleted: {deleted_courses}")
+
 
 if __name__ == "__main__":
     asyncio.run(delete_classes())

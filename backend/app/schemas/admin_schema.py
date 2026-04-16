@@ -2,7 +2,6 @@
 Admin API Schemas - Onboarding and Management
 """
 
-
 from pydantic import BaseModel, Field
 
 
@@ -17,6 +16,7 @@ class DepartmentBase(BaseModel):
 
 class BlockCreate(BaseModel):
     """Schema for creating a physical block"""
+
     block_id: str = Field(..., pattern="^[a-z0-9_]+$")
     campus_id: str
     name: str
@@ -28,6 +28,7 @@ class BlockCreate(BaseModel):
 
 class SectionCreate(BaseModel):
     """Schema for academic sections"""
+
     section_id: str = Field(..., pattern="^[a-z0-9_]+$")
     department_id: str
     campus_id: str
@@ -40,6 +41,7 @@ class SectionCreate(BaseModel):
 
 class SubjectCreate(BaseModel):
     """Schema for academic subjects"""
+
     subject_id: str = Field(..., description="Unique subject code")
     name: str
     short_name: str | None = None
@@ -121,6 +123,7 @@ class RoomOnboarding(BaseModel):
 
 class DatabaseSnapshot(BaseModel):
     """Full database snapshot for admin overview"""
+
     campuses: list[dict]
     departments: list[dict]
     blocks: list[dict]
@@ -134,11 +137,13 @@ class DatabaseSnapshot(BaseModel):
 
 class DeviceSwapRequest(BaseModel):
     """Schema for permitting a device swap"""
+
     identifier: str = Field(..., description="Roll number or Email ID of the user")
 
 
 class AcademicAssignmentRequest(BaseModel):
     """Schema for assigning faculty to a section/subject"""
+
     faculty_id: str
     subject_id: str
     section_id: str
@@ -147,6 +152,7 @@ class AcademicAssignmentRequest(BaseModel):
 
 class SubstitutionRequest(BaseModel):
     """Schema for a date-specific faculty substitution"""
+
     slot_id: str
     date: str  # YYYY-MM-DD
     substitute_id: str
@@ -155,6 +161,7 @@ class SubstitutionRequest(BaseModel):
 
 class CancellationRequest(BaseModel):
     """Schema for a date-specific class cancellation"""
+
     slot_id: str
     date: str  # YYYY-MM-DD
     reason: str = "Class Cancelled"
@@ -162,5 +169,6 @@ class CancellationRequest(BaseModel):
 
 class SmartBoardStatusUpdate(BaseModel):
     """Schema for updating SmartBoard hardware status (Approve, Flag, etc.)"""
+
     status: str = Field(..., pattern="^(ACTIVE|FLAGGED|MAINTENANCE|PENDING_REPLACEMENT)$")
     reason: str | None = None

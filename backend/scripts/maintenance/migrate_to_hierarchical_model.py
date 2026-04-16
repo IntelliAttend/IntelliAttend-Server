@@ -4,7 +4,7 @@ Upgrades existing flat classroom data to Campus → Building → Floor → Room 
 
 SAFE EXECUTION:
 1. Dry-run mode (--dry-run): Preview changes without writing to database
-2. Backup mode: Automatically creates JSON backups before migration  
+2. Backup mode: Automatically creates JSON backups before migration
 3. Rollback capability: Can restore from backup if needed
 
 Usage:
@@ -12,6 +12,7 @@ Usage:
     python scripts/migrate_to_hierarchical_model.py --execute  # Execute migration
     python scripts/migrate_to_hierarchical_model.py --rollback # Restore from backup
 """
+
 import argparse
 import json
 import os
@@ -71,7 +72,7 @@ MRCET_CAMPUS_CONFIG = {
         {"latitude": 17.5551, "longitude": 78.5600},
         # Polygon auto-closes in schema validator
     ],
-    "radius_meters": 800
+    "radius_meters": 800,
 }
 
 # CI Block Configuration
@@ -82,19 +83,30 @@ CI_BLOCK_CONFIG = {
     "campus_id": "mrcet_main",
     "center_lat": 17.5563,  # Same as campus for now
     "center_lng": 78.5616,
-    "radius_meters": 100
+    "radius_meters": 100,
 }
 
 # Floor Configuration
 FLOORS = [
-    {"floor_id": "floor_ci_ground", "building_id": "building_ci_block", "floor_number": 0, "name": "Ground Floor"},
-    {"floor_id": "floor_ci_first", "building_id": "building_ci_block", "floor_number": 1, "name": "First Floor"}
+    {
+        "floor_id": "floor_ci_ground",
+        "building_id": "building_ci_block",
+        "floor_number": 0,
+        "name": "Ground Floor",
+    },
+    {
+        "floor_id": "floor_ci_first",
+        "building_id": "building_ci_block",
+        "floor_number": 1,
+        "name": "First Floor",
+    },
 ]
 
 
 # ============================================================================
 # BACKUP FUNCTIONS
 # ============================================================================
+
 
 def backup_collection(collection_name: str) -> str:
     """Backup a Firestore collection to JSON"""
@@ -106,7 +118,7 @@ def backup_collection(collection_name: str) -> str:
     for doc in docs:
         backup_data[doc.id] = doc.to_dict()
 
-    with open(backup_file, 'w') as f:
+    with open(backup_file, "w") as f:
         json.dump(backup_data, f, indent=2, default=str)
 
     print(f"✅ Backed up {len(backup_data)} documents from '{collection_name}' to {backup_file}")
@@ -139,6 +151,7 @@ def restore_collection(backup_file: str, collection_name: str):
 # MIGRATION FUNCTIONS
 # ============================================================================
 
+
 async def create_campus(dry_run: bool = True):
     """Create MRCET campus entity"""
     print("\n📍 Creating Campus Entity...")
@@ -154,18 +167,19 @@ async def create_campus(dry_run: bool = True):
         campus_size_acres=MRCET_CAMPUS_CONFIG["campus_size_acres"],
         timezone=MRCET_CAMPUS_CONFIG["timezone"],
         center_coordinates=Coordinate(
-            latitude=MRCET_CAMPUS_CONFIG["center_lat"],
-            longitude=MRCET_CAMPUS_CONFIG["center_lng"]
+            latitude=MRCET_CAMPUS_CONFIG["center_lat"], longitude=MRCET_CAMPUS_CONFIG["center_lng"]
         ),
         boundary_polygon=BoundaryPolygon(
             coordinates=[Coordinate(**coord) for coord in MRCET_CAMPUS_CONFIG["boundary_polygon"]]
         ),
-        radius_meters=MRCET_CAMPUS_CONFIG["radius_meters"]
+        radius_meters=MRCET_CAMPUS_CONFIG["radius_meters"],
     )
 
     if dry_run:
         print(f"   [DRY RUN] Would create campus: {campus.name}")
-        print(f"   - Center: ({campus.center_coordinates.latitude}, {campus.center_coordinates.longitude})")
+        print(
+            f"   - Center: ({campus.center_coordinates.latitude}, {campus.center_coordinates.longitude})"
+        )
         print(f"   - Polygon vertices: {len(campus.boundary_polygon.coordinates)}")
     else:
         campus_id = await CampusService.create_campus(campus, created_by="migration_script")
@@ -182,16 +196,17 @@ async def create_buildings(dry_run: bool = True):
         name=CI_BLOCK_CONFIG["name"],
         building_code=CI_BLOCK_CONFIG["building_code"],
         center_coordinates=Coordinate(
-            latitude=CI_BLOCK_CONFIG["center_lat"],
-            longitude=CI_BLOCK_CONFIG["center_lng"]
+            latitude=CI_BLOCK_CONFIG["center_lat"], longitude=CI_BLOCK_CONFIG["center_lng"]
         ),
-        radius_meters=CI_BLOCK_CONFIG["radius_meters"]
+        radius_meters=CI_BLOCK_CONFIG["radius_meters"],
     )
 
     if dry_run:
         print(f"   [DRY RUN] Would create building: {building.name}")
         print(f"   - Campus: {building.campus_id}")
-        print(f"   - Center: ({building.center_coordinates.latitude}, {building.center_coordinates.longitude})")
+        print(
+            f"   - Center: ({building.center_coordinates.latitude}, {building.center_coordinates.longitude})"
+        )
     else:
         building_id = await BuildingService.create_building(building, created_by="migration_script")
         print(f"   ✅ Created building: {building_id}")
@@ -206,7 +221,7 @@ async def create_floors(dry_run: bool = True):
             floor_id=floor_config["floor_id"],
             building_id=floor_config["building_id"],
             floor_number=floor_config["floor_number"],
-            name=floor_config["name"]
+            name=floor_config["name"],
         )
 
         if dry_run:
@@ -242,7 +257,7 @@ def migrate_classrooms(dry_run: bool = True):
             "campus_id": "mrcet_main",
             "building_id": "building_ci_block",
             "floor_id": floor_id,
-            "updated_at": firestore.SERVER_TIMESTAMP
+            "updated_at": firestore.SERVER_TIMESTAMP,
         }
 
         if dry_run:
@@ -274,8 +289,11 @@ def migrate_infrastructure(dry_run: bool = True):
 # MAIN EXECUTION
 # ============================================================================
 
+
 async def main():
-    parser = argparse.ArgumentParser(description="Migrate IntelliAttend to hierarchical spatial model")
+    parser = argparse.ArgumentParser(
+        description="Migrate IntelliAttend to hierarchical spatial model"
+    )
     parser.add_argument("--dry-run", action="store_true", help="Preview changes without executing")
     parser.add_argument("--execute", action="store_true", help="Execute migration")
     parser.add_argument("--rollback", type=str, help="Rollback from backup file")
@@ -325,4 +343,5 @@ async def main():
 
 if __name__ == "__main__":
     import asyncio
+
     asyncio.run(main())

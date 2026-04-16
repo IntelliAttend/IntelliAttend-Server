@@ -1,4 +1,3 @@
-
 import asyncio
 import os
 import sys
@@ -19,6 +18,7 @@ async def check():
             print(f"  - {doc.id}")
             data = doc.to_dict()
             print(f"    Data keys: {list(data.keys())}")
+
 
 if __name__ == "__main__":
     asyncio.run(check())

@@ -6,8 +6,8 @@ Handles Floor CRUD operations
 from typing import Any
 
 from google.cloud import firestore
+from google.cloud.firestore import SERVER_TIMESTAMP, FieldFilter
 
-from google.cloud.firestore import FieldFilter, SERVER_TIMESTAMP
 from app.core.firebase import db
 from app.schemas.campus_schema import AuditAction, FloorCreate, FloorUpdate
 from app.services.building_service import BuildingService
@@ -54,7 +54,11 @@ class FloorService:
         if doc.exists:
             data = doc.to_dict()
             # Count rooms on this floor
-            rooms = db.collection("rooms").where(filter=FieldFilter("floor_id", "==", floor_id)).stream()
+            rooms = (
+                db.collection("rooms")
+                .where(filter=FieldFilter("floor_id", "==", floor_id))
+                .stream()
+            )
             count = 0
             async for _ in rooms:
                 count += 1
@@ -70,7 +74,7 @@ class FloorService:
         query = db.collection(FloorService.COLLECTION)
 
         if building_id:
-            query = query.where(filter=FieldFilter("building_id", "==", building_id) )
+            query = query.where(filter=FieldFilter("building_id", "==", building_id))
         if status:
             query = query.where(filter=FieldFilter("status", "==", status))
 
@@ -79,7 +83,9 @@ class FloorService:
         async for doc in docs:
             data = doc.to_dict()
             # Add room count
-            rooms = db.collection("rooms").where(filter=FieldFilter("floor_id", "==", doc.id)).stream()
+            rooms = (
+                db.collection("rooms").where(filter=FieldFilter("floor_id", "==", doc.id)).stream()
+            )
             count = 0
             async for _ in rooms:
                 count += 1
@@ -155,4 +161,3 @@ class FloorService:
         async for doc in docs:
             results.append(doc.to_dict())
         return results
-

@@ -13,5 +13,6 @@ async def run():
     async for doc in db.collection("timetable_slots").limit(3).stream():
         print(f"ID: {doc.id}, Data: {doc.to_dict()}")
 
+
 if __name__ == "__main__":
     asyncio.run(run())

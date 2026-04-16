@@ -6,10 +6,10 @@ package user;
 service UserService {
   // Get detailed user profile data after authentication
   rpc GetUserProfile(UserRequest) returns (UserProfileResponse) {}
-  
+
   // Verify user role (internal check)
   rpc VerifyRole(RoleVerificationRequest) returns (RoleVerificationResponse) {}
-  
+
   // Sync mobile data for a student (today's schedule, assigned room beacons)
   rpc SyncMobileData(UserRequest) returns (SyncMobileDataResponse) {}
 }

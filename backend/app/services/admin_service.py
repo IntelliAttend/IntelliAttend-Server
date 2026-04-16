@@ -4,12 +4,12 @@ Handles Institutions (Campuses), Departments, and User Onboarding
 """
 
 import logging
+from datetime import datetime
 from typing import Any
 
-from datetime import datetime
-from google.cloud.firestore import FieldFilter, SERVER_TIMESTAMP, Increment
+from google.cloud.firestore import SERVER_TIMESTAMP, FieldFilter, Increment
+
 from app.core.firebase import db
-from app.services.audit_service import AuditService
 from app.schemas.admin_schema import (
     BlockCreate,
     DepartmentCreate,
@@ -20,19 +20,20 @@ from app.schemas.admin_schema import (
     StudentOnboarding,
     SubjectCreate,
 )
+from app.services.audit_service import AuditService
 
 logger = logging.getLogger(__name__)
 
 
 class AdminService:
-    """ Service for administrative onboarding tasks """
+    """Service for administrative onboarding tasks"""
 
     COLLECTION_DEPTS = "departments"
     COLLECTION_INSTS = "campuses"  # Reusing campuses for Institutions
 
     @staticmethod
     async def create_department(dept: DepartmentCreate) -> str:
-        """ Register a new academic department """
+        """Register a new academic department"""
         dept_dict = dept.model_dump()
         dept_dict["status"] = "ACTIVE"
         dept_dict["created_at"] = SERVER_TIMESTAMP
@@ -46,7 +47,7 @@ class AdminService:
 
     @staticmethod
     async def list_departments(institution_id: str | None = None) -> list[dict[str, Any]]:
-        """ List all departments, optionally for a specific institution """
+        """List all departments, optionally for a specific institution"""
         query = db.collection(AdminService.COLLECTION_DEPTS)
         if institution_id:
             query = query.where(filter=FieldFilter("institution_id", "==", institution_id))
@@ -59,7 +60,7 @@ class AdminService:
 
     @staticmethod
     async def create_block(data: BlockCreate) -> str:
-        """ Register a physical block within a campus """
+        """Register a physical block within a campus"""
         block_data = data.model_dump()
         block_data["created_at"] = SERVER_TIMESTAMP
         await db.collection("blocks").document(data.block_id).set(block_data)
@@ -68,7 +69,7 @@ class AdminService:
 
     @staticmethod
     async def create_section(data: SectionCreate) -> str:
-        """ Register an academic section """
+        """Register an academic section"""
         section_data = data.model_dump()
         section_data["created_at"] = SERVER_TIMESTAMP
         await db.collection("sections").document(data.section_id).set(section_data)
@@ -77,7 +78,7 @@ class AdminService:
 
     @staticmethod
     async def create_subject(data: SubjectCreate) -> str:
-        """ Register a course/subject """
+        """Register a course/subject"""
         subject_data = data.model_dump()
         subject_data["created_at"] = SERVER_TIMESTAMP
         await db.collection("subjects").document(data.subject_id).set(subject_data)
@@ -86,7 +87,7 @@ class AdminService:
 
     @staticmethod
     async def onboard_institution(data: InstitutionOnboarding) -> str:
-        """ 
+        """
         Simplified onboarding of an institution.
         Creates a new Campus record.
         """
@@ -116,7 +117,7 @@ class AdminService:
             "boundary_polygon": {"coordinates": placeholder_poly},
             "radius_meters": data.radius,
             "created_at": SERVER_TIMESTAMP,
-            "updated_at": SERVER_TIMESTAMP
+            "updated_at": SERVER_TIMESTAMP,
         }
 
         await db.collection(AdminService.COLLECTION_INSTS).document(campus_id).set(campus_data)
@@ -125,14 +126,14 @@ class AdminService:
 
     @staticmethod
     async def onboard_student(data: StudentOnboarding) -> str:
-        """ 
+        """
         Onboard a student: Creates user and student record.
         Verification: Ensures section_id exists.
         """
         # 0. Academic Integrity Check
         section_ref = db.collection("sections").document(data.section_id)
         if not (await section_ref.get()).exists:
-             raise ValueError(f"Section {data.section_id} does not exist.")
+            raise ValueError(f"Section {data.section_id} does not exist.")
 
         # 1. Create User Record (Auth)
         user_data = {
@@ -140,7 +141,7 @@ class AdminService:
             "name": data.name,
             "role": "student",
             "created_at": SERVER_TIMESTAMP,
-            "updated_at": SERVER_TIMESTAMP
+            "updated_at": SERVER_TIMESTAMP,
         }
         await db.collection("users").document(data.email).set(user_data)
 
@@ -151,25 +152,26 @@ class AdminService:
 
         await db.collection("students").document(data.roll_number).set(student_data)
         logger.info(f"Student onboarded: {data.roll_number}")
-        
+
         # 3. Update Section Count
         await section_ref.update({"students_count": Increment(1)})
-        
+
         return data.roll_number
 
     @staticmethod
     async def onboard_faculty(data: FacultyOnboarding) -> str:
-        """ 
+        """
         Onboard a faculty member.
         Verification: Ensures department_id exists.
         """
-        from app.services.faculty_service import FacultyService
         import asyncio
+
+        from app.services.faculty_service import FacultyService
 
         # 0. Integrity Check
         dept_ref = db.collection("departments").document(data.department_id)
         if not (await dept_ref.get()).exists:
-             raise ValueError(f"Department {data.department_id} does not exist.")
+            raise ValueError(f"Department {data.department_id} does not exist.")
 
         user_data = {
             "email": data.email,
@@ -178,13 +180,13 @@ class AdminService:
             "department_id": data.department_id,
             "designation": data.designation,
             "created_at": SERVER_TIMESTAMP,
-            "updated_at": SERVER_TIMESTAMP
+            "updated_at": SERVER_TIMESTAMP,
         }
         await db.collection("users").document(data.email).set(user_data)
-        
+
         # Phase 4.1: Pre-compute timetable view (Background task)
         asyncio.create_task(FacultyService.rebuild_timetable_view(data.email, persist=True))
-        
+
         logger.info(f"Faculty onboarded and view rebuild triggered: {data.email}")
         return data.email
 
@@ -196,9 +198,9 @@ class AdminService:
         - Checks faculty availability.
         - Enforces Room Capacity vs Section Size.
         """
-        from app.services.schedule_service import ScheduleService
         from app.services.academic_assignment_service import AcademicAssignmentService
-        
+        from app.services.schedule_service import ScheduleService
+
         room_id = data["classroom_id"]
         section_id = data["section_id"]
         faculty_emails = data.get("faculty_emails", [])
@@ -208,6 +210,7 @@ class AdminService:
 
         # 0. Resolve Tenant & Config
         from app.services.config_service import ConfigService
+
         # Derive tenant from classroom or section (for now room is more authoritative for capacity)
         room_doc = await db.collection("rooms").document(room_id).get()
         tenant_id = room_doc.to_dict().get("institution_id") if room_doc.exists else "default"
@@ -221,7 +224,9 @@ class AdminService:
             logger.warning(error_msg)
             # Use dynamic safety margin (e.g. 1.2 for 120%)
             if cap_check["utilization_rate"] > (max_margin * 100):
-                 raise ValueError(f"Room {room_id} is severely undersized for this section. Limit: {max_margin * 100}%. Current: {cap_check['utilization_rate']:.1f}%")
+                raise ValueError(
+                    f"Room {room_id} is severely undersized for this section. Limit: {max_margin * 100}%. Current: {cap_check['utilization_rate']:.1f}%"
+                )
 
         # 2. Conflict Detection: Room
         if not await ScheduleService.check_room_availability(room_id, day, start, end):
@@ -230,13 +235,15 @@ class AdminService:
         # 3. Conflict Detection: Faculty
         for email in faculty_emails:
             if not await ScheduleService.check_faculty_availability(email, day, start, end):
-                 raise ValueError(f"Faculty {email} is already teaching another class during this time.")
+                raise ValueError(
+                    f"Faculty {email} is already teaching another class during this time."
+                )
 
         # 4. Success: Create Slot
         slot_id = f"{day[:3].upper()}_{start.replace(':','')}_{section_id}".lower()
         data["created_at"] = SERVER_TIMESTAMP
         await db.collection("timetable_slots").document(slot_id).set(data)
-        
+
         return slot_id
 
     @staticmethod
@@ -245,14 +252,15 @@ class AdminService:
         Create a reusable slot template (e.g. P1, Lab Block).
         """
         template_id = data.get("template_code", f"tpl_{data['start_time'].replace(':','')}").lower()
-        template_ref = db.collection("campuses").document(tenant_id).collection("slot_templates").document(template_id)
-        
-        await template_ref.set({
-            **data,
-            "tenant_id": tenant_id,
-            "created_at": SERVER_TIMESTAMP
-        })
-        
+        template_ref = (
+            db.collection("campuses")
+            .document(tenant_id)
+            .collection("slot_templates")
+            .document(template_id)
+        )
+
+        await template_ref.set({**data, "tenant_id": tenant_id, "created_at": SERVER_TIMESTAMP})
+
         logger.info("📐 Slot Template Created: %s for %s", template_id, tenant_id)
         return template_id
 
@@ -263,18 +271,18 @@ class AdminService:
         """
         templates_ref = db.collection("campuses").document(tenant_id).collection("slot_templates")
         docs = templates_ref.stream()
-        
+
         return [{"id": d.id, **d.to_dict()} async for d in docs]
 
     @staticmethod
     async def register_room_complete(data: RoomOnboarding) -> str:
-        """ Register a room with full infrastructure details """
+        """Register a room with full infrastructure details"""
         import secrets
-        
+
         # Generate a unique room secret for deterministic handshake (v4.1)
         # This will be shared with the SmartBoard during sync.
         room_secret = secrets.token_hex(32)
-        
+
         room_data = {
             "room_id": data.room_id,
             "building": data.building,
@@ -283,15 +291,15 @@ class AdminService:
             "location": {
                 "latitude": data.latitude,
                 "longitude": data.longitude,
-                "campus_id": data.institution_id
+                "campus_id": data.institution_id,
             },
             "infrastructure": {
                 "wifi_bssids": [b.lower() for b in data.wifi_bssids],
-                "bluetooth_beacons": data.ble_beacons
+                "bluetooth_beacons": data.ble_beacons,
             },
             "room_secret": room_secret,
             "status": "active",
-            "created_at": SERVER_TIMESTAMP
+            "created_at": SERVER_TIMESTAMP,
         }
 
         await db.collection("rooms").document(data.room_id).set(room_data)
@@ -304,9 +312,11 @@ class AdminService:
                 "bssid": bssid.lower(),
                 "room_id": data.room_id,
                 "status": "ACTIVE",
-                "created_at": SERVER_TIMESTAMP
+                "created_at": SERVER_TIMESTAMP,
             }
-            await db.collection("infrastructure_wifi").document(bssid.lower().replace(":", "")).set(wifi_doc)
+            await db.collection("infrastructure_wifi").document(bssid.lower().replace(":", "")).set(
+                wifi_doc
+            )
 
         logger.info(f"Room and infrastructure registered: {data.room_id}")
 
@@ -316,35 +326,37 @@ class AdminService:
         HARD RECOVERY: Senior Admin action to completely wipe a user's device binding.
         Used when a device is lost, stolen, or compromised.
         """
-        from app.services.security_alert_service import SecurityAlertService
         from app.schemas.security_schema import SecurityEventCreate
-        
+        from app.services.security_alert_service import SecurityAlertService
+
         # 1. Standardize identifier (Emails are primary doc IDs)
         target_id = identifier.strip().lower()
-        
+
         user_ref = db.collection("users").document(target_id)
         user_doc = await user_ref.get()
         if not user_doc.exists:
             return False
 
         # 2. Wipe Binding
-        await user_ref.update({
-            "device_id": None,
-            "last_registration_at": None,
-            "permit_swap": True, # Allow immediate re-reg
-            "updated_at": SERVER_TIMESTAMP
-        })
+        await user_ref.update(
+            {
+                "device_id": None,
+                "last_registration_at": None,
+                "permit_swap": True,  # Allow immediate re-reg
+                "updated_at": SERVER_TIMESTAMP,
+            }
+        )
 
         # 3. Audit Trail
         alert_event = SecurityEventCreate(
-            event_type="UNAUTHORIZED_ACCESS", # Re-used as a 'Manual Override' type
+            event_type="UNAUTHORIZED_ACCESS",  # Re-used as a 'Manual Override' type
             user_id=target_id,
             description=f"ADMIN FORCE CLEAR: Device binding wiped by {actor_id}. Reason: {reason}",
             severity="MEDIUM",
-            metadata={"actor": actor_id, "action": "FORCE_CLEAR"}
+            metadata={"actor": actor_id, "action": "FORCE_CLEAR"},
         )
         await SecurityAlertService.log_and_notify(alert_event)
-        
+
         logger.info("🛠️ Force Clear: Device binding wiped for %s by Admin %s", target_id, actor_id)
         return True
 
@@ -354,29 +366,32 @@ class AdminService:
         Institutional Audit: List all security violations for the Admin Dashboard.
         """
         from app.services.security_alert_service import SecurityAlertService
+
         return await SecurityAlertService.list_events(limit, unresolved_only)
 
     @staticmethod
     async def permit_device_swap(identifier: str, actor_id: str) -> bool:
-        """ 
+        """
         Administrative Action: Permits a device migration by clearing binding and bypassing cooldown.
         """
         from datetime import timedelta
-        
+
         # 1. Standardize identifier
         target_id = identifier.strip().lower()
         if "@mrcet.ac.in" in target_id and not target_id.endswith("@mrcet.ac.in"):
-             pass # Fallback for Roll Numbers
+            pass  # Fallback for Roll Numbers
         elif "@" not in target_id:
-             target_id = target_id.lower() # Roll number
-        
+            target_id = target_id.lower()  # Roll number
+
         # In v4.0, 'users' collection is the source of truth for bindings
         user_ref = db.collection("users").document(target_id)
         user_doc = await user_ref.get()
-        
+
         if not user_doc.exists:
             # Try searching by email field if identifier was a roll number
-            query = db.collection("users").where(filter=FieldFilter("email", "==", target_id)).limit(1)
+            query = (
+                db.collection("users").where(filter=FieldFilter("email", "==", target_id)).limit(1)
+            )
             docs = [d async for d in query.stream()]
             if docs:
                 user_ref = docs[0].reference
@@ -386,7 +401,7 @@ class AdminService:
         # 2. Reset Binding and Set Bypass Flag
         # Cooldown is bypassed by setting bypass_cooldown_until to 1 hour in the future
         bypass_expiry = datetime.utcnow() + timedelta(hours=1)
-        
+
         update_payload = {
             "device_fingerprint": None,
             "device_id": None,
@@ -394,26 +409,31 @@ class AdminService:
             "device_model": None,
             "is_registered": False,
             "bypass_cooldown_until": bypass_expiry,
-            "updated_at": SERVER_TIMESTAMP
+            "updated_at": SERVER_TIMESTAMP,
         }
-        
+
         await user_ref.update(update_payload)
-        
+
         # 3. Log Audit
         await AuditService.log_action(
             actor_id=actor_id,
             action_type="ADMIN_PERMIT_DEVICE_SWAP",
             resource="USER",
             resource_id=target_id,
-            details={"bypass_expiry": bypass_expiry.isoformat()}
+            details={"bypass_expiry": bypass_expiry.isoformat()},
         )
-        
-        logger.info("🛠️ Admin %s PERMITTED device swap for %s (Until: %s)", actor_id, target_id, bypass_expiry)
+
+        logger.info(
+            "🛠️ Admin %s PERMITTED device swap for %s (Until: %s)",
+            actor_id,
+            target_id,
+            bypass_expiry,
+        )
         return True
 
     @staticmethod
     async def get_snapshot() -> dict[str, Any]:
-        """ Fetch a full snapshot of the enterprise hierarchy """
+        """Fetch a full snapshot of the enterprise hierarchy"""
         snapshot = {
             "campuses": [doc.to_dict() async for doc in db.collection("campuses").stream()],
             "departments": [doc.to_dict() async for doc in db.collection("departments").stream()],
@@ -424,39 +444,50 @@ class AdminService:
             # list_documents is not available on AsyncCollectionReference in some versions or mapped differently
             # For simplicity and correctness with AsyncClient, we stream and count
             "students_count": len([d async for d in db.collection("students").stream()]),
-            "faculty_count": len([doc async for doc in db.collection("users").where(filter=FieldFilter("role", "==", "faculty")).stream()]),
-            "wifi_count": len([d async for d in db.collection("infrastructure_wifi").stream()])
+            "faculty_count": len(
+                [
+                    doc
+                    async for doc in db.collection("users")
+                    .where(filter=FieldFilter("role", "==", "faculty"))
+                    .stream()
+                ]
+            ),
+            "wifi_count": len([d async for d in db.collection("infrastructure_wifi").stream()]),
         }
         return snapshot
 
     @staticmethod
     async def list_smartboards(institution_id: str) -> list[dict]:
         """
-        List all hardware assigned to a specific college/campus. 
+        List all hardware assigned to a specific college/campus.
         Interfaces with SmartBoardService for hardware-level data.
         """
         from app.services.smartboard_service import SmartBoardService
+
         return await SmartBoardService.list_institutional_hardware(institution_id)
 
     @staticmethod
-    async def update_smartboard_status(device_id: str, status: str, admin_id: str, reason: str = None) -> bool:
+    async def update_smartboard_status(
+        device_id: str, status: str, admin_id: str, reason: str = None
+    ) -> bool:
         """
         Update the operational status of a SmartBoard (Approve, Flag, or Maintenance).
         """
         from app.services.smartboard_service import SmartBoardService
+
         doc_ref = db.collection(SmartBoardService.COLLECTION_NAME).document(device_id)
         doc = await doc_ref.get()
-        
+
         if not doc.exists:
             return False
-            
+
         update_payload = {
             "status": status,
             "status_reason": reason,
             "last_audit_by": admin_id,
-            "last_audit_at": SERVER_TIMESTAMP
+            "last_audit_at": SERVER_TIMESTAMP,
         }
-        
+
         await doc_ref.update(update_payload)
         logger.info("📐 SmartBoard %s Status Updated: %s by %s", device_id[:8], status, admin_id)
         return True

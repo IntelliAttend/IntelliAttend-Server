@@ -6,9 +6,9 @@ Endpoints for students to manage their device binding
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException
+from google.cloud.firestore import FieldFilter
 from pydantic import BaseModel, Field
 
-from google.cloud.firestore import FieldFilter
 from app.core.security import role_checker
 from app.schemas.auth_schema import UserProfile
 from app.services.device_service import DeviceService

@@ -25,7 +25,7 @@ This document outlines the finalized approach for Student and Faculty identity m
 
 *   **Process**: The Mobile App uses the **Firebase Authentication SDK** (`signInWithEmailAndPassword`) to authenticate directly with Firebase.
 *   **Token**: The app receives a **Firebase ID Token** (JWT signed by Google).
-*   **Zero-Trust Hardware Check**: 
+*   **Zero-Trust Hardware Check**:
     *   After a successful Firebase login, the Mobile App must send the `X-Device-ID` header with every request.
     *   The Backend (FastAPI) verifies the Firebase ID Token and then checks if the incoming `X-Device-ID` matches the `device_id` stored during Registration in Firestore.
     *   If the hardware does not match, the request is rejected, even if the Firebase token is valid.
@@ -36,7 +36,7 @@ This document outlines the finalized approach for Student and Faculty identity m
 **Purpose**: To terminate the session.
 
 *   **Process**: The Mobile App calls `Firebase.auth().signOut()`.
-*   **Effect**: The local session is cleared, and the Firebase ID Token is invalidated on the client. 
+*   **Effect**: The local session is cleared, and the Firebase ID Token is invalidated on the client.
 *   **Backend Sync**: Since we are "Firebase Only," the backend does not need a custom logout endpoint. The next time the app tries to use an old token, the Firebase Admin SDK on the server will reject it.
 
 ---

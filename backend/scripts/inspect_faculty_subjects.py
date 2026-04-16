@@ -17,5 +17,6 @@ async def run():
     async for doc in db.collection("subjects").limit(5).stream():
         print(f"ID: {doc.id}, Data: {doc.to_dict()}")
 
+
 if __name__ == "__main__":
     asyncio.run(run())

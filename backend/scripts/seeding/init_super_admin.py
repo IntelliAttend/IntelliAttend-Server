@@ -19,11 +19,7 @@ def create_super_admin(email, password, name="System Super Admin"):
         # Create Auth User
         uid = None
         try:
-            user = auth.create_user(
-                email=email,
-                password=password,
-                display_name=name
-            )
+            user = auth.create_user(email=email, password=password, display_name=name)
             uid = user.uid
             print(f"✅ Auth user created: {uid}")
         except auth.EmailAlreadyExistsError:
@@ -42,10 +38,10 @@ def create_super_admin(email, password, name="System Super Admin"):
             "name": name,
             "email": email,
             "role": UserRole.SUPER_ADMIN,
-            "permissions": ["*"], # Super admin has all permissions
+            "permissions": ["*"],  # Super admin has all permissions
             "created_at": firestore.SERVER_TIMESTAMP,
             "is_active": True,
-            "is_super_admin": True
+            "is_super_admin": True,
         }
 
         db.collection("users").document(email).set(user_data)
@@ -56,6 +52,7 @@ def create_super_admin(email, password, name="System Super Admin"):
 
     except Exception as e:
         print(f"❌ Error: {e}")
+
 
 if __name__ == "__main__":
     # Default credentials, in production these should be env vars or prompted

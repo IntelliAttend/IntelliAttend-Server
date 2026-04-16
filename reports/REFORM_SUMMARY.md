@@ -12,7 +12,7 @@ The IntelliAttend identity and communication ecosystem has been upgraded to an *
 *   **Unified Identity Schema:** Standardized all payloads to use a generic `user_id`, creating a professional and predictable API for mobile developers.
 
 ### 🔒 Hardware-Bound Sessions
-*   **Cryptographic Anchoring:** Every JWT now contains a `dhsh` (SHA-256 Device Hash). 
+*   **Cryptographic Anchoring:** Every JWT now contains a `dhsh` (SHA-256 Device Hash).
 *   **Header Enforcement:** The server strictly requires the `X-Device-ID` header on every request. If the header does not match the hash inside the token, the request is instantly rejected as a **Security Violation**.
 *   **Fingerprint Accuracy:** We achieved 100% data capture from physical devices, recording:
     *   **Chipset (Hardware):** e.g., MediaTek mt6771, Qualcomm qcom.

@@ -12,6 +12,7 @@ from app.repositories.user_repository import StudentRepository
 
 logger = logging.getLogger(__name__)
 
+
 class DeviceService:
     """
     Enhanced device binding service using repositories.
@@ -27,7 +28,7 @@ class DeviceService:
         if student_data:
             return {
                 "fingerprint": student_data.get("device_fingerprint"),
-                "device_id": student_data.get("device_id")
+                "device_id": student_data.get("device_id"),
             }
         return None
 
@@ -39,15 +40,16 @@ class DeviceService:
         if not registered_details or not registered_details.get("fingerprint"):
             # If no fingerprint is bound, we bind it now (First-use Trust)
             # In production, this is typically handled during the /register/complete phase
-            await self.student_repo.update(student_id, {"device_fingerprint": device_fingerprint_hash})
+            await self.student_repo.update(
+                student_id, {"device_fingerprint": device_fingerprint_hash}
+            )
             logger.info("First-time device binding for student %s", student_id)
             return True
 
         if registered_details.get("fingerprint") == device_fingerprint_hash:
             from app.core.firebase import SERVER_TIMESTAMP
-            await self.student_repo.update(
-                student_id, {"device_last_verified": SERVER_TIMESTAMP}
-            )
+
+            await self.student_repo.update(student_id, {"device_last_verified": SERVER_TIMESTAMP})
             return True
 
         return False
@@ -62,9 +64,12 @@ class DeviceService:
         # Check if account is already locked
         student_data = await self.student_repo.get_by_id(student_id)
         if student_data and student_data.get("account_status") == "LOCKED":
-             raise HTTPException(
+            raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
-                detail={"error_code": "ACCOUNT_LOCKED", "message": "Account is locked due to device mismatch. Please contact administrator or use Reset Protocol."}
+                detail={
+                    "error_code": "ACCOUNT_LOCKED",
+                    "message": "Account is locked due to device mismatch. Please contact administrator or use Reset Protocol.",
+                },
             )
 
         is_valid = await self.verify_device(student_id, device_fingerprint_hash)
@@ -72,11 +77,16 @@ class DeviceService:
         if not is_valid:
             # Side Effect: Flip status to LOCKED
             await self.student_repo.update(student_id, {"account_status": "LOCKED"})
-            logger.warning("SECURITY ALERT: Device mismatch for student %s. Account LOCKED.", student_id)
+            logger.warning(
+                "SECURITY ALERT: Device mismatch for student %s. Account LOCKED.", student_id
+            )
 
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
-                detail={"error_code": "DEVICE_MISMATCH", "message": "Device does not match registered device. Your account has been locked for security."}
+                detail={
+                    "error_code": "DEVICE_MISMATCH",
+                    "message": "Device does not match registered device. Your account has been locked for security.",
+                },
             )
 
     async def request_device_reset(self, student_id: str) -> str:
@@ -94,13 +104,17 @@ class DeviceService:
             student_id,
         )
         import secrets
+
         reset_token = secrets.token_urlsafe(32)
 
-        await self.student_repo.update(student_id, {
-            "account_status": "PENDING_RESET",
-            "device_reset_token": reset_token,
-            "pending_reset_flag": True
-        })
+        await self.student_repo.update(
+            student_id,
+            {
+                "account_status": "PENDING_RESET",
+                "device_reset_token": reset_token,
+                "pending_reset_flag": True,
+            },
+        )
 
         logger.info("Device reset requested for student %s. Status: PENDING_RESET.", student_id)
         return reset_token
@@ -131,8 +145,9 @@ class DeviceService:
         Raises:
             HTTPException: 403 if the actor lacks permission.
         """
-        from fastapi import HTTPException, status
         import secrets
+
+        from fastapi import HTTPException, status
 
         # POLICY: Student resets require admin/super_admin
         if target_user_role == "student":
@@ -171,14 +186,17 @@ class DeviceService:
         # Generate reset token
         reset_token = secrets.token_urlsafe(32)
 
-        await self.student_repo.update(target_user_id, {
-            "account_status": "PENDING_RESET",
-            "device_reset_token": reset_token,
-            "pending_reset_flag": True,
-            "reset_requested_by": actor_id,
-            "reset_requested_role": actor_role,
-            "reset_requested_at": datetime.utcnow(),
-        })
+        await self.student_repo.update(
+            target_user_id,
+            {
+                "account_status": "PENDING_RESET",
+                "device_reset_token": reset_token,
+                "pending_reset_flag": True,
+                "reset_requested_by": actor_id,
+                "reset_requested_role": actor_role,
+                "reset_requested_at": datetime.utcnow(),
+            },
+        )
 
         logger.info(
             "Device reset authorized: target=%s (role=%s), actor=%s (role=%s)",
@@ -204,14 +222,17 @@ class DeviceService:
         if not student_data or student_data.get("device_reset_token") != reset_token:
             return False
 
-        await self.student_repo.update(student_id, {
-            "device_fingerprint": None,
-            "device_id": None,
-            "account_status": "ACTIVE",
-            "device_reset_token": None,
-            "pending_reset_flag": False,
-            "last_reset_at": datetime.utcnow()
-        })
+        await self.student_repo.update(
+            student_id,
+            {
+                "device_fingerprint": None,
+                "device_id": None,
+                "account_status": "ACTIVE",
+                "device_reset_token": None,
+                "pending_reset_flag": False,
+                "last_reset_at": datetime.utcnow(),
+            },
+        )
 
         logger.info("Device reset confirmed for student %s. Ready for new binding.", student_id)
         return True
@@ -219,5 +240,5 @@ class DeviceService:
     async def increment_rooted_warning(self, student_id: str):
         """Increment rooted device warning counter"""
         from google.cloud.firestore import Increment
-        await self.student_repo.update(student_id, {"rooted_device_warnings": Increment(1)})
 
+        await self.student_repo.update(student_id, {"rooted_device_warnings": Increment(1)})

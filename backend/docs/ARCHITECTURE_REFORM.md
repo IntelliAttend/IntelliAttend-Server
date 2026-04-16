@@ -1,7 +1,7 @@
 # Architecture Change Request: Authentication & Identity Service
 
-**Author:** Lead Backend Architect  
-**Project:** IntelliAttend Ecosystem  
+**Author:** Lead Backend Architect
+**Project:** IntelliAttend Ecosystem
 **Status:** Implementation Phase
 
 ## 1. Current Security Vulnerabilities (The "As-Is" State)
@@ -33,7 +33,7 @@ We are deprecating the `roll_number` and `faculty_id` keys in the login and regi
 *   **New JSON Payload:**
     ```json
     {
-      "user_id": "18XJ1A0542", 
+      "user_id": "18XJ1A0542",
       "password": "hashed_password_string"
     }
     ```

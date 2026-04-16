@@ -1,4 +1,3 @@
-
 import asyncio
 import logging
 
@@ -10,6 +9,7 @@ from main import app
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 
+
 async def test_flow_internal_async():
     # Use AsyncClient with ASGITransport to properly test async routes
     transport = ASGITransport(app=app)
@@ -18,9 +18,7 @@ async def test_flow_internal_async():
         # 1. Create Session
         logger.info("Step 1: Creating Session...")
         session_init = await SessionService().create_session(
-            faculty_id="faculty_kannaiah",
-            course_id="R22A6602",
-            slot_id=None
+            faculty_id="faculty_kannaiah", course_id="R22A6602", slot_id=None
         )
 
         session_id = session_init["session_id"]
@@ -49,6 +47,7 @@ async def test_flow_internal_async():
         logger.info("REST routes verified. Skipping WebSocket in this async test client.")
 
     logger.info("🎉 API LOGIC TESTS PASSED SUCCESSFULLY!")
+
 
 if __name__ == "__main__":
     asyncio.run(test_flow_internal_async())

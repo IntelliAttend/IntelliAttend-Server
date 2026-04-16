@@ -2,20 +2,19 @@
 Security utilities - JWT, password hashing, RBAC
 """
 
+import hashlib
 import logging
 import uuid
-import hashlib
 from datetime import datetime, timedelta
 
-from fastapi import Depends, HTTPException, status, Request
+import anyio
+from fastapi import Depends, HTTPException, Request, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from jose import JWTError, jwt
 from passlib.context import CryptContext
 
 from app.core.config import settings
 from app.schemas.auth_schema import UserProfile
-
-import anyio
 
 logger = logging.getLogger(__name__)
 pwd_context = CryptContext(schemes=["pbkdf2_sha256"], deprecated="auto")
@@ -77,7 +76,9 @@ def decode_token(token: str) -> dict:
 
 from firebase_admin import auth as firebase_auth
 from google.cloud.firestore import FieldFilter
+
 from app.core.firebase import db
+
 
 async def get_current_user(
     request: Request,
@@ -107,10 +108,10 @@ async def get_current_user(
         jti = decoded_token.get("jti")  # Firebase includes a unique JWT ID
 
         if not uid:
-             logger.error(f"Firebase token verified but UID missing: {decoded_token}")
-             raise HTTPException(
+            logger.error(f"Firebase token verified but UID missing: {decoded_token}")
+            raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
-                detail={"message": "Invalid Firebase token: UID missing"}
+                detail={"message": "Invalid Firebase token: UID missing"},
             )
 
         # 2. Resolve User & Hardware Profile from Firestore
@@ -119,7 +120,12 @@ async def get_current_user(
         user_data = None
 
         # Priority 1: firebase_uid lookup
-        user_query = db.collection("users").where(filter=FieldFilter("firebase_uid", "==", uid)).limit(1).stream()
+        user_query = (
+            db.collection("users")
+            .where(filter=FieldFilter("firebase_uid", "==", uid))
+            .limit(1)
+            .stream()
+        )
         async for doc in user_query:
             user_data = doc.to_dict()
             user_data["id"] = doc.id
@@ -127,7 +133,12 @@ async def get_current_user(
 
         if not user_data and email:
             # Priority 2: email lookup (for newly migrated users)
-            email_query = db.collection("users").where(filter=FieldFilter("email", "==", email)).limit(1).stream()
+            email_query = (
+                db.collection("users")
+                .where(filter=FieldFilter("email", "==", email))
+                .limit(1)
+                .stream()
+            )
             async for doc in email_query:
                 user_data = doc.to_dict()
                 user_data["id"] = doc.id
@@ -146,9 +157,9 @@ async def get_current_user(
                     user_data["id"] = roll_number
 
         if not user_data:
-             raise HTTPException(
+            raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
-                detail={"message": "User profile not found. Please complete registration."}
+                detail={"message": "User profile not found. Please complete registration."},
             )
 
         # ----------------------------------------------------------------
@@ -157,7 +168,9 @@ async def get_current_user(
         from app.services.token_blacklist_service import TokenBlacklistService
 
         if jti and await TokenBlacklistService.is_token_blacklisted(jti):
-            logger.warning("Rejected blacklisted JTI for user %s (jti=%s)", user_data.get("id"), jti)
+            logger.warning(
+                "Rejected blacklisted JTI for user %s (jti=%s)", user_data.get("id"), jti
+            )
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
                 detail={"message": "Session has been revoked. Please log in again."},
@@ -172,11 +185,14 @@ async def get_current_user(
             # even after the global revocation key expires.
             if jti:
                 from datetime import timedelta
+
                 estimated_expiry = datetime.utcnow() + timedelta(seconds=settings.JWT_EXPIRES_IN)
                 await TokenBlacklistService.blacklist_token(jti, estimated_expiry)
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
-                detail={"message": "Your account session has been terminated. Please log in again."},
+                detail={
+                    "message": "Your account session has been terminated. Please log in again."
+                },
             )
 
         # ----------------------------------------------------------------
@@ -186,14 +202,15 @@ async def get_current_user(
         if account_status == "BLOCKED":
             logger.warning(
                 "Blocked account attempted API access: user=%s uid=%s",
-                user_data.get("id"), uid,
+                user_data.get("id"),
+                uid,
             )
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail={
                     "error_code": "ACCOUNT_SUSPENDED",
                     "message": "Your account has been suspended due to a security violation. "
-                               "Please contact administration.",
+                    "Please contact administration.",
                 },
             )
 
@@ -206,9 +223,9 @@ async def get_current_user(
             request_device_id = request.headers.get("X-Device-ID")
 
             if not request_device_id:
-                 raise HTTPException(
+                raise HTTPException(
                     status_code=status.HTTP_401_UNAUTHORIZED,
-                    detail={"message": "Hardware identity required: Missing X-Device-ID header"}
+                    detail={"message": "Hardware identity required: Missing X-Device-ID header"},
                 )
 
             # Strict comparison (No hashing needed if stored as plain device_id,
@@ -216,6 +233,7 @@ async def get_current_user(
             if request_device_id != registered_device_id:
                 # Security Alert: Potential account sharing or session hijack
                 from app.services.audit_service import AuditService
+
                 await AuditService.log_action(
                     actor_id=user_data["id"],
                     action_type="HARDWARE_MISMATCH",
@@ -224,12 +242,14 @@ async def get_current_user(
                     details={
                         "expected": registered_device_id,
                         "received": request_device_id,
-                        "ip": request.client.host if request.client else "Unknown"
-                    }
+                        "ip": request.client.host if request.client else "Unknown",
+                    },
                 )
                 raise HTTPException(
                     status_code=status.HTTP_401_UNAUTHORIZED,
-                    detail={"message": "Security violation: Hardware mismatch. Use your registered device."}
+                    detail={
+                        "message": "Security violation: Hardware mismatch. Use your registered device."
+                    },
                 )
 
         return UserProfile(
@@ -248,8 +268,6 @@ async def get_current_user(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail={"message": f"Could not validate Firebase credentials: {str(e)}"},
         )
-
-
 
 
 def role_checker(required_roles: list[str]):

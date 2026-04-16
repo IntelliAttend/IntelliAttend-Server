@@ -1,7 +1,9 @@
 import asyncio
 import os
+
 import google.auth
 from google.cloud import firestore
+
 
 async def list_collections():
     # Attempt to initialize firestore without the app config
@@ -14,6 +16,7 @@ async def list_collections():
             print(f"- {collection.id}")
     except Exception as e:
         print(f"Error: {e}")
+
 
 if __name__ == "__main__":
     asyncio.run(list_collections())

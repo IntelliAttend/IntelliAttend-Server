@@ -65,13 +65,15 @@ class SessionRepository(BaseRepository):
         Returns:
             Total count
         """
-        shards_ref = self.db.collection(self.collection_name).document(session_id).collection("shards")
+        shards_ref = (
+            self.db.collection(self.collection_name).document(session_id).collection("shards")
+        )
         shards = await shards_ref.get()
-        
+
         total = 0
         for shard in shards:
             total += shard.to_dict().get("count", 0)
-        
+
         return total
 
 

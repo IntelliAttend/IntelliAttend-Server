@@ -11,7 +11,9 @@ def create_indexes():
     """
     print("🚀 Firestore Composite Index Requirement Detected!")
     print("\nFirestore requires composite indexes for specific queries (Filter + Sort).")
-    print("These cannot be created programmatically via the SDK; they must be created via the Console or Firebase CLI.")
+    print(
+        "These cannot be created programmatically via the SDK; they must be created via the Console or Firebase CLI."
+    )
 
     print("\n🔹 Required Index for Audit Logs:")
     print("   Collection ID: audit_logs")
@@ -25,6 +27,7 @@ def create_indexes():
     print("   Field 2: timestamp (Descending)")
 
     print("\n🔗 Create them here: https://console.firebase.google.com/project/_/firestore/indexes")
+
 
 if __name__ == "__main__":
     create_indexes()

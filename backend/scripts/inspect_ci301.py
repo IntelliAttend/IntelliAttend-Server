@@ -1,4 +1,3 @@
-
 import asyncio
 import os
 import sys
@@ -19,6 +18,7 @@ async def check():
         elif hasattr(v, "latitude"):
             data[k] = {"lat": v.latitude, "lon": v.longitude}
     print(data)
+
 
 if __name__ == "__main__":
     asyncio.run(check())

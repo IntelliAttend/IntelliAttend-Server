@@ -20,20 +20,19 @@ from app.services.tenant_service import TenantService
 
 router = APIRouter()
 
+
 # Dependency to check if user is Super Admin
 def verify_super_admin(current_user: UserProfile = Depends(get_current_user)):
     if current_user.role != UserRole.SUPER_ADMIN:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Access Denied: Super Admin privileges required"
+            detail="Access Denied: Super Admin privileges required",
         )
     return current_user
 
+
 @router.post("/tenants", response_model=dict[str, str])
-async def create_tenant(
-    data: TenantCreate,
-    user: UserProfile = Depends(verify_super_admin)
-):
+async def create_tenant(data: TenantCreate, user: UserProfile = Depends(verify_super_admin)):
     """
     Onboard a new College Tenant.
     """
@@ -45,6 +44,7 @@ async def create_tenant(
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
+
 @router.get("/tenants", response_model=list[TenantResponse])
 async def list_tenants(user: dict = Depends(verify_super_admin)):
     """
@@ -52,11 +52,10 @@ async def list_tenants(user: dict = Depends(verify_super_admin)):
     """
     return await TenantService.list_tenants()
 
+
 @router.patch("/tenants/{tenant_id}")
 async def update_tenant(
-    tenant_id: str,
-    data: TenantUpdate,
-    user: UserProfile = Depends(verify_super_admin)
+    tenant_id: str, data: TenantUpdate, user: UserProfile = Depends(verify_super_admin)
 ):
     """
     Update tenant status or tier.
@@ -68,6 +67,7 @@ async def update_tenant(
             raise HTTPException(status_code=404, detail=str(e))
     return {"success": "True", "message": "Tenant updated"}
 
+
 @router.get("/configs")
 async def get_global_configs(user: UserProfile = Depends(verify_super_admin)):
     """
@@ -75,10 +75,10 @@ async def get_global_configs(user: UserProfile = Depends(verify_super_admin)):
     """
     return await ConfigService.get_global_config()
 
+
 @router.put("/configs")
 async def update_global_configs(
-    updates: GlobalConfigUpdate,
-    user: UserProfile = Depends(verify_super_admin)
+    updates: GlobalConfigUpdate, user: UserProfile = Depends(verify_super_admin)
 ):
     """
     Update global system configurations.
@@ -86,23 +86,22 @@ async def update_global_configs(
     cleaned_updates = {k: v for k, v in updates.dict().items() if v is not None}
     return await ConfigService.update_config(cleaned_updates, actor_id=user.user_id)
 
+
 @router.get("/audit-logs", response_model=list[AuditLogResponse])
 async def get_audit_logs(
     limit: int = 50,
     actor_id: str = None,
     resource: str = None,
-    user: UserProfile = Depends(verify_super_admin)
+    user: UserProfile = Depends(verify_super_admin),
 ):
     """
     Retrieve immutable audit logs.
     """
     return await AuditService.get_logs(limit=limit, actor_id=actor_id, resource=resource)
 
+
 @router.post("/admins", response_model=dict[str, str])
-async def create_admin(
-    data: AdminUserCreate,
-    user: UserProfile = Depends(verify_super_admin)
-):
+async def create_admin(data: AdminUserCreate, user: UserProfile = Depends(verify_super_admin)):
     """
     Create a new Admin or Super Admin user.
     """
@@ -113,6 +112,7 @@ async def create_admin(
         raise HTTPException(status_code=400, detail=str(e))
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
+
 
 @router.get("/admins", response_model=list[dict[str, Any]])
 async def list_admins(user: UserProfile = Depends(verify_super_admin)):

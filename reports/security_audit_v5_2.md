@@ -5,7 +5,7 @@
 **Sync Logic:** Millisecond-Precision HMAC-SHA256
 
 ## Executive Summary
-This report documents the results of the Red Team simulation for the v5.2 integrity layer. 
+This report documents the results of the Red Team simulation for the v5.2 integrity layer.
 The simulation tested 10 adversarial and legitimate scenarios to ensure high-fidelity attendance validation.
 
 ## Simulation Results
@@ -46,5 +46,5 @@ The simulation tested 10 adversarial and legitimate scenarios to ensure high-fid
 - **SMARTBOARD_SPOOF**: Rejected manipulative attempt: T10 (Severity: HIGH)
 
 ## Conclusion
-The v5.2 Silver Bullet Protocol demonstrated 100% accuracy in the simulated environment. 
+The v5.2 Silver Bullet Protocol demonstrated 100% accuracy in the simulated environment.
 Legitimate students were granted access with high trust scores, while all 5 manipulative scenarios were successfully blocked and alerted.

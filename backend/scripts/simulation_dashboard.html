@@ -43,11 +43,11 @@
             <label>1. Fingerprint Verification</label>
             <div class="fingerprint-hint">Type "true" to verify biometrics</div>
             <input type="text" id="fingerprint-input" placeholder="Enter fingerprint status..." oninput="checkFingerprint()">
-            
+
             <label>2. Faculty & Course</label>
             <input type="text" id="faculty-id" value="faculty_kannaiah">
             <input type="text" id="course-id" value="R22A6602">
-            
+
             <button id="otp-btn" onclick="startSession()" disabled>GENERATE OTP</button>
             <div id="faculty-status" class="status"></div>
         </div>
@@ -58,7 +58,7 @@
             <label>Enter OTP from Faculty App</label>
             <input type="text" id="otp-input" placeholder="000000" maxlength="6">
             <button onclick="linkSmartBoard()" class="secondary">LINK DEVICE</button>
-            
+
             <div id="board-context" style="display:none; margin-top: 1rem;">
                 <label>Live QR Token (Refreshing every 3.5s)</label>
                 <div id="qr-display">Waiting for sync...</div>
@@ -117,7 +117,7 @@
         async function startSession() {
             const facultyId = document.getElementById('faculty-id').value;
             const courseId = document.getElementById('course-id').value;
-            
+
             log(`Starting session for ${facultyId}...`);
             try {
                 const res = await fetch(`${API_BASE}/session/create`, {
@@ -129,7 +129,7 @@
                         biometric_verified: true
                     })
                 });
-                
+
                 const data = await res.json();
                 if (data.session_id) {
                     document.getElementById('faculty-status').innerHTML = `OTP: <strong style="font-size:1.5rem">${data.otp}</strong>`;
@@ -153,17 +153,17 @@
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({ otp: otp })
                 });
-                
+
                 const data = await res.json();
                 if (data.status === "success") {
                     currentSessionId = data.session_id;
                     sessionSecret = data.session_secret;
-                    
+
                     document.getElementById('board-status').innerText = "LINK SUCCESSFUL";
                     document.getElementById('board-status').className = "status success";
                     document.getElementById('board-context').style.display = "block";
                     document.getElementById('ctx-secret').innerText = sessionSecret.substring(0, 16) + "...";
-                    
+
                     log(`SmartBoard linked to ${data.course_name}. Master Key received.`);
                     startQRRotation();
                 } else {

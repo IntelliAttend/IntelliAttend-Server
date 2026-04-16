@@ -378,7 +378,7 @@ See `/backend/app/repositories/` for implementations.
 
 ## Migration from PostgreSQL
 
-**Previous:** PostgreSQL with SQLAlchemy + Alembic  
+**Previous:** PostgreSQL with SQLAlchemy + Alembic
 **Current:** Firestore with AsyncClient + Repository Pattern
 
 **Breaking Changes:**
@@ -415,9 +415,9 @@ if duration > 1.0:
 
 ## Backup & Recovery
 
-**Automated Backups:** Enabled via Firebase Console  
-**Frequency:** Daily  
-**Retention:** 30 days  
+**Automated Backups:** Enabled via Firebase Console
+**Frequency:** Daily
+**Retention:** 30 days
 **Location:** Same region as Firestore database
 
 **Manual Export:**
@@ -440,13 +440,13 @@ service cloud.firestore {
       allow read: if request.auth.uid == userId;
       allow write: if request.auth.uid == userId;
     }
-    
+
     // Students can only read their own attendance
     match /student_attendance/{docId} {
       allow read: if request.auth.uid == resource.data.student_id;
       allow create: if request.auth.uid == request.resource.data.student_id;
     }
-    
+
     // Faculty can manage sessions
     match /sessions/{sessionId} {
       allow read: if true; // Public read
@@ -464,13 +464,13 @@ service cloud.firestore {
 
 ### Common Issues
 
-**Issue:** "Missing index" error  
+**Issue:** "Missing index" error
 **Solution:** Create composite index as shown above
 
-**Issue:** "Deadline exceeded" on queries  
+**Issue:** "Deadline exceeded" on queries
 **Solution:** Add indexes, reduce query complexity, or paginate
 
-**Issue:** "Permission denied"  
+**Issue:** "Permission denied"
 **Solution:** Check security rules or Admin SDK initialization
 
 ---

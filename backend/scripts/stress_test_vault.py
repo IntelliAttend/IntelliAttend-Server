@@ -1,4 +1,3 @@
-
 import asyncio
 import random
 import time
@@ -10,10 +9,11 @@ from app.utils.totp_validator import TOTPValidator
 
 BASE_URL = "http://localhost:8000/api/v1"
 
+
 async def stress_test_vault_sync():
-    print("\n" + "!"*60)
+    print("\n" + "!" * 60)
     print("🔥 STARTING VAULT SYNC STRESS & RELIABILITY TEST")
-    print("!"*60)
+    print("!" * 60)
 
     async with httpx.AsyncClient(timeout=60.0) as client:
         # 1. Initiate Session
@@ -21,10 +21,10 @@ async def stress_test_vault_sync():
         # For test, we use our generate script logic or a manual one
         # To be fast, let's just trigger a session create internally then get secret
         from app.services.session_service import SessionService
+
         session_service = SessionService()
         session_init = await session_service.create_session(
-            faculty_id="faculty_kannaiah",
-            course_id="R22A6602"
+            faculty_id="faculty_kannaiah", course_id="R22A6602"
         )
         session_id = session_init["session_id"]
         otp = session_init["otp"]
@@ -47,19 +47,21 @@ async def stress_test_vault_sync():
             # Generate valid TOTP hash for that timestamp
             token_hash = TOTPValidator.generate_token(secret, ts_ms)
 
-            queued_scans.append({
-                "student_id": stu_id,
-                "hash": token_hash,
-                "timestamp": datetime.fromtimestamp(ts_ms/1000, UTC).isoformat()
-            })
+            queued_scans.append(
+                {
+                    "student_id": stu_id,
+                    "hash": token_hash,
+                    "timestamp": datetime.fromtimestamp(ts_ms / 1000, UTC).isoformat(),
+                }
+            )
 
         # 3. Push to Vault Sync
         print("🚀 Pushing batch to /board/sync/vault...")
         start_time = time.time()
-        sync_resp = await client.post(f"{BASE_URL}/board/sync/vault", json={
-            "session_id": session_id,
-            "queued_scans": queued_scans
-        })
+        sync_resp = await client.post(
+            f"{BASE_URL}/board/sync/vault",
+            json={"session_id": session_id, "queued_scans": queued_scans},
+        )
         duration = time.time() - start_time
 
         if sync_resp.status_code == 200:
@@ -76,17 +78,20 @@ async def stress_test_vault_sync():
 
         # 4. Reliability: Immediate Resync (Duplicate Check)
         print("\nStep 3: Testing Idempotency (Resending same batch)...")
-        resync_resp = await client.post(f"{BASE_URL}/board/sync/vault", json={
-            "session_id": session_id,
-            "queued_scans": queued_scans[:10] # Small slice
-        })
+        resync_resp = await client.post(
+            f"{BASE_URL}/board/sync/vault",
+            json={"session_id": session_id, "queued_scans": queued_scans[:10]},  # Small slice
+        )
         resync_result = resync_resp.json()
-        dupe_fails = sum(1 for r in resync_result["results"] if "DUPLICATE" in str(r.get("error", "")))
+        dupe_fails = sum(
+            1 for r in resync_result["results"] if "DUPLICATE" in str(r.get("error", ""))
+        )
         print(f"✅ Properly caught {dupe_fails} duplicates out of 10.")
 
-    print("\n" + "!"*60)
+    print("\n" + "!" * 60)
     print("🏁 TEST COMPLETE")
-    print("!"*60 + "\n")
+    print("!" * 60 + "\n")
+
 
 if __name__ == "__main__":
     asyncio.run(stress_test_vault_sync())

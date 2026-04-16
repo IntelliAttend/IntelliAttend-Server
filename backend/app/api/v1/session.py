@@ -43,11 +43,12 @@ async def get_server_time():
     Get high-precision server time for TOTP synchronization
     """
     from datetime import UTC, datetime
+
     now = datetime.now(UTC)
     return {
         "status": "success",
         "server_time": now.isoformat(),
-        "epoch_ms": int(now.timestamp() * 1000)
+        "epoch_ms": int(now.timestamp() * 1000),
     }
 
 
@@ -78,36 +79,34 @@ async def sync_offline_vault(request: BatchAttendanceSync):
     from datetime import datetime
 
     from app.services.attendance_service import AttendanceService
+
     service = AttendanceService()
 
     results = []
     for record in request.records:
         try:
             # Convert ISO timestamp to ms
-            ts_ms = int(datetime.fromisoformat(record.timestamp.replace("Z", "+00:00")).timestamp() * 1000)
+            ts_ms = int(
+                datetime.fromisoformat(record.timestamp.replace("Z", "+00:00")).timestamp() * 1000
+            )
 
             res = await service.mark_attendance(
                 session_id=record.session_id,
                 student_id=record.student_id,
                 qr_token=record.qr_token,
                 location_data=record.proximity_data,
-                scan_timestamp=ts_ms
+                scan_timestamp=ts_ms,
             )
             results.append({"student_id": record.student_id, "status": "success"})
         except Exception as e:
             results.append({"student_id": record.student_id, "status": "failed", "error": str(e)})
 
-    return {
-        "status": "success",
-        "processed_count": len(request.records),
-        "results": results
-    }
+    return {"status": "success", "processed_count": len(request.records), "results": results}
 
 
 @router.post("/verify-otp")
 async def verify_otp(
-    request: OTPVerifyRequest,
-    x_board_mac: str | None = Header(None, alias="X-Board-MAC")
+    request: OTPVerifyRequest, x_board_mac: str | None = Header(None, alias="X-Board-MAC")
 ):
     """
     Verify OTP entered on SmartBoard
@@ -120,10 +119,7 @@ async def verify_otp(
     # Prefer header if present, otherwise use payload
     board_mac = x_board_mac or request.board_mac
 
-    return await SessionService().verify_otp_and_mark_faculty(
-        otp=request.otp,
-        board_mac=board_mac
-    )
+    return await SessionService().verify_otp_and_mark_faculty(otp=request.otp, board_mac=board_mac)
 
 
 @router.post("/create", dependencies=[Depends(role_checker(["faculty", "admin"]))])

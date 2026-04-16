@@ -334,16 +334,16 @@ python -c "from app.core.firebase import db; print('âœ… Connected' if db else 'â
 
 ## Troubleshooting
 
-**Issue:** `ModuleNotFoundError: No module named 'app'`  
+**Issue:** `ModuleNotFoundError: No module named 'app'`
 **Solution:** Run from `/backend` directory, ensure virtual env activated
 
-**Issue:** `Failed to initialize Firebase`  
+**Issue:** `Failed to initialize Firebase`
 **Solution:** Check `serviceAccountKey.json` exists and `FIREBASE_PROJECT_ID` is correct
 
-**Issue:** "Missing index" error  
+**Issue:** "Missing index" error
 **Solution:** Create composite indexes (see Setup step 4)
 
-**Issue:** Import errors after refactoring  
+**Issue:** Import errors after refactoring
 **Solution:** Use new paths:
 - `from app.services.attendance_service_refactored import AttendanceService`
 - `from app.repositories.user_repository import UserRepository`

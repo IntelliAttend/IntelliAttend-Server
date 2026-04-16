@@ -62,5 +62,5 @@ This document identifies the features that are currently in progress or awaiting
 
 ---
 
-**Last Updated**: March 2026  
+**Last Updated**: March 2026
 **Status**: Development Active

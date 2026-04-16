@@ -58,7 +58,11 @@ class StudentRegistrationService:
 
         return {
             "status": "success",
-            "message": f"OTP sent to {email}" if email_sent else f"OTP generated for {email} (Email failed to send)",
+            "message": (
+                f"OTP sent to {email}"
+                if email_sent
+                else f"OTP generated for {email} (Email failed to send)"
+            ),
             "email_sent": email_sent,
             "debug_otp": otp,  # Keep for convenience during dev
         }
@@ -90,7 +94,9 @@ class StudentRegistrationService:
         return True
 
     @staticmethod
-    async def complete_registration(roll_number: str, password: str, device_id: str, device_fingerprint: str) -> bool:
+    async def complete_registration(
+        roll_number: str, password: str, device_id: str, device_fingerprint: str
+    ) -> bool:
         """
         Step 3: Complete registration.
         - Save password hash.
@@ -116,7 +122,10 @@ class StudentRegistrationService:
                     raise HTTPException(status_code=404, detail="Student not found")
 
             data = student_doc.to_dict()
-            logger.debug("Student document found. Current data: %s", {k:v for k,v in data.items() if 'otp' not in k})
+            logger.debug(
+                "Student document found. Current data: %s",
+                {k: v for k, v in data.items() if "otp" not in k},
+            )
 
             if not data.get("otp_verified"):
                 logger.error("❌ OTP NOT VERIFIED for student %s", normalized_roll)
@@ -148,7 +157,7 @@ class StudentRegistrationService:
                     "password_hash": password_hash,
                     "name": data.get("name", normalized_roll),
                     "id": normalized_roll,
-                    "roll_number": normalized_roll
+                    "roll_number": normalized_roll,
                 },
                 merge=True,
             )
@@ -157,5 +166,7 @@ class StudentRegistrationService:
             return True
 
         except Exception as e:
-            logger.exception("🔥 CRITICAL FAILURE in complete_registration for %s: %s", normalized_roll, str(e))
+            logger.exception(
+                "🔥 CRITICAL FAILURE in complete_registration for %s: %s", normalized_roll, str(e)
+            )
             raise

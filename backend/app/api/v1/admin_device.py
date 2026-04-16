@@ -6,9 +6,9 @@ Endpoints for administrators to manage device change requests
 from typing import Any
 
 from fastapi import APIRouter, HTTPException
+from google.cloud.firestore import FieldFilter
 from pydantic import BaseModel, Field
 
-from google.cloud.firestore import FieldFilter
 from app.core.firebase import db
 from app.services.device_service import DeviceService
 from app.services.security_audit_service import SecurityAuditService
@@ -176,15 +176,27 @@ async def get_device_change_stats():
     try:
         # Get counts for each status
         pending_count = len(
-            list(db.collection("device_change_requests").where(filter=FieldFilter("status", "==", "pending")).stream())
+            list(
+                db.collection("device_change_requests")
+                .where(filter=FieldFilter("status", "==", "pending"))
+                .stream()
+            )
         )
 
         approved_count = len(
-            list(db.collection("device_change_requests").where(filter=FieldFilter("status", "==", "approved")).stream())
+            list(
+                db.collection("device_change_requests")
+                .where(filter=FieldFilter("status", "==", "approved"))
+                .stream()
+            )
         )
 
         rejected_count = len(
-            list(db.collection("device_change_requests").where(filter=FieldFilter("status", "==", "rejected")).stream())
+            list(
+                db.collection("device_change_requests")
+                .where(filter=FieldFilter("status", "==", "rejected"))
+                .stream()
+            )
         )
 
         # Get auto-approved count (resolved_by = "SYSTEM_AUTO_APPROVE")

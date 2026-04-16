@@ -3,10 +3,10 @@ WebSocket Manager - Advanced Real-Time Telemetry & Pub/Sub
 """
 
 import asyncio
-import logging
 import json
-from datetime import datetime, UTC
-from typing import Dict, Set, Any
+import logging
+from datetime import UTC, datetime
+from typing import Any, Dict, Set
 
 from fastapi import WebSocket
 
@@ -22,12 +22,10 @@ class ConnectionManager:
     def __init__(self):
         # session_id -> set of WebSockets (The Rooms)
         self.rooms: Dict[str, Set[WebSocket]] = {}
-        
+
         # global_channel -> set of WebSockets (For Deans/Admins)
-        self.global_channels: Dict[str, Set[WebSocket]] = {
-            "admin_heatmap": set()
-        }
-        
+        self.global_channels: Dict[str, Set[WebSocket]] = {"admin_heatmap": set()}
+
         # Track all active sockets for health monitoring
         self.active_sockets: Set[WebSocket] = set()
 
@@ -115,14 +113,16 @@ class ConnectionManager:
         while True:
             await asyncio.sleep(30)
             dead_sockets = set()
-            
+
             for socket in list(self.active_sockets):
                 try:
                     # Simple ping
-                    await socket.send_json({"type": "heartbeat", "ts": datetime.now(UTC).isoformat()})
+                    await socket.send_json(
+                        {"type": "heartbeat", "ts": datetime.now(UTC).isoformat()}
+                    )
                 except Exception:
                     dead_sockets.add(socket)
-            
+
             if dead_sockets:
                 logger.info(f"Pruning {len(dead_sockets)} dead WebSocket connections")
                 for socket in dead_sockets:

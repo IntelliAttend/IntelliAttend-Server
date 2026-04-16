@@ -258,4 +258,3 @@ If you want IntelliAttend to look **industry-grade**:
 * API-first design
 
 ---
-

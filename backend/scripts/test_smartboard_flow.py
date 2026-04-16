@@ -1,4 +1,3 @@
-
 import asyncio
 import json
 import logging
@@ -12,30 +11,30 @@ logger = logging.getLogger(__name__)
 BASE_URL = "http://localhost:8000/api/v1"
 WS_URL = "ws://localhost:8000/api/v1/websocket"
 
+
 async def test_flow():
     # 1. Create Session (Bypassing API auth for test)
     logger.info("Step 1: Creating Session (Internal Service Call)...")
     from app.services.session_service import SessionService
+
     service = SessionService()
     session_init = await service.create_session(
         faculty_id="faculty_kannaiah",
         course_id="R22A6602",
         slot_id=None,
         device_id="test_device",
-        biometric_verified=False
+        biometric_verified=False,
     )
 
     session_id = session_init["session_id"]
     otp = session_init["otp"]
-    room_id = "4114" # Default for test
+    room_id = "4114"  # Default for test
     logger.info(f"✅ Session Created: ID={session_id}, OTP={otp}")
 
     async with httpx.AsyncClient() as client:
         # 2. Verify OTP (SmartBoard)
         logger.info("Step 2: Verifying OTP...")
-        verify_resp = await client.post(f"{BASE_URL}/sessions/verify-otp", json={
-            "otp": otp
-        })
+        verify_resp = await client.post(f"{BASE_URL}/sessions/verify-otp", json={"otp": otp})
 
         if verify_resp.status_code != 200:
             logger.error(f"Failed to verify OTP: {verify_resp.text}")
@@ -43,7 +42,9 @@ async def test_flow():
 
         handshake = verify_resp.json()
         access_token = handshake["access_token"]
-        logger.info(f"✅ OTP Verified. Faculty: {handshake['faculty_name']}, Course: {handshake['course_name']}")
+        logger.info(
+            f"✅ OTP Verified. Faculty: {handshake['faculty_name']}, Course: {handshake['course_name']}"
+        )
         logger.info(f"✅ Grid Dimensions: {handshake['grid_dimensions']}")
 
         # 3. Resume Flow Test
@@ -82,15 +83,18 @@ async def test_flow():
                         if "latest_student" in data:
                             logger.info(f"✅ Latest Student: {data['latest_student']}")
                     elif data["type"] == "qr_update":
-                        logger.info(f"✅ QR Update: Token={data['qr_token'][:10]}... Expires at {data['expires_at']}")
+                        logger.info(
+                            f"✅ QR Update: Token={data['qr_token'][:10]}... Expires at {data['expires_at']}"
+                        )
 
                     updates_received += 1
 
         except Exception as e:
             logger.error(f"WebSocket Error: {e}")
 
+
 async def simulate_attendance(session_id):
-    await asyncio.sleep(2) # Wait for WS to be ready
+    await asyncio.sleep(2)  # Wait for WS to be ready
     async with httpx.AsyncClient() as client:
         logger.info("🧪 Simulating Student Attendance...")
         # We need to bypass some auth or use a real student token
@@ -101,6 +105,7 @@ async def simulate_attendance(session_id):
         # In a real test we'd login a student first.
         # For now, let's just use a dummy student and see if we can trigger it.
         pass
+
 
 if __name__ == "__main__":
     asyncio.run(test_flow())

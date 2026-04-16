@@ -7,8 +7,8 @@ import logging
 from datetime import datetime
 
 from google.cloud import firestore
-
 from google.cloud.firestore import FieldFilter
+
 from app.core.firebase import db
 
 logger = logging.getLogger(__name__)

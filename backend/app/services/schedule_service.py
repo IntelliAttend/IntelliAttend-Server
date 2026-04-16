@@ -4,10 +4,11 @@ Schedule Service - Fetch faculty schedules from Firestore
 
 import asyncio
 from datetime import datetime
+
 from fastapi import HTTPException, status
 from google.cloud.firestore import FieldFilter
-from app.core.firebase import db
 
+from app.core.firebase import db
 
 
 class ScheduleService:
@@ -54,7 +55,7 @@ class ScheduleService:
         Get faculty schedule for a specific date with Dynamic Overrides and Configurable Windows
         """
         from app.services.config_service import ConfigService
-        
+
         # 0. Resolve Tenant & Config
         tenant_id = await ConfigService.resolve_tenant_id(faculty_id)
         config = await ConfigService.get_institution_config(tenant_id) if tenant_id else None
@@ -82,10 +83,12 @@ class ScheduleService:
 
         # 3. Query Overrides for this date
         date_str = target_date.strftime("%Y-%m-%d")
-        overrides_query = db.collection("timetable_overrides").where(filter=FieldFilter("date", "==", date_str))
+        overrides_query = db.collection("timetable_overrides").where(
+            filter=FieldFilter("date", "==", date_str)
+        )
         overrides_stream = overrides_query.stream()
         overrides = {doc.to_dict()["slot_id"]: doc.to_dict() async for doc in overrides_stream}
-        
+
         # 4. Check if this faculty is a SUBSTITUTE for any other slots today
         sub_overrides_query = (
             db.collection("timetable_overrides")
@@ -94,10 +97,10 @@ class ScheduleService:
         )
         sub_overrides_stream = sub_overrides_query.stream()
         async for doc in sub_overrides_stream:
-             data = doc.to_dict()
-             orig_slot = await db.collection("timetable_slots").document(data["slot_id"]).get()
-             if orig_slot.exists:
-                 slot_docs.append(orig_slot)
+            data = doc.to_dict()
+            orig_slot = await db.collection("timetable_slots").document(data["slot_id"]).get()
+            if orig_slot.exists:
+                slot_docs.append(orig_slot)
 
         async def fetch_slot_details(slot_doc):
             slot_id = slot_doc.id
@@ -110,7 +113,7 @@ class ScheduleService:
             details_tasks = [
                 db.collection("subjects").document(slot_data["subject_id"]).get(),
                 db.collection("classrooms").document(slot_data["classroom_id"]).get(),
-                db.collection("sections").document(slot_data["section_id"]).get()
+                db.collection("sections").document(slot_data["section_id"]).get(),
             ]
 
             details_results = await asyncio.gather(*details_tasks)
@@ -127,8 +130,10 @@ class ScheduleService:
             )
 
             subject_name = subject_data.get("subject_name", "Unknown")
-            is_substitute_view = (override and override.get("substitute_id") == faculty_id)
-            is_substituted_out = (override and override.get("type") == "SUBSTITUTION" and not is_substitute_view)
+            is_substitute_view = override and override.get("substitute_id") == faculty_id
+            is_substituted_out = (
+                override and override.get("type") == "SUBSTITUTION" and not is_substitute_view
+            )
 
             if override and override.get("type") == "SUBSTITUTION":
                 if is_substitute_view:
@@ -151,12 +156,16 @@ class ScheduleService:
                 "is_lab": slot_data.get("is_lab", False),
                 "status": slot_status,
                 "can_start": can_start and slot_status != "completed" and not is_substituted_out,
-                "system_message": "You have been substituted out for this session." if is_substituted_out else (override.get("message") if override else None)
+                "system_message": (
+                    "You have been substituted out for this session."
+                    if is_substituted_out
+                    else (override.get("message") if override else None)
+                ),
             }
 
         schedule_tasks = [fetch_slot_details(doc) for doc in slot_docs]
         raw_schedule = await asyncio.gather(*schedule_tasks)
-        
+
         seen_slots = set()
         schedule = []
         for s in raw_schedule:
@@ -183,25 +192,24 @@ class ScheduleService:
         # 1. Fetch Slot
         slot_ref = db.collection("timetable_slots").document(slot_id)
         slot_doc = await slot_ref.get()
-        
+
         if not slot_doc.exists:
             raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail="Schedule slot not found in database."
+                status_code=status.HTTP_404_NOT_FOUND, detail="Schedule slot not found in database."
             )
-        
+
         slot_data = slot_doc.to_dict()
-        slot_data["id"] = slot_doc.id # Match SPEC
-        
+        slot_data["id"] = slot_doc.id  # Match SPEC
+
         # 2. Verify Faculty Authorization (Email array)
         if faculty_id not in slot_data.get("faculty_emails", []):
             # Fallback check for faculty_id field
             if slot_data.get("faculty_id") != faculty_id:
                 raise HTTPException(
                     status_code=status.HTTP_403_FORBIDDEN,
-                    detail="You are not authorized for this schedule slot."
+                    detail="You are not authorized for this schedule slot.",
                 )
-        
+
         # 3. Check for existing ACTIVE session for this slot
         # This prevents duplicate sessions for the same class/slot
         existing_query = (
@@ -215,26 +223,27 @@ class ScheduleService:
             data = doc.to_dict()
             data["id"] = doc.id
             return {"existing_session": data, "slot_data": slot_data}
-            
+
         # 4. Verify Day of Week
         target_date = datetime.now()
         day_name = ScheduleService._get_day_name(target_date)
         if slot_data.get("day_of_week") != day_name and slot_data.get("day") != day_name:
-             raise HTTPException(
+            raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                detail=f"This class is scheduled for {slot_data.get('day_of_week')}, not today ({day_name})."
+                detail=f"This class is scheduled for {slot_data.get('day_of_week')}, not today ({day_name}).",
             )
-             
+
         # 5. Check Timing Window (Configurable)
         current_time = target_date.strftime("%H:%M")
         from app.services.config_service import ConfigService
+
         tenant_id = await ConfigService.resolve_tenant_id(faculty_id)
         config = await ConfigService.get_institution_config(tenant_id) if tenant_id else None
-        
+
         if not ScheduleService._can_start_session(slot_data["start_time"], current_time, config):
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                detail=f"Classes can only be started within the scheduled window ({slot_data['start_time']})."
+                detail=f"Classes can only be started within the scheduled window ({slot_data['start_time']}).",
             )
 
         return {"slot_data": slot_data}

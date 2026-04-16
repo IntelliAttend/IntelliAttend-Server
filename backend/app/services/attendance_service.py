@@ -8,59 +8,63 @@ import logging
 from typing import Any
 
 from fastapi import HTTPException, status
-
 from opentelemetry import trace
+
 from app.core.config import settings
 from app.repositories.attendance_repository import AttendanceRepository
-
 from app.services.anomaly_detection_service import AnomalyDetectionService
 
 logger = logging.getLogger(__name__)
 tracer = trace.get_tracer(__name__)
 
+
 class AttendanceService:
     """
     Handle attendance business logic using Repositories and injected services.
-    
+
     This service orchestrates the attendance marking process by validating
     sessions, tokens, and computing trust scores.
     """
 
     def __init__(
-        self, 
+        self,
         attendance_repo: AttendanceRepository = None,
         session_service: Any = None,
         trust_engine: Any = None,
         token_validator: Any = None,
-        totp_validator: Any = None
+        totp_validator: Any = None,
     ):
         """
-        Initialize with dependencies. Using Any for services to avoid circular imports 
+        Initialize with dependencies. Using Any for services to avoid circular imports
         at module level while allowing standard dependency injection.
         """
         self.attendance_repo = attendance_repo or AttendanceRepository()
-        
+
         # Lazy imports for services to prevent circular dependencies while keeping DI
         if session_service is None:
             from app.services.session_service import SessionService
+
             self.session_service = SessionService()
         else:
             self.session_service = session_service
-            
+
         if trust_engine is None:
             from app.services.trust_engine import TrustEngine
+
             self.trust_engine = TrustEngine
         else:
             self.trust_engine = trust_engine
-            
+
         if token_validator is None:
             from app.services.token_validator import TokenValidator
+
             self.token_validator = TokenValidator
         else:
             self.token_validator = token_validator
-            
+
         if totp_validator is None:
             from app.utils.totp_validator import TOTPValidator
+
             self.totp_validator = TOTPValidator
         else:
             self.totp_validator = totp_validator
@@ -91,7 +95,9 @@ class AttendanceService:
         if user_doc.exists:
             user_data = user_doc.to_dict()
             if user_data.get("status") == "BLOCKED":
-                blocked_reason = user_data.get("blocked_reason", "Account suspended by administrator.")
+                blocked_reason = user_data.get(
+                    "blocked_reason", "Account suspended by administrator."
+                )
                 logger.warning(
                     "BLOCKED account attempted attendance: student=%s reason=%s",
                     student_id,
@@ -107,24 +113,30 @@ class AttendanceService:
                 )
 
     async def check_for_duplicates(self, student_id: str, session_id: str) -> None:
-
         """
         Check if student already marked attendance for this session.
-        
+
         Args:
             student_id: The unique identifier for the student.
             session_id: The unique identifier for the attendance session.
-            
+
         Raises:
             HTTPException: 409 Conflict if attendance already exists.
         """
-        existing = await self.attendance_repo.get_student_attendance_for_session(student_id, session_id)
+        existing = await self.attendance_repo.get_student_attendance_for_session(
+            student_id, session_id
+        )
 
         if existing:
-            logger.warning("Duplicate attendance attempt: student=%s, session=%s", student_id, session_id)
+            logger.warning(
+                "Duplicate attendance attempt: student=%s, session=%s", student_id, session_id
+            )
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,
-                detail={"error_code": "DUPLICATE_ATTENDANCE", "message": "Attendance already marked"}
+                detail={
+                    "error_code": "DUPLICATE_ATTENDANCE",
+                    "message": "Attendance already marked",
+                },
             )
 
     async def record_attendance(
@@ -140,7 +152,7 @@ class AttendanceService:
     ) -> dict[str, Any]:
         """
         Create attendance record in the database.
-        
+
         Args:
             student_id: Unique student identifier.
             session: Session metadata dictionary.
@@ -149,7 +161,7 @@ class AttendanceService:
             device_fid: Device hardware fingerprint.
             is_offline: Whether this is an offline sync event.
             integrity_verdict: Play Integrity validation result.
-            
+
         Returns:
             The created attendance record with generated ID.
         """
@@ -170,7 +182,9 @@ class AttendanceService:
             trust_flags.append("OFFLINE_SYNC")
 
         attendance_status = (
-            "present" if (trust_result["status"] == "ACCEPT" and not anomaly_flags) else "suspicious"
+            "present"
+            if (trust_result["status"] == "ACCEPT" and not anomaly_flags)
+            else "suspicious"
         )
 
         # ----------------------------------------------------------------
@@ -180,6 +194,7 @@ class AttendanceService:
         # ----------------------------------------------------------------
         if anomaly_flags and firebase_uid:
             from app.services.suspicious_user_action_service import SuspiciousUserActionService
+
             asyncio.create_task(
                 SuspiciousUserActionService.enforce(
                     student_id=student_id,
@@ -199,7 +214,7 @@ class AttendanceService:
         attendance_data = {
             "student_id": student_id,
             "session_id": session["id"],
-            "faculty_id": session.get("faculty_id"), # CRITICAL for Security Rules
+            "faculty_id": session.get("faculty_id"),  # CRITICAL for Security Rules
             "status": attendance_status,
             "trust_score": trust_result["score"],
             "trust_qr_score": trust_result.get("trust_qr_score", 0),
@@ -219,33 +234,46 @@ class AttendanceService:
 
         if location_data:
             gps = location_data.get("gps", {})
-            attendance_data.update({
-                "location_gps_latitude": gps.get("latitude"),
-                "location_gps_longitude": gps.get("longitude"),
-                "location_gps_accuracy": gps.get("accuracy"),
-                "location_wifi_bssid": location_data.get("wifi", {}).get("bssid"),
-                "location_bluetooth_beacons": [b.get("uuid") for b in location_data.get("ble", []) if b.get("uuid")],
-            })
+            attendance_data.update(
+                {
+                    "location_gps_latitude": gps.get("latitude"),
+                    "location_gps_longitude": gps.get("longitude"),
+                    "location_gps_accuracy": gps.get("accuracy"),
+                    "location_wifi_bssid": location_data.get("wifi", {}).get("bssid"),
+                    "location_bluetooth_beacons": [
+                        b.get("uuid") for b in location_data.get("ble", []) if b.get("uuid")
+                    ],
+                }
+            )
 
         with tracer.start_as_current_span("db_create_attendance_record"):
             # 1. Persistent Audit (Historical Record)
             record_id = await self.attendance_repo.create_attendance_record(attendance_data)
-            
+
             # 2. REACTIVE MAGIC SYNC (v3.1)
             # Update the ActiveSessions collection to trigger real-time UI updates on SmartBoard/Mobile
-            from app.core.firebase import db as firestore_db, SERVER_TIMESTAMP as FS_TIMESTAMP
-            
+            from app.core.firebase import SERVER_TIMESTAMP as FS_TIMESTAMP
+            from app.core.firebase import db as firestore_db
+
             session_id = session["id"]
-            reactive_ref = firestore_db.collection("ActiveSessions").document(session_id).collection("attendees").document(student_id)
-            
+            reactive_ref = (
+                firestore_db.collection("ActiveSessions")
+                .document(session_id)
+                .collection("attendees")
+                .document(student_id)
+            )
+
             # Lightweight reactive payload
-            await reactive_ref.set({
-                "student_id": student_id,
-                "status": "PRESENT",
-                "timestamp": FS_TIMESTAMP,
-                "trust_score": trust_result["score"],
-                "device_id": device_fid
-            }, merge=True)
+            await reactive_ref.set(
+                {
+                    "student_id": student_id,
+                    "status": "PRESENT",
+                    "timestamp": FS_TIMESTAMP,
+                    "trust_score": trust_result["score"],
+                    "device_id": device_fid,
+                },
+                merge=True,
+            )
 
         return {
             "id": record_id,
@@ -258,7 +286,7 @@ class AttendanceService:
         session_id: str,
         qr_token: str,
         scan_timestamp: int,
-        ingress_timestamp: float | None = None
+        ingress_timestamp: float | None = None,
     ) -> dict[str, Any]:
         """
         Step 3: Math & Time Check (Instant Fail/Pass)
@@ -266,13 +294,19 @@ class AttendanceService:
         """
         # 1. Fetch Secret from Cache (Phase 3: Redis-First)
         from app.services.token_validator import TokenValidator
+
         cache_data = await TokenValidator.get_session_secret_from_cache(session_id)
-        
+
         if not cache_data:
-            logger.warning(f"No secret found for session {session_id} - Potential hack or expired cache")
+            logger.warning(
+                f"No secret found for session {session_id} - Potential hack or expired cache"
+            )
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
-                detail={"error_code": "SESSION_NOT_FOUND", "message": "The session secret has expired or is invalid."}
+                detail={
+                    "error_code": "SESSION_NOT_FOUND",
+                    "message": "The session secret has expired or is invalid.",
+                },
             )
 
         secret = cache_data["secret"]
@@ -284,14 +318,14 @@ class AttendanceService:
             qr_payload=qr_token,
             scan_timestamp=(scan_timestamp // 1000) if scan_timestamp else None,
             secret_key=secret,
-            ingress_timestamp=ingress_timestamp
+            ingress_timestamp=ingress_timestamp,
         )
 
         if not result.is_valid:
             logger.warning(f"QR MATH FAILED: {result.error_message}")
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
-                detail={"error_code": result.error_code, "message": result.error_message}
+                detail={"error_code": result.error_code, "message": result.error_message},
             )
 
         # Result: If math passes, the data is 100% authentic (Phase 4.4)
@@ -304,15 +338,14 @@ class AttendanceService:
             "result": result,
             # Live classroom location context (sourced from Firestore via Redis)
             "session_coords": {
-                "latitude":      cache_data.get("latitude"),
-                "longitude":     cache_data.get("longitude"),
+                "latitude": cache_data.get("latitude"),
+                "longitude": cache_data.get("longitude"),
                 "radius_meters": cache_data.get("radius_meters", 50),
-                "campus_id":     cache_data.get("campus_id"),
-                "block_id":      cache_data.get("block_id"),
-                "floor_id":      cache_data.get("floor_id"),
+                "campus_id": cache_data.get("campus_id"),
+                "block_id": cache_data.get("block_id"),
+                "floor_id": cache_data.get("floor_id"),
             },
         }
-
 
     async def finalize_attendance_workflow(
         self,
@@ -330,6 +363,7 @@ class AttendanceService:
         Step 5: The Background Commit (The Illusion of Speed)
         Performs the heavy lifting: duplicate checks, profile verification, and record creation.
         """
+
     async def finalize_attendance_workflow(
         self,
         student_id: str,
@@ -373,8 +407,7 @@ class AttendanceService:
                 await self.check_account_status(student_id)
             except HTTPException as blocked_exc:
                 logger.warning(
-                    "COMMIT ABORTED: student=%s was BLOCKED between 200 OK and commit. "
-                    "error=%s",
+                    "COMMIT ABORTED: student=%s was BLOCKED between 200 OK and commit. " "error=%s",
                     student_id,
                     blocked_exc.detail,
                 )
@@ -391,7 +424,10 @@ class AttendanceService:
                     logger.error(
                         "COMMIT REJECTED: stale scan for student=%s session=%s "
                         "elapsed=%.1fs max_allowed=%ss",
-                        student_id, session_id, elapsed_seconds, max_allowed,
+                        student_id,
+                        session_id,
+                        elapsed_seconds,
+                        max_allowed,
                     )
                     return  # Don't silently write stale data
 
@@ -408,14 +444,14 @@ class AttendanceService:
                 proximity_data=location_data or {},
                 expected_context={
                     "room_id": room_id,
-                    "latitude":      coords.get("latitude"),
-                    "longitude":     coords.get("longitude"),
+                    "latitude": coords.get("latitude"),
+                    "longitude": coords.get("longitude"),
                     "radius_meters": coords.get("radius_meters", 50),
-                    "campus_id":     coords.get("campus_id"),
-                    "block_id":      coords.get("block_id"),
-                    "floor_id":      coords.get("floor_id"),
+                    "campus_id": coords.get("campus_id"),
+                    "block_id": coords.get("block_id"),
+                    "floor_id": coords.get("floor_id"),
                 },
-                integrity_verdict=integrity_verdict
+                integrity_verdict=integrity_verdict,
             )
 
             # ── STEP 3: Re-fetch session for metadata ──────────────────────────
@@ -439,7 +475,9 @@ class AttendanceService:
 
             logger.info(
                 "✅ Background Commit Successful: student=%s session=%s trust=%s",
-                student_id, session_id, trust_result.get("status"),
+                student_id,
+                session_id,
+                trust_result.get("status"),
             )
 
         except HTTPException:
@@ -449,10 +487,11 @@ class AttendanceService:
         except Exception as e:
             logger.error(
                 "❌ BACKGROUND COMMIT FAILED: student=%s session=%s error=%s",
-                student_id, session_id, e,
+                student_id,
+                session_id,
+                e,
             )
             raise  # Re-raise so commit queue can retry
-
 
     async def record_board_attendance(
         self,
@@ -460,10 +499,10 @@ class AttendanceService:
         session_id: str,
         room_id: str,
         entry_type: str = "RFID",
-        timestamp_ms: int = None
+        timestamp_ms: int = None,
     ) -> dict[str, Any]:
         """
-        Specialized entry point for Native SmartBoard (v5.2). 
+        Specialized entry point for Native SmartBoard (v5.2).
         Bypasses QR/TOTP math-first checks as the board itself is a trusted hardware node.
         """
         # 1. Verify Session & Room Alignment (Zero-Trust)
@@ -471,12 +510,17 @@ class AttendanceService:
         session = await self.session_service.get_and_verify_session_for_attendance(
             session_id, timestamp_ms or int(datetime.utcnow().timestamp() * 1000), False
         )
-        
+
         if session.get("classroom_id") != room_id:
-            logger.error(f"🛑 ROOM MISMATCH: Board in {room_id} tried to mark attendance for session in {session.get('classroom_id')}")
+            logger.error(
+                f"🛑 ROOM MISMATCH: Board in {room_id} tried to mark attendance for session in {session.get('classroom_id')}"
+            )
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
-                detail={"error_code": "ROOM_MISMATCH", "message": "This session is not scheduled for this room."}
+                detail={
+                    "error_code": "ROOM_MISMATCH",
+                    "message": "This session is not scheduled for this room.",
+                },
             )
 
         # 2. Duplicate Check
@@ -488,7 +532,7 @@ class AttendanceService:
             "score": 100.0,
             "flags": [f"SMARTBOARD_{entry_type}", "HARDWARE_TRUSTED"],
             "trust_qr_score": 100.0,
-            "location_validation_valid": True
+            "location_validation_valid": True,
         }
 
         # 4. Record & Sync (Using Micro-Batching Repo)
@@ -497,7 +541,7 @@ class AttendanceService:
             session=session,
             trust_result=trust_result,
             device_fid=f"SB_{room_id}",
-            is_offline=False
+            is_offline=False,
         )
 
     async def mark_attendance(
@@ -521,24 +565,24 @@ class AttendanceService:
             session_id=session_id,
             qr_token=qr_token,
             scan_timestamp=scan_timestamp,
-            ingress_timestamp=ingress_timestamp
+            ingress_timestamp=ingress_timestamp,
         )
-        
-        # RECORD (Synchronous for now to maintain API compatibility, 
+
+        # RECORD (Synchronous for now to maintain API compatibility,
         # but refactored internal logic will be called)
         session = await self.session_service.get_and_verify_session_for_attendance(
             session_id, scan_timestamp, is_offline
         )
-        
+
         trust_result = await self.trust_engine.evaluate_trust(
-            qr_valid=True, # Proved by fast_check
+            qr_valid=True,  # Proved by fast_check
             proximity_data=location_data or {},
             expected_context={
                 "room_id": fast_check["room_id"],
                 "latitude": session.get("expected_latitude"),
                 "longitude": session.get("expected_longitude"),
             },
-            integrity_verdict=integrity_verdict
+            integrity_verdict=integrity_verdict,
         )
 
         return await self.record_attendance(
@@ -551,5 +595,3 @@ class AttendanceService:
             device_fid=device_id,
             firebase_uid=firebase_uid,
         )
-
-

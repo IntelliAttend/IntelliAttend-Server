@@ -4,17 +4,18 @@ Orchestrates the Store & Forward Resolution Engine.
 """
 
 import logging
-from typing import Any
 from datetime import datetime, timedelta
+from typing import Any
 
-from .repository import (
-    OfflineSessionRepository,
-    OfflineScanRepository,
-    ResolutionAuditRepository,
-    SyncQueueRepository
-)
 from app.services.attendance_service import AttendanceService
 from app.services.token_validator import TokenValidator
+
+from .repository import (
+    OfflineScanRepository,
+    OfflineSessionRepository,
+    ResolutionAuditRepository,
+    SyncQueueRepository,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -31,7 +32,7 @@ class ResolutionService:
         scan_repo: OfflineScanRepository = None,
         audit_repo: ResolutionAuditRepository = None,
         queue_repo: SyncQueueRepository = None,
-        attendance_service: AttendanceService = None
+        attendance_service: AttendanceService = None,
     ):
         self.session_repo = session_repo or OfflineSessionRepository()
         self.scan_repo = scan_repo or OfflineScanRepository()
@@ -45,19 +46,23 @@ class ResolutionService:
         If students were already waiting, resolve them immediately.
         """
         crypto_seed = payload["crypto_seed"]
-        
+
         # 1. Register Session Seed
         await self.session_repo.create(payload, doc_id=payload["local_session_id"])
-        
+
         # 2. Look for "Orphaned" Student Scans
         orphans = await self.scan_repo.get_pending_scans_by_seed(crypto_seed)
-        
+
         if orphans:
-            logger.info("Found %d orphaned scans for seed %s. Resolving...", len(orphans), crypto_seed)
+            logger.info(
+                "Found %d orphaned scans for seed %s. Resolving...", len(orphans), crypto_seed
+            )
             for scan in orphans:
                 await self.resolve_scan(scan, payload)
-        
-        await self.audit_repo.log_event("FACULTY_SYNC_PROCESSED", {"seed": crypto_seed, "resolved_count": len(orphans)})
+
+        await self.audit_repo.log_event(
+            "FACULTY_SYNC_PROCESSED", {"seed": crypto_seed, "resolved_count": len(orphans)}
+        )
 
     async def process_student_sync(self, payload: dict[str, Any]) -> None:
         """
@@ -67,10 +72,12 @@ class ResolutionService:
         # Parse QR to get seed/session
         token_result = TokenValidator.parse_qr_format(payload["encrypted_qr_payload"])
         if not token_result:
-            await self.audit_repo.log_event("MALFORMED_STUDENT_PAYLOAD", {"local_id": payload["local_scan_id"]})
+            await self.audit_repo.log_event(
+                "MALFORMED_STUDENT_PAYLOAD", {"local_id": payload["local_scan_id"]}
+            )
             return
 
-        crypto_seed = token_result.session_id # In offline mode, sid acts as the crypto_seed link
+        crypto_seed = token_result.session_id  # In offline mode, sid acts as the crypto_seed link
         payload["crypto_seed"] = crypto_seed
 
         # 1. Look for Faculty Seed
@@ -83,10 +90,16 @@ class ResolutionService:
             # Seed not yet arrived - Move to PENDING
             payload["status"] = "pending"
             await self.scan_repo.create(payload, doc_id=payload["local_scan_id"])
-            logger.info("Student scan %s is orphaned. Waiting for faculty seed...", payload["local_scan_id"])
-            await self.audit_repo.log_event("STUDENT_SCAN_ORPHANED", {"local_id": payload["local_scan_id"], "seed": crypto_seed})
+            logger.info(
+                "Student scan %s is orphaned. Waiting for faculty seed...", payload["local_scan_id"]
+            )
+            await self.audit_repo.log_event(
+                "STUDENT_SCAN_ORPHANED", {"local_id": payload["local_scan_id"], "seed": crypto_seed}
+            )
 
-    async def resolve_scan(self, student_scan: dict[str, Any], faculty_session: dict[str, Any]) -> None:
+    async def resolve_scan(
+        self, student_scan: dict[str, Any], faculty_session: dict[str, Any]
+    ) -> None:
         """
         Core Resolution Logic (Timeline Reconstruction)
         Validates: Crypto Match, Time Drift, Hardware Anomaly
@@ -94,23 +107,23 @@ class ResolutionService:
         # 1. Hardware Anomaly Detection (PRD 2.4)
         # Check if this hardware_id has marked for someone else in the same session
         # This is simplified: Real version would query master DB for hardware_id + session_id
-        
+
         # 2. Time-Drift Compensation (PRD 2.3)
         scan_time = student_scan["local_timestamp"]
         faculty_time = faculty_session["local_timestamp"]
-        
+
         if not isinstance(scan_time, datetime):
-            scan_time = datetime.fromisoformat(scan_time.replace('Z', '+00:00'))
+            scan_time = datetime.fromisoformat(scan_time.replace("Z", "+00:00"))
         if not isinstance(faculty_time, datetime):
-            faculty_time = datetime.fromisoformat(faculty_time.replace('Z', '+00:00'))
+            faculty_time = datetime.fromisoformat(faculty_time.replace("Z", "+00:00"))
 
         drift = abs(scan_time - faculty_time)
-        
+
         if drift > self.TIME_DRIFT_TOLERANCE:
-            await self.audit_repo.log_event("TIME_DRIFT_REJECTED", {
-                "scan_id": student_scan["local_scan_id"],
-                "drift_seconds": drift.total_seconds()
-            })
+            await self.audit_repo.log_event(
+                "TIME_DRIFT_REJECTED",
+                {"scan_id": student_scan["local_scan_id"], "drift_seconds": drift.total_seconds()},
+            )
             # Mark as suspicious in DB
             student_scan["status"] = "rejected_time_drift"
             await self.scan_repo.create(student_scan, doc_id=student_scan["local_scan_id"])
@@ -123,21 +136,27 @@ class ResolutionService:
             # In a real system, we'd find the matching MASTER session_id first
             # Here we simulate finding the session link
             master_session_id = f"resolved_from_{faculty_session['local_session_id']}"
-            
+
             # Record it
             await self.attendance_service.record_attendance(
                 student_id=student_scan["student_id"],
                 session={"id": master_session_id, "name": faculty_session.get("class_id", "Class")},
-                trust_result={"score": 100, "status": "ACCEPT", "flags": ["OFFLINE_SYNC", "ASYNC_RESOLVED"]},
+                trust_result={
+                    "score": 100,
+                    "status": "ACCEPT",
+                    "flags": ["OFFLINE_SYNC", "ASYNC_RESOLVED"],
+                },
                 device_fid=student_scan["hardware_id"],
-                is_offline=True
+                is_offline=True,
             )
-            
+
             # Update status to RESOLVED
             student_scan["status"] = "resolved"
             await self.scan_repo.create(student_scan, doc_id=student_scan["local_scan_id"])
-            await self.audit_repo.log_event("SCAN_RESOLVED", {"scan_id": student_scan["local_scan_id"]})
-            
+            await self.audit_repo.log_event(
+                "SCAN_RESOLVED", {"scan_id": student_scan["local_scan_id"]}
+            )
+
         except Exception as e:
             logger.error("Failed to resolve scan %s: %s", student_scan["local_scan_id"], e)
             # Route to DLQ (Simplified: mark as failed in registry)

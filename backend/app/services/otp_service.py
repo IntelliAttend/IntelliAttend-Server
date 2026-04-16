@@ -14,6 +14,7 @@ from app.utils.email_utils import send_otp_email
 
 logger = logging.getLogger(__name__)
 
+
 class OTPService:
     COLLECTION_OTPS = "otps"
 
@@ -35,7 +36,7 @@ class OTPService:
             "purpose": purpose,
             "expiry": expiry,
             "used": False,
-            "created_at": datetime.now(UTC)
+            "created_at": datetime.now(UTC),
         }
 
         # Use a deterministic ID to ensure only one active OTP per user/purpose
@@ -47,19 +48,19 @@ class OTPService:
             "password_reset": "IntelliAttend - Password Reset PIN",
             "registration": "IntelliAttend - Device Registration PIN",
             "board_registration": "IntelliAttend - SmartBoard Hardware Registration PIN",
-            "mfa": "IntelliAttend - Security Login PIN"
+            "mfa": "IntelliAttend - Security Login PIN",
         }
         subject = subject_map.get(purpose, "IntelliAttend - Security PIN")
 
         # Send Email (async background)
         import asyncio
+
         asyncio.create_task(send_otp_email(email, otp, subject))
 
         # Log for debugging (until Email Service is wired)
         logger.info(f"OTP_LOG: PIN [{otp}] generated for {user_id} ({email})")
 
         return otp
-
 
     @staticmethod
     async def verify_otp(user_id: str, otp: str, purpose: str = "password_reset") -> bool:

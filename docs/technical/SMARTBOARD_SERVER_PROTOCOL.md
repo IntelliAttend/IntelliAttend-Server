@@ -5,7 +5,7 @@ This document outlines the specialized communication layer between the SmartBoar
 ---
 
 ## 1. The Relationship: "Identity Pinning"
-The SmartBoard is treated as a **Fixed-Location Trusted Node**. 
+The SmartBoard is treated as a **Fixed-Location Trusted Node**.
 *   **Binding**: Each SmartBoard is cryptographically pinned to a specific `classroom_id` via its **MAC Address**.
 *   **Trust Model**: The SmartBoard is the only entity authorized to display the "Rotating QR Seed" for a specific session.
 
@@ -72,5 +72,5 @@ If the classroom Wi-Fi drops, the SmartBoard stores scans locally in an **Isar V
 
 ---
 
-**Version**: 3.1 (Hardened)  
+**Version**: 3.1 (Hardened)
 **Status**: Finalized Protocol

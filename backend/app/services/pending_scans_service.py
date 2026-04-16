@@ -85,9 +85,7 @@ class PendingScansService:
         Returns:
             Number of scans successfully reconciled
         """
-        pending_scans = await self.pending_repo.get_pending_scans_for_session(
-            session_id
-        )
+        pending_scans = await self.pending_repo.get_pending_scans_for_session(session_id)
 
         if not pending_scans:
             return 0
@@ -105,6 +103,7 @@ class PendingScansService:
         # For deleted sessions we must permanently close ALL pending scans now,
         # otherwise they will loop forever in the retry queue.
         from app.core.firebase import db as _firestore_db
+
         session_doc = await _firestore_db.collection("sessions").document(session_id).get()
         if not session_doc.exists:
             logger.warning(
@@ -119,7 +118,9 @@ class PendingScansService:
                 except Exception as close_err:
                     logger.error(
                         "Failed to close orphaned scan %s for deleted session %s: %s",
-                        scan["id"], session_id, close_err,
+                        scan["id"],
+                        session_id,
+                        close_err,
                     )
             return 0
 
@@ -148,15 +149,11 @@ class PendingScansService:
                 )
 
                 # Check for duplicates
-                await attendance_service.check_for_duplicates(
-                    student_id, session_id
-                )
+                await attendance_service.check_for_duplicates(student_id, session_id)
 
                 # Verify device
                 device_fingerprint = payload.get("device_fingerprint_hash", "")
-                await device_service.verify_student_device(
-                    student_id, device_fingerprint
-                )
+                await device_service.verify_student_device(student_id, device_fingerprint)
 
                 # Validate QR token
                 from app.utils.totp_validator import TOTPValidator
@@ -188,9 +185,7 @@ class PendingScansService:
                         "accuracy": gps.get("acc", 0),
                     },
                     "wifi": {"bssid": payload.get("wifi_bssid", "")},
-                    "ble": [
-                        {"uuid": ble.get("uuid", ""), "rssi": ble.get("rssi", 0)}
-                    ],
+                    "ble": [{"uuid": ble.get("uuid", ""), "rssi": ble.get("rssi", 0)}],
                 }
 
                 # Evaluate trust
@@ -200,12 +195,9 @@ class PendingScansService:
                     qr_valid=qr_valid,
                     proximity_data=proximity_data,
                     expected_context={
-                        "room_id": session.get("classroom_id")
-                        or session.get("room_id"),
-                        "latitude": session.get("expected_latitude")
-                        or session.get("latitude"),
-                        "longitude": session.get("expected_longitude")
-                        or session.get("longitude"),
+                        "room_id": session.get("classroom_id") or session.get("room_id"),
+                        "latitude": session.get("expected_latitude") or session.get("latitude"),
+                        "longitude": session.get("expected_longitude") or session.get("longitude"),
                     },
                 )
 

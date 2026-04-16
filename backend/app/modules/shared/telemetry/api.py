@@ -1,11 +1,12 @@
 """
 WebSocket routes for real-time updates - Firestore version
 """
+
 import logging
 
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
-
 from google.cloud.firestore import FieldFilter
+
 from app.core.firebase import db
 from app.core.security import decode_token
 from app.services.websocket_manager import manager
@@ -72,7 +73,7 @@ async def websocket_session_endpoint(websocket: WebSocket, session_id: str):
         # For Faculty, ensure they belong to this session or are admin
         if payload.get("sub") != session_id and payload.get("role") != "admin":
             # For SmartBoard, sub is session_id. For Faculty, we might need a different check
-            pass 
+            pass
     except Exception as e:
         await websocket.accept()
         await websocket.close(code=1008, reason=f"Token verification failed: {str(e)}")
@@ -83,13 +84,16 @@ async def websocket_session_endpoint(websocket: WebSocket, session_id: str):
 
     # 3. Full State Sync (Reconnection Recovery)
     attendance_count = await get_attendance_count(session_id)
-    
-    await manager.broadcast_to_room(f"session_{session_id}", {
-        "type": "full_state_sync",
-        "session_id": session_id,
-        "total_present": attendance_count,
-        "message": "Connected and state synchronized"
-    })
+
+    await manager.broadcast_to_room(
+        f"session_{session_id}",
+        {
+            "type": "full_state_sync",
+            "session_id": session_id,
+            "total_present": attendance_count,
+            "message": "Connected and state synchronized",
+        },
+    )
 
     try:
         while True:
@@ -103,7 +107,11 @@ async def websocket_session_endpoint(websocket: WebSocket, session_id: str):
 
 async def get_attendance_count(session_id: str) -> int:
     """Get current attendance count for a session using AsyncClient"""
-    attendance_query = db.collection("student_attendance").where(filter=FieldFilter("session_id", "==", session_id)).where(filter=FieldFilter("status", "==", "present"))
+    attendance_query = (
+        db.collection("student_attendance")
+        .where(filter=FieldFilter("session_id", "==", session_id))
+        .where(filter=FieldFilter("status", "==", "present"))
+    )
 
     # In older google-cloud-firestore versions, we count manually or use count()
     count = 0
@@ -129,12 +137,21 @@ async def notify_attendance_marked(session_id: str, student_name: str = None):
     # 2. Get Total Students in Section
     total_students = 0
     if section_id:
-        student_docs = db.collection("students").where(filter=FieldFilter("section_id", "==", section_id)).stream()
+        student_docs = (
+            db.collection("students")
+            .where(filter=FieldFilter("section_id", "==", section_id))
+            .stream()
+        )
         async for _ in student_docs:
             total_students += 1
 
     # 3. Get All Attendance Records for this session
-    attendance_query = db.collection("student_attendance").where(filter=FieldFilter("session_id", "==", session_id)).order_by("timestamp", direction="DESCENDING").limit(20)
+    attendance_query = (
+        db.collection("student_attendance")
+        .where(filter=FieldFilter("session_id", "==", session_id))
+        .order_by("timestamp", direction="DESCENDING")
+        .limit(20)
+    )
 
     present_students = []
     present_count = await get_attendance_count(session_id)
@@ -151,23 +168,22 @@ async def notify_attendance_marked(session_id: str, student_name: str = None):
             if stu_doc.exists:
                 stu_name = stu_doc.to_dict().get("name", stu_id)
 
-        present_students.append({
-            "id": stu_id,
-            "name": stu_name,
-            "status": data.get("status"),
-            "timestamp": str(data.get("timestamp"))
-        })
+        present_students.append(
+            {
+                "id": stu_id,
+                "name": stu_name,
+                "status": data.get("status"),
+                "timestamp": str(data.get("timestamp")),
+            }
+        )
 
     # 4. Broadcast updated stats (Legacy + v3.1)
 
     # Standard update
     legacy_payload = {
         "type": "attendance_update",
-        "stats": {
-            "present": present_count,
-            "total": total_students or present_count # Fallback
-        },
-        "students": present_students
+        "stats": {"present": present_count, "total": total_students or present_count},  # Fallback
+        "students": present_students,
     }
 
     if student_name:
@@ -178,7 +194,7 @@ async def notify_attendance_marked(session_id: str, student_name: str = None):
     # v3.1 Dedicated Success Message
     # Try to find the student_id from the name if possible, or use the latest record
     if present_students:
-        latest = present_students[0] # Since it's order_by timestamp DESC
+        latest = present_students[0]  # Since it's order_by timestamp DESC
 
         # Fetch grid_index from student record if exists
         grid_index = None
@@ -195,6 +211,6 @@ async def notify_attendance_marked(session_id: str, student_name: str = None):
             "student_name": student_name or latest["name"],
             "grid_index": grid_index,
             "total_present": present_count,
-            "type": "attendance_success" # For backward compatibility
+            "type": "attendance_success",  # For backward compatibility
         }
         await manager.broadcast_to_session(session_id, success_payload)

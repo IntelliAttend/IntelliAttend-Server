@@ -5,11 +5,12 @@ Faculty API routes - complete implementation for Phase 2
 from datetime import datetime, timedelta
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
+from google.cloud.firestore import FieldFilter
 
 from app.core.config import settings
-from google.cloud.firestore import FieldFilter
 from app.core.firebase import db
 from app.core.security import role_checker
+from app.repositories.faculty_repository import FacultyRepository
 from app.schemas.auth_schema import UserProfile
 from app.schemas.faculty_schema import (
     AdhocAssignmentRequest,
@@ -20,8 +21,8 @@ from app.schemas.faculty_schema import (
     FacultyScheduleResponse,
     FacultySyncResponse,
     LiveStatusResponse,
-    OTPResponse,
     OTPRefreshRequest,
+    OTPResponse,
     QRGenerateRequest,
     QRTokenResponse,
     SessionCreateRequest,
@@ -30,7 +31,6 @@ from app.services.active_sessions_service import ActiveSessionsService
 from app.services.faculty_service import FacultyService
 from app.services.schedule_service import ScheduleService
 from app.services.session_service import SessionService
-from app.repositories.faculty_repository import FacultyRepository
 
 router = APIRouter()
 
@@ -47,15 +47,14 @@ async def register_faculty_device(
     """
     faculty_id = current_user.id
     repo = FacultyRepository()
-    
+
     # 1. Check if faculty exists in the 'faculty' collection
     faculty_profile = await repo.get_by_id(faculty_id)
     if not faculty_profile:
         raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Faculty profile not found in database."
+            status_code=status.HTTP_404_NOT_FOUND, detail="Faculty profile not found in database."
         )
-    
+
     # 2. Check if device is already registered
     existing_device_id = faculty_profile.get("device_id")
     if existing_device_id and existing_device_id != device_data.device_id:
@@ -63,10 +62,10 @@ async def register_faculty_device(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail={
                 "error_code": "DEVICE_ALREADY_BOUND",
-                "message": "This account is already bound to another device. Please contact IT for a reset."
-            }
+                "message": "This account is already bound to another device. Please contact IT for a reset.",
+            },
         )
-    
+
     # 3. Perform the binding (Stateless Handshake)
     update_data = {
         "device_id": device_data.device_id,
@@ -75,24 +74,24 @@ async def register_faculty_device(
         "os_version": device_data.os_version,
         "device_fingerprint": device_data.fingerprint,
         "is_registered": True,
-        "account_status": "ACTIVE"
+        "account_status": "ACTIVE",
     }
-    
+
     await repo.update_faculty(faculty_id, update_data)
-    
+
     # 4. Optional: Sync to 'users' collection for Auth consistency
     from app.repositories.user_repository import UserRepository
+
     user_repo = UserRepository()
-    await user_repo.update_user(faculty_id, {
-        "device_id": device_data.device_id,
-        "account_status": "ACTIVE"
-    })
-    
+    await user_repo.update_user(
+        faculty_id, {"device_id": device_data.device_id, "account_status": "ACTIVE"}
+    )
+
     return DeviceRegisterResponse(
         success=True,
         message="Device successfully bound to account.",
         device_id=device_data.device_id,
-        registered_at=datetime.utcnow()
+        registered_at=datetime.utcnow(),
     )
 
 
@@ -117,7 +116,9 @@ async def get_faculty_cohorts(
     faculty_id = current_user.id
 
     # Query all slots for this faculty across all days
-    slots_query = db.collection("timetable_slots").where(filter=FieldFilter("faculty_id", "==", faculty_id))
+    slots_query = db.collection("timetable_slots").where(
+        filter=FieldFilter("faculty_id", "==", faculty_id)
+    )
     slots_stream = slots_query.stream()
 
     cohorts_map = {}
@@ -130,9 +131,10 @@ async def get_faculty_cohorts(
         if key not in cohorts_map:
             # Fetch names in parallel for efficiency
             import asyncio
+
             details_tasks = [
                 db.collection("subjects").document(data["subject_id"]).get(),
-                db.collection("sections").document(data["section_id"]).get()
+                db.collection("sections").document(data["section_id"]).get(),
             ]
             details_results = await asyncio.gather(*details_tasks)
 
@@ -145,13 +147,10 @@ async def get_faculty_cohorts(
                 section_name=section_data.get("section_name", "Unknown"),
                 subject_id=data["subject_id"],
                 subject_name=subject_data.get("name", "Unknown"),
-                subject_code=subject_data.get("code", "Unknown")
+                subject_code=subject_data.get("code", "Unknown"),
             )
 
-    return FacultyCohortsResponse(
-        faculty_id=faculty_id,
-        cohorts=list(cohorts_map.values())
-    )
+    return FacultyCohortsResponse(faculty_id=faculty_id, cohorts=list(cohorts_map.values()))
 
 
 @router.post("/start_session", response_model=OTPResponse)
@@ -171,7 +170,9 @@ async def start_session(
             faculty_id=faculty_id,
             course_id=session_data.class_id,
             slot_id=session_data.slot_id,
-            device_id=getattr(current_user, "device_id", None), # Use device_id from authenticated profile
+            device_id=getattr(
+                current_user, "device_id", None
+            ),  # Use device_id from authenticated profile
         )
 
         expires_at = datetime.utcnow() + timedelta(
@@ -179,22 +180,25 @@ async def start_session(
         )
 
         return OTPResponse(
-            otp=result["otp"], 
-            expires_at=expires_at, 
+            otp=result["otp"],
+            expires_at=expires_at,
             current_time=datetime.utcnow(),
             seconds_remaining=settings.OTP_EXPIRY_SECONDS,
-            session_id=result["session_id"]
+            session_id=result["session_id"],
         )
     except HTTPException as e:
         # Re-raise HTTP exceptions (403, 400, etc.) from logic services
         raise e
     except Exception as e:
         import logging
+
         logging.error(f"CRITICAL SERVER ERROR: {str(e)}", exc_info=True)
         raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, 
-            detail={"message": "Internal Server Error"}
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail={"message": "Internal Server Error"},
         )
+
+
 @router.post("/refresh_otp", response_model=OTPResponse)
 async def refresh_otp(
     refresh_data: OTPRefreshRequest,
@@ -285,10 +289,7 @@ async def sync_faculty_data(
     """
     result = await FacultyService.get_sync_data(current_user.id)
     if "error" in result:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND, 
-            detail=result["error"]
-        )
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=result["error"])
     return result
 
 
@@ -302,8 +303,9 @@ async def assign_adhoc_class(
     """
     try:
         from app.repositories.adhoc_session_repository import AdhocSessionRepository
+
         repo = AdhocSessionRepository()
-        
+
         # Verify faculty exists
         faculty_ref = db.collection("faculty").document(assignment.faculty_id)
         if not (await faculty_ref.get()).exists:
@@ -315,18 +317,24 @@ async def assign_adhoc_class(
         # Create adhoc assignment
         data = assignment.model_dump()
         doc_id = await repo.create(data)
-        
+
         # Trigger real-time synchronization (Silent Sync)
         try:
             from app.services.faculty_service import FacultyService
+
             await FacultyService.invalidate_cache(assignment.faculty_id)
         except Exception as e:
             logging.warning(f"Failed to trigger silent sync for {assignment.faculty_id}: {e}")
-        
-        return {"success": True, "assignment_id": doc_id, "message": "Ad-hoc class assigned successfully and sync triggered"}
+
+        return {
+            "success": True,
+            "assignment_id": doc_id,
+            "message": "Ad-hoc class assigned successfully and sync triggered",
+        }
     except HTTPException:
         raise
     except Exception as e:
         import logging
+
         logging.error(f"Error assigning ad-hoc class: {e}")
         raise HTTPException(status_code=500, detail=str(e))

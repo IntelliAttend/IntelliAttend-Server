@@ -1,4 +1,3 @@
-
 import os
 import sys
 
@@ -18,11 +17,7 @@ def create_infra_admin(email, password, name):
     try:
         # Create Auth User
         try:
-            user = auth.create_user(
-                email=email,
-                password=password,
-                display_name=name
-            )
+            user = auth.create_user(email=email, password=password, display_name=name)
             print(f"✅ Auth user created: {user.uid}")
         except auth.EmailAlreadyExistsError:
             user = auth.get_user_by_email(email)
@@ -36,7 +31,7 @@ def create_infra_admin(email, password, name):
             "email": email,
             "role": UserRole.INFRASTRUCTURE_ADMIN,
             "created_at": firestore.SERVER_TIMESTAMP,
-            "is_active": True
+            "is_active": True,
         }
 
         db.collection("users").document(user.uid).set(user_data)
@@ -47,6 +42,7 @@ def create_infra_admin(email, password, name):
 
     except Exception as e:
         print(f"❌ Error: {e}")
+
 
 if __name__ == "__main__":
     create_infra_admin("infra@mrcet.ac.in", "admin123", "Site Engineer")

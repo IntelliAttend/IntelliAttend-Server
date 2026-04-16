@@ -34,6 +34,7 @@ def mock_db():
     mock_db_obj.collection.return_value.where.return_value.where.return_value.stream = MagicMock()
     return mock_db_obj
 
+
 @pytest.mark.asyncio
 async def test_create_admin_user(mock_db):
     # Setup
@@ -43,8 +44,7 @@ async def test_create_admin_user(mock_db):
         password="password123",
         name="Admin One",
         email="admin1@mrcet.ac.in",
-
-        role="admin"
+        role="admin",
     )
 
     mock_doc = MagicMock()
@@ -53,7 +53,9 @@ async def test_create_admin_user(mock_db):
     mock_doc.set = AsyncMock()
     mock_db.collection.return_value.document.return_value = mock_doc
 
-    with patch("app.services.admin_management_service.AuditService.log_action", new_callable=AsyncMock) as mock_audit:
+    with patch(
+        "app.services.admin_management_service.AuditService.log_action", new_callable=AsyncMock
+    ) as mock_audit:
         # Act
         result = await AdminManagementService.create_admin_user(admin_data, actor_id)
 
@@ -62,27 +64,33 @@ async def test_create_admin_user(mock_db):
         mock_doc.set.assert_called_once()
         mock_audit.assert_called_once()
 
+
 @pytest.mark.asyncio
 async def test_admin_login_success(mock_db):
     # Setup
-    login_data = LoginRequest(
-        email="admin1@mrcet.ac.in",
-        user_id="admin1",
-        password="password123"
-    )
-
+    login_data = LoginRequest(email="admin1@mrcet.ac.in", user_id="admin1", password="password123")
 
     user_data = {
         "id": "admin1",
         "role": "admin",
-        "password_hash": "$2b$12$7kP.yA1j5P7T8m.GvBfE1O/0DqS1HqZJv5Z0E1jR.b1Fk1v1p1W1G" # "password123" hash
+        "password_hash": "$2b$12$7kP.yA1j5P7T8m.GvBfE1O/0DqS1HqZJv5Z0E1jR.b1Fk1v1p1W1G",  # "password123" hash
     }
 
-    with patch("app.services.auth_service.UserRepository.get_by_id", new_callable=AsyncMock) as mock_get_user, \
-         patch("app.services.auth_service.verify_password_async", new_callable=AsyncMock, return_value=True), \
-         patch("app.services.auth_service.AuditService.log_action", new_callable=AsyncMock) as mock_audit, \
-         patch("app.services.auth_service.create_access_token", return_value="access_token"), \
-         patch("app.services.auth_service.create_refresh_token", return_value="refresh_token"):
+    with (
+        patch(
+            "app.services.auth_service.UserRepository.get_by_id", new_callable=AsyncMock
+        ) as mock_get_user,
+        patch(
+            "app.services.auth_service.verify_password_async",
+            new_callable=AsyncMock,
+            return_value=True,
+        ),
+        patch(
+            "app.services.auth_service.AuditService.log_action", new_callable=AsyncMock
+        ) as mock_audit,
+        patch("app.services.auth_service.create_access_token", return_value="access_token"),
+        patch("app.services.auth_service.create_refresh_token", return_value="refresh_token"),
+    ):
 
         mock_get_user.return_value = user_data
 
@@ -100,26 +108,29 @@ async def test_admin_login_success(mock_db):
             ip_address="Unknown",
         )
 
+
 @pytest.mark.asyncio
 async def test_admin_login_failure_audit(mock_db):
     # Setup
     login_data = LoginRequest(
-        email="admin1@mrcet.ac.in",
-        user_id="admin1",
-        password="wrongpassword"
+        email="admin1@mrcet.ac.in", user_id="admin1", password="wrongpassword"
     )
 
+    user_data = {"id": "admin1", "role": "admin", "password_hash": "some_hash"}
 
-    user_data = {
-        "id": "admin1",
-        "role": "admin",
-        "password_hash": "some_hash"
-    }
-
-    with patch("app.services.auth_service.UserRepository.get_by_id", new_callable=AsyncMock) as mock_get_user, \
-         patch("app.services.auth_service.verify_password_async", new_callable=AsyncMock, return_value=False), \
-         patch("app.services.auth_service.AuditService.log_action", new_callable=AsyncMock) as mock_audit: \
-
+    with (
+        patch(
+            "app.services.auth_service.UserRepository.get_by_id", new_callable=AsyncMock
+        ) as mock_get_user,
+        patch(
+            "app.services.auth_service.verify_password_async",
+            new_callable=AsyncMock,
+            return_value=False,
+        ),
+        patch(
+            "app.services.auth_service.AuditService.log_action", new_callable=AsyncMock
+        ) as mock_audit,
+    ):
 
         mock_get_user.return_value = user_data
 
@@ -136,18 +147,20 @@ async def test_admin_login_failure_audit(mock_db):
             ip_address="Unknown",
         )
 
+
 @pytest.mark.asyncio
 async def test_password_reset_flow(mock_db):
     # 1. Initiate reset
     admin_id = "admin1"
     email = "admin1@mrcet.ac.in"
 
-
     mock_user_doc = MagicMock()
     mock_user_doc.exists = True
     mock_user_doc.to_dict.return_value = {"id": admin_id, "email": email}
 
-    mock_db.collection.return_value.document.return_value.get = AsyncMock(return_value=mock_user_doc)
+    mock_db.collection.return_value.document.return_value.get = AsyncMock(
+        return_value=mock_user_doc
+    )
 
     token = await AdminManagementService.initiate_password_reset(admin_id, "admin1@mrcet.ac.in")
 
@@ -160,13 +173,15 @@ async def test_password_reset_flow(mock_db):
         "admin_id": admin_id,
         "token": token,
         "expiry": datetime.utcnow() + timedelta(hours=1),
-        "used": False
+        "used": False,
     }
 
     mock_db.collection.return_value.document.return_value.get = AsyncMock(return_value=reset_doc)
     mock_db.collection.return_value.document.return_value.update = AsyncMock()
 
-    with patch("app.services.admin_management_service.AuditService.log_action", new_callable=AsyncMock) as mock_audit:
+    with patch(
+        "app.services.admin_management_service.AuditService.log_action", new_callable=AsyncMock
+    ) as mock_audit:
         result = await AdminManagementService.complete_password_reset(token, "newpassword123")
         assert result is True
         mock_audit.assert_called_with(
@@ -174,5 +189,5 @@ async def test_password_reset_flow(mock_db):
             action_type="UPDATE",
             resource="USER",
             resource_id=admin_id,
-            details={"action": "password_reset"}
+            details={"action": "password_reset"},
         )

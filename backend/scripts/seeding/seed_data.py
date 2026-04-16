@@ -1,20 +1,21 @@
 """
 Seed demo data for development and testing
 """
+
 import sys
 from datetime import time
 from pathlib import Path
 
 sys.path.append(str(Path(__file__).resolve().parents[1]))
 
+from sqlalchemy.orm import Session
+
+from app.core.security import get_password_hash
 from app.db.database import SessionLocal
 from app.models.class_model import Class
 from app.models.faculty import Faculty
 from app.models.room import Room
 from app.models.student import Student
-from sqlalchemy.orm import Session
-
-from app.core.security import get_password_hash
 
 
 def seed_demo_data():
@@ -34,7 +35,7 @@ def seed_demo_data():
             geofence_radius=30,
             wifi_ssid="Campus_WiFi",
             wifi_bssid="00:11:22:33:44:55",
-            ble_beacons=["UUID-BEACON-1", "UUID-BEACON-2"]
+            ble_beacons=["UUID-BEACON-1", "UUID-BEACON-2"],
         )
         db.add(room)
         db.flush()
@@ -47,7 +48,7 @@ def seed_demo_data():
             room_id=room.id,
             day_of_week=1,  # Monday
             start_time=time(9, 0),
-            end_time=time(10, 30)
+            end_time=time(10, 30),
         )
         db.add(demo_class)
         db.flush()
@@ -58,7 +59,7 @@ def seed_demo_data():
             name="Dr. John Doe",
             email="john.doe@intelliattend.edu",
             password_hash=get_password_hash("demo123"[:72]),
-            department="Computer Science"
+            department="Computer Science",
         )
         db.add(faculty)
 
@@ -70,7 +71,7 @@ def seed_demo_data():
                 email="alice@intelliattend.edu",
                 password_hash=get_password_hash("demo123"[:72]),
                 class_id=demo_class.id,
-                device_id="DEVICE_ALICE_001"
+                device_id="DEVICE_ALICE_001",
             ),
             Student(
                 student_id="STU002",
@@ -78,7 +79,7 @@ def seed_demo_data():
                 email="bob@intelliattend.edu",
                 password_hash=get_password_hash("demo123"[:72]),
                 class_id=demo_class.id,
-                device_id="DEVICE_BOB_002"
+                device_id="DEVICE_BOB_002",
             ),
             Student(
                 student_id="STU003",
@@ -86,8 +87,8 @@ def seed_demo_data():
                 email="charlie@intelliattend.edu",
                 password_hash=get_password_hash("demo123"[:72]),
                 class_id=demo_class.id,
-                device_id="DEVICE_CHARLIE_003"
-            )
+                device_id="DEVICE_CHARLIE_003",
+            ),
         ]
 
         for student in students:

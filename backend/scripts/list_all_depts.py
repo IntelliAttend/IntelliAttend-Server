@@ -14,5 +14,6 @@ async def run():
         data = doc.to_dict()
         print(f"ID: {doc.id}, Name: {data.get('name')}")
 
+
 if __name__ == "__main__":
     asyncio.run(run())

@@ -15,7 +15,7 @@ SLOT_TIMES = {
     "3": ("11:20", "12:10"),
     "4": ("12:50", "13:50"),
     "5": ("13:50", "14:50"),
-    "6": ("14:50", "15:50")
+    "6": ("14:50", "15:50"),
 }
 
 SECTION_E_DATA = {
@@ -23,7 +23,7 @@ SECTION_E_DATA = {
         "sec_id": "ci_2025_e",
         "room": "4103",
         "teacher": "Ms PRIYA ANIKET",
-        "phone": "7757025318"
+        "phone": "7757025318",
     },
     "allocations": {
         "FSD": ("R22A0513", ["Ms. P SWAPNA"]),
@@ -31,7 +31,7 @@ SECTION_E_DATA = {
         "KRR": ("R22A6604", ["G ARCHANA"]),
         "IOTA": ("R22A6616", ["K Bhavana"]),
         "SL": ("R22A69", ["Ms. PRIYA ANKIT"]),
-        "PSD": ("R22A0085", ["H&S"])
+        "PSD": ("R22A0085", ["H&S"]),
     },
     "schedule": {
         "Monday": ["KRR", "BDA", "FSD", "IOTA", "SL", "KRR"],
@@ -39,12 +39,14 @@ SECTION_E_DATA = {
         "Wednesday": ["BDA", "KRR", "FSD", "BDA", "SL", "IOTA"],
         "Thursday": ["SL", "IOTA", "KRR", "SL", "BDA", "FSD"],
         "Friday": ["IOTA", "BDA", "FSD", "IOTA", "SL", "KRR"],
-        "Saturday": ["SL", "IOTA", "BDA", "FSD", "KRR", "SL"]
-    }
+        "Saturday": ["SL", "IOTA", "BDA", "FSD", "KRR", "SL"],
+    },
 }
+
 
 def slugify(text):
     return text.lower().replace(" ", "_").replace(".", "").replace("&", "and")
+
 
 async def run():
     print("🚀 Populating Section E Timetable (Spatial Flattening)...")
@@ -57,23 +59,28 @@ async def run():
 
     # 1. Ensure Room 4103 exists
     print(f"📦 Preparing classroom {room_id}...")
-    await db.collection("classrooms").document(room_id).set({
-        "classroom_id": room_id,
-        "room_number": meta["room"],
-        "building": "Block 4",
-        "campus_id": "mrcet_main",
-        "capacity": 70,
-        "created_at": datetime.now()
-    }, merge=True)
+    await db.collection("classrooms").document(room_id).set(
+        {
+            "classroom_id": room_id,
+            "room_number": meta["room"],
+            "building": "Block 4",
+            "campus_id": "mrcet_main",
+            "capacity": 70,
+            "created_at": datetime.now(),
+        },
+        merge=True,
+    )
 
     # 2. Update Section Meta
     cic_id = f"faculty_{slugify(meta['teacher'])}"
-    await db.collection("sections").document(sec_id).update({
-        "class_teacher_id": cic_id,
-        "class_teacher_name": meta["teacher"],
-        "class_teacher_contact": meta["phone"],
-        "default_classroom_id": room_id
-    })
+    await db.collection("sections").document(sec_id).update(
+        {
+            "class_teacher_id": cic_id,
+            "class_teacher_name": meta["teacher"],
+            "class_teacher_contact": meta["phone"],
+            "default_classroom_id": room_id,
+        }
+    )
 
     # 3. Faculty & Subjects
     alias_to_subject = {}
@@ -81,27 +88,33 @@ async def run():
 
     for alias, (sub_code, faculty_names) in allocs.items():
         # Subject
-        await db.collection("subjects").document(sub_code).set({
-            "subject_id": sub_code,
-            "subject_code": sub_code,
-            "department_id": "dept_ci_001",
-            "academic_year": 3,
-            "created_at": datetime.now()
-        }, merge=True)
+        await db.collection("subjects").document(sub_code).set(
+            {
+                "subject_id": sub_code,
+                "subject_code": sub_code,
+                "department_id": "dept_ci_001",
+                "academic_year": 3,
+                "created_at": datetime.now(),
+            },
+            merge=True,
+        )
 
         # Faculty
         faculty_ids = []
         for f_name in faculty_names:
             if f_name != "H&S":
                 f_id = f"faculty_{slugify(f_name)}"
-                await db.collection("faculty").document(f_id).set({
-                    "faculty_id": f_id,
-                    "name": f_name,
-                    "department_id": "dept_ci_001",
-                    "role": "faculty",
-                    "status": "active",
-                    "created_at": datetime.now()
-                }, merge=True)
+                await db.collection("faculty").document(f_id).set(
+                    {
+                        "faculty_id": f_id,
+                        "name": f_name,
+                        "department_id": "dept_ci_001",
+                        "role": "faculty",
+                        "status": "active",
+                        "created_at": datetime.now(),
+                    },
+                    merge=True,
+                )
                 faculty_ids.append(f_id)
 
         alias_to_subject[alias] = sub_code
@@ -124,20 +137,23 @@ async def run():
 
                 slot_id = f"slot_{sec_id}_{day[:3].lower()}_{slot_num}"
 
-                await slots_ref.document(slot_id).set({
-                    "section_id": sec_id,
-                    "classroom_id": room_id,
-                    "day_of_week": day,
-                    "slot_number": int(slot_num),
-                    "start_time": start_t,
-                    "end_time": end_t,
-                    "subject_id": sub_id,
-                    "faculty_ids": fac_ids,
-                    "is_lab": False,
-                    "created_at": datetime.now()
-                })
+                await slots_ref.document(slot_id).set(
+                    {
+                        "section_id": sec_id,
+                        "classroom_id": room_id,
+                        "day_of_week": day,
+                        "slot_number": int(slot_num),
+                        "start_time": start_t,
+                        "end_time": end_t,
+                        "subject_id": sub_id,
+                        "faculty_ids": fac_ids,
+                        "is_lab": False,
+                        "created_at": datetime.now(),
+                    }
+                )
 
     print(f"✅ Section {sec_id} timetable flattened and synchronized.")
+
 
 if __name__ == "__main__":
     asyncio.run(run())

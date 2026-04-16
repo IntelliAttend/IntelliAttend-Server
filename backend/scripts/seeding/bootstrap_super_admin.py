@@ -33,7 +33,7 @@ async def bootstrap_super_admin():
 
     if doc.exists:
         confirm = input(f"User {admin_id} already exists. Overwrite? (y/n): ")
-        if confirm.lower() != 'y':
+        if confirm.lower() != "y":
             print("Aborted.")
             return
 
@@ -45,11 +45,12 @@ async def bootstrap_super_admin():
         "password_hash": get_password_hash(password),
         "created_at": firestore.SERVER_TIMESTAMP,
         "updated_at": firestore.SERVER_TIMESTAMP,
-        "status": "ACTIVE"
+        "status": "ACTIVE",
     }
 
     await user_ref.set(user_dict)
     print(f"Successfully created Super Admin: {admin_id}")
+
 
 if __name__ == "__main__":
     asyncio.run(bootstrap_super_admin())

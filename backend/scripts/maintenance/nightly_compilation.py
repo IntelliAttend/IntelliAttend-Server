@@ -61,9 +61,11 @@ async def compile_attendance_percentages():
         try:
             # Get all sessions for this student's section
             section_sessions = []
-            async for sess_doc in sessions_ref.where(
-                filter=FieldFilter("section_id", "==", section_id)
-            ).where(filter=FieldFilter("status", "==", "ended")).stream():
+            async for sess_doc in (
+                sessions_ref.where(filter=FieldFilter("section_id", "==", section_id))
+                .where(filter=FieldFilter("status", "==", "ended"))
+                .stream()
+            ):
                 sess_data = sess_doc.to_dict()
                 sess_data["id"] = sess_doc.id
                 section_sessions.append(sess_data)
@@ -99,9 +101,7 @@ async def compile_attendance_percentages():
             # Calculate percentages
             for subject_id, stats in subject_summary.items():
                 if stats["total"] > 0:
-                    stats["percentage"] = round(
-                        (stats["attended"] / stats["total"]) * 100, 2
-                    )
+                    stats["percentage"] = round((stats["attended"] / stats["total"]) * 100, 2)
                 else:
                     stats["percentage"] = 0.0
 
@@ -109,9 +109,7 @@ async def compile_attendance_percentages():
             total_sessions = sum(s["total"] for s in subject_summary.values())
             total_attended = sum(s["attended"] for s in subject_summary.values())
             overall_percentage = (
-                round((total_attended / total_sessions) * 100, 2)
-                if total_sessions > 0
-                else 0.0
+                round((total_attended / total_sessions) * 100, 2) if total_sessions > 0 else 0.0
             )
 
             # Push to student profile
@@ -130,9 +128,7 @@ async def compile_attendance_percentages():
             compiled_count += 1
 
         except Exception as e:
-            logger.error(
-                "Failed to compile attendance for student %s: %s", student_id, e
-            )
+            logger.error("Failed to compile attendance for student %s: %s", student_id, e)
             continue
 
     logger.info("Compiled attendance for %d students", compiled_count)
@@ -177,9 +173,7 @@ async def flag_low_attendance(threshold: float = 75.0):
         elif overall >= threshold:
             # Clear flag if attendance has recovered
             if student_data.get("low_attendance_flag"):
-                await students_ref.document(student_id).update(
-                    {"low_attendance_flag": False}
-                )
+                await students_ref.document(student_id).update({"low_attendance_flag": False})
 
     # Generate daily shortage report
     if flagged_students:
@@ -235,9 +229,7 @@ async def generate_security_audit_summary(violation_threshold: int = 50):
     # Generate alert if threshold exceeded
     if violation_count >= violation_threshold:
         alert_date = datetime.now(UTC).strftime("%Y-%m-%d")
-        alert_ref = db.collection("admin_alerts").document(
-            f"security_{alert_date}"
-        )
+        alert_ref = db.collection("admin_alerts").document(f"security_{alert_date}")
         await alert_ref.set(
             {
                 "type": "security_violation_alert",
@@ -245,9 +237,7 @@ async def generate_security_audit_summary(violation_threshold: int = 50):
                 "total_violations": violation_count,
                 "violation_breakdown": violation_types,
                 "threshold": violation_threshold,
-                "severity": "CRITICAL"
-                if violation_count >= violation_threshold * 2
-                else "WARNING",
+                "severity": "CRITICAL" if violation_count >= violation_threshold * 2 else "WARNING",
                 "generated_at": SERVER_TIMESTAMP,
             }
         )

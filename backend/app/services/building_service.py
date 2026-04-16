@@ -6,8 +6,8 @@ Handles Building CRUD operations and geospatial validation
 from typing import Any
 
 from google.cloud import firestore
+from google.cloud.firestore import SERVER_TIMESTAMP, FieldFilter
 
-from google.cloud.firestore import FieldFilter, SERVER_TIMESTAMP
 from app.core.firebase import db
 from app.schemas.campus_schema import AuditAction, BuildingCreate, BuildingUpdate
 from app.services.campus_service import CampusService
@@ -68,13 +68,21 @@ class BuildingService:
             data = doc.to_dict()
             if include_counts:
                 # Count floors and rooms
-                floors = db.collection("floors").where(filter=FieldFilter("building_id", "==", building_id)).stream()
+                floors = (
+                    db.collection("floors")
+                    .where(filter=FieldFilter("building_id", "==", building_id))
+                    .stream()
+                )
                 f_count = 0
                 async for _ in floors:
                     f_count += 1
                 data["floor_count"] = f_count
 
-                rooms = db.collection("rooms").where(filter=FieldFilter("building_id", "==", building_id)).stream()
+                rooms = (
+                    db.collection("rooms")
+                    .where(filter=FieldFilter("building_id", "==", building_id))
+                    .stream()
+                )
                 r_count = 0
                 async for _ in rooms:
                     r_count += 1
@@ -100,13 +108,21 @@ class BuildingService:
         async for doc in docs:
             data = doc.to_dict()
             # Add counts
-            floors = db.collection("floors").where(filter=FieldFilter("building_id", "==", doc.id)).stream()
+            floors = (
+                db.collection("floors")
+                .where(filter=FieldFilter("building_id", "==", doc.id))
+                .stream()
+            )
             f_count = 0
             async for _ in floors:
                 f_count += 1
             data["floor_count"] = f_count
 
-            rooms = db.collection("rooms").where(filter=FieldFilter("building_id", "==", doc.id)).stream()
+            rooms = (
+                db.collection("rooms")
+                .where(filter=FieldFilter("building_id", "==", doc.id))
+                .stream()
+            )
             r_count = 0
             async for _ in rooms:
                 r_count += 1
@@ -246,4 +262,3 @@ class BuildingService:
         async for doc in docs:
             results.append(doc.to_dict())
         return results
-

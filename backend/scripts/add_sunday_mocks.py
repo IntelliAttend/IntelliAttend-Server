@@ -1,12 +1,16 @@
 import asyncio
-from google.cloud import firestore
-import os
 import logging
+import os
+
+from google.cloud import firestore
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger("SundayMocks")
 
-os.environ["GOOGLE_APPLICATION_CREDENTIALS"] = "/Users/balaseetharamanjaneyulu/Dev/IntelliAttend-Server/backend/serviceAccountKey.json"
+os.environ["GOOGLE_APPLICATION_CREDENTIALS"] = (
+    "/Users/balaseetharamanjaneyulu/Dev/IntelliAttend-Server/backend/serviceAccountKey.json"
+)
+
 
 async def add_mocks():
     db = firestore.AsyncClient(project="intelliattend-a2564")
@@ -19,10 +23,10 @@ async def add_mocks():
             "end_time": "10:20",
             "day_of_week": "Sunday",
             "faculty_ids": ["FAC03"],
-            "subject_id": "R22A6951", # Research Methodology (example)
+            "subject_id": "R22A6951",  # Research Methodology (example)
             "section_id": "ci_2025_a",
             "classroom_id": "room_4208",
-            "is_lab": False
+            "is_lab": False,
         },
         {
             "slot_number": 2,
@@ -30,10 +34,10 @@ async def add_mocks():
             "end_time": "11:10",
             "day_of_week": "Sunday",
             "faculty_ids": ["FAC03"],
-            "subject_id": "R22A6604", # AI Lab (example)
+            "subject_id": "R22A6604",  # AI Lab (example)
             "section_id": "ci_2025_a",
             "classroom_id": "room_4208",
-            "is_lab": True
+            "is_lab": True,
         },
         {
             "slot_number": 3,
@@ -41,11 +45,11 @@ async def add_mocks():
             "end_time": "12:20",
             "day_of_week": "Sunday",
             "faculty_ids": ["FAC03"],
-            "subject_id": "R22A6605", # Software Engineering (example)
+            "subject_id": "R22A6605",  # Software Engineering (example)
             "section_id": "ci_2025_a",
             "classroom_id": "room_4208",
-            "is_lab": False
-        }
+            "is_lab": False,
+        },
     ]
 
     for i, mock in enumerate(mocks, 1):
@@ -54,6 +58,7 @@ async def add_mocks():
         logger.info(f"✨ Injected mock slot: {doc_id}")
 
     logger.info("🏁 MOCK INJECTION COMPLETE.")
+
 
 if __name__ == "__main__":
     asyncio.run(add_mocks())

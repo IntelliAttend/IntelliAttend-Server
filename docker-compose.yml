@@ -1,0 +1,69 @@
+version: "3.8"
+
+services:
+  redis-cache:
+    image: redis:alpine
+    container_name: redis-cache
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    networks:
+      - intelliattend-net
+
+  firestore-emulator:
+    image: google/cloud-sdk:emulators
+    container_name: firestore-emulator
+    ports:
+      - "8080:8080"
+    command: gcloud beta emulators firestore start --host-port=0.0.0.0:8080
+    environment:
+      - CLOUDSDK_CORE_PROJECT=intelliattend-test
+    volumes:
+      - firestore_data:/root/.config/gcloud/emulators/firestore
+    networks:
+      - intelliattend-net
+
+  titan-backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: titan-backend
+    ports:
+      - "8000:8000"
+    environment:
+      - ENVIRONMENT=development
+      - DEBUG=True
+      - REDIS_URL=redis://redis-cache:6379/0
+      - FIREBASE_PROJECT_ID=intelliattend-test
+      - FIRESTORE_EMULATOR_HOST=firestore-emulator:8080
+      - JWT_SECRET=development-secret-key-32-chars-at-least
+    depends_on:
+      - redis-cache
+      - firestore-emulator
+    networks:
+      - intelliattend-net
+
+  presence-service:
+    build:
+      context: ./presence-service
+      dockerfile: Dockerfile
+    container_name: presence-service
+    ports:
+      - "8001:8001"
+    environment:
+      - REDIS_URL=redis://redis-cache:6379/0
+      - FIRESTORE_EMULATOR_HOST=firestore-emulator:8080
+    depends_on:
+      - redis-cache
+      - firestore-emulator
+    networks:
+      - intelliattend-net
+
+networks:
+  intelliattend-net:
+    driver: bridge
+
+volumes:
+  redis_data:
+  firestore_data:

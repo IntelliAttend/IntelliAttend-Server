@@ -7,11 +7,13 @@ from app.services.audit_service import AuditService
 
 logger = logging.getLogger(__name__)
 
+
 class InfrastructureService:
     """
     Handles physical room provisioning and trust mapping.
     Strictly for Super Admins in INFRA mode.
     """
+
     COLLECTION_ROOMS = "rooms"
 
     @staticmethod
@@ -19,7 +21,9 @@ class InfrastructureService:
         """
         Create or Update a physically mapped room.
         """
-        room_id = f"{tenant_id}_{room_data.block_id}_{room_data.room_number}".lower().replace(" ", "_")
+        room_id = f"{tenant_id}_{room_data.block_id}_{room_data.room_number}".lower().replace(
+            " ", "_"
+        )
 
         doc_ref = db.collection(InfrastructureService.COLLECTION_ROOMS).document(room_id)
 
@@ -29,16 +33,18 @@ class InfrastructureService:
             raise ValueError("Room is LOCKED. Cannot modify trusted attributes without unlocking.")
 
         from app.core.firebase import SERVER_TIMESTAMP
-        data = room_data.dict()
-        data.update({
-            "room_id": room_id,
-            "tenant_id": tenant_id,
-            "is_locked": True, # Auto-lock on creation for safety
-            "created_at": SERVER_TIMESTAMP,
-            "last_calibrated_at": SERVER_TIMESTAMP,
-            "provisioned_by": actor_id
-        })
 
+        data = room_data.dict()
+        data.update(
+            {
+                "room_id": room_id,
+                "tenant_id": tenant_id,
+                "is_locked": True,  # Auto-lock on creation for safety
+                "created_at": SERVER_TIMESTAMP,
+                "last_calibrated_at": SERVER_TIMESTAMP,
+                "provisioned_by": actor_id,
+            }
+        )
 
         await doc_ref.set(data)
 
@@ -47,7 +53,10 @@ class InfrastructureService:
             action_type="ROOM_PROVISION",
             resource="INFRASTRUCTURE",
             resource_id=room_id,
-            details={"wifi_count": len(room_data.trusted_wifi_aps), "ble_count": len(room_data.trusted_ble_beacons)}
+            details={
+                "wifi_count": len(room_data.trusted_wifi_aps),
+                "ble_count": len(room_data.trusted_ble_beacons),
+            },
         )
 
         logger.info(f"Room provisioned and locked: {room_id}")
@@ -64,11 +73,13 @@ class InfrastructureService:
         avg_lon = sum(p.longitude for p in submission.gps_readings) / len(submission.gps_readings)
 
         # 2. Filter Strongest Wi-Fi
-        strong_wifi = sorted(submission.wifi_scan, key=lambda x: x.signal_strength, reverse=True)[:3]
+        strong_wifi = sorted(submission.wifi_scan, key=lambda x: x.signal_strength, reverse=True)[
+            :3
+        ]
 
         return {
             "suggested_gps": {"latitude": avg_lat, "longitude": avg_lon},
-            "suggested_wifi": strong_wifi
+            "suggested_wifi": strong_wifi,
         }
 
     @staticmethod

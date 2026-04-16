@@ -8,7 +8,7 @@ import "google/protobuf/timestamp.proto";
 service PresenceService {
   // Validate presence signals (GPS, BLE, WiFi, QR)
   rpc ValidatePresence(PresenceRequest) returns (PresenceResponse) {}
-  
+
   // Update infrastructure data in the service (e.g., floor plan, AP registry)
   rpc UpdateInfrastructure(InfrastructureUpdateRequest) returns (InfrastructureUpdateResponse) {}
 }

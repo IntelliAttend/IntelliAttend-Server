@@ -39,7 +39,7 @@ class HandshakeEngine {
     // 2. HMAC-SHA256
     final hmacSha256 = Hmac(sha256, key);
     final digest = hmacSha256.convert(bytes);
-    
+
     // 3. Extract 8-byte Integer
     // Convert first 8 bytes to a BigInt
     BigInt val = BigInt.zero;
@@ -50,14 +50,14 @@ class HandshakeEngine {
     // 4. Base36 Encoding (6 digits)
     BigInt limit = BigInt.from(pow(36, 6));
     BigInt temp = val % limit;
-    
+
     List<String> result = [];
     for (int i = 0; i < 6; i++) {
         int index = (temp % BigInt.from(36)).toInt();
         result.add(alphabet[index]);
         temp = temp ~/ BigInt.from(36);
     }
-    
+
     return result.reversed.join();
   }
 }

@@ -7,14 +7,15 @@ sys.path.append(os.getcwd())
 
 from app.core.firebase import db
 
+
 async def get_otp():
     student_id = "23n31a6645"
     print(f"🔍 Searching for OTP for: {student_id}")
-    
+
     # 1. Check unified OTP collection
     otp_id = f"{student_id}_registration"
     otp_doc = await db.collection("otps").document(otp_id).get()
-    
+
     if otp_doc.exists:
         data = otp_doc.to_dict()
         print(f"✅ UNIFIED OTP: {data.get('otp')}")
@@ -28,8 +29,11 @@ async def get_otp():
         if otp:
             print(f"✅ STUDENT RECORD OTP: {otp}")
             return
-            
-    print("❌ No active registration OTP found. Please ensure you clicked 'Register' in the app first.")
+
+    print(
+        "❌ No active registration OTP found. Please ensure you clicked 'Register' in the app first."
+    )
+
 
 if __name__ == "__main__":
     asyncio.run(get_otp())

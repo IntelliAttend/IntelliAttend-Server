@@ -44,7 +44,11 @@ class TokenRotationScheduler:
 
             initialize_firebase()
             db = firestore.client()
-            active_sessions = db.collection("ActiveSessions").where(filter=FieldFilter("status", "==", "active")).get()
+            active_sessions = (
+                db.collection("ActiveSessions")
+                .where(filter=FieldFilter("status", "==", "active"))
+                .get()
+            )
             count = 0
             for doc in active_sessions:
                 doc.reference.update({"status": "expired", "endedAt": firestore.SERVER_TIMESTAMP})

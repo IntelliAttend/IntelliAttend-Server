@@ -1,4 +1,3 @@
-
 import asyncio
 
 from app.core.firebase import db
@@ -13,6 +12,7 @@ async def run():
         found = True
     if not found:
         print("No students found")
+
 
 if __name__ == "__main__":
     asyncio.run(run())

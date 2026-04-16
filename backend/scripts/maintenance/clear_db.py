@@ -1,4 +1,3 @@
-
 import os
 import sys
 
@@ -15,6 +14,7 @@ if not firebase_admin._apps:
 
 db = firestore.client()
 
+
 def delete_collection(collection_name, batch_size=20):
     print(f"🧹 Clearing collection: {collection_name}...")
     coll_ref = db.collection(collection_name)
@@ -30,14 +30,30 @@ def delete_collection(collection_name, batch_size=20):
 
     print(f"✅ {collection_name} cleared.")
 
+
 def clear_all():
     collections = [
-        "campuses", "departments", "classrooms", "sections", "subjects",
-        "faculty", "timetable_slots", "section_subjects", "students", "users",
-        "attendance", "sessions", "active_sessions", "nonces", "rooms", "blocks", "floors"
+        "campuses",
+        "departments",
+        "classrooms",
+        "sections",
+        "subjects",
+        "faculty",
+        "timetable_slots",
+        "section_subjects",
+        "students",
+        "users",
+        "attendance",
+        "sessions",
+        "active_sessions",
+        "nonces",
+        "rooms",
+        "blocks",
+        "floors",
     ]
     for coll in collections:
         delete_collection(coll)
+
 
 if __name__ == "__main__":
     clear_all()

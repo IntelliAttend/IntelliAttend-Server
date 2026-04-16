@@ -6,6 +6,7 @@ from typing import Any
 
 logger = logging.getLogger(__name__)
 
+
 class ShadowMode:
     """
     Utility for running new microservice logic in parallel with legacy monolith logic.
@@ -17,7 +18,7 @@ class ShadowMode:
         name: str,
         primary_func: Callable[[], Any],
         shadow_func: Callable[[], Any],
-        comparison_func: Callable[[Any, Any], bool] | None = None
+        comparison_func: Callable[[Any, Any], bool] | None = None,
     ) -> Any:
         """
         Executes primary logic (monolith) and shadow logic (microservice) in parallel.
@@ -51,8 +52,9 @@ class ShadowMode:
             if shadow_error:
                 logger.error(
                     "Shadow execution '%s' failed: %s",
-                    name, str(shadow_error),
-                    extra={"shadow_name": name, "error": str(shadow_error)}
+                    name,
+                    str(shadow_error),
+                    extra={"shadow_name": name, "error": str(shadow_error)},
                 )
                 return
 
@@ -62,21 +64,25 @@ class ShadowMode:
                 is_match = comparison_func(primary_result, shadow_result)
             else:
                 # Default equality check
-                is_match = (primary_result == shadow_result)
+                is_match = primary_result == shadow_result
 
             # Log metrics and discrepancies
             log_data = {
                 "shadow_name": name,
                 "primary_duration_ms": primary_duration,
                 "shadow_duration_ms": shadow_duration,
-                "is_match": is_match
+                "is_match": is_match,
             }
 
             if not is_match:
                 logger.warning(
                     "Shadow mismatch detected in '%s'!",
                     name,
-                    extra={**log_data, "primary_val": str(primary_result), "shadow_val": str(shadow_result)}
+                    extra={
+                        **log_data,
+                        "primary_val": str(primary_result),
+                        "shadow_val": str(shadow_result),
+                    },
                 )
             else:
                 logger.info("Shadow execution '%s' successful (Match)", name, extra=log_data)

@@ -14,6 +14,7 @@ from app.services.websocket_manager import manager
 logger = logging.getLogger(__name__)
 router = APIRouter()
 
+
 @router.websocket("/board")
 async def board_websocket_endpoint(websocket: WebSocket):
     """

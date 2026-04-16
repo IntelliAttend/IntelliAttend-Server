@@ -7,6 +7,7 @@ sys.path.append(os.getcwd())
 
 from app.core.firebase import db
 
+
 async def check_session():
     print("🔬 Checking 'active_sessions' for MOCK_SESSION_SAT...")
     doc = await db.collection("active_sessions").document("MOCK_SESSION_SAT").get()
@@ -14,6 +15,7 @@ async def check_session():
         print(f"✅ Found: {doc.to_dict()}")
     else:
         print("❌ NOT FOUND")
+
 
 if __name__ == "__main__":
     asyncio.run(check_session())

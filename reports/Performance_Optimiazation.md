@@ -100,7 +100,7 @@ We will use a standard Cache-Aside pattern using Redis, but the Admin Dashboard 
 ---
 
 ## 2. The Silent Sync Protocol (FCM)
-Relying on the professor to manually "pull-to-refresh" is dangerous. The mobile app needs to know the schedule changed *before* he even looks at his phone. 
+Relying on the professor to manually "pull-to-refresh" is dangerous. The mobile app needs to know the schedule changed *before* he even looks at his phone.
 
 We achieve this using **Firebase Cloud Messaging (FCM) Data Messages**.
 
@@ -136,7 +136,7 @@ To make this a reality, here is the exact checklist for the backend and frontend
 
 ### Backend (FastAPI) Requirements
 * **Redis Integration:** Spin up a Redis instance (Memorystore on GCP or a standard Redis container) and connect it to FastAPI.
-* **Sync Endpoint Update:** Wrap the logic in `/api/v1/faculty/sync` to check Redis first. 
+* **Sync Endpoint Update:** Wrap the logic in `/api/v1/faculty/sync` to check Redis first.
 * **Admin Mutation Endpoints:** Any endpoint that *alters* a faculty schedule (`POST`, `PUT`, `DELETE` or `PATCH` on a schedule/cohort) MUST include the cache invalidation command: `await redis.delete(f"timetable:{faculty_id}")`.
 * **FCM Service:** Create a utility function `send_silent_sync_ping(faculty_id)` that grabs their device token from Firestore and fires the FCM data message.
 

@@ -11,10 +11,10 @@ ROLE_PERMISSIONS = {
         Permission.CONFIG_VIEW,
         Permission.CONFIG_UPDATE,
         Permission.AUDIT_VIEW,
-        Permission.ROOM_PROVISION, # Only allowed if in INFRA mode
+        Permission.ROOM_PROVISION,  # Only allowed if in INFRA mode
         Permission.ROOM_LOCK,
     ],
-    UserRole.ADMIN: [ # College Admin
+    UserRole.ADMIN: [  # College Admin
         Permission.COURSE_CREATE,
         Permission.ATTENDANCE_OVERRIDE,
         # Cannot create tenants or provision rooms
@@ -36,8 +36,9 @@ ROLE_PERMISSIONS = {
         Permission.PERIMETER_LOOKUP,
         Permission.PERIMETER_MANUAL_EXIT,
     ],
-    UserRole.STUDENT: []
+    UserRole.STUDENT: [],
 }
+
 
 def has_permission(role: str, permission: Permission) -> bool:
     """Check if a role statically possesses a permission."""

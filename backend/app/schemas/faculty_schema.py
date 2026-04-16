@@ -16,6 +16,7 @@ class SessionCreateRequest(BaseModel):
 
 class FacultyCohort(BaseModel):
     """A unique cohort (Year + Section + Subject) assigned to a faculty"""
+
     year: int
     section_id: str
     section_name: str
@@ -26,12 +27,14 @@ class FacultyCohort(BaseModel):
 
 class FacultyCohortsResponse(BaseModel):
     """List of all cohorts assigned to a faculty"""
+
     faculty_id: str
     cohorts: list[FacultyCohort]
 
 
 class SlotDetail(BaseModel):
     """Detail of a specific timetable slot"""
+
     slot_id: str
     subject_name: str
     subject_code: str
@@ -39,12 +42,13 @@ class SlotDetail(BaseModel):
     room_number: str
     start_time: str
     end_time: str
-    status: str # upcoming, current, completed
+    status: str  # upcoming, current, completed
     can_start: bool
 
 
 class FacultyScheduleResponse(BaseModel):
     """Daily schedule for a faculty"""
+
     date: str
     day: str
     current_time: str
@@ -63,6 +67,7 @@ class OTPResponse(BaseModel):
 
 class OTPRefreshRequest(BaseModel):
     """Request to refresh OTP for an existing session"""
+
     session_id: str
 
 
@@ -112,18 +117,21 @@ class LiveStatusResponse(BaseModel):
 
 class DaySchedule(BaseModel):
     """Schedule for a specific day"""
+
     day: str
     classes: list[SlotDetail]
 
 
 class AdhocSlotDetail(SlotDetail):
     """Detail of an ad-hoc/unexpected class"""
+
     date: str
     assignment_note: str | None = None
 
 
 class FacultySyncResponse(BaseModel):
     """Unified synchronization response for faculty"""
+
     faculty_id: str
     name: str
     email: str
@@ -138,6 +146,7 @@ class FacultySyncResponse(BaseModel):
 
 class AdhocAssignmentRequest(BaseModel):
     """Request to assign an unexpected class to a faculty"""
+
     faculty_id: str
     subject_id: str
     section_id: str
@@ -151,6 +160,7 @@ class AdhocAssignmentRequest(BaseModel):
 
 class DeviceRegisterRequest(BaseModel):
     """Request to bind a hardware device to a faculty account"""
+
     device_id: str
     device_model: str | None = None
     device_brand: str | None = None
@@ -160,6 +170,7 @@ class DeviceRegisterRequest(BaseModel):
 
 class DeviceRegisterResponse(BaseModel):
     """Response after device binding"""
+
     success: bool
     message: str
     device_id: str

@@ -8,12 +8,19 @@ from app.core.config import settings
 
 logger = logging.getLogger(__name__)
 
-async def send_otp_email(recipient_email: str, otp: str, subject: str = "IntelliAttend - Verification PIN"):
+
+async def send_otp_email(
+    recipient_email: str, otp: str, subject: str = "IntelliAttend - Verification PIN"
+):
     """
     Sends an OTP email using SMTP configuration from settings.
     """
     if not settings.SMTP_USER or not settings.SMTP_PASSWORD:
-        logger.warning("SMTP credentials not configured. OTP %s for %s logged but not sent.", otp, recipient_email)
+        logger.warning(
+            "SMTP credentials not configured. OTP %s for %s logged but not sent.",
+            otp,
+            recipient_email,
+        )
         return False
 
     message = MIMEMultipart("alternative")
@@ -47,7 +54,7 @@ async def send_otp_email(recipient_email: str, otp: str, subject: str = "Intelli
     try:
         # Connect to the server
         with smtplib.SMTP(settings.SMTP_HOST, settings.SMTP_PORT) as server:
-            server.starttls() # Secure the connection
+            server.starttls()  # Secure the connection
             server.login(settings.SMTP_USER, settings.SMTP_PASSWORD)
             server.sendmail(settings.SMTP_USER, recipient_email, message.as_string())
 
@@ -59,11 +66,7 @@ async def send_otp_email(recipient_email: str, otp: str, subject: str = "Intelli
 
 
 async def send_security_alert_email(
-    recipient_email: str, 
-    event_type: str, 
-    user_id: str, 
-    device_info: dict, 
-    to_admin: bool = False
+    recipient_email: str, event_type: str, user_id: str, device_info: dict, to_admin: bool = False
 ):
     """
     Sends a security alert email on unauthorized device access.
@@ -72,7 +75,11 @@ async def send_security_alert_email(
         return False
 
     message = MIMEMultipart("alternative")
-    subject = "⚠️ Security Alert: Device Binding Violation" if not to_admin else f"🛑 Unauthorized Access: {user_id}"
+    subject = (
+        "⚠️ Security Alert: Device Binding Violation"
+        if not to_admin
+        else f"🛑 Unauthorized Access: {user_id}"
+    )
     message["Subject"] = subject
     message["From"] = f"IntelliAttend Security <{settings.SMTP_USER}>"
     message["To"] = recipient_email

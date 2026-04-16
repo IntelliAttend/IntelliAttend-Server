@@ -22,9 +22,8 @@ class TestSessionService:
         # Arrange
         mock_repo = MagicMock()
         mock_repo.get_by_id = AsyncMock(return_value={"id": "session123", "status": "active"})
-        mock_repo.get_total_present_count = AsyncMock(return_value=10) # Added for v5.3.2 logic
+        mock_repo.get_total_present_count = AsyncMock(return_value=10)  # Added for v5.3.2 logic
         service = SessionService(session_repo=mock_repo)
-
 
         # Act
         session = await service.get_session_details("session123")
@@ -45,8 +44,8 @@ class TestDeviceService:
         # Mock get_by_id for account status check and fingerprint retrieval
         mock_repo.get_by_id = AsyncMock(
             return_value={
-                "device_fingerprint": "mock_hash", # Changed from registered_device_fingerprint
-                "account_status": "ACTIVE"
+                "device_fingerprint": "mock_hash",  # Changed from registered_device_fingerprint
+                "account_status": "ACTIVE",
             }
         )
         mock_repo.update = AsyncMock()
@@ -65,10 +64,7 @@ class TestDeviceService:
         # Arrange
         mock_repo = MagicMock()
         mock_repo.get_by_id = AsyncMock(
-            return_value={
-                "device_fingerprint": "other_hash",
-                "account_status": "ACTIVE"
-            }
+            return_value={"device_fingerprint": "other_hash", "account_status": "ACTIVE"}
         )
         mock_repo.update = AsyncMock()
         service = DeviceService(student_repo=mock_repo)
@@ -187,15 +183,16 @@ class TestAttendanceService:
         mock_repo.get_student_attendance_for_session = AsyncMock(return_value=None)
         service = AttendanceService(attendance_repo=mock_repo)
 
-
-        session = {"id": "session123", "name": "Test Session"} # Changed 'session_id' to 'id'
+        session = {"id": "session123", "name": "Test Session"}  # Changed 'session_id' to 'id'
         trust_result = {"score": 80, "status": "ACCEPT", "breakdown": {}, "flags": []}
 
         # Mock anomaly service to avoid DB calls
-        with patch("app.services.anomaly_detection_service.AnomalyDetectionService.analyze_submission", 
-                   new_callable=AsyncMock) as mock_anomaly:
+        with patch(
+            "app.services.anomaly_detection_service.AnomalyDetectionService.analyze_submission",
+            new_callable=AsyncMock,
+        ) as mock_anomaly:
             mock_anomaly.return_value = []
-            
+
             # Act
             # Patch the source db to handle the local import in attendance_service.py
             with patch("app.core.firebase.db") as mock_firestore_db:
@@ -203,10 +200,8 @@ class TestAttendanceService:
                 mock_firestore_db.collection.return_value = mock_firestore_db
                 mock_firestore_db.document.return_value = mock_firestore_db
                 mock_firestore_db.set = AsyncMock()
-                
+
                 record = await service.record_attendance("student123", session, trust_result)
-
-
 
             # Assert
             assert record["id"] == "record123"

@@ -1,6 +1,7 @@
 """
 IntelliAttend - Main FastAPI Application Entry Point
 """
+
 import asyncio
 import logging
 import sys
@@ -11,15 +12,15 @@ from datetime import UTC, datetime
 from fastapi import FastAPI, Request, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
+from fastapi.responses import JSONResponse
 from slowapi import _rate_limit_exceeded_handler
 from slowapi.errors import RateLimitExceeded
 
+from app.core import metrics as app_metrics
 from app.core.config import settings
 from app.core.limiter import limiter
 from app.core.logging import request_trace_id, setup_logging
 from app.core.metrics_middleware import MetricsMiddleware
-from fastapi.responses import JSONResponse
-from app.core import metrics as app_metrics
 from app.core.redis import close_redis, init_redis
 
 # Configure structured logging
@@ -31,6 +32,7 @@ logging.basicConfig(
 setup_logging()
 
 logger = logging.getLogger(__name__)
+
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -46,10 +48,12 @@ async def lifespan(app: FastAPI):
 
     # Start token rotation scheduler
     from app.services.token_rotation_scheduler import start_token_rotation
+
     start_token_rotation()
 
     # Get WebSocket manager and start heartbeat
     from app.services.websocket_manager import manager
+
     heartbeat_task = asyncio.create_task(manager.heartbeat())
 
     # Start system metrics sampling
@@ -66,6 +70,7 @@ async def lifespan(app: FastAPI):
 
     # Start the BatchWriter flush loop (v5.3 Scaling Strategy)
     from app.services.batch_writer import BatchWriter
+
     batch_writer = BatchWriter.get_instance()
     batch_writer_task = asyncio.create_task(batch_writer.start_flush_loop())
 
@@ -73,6 +78,7 @@ async def lifespan(app: FastAPI):
     # This worker pops payloads from the Redis queue and retries failed commits
     # so no attendance record is ever silently dropped.
     from app.services.commit_queue_service import CommitQueueService
+
     commit_queue_task = asyncio.create_task(CommitQueueService.run_worker_loop())
     logger.info("✅ CommitQueueService worker registered")
 
@@ -80,7 +86,7 @@ async def lifespan(app: FastAPI):
 
     # Shutdown
     logger.info("Shutting down IntelliAttend API Server")
-    
+
     # Stop the BatchWriter flush loop
     await batch_writer.stop_flush_loop()
     batch_writer_task.cancel()
@@ -91,29 +97,32 @@ async def lifespan(app: FastAPI):
         await commit_queue_task
     except asyncio.CancelledError:
         pass
-    
+
     # Cancel background tasks
     heartbeat_task.cancel()
     metrics_task.cancel()
-    
+
     await close_redis()
 
-    
     # Stop token rotation scheduler
     from app.services.token_rotation_scheduler import stop_token_rotation
+
     stop_token_rotation()
 
     # Shutdown observability
     from app.core.observability import shutdown_observability
+
     shutdown_observability()
+
 
 # Initialize FastAPI app
 app = FastAPI(
     title="IntelliAttend API",
     description="Attendance Management System with Firestore",
     version="2.1.0",
-    lifespan=lifespan
+    lifespan=lifespan,
 )
+
 
 # Global Exception Handler
 @app.exception_handler(Exception)
@@ -126,19 +135,19 @@ async def global_exception_handler(request: Request, exc: Exception):
             "success": False,
             "error_code": "INTERNAL_SERVER_ERROR",
             "message": "An unexpected error occurred. Please try again later.",
-            "trace_id": request_trace_id.get()
-        }
+            "trace_id": request_trace_id.get(),
+        },
     )
+
 
 # Metrics & Observability
 from prometheus_client import make_asgi_app
+
 from app.core.observability import setup_observability
 
 app.mount("/metrics", make_asgi_app())
 setup_observability(
-    app,
-    service_name="intelliattend-api",
-    endpoint=getattr(settings, "OTLP_ENDPOINT", None)
+    app, service_name="intelliattend-api", endpoint=getattr(settings, "OTLP_ENDPOINT", None)
 )
 
 # Middleware
@@ -147,7 +156,9 @@ app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
 app.add_middleware(MetricsMiddleware)
 
 from app.core.logging import log_request_middleware
+
 app.middleware("http")(log_request_middleware)
+
 
 @app.middleware("http")
 async def add_ingress_timestamp(request: Request, call_next):
@@ -159,6 +170,7 @@ async def add_ingress_timestamp(request: Request, call_next):
     response = await call_next(request)
     return response
 
+
 @app.middleware("http")
 async def trace_id_middleware(request: Request, call_next):
     trace_id = request.headers.get("X-Trace-ID", str(uuid.uuid4()))
@@ -169,6 +181,7 @@ async def trace_id_middleware(request: Request, call_next):
         return response
     finally:
         request_trace_id.reset(token)
+
 
 app.add_middleware(
     CORSMiddleware,
@@ -183,30 +196,46 @@ app.add_middleware(GZipMiddleware, minimum_size=500)
 
 # Routes
 from app.api.v1 import (
-    analytics, auth, board, board_websocket, 
-    faculty, health, infrastructure_provisioning,
-    schedule, session, student, super_admin,
-    websocket, attendance_controller, validation_log,
-    admin_device, student_device, admin
+    admin,
+    admin_device,
+    analytics,
+    attendance_controller,
+    auth,
+    board,
+    board_websocket,
+    faculty,
+    health,
+    infrastructure_provisioning,
+    schedule,
+    session,
+    student,
+    student_device,
+    super_admin,
+    validation_log,
+    websocket,
 )
 from app.modules.attendance.resolution.api import router as sync_router
 from app.modules.gatepass.router import router as gatepass_router
 
+
 # Phase 4.2: Zero-Cold-Start Health Heartbeat
 @app.get("/api/v1/health", status_code=status.HTTP_200_OK, tags=["Monitoring"])
 async def health_check_v1():
-    """ 
+    """
     Lightweight health check for GCP Cloud Scheduler Heartbeat.
     Prevents Cloud Run from spinning down to zero instances.
     """
     return {"status": "ok", "timestamp": datetime.now(UTC).isoformat()}
+
 
 # Standard Health Router
 app.include_router(health.router, tags=["Health"])
 
 # V1 API Routes (Case-insensitive support for Mobile Apps)
 app.include_router(auth.router, prefix="/api/v1/auth", tags=["Authentication"])
-app.include_router(auth.router, prefix="/api/v1/Auth", tags=["Authentication"], include_in_schema=False)
+app.include_router(
+    auth.router, prefix="/api/v1/Auth", tags=["Authentication"], include_in_schema=False
+)
 app.include_router(session.router, prefix="/api/v1/session", tags=["Sessions"])
 app.include_router(schedule.router, prefix="/api/v1/schedule", tags=["Schedule"])
 app.include_router(websocket.router, prefix="/api/v1/websocket", tags=["WebSocket"])
@@ -217,35 +246,35 @@ app.include_router(attendance_controller.router, prefix="/api/v1/attendance", ta
 app.include_router(sync_router, prefix="/api/v1/sync", tags=["Offline Sync Engine"])
 app.include_router(validation_log.router, prefix="/api/v1/attendance", tags=["Validation"])
 app.include_router(student.router, prefix="/api/v1/student", tags=["Student"])
-app.include_router(student_device.router, prefix="/api/v1/student", tags=["Student Device Management"])
+app.include_router(
+    student_device.router, prefix="/api/v1/student", tags=["Student Device Management"]
+)
 app.include_router(admin_device.router, prefix="/api/v1/admin", tags=["Admin Device Management"])
 app.include_router(admin.router, prefix="/api/v1/admin", tags=["Institutional Onboarding"])
 app.include_router(super_admin.router, prefix="/api/v1/super-admin", tags=["Super Admin"])
-app.include_router(infrastructure_provisioning.router, prefix="/api/v1/infra", tags=["Infrastructure Provisioning"])
+app.include_router(
+    infrastructure_provisioning.router, prefix="/api/v1/infra", tags=["Infrastructure Provisioning"]
+)
 app.include_router(faculty.router, prefix="/api/v1/faculty", tags=["Faculty"])
 app.include_router(gatepass_router, prefix="/api/v1", tags=["Gate Pass & Perimeter"])
+
 
 @app.get("/api/v1/time", tags=["SmartBoard Sync"])
 async def get_high_precision_server_time():
     """UTC Milliseconds source for clock synchronization"""
-    return {
-        "status": "success",
-        "timestamp": int(datetime.now(UTC).timestamp() * 1000)
-    }
+    return {"status": "success", "timestamp": int(datetime.now(UTC).timestamp() * 1000)}
+
 
 @app.get("/", tags=["Root"])
 async def root():
     return {
         "message": "Welcome to IntelliAttend API v2.1 (Optimized)",
         "version": "2.1.0",
-        "docs": "/docs"
+        "docs": "/docs",
     }
+
 
 if __name__ == "__main__":
     import uvicorn
-    uvicorn.run(
-        "main:app",
-        host=settings.HOST,
-        port=settings.PORT,
-        reload=settings.DEBUG
-    )
+
+    uvicorn.run("main:app", host=settings.HOST, port=settings.PORT, reload=settings.DEBUG)

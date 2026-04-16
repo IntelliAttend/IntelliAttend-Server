@@ -5,13 +5,12 @@ Run this to get a valid session ID that exists in the database
 """
 import sys
 
-sys.path.append('/Users/balaseetharamanjaneyulu/Dev/IntelliAttend/backend')
+sys.path.append("/Users/balaseetharamanjaneyulu/Dev/IntelliAttend/backend")
 
 
 from app.db.database import SessionLocal
 from app.models.class_model import Class
 from app.models.faculty import Faculty
-
 from app.services.session_service import SessionService
 
 
@@ -31,42 +30,40 @@ def create_test_session():
             return None
 
         # Create session
-        session = SessionService.create_session(
-            db=db,
-            faculty_id=faculty.id,
-            class_id=class_obj.id
-        )
+        session = SessionService.create_session(db=db, faculty_id=faculty.id, class_id=class_obj.id)
 
-        print("\n" + "="*60)
+        print("\n" + "=" * 60)
         print("✅ TEST SESSION CREATED SUCCESSFULLY")
-        print("="*60)
+        print("=" * 60)
         print(f"Session ID: {session.session_id}")
         print(f"OTP: {session.otp}")
         print(f"Expires at: {session.otp_expires_at}")
         print(f"Faculty: {faculty.name}")
         print(f"Class: {class_obj.class_code}")
-        print("="*60)
+        print("=" * 60)
         print("\n📋 INSTRUCTIONS:")
         print("1. Open: http://localhost:8080/index.html")
         print(f"2. Enter OTP: {session.otp}")
         print("3. Click Verify")
         print("4. Click START SESSION")
-        print("="*60 + "\n")
+        print("=" * 60 + "\n")
 
         return session.session_id
 
     except Exception as e:
         print(f"❌ Error creating session: {e}")
         import traceback
+
         traceback.print_exc()
         return None
     finally:
         db.close()
 
+
 if __name__ == "__main__":
     session_id = create_test_session()
     if session_id:
         # Write session ID to a file for easy access
-        with open('/tmp/test_session_id.txt', 'w') as f:
+        with open("/tmp/test_session_id.txt", "w") as f:
             f.write(session_id)
         print("✅ Session ID saved to: /tmp/test_session_id.txt")

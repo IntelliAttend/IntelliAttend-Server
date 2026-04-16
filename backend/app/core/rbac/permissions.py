@@ -32,8 +32,9 @@ class Permission(str, Enum):
     PERIMETER_LOOKUP = "perimeter:lookup"
     PERIMETER_MANUAL_EXIT = "perimeter:manual_exit"
 
+
 class UserMode(str, Enum):
-    PLATFORM = "platform"       # Default for Super Admin
-    INFRASTRUCTURE = "infra"    # For physical mapping
-    ACADEMIC = "academic"       # Default for College Admin
-    OPERATIONAL = "operational" # Default for Faculty/Student
+    PLATFORM = "platform"  # Default for Super Admin
+    INFRASTRUCTURE = "infra"  # For physical mapping
+    ACADEMIC = "academic"  # Default for College Admin
+    OPERATIONAL = "operational"  # Default for Faculty/Student

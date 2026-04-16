@@ -105,17 +105,21 @@ class LocationValidationService:
 
         # Task 1: Campus Validation
         if campus_id and gps_coords:
-            tasks.append(CampusService.validate_point_in_campus(
-                campus_id, gps_coords.get("latitude", 0), gps_coords.get("longitude", 0)
-            ))
+            tasks.append(
+                CampusService.validate_point_in_campus(
+                    campus_id, gps_coords.get("latitude", 0), gps_coords.get("longitude", 0)
+                )
+            )
         else:
-            tasks.append(asyncio.sleep(0, result={"valid": False, "skipped": True})) # Dummy task
+            tasks.append(asyncio.sleep(0, result={"valid": False, "skipped": True}))  # Dummy task
 
         # Task 2: Building Validation
         if building_id and gps_coords:
-            tasks.append(BuildingService.validate_point_in_building(
-                building_id, gps_coords.get("latitude", 0), gps_coords.get("longitude", 0)
-            ))
+            tasks.append(
+                BuildingService.validate_point_in_building(
+                    building_id, gps_coords.get("latitude", 0), gps_coords.get("longitude", 0)
+                )
+            )
         else:
             tasks.append(asyncio.sleep(0, result={"valid": False, "skipped": True}))
 
@@ -168,10 +172,11 @@ class LocationValidationService:
         # GPS ACCURACY CHECK (Mandatory for V2.0 High-Quality Focus)
         # ====================================================================
         from app.core.config import settings
+
         accuracy = gps_coords.get("accuracy", 100)
         if accuracy > settings.GPS_MAX_ACCURACY_METERS:
             result["flags"].append("LOW_GPS_ACCURACY")
-            
+
         # If accuracy is extremely poor (>100m), we reject even if within radius
         if accuracy > 100:
             result["valid"] = False
@@ -210,6 +215,7 @@ class LocationValidationService:
         context = {"room": room}
 
         import asyncio
+
         tasks = []
         task_keys = []
 

@@ -37,12 +37,12 @@ logger = logging.getLogger(__name__)
 
 # Redis list keys
 _PENDING_KEY = "attendance_pending_commits"
-_FAILED_KEY  = "attendance_failed_commits"
+_FAILED_KEY = "attendance_failed_commits"
 
 # Retry policy
-_MAX_RETRIES        = 3
-_RETRY_BACKOFF_BASE = 5   # seconds — multiplied by attempt number
-_DLQ_TTL_SECONDS    = 60 * 60 * 24 * 7  # 7 days retention in DLQ
+_MAX_RETRIES = 3
+_RETRY_BACKOFF_BASE = 5  # seconds — multiplied by attempt number
+_DLQ_TTL_SECONDS = 60 * 60 * 24 * 7  # 7 days retention in DLQ
 
 
 class CommitQueueService:
@@ -78,6 +78,7 @@ class CommitQueueService:
 
         try:
             from app.core.redis import get_redis
+
             redis = await get_redis()
             if redis:
                 await redis.rpush(_PENDING_KEY, json.dumps(payload))
@@ -114,6 +115,7 @@ class CommitQueueService:
         while True:
             try:
                 from app.core.redis import get_redis
+
                 redis = await get_redis()
                 if not redis:
                     logger.warning("CommitQueueService: Redis unavailable, sleeping 10s")
@@ -155,6 +157,7 @@ class CommitQueueService:
 
         try:
             from app.services.attendance_service import AttendanceService
+
             svc = AttendanceService()
             await svc.finalize_attendance_workflow(
                 student_id=payload["student_id"],
@@ -171,7 +174,9 @@ class CommitQueueService:
             )
             logger.info(
                 "✅ CommitQueue: Committed student=%s session=%s (attempt=%d)",
-                student_id, session_id, retry_count + 1,
+                student_id,
+                session_id,
+                retry_count + 1,
             )
 
         except HTTPException as http_err:
@@ -180,9 +185,14 @@ class CommitQueueService:
                 logger.warning(
                     "CommitQueue: Permanent failure for student=%s session=%s — "
                     "status=%d detail=%s (no retry)",
-                    student_id, session_id, http_err.status_code, http_err.detail,
+                    student_id,
+                    session_id,
+                    http_err.status_code,
+                    http_err.detail,
                 )
-                await CommitQueueService._route_to_dlq(payload, reason=str(http_err.detail), redis=redis)
+                await CommitQueueService._route_to_dlq(
+                    payload, reason=str(http_err.detail), redis=redis
+                )
             else:
                 await CommitQueueService._schedule_retry(payload, exc=http_err, redis=redis)
 
@@ -203,7 +213,10 @@ class CommitQueueService:
             logger.critical(
                 "🚨 DLQ: Attendance commit EXHAUSTED %d retries for student=%s session=%s. "
                 "Manual intervention required. Error: %s",
-                _MAX_RETRIES, student_id, session_id, exc,
+                _MAX_RETRIES,
+                student_id,
+                session_id,
+                exc,
             )
             await CommitQueueService._route_to_dlq(
                 payload,
@@ -215,7 +228,12 @@ class CommitQueueService:
         backoff = _RETRY_BACKOFF_BASE * retry_count  # 5s, 10s, 15s
         logger.warning(
             "⚠️  CommitQueue: Retry %d/%d for student=%s session=%s in %ds. Error: %s",
-            retry_count, _MAX_RETRIES, student_id, session_id, backoff, exc,
+            retry_count,
+            _MAX_RETRIES,
+            student_id,
+            session_id,
+            backoff,
+            exc,
         )
 
         payload["retry_count"] = retry_count
@@ -234,7 +252,9 @@ class CommitQueueService:
         except Exception as re_enqueue_err:
             logger.error(
                 "CommitQueue: Failed to re-enqueue student=%s session=%s: %s",
-                student_id, session_id, re_enqueue_err,
+                student_id,
+                session_id,
+                re_enqueue_err,
             )
 
     @staticmethod
@@ -253,6 +273,7 @@ class CommitQueueService:
         try:
             if not redis:
                 from app.core.redis import get_redis
+
                 redis = await get_redis()
 
             if redis:
@@ -286,6 +307,7 @@ class CommitQueueService:
         """
         try:
             from app.core.redis import get_redis
+
             redis = await get_redis()
             if not redis:
                 return []
@@ -300,11 +322,12 @@ class CommitQueueService:
         """Return current depth of pending and failed queues for monitoring."""
         try:
             from app.core.redis import get_redis
+
             redis = await get_redis()
             if not redis:
                 return {"pending": -1, "failed": -1, "redis_available": False}
             pending = await redis.llen(_PENDING_KEY)
-            failed  = await redis.llen(_FAILED_KEY)
+            failed = await redis.llen(_FAILED_KEY)
             return {"pending": pending, "failed": failed, "redis_available": True}
         except Exception as e:
             logger.error("Failed to get queue depth: %s", e)

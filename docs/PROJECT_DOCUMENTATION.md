@@ -1,7 +1,7 @@
 # 📖 IntelliAttend - Complete Project Documentation
 
-**Version**: 2.0 (Firebase Migration Complete)  
-**Last Updated**: January 14, 2026  
+**Version**: 2.0 (Firebase Migration Complete)
+**Last Updated**: January 14, 2026
 **Status**: Production Ready (90% Complete)
 
 ---
@@ -390,8 +390,8 @@ uvicorn main:app --reload --host 0.0.0.0 --port 8000
 
 ---
 
-**Maintained By**: IntelliAttend Development Team  
-**License**: © 2025 IntelliAttend. All rights reserved.  
+**Maintained By**: IntelliAttend Development Team
+**License**: © 2025 IntelliAttend. All rights reserved.
 **Contact**: (Add contact information)
 
 ---

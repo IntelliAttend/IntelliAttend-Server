@@ -7,6 +7,7 @@ sys.path.append(os.getcwd())
 
 from app.core.firebase import db
 
+
 async def final_email_lockdown():
     print("🔒 Starting Final Email-Only Alignment...")
 
@@ -38,6 +39,7 @@ async def final_email_lockdown():
             print(f"   ✅ Fixed missing email in timetables/{doc.id}")
 
     print("\n✨ FINAL ALIGNMENT COMPLETE!")
+
 
 if __name__ == "__main__":
     asyncio.run(final_email_lockdown())

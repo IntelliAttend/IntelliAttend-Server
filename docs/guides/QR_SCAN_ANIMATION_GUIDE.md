@@ -98,7 +98,7 @@ The Logic: You must calculate a scale factor (ScaleX and ScaleY) to map the coor
 
 The Formula:
 
-ScreenX=BoxX×( 
+ScreenX=BoxX×(
 CameraWidth
 ScreenWidth
 ​
@@ -106,10 +106,10 @@ ScreenWidth
 3. Creating the "Glue" Animation
 If you just draw a box at the new coordinates, it will flicker and jump. To get the Telegram smoothness:
 
-Don't Jump, Glide: Use a ValueAnimator or Spring Animation. When the QR code moves from X 
+Don't Jump, Glide: Use a ValueAnimator or Spring Animation. When the QR code moves from X
 1
 ​
-  to X 
+  to X
 2
 ​
  , animate your UI frame to that new position over roughly 100ms.

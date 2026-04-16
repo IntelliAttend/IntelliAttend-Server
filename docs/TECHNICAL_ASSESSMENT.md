@@ -36,6 +36,6 @@ Storing the 16-byte `session_secret` in plain text inside Firestore is an accept
 
 ---
 
-**Assessor**: Technical Lead / Project Reviewer  
-**Date**: March 2026  
+**Assessor**: Technical Lead / Project Reviewer
+**Date**: March 2026
 **Status**: Critical Fix Required (Orphaned Scans)

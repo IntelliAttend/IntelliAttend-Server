@@ -27,8 +27,8 @@ import logging
 from datetime import datetime
 from typing import Optional
 
-from app.core.firebase import db, SERVER_TIMESTAMP
 from app.core.config import settings
+from app.core.firebase import SERVER_TIMESTAMP, db
 from app.services.audit_service import AuditService
 from app.services.token_blacklist_service import TokenBlacklistService
 
@@ -94,7 +94,10 @@ class SuspiciousUserActionService:
 
         logger.warning(
             "⚠️  Action Engine triggered for student=%s uid=%s flags=%s session=%s",
-            student_id, uid, flags, session_id,
+            student_id,
+            uid,
+            flags,
+            session_id,
         )
 
         # Determine the highest severity across all flags
@@ -114,7 +117,12 @@ class SuspiciousUserActionService:
             )
         elif max_severity in ("HIGH", "CRITICAL"):
             await SuspiciousUserActionService._action_suspend_and_revoke(
-                student_id, uid, flags, flag_details, session_id, role,
+                student_id,
+                uid,
+                flags,
+                flag_details,
+                session_id,
+                role,
                 revoke_firebase=(max_severity == "CRITICAL"),
             )
 
@@ -137,8 +145,8 @@ class SuspiciousUserActionService:
         - Send email notification to admin.
         - Student is NOT disrupted.
         """
-        from app.services.security_alert_service import SecurityAlertService
         from app.schemas.security_schema import SecurityEventCreate
+        from app.services.security_alert_service import SecurityAlertService
 
         description = "; ".join(d["description"] for d in flag_details)
         event = SecurityEventCreate(
@@ -157,7 +165,8 @@ class SuspiciousUserActionService:
         await SecurityAlertService.log_and_notify(event)
         logger.info(
             "LOW: Security event logged for student=%s flags=%s (no action taken)",
-            student_id, flags,
+            student_id,
+            flags,
         )
 
     @staticmethod
@@ -179,8 +188,8 @@ class SuspiciousUserActionService:
 
         This typically completes in < 200 ms and runs in the background.
         """
-        from app.services.security_alert_service import SecurityAlertService
         from app.schemas.security_schema import SecurityEventCreate
+        from app.services.security_alert_service import SecurityAlertService
 
         severity_label = "CRITICAL" if revoke_firebase else "HIGH"
 
@@ -190,16 +199,19 @@ class SuspiciousUserActionService:
             user_doc = await user_ref.get()
 
             if user_doc.exists:
-                await user_ref.update({
-                    "status": "BLOCKED",
-                    "blocked_at": SERVER_TIMESTAMP,
-                    "blocked_reason": f"Auto-suspended by security engine: {', '.join(flags)}",
-                    "blocked_by": "SYSTEM",
-                    "updated_at": SERVER_TIMESTAMP,
-                })
+                await user_ref.update(
+                    {
+                        "status": "BLOCKED",
+                        "blocked_at": SERVER_TIMESTAMP,
+                        "blocked_reason": f"Auto-suspended by security engine: {', '.join(flags)}",
+                        "blocked_by": "SYSTEM",
+                        "updated_at": SERVER_TIMESTAMP,
+                    }
+                )
                 logger.warning(
                     "🚫 BLOCKED: User %s suspended in Firestore (flags=%s)",
-                    student_id, flags,
+                    student_id,
+                    flags,
                 )
             else:
                 logger.error(
@@ -225,9 +237,7 @@ class SuspiciousUserActionService:
                 event_type=f"AUTO_SUSPENSION_{severity_label}",
                 user_id=student_id,
                 role=role,
-                description=(
-                    f"Account automatically suspended. {description}"
-                ),
+                description=(f"Account automatically suspended. {description}"),
                 severity=severity_label,
                 metadata={
                     "flags": flags,
@@ -245,12 +255,11 @@ class SuspiciousUserActionService:
         if revoke_firebase:
             try:
                 from firebase_admin import auth as firebase_auth
+
                 # This invalidates all existing refresh tokens for this UID.
                 # The user must re-authenticate from scratch on all devices.
                 firebase_auth.revoke_refresh_tokens(uid)
-                logger.warning(
-                    "🔴 CRITICAL: Firebase refresh tokens revoked for uid=%s", uid
-                )
+                logger.warning("🔴 CRITICAL: Firebase refresh tokens revoked for uid=%s", uid)
                 await AuditService.log_action(
                     actor_id="SYSTEM",
                     action_type="FIREBASE_TOKENS_REVOKED",
@@ -265,5 +274,6 @@ class SuspiciousUserActionService:
 
         logger.warning(
             "✅ Action Engine complete: student=%s | severity=%s | actions=BLOCK+REVOKE",
-            student_id, severity_label,
+            student_id,
+            severity_label,
         )

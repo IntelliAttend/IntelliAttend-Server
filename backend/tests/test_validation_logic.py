@@ -2,6 +2,7 @@
 Quick Test - Core Validation Logic
 Tests the Campus Service point-in-polygon algorithm and hierarchy
 """
+
 import os
 import sys
 
@@ -14,13 +15,7 @@ print("🧪 Testing Point-in-Polygon Algorithm")
 print("=" * 60)
 
 # Simple square polygon: (0,0), (0,10), (10,10), (10,0)
-test_polygon = [
-    (0, 0),
-    (0, 10),
-    (10, 10),
-    (10, 0),
-    (0, 0)  # Closed
-]
+test_polygon = [(0, 0), (0, 10), (10, 10), (10, 0), (0, 0)]  # Closed
 
 test_cases = [
     ((5, 5), True, "Center of square"),

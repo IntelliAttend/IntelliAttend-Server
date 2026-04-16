@@ -1,4 +1,3 @@
-
 import asyncio
 import os
 import sys
@@ -12,10 +11,22 @@ from app.core.firebase import db
 async def check():
     print("Checking collections...")
     collections = [
-        "rooms", "classrooms", "campuses", "blocks", "floors",
-        "departments", "sections", "subjects", "faculty",
-        "timetable_slots", "section_subjects", "students", "users",
-        "student_attendance", "sessions", "device_registry"
+        "rooms",
+        "classrooms",
+        "campuses",
+        "blocks",
+        "floors",
+        "departments",
+        "sections",
+        "subjects",
+        "faculty",
+        "timetable_slots",
+        "section_subjects",
+        "students",
+        "users",
+        "student_attendance",
+        "sessions",
+        "device_registry",
     ]
     for col in collections:
         print(f"\nCollection: {col}")
@@ -28,6 +39,7 @@ async def check():
             print(f"    Data keys: {list(data.keys())}")
         if count == 0:
             print("  - Empty")
+
 
 if __name__ == "__main__":
     asyncio.run(check())

@@ -29,7 +29,7 @@ async def verify_flow():
         "short_name": "TEST_COLLEGE",
         "contact_email": "admin@test.edu",
         "tier": "enterprise",
-        "address": "123 Tech Park"
+        "address": "123 Tech Park",
     }
 
     # Clean up if exists (for re-runnability)
@@ -43,10 +43,7 @@ async def verify_flow():
 
     # 3. Test Global Config Update
     print("\n🔹 Testing Global Config Update...")
-    updates = {
-        "qr_rotation_seconds": 3,
-        "wifi_trust_strictness": "high"
-    }
+    updates = {"qr_rotation_seconds": 3, "wifi_trust_strictness": "high"}
     new_config = await ConfigService.update_config(updates, actor_id)
 
     if new_config["qr_rotation_seconds"] == 3:
@@ -70,6 +67,7 @@ async def verify_flow():
         print("   Please create the composite index in Firebase console.")
 
     print("\n🎉 Verification Complete!")
+
 
 if __name__ == "__main__":
     loop = asyncio.get_event_loop()

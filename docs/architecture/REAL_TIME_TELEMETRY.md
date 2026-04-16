@@ -24,7 +24,7 @@ graph TD
 ### 3.2 Admin Heatmap (Macro-Level)
 - **Endpoint:** `/api/v1/websocket/admin/heatmap`.
 - **RBAC:** Requires `role_checker(["admin", "super_admin"])`.
-- **Aggregation:** 
+- **Aggregation:**
     - In-memory counters for `total_verified` and `active_sessions`.
     - Zone mapping: `classroom_id` -> `campus_zone` (Engineering, Library, etc.).
 - **Throttling:** Broadcasts every 3-5 seconds using a background loop.

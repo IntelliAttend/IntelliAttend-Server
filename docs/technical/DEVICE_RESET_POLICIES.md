@@ -58,6 +58,6 @@ This ensures that even if a student clones their app data to another phone, the 
 
 ---
 
-**Document Owner**: Security Engineering Team  
-**Last Updated**: March 2026  
+**Document Owner**: Security Engineering Team
+**Last Updated**: March 2026
 **Status**: Approved Specification

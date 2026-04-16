@@ -3,6 +3,7 @@ Student API routes - placeholders for Phase 4
 """
 
 from fastapi import APIRouter, Depends, HTTPException, status
+
 from app.core.security import get_current_user
 from app.schemas.auth_schema import UserProfile
 from app.schemas.student_schema import (
@@ -14,17 +15,16 @@ from app.schemas.student_schema import (
     TimetableResponse,
 )
 from app.services.device_service import DeviceService
+from app.services.reactive_attendance_service import ReactiveAttendanceService
 from app.services.student_registration_service import StudentRegistrationService
 from app.services.student_service import StudentService
-from app.services.reactive_attendance_service import ReactiveAttendanceService
 
 router = APIRouter()
 
 
 @router.post("/mark-attendance")
 async def mark_attendance(
-    request: AttendanceSubmissionRequest,
-    current_user: UserProfile = Depends(get_current_user)
+    request: AttendanceSubmissionRequest, current_user: UserProfile = Depends(get_current_user)
 ):
     """
     Mark attendance using the "Trust & Stream" Reactive Ideology.
@@ -35,16 +35,18 @@ async def mark_attendance(
     """
     if current_user.role != "student":
         raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Only students can mark attendance."
+            status_code=status.HTTP_403_FORBIDDEN, detail="Only students can mark attendance."
         )
 
     # Transform Pydantic to Dict for the service
     location_dict = {
         "gps": request.location_data.gps.model_dump() if request.location_data.gps else None,
-        "wifi": {"bssid": request.location_data.wifi_bssid, "rssi": request.location_data.wifi_rssi}
+        "wifi": {
+            "bssid": request.location_data.wifi_bssid,
+            "rssi": request.location_data.wifi_rssi,
+        },
     }
-    
+
     device_dict = request.device_info.model_dump()
 
     return await ReactiveAttendanceService.mark_attendance(
@@ -53,7 +55,7 @@ async def mark_attendance(
         qr_token=request.qr_token,
         location_data=location_dict,
         device_info=device_dict,
-        is_offline=request.is_offline
+        is_offline=request.is_offline,
     )
 
 
@@ -86,17 +88,17 @@ async def complete_registration(request: RegistrationCompleteRequest):
         request.roll_number,
         request.password,
         request.device_info.device_id,
-        request.device_info.device_fingerprint
+        request.device_info.device_fingerprint,
     )
     if success:
         # Fetch full profile for local storage on mobile device
         profile = await StudentService.get_full_profile(request.roll_number)
 
         if not profile or "error" in profile:
-             return {
+            return {
                 "status": "partial_success",
                 "message": "Registration complete, but profile enrichment failed. Please login normally.",
-                "profile": None
+                "profile": None,
             }
 
         return {

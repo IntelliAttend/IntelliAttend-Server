@@ -107,4 +107,3 @@ class TenantService:
         if doc.exists:
             return {"tenant_id": doc.id, **doc.to_dict()}
         return None
-

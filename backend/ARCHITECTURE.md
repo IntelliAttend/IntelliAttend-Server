@@ -22,7 +22,7 @@ The core system operates via a FastAPI-based High-Performance Backend communicat
 ### 3. The Physical "Handshake": QR & Sensors
 To defeat location spoofing, the system requires a tight physical handshake between the SmartBoard and the Phone.
 
-1. **Animated Cryptographic QR Code**: 
+1. **Animated Cryptographic QR Code**:
    The backend assigns a secure `session_secret` upon session creation. The SmartBoard uses this secret to generate a rotating **Time-Based One-Time Password (TOTP)** QR Code every 5 seconds.
 2. **The "Trust Packet"**:
    The student app scans the TOTP token and bundles it with raw sensor telemetry into a "Trust Packet":

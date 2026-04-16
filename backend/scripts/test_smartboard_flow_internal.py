@@ -1,4 +1,3 @@
-
 import asyncio
 import logging
 
@@ -10,6 +9,7 @@ from main import app
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 
+
 def test_flow_internal():
     client = TestClient(app)
 
@@ -17,11 +17,11 @@ def test_flow_internal():
     logger.info("Step 1: Creating Session...")
     # Bypass auth check by calling service directly
     loop = asyncio.get_event_loop()
-    session_init = loop.run_until_complete(SessionService().create_session(
-        faculty_id="faculty_kannaiah",
-        course_id="R22A6602",
-        slot_id=None
-    ))
+    session_init = loop.run_until_complete(
+        SessionService().create_session(
+            faculty_id="faculty_kannaiah", course_id="R22A6602", slot_id=None
+        )
+    )
 
     session_id = session_init["session_id"]
     otp = session_init["otp"]
@@ -43,7 +43,9 @@ def test_flow_internal():
 
     # 4. WebSocket (TestClient supports websocket_connect)
     logger.info("Step 4: Testing WebSocket Connection...")
-    with client.websocket_connect(f"/api/v1/websocket/session/{session_id}?token={access_token}") as websocket:
+    with client.websocket_connect(
+        f"/api/v1/websocket/session/{session_id}?token={access_token}"
+    ) as websocket:
         # Check for full_state_sync
         data = websocket.receive_json()
         logger.info(f"📡 Received WS Message: {data['type']}")
@@ -57,6 +59,7 @@ def test_flow_internal():
         logger.info("✅ WebSocket Ping/Pong successful")
 
     logger.info("🎉 ALL TESTS PASSED SUCCESSFULLY!")
+
 
 if __name__ == "__main__":
     test_flow_internal()

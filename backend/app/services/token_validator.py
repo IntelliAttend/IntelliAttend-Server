@@ -51,6 +51,7 @@ class TokenValidator:
         """
         try:
             from app.core.redis import get_redis
+
             redis = await get_redis()
             if redis:
                 cache_key = f"session_secret:{session_id}"
@@ -63,17 +64,18 @@ class TokenValidator:
         # Fallback to Firestore (Slow Path)
         try:
             from app.core.firebase import db
+
             session_ref = db.collection("sessions").document(session_id)
             doc = await session_ref.get()
             if doc.exists:
                 data = doc.to_dict()
                 return {
                     "secret": data.get("session_secret"),
-                    "room_id": data.get("classroom_id") or data.get("room_id")
+                    "room_id": data.get("classroom_id") or data.get("room_id"),
                 }
         except Exception as e:
             logger.error(f"Firestore fallback failed for {session_id}: {e}")
-        
+
         return None
 
     @staticmethod
@@ -177,7 +179,7 @@ class TokenValidator:
         scan_timestamp: int,
         server_received_at: int,
         max_scan_window: float = 3.5,  # THE SILVER BULLET: Tight window to kill WhatsApp relay attacks
-        max_offline_sync: int = 14400, # Relaxed sync check (e.g. 4 hours)
+        max_offline_sync: int = 14400,  # Relaxed sync check (e.g. 4 hours)
         skew_tolerance: float = 0.5,  # Minimal allowance for millisecond-synced CPUs
     ) -> ValidationResult:
         """
@@ -189,7 +191,7 @@ class TokenValidator:
             # 1. Presence Math (Delta between Board and Phone)
             # Proof of proximity - Student must scan immediately
             delta_scan = scan_timestamp - token_timestamp
-            
+
             # 2. Sync Math (Delta between Phone and Server)
             # Allowance for poor internet - Upload can be delayed
             delta_network = server_received_at - scan_timestamp
@@ -210,7 +212,7 @@ class TokenValidator:
                     is_valid=False,
                     error_code="STALE_QR_SCAN",
                     error_message=f"QR Presence Check Failed (~{abs(delta_scan)}s). Possible stale photo/spoof.",
-                    details=details
+                    details=details,
                 )
 
             # B. Sync Check (Network Delay)
@@ -219,7 +221,7 @@ class TokenValidator:
                     is_valid=False,
                     error_code="SYNC_WINDOW_EXPIRED",
                     error_message="Offline scan sync window expired (max 4h).",
-                    details=details
+                    details=details,
                 )
 
             return ValidationResult(is_valid=True, details=details)
@@ -227,16 +229,16 @@ class TokenValidator:
             return ValidationResult(is_valid=False, error_code="MATH_ERROR", error_message=str(e))
 
     @classmethod
-
     def validate_timestamp(
-        cls, 
-        token_timestamp: int, 
-        scan_timestamp: int, 
+        cls,
+        token_timestamp: int,
+        scan_timestamp: int,
         server_received_at: int | None = None,
-        **kwargs
+        **kwargs,
     ) -> ValidationResult:
         """Legacy compatibility wrapper for v3 tests"""
         import time
+
         received_at = server_received_at or int(time.time())
         # Translate old parameters to v5 logic
         max_sync = kwargs.get("max_offline_delay") or kwargs.get("max_network_delay") or 14400
@@ -244,13 +246,11 @@ class TokenValidator:
             token_timestamp=token_timestamp,
             scan_timestamp=scan_timestamp,
             server_received_at=received_at,
-            max_offline_sync=int(max_sync)
+            max_offline_sync=int(max_sync),
         )
-
 
     @classmethod
     def validate_qr_token(
-
         cls,
         qr_payload: str,
         scan_timestamp: int,
@@ -287,9 +287,7 @@ class TokenValidator:
         # PERFORMANCE FIX (v5.2.2): Use ingress_timestamp to prevent queue-based rejection
         server_now = int(ingress_timestamp) if ingress_timestamp else int(time.time())
         time_validation = cls.validate_timestamp_v5(
-            components.timestamp,
-            scan_timestamp,
-            server_now
+            components.timestamp, scan_timestamp, server_now
         )
 
         if not time_validation.is_valid:

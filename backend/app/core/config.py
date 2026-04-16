@@ -48,10 +48,10 @@ class Settings(BaseSettings):
     BLE_RSSI_THRESHOLD: int = -85
     WIFI_RSSI_MIN_DBM: int = -75
     GPS_GEOFENCE_RADIUS_METERS: int = 30  # Tightened from 50m
-    GPS_MAX_ACCURACY_METERS: int = 20    # Tightened from 30m
+    GPS_MAX_ACCURACY_METERS: int = 20  # Tightened from 30m
     MIN_BLE_HITS: int = 0
-    TRUST_SCORE_ACCEPT: int = 90        # Requires both QR + Good GPS
-    TRUST_SCORE_FLAG: int = 50          # Allow if QR is good but GPS is slightly off
+    TRUST_SCORE_ACCEPT: int = 90  # Requires both QR + Good GPS
+    TRUST_SCORE_FLAG: int = 50  # Allow if QR is good but GPS is slightly off
     WARM_SCAN_DURATION_MINUTES: int = 3
     SCAN_INTERVAL_SECONDS: int = 30
     SCAN_DURATION_SECONDS: int = 12

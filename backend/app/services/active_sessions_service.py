@@ -5,6 +5,7 @@ Handles token rotation, storage, and cleanup for active attendance sessions
 
 import logging
 from datetime import UTC, datetime
+
 from google.cloud.firestore import FieldFilter
 
 from app.utils.token_generator import TokenGenerator
@@ -13,7 +14,9 @@ logger = logging.getLogger(__name__)
 
 
 import json
+
 from app.core.redis import redis_client
+
 
 class ActiveSessionsService:
     """
@@ -38,7 +41,11 @@ class ActiveSessionsService:
 
         # STABILIZATION: Expire any existing active sessions in Firestore
         try:
-            old_sessions = db.collection(ActiveSessionsService.COLLECTION_NAME).where(filter=FieldFilter("status", "==", "active")).stream()
+            old_sessions = (
+                db.collection(ActiveSessionsService.COLLECTION_NAME)
+                .where(filter=FieldFilter("status", "==", "active"))
+                .stream()
+            )
             async for doc in old_sessions:
                 if doc.id != session_id:
                     await doc.reference.update({"status": "expired", "endedAt": SERVER_TIMESTAMP})
@@ -79,14 +86,16 @@ class ActiveSessionsService:
                 await redis_client.set(
                     f"{ActiveSessionsService.REDIS_PREFIX}{session_id}",
                     json.dumps(doc_data),
-                    ex=7200 # 2 hour expiry for Redis cache
+                    ex=7200,  # 2 hour expiry for Redis cache
                 )
                 logger.info("✅ ActiveSession cached in Redis: %s", session_id)
             except Exception as e:
                 logger.error("Failed to cache ActiveSession in Redis: %s", e)
 
         # 2. Write to Firestore (Persistence)
-        active_session_ref = db.collection(ActiveSessionsService.COLLECTION_NAME).document(session_id)
+        active_session_ref = db.collection(ActiveSessionsService.COLLECTION_NAME).document(
+            session_id
+        )
         # Add server timestamp for Firestore
         firestore_data = doc_data.copy()
         firestore_data["server_time"] = SERVER_TIMESTAMP
@@ -101,7 +110,12 @@ class ActiveSessionsService:
         Fetch all session IDs currently marked as active in Firestore.
         """
         from app.core.firebase import db
-        active_sessions = db.collection(ActiveSessionsService.COLLECTION_NAME).where(filter=FieldFilter("status", "==", "active")).stream()
+
+        active_sessions = (
+            db.collection(ActiveSessionsService.COLLECTION_NAME)
+            .where(filter=FieldFilter("status", "==", "active"))
+            .stream()
+        )
         return [doc.id async for doc in active_sessions]
 
     @staticmethod
@@ -120,7 +134,9 @@ class ActiveSessionsService:
 
         # 2. Fallback to Firestore
         if not active_data:
-            active_session_ref = db.collection(ActiveSessionsService.COLLECTION_NAME).document(session_id)
+            active_session_ref = db.collection(ActiveSessionsService.COLLECTION_NAME).document(
+                session_id
+            )
             doc = await active_session_ref.get()
             if not doc.exists:
                 return None
@@ -140,29 +156,33 @@ class ActiveSessionsService:
         )
 
         # Updated data
-        active_data.update({
-            "previous_token": active_data.get("current_token"),
-            "previous_token_generated_at": active_data.get("current_token_generated_at"),
-            "previous_token_expires_at": active_data.get("current_token_expires_at"),
-            "current_token": new_token_data["token"],
-            "current_token_generated_at": new_token_data["timestamp"],
-            "current_token_expires_at": new_token_data["expiry"],
-            "rotation_sequence": next_sequence,
-        })
+        active_data.update(
+            {
+                "previous_token": active_data.get("current_token"),
+                "previous_token_generated_at": active_data.get("current_token_generated_at"),
+                "previous_token_expires_at": active_data.get("current_token_expires_at"),
+                "current_token": new_token_data["token"],
+                "current_token_generated_at": new_token_data["timestamp"],
+                "current_token_expires_at": new_token_data["expiry"],
+                "rotation_sequence": next_sequence,
+            }
+        )
 
         # 3. Update Redis
         if redis_client:
             await redis_client.set(
                 f"{ActiveSessionsService.REDIS_PREFIX}{session_id}",
                 json.dumps(active_data),
-                ex=7200
+                ex=7200,
             )
 
         # 4. Update Firestore
         firestore_update = active_data.copy()
         firestore_update["server_time"] = SERVER_TIMESTAMP
         firestore_update["last_rotation_at"] = SERVER_TIMESTAMP
-        await db.collection(ActiveSessionsService.COLLECTION_NAME).document(session_id).update(firestore_update)
+        await db.collection(ActiveSessionsService.COLLECTION_NAME).document(session_id).update(
+            firestore_update
+        )
 
         return new_token_data
 
@@ -174,6 +194,7 @@ class ActiveSessionsService:
                 return json.loads(cached)
 
         from app.core.firebase import db
+
         doc = await db.collection(ActiveSessionsService.COLLECTION_NAME).document(session_id).get()
         return doc.to_dict() if doc.exists else None
 
@@ -192,7 +213,7 @@ class ActiveSessionsService:
 
         # 2. Update Firestore (The Source of Truth)
         from app.core.firebase import SERVER_TIMESTAMP, db
-        
+
         batch = db.batch()
 
         # A. Update ActiveSessions (Legacy/QR distribution)
@@ -209,14 +230,18 @@ class ActiveSessionsService:
 
         try:
             await batch.commit()
-            logger.info("📀 Firestore: Session %s marked as ended across all collections", session_id)
+            logger.info(
+                "📀 Firestore: Session %s marked as ended across all collections", session_id
+            )
             return True
         except Exception as e:
             logger.error("Failed to commit session end batch for %s: %s", session_id, e)
             return False
 
     @staticmethod
-    async def validate_token_against_session(token: str, session_id: str) -> tuple[bool, str | None]:
+    async def validate_token_against_session(
+        token: str, session_id: str
+    ) -> tuple[bool, str | None]:
         # First validate token structure (local CPU only)
         is_valid, payload, error_msg = TokenGenerator.validate_token(token)
         if not is_valid:
@@ -232,8 +257,10 @@ class ActiveSessionsService:
             return False, "Session is not active"
 
         # Verify token match
-        if token in [active_session_data.get("current_token"), active_session_data.get("previous_token")]:
+        if token in [
+            active_session_data.get("current_token"),
+            active_session_data.get("previous_token"),
+        ]:
             return True, None
 
         return False, "Token does not match"
-

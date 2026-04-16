@@ -10,11 +10,13 @@ from firebase_admin import credentials, firestore
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 
+
 def json_serial(obj):
     """JSON serializer for objects not serializable by default json code"""
     if isinstance(obj, datetime):
         return obj.isoformat()
-    raise TypeError ("Type %s not serializable" % type(obj))
+    raise TypeError("Type %s not serializable" % type(obj))
+
 
 def inspect_database():
     # Path to service account key
@@ -40,15 +42,15 @@ def inspect_database():
     # Use list_collections to find EVERYTHING
     collections = db.collections()
 
-    print("\n" + "="*60)
+    print("\n" + "=" * 60)
     print("      INTELLIATTEND FIRESTORE DEEP AUDIT")
-    print("="*60)
+    print("=" * 60)
 
     found_any = False
     for coll in collections:
         found_any = True
         print(f"\n📂 Collection: {coll.id}")
-        docs = list(coll.limit(2).stream()) # Just get first 2 for structure review
+        docs = list(coll.limit(2).stream())  # Just get first 2 for structure review
 
         if not docs:
             print("   (Empty Collection)")
@@ -60,12 +62,13 @@ def inspect_database():
             data = doc.to_dict()
             print("   Schema Reference:")
             print(json.dumps(data, indent=6, default=json_serial))
-            print("   " + "-"*30)
+            print("   " + "-" * 30)
 
     if not found_any:
         print("\n⚠️  No collections found. Database is completely clean.")
 
-    print("\n" + "="*60 + "\n")
+    print("\n" + "=" * 60 + "\n")
+
 
 if __name__ == "__main__":
     inspect_database()

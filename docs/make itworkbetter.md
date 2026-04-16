@@ -17,7 +17,7 @@ from google.cloud import firestore
 db = firestore.Client()
 
 # Define the number of shards
-NUM_SHARDS = 10 
+NUM_SHARDS = 10
 Step 2: The Write Logic (Student Scanning)
 Right now, when a student successfully verifies their attendance, your code probably increments a field like attendance_count on the main session_id document.
 
@@ -27,10 +27,10 @@ Python
 async def increment_attendance_counter(session_id: str):
     # 1. Pick a random shard between 0 and 9
     shard_id = str(random.randint(0, NUM_SHARDS - 1))
-    
+
     # 2. Point to the specific shard document inside a 'shards' subcollection
     shard_ref = db.collection("sessions").document(session_id).collection("shards").document(shard_id)
-    
+
     # 3. Fire-and-forget the atomic increment
     # Using merge=True creates the document if it's the first time this shard is hit
     shard_ref.set({"count": firestore.Increment(1)}, merge=True)
@@ -45,16 +45,16 @@ Python
 async def get_total_attendance(session_id: str) -> int:
     # 1. Point to the shards subcollection
     shards_ref = db.collection("sessions").document(session_id).collection("shards")
-    
+
     # 2. Fetch all shard documents
     shards = shards_ref.stream()
-    
+
     # 3. Sum the counts
     total_count = 0
     for shard in shards:
         shard_data = shard.to_dict()
         total_count += shard_data.get("count", 0)
-        
+
     return total_count
 Why This Fixes the 2.5s Latency
 When 100 students hit the server at exactly the same time, the math spreads them out. Roughly 10 students hit Shard 0, 10 hit Shard 1, and so on. Firestore can easily handle 10 concurrent writes to a document, meaning no one gets locked out, no queues back up, and your P95 latency crashes right back down.

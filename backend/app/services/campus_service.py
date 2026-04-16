@@ -6,8 +6,8 @@ Handles Campus CRUD, polygon validation, and point-in-polygon checks
 from typing import Any
 
 from google.cloud import firestore
+from google.cloud.firestore import SERVER_TIMESTAMP, FieldFilter
 
-from google.cloud.firestore import FieldFilter, SERVER_TIMESTAMP
 from app.core.firebase import db
 from app.schemas.campus_schema import AuditAction, CampusCreate, CampusUpdate
 
@@ -63,7 +63,11 @@ class CampusService:
             data = doc.to_dict()
             if include_counts:
                 # Count buildings
-                buildings = db.collection("buildings").where(filter=FieldFilter("campus_id", "==", campus_id)).stream()
+                buildings = (
+                    db.collection("buildings")
+                    .where(filter=FieldFilter("campus_id", "==", campus_id))
+                    .stream()
+                )
                 count = 0
                 async for _ in buildings:
                     count += 1
@@ -84,7 +88,11 @@ class CampusService:
         async for doc in docs:
             data = doc.to_dict()
             # Add building count
-            buildings = db.collection("buildings").where(filter=FieldFilter("campus_id", "==", doc.id)).stream()
+            buildings = (
+                db.collection("buildings")
+                .where(filter=FieldFilter("campus_id", "==", doc.id))
+                .stream()
+            )
             count = 0
             async for _ in buildings:
                 count += 1
@@ -280,4 +288,3 @@ class CampusService:
         async for doc in docs:
             results.append(doc.to_dict())
         return results
-

@@ -185,4 +185,3 @@ Room must have:
 ✔ Prevents bad data
 ✔ Matches MNC architecture
 ✔ Resume-worthy design
-

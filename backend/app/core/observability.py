@@ -13,20 +13,23 @@ from opentelemetry.sdk.trace.export import BatchSpanProcessor, ConsoleSpanExport
 
 logger = logging.getLogger(__name__)
 
+
 def setup_observability(app: FastAPI, service_name: str, endpoint: str | None = None):
     """
     Sets up OpenTelemetry tracing and instrumentation for the FastAPI application.
-    
+
     :param app: The FastAPI app instance.
     :param service_name: The name of the service (e.g., 'intelliattend-gateway').
     :param endpoint: The OTLP collector endpoint (optional).
     """
     try:
         # Define Resource
-        resource = Resource(attributes={
-            SERVICE_NAME: service_name,
-            "environment": os.getenv("ENVIRONMENT", "development")
-        })
+        resource = Resource(
+            attributes={
+                SERVICE_NAME: service_name,
+                "environment": os.getenv("ENVIRONMENT", "development"),
+            }
+        )
 
         # Set up TracerProvider
         provider = TracerProvider(resource=resource)
@@ -50,7 +53,7 @@ def setup_observability(app: FastAPI, service_name: str, endpoint: str | None = 
         metric_reader = PrometheusMetricReader()
         meter_provider = MeterProvider(resource=resource, metric_readers=[metric_reader])
         metrics.set_meter_provider(meter_provider)
-        
+
         # Define Core Application Meter (global)
         # Note: Actual metrics are defined in app.core.metrics
 
@@ -63,6 +66,7 @@ def setup_observability(app: FastAPI, service_name: str, endpoint: str | None = 
         # Instrument Logging (Log ↔ Trace bridge)
         try:
             from opentelemetry.instrumentation.logging import LoggingInstrumentor
+
             LoggingInstrumentor().instrument(set_logging_format=True)
         except ImportError:
             logger.debug("Observability: Logging instrumentation skipped (dependency missing)")
@@ -74,10 +78,13 @@ def setup_observability(app: FastAPI, service_name: str, endpoint: str | None = 
     except Exception as e:
         logger.error("Failed to initialize observability: %s", str(e))
 
+
 def get_meter(name: str):
     """Utility to get a meter for a specific module"""
     from opentelemetry import metrics
+
     return metrics.get_meter(name)
+
 
 def get_tracer(name: str):
     """Utility to get a tracer for a specific module"""

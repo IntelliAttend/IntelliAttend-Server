@@ -5,7 +5,7 @@ This advisory details a major server-side enhancement to the registration flow t
 ---
 
 ## 1. The Change: Server-Side Email Routing
-Previously, the mobile apps were expected to "know" or "predict" the email format (e.g., `roll_number@mrcet.ac.in`). 
+Previously, the mobile apps were expected to "know" or "predict" the email format (e.g., `roll_number@mrcet.ac.in`).
 
 **The Update**: The server now performs **Backend-to-DB Wiring**.
 *   When a user enters an ID (e.g., `FAC03`), the server automatically looks up the pre-registered email address in our university database.
@@ -26,7 +26,7 @@ The "Email address is badly formatted" error is occurring because the Mobile App
 ## 3. Expected Flow (New)
 1.  **Faculty Input**: Enters `FAC03` in the ID field.
 2.  **App Action**: Clicks "Register." (App sends `{"roll_number": "FAC03"}` without checking for an `@` symbol).
-3.  **Server Response**: 
+3.  **Server Response**:
     ```json
     {
       "status": "success",
@@ -44,6 +44,6 @@ The "Email address is badly formatted" error is occurring because the Mobile App
 
 ---
 
-**Status**: Backend Live (v2.1.1)  
-**Urgency**: High (Fixes 400 Bad Request / UI blocking)  
-**Implementation**: Immediate  
+**Status**: Backend Live (v2.1.1)
+**Urgency**: High (Fixes 400 Bad Request / UI blocking)
+**Implementation**: Immediate

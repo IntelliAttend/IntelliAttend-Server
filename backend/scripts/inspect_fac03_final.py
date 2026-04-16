@@ -7,6 +7,7 @@ sys.path.append(os.getcwd())
 
 from app.core.firebase import db
 
+
 async def inspect_final():
     user_id = "FAC03"
     print(f"🕵️ FINAL INSPECTION: {user_id}")
@@ -24,7 +25,9 @@ async def inspect_final():
         print(f"✅ Password Hash Exists: {'YES' if data.get('password_hash') else 'NO'}")
         print(f"✅ Brand/Model: {data.get('device_brand')} / {data.get('device_model')}")
         print(f"✅ Biometrics: {data.get('biometrics_enabled')}")
-        print(f"✅ PIN Verified Gate: {'CLEANED' if data.get('pin_verified_at') is None else 'WARNING: STALE'}")
+        print(
+            f"✅ PIN Verified Gate: {'CLEANED' if data.get('pin_verified_at') is None else 'WARNING: STALE'}"
+        )
     else:
         print(f"❌ User doc {user_id} not found in 'users'")
 
@@ -41,10 +44,19 @@ async def inspect_final():
 
     # 3. Check Audit Logs
     print("\n[AUDIT LOGS]")
-    audit_stream = db.collection("audit_logs").where("actor_id", "==", user_id).order_by("timestamp", direction="DESCENDING").limit(3).stream()
+    audit_stream = (
+        db.collection("audit_logs")
+        .where("actor_id", "==", user_id)
+        .order_by("timestamp", direction="DESCENDING")
+        .limit(3)
+        .stream()
+    )
     async for audit in audit_stream:
         a_data = audit.to_dict()
-        print(f"📅 {a_data.get('timestamp')} | {a_data.get('action_type')} | {a_data.get('resource_id')}")
+        print(
+            f"📅 {a_data.get('timestamp')} | {a_data.get('action_type')} | {a_data.get('resource_id')}"
+        )
+
 
 if __name__ == "__main__":
     asyncio.run(inspect_final())

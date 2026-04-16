@@ -1,22 +1,26 @@
-import time
 import logging
+import time
+
 from fastapi import Request
 from starlette.middleware.base import BaseHTTPMiddleware
+
 from app.core import metrics
-# from app.core.auth import get_user_id_from_token 
+
+# from app.core.auth import get_user_id_from_token
 
 logger = logging.getLogger(__name__)
+
 
 class MetricsMiddleware(BaseHTTPMiddleware):
     async def dispatch(self, request: Request, call_next):
         # 1. Track in-progress requests
         metrics.http_requests_in_progress.add(1)
-        
+
         start_time = time.time()
         method = request.method
         route = self._get_route_template(request)
-        status_code = 500 # Default to 500 if something crashes before response
-        
+        status_code = 500  # Default to 500 if something crashes before response
+
         try:
             response = await call_next(request)
             status_code = response.status_code
@@ -27,13 +31,9 @@ class MetricsMiddleware(BaseHTTPMiddleware):
         finally:
             duration = time.time() - start_time
             metrics.http_requests_in_progress.add(-1)
-            
+
             # 2. Record Latency & Total Requests
-            labels = {
-                "method": method,
-                "route": route,
-                "status_code": str(status_code)
-            }
+            labels = {"method": method, "route": route, "status_code": str(status_code)}
             metrics.http_request_duration_seconds.record(duration, labels)
             metrics.http_requests_total.add(1, labels)
 
@@ -66,8 +66,15 @@ class MetricsMiddleware(BaseHTTPMiddleware):
                 # Fast decode without heavy verification just for metrics
                 # In production, another middleware should have already verified this
                 from jose import jwt
+
                 from app.core.config import settings
-                payload = jwt.decode(token, settings.JWT_SECRET, algorithms=[settings.JWT_ALGORITHM], options={"verify_exp": False})
+
+                payload = jwt.decode(
+                    token,
+                    settings.JWT_SECRET,
+                    algorithms=[settings.JWT_ALGORITHM],
+                    options={"verify_exp": False},
+                )
                 return payload.get("role")
             except Exception:
                 return None

@@ -61,9 +61,11 @@ class GPSCoords(BaseModel):
     lng: float
     acc: float
 
+
 class BLESignal(BaseModel):
     uuid: str
     rssi: int
+
 
 class AttendanceSubmissionRequest(BaseModel):
     """Attendance submission from mobile app (v1.2.1)"""
@@ -91,4 +93,3 @@ class AttendanceSubmissionResponse(BaseModel):
     status: str | None = None
     trust_score: int | None = None
     flags: list[str] | None = []
-

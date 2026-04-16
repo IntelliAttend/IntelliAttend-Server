@@ -86,6 +86,7 @@ class AttendanceRepository(BaseRepository):
 
         # ── Fast Path: enqueue into Redis batch queue (<1ms) ──────────────
         from app.services.batch_writer import BatchWriter
+
         await BatchWriter.enqueue_attendance(
             doc_id=doc_id,
             collection=self.collection_name,

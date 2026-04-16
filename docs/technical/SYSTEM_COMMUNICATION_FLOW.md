@@ -23,7 +23,7 @@ sequenceDiagram
     BE-->>F: Return Session ID + OTP
     F->>SB: Enter OTP on SmartBoard
     SB->>BE: Validate OTP & Establish WebSocket Link
-    
+
     Note over BE, SB: 3. Dynamic QR Stream (WebSocket)
     loop Every 5 Seconds
         BE->>SB: Push Encrypted QR Token
@@ -53,13 +53,13 @@ sequenceDiagram
 ### 2. WebSockets (Live Data Stream)
 *   **Used By:** SmartBoard ↔ Backend.
 *   **Protocol:** WSS (Secure WebSockets).
-*   **Purpose:** 
+*   **Purpose:**
     *   **QR Rotation:** The backend "pushes" a new token every 5 seconds. This is more efficient than the SmartBoard "asking" for a token every 5 seconds.
     *   **Low Latency:** Ensures the QR code on the screen never stays valid for more than the rotation window.
 
 ### 3. Firestore Real-Time Sync (Document Handlers)
 *   **Used By:** Faculty App, SmartBoard, and Student App.
-*   **Purpose:** 
+*   **Purpose:**
     *   **Seating Grid:** As the Backend marks a student "Present," the Firestore document for that session updates. The SmartBoard and Faculty app are "listening" to this document and update the UI instantly (seat turning green).
     *   **Status Updates:** Students see their history update without refreshing.
 
@@ -91,7 +91,7 @@ sequenceDiagram
 ---
 
 ## 🔒 Security Synchronization
-1.  **Shared Secret:** When a session starts, the Backend and SmartBoard share a session-specific secure channel. 
-2.  **Time Sync:** All actors use NTP (Network Time Protocol) to ensure the 5-second QR window is synchronized across the Student App, SmartBoard, and Server. 
+1.  **Shared Secret:** When a session starts, the Backend and SmartBoard share a session-specific secure channel.
+2.  **Time Sync:** All actors use NTP (Network Time Protocol) to ensure the 5-second QR window is synchronized across the Student App, SmartBoard, and Server.
 
 *Created with ❤️ for the IntelliAttend Architecture Team.*

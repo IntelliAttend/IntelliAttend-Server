@@ -23,7 +23,7 @@ This document provides a 360-degree view of the IntelliAttend server's current s
 ## ⚠️ 2. Partially Working (Logic Exists, Needs Wiring)
 *These features have the core code implemented but require final integration or UI support.*
 
-*   **Role-Based Reset Policies**: 
+*   **Role-Based Reset Policies**:
     *   *Status*: Policies are documented and reset methods exist in `DeviceService`.
     *   *Gap*: Needs a small code update to strictly enforce the "Admin-only" rule for students while allowing "Self-service" for faculty.
 *   **Attendance Percentages**:
@@ -57,6 +57,6 @@ This document provides a 360-degree view of the IntelliAttend server's current s
 
 ---
 
-**Audit Date**: March 2026  
-**Compiled By**: IntelliAttend Security Engineering  
+**Audit Date**: March 2026
+**Compiled By**: IntelliAttend Security Engineering
 **System Version**: 2.1 (Hardened)

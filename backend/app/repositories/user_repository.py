@@ -94,7 +94,6 @@ class UserRepository(BaseRepository):
         return await self.find_one({"firebase_uid": uid})
 
 
-
 class StudentRepository(BaseRepository):
     """Repository for student-specific data access"""
 
@@ -115,12 +114,12 @@ class StudentRepository(BaseRepository):
 
     async def get_students_by_class(self, class_id: str) -> list[dict[str, Any]]:
         """
-        Get all students in a class
-...
-        Args:
-            class_id: Class/section identifier
+                Get all students in a class
+        ...
+                Args:
+                    class_id: Class/section identifier
 
-        Returns:
-            List of student records
+                Returns:
+                    List of student records
         """
         return await self.find_many(filters={"class_id": class_id})

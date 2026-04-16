@@ -7,9 +7,10 @@ sys.path.append(os.getcwd())
 
 from app.core.firebase import db
 
+
 async def inspect_subjects():
     print("🔍 Inspecting subjects and courses for fac99 context...")
-    
+
     # Check subjects
     subjects_ref = db.collection("subjects")
     doc_v4 = await subjects_ref.document("SUB_TEST_V4").get()
@@ -17,7 +18,7 @@ async def inspect_subjects():
         print(f"✅ Subject SUB_TEST_V4: {doc_v4.to_dict()}")
     else:
         print("❌ Subject SUB_TEST_V4 not found.")
-        
+
     # Check if there's any subject with FSD
     print("📋 Searching for subjects with 'FSD' or 'AI'...")
     async for doc in subjects_ref.stream():
@@ -34,7 +35,7 @@ async def inspect_subjects():
         print(f"✅ Course COURSE_FSD_fac99: {doc_fsd.to_dict()}")
     else:
         print("❌ Course COURSE_FSD_fac99 not found.")
-        
+
     # Search for courses
     print("📋 Searching for courses with 'FSD' or 'AI'...")
     async for doc in courses_ref.stream():
@@ -42,6 +43,7 @@ async def inspect_subjects():
         name = data.get("name", "").upper()
         if "FSD" in name or "AI" in name:
             print(f"   - {doc.id}: {data}")
+
 
 if __name__ == "__main__":
     asyncio.run(inspect_subjects())

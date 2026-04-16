@@ -6,11 +6,11 @@ from firebase_admin import credentials, firestore
 
 def inspect_firestore():
     try:
-        cred = credentials.Certificate('backend/serviceAccountKey.json')
+        cred = credentials.Certificate("backend/serviceAccountKey.json")
         firebase_admin.initialize_app(cred)
         db = firestore.client()
 
-        collections = ['ActiveSessions', 'classrooms', 'students', 'student_attendance']
+        collections = ["ActiveSessions", "classrooms", "students", "student_attendance"]
         schema = {}
 
         for coll_name in collections:
@@ -24,6 +24,7 @@ def inspect_firestore():
 
     except Exception as e:
         print(f"Error: {e}")
+
 
 if __name__ == "__main__":
     inspect_firestore()

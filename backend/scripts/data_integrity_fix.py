@@ -7,6 +7,7 @@ sys.path.append(os.getcwd())
 
 from app.core.firebase import db
 
+
 async def data_integrity_fix():
     print("🛠️ Starting Data Integrity Fix for Email-Centric Queries...")
 
@@ -30,6 +31,7 @@ async def data_integrity_fix():
         print(f"   ✅ Updated faculty {doc.id} with email {email}")
 
     print("\n✨ DATA INTEGRITY FIX COMPLETE!")
+
 
 if __name__ == "__main__":
     asyncio.run(data_integrity_fix())

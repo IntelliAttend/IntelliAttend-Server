@@ -1,11 +1,14 @@
 import logging
 from datetime import datetime
 from typing import Optional
+
 from google.cloud.firestore import FieldFilter
-from app.repositories.base_repository import BaseRepository
+
 from app.modules.gatepass.schemas import GatePassStatus
+from app.repositories.base_repository import BaseRepository
 
 logger = logging.getLogger(__name__)
+
 
 class GatePassRepository(BaseRepository):
     collection_name = "gate_passes"
@@ -14,12 +17,14 @@ class GatePassRepository(BaseRepository):
         """Find an active, unexpired pass for a student roll number."""
         try:
             now = datetime.utcnow()
-            query = self.db.collection(self.collection_name)\
-                .where(filter=FieldFilter("student_roll_number", "==", roll_number))\
-                .where(filter=FieldFilter("status", "==", GatePassStatus.ACTIVE))\
-                .where(filter=FieldFilter("expires_at", ">", now))\
+            query = (
+                self.db.collection(self.collection_name)
+                .where(filter=FieldFilter("student_roll_number", "==", roll_number))
+                .where(filter=FieldFilter("status", "==", GatePassStatus.ACTIVE))
+                .where(filter=FieldFilter("expires_at", ">", now))
                 .limit(1)
-            
+            )
+
             docs = query.stream()
             async for doc in docs:
                 data = doc.to_dict()
@@ -34,8 +39,10 @@ class GatePassRepository(BaseRepository):
         """Find a pass by its unique token ID."""
         return await self.find_one({"token_id": token_id})
 
+
 class BoundaryAuditRepository(BaseRepository):
     collection_name = "boundary_audit_logs"
+
 
 class TokenBlacklistRepository(BaseRepository):
     collection_name = "token_blacklist"
@@ -47,8 +54,7 @@ class TokenBlacklistRepository(BaseRepository):
 
     async def blacklist_token(self, token_id: str, expires_at: datetime):
         """Add a token ID to the blacklist with an expiry for TTL."""
-        await self.create({
-            "token_id": token_id,
-            "burned_at": datetime.utcnow(),
-            "expires_at": expires_at
-        }, doc_id=token_id)
+        await self.create(
+            {"token_id": token_id, "burned_at": datetime.utcnow(), "expires_at": expires_at},
+            doc_id=token_id,
+        )

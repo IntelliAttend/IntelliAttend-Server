@@ -5,8 +5,8 @@ Tests the PendingScansService and the controller's buffering behavior
 when offline scans arrive before the faculty's session seed.
 """
 
+from datetime import UTC, datetime, timedelta
 from unittest.mock import AsyncMock, MagicMock, patch
-from datetime import datetime, UTC, timedelta
 
 import pytest
 from fastapi import HTTPException
@@ -148,9 +148,7 @@ class TestControllerBuffering:
         mock_pending_service.buffer_scan = AsyncMock(return_value="buffered_001")
 
         # The key error that triggers buffering
-        session_error = HTTPException(
-            status_code=404, detail="Session not found"
-        )
+        session_error = HTTPException(status_code=404, detail="Session not found")
 
         mock_session_service = MagicMock()
         mock_session_service.get_and_verify_session_for_attendance = AsyncMock(
@@ -175,9 +173,7 @@ class TestControllerBuffering:
         """
         Verify that non-offline scans are NOT buffered — the original 404 is re-raised.
         """
-        session_error = HTTPException(
-            status_code=404, detail="Session not found"
-        )
+        session_error = HTTPException(status_code=404, detail="Session not found")
 
         # For online scans (is_offline=False), the error should propagate
         with pytest.raises(HTTPException) as exc:

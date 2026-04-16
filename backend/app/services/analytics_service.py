@@ -367,28 +367,30 @@ class AnalyticsService:
             student_id = data.get("student_id")
             offender_counts[student_id] += 1
 
-            suspicious_records.append({
-                "id": doc.id,
-                "student_id": student_id,
-                "session_id": data.get("session_id"),
-                "status": data.get("status"),
-                "trust_score": data.get("trust_score"),
-                "flags": data.get("trust_flags", []),
-                "marked_at": data.get("marked_at")
-            })
+            suspicious_records.append(
+                {
+                    "id": doc.id,
+                    "student_id": student_id,
+                    "session_id": data.get("session_id"),
+                    "status": data.get("status"),
+                    "trust_score": data.get("trust_score"),
+                    "flags": data.get("trust_flags", []),
+                    "marked_at": data.get("marked_at"),
+                }
+            )
 
         # Summary of frequent offenders
         top_offenders = sorted(
             [{"student_id": k, "count": v} for k, v in offender_counts.items()],
             key=lambda x: x["count"],
-            reverse=True
+            reverse=True,
         )[:10]
 
         return {
             "period_days": days,
             "total_suspicious": len(suspicious_records),
             "top_offenders": top_offenders,
-            "records": suspicious_records
+            "records": suspicious_records,
         }
 
     @staticmethod
@@ -439,7 +441,7 @@ class AnalyticsService:
             "consistency_score": round(float(consistency), 2),
             "avg_delay_minutes": round(float(mean_diff), 2),
             "std_dev_minutes": round(float(std_dev), 2),
-            "samples": len(timedeltas)
+            "samples": len(timedeltas),
         }
 
     @staticmethod
@@ -470,11 +472,7 @@ class AnalyticsService:
         for i, day_name in enumerate(days_labels):
             result[day_name] = matrix[i].tolist()
 
-        return {
-            "period_days": days,
-            "heatmap": result,
-            "total_samples": int(np.sum(matrix))
-        }
+        return {"period_days": days, "heatmap": result, "total_samples": int(np.sum(matrix))}
 
     @staticmethod
     async def get_classroom_efficiency(classroom_id: str):
@@ -503,7 +501,12 @@ class AnalyticsService:
             sess_data = sess_doc.to_dict()
 
             # Count attendance
-            attendance_count = await db.collection("student_attendance").where("session_id", "==", sess_doc.id).count().get()
+            attendance_count = (
+                await db.collection("student_attendance")
+                .where("session_id", "==", sess_doc.id)
+                .count()
+                .get()
+            )
             present = attendance_count[0][0].value
 
             utilization = present / capacity if capacity > 0 else 0
@@ -520,7 +523,7 @@ class AnalyticsService:
             "room_name": room_doc.to_dict().get("name"),
             "capacity": capacity,
             "avg_efficiency_score": round(float(avg_efficiency), 2),
-            "recent_sessions": len(efficiency_scores)
+            "recent_sessions": len(efficiency_scores),
         }
 
     @staticmethod
@@ -537,7 +540,9 @@ class AnalyticsService:
         active_sessions_count = active_query[0][0].value
 
         # 2. RPS (proxy using last hour attendance)
-        attendance_1h = db.collection("student_attendance").where("marked_at", ">=", cutoff_1h).count().get()
+        attendance_1h = (
+            db.collection("student_attendance").where("marked_at", ">=", cutoff_1h).count().get()
+        )
         requests_1h = attendance_1h[0][0].value
         rps = requests_1h / 3600.0
 
@@ -556,7 +561,9 @@ class AnalyticsService:
 
         # 4. Error Rate (Last 100 validation failures)
         failures_count = 0
-        failures_query = db.collection("ValidationFailures").where("logged_at", ">=", cutoff_1h).count().get()
+        failures_query = (
+            db.collection("ValidationFailures").where("logged_at", ">=", cutoff_1h).count().get()
+        )
         failures_count = failures_query[0][0].value
 
         # Total interactions = successes + failures
@@ -568,7 +575,7 @@ class AnalyticsService:
             "requests_per_second": round(float(rps), 4),
             "avg_trust_score": round(float(avg_trust), 2),
             "error_rate_percentage": round(float(error_rate), 2),
-            "timestamp": datetime.now()
+            "timestamp": datetime.now(),
         }
 
     @staticmethod
@@ -585,7 +592,12 @@ class AnalyticsService:
         # 2. Main Trend (Layer 2)
         # Fetch last 24 hours of attendance buckets
         cutoff = datetime.now() - timedelta(days=1)
-        attendance_stream = db.collection("student_attendance").where("marked_at", ">=", cutoff).order_by("marked_at").stream()
+        attendance_stream = (
+            db.collection("student_attendance")
+            .where("marked_at", ">=", cutoff)
+            .order_by("marked_at")
+            .stream()
+        )
 
         hourly_hits = [0] * 24
         trust_hits = [0] * 24
@@ -615,16 +627,19 @@ class AnalyticsService:
             student_doc = await db.collection("students").document(student_id).get()
             student_info = student_doc.to_dict() if student_doc.exists else {}
 
-            suspicious_records.append({
-                "id": doc.id,
-                "student_id": student_id,
-                "name": student_info.get("full_name", f"Student {student_id[:4]}"),
-                "avatar": student_info.get("profile_pic") or f"https://api.dicebear.com/7.x/identicon/svg?seed={student_id}",
-                "trust_score": data.get("trust_score", 0.0),
-                "flags": data.get("flags", []),
-                "marked_at": data.get("marked_at"),
-                "location": data.get("location_metadata", {}).get("room_name", "Unknown Area")
-            })
+            suspicious_records.append(
+                {
+                    "id": doc.id,
+                    "student_id": student_id,
+                    "name": student_info.get("full_name", f"Student {student_id[:4]}"),
+                    "avatar": student_info.get("profile_pic")
+                    or f"https://api.dicebear.com/7.x/identicon/svg?seed={student_id}",
+                    "trust_score": data.get("trust_score", 0.0),
+                    "flags": data.get("flags", []),
+                    "marked_at": data.get("marked_at"),
+                    "location": data.get("location_metadata", {}).get("room_name", "Unknown Area"),
+                }
+            )
 
         # 4. Heatmap (Layer 2)
         heatmap_res = await AnalyticsService.get_attendance_heatmap(days=days)
@@ -634,11 +649,11 @@ class AnalyticsService:
             "trends": {
                 "labels": [f"{h:02d}:00" for h in range(24)],
                 "volume": hourly_hits,
-                "trust_passes": trust_hits
+                "trust_passes": trust_hits,
             },
             "anomalies": suspicious_records,
             "heatmap": heatmap_res.get("heatmap", {}),
-            "generated_at": datetime.now()
+            "generated_at": datetime.now(),
         }
 
     @staticmethod
@@ -651,18 +666,22 @@ class AnalyticsService:
         db = AnalyticsService._get_db()
 
         # Query all performance records for this course
-        records_stream = db.collection("course_performance").where("course_id", "==", course_id).stream()
-        
+        records_stream = (
+            db.collection("course_performance").where("course_id", "==", course_id).stream()
+        )
+
         students = []
         async for doc in records_stream:
             data = doc.to_dict()
-            students.append({
-                "student_id": data.get("student_id"),
-                "student_name": data.get("student_name", "Unknown"),
-                "attended_count": data.get("attended_count", 0),
-                "total_classes": data.get("total_classes", 0),
-                "percentage": data.get("percentage", 0.0)
-            })
+            students.append(
+                {
+                    "student_id": data.get("student_id"),
+                    "student_name": data.get("student_name", "Unknown"),
+                    "attended_count": data.get("attended_count", 0),
+                    "total_classes": data.get("total_classes", 0),
+                    "percentage": data.get("percentage", 0.0),
+                }
+            )
 
         # Calculate some summary stats for convenience
         total_students = len(students)
@@ -672,7 +691,7 @@ class AnalyticsService:
             "course_id": course_id,
             "total_students": total_students,
             "average_percentage": round(float(avg_percentage), 2),
-            "students": students
+            "students": students,
         }
 
     @staticmethod
@@ -696,7 +715,7 @@ class AnalyticsService:
                 "live_present_count": 0,
                 "attendance_trend": [],
                 "section_performance": [],
-                "message": "Stats not yet calculated for this faculty"
+                "message": "Stats not yet calculated for this faculty",
             }
 
         return doc.to_dict()

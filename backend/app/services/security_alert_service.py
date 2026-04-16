@@ -1,15 +1,16 @@
 import logging
 import smtplib
-from email.mime.text import MIMEText
-from email.mime.multipart import MIMEMultipart
 from datetime import datetime
+from email.mime.multipart import MIMEMultipart
+from email.mime.text import MIMEText
 from typing import Any, Dict, Optional
 
 from app.core.config import settings
-from app.core.firebase import db, SERVER_TIMESTAMP
+from app.core.firebase import SERVER_TIMESTAMP, db
 from app.schemas.security_schema import SecurityEventCreate
 
 logger = logging.getLogger(__name__)
+
 
 class SecurityAlertService:
     """
@@ -29,22 +30,23 @@ class SecurityAlertService:
         event_data = event.model_dump()
         event_data["timestamp"] = SERVER_TIMESTAMP
         event_data["is_resolved"] = False
-        
+
         doc_ref = db.collection(SecurityAlertService.COLLECTION_NAME).document()
         await doc_ref.set(event_data)
         event_id = doc_ref.id
-        
+
         logger.warning("🚨 Security Event Logged: %s - %s", event.event_type, event.description)
 
         # 2. Institutional Routing (Email)
         if event.severity in ["HIGH", "CRITICAL"]:
             # We don't block the main thread for email sending
             import asyncio
+
             asyncio.create_task(SecurityAlertService._send_institutional_email(event))
 
         # 3. Mobile Admin Routing (FCM Placeholder)
         # TODO: Implement Firebase Cloud Messaging for mobile administration apps
-        
+
         return event_id
 
     @staticmethod
@@ -53,7 +55,9 @@ class SecurityAlertService:
         Sends a professional security alert to the registered institutional admin.
         """
         if not all([settings.SMTP_USER, settings.SMTP_PASSWORD]):
-            logger.info("ℹ️ SMTP credentials not configured. Skipping email alert for %s", event.event_type)
+            logger.info(
+                "ℹ️ SMTP credentials not configured. Skipping email alert for %s", event.event_type
+            )
             return
 
         try:
@@ -83,7 +87,7 @@ class SecurityAlertService:
                 server.starttls()
                 server.login(settings.SMTP_USER, settings.SMTP_PASSWORD)
                 server.send_message(msg)
-                
+
             logger.info("📧 Security Alert Email sent to %s", settings.ADMIN_NOTIFICATION_EMAIL)
         except Exception as e:
             logger.error("❌ Failed to send security email: %s", e)
@@ -93,10 +97,12 @@ class SecurityAlertService:
         """
         Fetches security events for the Admin Dashboard.
         """
-        query = db.collection(SecurityAlertService.COLLECTION_NAME).order_by("timestamp", direction="DESCENDING")
-        
+        query = db.collection(SecurityAlertService.COLLECTION_NAME).order_by(
+            "timestamp", direction="DESCENDING"
+        )
+
         if unresolved_only:
             query = query.where("is_resolved", "==", False)
-            
+
         docs = await query.limit(limit).get()
         return [{"id": d.id, **d.to_dict()} for d in docs]

@@ -91,5 +91,5 @@ This document defines the independent operating protocols for the three primary 
 
 ---
 
-**Last Updated**: March 2026  
+**Last Updated**: March 2026
 **Status**: Finalized Communication Standard

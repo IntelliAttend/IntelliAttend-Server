@@ -14,5 +14,6 @@ async def run():
     async for doc in classrooms:
         print(f"ID: {doc.id}, Data: {doc.to_dict()}")
 
+
 if __name__ == "__main__":
     asyncio.run(run())

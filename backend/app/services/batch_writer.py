@@ -30,8 +30,8 @@ BATCH_QUEUE_KEY = "intelliattend:attendance_batch_queue"
 SHARD_QUEUE_KEY = "intelliattend:shard_increment_queue"
 
 # Tuning parameters
-BATCH_FLUSH_INTERVAL_MS = 500   # Flush every 500ms
-MAX_BATCH_SIZE = 500            # Firestore batch() limit is 500 operations
+BATCH_FLUSH_INTERVAL_MS = 500  # Flush every 500ms
+MAX_BATCH_SIZE = 500  # Firestore batch() limit is 500 operations
 
 
 class BatchWriter:
@@ -66,25 +66,30 @@ class BatchWriter:
         """
         try:
             from app.core.redis import get_redis
+
             redis = await get_redis()
             if redis is None:
                 # Fallback: write directly if Redis is unavailable
                 await BatchWriter._direct_write(doc_id, collection, data, session_id, shard_id)
                 return
 
-            payload = json.dumps({
-                "doc_id": doc_id,
-                "collection": collection,
-                "data": data,
-                "session_id": session_id,
-                "shard_id": shard_id,
-                "enqueued_at": time.time(),
-            })
+            payload = json.dumps(
+                {
+                    "doc_id": doc_id,
+                    "collection": collection,
+                    "data": data,
+                    "session_id": session_id,
+                    "shard_id": shard_id,
+                    "enqueued_at": time.time(),
+                }
+            )
             await redis.rpush(BATCH_QUEUE_KEY, payload)
             logger.debug("Enqueued attendance write for doc_id=%s", doc_id)
 
         except Exception as e:
-            logger.error("BatchWriter.enqueue_attendance failed: %s — falling back to direct write", e)
+            logger.error(
+                "BatchWriter.enqueue_attendance failed: %s — falling back to direct write", e
+            )
             await BatchWriter._direct_write(doc_id, collection, data, session_id, shard_id)
 
     # ── Background Flush Loop (runs as a singleton asyncio task) ──────────
@@ -136,8 +141,8 @@ class BatchWriter:
         processing across 8 Gunicorn workers.
         """
         try:
+            from app.core.firebase import SERVER_TIMESTAMP, db
             from app.core.redis import get_redis
-            from app.core.firebase import db, SERVER_TIMESTAMP
 
             redis = await get_redis()
             if redis is None:
@@ -151,7 +156,7 @@ class BatchWriter:
             redis.call('LTRIM', key, count, -1)
             return items
             """
-            
+
             raw_items = await redis.eval(lua_pop_multiple, 1, BATCH_QUEUE_KEY, MAX_BATCH_SIZE)
 
             if not raw_items or len(raw_items) == 0:
@@ -217,8 +222,9 @@ class BatchWriter:
     ) -> None:
         """Fallback: direct Firestore write when Redis is unavailable."""
         try:
-            from app.core.firebase import db, SERVER_TIMESTAMP
             from google.cloud.firestore import Increment
+
+            from app.core.firebase import SERVER_TIMESTAMP, db
 
             att_ref = db.collection(collection).document(doc_id)
             data["marked_at"] = SERVER_TIMESTAMP

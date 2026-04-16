@@ -2,6 +2,7 @@
 Measure the end-to-end performance of FacultyService.get_sync_data()
 after Phase 1.2 + 2.1 optimizations.
 """
+
 import asyncio
 import os
 import sys
@@ -9,8 +10,8 @@ import time
 
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+from app.core.redis import close_redis, init_redis
 from app.services.faculty_service import FacultyService
-from app.core.redis import init_redis, close_redis
 
 
 async def main():
@@ -38,8 +39,10 @@ async def main():
         adhoc = result.get("adhoc_sessions", [])
 
         tag = "(cold start)" if i == 0 else ""
-        print(f"  ⏱️  Iteration {i+1}: {elapsed_ms:>8.2f}ms  "
-              f"[{total_classes} classes, {len(cohorts)} cohorts, {len(adhoc)} adhoc] {tag}")
+        print(
+            f"  ⏱️  Iteration {i+1}: {elapsed_ms:>8.2f}ms  "
+            f"[{total_classes} classes, {len(cohorts)} cohorts, {len(adhoc)} adhoc] {tag}"
+        )
         durations.append(elapsed_ms)
         await asyncio.sleep(0.5)
 
@@ -51,7 +54,7 @@ async def main():
     warm = durations[1:] if len(durations) > 1 else durations
 
     print(f"\n{'='*55}")
-    print(f"📊 RESULTS (End-to-End get_sync_data)")
+    print("📊 RESULTS (End-to-End get_sync_data)")
     print(f"{'='*55}")
     print(f"  Cold Start:    {durations[0]:>8.2f}ms")
     print(f"  Warm Average:  {sum(warm)/len(warm):>8.2f}ms")

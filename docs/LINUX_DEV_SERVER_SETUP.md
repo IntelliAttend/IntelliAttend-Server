@@ -124,7 +124,7 @@ To use a domain like `api.intelliattend.balaseetharamanjaneyulu.com` instead of 
 3.  **Create & Run Tunnel**:
     ```bash
     cloudflared tunnel create intelliattend
-    # Route your domain (e.g., api.intelliattend.balaseetharamanjaneyulu.com) 
+    # Route your domain (e.g., api.intelliattend.balaseetharamanjaneyulu.com)
     # in your Cloudflare Dashboard to point to localhost:8000
     cloudflared tunnel run intelliattend
     ```

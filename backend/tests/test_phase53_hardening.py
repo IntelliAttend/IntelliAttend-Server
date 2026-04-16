@@ -18,10 +18,10 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 from fastapi import HTTPException
 
-
 # ---------------------------------------------------------------------------
 # Helper: make a Firestore-like document mock
 # ---------------------------------------------------------------------------
+
 
 def _make_fs_doc(exists: bool, data: dict | None = None) -> MagicMock:
     doc = MagicMock()
@@ -41,6 +41,7 @@ def _make_fs_db(doc: MagicMock) -> MagicMock:
 # GAP B: AttendanceService.check_account_status()
 # ============================================================================
 
+
 class TestCheckAccountStatus:
     """
     Unit tests for AttendanceService.check_account_status().
@@ -53,9 +54,12 @@ class TestCheckAccountStatus:
     def _make_service():
         mock_repo = MagicMock()
         mock_repo.get_student_attendance_for_session = AsyncMock(return_value=None)
-        with patch("app.services.attendance_service.AttendanceRepository", return_value=mock_repo), \
-             patch("app.services.attendance_service.AnomalyDetectionService"):
+        with (
+            patch("app.services.attendance_service.AttendanceRepository", return_value=mock_repo),
+            patch("app.services.attendance_service.AnomalyDetectionService"),
+        ):
             from app.services.attendance_service import AttendanceService
+
             svc = AttendanceService.__new__(AttendanceService)
             svc.attendance_repo = mock_repo
             return svc
@@ -74,10 +78,13 @@ class TestCheckAccountStatus:
     async def test_blocked_student_raises_403(self):
         """BLOCKED student must get HTTP 403 ACCOUNT_BLOCKED."""
         svc = self._make_service()
-        doc = _make_fs_doc(True, {
-            "status": "BLOCKED",
-            "blocked_reason": "Auto-suspended: SHARED_DEVICE_DETECTION",
-        })
+        doc = _make_fs_doc(
+            True,
+            {
+                "status": "BLOCKED",
+                "blocked_reason": "Auto-suspended: SHARED_DEVICE_DETECTION",
+            },
+        )
         mock_db = _make_fs_db(doc)
 
         with patch("app.core.firebase.db", mock_db):
@@ -127,6 +134,7 @@ class TestCheckAccountStatus:
 # ============================================================================
 # GAP A: Play Integrity wiring
 # ============================================================================
+
 
 class TestPlayIntegrityWiring:
     """Unit tests for PlayIntegrityService.validate_integrity_token()."""
@@ -196,7 +204,14 @@ class TestPlayIntegrityWiring:
             session_id="S",
         )
 
-        required = {"valid", "verdict", "nonce_match", "device_integrity", "is_rooted", "should_block"}
+        required = {
+            "valid",
+            "verdict",
+            "nonce_match",
+            "device_integrity",
+            "is_rooted",
+            "should_block",
+        }
         missing = required - result.keys()
         assert not missing, f"Missing keys: {missing}"
 
@@ -204,6 +219,7 @@ class TestPlayIntegrityWiring:
 # ============================================================================
 # GAP C: PendingScansRepository.mark_failed()
 # ============================================================================
+
 
 class TestPendingScansRepositoryMarkFailed:
     """Unit tests for the new mark_failed() repository method."""
@@ -255,6 +271,7 @@ class TestPendingScansRepositoryMarkFailed:
 # ============================================================================
 # GAP C: reconcile_session — deleted session path
 # ============================================================================
+
 
 class TestReconcileSessionDeletedCase:
     """Tests the pre-flight Firestore doc-existence check in reconcile_session()."""
@@ -366,10 +383,12 @@ class TestReconcileSessionDeletedCase:
             side_effect=HTTPException(status_code=400, detail={"error_code": "SESSION_INACTIVE"})
         )
 
-        with patch("app.core.firebase.db", mock_db), \
-             patch("app.services.session_service.SessionService", return_value=mock_session_svc), \
-             patch("app.services.attendance_service.AttendanceService"), \
-             patch("app.services.device_service.DeviceService"):
+        with (
+            patch("app.core.firebase.db", mock_db),
+            patch("app.services.session_service.SessionService", return_value=mock_session_svc),
+            patch("app.services.attendance_service.AttendanceService"),
+            patch("app.services.device_service.DeviceService"),
+        ):
             count = await service.reconcile_session("SESS_ENDED")
 
         assert count == 0
@@ -404,7 +423,9 @@ class TestReconcileSessionDeletedCase:
 
         mock_session = {"id": "SESS001", "session_secret": "secret", "classroom_id": "room1"}
         mock_session_svc = MagicMock()
-        mock_session_svc.get_and_verify_session_for_attendance = AsyncMock(return_value=mock_session)
+        mock_session_svc.get_and_verify_session_for_attendance = AsyncMock(
+            return_value=mock_session
+        )
 
         mock_attendance_svc = MagicMock()
         mock_attendance_svc.check_for_duplicates = AsyncMock()
@@ -415,11 +436,16 @@ class TestReconcileSessionDeletedCase:
         mock_totp = MagicMock()
         mock_totp.validate_token = MagicMock(return_value=False)  # QR fails
 
-        with patch("app.core.firebase.db", mock_db), \
-             patch("app.services.session_service.SessionService", return_value=mock_session_svc), \
-             patch("app.services.attendance_service.AttendanceService", return_value=mock_attendance_svc), \
-             patch("app.services.device_service.DeviceService", return_value=mock_device_svc), \
-             patch("app.utils.totp_validator.TOTPValidator", mock_totp):
+        with (
+            patch("app.core.firebase.db", mock_db),
+            patch("app.services.session_service.SessionService", return_value=mock_session_svc),
+            patch(
+                "app.services.attendance_service.AttendanceService",
+                return_value=mock_attendance_svc,
+            ),
+            patch("app.services.device_service.DeviceService", return_value=mock_device_svc),
+            patch("app.utils.totp_validator.TOTPValidator", mock_totp),
+        ):
             count = await service.reconcile_session("SESS001")
 
         assert count == 0

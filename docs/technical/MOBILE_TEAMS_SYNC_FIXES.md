@@ -9,7 +9,7 @@ Both Student and Faculty teams must use the **exact same 3-step handshake**. The
 
 ### Step 1: Initiate Registration
 *   **Endpoint**: `POST /api/v1/auth/device-registration/initiate`
-*   **Payload**: 
+*   **Payload**:
     ```json
     { "roll_number": "23N31A6645" }  // or "FAC01"
     ```
@@ -48,7 +48,7 @@ Both Student and Faculty teams must use the **exact same 3-step handshake**. The
 
 ## 2. Global URL Correction
 *   **Base URL**: `https://api-dev.balaseetharamanjaneyulu.com/api/v1`
-*   **Important**: Ensure all functional calls include the `/api/v1` prefix. 
+*   **Important**: Ensure all functional calls include the `/api/v1` prefix.
 *   *Note: `/health` is the only route that works without the prefix (used for load balancer checks).*
 
 ---
@@ -90,6 +90,6 @@ To ensure the "Identity Pinning" works, both apps must generate the fingerprint 
 
 ---
 
-**Document Status**: Final Production Specification  
-**Server Version**: 2.1.0  
+**Document Status**: Final Production Specification
+**Server Version**: 2.1.0
 **Issue Date**: March 2026

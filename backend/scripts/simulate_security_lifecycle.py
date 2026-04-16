@@ -18,12 +18,14 @@ async def run_simulation():
     student_ref = db.collection("students").document(student_id)
 
     # Clean state
-    await student_ref.set({
-        "student_id": student_id,
-        "roll_number": "TEST_SEC_001",
-        "device_fingerprint": None,
-        "account_status": "ACTIVE"
-    })
+    await student_ref.set(
+        {
+            "student_id": student_id,
+            "roll_number": "TEST_SEC_001",
+            "device_fingerprint": None,
+            "account_status": "ACTIVE",
+        }
+    )
 
     device_service = DeviceService()
 
@@ -90,6 +92,7 @@ async def run_simulation():
     # Cleanup
     await student_ref.delete()
     print("\n✨ Simulation Complete! All mechanisms verified.")
+
 
 if __name__ == "__main__":
     asyncio.run(run_simulation())

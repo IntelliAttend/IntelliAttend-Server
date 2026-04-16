@@ -9,9 +9,11 @@ from app.services.student_service import StudentService
 
 
 async def main():
-    profile = await StudentService.get_full_profile('23n31a6645')
+    profile = await StudentService.get_full_profile("23n31a6645")
     import json
+
     print(json.dumps(profile, indent=2, default=str))
 
-if __name__ == '__main__':
+
+if __name__ == "__main__":
     asyncio.run(main())

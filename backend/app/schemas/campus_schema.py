@@ -142,9 +142,7 @@ class BuildingCreate(BuildingBase):
     )
     campus_id: str = Field(..., description="Parent campus ID")
     center_coordinates: Coordinate = Field(..., description="Building center point")
-    boundary_polygon: BoundaryPolygon | None = Field(
-        None, description="Building footprint polygon"
-    )
+    boundary_polygon: BoundaryPolygon | None = Field(None, description="Building footprint polygon")
     radius_meters: int | None = Field(
         None, ge=10, le=500, description="Radius if using circular boundary"
     )

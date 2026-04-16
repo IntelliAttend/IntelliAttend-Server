@@ -2,6 +2,7 @@
 Validation Failure Logging Endpoint
 Receives validation failures from mobile app for analysis
 """
+
 import logging
 from datetime import datetime
 

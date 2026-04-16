@@ -35,11 +35,13 @@ async def migrate_sessions():
             # For this migration, we'll keep them as null or just not update them.
             # Actually, Firestore update() with delete is different.
             from google.cloud.firestore import DELETE_FIELD
+
             updates["expected_location"] = DELETE_FIELD
             updates["devices"] = DELETE_FIELD
             await doc.reference.update(updates)
             count += 1
     print(f"✅ Migrated {count} sessions.")
+
 
 async def migrate_attendance():
     print("🚀 Migrating student_attendance...")
@@ -61,6 +63,7 @@ async def migrate_attendance():
             updates["trust_ble_beacons_matched"] = tb.get("ble_beacons_matched")
 
             from google.cloud.firestore import DELETE_FIELD
+
             updates["trust_breakdown"] = DELETE_FIELD
 
         # Flatten location_metadata
@@ -76,27 +79,32 @@ async def migrate_attendance():
                 updates["location_wifi_bssid"] = lm.get("wifi_bssid")
                 wifi = lm.get("wifi")
                 if isinstance(wifi, dict):
-                    updates["location_wifi_bssid"] = updates.get("location_wifi_bssid") or wifi.get("bssid")
+                    updates["location_wifi_bssid"] = updates.get("location_wifi_bssid") or wifi.get(
+                        "bssid"
+                    )
                 elif isinstance(wifi, list) and len(wifi) > 0:
                     # If it's a list of scans, take the first one or most relevant
                     first_wifi = wifi[0]
                     if isinstance(first_wifi, dict):
-                        updates["location_wifi_bssid"] = updates.get("location_wifi_bssid") or first_wifi.get("bssid")
+                        updates["location_wifi_bssid"] = updates.get(
+                            "location_wifi_bssid"
+                        ) or first_wifi.get("bssid")
 
                 ble = lm.get("ble", [])
                 if isinstance(ble, list):
                     updates["location_bluetooth_beacons"] = [
-                        b.get("uuid") if isinstance(b, dict) else str(b)
-                        for b in ble if b
+                        b.get("uuid") if isinstance(b, dict) else str(b) for b in ble if b
                     ]
 
                 from google.cloud.firestore import DELETE_FIELD
+
                 updates["location_metadata"] = DELETE_FIELD
 
         if updates:
             await doc.reference.update(updates)
             count += 1
     print(f"✅ Migrated {count} attendance records.")
+
 
 async def migrate_classrooms():
     print("🚀 Migrating classrooms...")
@@ -113,6 +121,7 @@ async def migrate_classrooms():
             updates["longitude"] = coords.get("longitude")
 
             from google.cloud.firestore import DELETE_FIELD
+
             updates["coordinates"] = DELETE_FIELD
 
         # Flatten devices
@@ -123,12 +132,14 @@ async def migrate_classrooms():
             updates["bluetooth_beacon_id"] = dev.get("bluetooth_beacon_id")
 
             from google.cloud.firestore import DELETE_FIELD
+
             updates["devices"] = DELETE_FIELD
 
         if updates:
             await doc.reference.update(updates)
             count += 1
     print(f"✅ Migrated {count} classrooms.")
+
 
 async def migrate_device_registry():
     print("🚀 Migrating device_registry...")
@@ -146,6 +157,7 @@ async def migrate_device_registry():
             updates["allocation_room_id"] = alloc.get("room_id")
 
             from google.cloud.firestore import DELETE_FIELD
+
             updates["allocation"] = DELETE_FIELD
 
         # Flatten hardware_fingerprint
@@ -159,6 +171,7 @@ async def migrate_device_registry():
             updates["hw_manufacturer"] = hw.get("manufacturer")
 
             from google.cloud.firestore import DELETE_FIELD
+
             updates["hardware_fingerprint"] = DELETE_FIELD
 
         # Flatten capabilities
@@ -168,12 +181,14 @@ async def migrate_device_registry():
             updates["cap_kiosk_mode"] = cap.get("kiosk_mode_enabled")
 
             from google.cloud.firestore import DELETE_FIELD
+
             updates["capabilities"] = DELETE_FIELD
 
         if updates:
             await doc.reference.update(updates)
             count += 1
     print(f"✅ Migrated {count} device registry entries.")
+
 
 async def migrate_students():
     print("🚀 Migrating students...")
@@ -191,12 +206,14 @@ async def migrate_students():
             updates["emergency_contact_relationship"] = ec.get("relationship")
 
             from google.cloud.firestore import DELETE_FIELD
+
             updates["emergency_contact"] = DELETE_FIELD
 
         if updates:
             await doc.reference.update(updates)
             count += 1
     print(f"✅ Migrated {count} student records.")
+
 
 async def run():
     print("🔥 Starting V2 Schema Flattening Migration...")
@@ -206,6 +223,7 @@ async def run():
     await migrate_device_registry()
     await migrate_students()
     print("✨ Migration Complete!")
+
 
 if __name__ == "__main__":
     asyncio.run(run())

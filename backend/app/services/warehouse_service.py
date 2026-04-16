@@ -1,6 +1,7 @@
 """
 Data Warehouse Service - Star Schema implementation for deep analytics and AI readiness
 """
+
 import logging
 from datetime import datetime
 from typing import Any
@@ -11,6 +12,7 @@ from firebase_admin import firestore
 from app.core import firebase
 
 logger = logging.getLogger(__name__)
+
 
 class WarehouseService:
     @staticmethod
@@ -49,33 +51,35 @@ class WarehouseService:
             "faculty_id": faculty_id,
             "session_id": session_id,
             "classroom_id": classroom_id,
-
             # Measures
             "trust_score": attendance_data.get("trust_score", 0.0),
-            "validation_duration_ms": attendance_data.get("verification_data", {}).get("duration_ms", 0),
+            "validation_duration_ms": attendance_data.get("verification_data", {}).get(
+                "duration_ms", 0
+            ),
             "gps_accuracy": attendance_data.get("verification_data", {}).get("gps_accuracy", 0.0),
-
             # Denormalized Student Dim
             "student_dept": student_info.get("department"),
             "student_year": student_info.get("year"),
-
             # Denormalized Session Dim
             "course_code": session_info.get("subject_id"),
             "session_type": session_info.get("type", "lecture"),
-
             # Time Dim Components
             "timestamp": timestamp,
             "hour": timestamp.hour,
             "day_of_week": timestamp.weekday(),
             "week_of_semester": WarehouseService._get_week_of_semester(timestamp),
-            "is_exam_week": False, # Future logic
+            "is_exam_week": False,  # Future logic
         }
 
         # 3. Store in Analytics Fact Table (Firestore collection)
         # In a real system, this would go to ClickHouse/BigQuery
-        await db.collection("fact_attendance_events").document(attendance_data.get("id")).set(fact_record)
+        await db.collection("fact_attendance_events").document(attendance_data.get("id")).set(
+            fact_record
+        )
 
-        logger.info("Warehouse: Ingested attendance event %s into star schema", attendance_data.get("id"))
+        logger.info(
+            "Warehouse: Ingested attendance event %s into star schema", attendance_data.get("id")
+        )
 
     @staticmethod
     def _get_week_of_semester(dt: datetime) -> int:

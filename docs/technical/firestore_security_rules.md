@@ -99,6 +99,6 @@ service cloud.firestore {
 
 ---
 
-**Document Owner**: Security Engineering Team  
-**Last Updated**: March 2026  
+**Document Owner**: Security Engineering Team
+**Last Updated**: March 2026
 **Status**: Ready to Apply

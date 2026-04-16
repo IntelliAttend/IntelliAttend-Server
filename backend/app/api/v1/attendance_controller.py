@@ -67,7 +67,8 @@ async def mock_scan_test(
     Simulates the 17ms server-side latency target without DB overhead.
     """
     import asyncio
-    await asyncio.sleep(0.017) # Simulate 17ms target latency
+
+    await asyncio.sleep(0.017)  # Simulate 17ms target latency
 
     return AttendanceSubmissionResponse(
         success=True,
@@ -75,7 +76,7 @@ async def mock_scan_test(
         attendance_id="mock_id_123",
         status="PRESENT",
         trust_score=100,
-        flags=[]
+        flags=[],
     )
 
 
@@ -123,6 +124,7 @@ async def submit_attendance(
 
         # ── 1. NONCE / REPLAY PROTECTION ──────────────────────────────────────
         from app.utils.nonce_validator import NonceValidator
+
         if submission.integrity_nonce:
             await NonceValidator.validate_integrity_nonce(
                 submission.integrity_nonce, current_user.id
@@ -143,7 +145,7 @@ async def submit_attendance(
             session_id=submission.session_id,
             qr_token=submission.qr_token,
             scan_timestamp=submission.timestamp,
-            ingress_timestamp=ingress_time
+            ingress_timestamp=ingress_time,
         )
 
         # ── 4. PLAY INTEGRITY TOKEN VERIFICATION (Android-only) ───────────────
@@ -171,30 +173,28 @@ async def submit_attendance(
         # The payload is fully self-contained — the worker never needs extra DB calls.
         # session_coords carries real classroom lat/lng from the Redis session cache.
         commit_payload = {
-            "student_id":         submission.student_id,
-            "session_id":         submission.session_id,
-            "room_id":            fast_check["room_id"],
-            "trust_qr_valid":     True,
+            "student_id": submission.student_id,
+            "session_id": submission.session_id,
+            "room_id": fast_check["room_id"],
+            "trust_qr_valid": True,
             "location_data": {
                 "gps": {
-                    "latitude":  submission.gps_coords.lat,
+                    "latitude": submission.gps_coords.lat,
                     "longitude": submission.gps_coords.lng,
-                    "accuracy":  submission.gps_coords.acc,
+                    "accuracy": submission.gps_coords.acc,
                 }
             },
-            "device_fid":         submission.device_fingerprint_hash,
-            "is_offline":         submission.is_offline or False,
+            "device_fid": submission.device_fingerprint_hash,
+            "is_offline": submission.is_offline or False,
             # Threading original scan timestamp so the worker can enforce the
             # elapsed-time guard and reject stale replays at commit time.
-            "scan_timestamp_ms":  submission.timestamp or 0,
+            "scan_timestamp_ms": submission.timestamp or 0,
             # Live classroom coordinates from Redis (no hardcoded None).
             # Used by TrustEngine to produce an accurate GPS trust score.
-            "session_coords":     fast_check.get("session_coords"),
-            "integrity_verdict":  integrity_verdict,
+            "session_coords": fast_check.get("session_coords"),
+            "integrity_verdict": integrity_verdict,
             "firebase_uid": (
-                current_user.firebase_uid
-                if hasattr(current_user, "firebase_uid")
-                else None
+                current_user.firebase_uid if hasattr(current_user, "firebase_uid") else None
             ),
         }
 
@@ -206,7 +206,7 @@ async def submit_attendance(
             submission.session_id,
             submission.student_id,
             current_user.name,
-            fast_check["room_id"]
+            fast_check["room_id"],
         )
 
         return AttendanceSubmissionResponse(
@@ -215,7 +215,7 @@ async def submit_attendance(
             attendance_id=f"rec_{submission.student_id}_{submission.session_id}",
             status="PRESENT",
             trust_score=100.0,
-            flags=["FAST_PATH"]
+            flags=["FAST_PATH"],
         )
 
     except HTTPException:
@@ -254,21 +254,21 @@ async def get_attendance_status(
 
     if existing:
         return {
-            "status":        existing.get("status", "present"),
+            "status": existing.get("status", "present"),
             "attendance_id": existing.get("id"),
-            "trust_score":   existing.get("trust_score"),
-            "flags":         existing.get("trust_flags", []),
-            "committed_at":  str(existing.get("marked_at", "")),
-            "session_id":    session_id,
+            "trust_score": existing.get("trust_score"),
+            "flags": existing.get("trust_flags", []),
+            "committed_at": str(existing.get("marked_at", "")),
+            "session_id": session_id,
         }
 
     # Not yet found — still in commit queue (worker processes every ~5s)
     return JSONResponse(
         status_code=status.HTTP_200_OK,
         content={
-            "status":     "not_found",
+            "status": "not_found",
             "session_id": session_id,
-            "message":    "Attendance not yet committed. Please check again in a few seconds.",
+            "message": "Attendance not yet committed. Please check again in a few seconds.",
         },
     )
 
@@ -294,6 +294,6 @@ async def get_commit_dlq(
     """
     entries = await CommitQueueService.get_dlq_entries(limit=100)
     return {
-        "count":   len(entries),
+        "count": len(entries),
         "entries": entries,
     }

@@ -16,5 +16,6 @@ async def run():
         if "LAB" in name or data.get("type") == "Laboratory":
             print(f"ID: {doc.id}, Name: {name}, Type: {data.get('type')}")
 
+
 if __name__ == "__main__":
     asyncio.run(run())

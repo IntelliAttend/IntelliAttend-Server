@@ -8,11 +8,13 @@ from datetime import datetime
 from typing import Any
 
 from google.cloud.firestore import FieldFilter
+
+from app.core.config import settings
 from app.core.firebase import db
 from app.services.schedule_service import ScheduleService
-from app.core.config import settings
 
 logger = logging.getLogger(__name__)
+
 
 class FacultyService:
     COLLECTION_VIEWS = "timetable_views"
@@ -21,14 +23,15 @@ class FacultyService:
     async def get_sync_data(faculty_id: str) -> dict[str, Any]:
         """
         Fetches all data needed for faculty mobile app synchronization.
-        
+
         Phase 4 Optimization: Extreme Performance (Redis -> Firestore View -> Parallel Fetch)
         """
         import json
+
         from app.core.redis import redis_client
-        
+
         cache_key = f"timetable:{faculty_id}"
-        
+
         # 1. Tier 1: Redis Cache (The Ultra-Fast Path < 10ms)
         if redis_client:
             try:
@@ -43,17 +46,25 @@ class FacultyService:
 
         # 2. Tier 2: Pre-Computed Firestore View (The "True" Flatten Fix ~100ms)
         try:
-            view_doc = await db.collection(FacultyService.COLLECTION_VIEWS).document(faculty_id).get()
+            view_doc = (
+                await db.collection(FacultyService.COLLECTION_VIEWS).document(faculty_id).get()
+            )
             if view_doc.exists:
-                logger.info("🚀 Tier 2 Hit: Returning pre-computed view for %s from Firestore", faculty_id)
+                logger.info(
+                    "🚀 Tier 2 Hit: Returning pre-computed view for %s from Firestore", faculty_id
+                )
                 view_data = view_doc.to_dict()
                 view_data["current_server_time"] = datetime.utcnow().isoformat()
-                
+
                 # Re-hydrate Redis in the background (Self-Healing)
                 if redis_client:
-                    asyncio.create_task(redis_client.set(
-                        cache_key, json.dumps(view_data), ex=settings.REDIS_CACHE_TTL_HOURS * 3600
-                    ))
+                    asyncio.create_task(
+                        redis_client.set(
+                            cache_key,
+                            json.dumps(view_data),
+                            ex=settings.REDIS_CACHE_TTL_HOURS * 3600,
+                        )
+                    )
                 return view_data
         except Exception as e:
             logger.error("Firestore View read error: %s", e)
@@ -70,13 +81,16 @@ class FacultyService:
         Assembles the full timetable payload and optionally persists it as a View.
         """
         import json
+
         from app.core.redis import redis_client
 
         # Stage 1: Broad Parallel Fetch
         tasks = {
             "profile": db.collection("faculty").document(faculty_id).get(),
-            "slots": db.collection("timetable_slots").where(filter=FieldFilter("faculty_ids", "array_contains", faculty_id)).get(),
-            "adhoc_sessions": ScheduleService.get_adhoc_sessions(faculty_id)
+            "slots": db.collection("timetable_slots")
+            .where(filter=FieldFilter("faculty_ids", "array_contains", faculty_id))
+            .get(),
+            "adhoc_sessions": ScheduleService.get_adhoc_sessions(faculty_id),
         }
 
         results = await asyncio.gather(*tasks.values(), return_exceptions=True)
@@ -86,21 +100,27 @@ class FacultyService:
             if isinstance(mapped[key], Exception):
                 logger.error(f"Error fetching stage 1/{key} for {faculty_id}: {mapped[key]}")
                 return {"error": "FETCH_ERROR"}
-        
+
         profile_doc = mapped["profile"]
         if not profile_doc.exists:
             return {"error": "FACULTY_NOT_FOUND"}
-        
+
         faculty_data = profile_doc.to_dict()
         prefetched_slots = mapped["slots"]
-        adhoc_sessions = mapped["adhoc_sessions"] if not isinstance(mapped["adhoc_sessions"], Exception) else []
+        adhoc_sessions = (
+            mapped["adhoc_sessions"] if not isinstance(mapped["adhoc_sessions"], Exception) else []
+        )
 
         # Stage 2: Deep Parallel Fetch
         enrichment_tasks = {
-            "weekly_schedule": ScheduleService.get_full_week_schedule(faculty_id, prefetched_slots=prefetched_slots),
-            "cohorts": FacultyService._get_faculty_cohorts(faculty_id, prefetched_slots=prefetched_slots)
+            "weekly_schedule": ScheduleService.get_full_week_schedule(
+                faculty_id, prefetched_slots=prefetched_slots
+            ),
+            "cohorts": FacultyService._get_faculty_cohorts(
+                faculty_id, prefetched_slots=prefetched_slots
+            ),
         }
-        
+
         enrich_results = await asyncio.gather(*enrichment_tasks.values(), return_exceptions=True)
         mapped_enrich = dict(zip(enrichment_tasks.keys(), enrich_results))
 
@@ -111,25 +131,35 @@ class FacultyService:
             "email": faculty_data.get("email", ""),
             "department_id": faculty_data.get("department_id", ""),
             "designation": faculty_data.get("designation"),
-            "cohorts": mapped_enrich.get("cohorts", []) if not isinstance(mapped_enrich.get("cohorts"), Exception) else [],
-            "weekly_schedule": mapped_enrich.get("weekly_schedule", []) if not isinstance(mapped_enrich.get("weekly_schedule"), Exception) else [],
+            "cohorts": (
+                mapped_enrich.get("cohorts", [])
+                if not isinstance(mapped_enrich.get("cohorts"), Exception)
+                else []
+            ),
+            "weekly_schedule": (
+                mapped_enrich.get("weekly_schedule", [])
+                if not isinstance(mapped_enrich.get("weekly_schedule"), Exception)
+                else []
+            ),
             "adhoc_sessions": adhoc_sessions,
             "current_server_time": datetime.utcnow().isoformat(),
-            "timezone": "UTC"
+            "timezone": "UTC",
         }
 
         if persist:
             # Update Firestore View (The "Golden" Document)
-            await db.collection(FacultyService.COLLECTION_VIEWS).document(faculty_id).set(response_data)
+            await db.collection(FacultyService.COLLECTION_VIEWS).document(faculty_id).set(
+                response_data
+            )
             logger.info("📀 View Persisted: Timetable for %s saved to Firestore views", faculty_id)
 
             # Update Redis Cache
             if redis_client:
                 try:
                     await redis_client.set(
-                        f"timetable:{faculty_id}", 
-                        json.dumps(response_data), 
-                        ex=settings.REDIS_CACHE_TTL_HOURS * 3600
+                        f"timetable:{faculty_id}",
+                        json.dumps(response_data),
+                        ex=settings.REDIS_CACHE_TTL_HOURS * 3600,
                     )
                 except Exception as e:
                     logger.error("Redis cache write during rebuild error: %s", e)
@@ -144,19 +174,21 @@ class FacultyService:
         """
         from app.core.redis import redis_client
         from app.services.notification_service import NotificationService
-        
+
         cache_key = f"timetable:{faculty_id}"
-        
+
         # 1. Clear Redis cache
         if redis_client:
             deleted = await redis_client.delete(cache_key)
             if deleted:
                 logger.info("🗑️ Cache Evicted: Timetable for %s removed from Redis", faculty_id)
-        
+
         # 1.1 Clear Firestore View (Tier 2) - Mandatory for real-time consistency
         try:
             await db.collection(FacultyService.COLLECTION_VIEWS).document(faculty_id).delete()
-            logger.info("📀 View Purged: Pre-computed timetable for %s deleted from Firestore", faculty_id)
+            logger.info(
+                "📀 View Purged: Pre-computed timetable for %s deleted from Firestore", faculty_id
+            )
         except Exception as e:
             logger.warning("Failed to clear Firestore view for %s: %s", faculty_id, e)
 
@@ -171,18 +203,24 @@ class FacultyService:
         return {"success": True, "faculty_id": faculty_id, "action": "cache_evicted_and_fcm_sent"}
 
     @staticmethod
-    async def _get_faculty_cohorts(faculty_id: str, prefetched_slots: list = None) -> list[dict[str, Any]]:
+    async def _get_faculty_cohorts(
+        faculty_id: str, prefetched_slots: list = None
+    ) -> list[dict[str, Any]]:
         """
         Internal helper to fetch unique cohorts (Year + Section + Subject).
         Optimized to avoid N+1 queries.
         """
         if prefetched_slots is None:
-            slots_query = db.collection("timetable_slots").where(filter=FieldFilter("faculty_ids", "array_contains", faculty_id))
+            slots_query = db.collection("timetable_slots").where(
+                filter=FieldFilter("faculty_ids", "array_contains", faculty_id)
+            )
             slots_stream = slots_query.stream()
             all_slots = [doc.to_dict() async for doc in slots_stream]
         else:
-            all_slots = [doc.to_dict() if hasattr(doc, 'to_dict') else doc for doc in prefetched_slots]
-        
+            all_slots = [
+                doc.to_dict() if hasattr(doc, "to_dict") else doc for doc in prefetched_slots
+            ]
+
         cohorts_map = {}
         subject_ids = set()
         section_ids = set()
@@ -193,7 +231,7 @@ class FacultyService:
             sec_id = data.get("section_id")
             if not sub_id or not sec_id:
                 continue
-            
+
             key = f"{sec_id}_{sub_id}"
             if key not in cohorts_map:
                 cohorts_map[key] = {"subject_id": sub_id, "section_id": sec_id}
@@ -206,7 +244,7 @@ class FacultyService:
         # Phase 2: Batch fetch related data
         subjects_task = [db.collection("subjects").document(sid).get() for sid in subject_ids]
         sections_task = [db.collection("sections").document(sid).get() for sid in section_ids]
-        
+
         all_lookups = await asyncio.gather(*subjects_task, *sections_task)
         lookup_map = {doc.id: (doc.to_dict() if doc.exists else {}) for doc in all_lookups}
 
@@ -218,13 +256,15 @@ class FacultyService:
             sub_data = lookup_map.get(sub_id, {})
             sec_data = lookup_map.get(sec_id, {})
 
-            final_cohorts.append({
-                "year": sec_data.get("year", 0),
-                "section_id": sec_id,
-                "section_name": sec_data.get("section_name", "Unknown"),
-                "subject_id": sub_id,
-                "subject_name": sub_data.get("subject_name", "Unknown"),
-                "subject_code": sub_data.get("subject_code", "Unknown")
-            })
-            
+            final_cohorts.append(
+                {
+                    "year": sec_data.get("year", 0),
+                    "section_id": sec_id,
+                    "section_name": sec_data.get("section_name", "Unknown"),
+                    "subject_id": sub_id,
+                    "subject_name": sub_data.get("subject_name", "Unknown"),
+                    "subject_code": sub_data.get("subject_code", "Unknown"),
+                }
+            )
+
         return final_cohorts

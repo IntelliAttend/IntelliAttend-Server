@@ -59,9 +59,7 @@ class RoomCreate(RoomBase):
     )
 
     # Legacy fields for backward compatibility
-    assigned_section: str | None = Field(
-        None, description="Default section assigned to this room"
-    )
+    assigned_section: str | None = Field(None, description="Default section assigned to this room")
     lab_name: str | None = Field(None, description="Lab name if room_type is LAB")
 
 
@@ -117,9 +115,7 @@ class RoomWithInfrastructure(RoomResponse):
     calibration_active: bool | None = Field(
         False, description="Whether calibration mode is enabled"
     )
-    calibration_data: dict[str, Any] | None = Field(
-        None, description="Latest calibration results"
-    )
+    calibration_data: dict[str, Any] | None = Field(None, description="Latest calibration results")
 
 
 # ============================================================================
@@ -159,9 +155,7 @@ class CalibrationSession(BaseModel):
     suggested_wifi_rssi_min: int | None = Field(
         None, description="Suggested Wi-Fi RSSI minimum (dBm)"
     )
-    suggested_ble_rssi_min: int | None = Field(
-        None, description="Suggested BLE RSSI minimum (dBm)"
-    )
+    suggested_ble_rssi_min: int | None = Field(None, description="Suggested BLE RSSI minimum (dBm)")
     suggested_gps_radius: int | None = Field(None, description="Suggested GPS radius (meters)")
 
     # Notes

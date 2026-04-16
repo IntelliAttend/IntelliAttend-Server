@@ -40,9 +40,7 @@ class PendingScansRepository(BaseRepository):
 
         return await self.create(scan_data)
 
-    async def get_pending_scans_for_session(
-        self, session_id: str
-    ) -> list[dict[str, Any]]:
+    async def get_pending_scans_for_session(self, session_id: str) -> list[dict[str, Any]]:
         """
         Get all unreconciled pending scans for a specific session.
 
@@ -52,9 +50,7 @@ class PendingScansRepository(BaseRepository):
         Returns:
             List of pending scan documents
         """
-        return await self.find_many(
-            filters={"session_id": session_id, "reconciled": False}
-        )
+        return await self.find_many(filters={"session_id": session_id, "reconciled": False})
 
     async def mark_reconciled(self, scan_id: str) -> None:
         """
@@ -65,9 +61,7 @@ class PendingScansRepository(BaseRepository):
         """
         from app.core.firebase import SERVER_TIMESTAMP
 
-        await self.update(
-            scan_id, {"reconciled": True, "reconciled_at": SERVER_TIMESTAMP}
-        )
+        await self.update(scan_id, {"reconciled": True, "reconciled_at": SERVER_TIMESTAMP})
 
     async def mark_failed(self, scan_id: str, reason: str) -> None:
         """

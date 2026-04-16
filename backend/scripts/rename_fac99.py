@@ -7,10 +7,11 @@ sys.path.append(os.getcwd())
 
 from app.core.firebase import db
 
+
 async def rename_faculty():
     email = "fac99@mrcet.ac.in"
     new_name = "Sharabha Reddy"
-    
+
     print(f"🔄 Renaming faculty {email} to {new_name}...")
 
     # 1. Update 'users' collection
@@ -46,6 +47,7 @@ async def rename_faculty():
         print(f"✅ Updated 'timetable_views' cache for {email}")
 
     print("🏁 Rename operation complete.")
+
 
 if __name__ == "__main__":
     asyncio.run(rename_faculty())

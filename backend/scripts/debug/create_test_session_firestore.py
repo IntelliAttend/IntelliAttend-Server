@@ -1,4 +1,3 @@
-
 import asyncio
 import os
 import sys
@@ -15,7 +14,7 @@ async def main():
 
     # Faculty: Dr. Kanniaah
     faculty_id = "faculty_kanniaah"
-    course_id = "R22A6602" # Machine Learning
+    course_id = "R22A6602"  # Machine Learning
 
     print(f"Creating test session for {faculty_id}...")
     try:
@@ -25,21 +24,23 @@ async def main():
             course_id=course_id,
             slot_id=None,
             device_id="test_device_001",
-            biometric_verified=True
+            biometric_verified=True,
         )
 
-        print("\n" + "="*40)
+        print("\n" + "=" * 40)
         print("✅ TEST SESSION CREATED")
-        print("="*40)
+        print("=" * 40)
         print(f"Session ID: {session['session_id']}")
         print(f"OTP Code:   {session['otp']}")
-        print("="*40)
+        print("=" * 40)
         print("\nUse this OTP in the SmartBoard portal to link the session.")
 
     except Exception as e:
         print(f"❌ Error: {e}")
         import traceback
+
         traceback.print_exc()
+
 
 if __name__ == "__main__":
     asyncio.run(main())

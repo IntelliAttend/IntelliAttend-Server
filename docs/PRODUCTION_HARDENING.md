@@ -1,8 +1,8 @@
 # 🔴 Production Hardening Checklist
 ## IntelliAttend Campus Geospatial System - Pre-Deployment
 
-**Target:** CI Block Room 4114 (Your Classroom) Pilot  
-**Timeline:** 2-3 days for full hardening  
+**Target:** CI Block Room 4114 (Your Classroom) Pilot
+**Timeline:** 2-3 days for full hardening
 **Status:** ⚠️ NOT PRODUCTION READY - Complete all mandatory items first
 
 ---
@@ -278,7 +278,7 @@ print('✅ Calibration mode enabled for room 4114')
 
 **Expected Result:**
 - ✅ Campus validation: PASS
-- ✅ Building validation: PASS  
+- ✅ Building validation: PASS
 - ✅ Wi-Fi validation: PASS
 - ✅ Attendance: MARKED
 - ✅ Trust score: 70-100
@@ -412,22 +412,22 @@ python -c "from app.core.firebase import initialize_firebase, db; initialize_fir
 ## 🆘 Troubleshooting
 
 ### Issue: "UNREGISTERED_WIFI" on every scan
-**Cause:** BSSID from survey doesn't match actual BSSID from mobile app  
-**Fix:** 
+**Cause:** BSSID from survey doesn't match actual BSSID from mobile app
+**Fix:**
 1. Check exact BSSID from student's phone during scan (add logging)
 2. Update `infrastructure_wifi` document with correct BSSID
 
 ### Issue: "OUTSIDE_CAMPUS_BOUNDARY" but student is on campus
-**Cause:** Campus polygon coordinates incorrect  
+**Cause:** Campus polygon coordinates incorrect
 **Fix:**
 1. Use Google Maps to get precise boundary coordinates
 2. Update `campuses/mrcet_main/boundary_polygon`
 
 ### Issue: Trust Engine import error
-**Cause:** Circular dependency or missing async  
+**Cause:** Circular dependency or missing async
 **Fix:** Verify all imports at top of `attendance_service.py`
 
 ---
 
-**Last Updated:** 2026-01-15  
+**Last Updated:** 2026-01-15
 **Next Review:** After pilot completion (1 week from deployment)

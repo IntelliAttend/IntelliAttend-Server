@@ -94,26 +94,26 @@ python scripts/seed_mrcet_data.py         # MRCET-specific data
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
-    
+
     // Users collection - authenticated users can read their own data
     match /Users/{userId} {
       allow read: if request.auth != null && request.auth.uid == userId;
       allow write: if request.auth != null && request.auth.uid == userId;
     }
-    
+
     // Active Sessions - students can read during active sessions
     match /ActiveSessions/{sessionId} {
       allow read: if request.auth != null;
       allow write: if false; // Only backend can write
     }
-    
+
     // Attendance - students can create, backend validates
     match /Attendance/{recordId} {
       allow read: if request.auth != null;
       allow create: if request.auth != null;
       allow update, delete: if false;
     }
-    
+
     // Other collections - backend only
     match /{document=**} {
       allow read, write: if false; // Deny all, backend uses Admin SDK
@@ -200,6 +200,6 @@ python -m pytest tests/unit/test_firebase_auth.py -v
 
 ---
 
-**Setup Time**: ~10 minutes  
-**Cost**: $0 (free tier for development)  
+**Setup Time**: ~10 minutes
+**Cost**: $0 (free tier for development)
 **Scalability**: Auto-scaling to millions of operations

@@ -51,14 +51,14 @@ class PlayIntegrityService:
                 }
 
             package_name = os.getenv("ANDROID_PACKAGE_NAME", "com.intelliattend.app")
-            
+
             # Run blocking API call in a separate thread
             def _call_google():
                 service = PlayIntegrityService._get_integrity_service()
                 request_body = {"integrityToken": token}
-                return service.tokens().decode(
-                    packageName=package_name, body=request_body
-                ).execute()
+                return (
+                    service.tokens().decode(packageName=package_name, body=request_body).execute()
+                )
 
             response = await asyncio.to_thread(_call_google)
 
@@ -71,15 +71,18 @@ class PlayIntegrityService:
 
             # 1. Verify Nonce
             actual_nonce = request_details.get("nonce")
-            nonce_match = (actual_nonce == expected_nonce)
+            nonce_match = actual_nonce == expected_nonce
 
             # 2. Device Integrity Verdicts
             device_verdict = device_integrity.get("deviceRecognitionVerdict", [])
-            has_basic_integrity = "MEETS_DEVICE_INTEGRITY" in device_verdict or "MEETS_STRONG_INTEGRITY" in device_verdict
+            has_basic_integrity = (
+                "MEETS_DEVICE_INTEGRITY" in device_verdict
+                or "MEETS_STRONG_INTEGRITY" in device_verdict
+            )
 
             # 3. App Integrity
             app_verdict = app_integrity.get("appRecognitionVerdict")
-            is_official_app = (app_verdict == "PLAY_RECOGNIZED")
+            is_official_app = app_verdict == "PLAY_RECOGNIZED"
 
             # 4. Result logic
             valid = nonce_match and has_basic_integrity and is_official_app
@@ -126,11 +129,11 @@ class PlayIntegrityService:
             return {
                 "valid": False,
                 "verdict": "API_ERROR",
-                "nonce_match": True, # Assume match on error to avoid false positives
-                "device_integrity": True, # Fail-open
+                "nonce_match": True,  # Assume match on error to avoid false positives
+                "device_integrity": True,  # Fail-open
                 "is_rooted": False,
                 "should_block": False,
-                "reason": f"Integrity service error: {str(e)}"
+                "reason": f"Integrity service error: {str(e)}",
             }
 
 

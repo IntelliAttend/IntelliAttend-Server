@@ -5,8 +5,9 @@ import sys
 # Add project root to path
 sys.path.append(os.getcwd())
 
-from app.services.registration_service import RegistrationService
 from app.core.firebase import db
+from app.services.registration_service import RegistrationService
+
 
 async def test_flow():
     test_id = "faculty_ms_t_anusha"
@@ -17,7 +18,7 @@ async def test_flow():
         print("\nStep 1: Initiating...")
         res1 = await RegistrationService.initiate_registration(test_id)
         print(f"   Result: {res1['status']} - {res1['message']}")
-        otp = res1.get('debug_otp')
+        otp = res1.get("debug_otp")
         print(f"   [DEBUG] OTP Received: {otp}")
 
         if not otp:
@@ -36,7 +37,7 @@ async def test_flow():
             password="new_secure_password_2026",
             device_id="test-hardware-id-abc",
             device_fingerprint="sha256-test-fingerprint-xyz",
-            role="faculty"
+            role="faculty",
         )
         print(f"   Result: Success={res3}")
 
@@ -48,8 +49,8 @@ async def test_flow():
             print(f"   Account Status: {data.get('account_status')}")
             print(f"   Is Registered: {data.get('is_registered')}")
             print(f"   Fingerprint: {data.get('device_fingerprint')}")
-            
-            if data.get('account_status') == "ACTIVE" and data.get('is_registered') == True:
+
+            if data.get("account_status") == "ACTIVE" and data.get("is_registered") == True:
                 print("\n✅ UNIFIED REGISTRATION FLOW PASSED HUNDRED PERCENT!")
             else:
                 print("\n❌ Final DB state mismatch.")
@@ -58,6 +59,7 @@ async def test_flow():
 
     except Exception as e:
         print(f"\n💥 FLOW FAILED: {str(e)}")
+
 
 if __name__ == "__main__":
     asyncio.run(test_flow())

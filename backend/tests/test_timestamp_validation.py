@@ -2,9 +2,10 @@
 Test script to verify timestamp-based QR validation
 Simulates the scenario: Student scans QR at 10:30:03, QR was generated at 10:30:01
 """
+
 import sys
 
-sys.path.append('/Users/balaseetharamanjaneyulu/Dev/IntelliAttend/backend')
+sys.path.append("/Users/balaseetharamanjaneyulu/Dev/IntelliAttend/backend")
 
 from datetime import UTC, datetime
 
@@ -31,12 +32,12 @@ def test_timestamp_validation_scenario():
         session_id="test_session_123",
         class_id="CS101",
         room_id="A201",
-        subject_id="Data Structures"
+        subject_id="Data Structures",
     )
 
-    qr_token = token_data['token']
-    qr_timestamp = token_data['timestamp']
-    qr_expiry = token_data['expiry']
+    qr_token = token_data["token"]
+    qr_timestamp = token_data["timestamp"]
+    qr_expiry = token_data["expiry"]
 
     print("✅ QR Generated:")
     print(f"   Timestamp: {datetime.fromtimestamp(qr_timestamp, tz=UTC).strftime('%H:%M:%S')}")
@@ -65,7 +66,9 @@ def test_timestamp_validation_scenario():
     age_simulation = 5
     print(f"   Age: {age_simulation}s")
     print(f"   Max allowed age: {max_age}s")
-    print(f"   Result: {'✅ VALID' if age_simulation <= max_age else '❌ INVALID'} (still within grace period)")
+    print(
+        f"   Result: {'✅ VALID' if age_simulation <= max_age else '❌ INVALID'} (still within grace period)"
+    )
 
     # Test Case 4: Scan at 6 seconds (within grace period)
     print("\n🔍 Test 4: Scan after 6 seconds (grace period)")
@@ -84,7 +87,8 @@ def test_timestamp_validation_scenario():
     print("\n" + "=" * 60)
     print("Validation Logic Summary")
     print("=" * 60)
-    print(f"""
+    print(
+        f"""
 The phone validates locally using this logic:
 
 1. Extract timestamp from scanned QR: {datetime.fromtimestamp(qr_timestamp, tz=UTC).strftime('%H:%M:%S')}
@@ -98,7 +102,8 @@ Validity Window:
   Generated: {datetime.fromtimestamp(qr_timestamp, tz=UTC).strftime('%H:%M:%S')}
   Expires:   {datetime.fromtimestamp(qr_timestamp + max_age, tz=UTC).strftime('%H:%M:%S')}
   Duration:  {max_age} seconds (5s validity + 2s grace period)
-""")
+"""
+    )
 
     # Show payload structure
     print("=" * 60)

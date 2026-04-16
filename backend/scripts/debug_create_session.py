@@ -1,4 +1,3 @@
-
 import asyncio
 import traceback
 
@@ -14,12 +13,13 @@ async def debug():
             course_id="R22A6602",
             slot_id=None,
             device_id="test_device",
-            biometric_verified=False
+            biometric_verified=False,
         )
         print("✅ Success:", result)
     except Exception:
         print("❌ Failed!")
         traceback.print_exc()
+
 
 if __name__ == "__main__":
     asyncio.run(debug())

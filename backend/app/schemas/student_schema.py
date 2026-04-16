@@ -2,7 +2,6 @@
 Pydantic schemas for student endpoints
 """
 
-
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
 
 
@@ -11,6 +10,7 @@ class StudentProfile(BaseModel):
     Unified Student Profile Schema
     Ensures consistent data mapping from Firestore to Mobile App
     """
+
     student_id: str = Field(..., alias="roll_number")
     roll_number: str
     name: str = "Student"
@@ -46,9 +46,9 @@ class ClassSchedule(BaseModel):
     subject_code: str
     faculty_name: str
     room_number: str
-    start_time: str # HH:MM format
-    end_time: str # HH:MM format
-    status: str # current, upcoming, completed
+    start_time: str  # HH:MM format
+    end_time: str  # HH:MM format
+    status: str  # current, upcoming, completed
     geofence: dict | None = None
 
 
@@ -61,6 +61,7 @@ class StudentTimetableResponse(BaseModel):
     section_id: str
     total_classes: int
     classes: list[ClassSchedule]
+
 
 class TimetableResponse(BaseModel):
     """Student timetable (Legacy wrapper)"""
@@ -89,12 +90,14 @@ class DeviceRegistrationRequest(BaseModel):
 
 class RegistrationInitiateRequest(BaseModel):
     """Step 1: Initiation with email ONLY (v3.2)"""
+
     email: EmailStr
     user_id: str | None = None  # Deprecated in v3.2
 
 
 class RegistrationVerifyRequest(BaseModel):
     """Step 2: Verification with OTP and email (v3.2)"""
+
     email: EmailStr
     otp: str
     user_id: str | None = None  # Deprecated in v3.2
@@ -115,12 +118,15 @@ class DeviceInfo(BaseModel):
     app_version: str | None = None
     firebase_fid: str | None = None
 
+
 class SecurityMetadata(BaseModel):
     integrity_nonce: str | None = None
     integrity_token: str | None = None
 
+
 class RegistrationCompleteRequest(BaseModel):
     """Step 3: Completion with email and device info (v3.2)"""
+
     email: EmailStr
     password: str
     device_info: DeviceInfo
@@ -145,6 +151,7 @@ class LocationData(BaseModel):
 
 class AttendanceSubmissionRequest(BaseModel):
     """Request for marking attendance via QR scan"""
+
     session_id: str
     qr_token: str
     location_data: LocationData
