@@ -127,8 +127,14 @@ class ScheduleService:
             )
 
             subject_name = subject_data.get("subject_name", "Unknown")
+            is_substitute_view = (override and override.get("substitute_id") == faculty_id)
+            is_substituted_out = (override and override.get("type") == "SUBSTITUTION" and not is_substitute_view)
+
             if override and override.get("type") == "SUBSTITUTION":
-                 subject_name = f"{subject_name} (SUBSTITUTION)"
+                if is_substitute_view:
+                    subject_name = f"{subject_name} (SUBSTITUTION)"
+                else:
+                    subject_name = f"{subject_name} (SUBSTITUTED OUT)"
 
             return {
                 "slot_id": slot_id,
@@ -144,8 +150,8 @@ class ScheduleService:
                 "end_time": slot_data["end_time"],
                 "is_lab": slot_data.get("is_lab", False),
                 "status": slot_status,
-                "can_start": can_start and slot_status != "completed",
-                "system_message": override.get("message") if override else None
+                "can_start": can_start and slot_status != "completed" and not is_substituted_out,
+                "system_message": "You have been substituted out for this session." if is_substituted_out else (override.get("message") if override else None)
             }
 
         schedule_tasks = [fetch_slot_details(doc) for doc in slot_docs]

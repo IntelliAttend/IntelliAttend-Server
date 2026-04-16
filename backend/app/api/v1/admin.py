@@ -184,11 +184,11 @@ async def get_master_timetable():
 async def request_substitution(data: SubstitutionRequest):
     """ Assign a substitute faculty for a specific date/slot """
     from app.services.academic_assignment_service import AcademicAssignmentService
-    success = await AcademicAssignmentService.request_substitution(
+    result = await AcademicAssignmentService.request_substitution(
         data.slot_id, data.date, data.substitute_id, data.reason
     )
-    if success:
-        return {"success": True, "message": "Substitution recorded and SmartBoard updated."}
+    if result:
+        return result
     raise HTTPException(status_code=400, detail="Substitution failed.")
 
 

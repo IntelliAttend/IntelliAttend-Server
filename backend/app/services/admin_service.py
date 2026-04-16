@@ -269,6 +269,12 @@ class AdminService:
     @staticmethod
     async def register_room_complete(data: RoomOnboarding) -> str:
         """ Register a room with full infrastructure details """
+        import secrets
+        
+        # Generate a unique room secret for deterministic handshake (v4.1)
+        # This will be shared with the SmartBoard during sync.
+        room_secret = secrets.token_hex(32)
+        
         room_data = {
             "room_id": data.room_id,
             "building": data.building,
@@ -283,6 +289,7 @@ class AdminService:
                 "wifi_bssids": [b.lower() for b in data.wifi_bssids],
                 "bluetooth_beacons": data.ble_beacons
             },
+            "room_secret": room_secret,
             "status": "active",
             "created_at": SERVER_TIMESTAMP
         }

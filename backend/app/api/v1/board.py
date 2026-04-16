@@ -92,8 +92,10 @@ async def sync_board_context(
         raise HTTPException(status_code=400, detail="Board not bound to a room")
 
     # 1. Fetch Room Details
-    room_doc = await db.collection("classrooms").document(room_id).get()
-    room_name = room_doc.to_dict().get("room_number", room_id) if room_doc.exists else room_id
+    room_doc = await db.collection("rooms").document(room_id).get()
+    room_data = room_doc.to_dict() if room_doc.exists else {}
+    room_name = room_data.get("room_number", room_id)
+    room_secret = room_data.get("room_secret")
 
     # 2. Fetch Today's Schedule for this Room
     # We need a specialized method or query in ScheduleService for Room-based schedule
@@ -145,7 +147,8 @@ async def sync_board_context(
         "board_status": board_data.get("status", "active"),
         "location": {
             "room_id": room_id,
-            "room_name": f"Room {room_name}"
+            "room_name": f"Room {room_name}",
+            "room_secret": room_secret # Critical for offline alphanumeric ignition (v4.1)
         },
         "today_schedule": today_schedule
     }

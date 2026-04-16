@@ -502,22 +502,64 @@ class SessionService:
             "message": "Session created. Enter OTP on SmartBoard to start.",
         }
 
-    async def get_session_details(self, session_id: str):
-        """Get session details using repository (cached for 60s)"""
+    async def get_session_details(self, session_id: str, date_str: str | None = None) -> dict[str, Any] | None:
+        """
+        Get session details using repository (cached for 60s).
+        v4.1: If session_id is a Slot ID and is_offline is True, attempts to resolve 
+        the session metadata dynamically from the Timetable & Overrides.
+        """
         if session_id in _session_cache:
             return _session_cache[session_id]
 
         session = await self.session_repo.get_by_id(session_id)
 
+        # If session doesn't exist, it might be an Offline Ignition (session_id = slot_id)
+        if not session and date_str:
+            session = await self._resolve_offline_snapshot(session_id, date_str)
+
         if not session:
-            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Session not found")
+            return None
 
         # Aggregate sharded count
-        total_present = await self.session_repo.get_total_present_count(session_id)
+        total_present = await self.session_repo.get_total_present_count(session["id"])
         session["total_students_present"] = total_present
 
         _session_cache[session_id] = session
         return session
+
+    async def _resolve_offline_snapshot(self, slot_id: str, date_str: str) -> dict[str, Any] | None:
+        """
+        Synthesizes a session object for an offline ignition based on timetable data.
+        """
+        from app.services.schedule_service import ScheduleService
+        
+        # 1. Fetch the base slot
+        slot_doc = await db.collection("timetable_slots").document(slot_id).get()
+        if not slot_doc.exists:
+            return None
+        
+        slot_data = slot_doc.to_dict()
+        faculty_id = slot_data.get("faculty_emails", ["unknown@mrcet.ac.in"])[0]
+        
+        # 2. Check for Substitutions (The Reconciliation "Stitch")
+        override_id = f"{slot_id}_{date_str}".replace("-", "_")
+        override_doc = await db.collection("timetable_overrides").document(override_id).get()
+        
+        if override_doc.exists:
+            override_data = override_doc.to_dict()
+            if override_data.get("type") == "SUBSTITUTION":
+                faculty_id = override_data.get("substitute_id")
+                logger.info("🧵 Reconciled Offline Sync: Matched Slot %s to Substitute %s", slot_id, faculty_id)
+
+        return {
+            "id": slot_id, # During sync, we treat slot_id as the surrogate session_id
+            "faculty_id": faculty_id,
+            "subject_id": slot_data.get("subject_id"),
+            "section_id": slot_data.get("section_id"),
+            "classroom_id": slot_data.get("classroom_id"),
+            "status": "ended", # Offline syncs are always for sessions that have 'ended' in reality
+            "is_synthesized": True
+        }
 
     async def get_active_sessions(self):
         """
@@ -565,8 +607,12 @@ class SessionService:
         """
         Get session and verify it is valid for the given scan timestamp.
         Handles offline sync by allowing ended sessions if the scan occurred while active.
-        """
-        session = await self.get_session_details(session_id)
+        date_str = datetime.fromtimestamp(scan_timestamp_ms / 1000, UTC).strftime("%Y-%m-%d")
+        session = await self.get_session_details(session_id, date_str if is_offline else None)
+        
+        if not session:
+             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Session not found")
+             
         status = session.get("status")
         
         # 1. Basic Active Check
