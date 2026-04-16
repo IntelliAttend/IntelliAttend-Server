@@ -3,7 +3,22 @@ from typing import Optional, Dict, Any
 from datetime import datetime
 
 class SecurityEventCreate(BaseModel):
-    event_type: str = Field(..., pattern="^(DEVICE_MISMATCH|SMARTBOARD_SPOOF|ROOTED_DEVICE|LOCATION_SPOOF|UNAUTHORIZED_ACCESS)$")
+    event_type: str = Field(
+        ...,
+        pattern=(
+            "^("
+            "DEVICE_MISMATCH"
+            "|SMARTBOARD_SPOOF"
+            "|ROOTED_DEVICE"
+            "|LOCATION_SPOOF"
+            "|UNAUTHORIZED_ACCESS"
+            "|ANOMALY_DETECTED_LOW"
+            "|ANOMALY_DETECTED"
+            "|AUTO_SUSPENSION_HIGH"
+            "|AUTO_SUSPENSION_CRITICAL"
+            ")$"
+        ),
+    )
     user_id: Optional[str] = None
     role: Optional[str] = None
     description: str
@@ -20,3 +35,11 @@ class SecurityEventResponse(SecurityEventCreate):
 class ForceClearRequest(BaseModel):
     user_id: str
     reason: str = "Authorized device replacement"
+
+
+class RevokeUserSessionRequest(BaseModel):
+    """Request body for the manual session revocation admin endpoint."""
+    user_id: str = Field(..., description="The user's application-level ID (email or roll number).")
+    firebase_uid: str = Field(..., description="The user's Firebase UID — used to set the Redis kill switch.")
+    reason: str = Field(default="Manual revocation by administrator.")
+

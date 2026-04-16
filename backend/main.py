@@ -69,6 +69,13 @@ async def lifespan(app: FastAPI):
     batch_writer = BatchWriter.get_instance()
     batch_writer_task = asyncio.create_task(batch_writer.start_flush_loop())
 
+    # Start the Attendance Commit Queue worker (v5.3.2 Guaranteed Persistence)
+    # This worker pops payloads from the Redis queue and retries failed commits
+    # so no attendance record is ever silently dropped.
+    from app.services.commit_queue_service import CommitQueueService
+    commit_queue_task = asyncio.create_task(CommitQueueService.run_worker_loop())
+    logger.info("✅ CommitQueueService worker registered")
+
     yield
 
     # Shutdown
@@ -77,12 +84,20 @@ async def lifespan(app: FastAPI):
     # Stop the BatchWriter flush loop
     await batch_writer.stop_flush_loop()
     batch_writer_task.cancel()
+
+    # Stop the Commit Queue worker
+    commit_queue_task.cancel()
+    try:
+        await commit_queue_task
+    except asyncio.CancelledError:
+        pass
     
     # Cancel background tasks
     heartbeat_task.cancel()
     metrics_task.cancel()
     
     await close_redis()
+
     
     # Stop token rotation scheduler
     from app.services.token_rotation_scheduler import stop_token_rotation

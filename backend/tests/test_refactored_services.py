@@ -22,7 +22,9 @@ class TestSessionService:
         # Arrange
         mock_repo = MagicMock()
         mock_repo.get_by_id = AsyncMock(return_value={"id": "session123", "status": "active"})
+        mock_repo.get_total_present_count = AsyncMock(return_value=10) # Added for v5.3.2 logic
         service = SessionService(session_repo=mock_repo)
+
 
         # Act
         session = await service.get_session_details("session123")
@@ -182,7 +184,9 @@ class TestAttendanceService:
         # Arrange
         mock_repo = MagicMock()
         mock_repo.create_attendance_record = AsyncMock(return_value="record123")
+        mock_repo.get_student_attendance_for_session = AsyncMock(return_value=None)
         service = AttendanceService(attendance_repo=mock_repo)
+
 
         session = {"id": "session123", "name": "Test Session"} # Changed 'session_id' to 'id'
         trust_result = {"score": 80, "status": "ACCEPT", "breakdown": {}, "flags": []}
@@ -193,7 +197,16 @@ class TestAttendanceService:
             mock_anomaly.return_value = []
             
             # Act
-            record = await service.record_attendance("student123", session, trust_result)
+            # Patch the source db to handle the local import in attendance_service.py
+            with patch("app.core.firebase.db") as mock_firestore_db:
+                # Setup recursive/chainable mock to make .set() awaitable
+                mock_firestore_db.collection.return_value = mock_firestore_db
+                mock_firestore_db.document.return_value = mock_firestore_db
+                mock_firestore_db.set = AsyncMock()
+                
+                record = await service.record_attendance("student123", session, trust_result)
+
+
 
             # Assert
             assert record["id"] == "record123"

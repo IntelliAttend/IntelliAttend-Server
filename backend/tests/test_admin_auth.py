@@ -42,7 +42,8 @@ async def test_create_admin_user(mock_db):
         id="admin1",
         password="password123",
         name="Admin One",
-        email="admin1@example.com",
+        email="admin1@mrcet.ac.in",
+
         role="admin"
     )
 
@@ -65,9 +66,11 @@ async def test_create_admin_user(mock_db):
 async def test_admin_login_success(mock_db):
     # Setup
     login_data = LoginRequest(
+        email="admin1@mrcet.ac.in",
         user_id="admin1",
         password="password123"
     )
+
 
     user_data = {
         "id": "admin1",
@@ -76,7 +79,7 @@ async def test_admin_login_success(mock_db):
     }
 
     with patch("app.services.auth_service.UserRepository.get_by_id", new_callable=AsyncMock) as mock_get_user, \
-         patch("app.services.auth_service.verify_password", return_value=True), \
+         patch("app.services.auth_service.verify_password_async", new_callable=AsyncMock, return_value=True), \
          patch("app.services.auth_service.AuditService.log_action", new_callable=AsyncMock) as mock_audit, \
          patch("app.services.auth_service.create_access_token", return_value="access_token"), \
          patch("app.services.auth_service.create_refresh_token", return_value="refresh_token"):
@@ -89,20 +92,23 @@ async def test_admin_login_success(mock_db):
         # Assert
         assert response.access_token == "access_token"
         mock_audit.assert_called_with(
-            actor_id="admin1",
+            actor_id="admin1@mrcet.ac.in",
             action_type="LOGIN_SUCCESS",
             resource="AUTH",
-            resource_id="admin1",
+            resource_id="admin1@mrcet.ac.in",
             details={"device": "Unknown", "role": "admin"},
             ip_address="Unknown",
         )
+
 @pytest.mark.asyncio
 async def test_admin_login_failure_audit(mock_db):
     # Setup
     login_data = LoginRequest(
+        email="admin1@mrcet.ac.in",
         user_id="admin1",
         password="wrongpassword"
     )
+
 
     user_data = {
         "id": "admin1",
@@ -111,8 +117,9 @@ async def test_admin_login_failure_audit(mock_db):
     }
 
     with patch("app.services.auth_service.UserRepository.get_by_id", new_callable=AsyncMock) as mock_get_user, \
-         patch("app.services.auth_service.verify_password", return_value=False), \
-         patch("app.services.auth_service.AuditService.log_action", new_callable=AsyncMock) as mock_audit:
+         patch("app.services.auth_service.verify_password_async", new_callable=AsyncMock, return_value=False), \
+         patch("app.services.auth_service.AuditService.log_action", new_callable=AsyncMock) as mock_audit: \
+
 
         mock_get_user.return_value = user_data
 
@@ -121,18 +128,20 @@ async def test_admin_login_failure_audit(mock_db):
             await AuthService.authenticate_user(login_data, "admin")
 
         mock_audit.assert_called_with(
-            actor_id="admin1",
+            actor_id="admin1@mrcet.ac.in",
             action_type="LOGIN_FAILED",
             resource="AUTH",
-            resource_id="admin1",
+            resource_id="admin1@mrcet.ac.in",
             details={"reason": "Invalid password", "device": "Unknown", "role": "admin"},
             ip_address="Unknown",
         )
+
 @pytest.mark.asyncio
 async def test_password_reset_flow(mock_db):
     # 1. Initiate reset
     admin_id = "admin1"
-    email = "admin1@example.com"
+    email = "admin1@mrcet.ac.in"
+
 
     mock_user_doc = MagicMock()
     mock_user_doc.exists = True
@@ -140,7 +149,8 @@ async def test_password_reset_flow(mock_db):
 
     mock_db.collection.return_value.document.return_value.get = AsyncMock(return_value=mock_user_doc)
 
-    token = await AdminManagementService.initiate_password_reset(admin_id, email)
+    token = await AdminManagementService.initiate_password_reset(admin_id, "admin1@mrcet.ac.in")
+
     assert token is not None
 
     # 2. Complete reset

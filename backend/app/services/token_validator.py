@@ -223,12 +223,34 @@ class TokenValidator:
                 )
 
             return ValidationResult(is_valid=True, details=details)
-
         except Exception as e:
             return ValidationResult(is_valid=False, error_code="MATH_ERROR", error_message=str(e))
 
     @classmethod
+
+    def validate_timestamp(
+        cls, 
+        token_timestamp: int, 
+        scan_timestamp: int, 
+        server_received_at: int | None = None,
+        **kwargs
+    ) -> ValidationResult:
+        """Legacy compatibility wrapper for v3 tests"""
+        import time
+        received_at = server_received_at or int(time.time())
+        # Translate old parameters to v5 logic
+        max_sync = kwargs.get("max_offline_delay") or kwargs.get("max_network_delay") or 14400
+        return cls.validate_timestamp_v5(
+            token_timestamp=token_timestamp,
+            scan_timestamp=scan_timestamp,
+            server_received_at=received_at,
+            max_offline_sync=int(max_sync)
+        )
+
+
+    @classmethod
     def validate_qr_token(
+
         cls,
         qr_payload: str,
         scan_timestamp: int,

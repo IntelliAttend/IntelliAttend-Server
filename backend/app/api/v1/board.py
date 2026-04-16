@@ -39,6 +39,16 @@ class VaultSyncRequest(BaseModel):
     session_id: str
     queued_scans: list[QueuedScan]
 
+class AdminOTPRequest(BaseModel):
+    hardware_fingerprint: str
+    classroom_id: str
+
+class AdminOTPVerify(BaseModel):
+    otp: str
+    hardware_fingerprint: str
+    classroom_id: str
+    device_name: str | None = None
+
 # --- Dependencies ---
 
 from app.core.firebase import db
@@ -51,8 +61,9 @@ async def verify_board_signature(x_board_mac: str = Header(None, alias="X-Board-
         logger.warning("ALARM: Request blocked - No Hardware Signature (X-Board-MAC missing)")
         raise HTTPException(status_code=401, detail="No Hardware Signature")
 
+    from app.services.smartboard_service import SmartBoardService
     # Look up the hash in our "smartboards" vault
-    board_doc = await db.collection("smartboards").document(x_board_mac).get()
+    board_doc = await db.collection(SmartBoardService.COLLECTION_NAME).document(x_board_mac).get()
 
     if not board_doc.exists:
         logger.error(f"ALARM: Unregistered hardware {x_board_mac} tried to access SmartBoard API!")
@@ -142,11 +153,9 @@ async def sync_board_context(
 async def register_smartboard(
     request: BoardRegistrationRequest,
     current_admin: UserProfile = Depends(get_current_user)
-):
+) -> dict:
     """
-    Step 1: Register the physical SmartBoard hardware with its classroom.
-    - REQUIRES: Admin/Super Admin authentication.
-    - BINDING: SHA-256 Silicon Fingerprint to ClassroomID.
+    Legacy Registration (v2 protocol): Still supported for direct admin bypass.
     """
     try:
         success = await SessionService().register_board(
@@ -157,27 +166,113 @@ async def register_smartboard(
             os_version=request.os_version
         )
         
-        # Log the registration for security auditing
         await AuditService.log_action(
             actor_id=current_admin.id,
             action_type="BOARD_REGISTRATION",
             resource="INFRASTRUCTURE",
             resource_id=request.classroom_id,
-            details={
-                "fingerprint": request.hardware_fingerprint,
-                "device_name": request.device_name,
-                "admin_id": current_admin.id
-            }
+            details={"fingerprint": request.hardware_fingerprint}
         )
 
+        return {"status": "success", "message": "Registered via Admin Bypass"}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+# IT Admin flow constants (v5.3 Security Hardening)
+SMARTBOARD_ADMIN_EMAIL = "ITadmin@mrcet.ac.in"
+SMARTBOARD_ADMIN_USER_ID = "SYSTEM_IT_ADMIN"
+
+@router.post("/register/request-otp")
+async def request_registration_otp(request: AdminOTPRequest):
+    """
+    Administrative Handshake Step 1:
+    Trigger an OTP to the IT Admin to authorize a new hardware registration.
+    """
+    from app.services.otp_service import OTPService
+    from app.core.firebase import db
+
+    # 1. Validate Classroom
+    classroom_doc = await db.collection("classrooms").document(request.classroom_id).get()
+    if not classroom_doc.exists:
+        raise HTTPException(status_code=404, detail=f"Classroom {request.classroom_id} not found")
+
+    from app.services.smartboard_service import SmartBoardService
+    # 2. Check for existing registration (Prevent accidental hijacking)
+    board_ref = db.collection(SmartBoardService.COLLECTION_NAME).document(request.hardware_fingerprint)
+    board_doc = await board_ref.get()
+    
+    if board_doc.exists:
+        data = board_doc.to_dict()
+        if data.get("room_id") != request.classroom_id:
+             logger.warning(f"Registration Alert: Device {request.hardware_fingerprint[:8]} is already assigned to {data.get('room_id')}")
+
+    # 3. Generate and Dispatch OTP
+    try:
+        otp = await OTPService.generate_otp(
+            user_id=SMARTBOARD_ADMIN_USER_ID,
+            email=SMARTBOARD_ADMIN_EMAIL,
+            purpose="board_registration"
+        )
+        
+        logger.info(f"OTP Flow: Registration challenge issued for Room {request.classroom_id} -> {SMARTBOARD_ADMIN_EMAIL}")
+        
         return {
             "status": "success",
-            "message": f"SmartBoard hardware successfully bound to classroom {request.classroom_id}",
-            "fingerprint": request.hardware_fingerprint
+            "message": "Registration OTP sent to the IT Administrator email."
         }
     except Exception as e:
-        logger.error(f"Registration failed: {e}")
-        raise HTTPException(status_code=500, detail=str(e))
+        logger.error(f"OTP Generation failed: {e}")
+        raise HTTPException(status_code=500, detail="Failed to dispatch security PIN")
+
+@router.post("/register/verify-otp")
+async def verify_registration_otp(request: AdminOTPVerify):
+    """
+    Administrative Handshake Step 2:
+    Verify the IT Admin's PIN and complete hardware binding.
+    """
+    from app.services.otp_service import OTPService
+    
+    # 1. Verify OTP
+    is_valid = await OTPService.verify_otp(
+        user_id=SMARTBOARD_ADMIN_USER_ID,
+        otp=request.otp,
+        purpose="board_registration"
+    )
+    
+    if not is_valid:
+        raise HTTPException(status_code=401, detail="Invalid or expired registration PIN")
+
+    # 2. Execute Registration
+    try:
+        success = await SessionService().register_board(
+            classroom_id=request.classroom_id,
+            fingerprint=request.hardware_fingerprint,
+            device_name=request.device_name
+        )
+        
+        if success:
+            await AuditService.log_action(
+                actor_id=SMARTBOARD_ADMIN_USER_ID,
+                action_type="BOARD_REGISTRATION_OTP",
+                resource="INFRASTRUCTURE",
+                resource_id=request.classroom_id,
+                details={
+                    "fingerprint": request.hardware_fingerprint,
+                    "method": "OTP_VERIFIED"
+                }
+            )
+            
+            return {
+                "status": "success",
+                "message": f"SmartBoard hardware securely bound to classroom {request.classroom_id}",
+                "fingerprint": request.hardware_fingerprint
+            }
+        else:
+            raise Exception("Registration logic returned failure")
+            
+    except Exception as e:
+        logger.error(f"OTP Completion failed: {e}")
+        raise HTTPException(status_code=500, detail=f"Final registration phase failed: {str(e)}")
 
 @router.post("/session/initiate")
 async def initiate_session(

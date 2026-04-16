@@ -46,6 +46,7 @@ class OTPService:
         subject_map = {
             "password_reset": "IntelliAttend - Password Reset PIN",
             "registration": "IntelliAttend - Device Registration PIN",
+            "board_registration": "IntelliAttend - SmartBoard Hardware Registration PIN",
             "mfa": "IntelliAttend - Security Login PIN"
         }
         subject = subject_map.get(purpose, "IntelliAttend - Security PIN")

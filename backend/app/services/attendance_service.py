@@ -3,13 +3,16 @@ Unified Attendance Service - Core business logic for marking attendance.
 Consolidates logic from attendance_submission.py and router-based pilots.
 """
 
+import asyncio
 import logging
 from typing import Any
 
 from fastapi import HTTPException, status
 
 from opentelemetry import trace
+from app.core.config import settings
 from app.repositories.attendance_repository import AttendanceRepository
+
 from app.services.anomaly_detection_service import AnomalyDetectionService
 
 logger = logging.getLogger(__name__)
@@ -62,7 +65,49 @@ class AttendanceService:
         else:
             self.totp_validator = totp_validator
 
+    async def check_account_status(self, student_id: str) -> None:
+        """
+        Verify the student's account is active and not BLOCKED.
+
+        A student can be BLOCKED by:
+        - Admin manually setting status via the Dashboard.
+        - The Automated Action Engine (SuspiciousUserActionService) after
+          detecting HIGH/CRITICAL anomaly flags (e.g. SHARED_DEVICE_DETECTION).
+
+        This is a Firestore point-read (O(1), ~10ms) that acts as an absolute
+        security gate. It runs before the fast-path QR crypto so blocked students
+        never receive a success response.
+
+        Args:
+            student_id: The student's application-level ID (roll number / email).
+
+        Raises:
+            HTTPException: 403 ACCOUNT_BLOCKED if the account is blocked.
+        """
+        from app.core.firebase import db
+
+        user_doc = await db.collection("users").document(student_id).get()
+
+        if user_doc.exists:
+            user_data = user_doc.to_dict()
+            if user_data.get("status") == "BLOCKED":
+                blocked_reason = user_data.get("blocked_reason", "Account suspended by administrator.")
+                logger.warning(
+                    "BLOCKED account attempted attendance: student=%s reason=%s",
+                    student_id,
+                    blocked_reason,
+                )
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail={
+                        "error_code": "ACCOUNT_BLOCKED",
+                        "message": "Your account has been suspended. Please contact administration.",
+                        "reason": blocked_reason,
+                    },
+                )
+
     async def check_for_duplicates(self, student_id: str, session_id: str) -> None:
+
         """
         Check if student already marked attendance for this session.
         
@@ -91,6 +136,7 @@ class AttendanceService:
         device_fid: str = None,
         is_offline: bool = False,
         integrity_verdict: dict[str, Any] | None = None,
+        firebase_uid: str | None = None,
     ) -> dict[str, Any]:
         """
         Create attendance record in the database.
@@ -126,6 +172,29 @@ class AttendanceService:
         attendance_status = (
             "present" if (trust_result["status"] == "ACCEPT" and not anomaly_flags) else "suspicious"
         )
+
+        # ----------------------------------------------------------------
+        # Automated Action Engine — converts flags into enforcement
+        # Runs in the background so it never adds latency to the response.
+        # Requires firebase_uid to set the user-level Redis kill switch.
+        # ----------------------------------------------------------------
+        if anomaly_flags and firebase_uid:
+            from app.services.suspicious_user_action_service import SuspiciousUserActionService
+            asyncio.create_task(
+                SuspiciousUserActionService.enforce(
+                    student_id=student_id,
+                    uid=firebase_uid,
+                    flags=anomaly_flags,
+                    session_id=session["id"],
+                    role="student",
+                )
+            )
+        elif anomaly_flags and not firebase_uid:
+            logger.warning(
+                "Action Engine skipped for student=%s: firebase_uid not provided. "
+                "Pass firebase_uid to record_attendance() to enable automated enforcement.",
+                student_id,
+            )
 
         attendance_data = {
             "student_id": student_id,
@@ -226,12 +295,24 @@ class AttendanceService:
             )
 
         # Result: If math passes, the data is 100% authentic (Phase 4.4)
+        # Return the full cached session context so the background commit
+        # has real coordinates — never hardcoded None values.
         return {
             "session_id": session_id,
             "room_id": room_id,
             "secret": secret,
-            "result": result
+            "result": result,
+            # Live classroom location context (sourced from Firestore via Redis)
+            "session_coords": {
+                "latitude":      cache_data.get("latitude"),
+                "longitude":     cache_data.get("longitude"),
+                "radius_meters": cache_data.get("radius_meters", 50),
+                "campus_id":     cache_data.get("campus_id"),
+                "block_id":      cache_data.get("block_id"),
+                "floor_id":      cache_data.get("floor_id"),
+            },
         }
+
 
     async def finalize_attendance_workflow(
         self,
@@ -243,32 +324,108 @@ class AttendanceService:
         device_fid: str,
         is_offline: bool,
         integrity_verdict: dict[str, Any] | None = None,
+        firebase_uid: str | None = None,
     ):
         """
         Step 5: The Background Commit (The Illusion of Speed)
         Performs the heavy lifting: duplicate checks, profile verification, and record creation.
         """
+    async def finalize_attendance_workflow(
+        self,
+        student_id: str,
+        session_id: str,
+        room_id: str,
+        trust_qr_valid: bool,
+        location_data: dict[str, Any],
+        device_fid: str,
+        is_offline: bool,
+        scan_timestamp_ms: int = 0,
+        session_coords: dict[str, Any] | None = None,
+        integrity_verdict: dict[str, Any] | None = None,
+        firebase_uid: str | None = None,
+    ):
+        """
+        The Background Commit — guaranteed persistence path.
+
+        This method is the single point of truth for writing attendance to the DB.
+        It deliberately re-validates critical conditions that could have changed
+        between the instant 200 OK was returned and now (TOCTOU window ~50ms-5s).
+
+        Parameters
+        ----------
+        scan_timestamp_ms : int
+            Original scan timestamp in milliseconds from the student's submission.
+            Used to enforce the offline sync window at commit time.
+        session_coords : dict | None
+            Live classroom coordinates fetched from Redis at fast-path time.
+            Contains lat, lng, radius_meters, campus_id, block_id, floor_id.
+            Never None in production; guards against the GPS score becoming 0
+            due to missing location context.
+        """
+        import time as _time
+
         try:
-            # 1. Verification Logic
-            # (Note: Session is trusted from the HMAC fast-path)
+            # ── TOCTOU GUARD 1: Re-check account status at commit time ─────────
+            # The controller checked status at request time (~50ms–5s ago).
+            # If a block was applied in that window (by admin or Action Engine),
+            # we must NOT write the attendance record.
+            try:
+                await self.check_account_status(student_id)
+            except HTTPException as blocked_exc:
+                logger.warning(
+                    "COMMIT ABORTED: student=%s was BLOCKED between 200 OK and commit. "
+                    "error=%s",
+                    student_id,
+                    blocked_exc.detail,
+                )
+                return  # Silent drop — student already received 200 OK at scan time
+
+            # ── TOCTOU GUARD 2: Elapsed-time sanity check ─────────────────────
+            # Validate that the original scan timestamp is still within the
+            # maximum allowed offline sync window. Protects against stale
+            # replays if the commit queue backed up significantly.
+            if scan_timestamp_ms:
+                elapsed_seconds = _time.time() - (scan_timestamp_ms / 1000)
+                max_allowed = settings.QR_MAX_OFFLINE_DELAY_SECONDS  # default 3600s (1 hour)
+                if elapsed_seconds > max_allowed:
+                    logger.error(
+                        "COMMIT REJECTED: stale scan for student=%s session=%s "
+                        "elapsed=%.1fs max_allowed=%ss",
+                        student_id, session_id, elapsed_seconds, max_allowed,
+                    )
+                    return  # Don't silently write stale data
+
+            # ── STEP 1: Duplicate guard ────────────────────────────────────────
             await self.check_for_duplicates(student_id, session_id)
 
-            # 2. Trust Evaluation
+            # ── STEP 2: Trust Evaluation ───────────────────────────────────────
+            # Use real classroom coordinates from the Redis-cached session context.
+            # Falls back to None only when classroom has no stored coordinates
+            # (e.g., unregistered room), never due to hardcoding.
+            coords = session_coords or {}
             trust_result = await self.trust_engine.evaluate_trust(
                 qr_valid=trust_qr_valid,
                 proximity_data=location_data or {},
                 expected_context={
                     "room_id": room_id,
-                    "latitude": None, # Future: Fetch from cached session metadata
-                    "longitude": None,
+                    "latitude":      coords.get("latitude"),
+                    "longitude":     coords.get("longitude"),
+                    "radius_meters": coords.get("radius_meters", 50),
+                    "campus_id":     coords.get("campus_id"),
+                    "block_id":      coords.get("block_id"),
+                    "floor_id":      coords.get("floor_id"),
                 },
                 integrity_verdict=integrity_verdict
             )
 
-            # 3. Final Persistence
-            # Re-fetch session minimal dictionary (required for metadata mapping)
-            session = await self.session_service.get_and_verify_session_for_attendance(session_id, is_offline=is_offline)
-            
+            # ── STEP 3: Re-fetch session for metadata ──────────────────────────
+            session = await self.session_service.get_and_verify_session_for_attendance(
+                session_id,
+                scan_timestamp_ms=scan_timestamp_ms,
+                is_offline=is_offline,
+            )
+
+            # ── STEP 4: Persist ────────────────────────────────────────────────
             await self.record_attendance(
                 student_id=student_id,
                 session=session,
@@ -276,13 +433,26 @@ class AttendanceService:
                 location_data=location_data,
                 device_fid=device_fid,
                 is_offline=is_offline,
-                integrity_verdict=integrity_verdict
+                integrity_verdict=integrity_verdict,
+                firebase_uid=firebase_uid,
             )
-            
-            logger.info(f"Background Commit Successful: student={student_id} session={session_id}")
-            
+
+            logger.info(
+                "✅ Background Commit Successful: student=%s session=%s trust=%s",
+                student_id, session_id, trust_result.get("status"),
+            )
+
+        except HTTPException:
+            # Re-raise HTTPExceptions so the commit queue can distinguish
+            # permanent failures (4xx) from transient ones (5xx / network).
+            raise
         except Exception as e:
-            logger.error(f"BACKGROUND COMMIT FAILED: student={student_id} session={session_id} - Error: {e}")
+            logger.error(
+                "❌ BACKGROUND COMMIT FAILED: student=%s session=%s error=%s",
+                student_id, session_id, e,
+            )
+            raise  # Re-raise so commit queue can retry
+
 
     async def record_board_attendance(
         self,
@@ -340,7 +510,8 @@ class AttendanceService:
         scan_timestamp: int = None,
         is_offline: bool = False,
         integrity_verdict: dict[str, Any] | None = None,
-        ingress_timestamp: float | None = None
+        ingress_timestamp: float | None = None,
+        firebase_uid: str | None = None,
     ) -> dict[str, Any]:
         """
         Unified entry point following the 5-step Silver Bullet workflow.
@@ -377,7 +548,8 @@ class AttendanceService:
             location_data=location_data,
             is_offline=is_offline,
             integrity_verdict=integrity_verdict,
-            device_fid=device_id
+            device_fid=device_id,
+            firebase_uid=firebase_uid,
         )
 
 

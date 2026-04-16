@@ -69,6 +69,30 @@ class PendingScansRepository(BaseRepository):
             scan_id, {"reconciled": True, "reconciled_at": SERVER_TIMESTAMP}
         )
 
+    async def mark_failed(self, scan_id: str, reason: str) -> None:
+        """
+        Permanently close a pending scan that cannot be reconciled.
+
+        Used when the target session has been deleted (not merely ended), or when
+        the scan is definitively invalid (e.g. QR expired beyond recovery window).
+        Setting reconciled=True prevents infinite retry loops in reconcile_session().
+
+        Args:
+            scan_id: Document ID of the pending scan
+            reason:  Short reason code, e.g. "SESSION_DELETED", "QR_EXPIRED"
+        """
+        from app.core.firebase import SERVER_TIMESTAMP
+
+        await self.update(
+            scan_id,
+            {
+                "reconciled": True,
+                "reconciled_at": SERVER_TIMESTAMP,
+                "reconcile_status": "FAILED",
+                "failure_reason": reason,
+            },
+        )
+
     async def delete_pending_scan(self, scan_id: str) -> None:
         """
         Delete a pending scan document.

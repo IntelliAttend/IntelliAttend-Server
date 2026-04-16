@@ -94,7 +94,8 @@ def test_token_logic():
     )
     print(f"   Validation Result: {val_expired.is_valid}, Error: {val_expired.error_code}")
     assert not val_expired.is_valid
-    assert val_expired.error_code == "TOKEN_EXPIRED"
+    assert val_expired.error_code == "STALE_QR_SCAN"
+
     print("   ✅ Expiry rejected correctly.")
 
     # 4. Suspicious Delay: Network Delta > 10s
@@ -108,7 +109,8 @@ def test_token_logic():
     )
     print(f"   Validation Result: {val_suspicious.is_valid}, Error: {val_suspicious.error_code}")
     assert not val_suspicious.is_valid
-    assert val_suspicious.error_code == "SUSPICIOUS_DELAY"
+    assert val_suspicious.error_code == "SYNC_WINDOW_EXPIRED"
+
     print("   ✅ Suspicious delay rejected correctly.")
 
     # 5. Clock Skew: Scan time < Issued at
@@ -119,7 +121,8 @@ def test_token_logic():
     )
     print(f"   Validation Result: {val_skew.is_valid}, Error: {val_skew.error_code}")
     assert not val_skew.is_valid
-    assert val_skew.error_code == "TOKEN_FROM_FUTURE"
+    assert val_skew.error_code == "STALE_QR_SCAN"
+
     print("   ✅ Clock skew rejected correctly.")
 
     print("\n🎉 ALL SCAN-TIME-BASED LOGIC TESTS PASSED!")

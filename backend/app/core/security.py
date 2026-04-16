@@ -85,8 +85,17 @@ async def get_current_user(
 ) -> UserProfile:
     """
     Dependency to get current authenticated user from Firebase ID Token with hardware binding check.
-    
-    This fulfills the "Firebase Only" login requirement (v3.1).
+
+    Security gates (in order):
+      1. Firebase ID Token verification
+      2. User profile lookup in Firestore
+      3. JTI-level token blacklist check (revoked individual tokens)
+      4. User-level global revocation check (kill switch for entire account)
+      5. Account BLOCKED status enforcement
+      6. Zero-Trust Hardware Binding check (per-request device ID match)
+
+    This fulfils the "Firebase Only" login requirement (v3.1) and the
+    automatic session revocation requirement (v4.1).
     """
     id_token = credentials.credentials
 
@@ -95,11 +104,12 @@ async def get_current_user(
         decoded_token = firebase_auth.verify_id_token(id_token)
         uid = decoded_token.get("uid")
         email = decoded_token.get("email")
-        
+        jti = decoded_token.get("jti")  # Firebase includes a unique JWT ID
+
         if not uid:
              logger.error(f"Firebase token verified but UID missing: {decoded_token}")
              raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED, 
+                status_code=status.HTTP_401_UNAUTHORIZED,
                 detail={"message": "Invalid Firebase token: UID missing"}
             )
 
@@ -107,7 +117,7 @@ async def get_current_user(
         # We need to find the user by firebase_uid to get their registered device_id
         # We also check 'email' as a fallback if firebase_uid isn't indexed yet
         user_data = None
-        
+
         # Priority 1: firebase_uid lookup
         user_query = db.collection("users").where(filter=FieldFilter("firebase_uid", "==", uid)).limit(1).stream()
         async for doc in user_query:
@@ -137,23 +147,71 @@ async def get_current_user(
 
         if not user_data:
              raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED, 
+                status_code=status.HTTP_401_UNAUTHORIZED,
                 detail={"message": "User profile not found. Please complete registration."}
             )
 
-        # 3. Zero-Trust Hardware Binding Enforcement (INT-QR-IDENTITY-001)
+        # ----------------------------------------------------------------
+        # 3. JTI Blacklist Check — was this specific token individually revoked?
+        # ----------------------------------------------------------------
+        from app.services.token_blacklist_service import TokenBlacklistService
+
+        if jti and await TokenBlacklistService.is_token_blacklisted(jti):
+            logger.warning("Rejected blacklisted JTI for user %s (jti=%s)", user_data.get("id"), jti)
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail={"message": "Session has been revoked. Please log in again."},
+            )
+
+        # ----------------------------------------------------------------
+        # 4. User-Level Global Revocation — kill switch set by the Action Engine
+        # ----------------------------------------------------------------
+        if await TokenBlacklistService.is_user_revoked(uid):
+            logger.warning("Rejected globally revoked user %s (uid=%s)", user_data.get("id"), uid)
+            # Also individually blacklist this JTI so it stays rejected
+            # even after the global revocation key expires.
+            if jti:
+                from datetime import timedelta
+                estimated_expiry = datetime.utcnow() + timedelta(seconds=settings.JWT_EXPIRES_IN)
+                await TokenBlacklistService.blacklist_token(jti, estimated_expiry)
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail={"message": "Your account session has been terminated. Please log in again."},
+            )
+
+        # ----------------------------------------------------------------
+        # 5. Account Status Enforcement — BLOCKED accounts are denied access
+        # ----------------------------------------------------------------
+        account_status = user_data.get("status", "ACTIVE")
+        if account_status == "BLOCKED":
+            logger.warning(
+                "Blocked account attempted API access: user=%s uid=%s",
+                user_data.get("id"), uid,
+            )
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail={
+                    "error_code": "ACCOUNT_SUSPENDED",
+                    "message": "Your account has been suspended due to a security violation. "
+                               "Please contact administration.",
+                },
+            )
+
+        # ----------------------------------------------------------------
+        # 6. Zero-Trust Hardware Binding Enforcement (INT-QR-IDENTITY-001)
         # Every request must match the device_id registered during the OTP process
+        # ----------------------------------------------------------------
         registered_device_id = user_data.get("device_id")
         if registered_device_id:
             request_device_id = request.headers.get("X-Device-ID")
-            
+
             if not request_device_id:
                  raise HTTPException(
                     status_code=status.HTTP_401_UNAUTHORIZED,
                     detail={"message": "Hardware identity required: Missing X-Device-ID header"}
                 )
 
-            # Strict comparison (No hashing needed if stored as plain device_id, 
+            # Strict comparison (No hashing needed if stored as plain device_id,
             # or hash if preferred. Here we assume registration saved it as is.)
             if request_device_id != registered_device_id:
                 # Security Alert: Potential account sharing or session hijack
@@ -182,12 +240,16 @@ async def get_current_user(
             role=user_data.get("role", "student"),
             section_id=user_data.get("section_id"),
         )
+    except HTTPException:
+        raise  # Re-raise already-handled HTTP exceptions
     except Exception as e:
         logger.error(f"Firebase Auth Error: {e}")
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail={"message": f"Could not validate Firebase credentials: {str(e)}"},
         )
+
+
 
 
 def role_checker(required_roles: list[str]):

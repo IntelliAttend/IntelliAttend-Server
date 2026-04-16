@@ -4,8 +4,10 @@ Schedule Service - Fetch faculty schedules from Firestore
 
 import asyncio
 from datetime import datetime
+from fastapi import HTTPException, status
 from google.cloud.firestore import FieldFilter
 from app.core.firebase import db
+
 
 
 class ScheduleService:
@@ -165,6 +167,71 @@ class ScheduleService:
             "total_classes": len(schedule),
             "classes": schedule,
         }
+
+    @staticmethod
+    async def validate_session_start(faculty_id: str, slot_id: str) -> dict:
+        """
+        Validates if a session can be started for the given slot.
+        Checks faculty authorization, day/time windows, and existing active sessions.
+        """
+        # 1. Fetch Slot
+        slot_ref = db.collection("timetable_slots").document(slot_id)
+        slot_doc = await slot_ref.get()
+        
+        if not slot_doc.exists:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Schedule slot not found in database."
+            )
+        
+        slot_data = slot_doc.to_dict()
+        slot_data["id"] = slot_doc.id # Match SPEC
+        
+        # 2. Verify Faculty Authorization (Email array)
+        if faculty_id not in slot_data.get("faculty_emails", []):
+            # Fallback check for faculty_id field
+            if slot_data.get("faculty_id") != faculty_id:
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="You are not authorized for this schedule slot."
+                )
+        
+        # 3. Check for existing ACTIVE session for this slot
+        # This prevents duplicate sessions for the same class/slot
+        existing_query = (
+            db.collection("sessions")
+            .where(filter=FieldFilter("slot_id", "==", slot_id))
+            .where(filter=FieldFilter("status", "==", "active"))
+            .limit(1)
+        )
+        existing_stream = existing_query.stream()
+        async for doc in existing_stream:
+            data = doc.to_dict()
+            data["id"] = doc.id
+            return {"existing_session": data, "slot_data": slot_data}
+            
+        # 4. Verify Day of Week
+        target_date = datetime.now()
+        day_name = ScheduleService._get_day_name(target_date)
+        if slot_data.get("day_of_week") != day_name and slot_data.get("day") != day_name:
+             raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"This class is scheduled for {slot_data.get('day_of_week')}, not today ({day_name})."
+            )
+             
+        # 5. Check Timing Window (Configurable)
+        current_time = target_date.strftime("%H:%M")
+        from app.services.config_service import ConfigService
+        tenant_id = await ConfigService.resolve_tenant_id(faculty_id)
+        config = await ConfigService.get_institution_config(tenant_id) if tenant_id else None
+        
+        if not ScheduleService._can_start_session(slot_data["start_time"], current_time, config):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Classes can only be started within the scheduled window ({slot_data['start_time']})."
+            )
+
+        return {"slot_data": slot_data}
 
     @staticmethod
     async def get_current_class(faculty_id: str):

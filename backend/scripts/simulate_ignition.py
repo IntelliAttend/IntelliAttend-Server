@@ -39,7 +39,7 @@ async def run_simulation():
             faculty_id=email,
             course_id="BDA", # Fallback if slot fails
             slot_id=slot_id,
-            device_id="df4d6b584916c82b" # Jaru's registered device
+            device_id="df4d6b584916c82b" # Sharabha Reddy's registered device
         )
 
         print("\n🎯 --- SIMULATION RESULT ---")

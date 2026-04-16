@@ -1,7 +1,5 @@
-"""
-Session service for managing attendance sessions
-"""
-
+import base64
+import json
 import logging
 import secrets
 from datetime import UTC, datetime, timedelta
@@ -374,10 +372,7 @@ class SessionService:
         # Generate 6-digit OTP
         otp = "".join([str(secrets.randbelow(10)) for _ in range(6)])
 
-        # Generate cryptographic secret for Professional HMAC-SHA256 QR (Protocol v5.1)
         # 32 bytes (256 bits) of entropy Base64Encoded for transport
-        import secrets
-        import base64
         session_secret = base64.urlsafe_b64encode(secrets.token_bytes(32)).decode("utf-8")
 
         # Get classroom details if available
@@ -431,6 +426,9 @@ class SessionService:
         session_id = await self.session_repo.create(session_data)
 
         # SECURITY CACHE (v5.2.2): Cache secret in Redis for sub-millisecond Math-First validation
+        # LOCATION CACHE (v5.3.1): Also cache classroom coordinates so the background commit
+        # never operates with hardcoded None values for GPS trust scoring.
+        # All data is sourced from the live Firestore classrooms document fetched above.
         try:
             from app.core.redis import get_redis
             redis = await get_redis()
@@ -438,13 +436,36 @@ class SessionService:
                 cache_key = f"session_secret:{session_id}"
                 cache_data = {
                     "secret": session_secret,
-                    "room_id": classroom_id or "UNKNOWN"
+                    "room_id": classroom_id or "UNKNOWN",
+                    # Real-time classroom coordinates — populated from Firestore classrooms doc.
+                    # These are used by TrustEngine._evaluate_gps() in the background commit.
+                    # Never None in production; None only when classroom record has no coordinates.
+                    "latitude": (
+                        classroom_data.get("latitude")
+                        or classroom_data.get("coordinates", {}).get("latitude")
+                    ),
+                    "longitude": (
+                        classroom_data.get("longitude")
+                        or classroom_data.get("coordinates", {}).get("longitude")
+                    ),
+                    "radius_meters": classroom_data.get("expected_radius_meters", 50),
+                    # Hierarchy IDs for LocationValidationService hierarchical lookup
+                    "campus_id": classroom_data.get("campus_id"),
+                    "block_id": classroom_data.get("block_id"),
+                    "floor_id": classroom_data.get("floor_id"),
                 }
                 # Cache for 3 hours (Session typically lasts 1-2 hours)
                 await redis.setex(cache_key, 10800, json.dumps(cache_data))
-                logger.info(f"⚡ Performance: Cached secret for session {session_id} in Redis")
+                logger.info(
+                    "⚡ Cached session %s in Redis (lat=%s, lng=%s, room=%s)",
+                    session_id,
+                    cache_data["latitude"],
+                    cache_data["longitude"],
+                    classroom_id,
+                )
         except Exception as e:
             logger.warning(f"Failed to cache session secret in Redis: {e}")
+
 
         # Initialize ActiveSessions collection for real-time token distribution
         try:

@@ -23,7 +23,7 @@ from app.schemas.admin_schema import (
     CancellationRequest,
     SmartBoardStatusUpdate,
 )
-from app.schemas.security_schema import ForceClearRequest
+from app.schemas.security_schema import ForceClearRequest, RevokeUserSessionRequest
 
 
 from app.services.admin_service import AdminService
@@ -254,3 +254,99 @@ async def list_security_events(
         raise HTTPException(status_code=403, detail="Admin privileges required.")
         
     return await AdminService.list_security_events(limit, unresolved_only)
+
+
+@router.post("/recovery/revoke-user-session")
+async def revoke_user_session(
+    data: RevokeUserSessionRequest,
+    current_user: Any = Depends(get_current_user)
+):
+    """
+    Admin Action: Immediately revoke ALL active tokens for a specific user.
+
+    Unlike 'force-clear-device' (which wipes hardware binding), this endpoint
+    ONLY kills the active session. The device binding remains intact so the
+    user can log back in normally after the issue is resolved.
+
+    Use cases:
+    - Admin sees suspicious login and wants to force re-authentication.
+    - Security incident where tokens may have been compromised.
+    - Complement to the automated Action Engine for manual override.
+    """
+    if current_user.role not in ["admin", "super_admin"]:
+        raise HTTPException(status_code=403, detail="Admin privileges required.")
+
+    from app.services.token_blacklist_service import TokenBlacklistService
+    from app.services.audit_service import AuditService
+
+    # Set the Redis kill switch for this Firebase UID
+    await TokenBlacklistService.revoke_all_user_tokens(uid=data.firebase_uid)
+
+    # Audit trail
+    await AuditService.log_action(
+        actor_id=current_user.id,
+        action_type="ADMIN_SESSION_REVOCATION",
+        resource="AUTH",
+        resource_id=data.user_id,
+        details={
+            "firebase_uid": data.firebase_uid,
+            "reason": data.reason,
+            "actor": current_user.id,
+        },
+    )
+
+    return {
+        "success": True,
+        "message": (
+            f"All active tokens for user '{data.user_id}' have been revoked. "
+            "They will receive a 401 on their next API call and must log in again."
+        ),
+    }
+
+
+@router.post("/recovery/unblock-user")
+async def unblock_user(
+    data: ForceClearRequest,
+    current_user: Any = Depends(get_current_user)
+):
+    """
+    Admin Action: Lift a BLOCKED status from a user account.
+
+    The automated Action Engine may suspend accounts on detection of HIGH/CRITICAL
+    anomaly flags. This endpoint allows an admin to reinstate a user if the
+    system produced a false positive.
+    """
+    if current_user.role not in ["admin", "super_admin"]:
+        raise HTTPException(status_code=403, detail="Admin privileges required.")
+
+    from app.core.firebase import db, SERVER_TIMESTAMP
+    from app.services.audit_service import AuditService
+
+    target_id = data.user_id.strip().lower()
+    user_ref = db.collection("users").document(target_id)
+    user_doc = await user_ref.get()
+
+    if not user_doc.exists:
+        raise HTTPException(status_code=404, detail=f"User '{data.user_id}' not found.")
+
+    await user_ref.update({
+        "status": "ACTIVE",
+        "unblocked_at": SERVER_TIMESTAMP,
+        "unblocked_by": current_user.id,
+        "unblock_reason": data.reason,
+        "updated_at": SERVER_TIMESTAMP,
+    })
+
+    await AuditService.log_action(
+        actor_id=current_user.id,
+        action_type="ADMIN_UNBLOCK_USER",
+        resource="USER",
+        resource_id=target_id,
+        details={"reason": data.reason},
+    )
+
+    return {
+        "success": True,
+        "message": f"User '{data.user_id}' has been reinstated to ACTIVE status.",
+    }
+

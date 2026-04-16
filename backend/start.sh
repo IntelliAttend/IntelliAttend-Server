@@ -8,6 +8,18 @@ echo "========================================="
 echo " IntelliAttend-Server Pre-flight Checks  "
 echo "========================================="
 
+# [0/3] Port Cleanup (v5.3 Dev UX Improvement)
+PORT=8000
+echo "🔍 Checking if port $PORT is occupied..."
+if lsof -Pi :$PORT -sTCP:LISTEN -t >/dev/null ; then
+    echo "⚠️  Port $PORT is already in use. Cleaning up stale processes..."
+    lsof -ti :$PORT | xargs kill -9
+    sleep 1
+    echo "✅ Port $PORT cleared."
+else
+    echo "✅ Port $PORT is available."
+fi
+
 echo "[1/3] Checking environment configuration..."
 if [ ! -f .env ]; then
   echo "⚠️  Warning: .env file not found at $DIR/.env. Will rely on environment variables."

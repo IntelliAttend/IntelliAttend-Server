@@ -72,6 +72,13 @@ class PendingScansService:
         For each pending scan, replays the attendance submission through
         the normal attendance pipeline.
 
+        Handles two distinct failure modes:
+        - Session DELETED (document no longer exists in Firestore):
+          Scans are permanently closed via mark_failed("SESSION_DELETED")
+          so they never re-enter the retry queue.
+        - Transient errors (network, DB blips):
+          Scans remain "pending" and are retried on the next scheduled run.
+
         Args:
             session_id: The session to reconcile scans for
 
@@ -91,7 +98,32 @@ class PendingScansService:
             session_id,
         )
 
-        # Lazy import to avoid circular dependencies
+        # --- Pre-flight: check if the session document actually exists ---
+        # A session can be in two "gone" states:
+        #   • "ended"  — document exists, status="ended". Valid for offline sync.
+        #   • "deleted"— document has been hard-deleted from Firestore.
+        # For deleted sessions we must permanently close ALL pending scans now,
+        # otherwise they will loop forever in the retry queue.
+        from app.core.firebase import db as _firestore_db
+        session_doc = await _firestore_db.collection("sessions").document(session_id).get()
+        if not session_doc.exists:
+            logger.warning(
+                "Session %s has been deleted from Firestore. "
+                "Permanently closing %d orphaned scan(s) with reason SESSION_DELETED.",
+                session_id,
+                len(pending_scans),
+            )
+            for scan in pending_scans:
+                try:
+                    await self.pending_repo.mark_failed(scan["id"], "SESSION_DELETED")
+                except Exception as close_err:
+                    logger.error(
+                        "Failed to close orphaned scan %s for deleted session %s: %s",
+                        scan["id"], session_id, close_err,
+                    )
+            return 0
+
+        # --- Lazy imports to avoid circular dependencies ---
         from app.services.attendance_service import AttendanceService
         from app.services.device_service import DeviceService
         from app.services.session_service import SessionService
@@ -140,10 +172,10 @@ class PendingScansService:
 
                 if not qr_valid:
                     logger.warning(
-                        "Reconciliation: QR invalid for scan %s, skipping",
+                        "Reconciliation: QR invalid for scan %s, marking as failed",
                         scan_id,
                     )
-                    await self.pending_repo.mark_reconciled(scan_id)
+                    await self.pending_repo.mark_failed(scan_id, "QR_INVALID")
                     continue
 
                 # Build proximity data
@@ -203,7 +235,7 @@ class PendingScansService:
                     scan_id,
                     str(e),
                 )
-                # Don't delete — leave for retry or manual review
+                # Transient error (network blip, DB timeout) — leave for next retry.
                 continue
 
         logger.info(

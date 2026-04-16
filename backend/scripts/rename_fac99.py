@@ -9,7 +9,7 @@ from app.core.firebase import db
 
 async def rename_faculty():
     email = "fac99@mrcet.ac.in"
-    new_name = "Jaru"
+    new_name = "Sharabha Reddy"
     
     print(f"🔄 Renaming faculty {email} to {new_name}...")
 

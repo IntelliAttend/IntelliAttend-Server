@@ -105,10 +105,11 @@ class ConfigService:
         """
         domain = email.split("@")[-1]
         
+        # Fix: FieldFilter needs to be imported before usage
+        from google.cloud.firestore import FieldFilter
+        
         # Query institutions (campuses) where domain is in allowed_domains
         query = db.collection(ConfigService.COLLECTION_TENANTS).where(filter=FieldFilter("allowed_domains", "array_contains", domain)).limit(1)
-        # Fix: FieldFilter needs to be imported or use string syntax
-        from google.cloud.firestore import FieldFilter
         
         docs = [d async for d in query.stream()]
         if docs:

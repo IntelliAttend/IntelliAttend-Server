@@ -1,4 +1,5 @@
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
+
 
 # Mock firebase_admin before it's imported by other modules
 with (
@@ -20,11 +21,22 @@ with (
 
     @pytest.mark.asyncio
     @patch("app.services.auth_service.auth.verify_id_token")
+    @patch("app.services.auth_service.UserRepository.get_by_id", new_callable=AsyncMock)
+
     @patch("app.services.auth_service.create_access_token")
     @patch("app.services.auth_service.create_refresh_token")
-    async def test_authenticate_with_firebase_success(mock_refresh, mock_access, mock_verify):
+    async def test_authenticate_with_firebase_success(mock_refresh, mock_access, mock_get_user, mock_verify):
         # Setup Mocks
-        mock_verify.return_value = {"uid": "test_uid", "phone_number": "+1234567890"}
+        # primary_id for student with email 'test@mrcet.ac.in' will be 'TEST'
+        mock_get_user.return_value = {"id": "TEST", "role": "student"}
+
+
+        mock_verify.return_value = {
+            "uid": "test_uid", 
+            "phone_number": "+1234567890",
+            "email": "test@mrcet.ac.in"
+        }
+
         mock_access.return_value = "access_token"
         mock_refresh.return_value = "refresh_token"
 

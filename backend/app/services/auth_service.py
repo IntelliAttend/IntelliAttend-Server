@@ -5,7 +5,8 @@ Handles JWT generation, user verification, and Firebase integration.
 
 import logging
 import hashlib
-from datetime import timedelta
+from datetime import datetime, timedelta
+
 
 from fastapi import HTTPException, Request, status
 from firebase_admin import auth
@@ -133,8 +134,8 @@ class AuthService:
         
         if not user_data:
             # Check if they exist as a student profile first
-            from app.services.student_service import StudentService
             profile = await StudentService.get_full_profile(primary_id)
+
             if not profile or "error" in profile:
                  raise HTTPException(
                     status_code=status.HTTP_403_FORBIDDEN, 
@@ -149,7 +150,7 @@ class AuthService:
                 detail={"error_code": "REGISTRATION_REQUIRED", "message": "Please complete your registration first."}
             )
 
-        # 3. HARDWARE BINDING GATE (v4.0 Cooldown Enforcement)
+        # 3. HARDWARE BINDING GATE (v4.0 Cooldown Enforcement / v4.1 Last-Login-Wins)
         registered_fp = user_data.get("device_fingerprint")
         registered_did = user_data.get("device_id")
 
@@ -158,46 +159,107 @@ class AuthService:
             current_did = login_data.device_info.device_id
 
             if registered_fp != current_fp or registered_did != current_did:
-                # Device Mismatch Detected
-                # Check for 48h cooldown log (already handled in RegistrationService, but here we just Reject)
-                await AuditService.log_action(
-                    actor_id=primary_id,
-                    action_type="LOGIN_REJECTED_DEVICE_MISMATCH",
-                    resource="AUTH",
-                    resource_id=primary_id,
-                    details={"registered": registered_fp, "attempted": current_fp, **metadata},
-                    ip_address=ip_address
-                )
-                # SECURITY ALERT: Send notification to user and admin
-                import asyncio
-                asyncio.create_task(send_security_alert_email(
-                    recipient_email=email,
-                    event_type="UNAUTHORIZED_DEVICE_LOGIN_ATTEMPT",
-                    user_id=primary_id,
-                    device_info=login_data.device_info.model_dump()
-                ))
-                asyncio.create_task(send_security_alert_email(
-                    recipient_email=settings.ADMIN_NOTIFICATION_EMAIL,
-                    event_type="SECURITY_VIOLATION: DEVICE_MISMATCH",
-                    user_id=primary_id,
-                    device_info=login_data.device_info.model_dump(),
-                    to_admin=True
-                ))
+                # Device Mismatch Detected — check whether admin has permitted a swap.
+                permit_swap = user_data.get("permit_swap", False)
 
-                raise HTTPException(
-                    status_code=status.HTTP_403_FORBIDDEN,
-                    detail={
-                        "error_code": "DEVICE_MISMATCH",
-                        "message": "This account is bound to another device. Please contact administration for a manual reset.",
-                        "registered_device": f"{user_data.get('device_brand', '')} {user_data.get('device_model', '')}"
+                if permit_swap:
+                    # ----------------------------------------------------------------
+                    # "Last-Login-Wins" path (v4.1)
+                    # Admin pre-approved this swap. Accept the new device and kick the
+                    # old session out immediately.
+                    # ----------------------------------------------------------------
+                    old_uid = user_data.get("firebase_uid")
+
+                    # Step A: Revoke all tokens for the OLD device / session
+                    if old_uid:
+                        from app.services.token_blacklist_service import TokenBlacklistService
+                        await TokenBlacklistService.revoke_all_user_tokens(
+                            uid=old_uid,
+                            ttl_seconds=settings.JWT_EXPIRES_IN,
+                        )
+                        logger.warning(
+                            "Last-Login-Wins: Old session revoked for user %s (old_uid=%s)",
+                            primary_id, old_uid,
+                        )
+
+                    # Step B: Rewrite device binding in Firestore + consume the swap permit
+                    new_device_data = {
+                        "device_fingerprint": current_fp,
+                        "device_id": current_did,
+                        "device_brand": login_data.device_info.device_brand if hasattr(login_data.device_info, "device_brand") else None,
+                        "device_model": login_data.device_info.device_model if hasattr(login_data.device_info, "device_model") else None,
+                        "permit_swap": False,            # Consume the permit
+                        "bypass_cooldown_until": None,   # Clear bypass window
+                        "updated_at": datetime.utcnow(),
                     }
-                )
+                    await user_repo.update_user(primary_id, new_device_data)
+
+                    # Step C: Audit trail
+                    await AuditService.log_action(
+                        actor_id=primary_id,
+                        action_type="PERMITTED_DEVICE_SWAP_KICK_OLD",
+                        resource="AUTH",
+                        resource_id=primary_id,
+                        details={
+                            "old_fp": registered_fp,
+                            "new_fp": current_fp,
+                            "old_uid": old_uid,
+                            "method": "last_login_wins",
+                            **metadata,
+                        },
+                        ip_address=ip_address,
+                    )
+
+                    # Reload user_data with updated binding for token generation below
+                    user_data.update(new_device_data)
+                    logger.info("Last-Login-Wins swap complete for user %s", primary_id)
+
+                    # NOTE: clear_user_revocation is called AFTER we issue the new token
+                    # (see further below, just before the return) so the new UID's token
+                    # is not accidentally killed by the kill switch we just set above.
+
+                else:
+                    # ----------------------------------------------------------------
+                    # Hard block — no admin permit, reject the new device
+                    # ----------------------------------------------------------------
+                    await AuditService.log_action(
+                        actor_id=primary_id,
+                        action_type="LOGIN_REJECTED_DEVICE_MISMATCH",
+                        resource="AUTH",
+                        resource_id=primary_id,
+                        details={"registered": registered_fp, "attempted": current_fp, **metadata},
+                        ip_address=ip_address,
+                    )
+                    import asyncio as _asyncio
+                    _asyncio.create_task(send_security_alert_email(
+                        recipient_email=email,
+                        event_type="UNAUTHORIZED_DEVICE_LOGIN_ATTEMPT",
+                        user_id=primary_id,
+                        device_info=login_data.device_info.model_dump()
+                    ))
+                    _asyncio.create_task(send_security_alert_email(
+                        recipient_email=settings.ADMIN_NOTIFICATION_EMAIL,
+                        event_type="SECURITY_VIOLATION: DEVICE_MISMATCH",
+                        user_id=primary_id,
+                        device_info=login_data.device_info.model_dump(),
+                        to_admin=True
+                    ))
+
+                    raise HTTPException(
+                        status_code=status.HTTP_403_FORBIDDEN,
+                        detail={
+                            "error_code": "DEVICE_MISMATCH",
+                            "message": "This account is bound to another device. Please contact administration for a manual reset.",
+                            "registered_device": f"{user_data.get('device_brand', '')} {user_data.get('device_model', '')}"
+                        }
+                    )
         elif registered_fp and not login_data.device_info:
             # No device info provided for a registered account
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail={"error_code": "DEVICE_INFO_REQUIRED", "message": "Security policy requires device identification."}
             )
+
 
         # 4. Success - Update Firebase UID if changed and Log
         update_payload = {"firebase_uid": uid, "last_login": datetime.utcnow()}
@@ -224,6 +286,15 @@ class AuthService:
                 token_data["section_id"] = student_info.get("section_id")
                 profile_data.update(student_info)
 
+        # If we just performed a Last-Login-Wins device swap, clear the kill switch
+        # that was set on the old UID so the NEW session (same uid) is not blocked.
+        if user_data.get("permit_swap") is False and uid:
+            # permit_swap was True and we set it to False above — this means a swap happened.
+            # The old uid IS the current uid (Firebase UID doesn't change per login), so
+            # we must clear the revocation key we just set to allow the new token through.
+            from app.services.token_blacklist_service import TokenBlacklistService
+            await TokenBlacklistService.clear_user_revocation(uid)
+
         return TokenResponse(
             access_token=create_access_token(token_data),
             refresh_token=create_refresh_token(token_data),
@@ -231,6 +302,7 @@ class AuthService:
             expires_in=settings.JWT_EXPIRES_IN,
             user=profile_data
         )
+
 
     @staticmethod
     def refresh_access_token(refresh_token: str) -> TokenResponse:

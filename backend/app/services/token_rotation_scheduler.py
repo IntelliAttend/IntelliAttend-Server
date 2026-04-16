@@ -135,7 +135,7 @@ class TokenRotationScheduler:
             }
 
             # Broadcast to all WebSocket connections for this session
-            await manager.broadcast_to_session(session_id, message)
+            await manager.broadcast_to_room(session_id, message)
 
         except Exception as e:
             logger.warning("Error broadcasting token to WebSocket: %s", e)
