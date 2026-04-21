@@ -12,6 +12,22 @@ on:
       - 'presence-service/**'
 
 jobs:
+  check-secrets:
+    runs-on: ubuntu-latest
+    outputs:
+      has-secrets: ${{ steps.check.outputs.has-secrets }}
+    steps:
+      - name: Check for GCP Secrets
+        id: check
+        shell: bash
+        run: |
+          if [ -z "${{ secrets.GCP_SA_EMAIL }}" ] || [ -z "${{ secrets.GCP_WIF_PROVIDER }}" ]; then
+            echo "::warning title=Missing Deployment Secrets::GCP_SA_EMAIL or GCP_WIF_PROVIDER are not set. Deployment will be skipped."
+            echo "has-secrets=false" >> $GITHUB_OUTPUT
+          else
+            echo "has-secrets=true" >> $GITHUB_OUTPUT
+          fi
+
   quality-gate:
     runs-on: ubuntu-latest
     defaults:
@@ -39,8 +55,8 @@ jobs:
           python -m compileall app/
 
   deploy-staging:
-    needs: quality-gate
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: [quality-gate, check-secrets]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.check-secrets.outputs.has-secrets == 'true'
     runs-on: ubuntu-latest
     
     permissions:

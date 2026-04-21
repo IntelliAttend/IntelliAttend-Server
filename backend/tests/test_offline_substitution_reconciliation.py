@@ -4,7 +4,7 @@ import asyncio
 import sys
 import unittest
 from datetime import UTC, datetime
-from unittest.mock import MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 sys.modules["app.core.firebase"] = MagicMock()
 
@@ -43,11 +43,13 @@ class TestOfflineReconciliation(unittest.IsolatedAsyncioTestCase):
         mock_override.exists = True
         mock_override.to_dict.return_value = {"type": "SUBSTITUTION", "substitute_id": self.sub_id}
 
-        # Setup mock db queries
-        mock_db.collection.return_value.document.return_value.get.side_effect = [
-            mock_slot,  # First call in _resolve_offline_snapshot
-            mock_override,  # Second call in _resolve_offline_snapshot
-        ]
+        # Setup mock db queries with AsyncMock for the get() call
+        mock_db.collection.return_value.document.return_value.get = AsyncMock(
+            side_effect=[
+                mock_slot,  # First call in _resolve_offline_snapshot
+                mock_override,  # Second call in _resolve_offline_snapshot
+            ]
+        )
 
         # Execute Reconciliation
         session = await self.session_service._resolve_offline_snapshot(self.slot_id, self.date_str)
@@ -76,10 +78,12 @@ class TestOfflineReconciliation(unittest.IsolatedAsyncioTestCase):
         mock_override_none = MagicMock()
         mock_override_none.exists = False
 
-        mock_db.collection.return_value.document.return_value.get.side_effect = [
-            mock_slot,
-            mock_override_none,
-        ]
+        mock_db.collection.return_value.document.return_value.get = AsyncMock(
+            side_effect=[
+                mock_slot,
+                mock_override_none,
+            ]
+        )
 
         session = await self.session_service._resolve_offline_snapshot(self.slot_id, self.date_str)
 

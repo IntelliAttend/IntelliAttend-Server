@@ -9,6 +9,7 @@ from cachetools import TTLCache
 from fastapi import HTTPException, status
 
 from app.core.config import settings
+from app.core.firebase import SERVER_TIMESTAMP, db
 from app.core.security import create_access_token
 from app.repositories.session_repository import SessionRepository
 from app.schemas.auth_schema import UserProfile
@@ -37,7 +38,6 @@ class SessionService:
         Register a physical SmartBoard with its classroom.
         Binds the SHA-256 Silicon Signature to the RoomID.
         """
-        from app.core.firebase import SERVER_TIMESTAMP, db
         from app.services.smartboard_service import SmartBoardService
 
         # 1. Verify classroom exists

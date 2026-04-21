@@ -78,6 +78,22 @@ async def onboard_faculty(data: FacultyOnboarding):
         raise HTTPException(status_code=500, detail=str(e))
 
 
+@router.get("/students", response_model=list[dict])
+async def list_students(limit: int = 100, current_user: Any = Depends(get_current_user)):
+    """List all students"""
+    if current_user.role not in ["admin", "super_admin"]:
+        raise HTTPException(status_code=403, detail="Admin privileges required.")
+    return await AdminService.list_students(limit)
+
+
+@router.get("/faculty", response_model=list[dict])
+async def list_faculty(limit: int = 100, current_user: Any = Depends(get_current_user)):
+    """List all faculty members"""
+    if current_user.role not in ["admin", "super_admin"]:
+        raise HTTPException(status_code=403, detail="Admin privileges required.")
+    return await AdminService.list_faculty(limit)
+
+
 @router.post("/infrastructure/rooms", response_model=dict[str, str])
 async def register_room(data: RoomOnboarding):
     """Register a room with full infrastructure (WiFi/BLE)"""

@@ -457,6 +457,18 @@ class AdminService:
         return snapshot
 
     @staticmethod
+    async def list_students(limit: int = 100) -> list[dict]:
+        """List all students (limited)"""
+        docs = db.collection("students").limit(limit).stream()
+        return [doc.to_dict() async for doc in docs]
+
+    @staticmethod
+    async def list_faculty(limit: int = 100) -> list[dict]:
+        """List all faculty members (limited)"""
+        docs = db.collection("users").where(filter=FieldFilter("role", "==", "faculty")).limit(limit).stream()
+        return [doc.to_dict() async for doc in docs]
+
+    @staticmethod
     async def list_smartboards(institution_id: str) -> list[dict]:
         """
         List all hardware assigned to a specific college/campus.
