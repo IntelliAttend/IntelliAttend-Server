@@ -15,16 +15,13 @@ IntelliAttend validates a student's presence using a weighted "Trust Score". Att
 
 1.  **Dynamic QR Codes (Time-Based):**
     -   Displayed on the classroom SmartBoard.
-    -   Rotates every 7 seconds to prevent photo-sharing.
+    -   Rotates every 30 seconds to prevent photo-sharing.
     -   Encrypted with a time-based secret.
 
 2.  **Geofencing (Location-Based):**
     -   Verifies the student's device GPS coordinates match the classroom's registered location.
 
-3.  **Wi-Fi BSSID (Infrastructure-Based):**
-    -   Checks if the student's phone is connected to (or can see) the specific University Wi-Fi Access Point for that room.
-
-4.  **Biometric Binding (Identity-Based):**
+3.  **Biometric Binding (Identity-Based):**
     -   Requires fingerprint/FaceID to open the scanner, ensuring the actual device owner is present.
 
 ---
@@ -33,11 +30,11 @@ IntelliAttend validates a student's presence using a weighted "Trust Score". Att
 
 The ecosystem consists of four main components functioning in real-time:
 
-### 1. The Mobile App (Unified Student & Faculty)
-*Built with Kotlin & Jetpack Compose*
--   **Student Mode:** Scans QR codes, performs background checks (GPS/Wi-Fi), and submits attendance requests.
--   **Faculty Mode:** View live class stats, manage courses, and manually override attendance if needed.
--   **Key Tech:** ML Kit (Fast scanning), CameraX, Biometric Auth, Play Integrity API (Root detection).
+### 1. Mobile Apps (Student & Faculty)
+*Built with Flutter*
+-   **Student App:** Scans QR codes, performs background checks (GPS), and submits attendance requests.
+-   **Faculty App:** View live class stats, manage courses, and manually override attendance if needed.
+-   **Key Tech:** Google ML Kit (Fast scanning), local_auth, geolocator, Play Integrity API.
 
 ### 2. The Backend Engine
 *Built with Python FastAPI*
@@ -60,10 +57,10 @@ The ecosystem consists of four main components functioning in real-time:
 
 ## 🚀 Key Features
 
--   **Tamper-Proof:** Replay attacks are prevented by short-lived tokens (7s validity).
+-   **Tamper-Proof:** Replay attacks are prevented by short-lived tokens (30s validity).
 -   **Offline-Resilient:** Caches attendance requests if internet drops (syncs on reconnection).
 -   **Real-Time Dashboard:** Faculty see attendance counts update live as students scan.
--   **Device Binding:** A student accounts is locked to their specific phone hardware ID to prevent login sharing.
+-   **Device Binding:** A student account is locked to their specific phone hardware ID to prevent login sharing.
 
 ## 🛠️ Technology Stack Summary
 
@@ -71,7 +68,7 @@ The ecosystem consists of four main components functioning in real-time:
 | :--- | :--- |
 | **Backend** | Python, FastAPI, Pydantic, Uvicorn |
 | **Database** | Google Cloud Firestore (NoSQL) |
-| **Mobile** | Android (Kotlin), Jetpack Compose, Hilt (DI) |
+| **Mobile** | Flutter (iOS & Android) |
 | **Web Clients** | JavaScript (ES6+), HTML5, CSS3 |
 | **Infra/Tools** | Docker, Firebase Auth & Cloud Messaging |
 

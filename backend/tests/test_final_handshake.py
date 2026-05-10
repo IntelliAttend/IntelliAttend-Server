@@ -121,6 +121,9 @@ async def test_zero_trust_hardware_violation():
     mock_doc.id = "user1"
     mock_doc.to_dict.return_value = {"id": "user1", "status": "ACTIVE", "device_id": "DEVICE_A_ID"}
 
+    mock_firebase_user = MagicMock()
+    mock_firebase_user.disabled = False
+
     # Correct path for mocking the Firestore 'db' inside security.py
     with (
         patch("app.core.security.decode_token", return_value=token_data),
@@ -132,7 +135,10 @@ async def test_zero_trust_hardware_violation():
         patch(
             "app.services.audit_service.AuditService.log_action", new_callable=AsyncMock
         ) as mock_audit,
+        patch("app.core.security.firebase_auth.get_user", return_value=mock_firebase_user),
+        patch("app.core.security.firebase_auth.verify_id_token") as mock_verify,
     ):
+        mock_verify.return_value = {"uid": "user1", "email": "user1@test.com", "jti": "test-jti"}
 
         # Setup mock_coll to return our mock_doc via stream()
         mock_stream = MagicMock()

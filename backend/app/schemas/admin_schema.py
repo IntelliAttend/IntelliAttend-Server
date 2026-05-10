@@ -116,10 +116,6 @@ class RoomOnboarding(BaseModel):
     latitude: float = Field(..., ge=-90, le=90)
     longitude: float = Field(..., ge=-180, le=180)
 
-    # Infrastructure (Multiple)
-    wifi_bssids: list[str] = Field(..., min_length=1, description="List of registered BSSIDs")
-    ble_beacons: list[str] = Field(default_factory=list, description="List of BLE beacon IDs/UUIDs")
-
 
 class DatabaseSnapshot(BaseModel):
     """Full database snapshot for admin overview"""
@@ -132,7 +128,6 @@ class DatabaseSnapshot(BaseModel):
     subjects: list[dict]
     students_count: int
     faculty_count: int
-    wifi_count: int
 
 
 class DeviceSwapRequest(BaseModel):

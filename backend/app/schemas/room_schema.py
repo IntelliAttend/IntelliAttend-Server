@@ -92,8 +92,6 @@ class RoomResponse(RoomBase):
     lab_name: str | None = None
 
     # Enriched metadata
-    wifi_count: int | None = Field(0, description="Number of registered Wi-Fi APs")
-    ble_count: int | None = Field(0, description="Number of registered BLE beacons")
     session_count: int | None = Field(0, description="Active sessions in this room")
 
     created_at: datetime | None = None
@@ -106,12 +104,6 @@ class RoomWithInfrastructure(RoomResponse):
     Used for calibration and admin dashboards.
     """
 
-    wifi_aps: list[dict[str, Any]] | None = Field(
-        default_factory=list, description="Registered Wi-Fi APs"
-    )
-    ble_beacons: list[dict[str, Any]] | None = Field(
-        default_factory=list, description="Registered BLE beacons"
-    )
     calibration_active: bool | None = Field(
         False, description="Whether calibration mode is enabled"
     )
@@ -127,9 +119,8 @@ class CalibrationSample(BaseModel):
     """Single calibration signal sample"""
 
     timestamp: datetime = Field(default_factory=datetime.utcnow)
-    signal_type: str = Field(..., pattern="^(WIFI|BLE|GPS)$", description="Type of signal")
-    identifier: str = Field(..., description="BSSID, UUID, or 'gps'")
-    rssi: int | None = Field(None, description="Signal strength (dBm) for Wi-Fi/BLE")
+    signal_type: str = Field(..., pattern="^(GPS)$", description="Type of signal")
+    identifier: str = Field(..., description="'gps'")
     distance: float | None = Field(None, description="Distance error (meters) for GPS")
     accuracy: float | None = Field(None, description="Reported accuracy for GPS")
     student_id: str | None = Field(None, description="Student who generated this sample")
@@ -152,10 +143,6 @@ class CalibrationSession(BaseModel):
     sample_count: int = Field(default=0, description="Total samples collected")
 
     # Suggested thresholds (computed from samples)
-    suggested_wifi_rssi_min: int | None = Field(
-        None, description="Suggested Wi-Fi RSSI minimum (dBm)"
-    )
-    suggested_ble_rssi_min: int | None = Field(None, description="Suggested BLE RSSI minimum (dBm)")
     suggested_gps_radius: int | None = Field(None, description="Suggested GPS radius (meters)")
 
     # Notes
@@ -174,8 +161,6 @@ class CalibrationDataResponse(BaseModel):
     total_sessions: int = Field(default=0)
 
     # Analytics
-    wifi_rssi_range: dict[str, int] | None = Field(None, description="Min/max RSSI observed")
-    ble_rssi_range: dict[str, int] | None = None
     gps_accuracy_range: dict[str, float] | None = None
 
 
@@ -207,12 +192,8 @@ class TrustThresholdConfig(BaseModel):
     # Signal-specific thresholds
     gps_geofence_radius_meters: int | None = Field(None, ge=10, le=1000)
     gps_max_accuracy_meters: int | None = Field(None, ge=5, le=200)
-    wifi_rssi_min_dbm: int | None = Field(None, ge=-100, le=-30)
-    ble_rssi_threshold_dbm: int | None = Field(None, ge=-100, le=-30)
 
     # Feature flags
-    require_wifi: bool = Field(default=True, description="If true, reject without Wi-Fi signal")
-    require_ble: bool = Field(default=False, description="If true, reject without BLE signal")
     require_gps: bool = Field(default=True, description="If true, reject without GPS signal")
 
     # Calibration

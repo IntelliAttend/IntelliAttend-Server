@@ -14,7 +14,7 @@ v5.3.2 Changes
 
 import logging
 
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 from fastapi.responses import JSONResponse
 
 from app.core.config import settings
@@ -81,11 +81,13 @@ async def mock_scan_test(
 
 
 @router.post("/submit", response_model=AttendanceSubmissionResponse)
-@limiter.limit("1/10seconds")  # Prevents client-side spamming
+# Identity-bound rate limit — keyed by the caller's JWT fingerprint, NOT
+# their network IP. This solves the dorm-NAT problem where 500 students
+# share one egress IP and one spammer would otherwise lock everyone out.
+@limiter.limit("1/10seconds")
 async def submit_attendance(
     request: Request,
     submission: AttendanceSubmissionRequest,
-    background_tasks: BackgroundTasks,
     session_service: SessionService = Depends(get_session_service),
     device_service: DeviceService = Depends(get_device_service),
     attendance_service: AttendanceService = Depends(get_attendance_service),
@@ -114,10 +116,11 @@ async def submit_attendance(
     try:
         # ── 0. IDENTITY BINDING ────────────────────────────────────────────────
         if submission.student_id != current_user.id:
+            from app.core.errors import AttendanceErrorCode
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail={
-                    "error_code": "IDENTITY_MISMATCH",
+                    "error_code": AttendanceErrorCode.IDENTITY_MISMATCH,
                     "message": "Cannot submit attendance for another student",
                 },
             )
@@ -143,7 +146,8 @@ async def submit_attendance(
         # the Redis-cached session context — never hardcoded None.
         fast_check = await attendance_service.validate_fast_path(
             session_id=submission.session_id,
-            qr_token=submission.qr_token,
+            qr_payload=submission.qr_payload,
+            qr_signature=submission.qr_signature,
             scan_timestamp=submission.timestamp,
             ingress_timestamp=ingress_time,
         )
@@ -179,12 +183,12 @@ async def submit_attendance(
             "trust_qr_valid": True,
             "location_data": {
                 "gps": {
-                    "latitude": submission.gps_coords.lat,
-                    "longitude": submission.gps_coords.lng,
-                    "accuracy": submission.gps_coords.acc,
+                    "latitude": submission.gps_latitude,
+                    "longitude": submission.gps_longitude,
+                    "accuracy": submission.gps_accuracy,
                 }
             },
-            "device_fid": submission.device_fingerprint_hash,
+            "device_fid": submission.device_fingerprint,
             "is_offline": submission.is_offline or False,
             # Threading original scan timestamp so the worker can enforce the
             # elapsed-time guard and reject stale replays at commit time.
@@ -200,15 +204,6 @@ async def submit_attendance(
 
         await CommitQueueService.enqueue_commit(commit_payload)
 
-        # ── 6. TELEMETRY (fire-and-forget, non-blocking) ──────────────────────
-        background_tasks.add_task(
-            telemetry.publish_attendance_event,
-            submission.session_id,
-            submission.student_id,
-            current_user.name,
-            fast_check["room_id"],
-        )
-
         return AttendanceSubmissionResponse(
             success=True,
             message="Attendance verification successful",
@@ -222,9 +217,10 @@ async def submit_attendance(
         raise
     except Exception as e:
         logger.exception("Unexpected error during attendance submission: %s", e)
+        from app.core.errors import AttendanceErrorCode
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail={"error_code": "INTERNAL_ERROR", "message": str(e)},
+            detail={"error_code": AttendanceErrorCode.INTERNAL_ERROR, "message": str(e)},
         )
 
 

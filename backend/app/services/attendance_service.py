@@ -94,7 +94,8 @@ class AttendanceService:
 
         if user_doc.exists:
             user_data = user_doc.to_dict()
-            if user_data.get("status") == "BLOCKED":
+            unified = user_data.get("account_status") or user_data.get("status")
+            if unified == "BLOCKED":
                 blocked_reason = user_data.get(
                     "blocked_reason", "Account suspended by administrator."
                 )
@@ -103,10 +104,11 @@ class AttendanceService:
                     student_id,
                     blocked_reason,
                 )
+                from app.core.errors import AttendanceErrorCode
                 raise HTTPException(
                     status_code=status.HTTP_403_FORBIDDEN,
                     detail={
-                        "error_code": "ACCOUNT_BLOCKED",
+                        "error_code": AttendanceErrorCode.ACCOUNT_BLOCKED,
                         "message": "Your account has been suspended. Please contact administration.",
                         "reason": blocked_reason,
                     },
@@ -131,10 +133,11 @@ class AttendanceService:
             logger.warning(
                 "Duplicate attendance attempt: student=%s, session=%s", student_id, session_id
             )
+            from app.core.errors import AttendanceErrorCode
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,
                 detail={
-                    "error_code": "DUPLICATE_ATTENDANCE",
+                    "error_code": AttendanceErrorCode.DUPLICATE_ATTENDANCE,
                     "message": "Attendance already marked",
                 },
             )
@@ -219,11 +222,7 @@ class AttendanceService:
             "trust_score": trust_result["score"],
             "trust_qr_score": trust_result.get("trust_qr_score", 0),
             "trust_gps_score": trust_result.get("trust_gps_score", 0),
-            "trust_wifi_score": trust_result.get("trust_wifi_score", 0),
-            "trust_ble_score": trust_result.get("trust_ble_score", 0),
             "trust_gps_distance": trust_result.get("trust_gps_distance"),
-            "trust_wifi_bssid": trust_result.get("trust_wifi_bssid"),
-            "trust_ble_beacons_matched": trust_result.get("trust_ble_beacons_matched"),
             "trust_flags": trust_flags,
             "device_fid": device_fid,
             "location_validation_valid": trust_result.get("location_validation_valid"),
@@ -239,10 +238,6 @@ class AttendanceService:
                     "location_gps_latitude": gps.get("latitude"),
                     "location_gps_longitude": gps.get("longitude"),
                     "location_gps_accuracy": gps.get("accuracy"),
-                    "location_wifi_bssid": location_data.get("wifi", {}).get("bssid"),
-                    "location_bluetooth_beacons": [
-                        b.get("uuid") for b in location_data.get("ble", []) if b.get("uuid")
-                    ],
                 }
             )
 
@@ -259,7 +254,7 @@ class AttendanceService:
             reactive_ref = (
                 firestore_db.collection("ActiveSessions")
                 .document(session_id)
-                .collection("attendees")
+                .collection("Attendance")
                 .document(student_id)
             )
 
@@ -267,6 +262,7 @@ class AttendanceService:
             await reactive_ref.set(
                 {
                     "student_id": student_id,
+                    "studentId": student_id,
                     "status": "PRESENT",
                     "timestamp": FS_TIMESTAMP,
                     "trust_score": trust_result["score"],
@@ -284,7 +280,8 @@ class AttendanceService:
     async def validate_fast_path(
         self,
         session_id: str,
-        qr_token: str,
+        qr_payload: str,
+        qr_signature: str,
         scan_timestamp: int,
         ingress_timestamp: float | None = None,
     ) -> dict[str, Any]:
@@ -301,10 +298,11 @@ class AttendanceService:
             logger.warning(
                 f"No secret found for session {session_id} - Potential hack or expired cache"
             )
+            from app.core.errors import AttendanceErrorCode
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail={
-                    "error_code": "SESSION_NOT_FOUND",
+                    "error_code": AttendanceErrorCode.SESSION_NOT_FOUND,
                     "message": "The session secret has expired or is invalid.",
                 },
             )
@@ -312,21 +310,35 @@ class AttendanceService:
         secret = cache_data["secret"]
         room_id = cache_data["room_id"]
 
-        # 2. Cryptographic Verification (Phase 4: Math-First)
-        # Compare against ingress_time (Fairness)
-        result = TokenValidator.validate_qr_token(
-            qr_payload=qr_token,
-            scan_timestamp=(scan_timestamp // 1000) if scan_timestamp else None,
-            secret_key=secret,
-            ingress_timestamp=ingress_timestamp,
+        # 2. Protocol-Aware Verification (Golden Contract Aligned)
+        # Reconstruct full token string for internal validator or validate directly
+        full_token = f"IATT::{qr_payload}::{qr_signature}"
+        
+        from app.services.active_sessions_service import ActiveSessionsService
+        
+        qr_valid, error_msg, active_data = await ActiveSessionsService.validate_token_against_session(
+            token=full_token, session_id=session_id
         )
 
-        if not result.is_valid:
-            logger.warning(f"QR MATH FAILED: {result.error_message}")
+        if not qr_valid:
+            logger.warning(f"QR VALIDATION FAILED: {error_msg}")
+            from app.core.errors import AttendanceErrorCode
+            
+            # Map error messages to Enums
+            error_code = AttendanceErrorCode.INVALID_QR
+            if "expired" in (error_msg or "").lower():
+                error_code = AttendanceErrorCode.TOKEN_EXPIRED
+            elif "signature" in (error_msg or "").lower():
+                error_code = AttendanceErrorCode.INVALID_SIGNATURE
+                
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
-                detail={"error_code": result.error_code, "message": result.error_message},
+                detail={"error_code": error_code, "message": error_msg or "Invalid QR code"},
             )
+
+        # Build a synthetic ValidationResult for compatibility with background commit
+        from app.services.token_validator import ValidationResult
+        result = ValidationResult(is_valid=True, details={"session_id": session_id})
 
         # Result: If math passes, the data is 100% authentic (Phase 4.4)
         # Return the full cached session context so the background commit
@@ -346,23 +358,6 @@ class AttendanceService:
                 "floor_id": cache_data.get("floor_id"),
             },
         }
-
-    async def finalize_attendance_workflow(
-        self,
-        student_id: str,
-        session_id: str,
-        room_id: str,
-        trust_qr_valid: bool,
-        location_data: dict[str, Any],
-        device_fid: str,
-        is_offline: bool,
-        integrity_verdict: dict[str, Any] | None = None,
-        firebase_uid: str | None = None,
-    ):
-        """
-        Step 5: The Background Commit (The Illusion of Speed)
-        Performs the heavy lifting: duplicate checks, profile verification, and record creation.
-        """
 
     async def finalize_attendance_workflow(
         self,
@@ -561,9 +556,17 @@ class AttendanceService:
         Unified entry point following the 5-step Silver Bullet workflow.
         """
         # FAST PATH (Phase 4.3)
+        parts = qr_token.strip().split("::")
+        if len(parts) != 3:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail={"error_code": "INVALID_TOKEN_FORMAT", "message": "Expected IATT::<payload>::<signature>"},
+            )
+        _, qr_payload, qr_signature = parts
         fast_check = await self.validate_fast_path(
             session_id=session_id,
-            qr_token=qr_token,
+            qr_payload=qr_payload,
+            qr_signature=qr_signature,
             scan_timestamp=scan_timestamp,
             ingress_timestamp=ingress_timestamp,
         )

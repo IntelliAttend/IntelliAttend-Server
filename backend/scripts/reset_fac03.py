@@ -15,7 +15,7 @@ async def reset_specific_faculty(target_id: str):
 
     try:
         # 1. Verify existence in 'faculty' collection
-        fac_ref = db.collection("faculty").document(target_id)
+        fac_ref = db.collection("faculties").document(target_id)
         fac_doc = await fac_ref.get()
 
         if not fac_doc.exists:
@@ -44,7 +44,7 @@ async def reset_specific_faculty(target_id: str):
         print(f"✅ Cleaned 'users' record for {target_id}")
 
         # 4. Apply reset to 'faculty' collection
-        await db.collection("faculty").document(target_id).set(reset_payload, merge=True)
+        await db.collection("faculties").document(target_id).set(reset_payload, merge=True)
         print(f"✅ Cleaned 'faculty' profile for {target_id}")
 
         # 5. Clear any old OTPs or attendance records for this test

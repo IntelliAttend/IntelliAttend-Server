@@ -24,7 +24,12 @@ from app.schemas.admin_schema import (
     SubjectCreate,
     SubstitutionRequest,
 )
-from app.schemas.security_schema import ForceClearRequest, RevokeUserSessionRequest
+from app.schemas.security_schema import (
+    AdminPasswordResetRequest,
+    ForceClearRequest,
+    RevokeDeviceRequest,
+    RevokeUserSessionRequest,
+)
 from app.services.admin_service import AdminService
 from app.services.auth_service import AuthService  # For role checking if needed
 
@@ -96,7 +101,7 @@ async def list_faculty(limit: int = 100, current_user: Any = Depends(get_current
 
 @router.post("/infrastructure/rooms", response_model=dict[str, str])
 async def register_room(data: RoomOnboarding):
-    """Register a room with full infrastructure (WiFi/BLE)"""
+    """Register a room with basic details"""
     try:
         room_id = await AdminService.register_room_complete(data)
         return {"success": "True", "room_id": room_id}
@@ -280,23 +285,50 @@ async def revoke_user_session(
     """
     Admin Action: Immediately revoke ALL active tokens for a specific user.
 
+    If firebase_uid is null (user never logged in), this sets account_locked=True
+    in Firestore so their first login attempt will be rejected.
+
     Unlike 'force-clear-device' (which wipes hardware binding), this endpoint
     ONLY kills the active session. The device binding remains intact so the
     user can log back in normally after the issue is resolved.
-
-    Use cases:
-    - Admin sees suspicious login and wants to force re-authentication.
-    - Security incident where tokens may have been compromised.
-    - Complement to the automated Action Engine for manual override.
     """
     if current_user.role not in ["admin", "super_admin"]:
         raise HTTPException(status_code=403, detail="Admin privileges required.")
 
+    from app.core.firebase import SERVER_TIMESTAMP, db
     from app.services.audit_service import AuditService
     from app.services.token_blacklist_service import TokenBlacklistService
 
-    # Set the Redis kill switch for this Firebase UID
-    await TokenBlacklistService.revoke_all_user_tokens(uid=data.firebase_uid)
+    if data.firebase_uid:
+        # User has logged in before — kill active sessions via Redis
+        await TokenBlacklistService.revoke_all_user_tokens(uid=data.firebase_uid)
+        message = (
+            f"All active tokens for user '{data.user_id}' have been revoked. "
+            "They will receive a 401 on their next API call and must log in again."
+        )
+    else:
+        # User has NEVER logged in — no sessions to revoke.
+        # Set account_locked so their first login attempt is rejected.
+        target_id = data.user_id.strip().lower()
+        user_ref = db.collection("users").document(target_id)
+        user_doc = await user_ref.get()
+
+        if not user_doc.exists:
+            raise HTTPException(status_code=404, detail=f"User '{data.user_id}' not found.")
+
+        await user_ref.update(
+            {
+                "account_locked": True,
+                "locked_at": SERVER_TIMESTAMP,
+                "locked_reason": data.reason,
+                "locked_by": current_user.id,
+                "updated_at": SERVER_TIMESTAMP,
+            }
+        )
+        message = (
+            f"User '{data.user_id}' has never logged in (no active sessions). "
+            f"Account locked to prevent first login. Reason: {data.reason}"
+        )
 
     # Audit trail
     await AuditService.log_action(
@@ -311,13 +343,156 @@ async def revoke_user_session(
         },
     )
 
+    return {"success": True, "message": message}
+
+
+@router.post("/recovery/revoke-device")
+async def revoke_device(
+    data: RevokeDeviceRequest, current_user: Any = Depends(get_current_user)
+):
+    """
+    Admin Action: Revoke a specific device for a user.
+
+    Sets device_status to REVOKED in the user's device record and
+    forces the student app to log out on its next Firestore listener sync.
+    The student's other devices remain unaffected.
+    """
+    if current_user.role not in ["admin", "super_admin"]:
+        raise HTTPException(status_code=403, detail="Admin privileges required.")
+
+    from app.core.firebase import SERVER_TIMESTAMP, db
+    from app.services.audit_service import AuditService
+
+    target_id = data.user_id.strip().lower()
+    user_ref = db.collection("users").document(target_id)
+    user_doc = await user_ref.get()
+
+    if not user_doc.exists:
+        raise HTTPException(status_code=404, detail=f"User '{data.user_id}' not found.")
+
+    user_data = user_doc.to_dict()
+    devices = user_data.get("devices", [])
+
+    target_found = False
+    for device in devices:
+        if device.get("fingerprint") == data.device_fingerprint:
+            device["device_status"] = "REVOKED"
+            device["revoked_at"] = SERVER_TIMESTAMP
+            device["revoked_by"] = current_user.id
+            device["revoke_reason"] = data.reason
+            target_found = True
+            break
+
+    if not target_found:
+        raise HTTPException(
+            status_code=404,
+            detail=f"Device fingerprint '{data.device_fingerprint}' not found for user '{data.user_id}'.",
+        )
+
+    await user_ref.update({
+        "devices": devices,
+        "updated_at": SERVER_TIMESTAMP,
+    })
+
+    await AuditService.log_action(
+        actor_id=current_user.id,
+        action_type="ADMIN_DEVICE_REVOCATION",
+        resource="AUTH",
+        resource_id=data.user_id,
+        details={
+            "device_fingerprint": data.device_fingerprint,
+            "reason": data.reason,
+            "actor": current_user.id,
+        },
+    )
+
     return {
         "success": True,
-        "message": (
-            f"All active tokens for user '{data.user_id}' have been revoked. "
-            "They will receive a 401 on their next API call and must log in again."
-        ),
+        "message": f"Device '{data.device_fingerprint}' revoked for user '{data.user_id}'.",
     }
+
+
+@router.post("/recovery/reset-user-password")
+async def reset_user_password(
+    data: AdminPasswordResetRequest, current_user: Any = Depends(get_current_user)
+):
+    """
+    Admin Action: Reset a user's password.
+
+    If the user has been migrated to Firebase Auth (firebase_uid exists),
+    the password is updated directly via Firebase Admin SDK — Firebase Auth
+    becomes the single source of truth.
+
+    If the user has NOT been migrated (firebase_uid is null), the PBKDF2
+    hash is updated in Firestore as usual. The JIT migration will pick it
+    up on the user's first login.
+    """
+    if current_user.role not in ["admin", "super_admin"]:
+        raise HTTPException(status_code=403, detail="Admin privileges required.")
+
+    from google.cloud.firestore import DELETE_FIELD
+
+    from app.core.firebase import SERVER_TIMESTAMP, db
+    from app.core.security import get_password_hash
+    from app.services.audit_service import AuditService
+
+    target_id = data.user_id.strip().lower()
+    user_ref = db.collection("users").document(target_id)
+    user_doc = await user_ref.get()
+
+    if not user_doc.exists:
+        raise HTTPException(status_code=404, detail=f"User '{data.user_id}' not found.")
+
+    user_data = user_doc.to_dict()
+    firebase_uid = user_data.get("firebase_uid")
+
+    if firebase_uid:
+        # Firebase Auth is the source of truth — update there directly.
+        try:
+            from firebase_admin import auth as firebase_auth
+
+            firebase_auth.update_user(firebase_uid, password=data.new_password)
+        except Exception as e:
+            raise HTTPException(
+                status_code=500,
+                detail=f"Failed to update Firebase Auth password: {str(e)}",
+            )
+
+        # Remove legacy password_hash from Firestore (single source of truth)
+        await user_ref.update(
+            {
+                "password_hash": DELETE_FIELD,
+                "updated_at": SERVER_TIMESTAMP,
+            }
+        )
+        message = f"Password for user '{data.user_id}' updated in Firebase Auth."
+    else:
+        # User not yet migrated — update Firestore hash. JIT migration will use it.
+        hashed = get_password_hash(data.new_password)
+        await user_ref.update(
+            {
+                "password_hash": hashed,
+                "updated_at": SERVER_TIMESTAMP,
+            }
+        )
+        message = (
+            f"Password for user '{data.user_id}' updated in Firestore. "
+            "Will be migrated to Firebase Auth on next login."
+        )
+
+    await AuditService.log_action(
+        actor_id=current_user.id,
+        action_type="ADMIN_PASSWORD_RESET",
+        resource="AUTH",
+        resource_id=target_id,
+        details={
+            "firebase_uid": firebase_uid,
+            "updated_via": "firebase_auth" if firebase_uid else "firestore_hash",
+            "actor": current_user.id,
+        },
+    )
+
+    return {"success": True, "message": message}
 
 
 @router.post("/recovery/unblock-user")
@@ -363,4 +538,69 @@ async def unblock_user(data: ForceClearRequest, current_user: Any = Depends(get_
     return {
         "success": True,
         "message": f"User '{data.user_id}' has been reinstated to ACTIVE status.",
+    }
+
+
+@router.post("/maintenance/sweep-expired-sessions")
+async def sweep_expired_sessions(current_user: Any = Depends(get_current_user)):
+    """
+    Close zombie sessions that exceed their scheduled duration.
+
+    Queries all ActiveSessions with status="active" and closes any
+    that have been running longer than MAX_DURATION_MINUTES (default 180).
+
+    Idempotent — safe to call from Cloud Scheduler every 10 minutes.
+    Designed to catch sessions where auto-end didn't fire because
+    attendance never reached 100%.
+    """
+    if current_user.role not in ["admin", "super_admin"]:
+        raise HTTPException(status_code=403, detail="Admin privileges required.")
+
+    MAX_DURATION_MINUTES = 180
+    from datetime import UTC, datetime, timedelta
+
+    from app.core.firebase import db
+    from app.services.active_sessions_service import ActiveSessionsService
+    from app.services.audit_service import AuditService
+
+    cutoff = datetime.now(UTC) - timedelta(minutes=MAX_DURATION_MINUTES)
+    closed = 0
+    errors = 0
+
+    query = db.collection("ActiveSessions").where("status", "==", "active")
+    async for doc in query.stream():
+        data = doc.to_dict()
+        ignited = data.get("ignited_at")
+        if not ignited:
+            continue
+        if isinstance(ignited, datetime):
+            ignited_ts = ignited
+        else:
+            continue
+
+        if ignited_ts < cutoff:
+            session_id = doc.id
+            try:
+                await ActiveSessionsService.end_active_session(session_id)
+                await AuditService.log_action(
+                    actor_id="system",
+                    action_type="SYSTEM_SWEEP_EXPIRED",
+                    resource="SESSION",
+                    resource_id=session_id,
+                    details={
+                        "reason": "Session exceeded max duration",
+                        "ignited_at": ignited_ts.isoformat(),
+                        "duration_minutes": (datetime.now(UTC) - ignited_ts).total_seconds() // 60,
+                    },
+                )
+                closed += 1
+            except Exception as e:
+                logger.error("Sweep failed for session %s: %s", session_id, e)
+                errors += 1
+
+    return {
+        "success": True,
+        "sessions_closed": closed,
+        "errors": errors,
+        "message": f"Closed {closed} zombie sessions ({errors} errors).",
     }

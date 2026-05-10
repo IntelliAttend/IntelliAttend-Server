@@ -27,9 +27,12 @@ def test_timestamp_validation_scenario():
     print("\n📱 Scenario: Student scans QR 3 seconds after generation")
     print("-" * 60)
 
+    TEST_SECRET = "test-secret-key-for-timestamp-validation"
+
     # Generate token
     token_data = TokenGenerator.generate_token(
         session_id="test_session_123",
+        session_secret=TEST_SECRET,
         class_id="CS101",
         room_id="A201",
         subject_id="Data Structures",
@@ -46,7 +49,7 @@ def test_timestamp_validation_scenario():
 
     # Test Case 1: Scan immediately (0 seconds old)
     print("\n🔍 Test 1: Scan immediately (0s old)")
-    is_valid, payload, error = TokenGenerator.validate_token(qr_token)
+    is_valid, payload, error = TokenGenerator.validate_token(qr_token, TEST_SECRET)
     print(f"   Result: {'✅ VALID' if is_valid else '❌ INVALID'}")
     if error:
         print(f"   Error: {error}")

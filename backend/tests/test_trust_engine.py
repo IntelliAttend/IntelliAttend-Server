@@ -25,55 +25,53 @@ from app.services.trust_engine import TrustEngine
 @pytest.mark.asyncio
 async def test_trust_engine_scenarios():
     print("=" * 60)
-    print("Testing Trust Engine (PRD Section 6)")
+    print("Testing Trust Engine (QR + GPS only)")
     print("=" * 60)
 
     expected_context = {
         "latitude": 17.5563,
         "longitude": 78.5616,
-        "registered_wifis": [{"bssid": "00:11:22:33:44:55", "rssi_profile": {"min": -75}}],
-        "registered_beacons": [{"uuid": "beacon_001", "rssi_profile": {"min": -85}}],
     }
 
-    # Scenario 1: Perfect Presence (Score 100)
-    print("\n🟢 Scenario 1: Perfect Presence (Registered Hardware)")
+    # Scenario 1: Perfect Presence (QR=50 + GPS=40 = 90)
+    print("\n🟢 Scenario 1: Perfect Presence (Valid QR + Accurate GPS)")
     proximity_perfect = {
         "gps": {"latitude": 17.55631, "longitude": 78.56161, "accuracy": 10},
-        "wifi": {"bssid": "00:11:22:33:44:55", "rssi": -50},
-        "ble": [{"id": "beacon_001", "rssi": -60}],
     }
     result = await TrustEngine.evaluate_trust(True, proximity_perfect, expected_context)
     print(f"   Score: {result['score']}/100 | Status: {result['status']}")
-    assert result["score"] == 100
+    assert result["score"] == 90  # QR(50) + GPS(40)
     assert result["status"] == "ACCEPT"
 
-    # Scenario 2: Unregistered Hardware (Score 20)
-    print("\n🔴 Scenario 2: Unregistered Hardware (Correct BSSID but not in registry)")
-    proximity_wrong = {"wifi": {"bssid": "FF:FF:FF:FF:FF:FF", "rssi": -50}}
-    result = await TrustEngine.evaluate_trust(True, proximity_wrong, expected_context)
+    # Scenario 2: Invalid QR, Valid GPS (Score 40 → FLAG, marked for review)
+    print("\n🔴 Scenario 2: Invalid QR, Valid GPS")
+    proximity_no_qr = {
+        "gps": {"latitude": 17.55631, "longitude": 78.56161, "accuracy": 10},
+    }
+    result = await TrustEngine.evaluate_trust(False, proximity_no_qr, expected_context)
     print(f"   Score: {result['score']}/100 | Status: {result['status']}")
-    assert result["score"] == 50  # Only QR
-    assert result["status"] == "ACCEPT"  # QR alone (50) is enough for ACCEPT in this version?
-    # Actually, check if 50 is ACCEPT or REJECT.
-    # Usually < 70 is REJECT but let's check config.
+    assert result["score"] == 40  # GPS only
+    assert result["status"] == "FLAG"  # QR missing → flagged for review
 
-    # Scenario 6: Calibration Mode (Weak signals but ACCEPT)
-    print("\n🟠 Scenario 6: Calibration Mode (Weak signals, but always ACCEPT)")
+    # Scenario 3: Valid QR, No GPS (Score 50)
+    print("\n🟡 Scenario 3: Valid QR, No GPS data")
+    result = await TrustEngine.evaluate_trust(True, {}, expected_context)
+    print(f"   Score: {result['score']}/100 | Status: {result['status']}")
+    assert result["score"] == 50  # QR only
+    assert result["status"] == "FLAG"  # QR alone without GPS is flagged
+
+    # Scenario 4: Calibration Mode (always ACCEPT regardless of score)
+    print("\n🟠 Scenario 4: Calibration Mode")
     context_calib = expected_context.copy()
     context_calib["calibration_mode"] = True
     proximity_weak = {
-        "gps": {"latitude": 18.0, "longitude": 79.0, "accuracy": 100},  # Far away
-        "wifi": {"bssid": "00:11:22:33:44:55", "rssi": -95},  # Very weak
+        "gps": {"latitude": 18.0, "longitude": 79.0, "accuracy": 100},
     }
     result = await TrustEngine.evaluate_trust(True, proximity_weak, context_calib)
-    print(
-        f"   Score: {result['score']}/100 | Status: {result['status']} (Expected ACCEPT due to Calibration)"
-    )
+    print(f"   Score: {result['score']}/100 | Status: {result['status']}")
     print(f"   Flags: {result['flags']}")
     assert result["status"] == "ACCEPT"
     assert "CALIBRATION_MODE" in result["flags"]
-
-    print("\n✅ Phase 2 Trust Engine tests passed!")
 
     print("\n✅ Trust Engine tests passed!")
 

@@ -184,7 +184,7 @@ See `/backend/app/repositories/` for implementations.
 - **HTTPS/TLS Encryption**
 - **Biometric Verification** before QR scanning
 - **Replay Attack Prevention** (7-second token expiration)
-- **Multi-Factor Validation** (weighted trust scoring: GPS + WiFi + BLE + QR)
+- **Multi-Factor Validation** (weighted trust scoring: GPS + QR)
 - **Device Binding** with fingerprint verification
 - **Security Audit Logging**
 

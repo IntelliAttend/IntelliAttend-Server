@@ -22,7 +22,7 @@ async def cleanup_test_faculty():
         print("✅ Deleted from 'users' collection.")
 
         # Delete from 'faculty' collection
-        faculty_ref = db.collection("faculty").document(faculty_id)
+        faculty_ref = db.collection("faculties").document(faculty_id)
         await faculty_ref.delete()
         print("✅ Deleted from 'faculty' collection.")
 

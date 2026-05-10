@@ -22,7 +22,7 @@ async def run_full_faculty_test():
         # STEP 0: PRE-REQUISITE - Create Faculty Profile in 'faculty' collection
         # (In real world, this is done by Admin via CSV/Portal)
         print(f"\n[Step 0] Pre-seeding faculty profile for {faculty_id}...")
-        await db.collection("faculty").document(faculty_id).set(
+        await db.collection("faculties").document(faculty_id).set(
             {
                 "id": faculty_id,
                 "name": "Test Faculty 99",

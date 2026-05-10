@@ -20,7 +20,6 @@ tracer = trace.get_tracer(__name__)
 class TrustEngine:
     """
     Computes trust score based on GPS Geofence and Dynamic QR signals (v3.2).
-    Wi-Fi and Bluetooth signals are ignored in this version.
     """
 
     @staticmethod
@@ -48,8 +47,7 @@ class TrustEngine:
         integrity_verdict: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         """
-        Main orchestrator for trust scoring (REFACTORED - thin orchestrator)
-        Delegates to focused evaluation methods
+        Main orchestrator for trust scoring (REFACTORED - focus on QR and GPS)
         """
         total_score = 0
         breakdown = {}
@@ -84,9 +82,14 @@ class TrustEngine:
         total_score += qr_score
         total_score += gps_result["score"]
 
+        # Attestation bypass penalty: reduce trust score when Play Integrity
+        # was unreachable — flags the record for audit review.
+        if "ATTESTATION_BYPASSED" in flags:
+            total_score = max(0, total_score - 10)
+
         # Determine final status
         status = cls._determine_status(
-            total_score, calibration_mode, location_validation, integrity_verdict
+            total_score, calibration_mode, location_validation, integrity_verdict, flags
         )
 
         if calibration_mode:
@@ -134,10 +137,6 @@ class TrustEngine:
                     if gps_data
                     else {}
                 ),
-                wifi_bssid=None,
-                ble_samples=[],
-                require_wifi=False,
-                require_ble=False,
             )
         except Exception as e:
             logger.error("Location validation failed: %s", e)
@@ -164,52 +163,54 @@ class TrustEngine:
         location_validation: dict[str, Any] | None,
     ) -> dict[str, Any]:
         """
-        Evaluate GPS signal
-
-        Returns:
-            {"score": int, "breakdown": dict, "flags": list}
+        Evaluate GPS signal with Smart Zones (v6.0):
+        - Inner Zone (<15m): 100 points
+        - Buffer Zone (15m-40m): 60 points + flag
+        - Outer Zone (>40m): 0 points
         """
         gps_data = proximity_data.get("gps")
         if not gps_data:
-            return {"score": 0, "breakdown": {"trust_gps_score": 0}, "flags": []}
+            return {"score": 0, "breakdown": {"trust_gps_score": 0}, "flags": ["MISSING_GPS"]}
 
         flags = []
         breakdown = {}
+        score = 0
 
-        # Use hierarchical validation if available
-        if location_validation:
-            campus_layer = location_validation.get("layers", {}).get("campus", {})
-            campus_valid = campus_layer.get("valid", False)
+        # Accuracy check
+        accuracy = gps_data.get("accuracy", 0)
+        if accuracy > settings.GPS_MAX_ACCURACY_METERS:
+            flags.append("LOW_GPS_ACCURACY")
 
-            if campus_valid:
-                score = settings.POINTS_GPS
-                breakdown["trust_gps_distance"] = campus_layer.get("distance_from_center", 0)
-            else:
-                score = 0
-                flags.append("GPS_OUTSIDE_CAMPUS")
-
-            # Check accuracy
-            if gps_data.get("accuracy", 0) > settings.GPS_MAX_ACCURACY_METERS:
-                flags.append("LOW_GPS_ACCURACY")
-
-        # Fallback to simple distance check
-        elif expected_context.get("latitude"):
+        # 1. Distance Calculation
+        dist = 99999
+        if expected_context.get("latitude"):
             dist = cls.calculate_distance(
                 gps_data["latitude"],
                 gps_data["longitude"],
                 expected_context["latitude"],
                 expected_context["longitude"],
             )
-            breakdown["trust_gps_distance"] = round(dist, 2)
+        
+        breakdown["trust_gps_distance"] = round(dist, 2)
 
-            if dist <= settings.GPS_GEOFENCE_RADIUS_METERS:
-                score = settings.POINTS_GPS
-                if gps_data.get("accuracy", 0) > settings.GPS_MAX_ACCURACY_METERS:
-                    flags.append("LOW_GPS_ACCURACY")
-            else:
-                score = 0
+        # 2. Smart Zone Scoring
+        if dist <= 15:
+            score = settings.POINTS_GPS  # Full points
+        elif dist <= 40:
+            score = int(settings.POINTS_GPS * 0.6)  # 60% points
+            flags.append("LOW_GEOPRECISION")
+            logger.info("⚠️ Medium Trust GPS: %s is %.2fm away (Accuracy: %.2fm)", 
+                        expected_context.get("student_id", "Unknown"), dist, accuracy)
         else:
             score = 0
+            flags.append("GPS_OUT_OF_BOUNDS")
+
+        # 3. Layered Validation (Campus check)
+        if location_validation:
+            campus_layer = location_validation.get("layers", {}).get("campus", {})
+            if not campus_layer.get("valid", False):
+                score = 0
+                flags.append("GPS_OUTSIDE_CAMPUS")
 
         breakdown["trust_gps_score"] = score
         return {"score": score, "breakdown": breakdown, "flags": flags}
@@ -227,6 +228,8 @@ class TrustEngine:
             flags.append("DEVICE_ROOTED")
         if not integrity_verdict.get("nonce_match", True):
             flags.append("INTEGRITY_NONCE_MISMATCH")
+        if integrity_verdict.get("attestation_bypassed", False):
+            flags.append("ATTESTATION_BYPASSED")
 
         return {"flags": flags}
 
@@ -236,6 +239,7 @@ class TrustEngine:
         calibration_mode: bool,
         location_validation: dict[str, Any] | None,
         integrity_verdict: dict[str, Any] | None = None,
+        flags: list[str] | None = None,
     ) -> str:
         """
         Determine final acceptance status
@@ -245,6 +249,7 @@ class TrustEngine:
             calibration_mode: Whether in calibration mode
             location_validation: Hierarchical validation result
             integrity_verdict: Play Integrity result
+            flags: Trust evaluation flags
 
         Returns:
             "ACCEPT" or "REJECT"
@@ -263,9 +268,15 @@ class TrustEngine:
         if location_validation and not location_validation.get("valid"):
             return "REJECT"
 
+        # GPS is mandatory for acceptance — missing GPS outside calibration
+        # mode indicates a spoofed or non-functional client.
+        flags = flags or []
+        if "MISSING_GPS" in flags:
+            return "FLAG"
+
         if total_score >= settings.TRUST_SCORE_ACCEPT:
             return "ACCEPT"
         elif total_score >= settings.TRUST_SCORE_FLAG:
-            return "ACCEPT"  # Accept with LOW_TRUST_SCORE flag
+            return "FLAG"
         else:
             return "REJECT"

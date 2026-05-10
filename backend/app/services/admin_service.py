@@ -276,7 +276,7 @@ class AdminService:
 
     @staticmethod
     async def register_room_complete(data: RoomOnboarding) -> str:
-        """Register a room with full infrastructure details"""
+        """Register a room with basic details"""
         import secrets
 
         # Generate a unique room secret for deterministic handshake (v4.1)
@@ -293,10 +293,6 @@ class AdminService:
                 "longitude": data.longitude,
                 "campus_id": data.institution_id,
             },
-            "infrastructure": {
-                "wifi_bssids": [b.lower() for b in data.wifi_bssids],
-                "bluetooth_beacons": data.ble_beacons,
-            },
             "room_secret": room_secret,
             "status": "active",
             "created_at": SERVER_TIMESTAMP,
@@ -304,21 +300,7 @@ class AdminService:
 
         await db.collection("rooms").document(data.room_id).set(room_data)
 
-        # Also register individual Wi-Fi APs for the Trust Engine
-        for bssid in data.wifi_bssids:
-            wifi_doc = {
-                "display_name": f"{data.room_id} AP",
-                "ssid": "IntelliAttend_WiFi",
-                "bssid": bssid.lower(),
-                "room_id": data.room_id,
-                "status": "ACTIVE",
-                "created_at": SERVER_TIMESTAMP,
-            }
-            await db.collection("infrastructure_wifi").document(bssid.lower().replace(":", "")).set(
-                wifi_doc
-            )
-
-        logger.info(f"Room and infrastructure registered: {data.room_id}")
+        logger.info(f"Room registered: {data.room_id}")
 
     @staticmethod
     async def force_clear_device(identifier: str, actor_id: str, reason: str) -> bool:
@@ -433,28 +415,48 @@ class AdminService:
 
     @staticmethod
     async def get_snapshot() -> dict[str, Any]:
-        """Fetch a full snapshot of the enterprise hierarchy"""
-        snapshot = {
-            "campuses": [doc.to_dict() async for doc in db.collection("campuses").stream()],
-            "departments": [doc.to_dict() async for doc in db.collection("departments").stream()],
-            "blocks": [doc.to_dict() async for doc in db.collection("blocks").stream()],
-            "rooms": [doc.to_dict() async for doc in db.collection("rooms").stream()],
-            "sections": [doc.to_dict() async for doc in db.collection("sections").stream()],
-            "subjects": [doc.to_dict() async for doc in db.collection("subjects").stream()],
-            # list_documents is not available on AsyncCollectionReference in some versions or mapped differently
-            # For simplicity and correctness with AsyncClient, we stream and count
-            "students_count": len([d async for d in db.collection("students").stream()]),
-            "faculty_count": len(
-                [
-                    doc
-                    async for doc in db.collection("users")
-                    .where(filter=FieldFilter("role", "==", "faculty"))
-                    .stream()
-                ]
-            ),
-            "wifi_count": len([d async for d in db.collection("infrastructure_wifi").stream()]),
+        """Fetch a full snapshot of the enterprise hierarchy in parallel"""
+        import asyncio
+
+        # 1. Define list fetchers
+        async def fetch_collection(name: str):
+            docs = db.collection(name).stream()
+            return [doc.to_dict() async for doc in docs]
+
+        # 2. Define count fetchers (high-performance aggregations)
+        async def count_collection(name: str, filters: list = None):
+            query = db.collection(name)
+            if filters:
+                for f in filters:
+                    query = query.where(filter=f)
+            # count().get() returns a list with one item containing the count
+            aggregation = await query.count().get()
+            return aggregation[0][0].value
+
+        # 3. Execute all in parallel
+        tasks = [
+            fetch_collection("campuses"),
+            fetch_collection("departments"),
+            fetch_collection("blocks"),
+            fetch_collection("rooms"),
+            fetch_collection("sections"),
+            fetch_collection("subjects"),
+            count_collection("students"),
+            count_collection("users", [FieldFilter("role", "==", "faculty")]),
+        ]
+
+        results = await asyncio.gather(*tasks)
+
+        return {
+            "campuses": results[0],
+            "departments": results[1],
+            "blocks": results[2],
+            "rooms": results[3],
+            "sections": results[4],
+            "subjects": results[5],
+            "students_count": results[6],
+            "faculty_count": results[7],
         }
-        return snapshot
 
     @staticmethod
     async def list_students(limit: int = 100) -> list[dict]:

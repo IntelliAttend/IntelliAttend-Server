@@ -242,3 +242,131 @@ class DeviceService:
         from google.cloud.firestore import Increment
 
         await self.student_repo.update(student_id, {"rooted_device_warnings": Increment(1)})
+
+    @staticmethod
+    async def approve_device_change(request_id: str, admin_id: str) -> bool:
+        """
+        Approve a device change request.
+        Updates the request status and replaces the student's bound device fingerprint.
+        """
+        from app.core.firebase import db
+
+        request_ref = db.collection("device_change_requests").document(request_id)
+        request_doc = request_ref.get()
+
+        if not request_doc.exists:
+            raise ValueError(f"Device change request {request_id} not found")
+
+        request_data = request_doc.to_dict()
+        if request_data.get("status") != "pending":
+            raise ValueError(f"Request {request_id} is already {request_data.get('status')}")
+
+        student_id = request_data.get("student_id")
+        new_fingerprint = request_data.get("new_device_fingerprint")
+        new_device_metadata = request_data.get("new_device_metadata", {})
+
+        # Update the student's device binding
+        if student_id:
+            student_ref = db.collection("students").document(student_id)
+            student_update = {
+                "device_fingerprint": new_fingerprint,
+                "device_id": new_device_metadata.get("device_id"),
+                "device_metadata": new_device_metadata,
+                "account_status": "ACTIVE",
+            }
+            student_ref.update(student_update)
+
+        # Mark the request as approved
+        request_ref.update({
+            "status": "approved",
+            "resolved_by": admin_id,
+            "resolved_at": datetime.utcnow(),
+        })
+
+        logger.info("Device change approved: request=%s, student=%s, admin=%s", request_id, student_id, admin_id)
+        return True
+
+    @staticmethod
+    async def reject_device_change(request_id: str, admin_id: str, rejection_reason: str) -> bool:
+        """
+        Reject a device change request.
+        """
+        from app.core.firebase import db
+
+        request_ref = db.collection("device_change_requests").document(request_id)
+        request_doc = request_ref.get()
+
+        if not request_doc.exists:
+            raise ValueError(f"Device change request {request_id} not found")
+
+        request_data = request_doc.to_dict()
+        if request_data.get("status") != "pending":
+            raise ValueError(f"Request {request_id} is already {request_data.get('status')}")
+
+        request_ref.update({
+            "status": "rejected",
+            "resolved_by": admin_id,
+            "resolved_at": datetime.utcnow(),
+            "rejection_reason": rejection_reason,
+        })
+
+        student_id = request_data.get("student_id")
+        logger.info("Device change rejected: request=%s, student=%s, admin=%s, reason=%s",
+                     request_id, student_id, admin_id, rejection_reason)
+        return True
+
+    @staticmethod
+    async def get_device_history(student_id: str) -> list[dict]:
+        """
+        Retrieve the device audit trail for a specific student.
+        Returns a list of device change requests and resolutions.
+        """
+        from app.core.firebase import db
+
+        history = []
+
+        # Fetch device change requests
+        change_requests = (
+            db.collection("device_change_requests")
+            .where("student_id", "==", student_id)
+            .order_by("requested_at", direction="DESCENDING")
+            .stream()
+        )
+
+        for doc in change_requests:
+            data = doc.to_dict()
+            history.append({
+                "type": "device_change_request",
+                "request_id": doc.id,
+                "status": data.get("status"),
+                "reason": data.get("reason"),
+                "risk_level": data.get("risk_assessment", {}).get("risk_level"),
+                "requested_at": str(data.get("requested_at")),
+                "resolved_at": str(data.get("resolved_at")),
+                "resolved_by": data.get("resolved_by"),
+                "rejection_reason": data.get("rejection_reason"),
+                "new_device_metadata": data.get("new_device_metadata"),
+            })
+
+        # Fetch security audit events for this student
+        audit_logs = (
+            db.collection("security_audit_log")
+            .where("student_id", "==", student_id)
+            .where("event_type", "in", ["DEVICE_CHANGE_APPROVED", "DEVICE_CHANGE_REJECTED", "DEVICE_MISMATCH"])
+            .order_by("timestamp", direction="DESCENDING")
+            .limit(50)
+            .stream()
+        )
+
+        for doc in audit_logs:
+            data = doc.to_dict()
+            history.append({
+                "type": "audit_event",
+                "event_id": doc.id,
+                "event_type": data.get("event_type"),
+                "severity": data.get("severity"),
+                "timestamp": str(data.get("timestamp")),
+                "metadata": data.get("metadata"),
+            })
+
+        return history

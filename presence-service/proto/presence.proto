@@ -25,29 +25,12 @@ message PresenceRequest {
 
 message ProximityData {
   GPSData gps = 1;
-  repeated BLEData ble = 2;
-  repeated WiFiData wifi = 3;
 }
 
 message GPSData {
   double latitude = 1;
   double longitude = 2;
   double accuracy = 3;
-  int64 timestamp = 4;
-}
-
-message BLEData {
-  string uuid = 1;
-  int32 major = 2;
-  int32 minor = 3;
-  int32 rssi = 4;
-  int64 timestamp = 5;
-}
-
-message WiFiData {
-  string bssid = 1;
-  string ssid = 2;
-  int32 rssi = 3;
   int64 timestamp = 4;
 }
 

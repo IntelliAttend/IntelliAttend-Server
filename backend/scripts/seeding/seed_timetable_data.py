@@ -59,7 +59,7 @@ faculty_data = [
 ]
 
 for faculty in faculty_data:
-    db.collection("faculty").document(faculty["id"]).set(
+    db.collection("faculties").document(faculty["id"]).set(
         {
             "faculty_id": faculty["id"],
             "name": faculty["name"],

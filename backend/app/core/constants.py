@@ -3,7 +3,7 @@ Application constants for verification and system configuration
 """
 
 # Verification weights (must sum to 1.0)
-VERIFICATION_WEIGHTS = {"qr": 0.4, "ble": 0.3, "wifi": 0.2, "gps": 0.1}
+VERIFICATION_WEIGHTS = {"qr": 0.7, "gps": 0.3}
 
 
 # Attendance status
@@ -12,6 +12,15 @@ class AttendanceStatus:
     PENDING = "pending"
     FAILED = "failed"
     ABSENT = "absent"
+
+
+# User account status (unified — replaces ad-hoc 'status' + 'account_status' split)
+class AccountStatus:
+    PENDING_REGISTRATION = "PENDING_REGISTRATION"
+    ACTIVE = "ACTIVE"
+    LOCKED = "LOCKED"           # Device mismatch; needs reset
+    BLOCKED = "BLOCKED"         # Admin/security suspension
+    PENDING_RESET = "PENDING_RESET"
 
 
 # User roles
@@ -36,17 +45,9 @@ class SessionStatus:
 QR_TOKEN_PREFIX = "IATT"  # IntelliAttend Token
 QR_SEQUENCE_LENGTH = 6
 
-# BLE beacon configuration
-BLE_SCAN_TIMEOUT_SECONDS = 12
-BLE_MIN_RSSI = -90  # Minimum detectable signal
-BLE_MAX_RSSI = -30  # Maximum expected signal
-
 # GPS configuration
 GPS_ACCURACY_THRESHOLD_METERS = 50  # Required accuracy
 EARTH_RADIUS_METERS = 6371000  # For Haversine calculation
-
-# Wi-Fi configuration
-WIFI_MATCH_REQUIRED_FIELDS = ["ssid", "bssid"]
 
 # Error messages
 ERROR_MESSAGES = {

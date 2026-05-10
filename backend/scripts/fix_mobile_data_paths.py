@@ -57,7 +57,7 @@ async def fix_data():
     for entry in timetable_entries:
         # Create a deterministic ID to avoid duplicates
         doc_id = f"{fac_id}_{entry['day_of_week']}_{entry['subject_code']}"
-        await db.collection("timetables").document(doc_id).set(entry)
+        await db.collection("timetable_slots").document(doc_id).set(entry)
 
     print(f"✅ Timetable for {fac_id} populated.")
 

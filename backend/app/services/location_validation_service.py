@@ -6,9 +6,8 @@ Implements cascading validation:
 1. Campus Polygon → REJECT if outside
 2. Building Boundary → FLAG if outside (but inside campus)
 3. Room Binding → REJECT if room doesn't exist
-4. Wi-Fi AP Match → REJECT if unregistered
-5. BLE Beacon → REJECT if unregistered
-6. Peer Correlation → FLAG if anomalies detected
+4. GPS Boundary → REJECT if outside campus
+5. Peer Correlation → FLAG if anomalies detected
 
 This is the ONLY service that determines location validity.
 """
@@ -19,7 +18,6 @@ from app.core.firebase import db
 from app.services.building_service import BuildingService
 from app.services.campus_service import CampusService
 from app.services.floor_service import FloorService
-from app.services.infrastructure_service import InfrastructureService
 
 
 class LocationValidationService:
@@ -27,28 +25,20 @@ class LocationValidationService:
     Cascading multi-layer location validator.
 
     CRITICAL: No single signal validates presence.
-    ALL layers must agree for full trust.
+    GPS and QR must agree for full trust.
     """
 
     @staticmethod
     async def validate_location_hierarchically(
         room_id: str,
         gps_coords: dict[str, float],
-        wifi_bssid: str | None = None,
-        ble_samples: list[dict] | None = None,
-        require_wifi: bool = False,
-        require_ble: bool = False,
     ) -> dict[str, Any]:
         """
-        Main validation entry point - validates location through ALL layers.
+        Main validation entry point - validates location through GPS and Room layers.
 
         Args:
             room_id: Target room for attendance
             gps_coords: {"latitude": float, "longitude": float, "accuracy": float}
-            wifi_bssid: Wi-Fi BSSID reported by device (MAC address)
-            ble_samples: List of BLE beacons detected [{"id": uuid, "rssi": int}, ...]
-            require_wifi: If True, reject if Wi-Fi not detected
-            require_ble: If True, reject if BLE not detected
 
         Returns:
             {
@@ -56,9 +46,7 @@ class LocationValidationService:
                 "layers": {
                     "campus": {...},
                     "building": {...},
-                    "room": {...},
-                    "wifi": {...},
-                    "ble": {...}
+                    "room": {...}
                 },
                 "flags": [str],  # Warning flags
                 "reject_reason": str | None  # Why validation failed
@@ -123,25 +111,11 @@ class LocationValidationService:
         else:
             tasks.append(asyncio.sleep(0, result={"valid": False, "skipped": True}))
 
-        # Task 3: Wifi Validation
-        if wifi_bssid:
-            tasks.append(InfrastructureService.get_wifi_by_location(room_id))
-        else:
-            tasks.append(asyncio.sleep(0, result=None))
-
-        # Task 4: BLE Validation
-        if ble_samples and len(ble_samples) > 0:
-            tasks.append(InfrastructureService.get_beacons_by_location(room_id))
-        else:
-            tasks.append(asyncio.sleep(0, result=None))
-
         # Execute all validation tasks in parallel
         task_results = await asyncio.gather(*tasks, return_exceptions=True)
 
         campus_validation = task_results[0]
         building_validation = task_results[1]
-        registered_wifis = task_results[2]
-        registered_beacons = task_results[3]
 
         # Process Campus Result
         if campus_id and gps_coords and not isinstance(campus_validation, Exception):
@@ -163,10 +137,6 @@ class LocationValidationService:
         else:
             result["layers"]["building"] = {"valid": False, "skipped": True}
             result["flags"].append("NO_BUILDING_VALIDATION")
-
-        # Wi-Fi and BLE validation are disabled in v3.2 (GPS + QR only).
-        result["layers"]["wifi"] = {"valid": False, "skipped": True}
-        result["layers"]["ble"] = {"valid": False, "skipped": True}
 
         # ====================================================================
         # GPS ACCURACY CHECK (Mandatory for V2.0 High-Quality Focus)
@@ -235,13 +205,6 @@ class LocationValidationService:
             tasks.append(CampusService.get_campus(room["campus_id"]))
             task_keys.append("campus")
 
-        # Fetch infrastructure
-        tasks.append(InfrastructureService.get_wifi_by_location(room_id))
-        task_keys.append("registered_wifis")
-
-        tasks.append(InfrastructureService.get_beacons_by_location(room_id))
-        task_keys.append("registered_beacons")
-
         # Execute all in parallel
         results = await asyncio.gather(*tasks, return_exceptions=True)
 
@@ -249,6 +212,6 @@ class LocationValidationService:
             if not isinstance(result, Exception):
                 context[key] = result
             else:
-                context[key] = None if key not in ["registered_wifis", "registered_beacons"] else []
+                context[key] = None
 
         return context

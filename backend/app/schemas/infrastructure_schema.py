@@ -8,19 +8,6 @@ class GeoPoint(BaseModel):
     longitude: float = Field(..., ge=-180, le=180)
 
 
-class WifiFingerprint(BaseModel):
-    ssid: str
-    bssid: str = Field(..., pattern="^([0-9A-Fa-f]{2}[:-]){5}([0-9A-Fa-f]{2})$")
-    signal_strength: int = Field(..., le=0, ge=-100)  # RSSI
-
-
-class BleBeacon(BaseModel):
-    uuid: str
-    major: int
-    minor: int
-    rssi_at_1m: int = Field(..., le=0, ge=-100)
-
-
 class RoomCreate(BaseModel):
     room_number: str
     block_id: str
@@ -31,10 +18,6 @@ class RoomCreate(BaseModel):
     latitude: float = Field(..., ge=-90, le=90)
     longitude: float = Field(..., ge=-180, le=180)
     gps_tolerance_meters: float = 20.0
-
-    wifi_bssids: list[str] = Field(default_factory=list)
-    wifi_ssids: list[str] = Field(default_factory=list)
-    ble_uuids: list[str] = Field(default_factory=list)
 
     smartboard_id: str | None = None
 
@@ -52,6 +35,3 @@ class FingerprintSubmission(BaseModel):
 
     gps_latitudes: list[float]
     gps_longitudes: list[float]
-    wifi_bssids: list[str]
-    wifi_ssids: list[str]
-    ble_uuids: list[str]

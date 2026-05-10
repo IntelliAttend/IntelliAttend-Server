@@ -105,7 +105,7 @@ db.collection("classrooms").document("room_4208").set(
 print("📱 Creating Devices...")
 
 # SmartBoard
-db.collection("smartboards").document("sb_4208").set(
+db.collection("smart_boards").document("sb_4208").set(
     {
         "smartboard_id": "sb_4208",
         "device_id": "device_sb_4208",
@@ -199,7 +199,7 @@ faculty_list = [
 ]
 
 for faculty in faculty_list:
-    db.collection("faculty").document(faculty["id"]).set(
+    db.collection("faculties").document(faculty["id"]).set(
         {
             "faculty_id": faculty["id"],
             "name": faculty["name"],

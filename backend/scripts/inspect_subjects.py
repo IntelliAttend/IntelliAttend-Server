@@ -29,7 +29,7 @@ async def inspect_subjects():
             print(f"   - {doc.id}: {data}")
 
     # Check courses
-    courses_ref = db.collection("courses")
+    courses_ref = db.collection("subjects")
     doc_fsd = await courses_ref.document("COURSE_FSD_fac99").get()
     if doc_fsd.exists:
         print(f"✅ Course COURSE_FSD_fac99: {doc_fsd.to_dict()}")

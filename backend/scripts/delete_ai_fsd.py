@@ -46,7 +46,7 @@ async def delete_classes():
             deleted_sessions += 1
 
     # 3. Clean up Courses (Optional but good for data cleanliness)
-    courses_ref = db.collection("courses")
+    courses_ref = db.collection("subjects")
     deleted_courses = 0
     for cid in ["COURSE_AI_fac99", "COURSE_FSD_fac99"]:
         doc = await courses_ref.document(cid).get()

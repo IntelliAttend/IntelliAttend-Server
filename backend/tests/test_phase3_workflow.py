@@ -1,16 +1,21 @@
-from fastapi.testclient import TestClient
+import httpx
+import pytest
 
 from main import app
 
-client = TestClient(app)
 
-
-def test_root_health():
+@pytest.mark.asyncio
+async def test_root_health():
     """Baseline check that the API starts and responds"""
-    response = client.get("/")
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
+        response = await client.get("/")
+
     assert response.status_code == 200
     assert response.json()["message"] == "IntelliAttend API is running"
 
 
 if __name__ == "__main__":
-    test_root_health()
+    import asyncio
+
+    asyncio.run(test_root_health())

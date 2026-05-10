@@ -58,7 +58,7 @@ async def simulate_faculty_mobile_registration(faculty_id: str):
         # STEP 4: VERIFICATION OF THE "LOGGED IN" STATE
         print("\n[System] Final Database Verification...")
         user_doc = await db.collection("users").document(faculty_id.lower()).get()
-        fac_doc = await db.collection("faculty").document(faculty_id.lower()).get()
+        fac_doc = await db.collection("faculties").document(faculty_id.lower()).get()
 
         if user_doc.exists and fac_doc.exists:
             u_data = user_doc.to_dict()

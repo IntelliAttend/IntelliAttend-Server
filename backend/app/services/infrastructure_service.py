@@ -54,8 +54,8 @@ class InfrastructureService:
             resource="INFRASTRUCTURE",
             resource_id=room_id,
             details={
-                "wifi_count": len(room_data.trusted_wifi_aps),
-                "ble_count": len(room_data.trusted_ble_beacons),
+                "lat": room_data.latitude,
+                "lon": room_data.longitude,
             },
         )
 
@@ -72,34 +72,6 @@ class InfrastructureService:
         avg_lat = sum(p.latitude for p in submission.gps_readings) / len(submission.gps_readings)
         avg_lon = sum(p.longitude for p in submission.gps_readings) / len(submission.gps_readings)
 
-        # 2. Filter Strongest Wi-Fi
-        strong_wifi = sorted(submission.wifi_scan, key=lambda x: x.signal_strength, reverse=True)[
-            :3
-        ]
-
         return {
             "suggested_gps": {"latitude": avg_lat, "longitude": avg_lon},
-            "suggested_wifi": strong_wifi,
         }
-
-    @staticmethod
-    async def get_wifi_by_location(room_id: str) -> list[dict[str, Any]]:
-        """
-        Fetch registered Wi-Fi APs for a specific room.
-        """
-        doc_ref = db.collection(InfrastructureService.COLLECTION_ROOMS).document(room_id)
-        snapshot = await doc_ref.get()
-        if snapshot.exists:
-            return snapshot.to_dict().get("trusted_wifi_aps", [])
-        return []
-
-    @staticmethod
-    async def get_beacons_by_location(room_id: str) -> list[dict[str, Any]]:
-        """
-        Fetch registered BLE beacons for a specific room.
-        """
-        doc_ref = db.collection(InfrastructureService.COLLECTION_ROOMS).document(room_id)
-        snapshot = await doc_ref.get()
-        if snapshot.exists:
-            return snapshot.to_dict().get("trusted_ble_beacons", [])
-        return []

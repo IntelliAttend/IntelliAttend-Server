@@ -4,6 +4,7 @@ Schedule Service - Fetch faculty schedules from Firestore
 
 import asyncio
 from datetime import datetime
+from typing import Any
 
 from fastapi import HTTPException, status
 from google.cloud.firestore import FieldFilter
@@ -69,17 +70,34 @@ class ScheduleService:
         day_name = ScheduleService._get_day_name(target_date)
         current_time = target_date.strftime("%H:%M")
 
-        # 2. Query timetable slots for this faculty (Email) and day
-        slots_query = (
+        # 2. Query timetable slots for this faculty (both faculty_id and faculty_emails) and day
+        # Query 1: Check faculty_emails array (for email-based lookups)
+        query1 = (
             db.collection("timetable_slots")
             .where(filter=FieldFilter("faculty_emails", "array_contains", faculty_id))
             .where(filter=FieldFilter("day_of_week", "==", day_name))
         )
 
-        slots_stream = slots_query.stream()
+        # Query 2: Check faculty_id string field (for ID-based lookups)
+        query2 = (
+            db.collection("timetable_slots")
+            .where(filter=FieldFilter("faculty_id", "==", faculty_id))
+            .where(filter=FieldFilter("day_of_week", "==", day_name))
+        )
+
+        # Collect all docs from both queries, deduplicate by ID
         slot_docs = []
-        async for doc in slots_stream:
-            slot_docs.append(doc)
+        seen_ids = set()
+
+        async for doc in query1.stream():
+            if doc.id not in seen_ids:
+                slot_docs.append(doc)
+                seen_ids.add(doc.id)
+
+        async for doc in query2.stream():
+            if doc.id not in seen_ids:
+                slot_docs.append(doc)
+                seen_ids.add(doc.id)
 
         # 3. Query Overrides for this date
         date_str = target_date.strftime("%Y-%m-%d")
@@ -280,6 +298,139 @@ class ScheduleService:
             if not (end <= slot["start_time"] or start >= slot["end_time"]):
                 return False
         return True
+
+    @staticmethod
+    async def get_adhoc_sessions(faculty_id: str) -> list[dict[str, Any]]:
+        from google.cloud.firestore import FieldFilter
+
+        query = db.collection("adhoc_sessions").where(
+            filter=FieldFilter("faculty_id", "==", faculty_id)
+        )
+        sessions = []
+        seen = set()
+        async for doc in query.stream():
+            data = doc.to_dict()
+            data["id"] = doc.id
+            sid = data.get("slot_id") or doc.id
+            if sid not in seen:
+                sessions.append(data)
+                seen.add(sid)
+
+        if not sessions:
+            return []
+
+        subject_ids = {s.get("subject_id") for s in sessions if s.get("subject_id")}
+        section_ids = {s.get("section_id") for s in sessions if s.get("section_id")}
+        classroom_ids = {s.get("classroom_id") for s in sessions if s.get("classroom_id")}
+
+        tasks = []
+        for sid in subject_ids:
+            tasks.append(db.collection("subjects").document(sid).get())
+        for sid in section_ids:
+            tasks.append(db.collection("sections").document(sid).get())
+        for cid in classroom_ids:
+            tasks.append(db.collection("classrooms").document(cid).get())
+
+        results = await asyncio.gather(*tasks, return_exceptions=True)
+        lookup = {}
+        for r in results:
+            if isinstance(r, Exception) or not r.exists:
+                continue
+            lookup[r.id] = r.to_dict()
+
+        enriched = []
+        for s in sessions:
+            sub = lookup.get(s.get("subject_id", ""), {})
+            sec = lookup.get(s.get("section_id", ""), {})
+            cls_room = lookup.get(s.get("classroom_id", ""), {})
+            enriched.append({
+                "slot_id": s.get("slot_id") or s["id"],
+                "subject_id": s.get("subject_id", ""),
+                "subject_name": sub.get("subject_name") or sub.get("name", "Unknown"),
+                "subject_code": sub.get("subject_code", ""),
+                "section_id": s.get("section_id", ""),
+                "section_name": sec.get("section_name", "Unknown"),
+                "classroom_id": s.get("classroom_id", ""),
+                "room_number": cls_room.get("room_number", ""),
+                "start_time": s.get("start_time", ""),
+                "end_time": s.get("end_time", ""),
+                "date": s.get("date", ""),
+                "assignment_note": s.get("note") or s.get("assignment_note"),
+                "status": "upcoming",
+                "can_start": True,
+            })
+
+        return enriched
+
+    @staticmethod
+    async def get_full_week_schedule(
+        faculty_id: str, prefetched_slots: list | None = None
+    ) -> list[dict[str, Any]]:
+        if prefetched_slots is None:
+            query = db.collection("timetable_slots").where(
+                filter=FieldFilter("faculty_emails", "array_contains", faculty_id)
+            )
+            prefetched_slots = [doc async for doc in query.stream()]
+
+        raw = []
+        for doc in prefetched_slots:
+            data = doc.to_dict() if hasattr(doc, "to_dict") else doc
+            raw.append(data)
+
+        if not raw:
+            return []
+
+        subject_ids = {s["subject_id"] for s in raw if s.get("subject_id")}
+        section_ids = {s["section_id"] for s in raw if s.get("section_id")}
+        classroom_ids = {s["classroom_id"] for s in raw if s.get("classroom_id")}
+
+        tasks = []
+        for sid in subject_ids:
+            tasks.append(db.collection("subjects").document(sid).get())
+        for sid in section_ids:
+            tasks.append(db.collection("sections").document(sid).get())
+        for cid in classroom_ids:
+            tasks.append(db.collection("classrooms").document(cid).get())
+
+        results = await asyncio.gather(*tasks, return_exceptions=True)
+        lookup = {}
+        for r in results:
+            if isinstance(r, Exception) or not r.exists:
+                continue
+            lookup[r.id] = r.to_dict()
+
+        days_order = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
+        grouped: dict[str, list] = {d: [] for d in days_order}
+
+        for s in raw:
+            day = s.get("day_of_week") or s.get("day", "")
+            if day not in grouped:
+                continue
+            sub = lookup.get(s.get("subject_id", ""), {})
+            sec = lookup.get(s.get("section_id", ""), {})
+            cls_room = lookup.get(s.get("classroom_id", ""), {})
+            grouped[day].append({
+                "slot_id": s.get("id") or s.get("slot_id", ""),
+                "subject_id": s.get("subject_id", ""),
+                "subject_name": sub.get("subject_name") or sub.get("name", "Unknown"),
+                "subject_code": sub.get("subject_code", ""),
+                "section_id": s.get("section_id", ""),
+                "section_name": sec.get("section_name", "Unknown"),
+                "classroom_id": s.get("classroom_id", ""),
+                "room_number": cls_room.get("room_number", ""),
+                "start_time": s.get("start_time", ""),
+                "end_time": s.get("end_time", ""),
+                "status": "upcoming",
+                "can_start": False,
+            })
+
+        weekly = []
+        for day in days_order:
+            if grouped[day]:
+                grouped[day].sort(key=lambda x: x["start_time"])
+                weekly.append({"day": day, "classes": grouped[day]})
+
+        return weekly
 
     @staticmethod
     async def get_master_timetable():

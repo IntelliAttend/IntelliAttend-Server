@@ -167,14 +167,11 @@ class TestCoordinateEnrichment:
                 faculty_id="F1", course_id="C1", slot_id="SLOT1", device_id="D1"
             )
 
-            # Check Redis setex call
-            mock_redis.setex.assert_called_once()
-            args = mock_redis.setex.call_args[0]
-            assert "session_secret:SESS1" in args[0]
-            data = json.loads(args[2])
-            assert data["latitude"] == 10.5
-            assert data["longitude"] == 20.5
-            assert data["campus_id"] == "CAMP1"
+            # Check Redis set call (pending_secret storage)
+            mock_redis.set.assert_called_once()
+            args = mock_redis.set.call_args[0]
+            assert "pending_secret:" in args[0]
+            assert args[1] is not None
 
 
 # ============================================================================

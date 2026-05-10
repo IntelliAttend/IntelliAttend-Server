@@ -253,10 +253,8 @@ logger.error("Authentication failed: %s", error_code)
 ### 3. Trust Engine
 
 Multi-factor trust scoring (0-100 points):
-- QR Token: 20 points
-- GPS: 20 points
-- WiFi: 30 points
-- Bluetooth: 30 points
+- QR Token: 50 points
+- GPS: 40 points
 
 See `app/services/trust_engine.py` for implementation.
 

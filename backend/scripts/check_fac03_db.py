@@ -10,11 +10,11 @@ from app.core.firebase import db
 
 async def check_emails():
     print("🔬 Checking 'timetables' for 'faculty_email' field...")
-    async for doc in db.collection("timetables").limit(1).stream():
+    async for doc in db.collection("timetable_slots").limit(1).stream():
         print(f"  Timetable Doc: {doc.to_dict()}")
 
     print("\n🔬 Checking 'active_sessions' for 'faculty_email' field...")
-    async for doc in db.collection("active_sessions").limit(1).stream():
+    async for doc in db.collection("ActiveSessions").limit(1).stream():
         print(f"  Session Doc: {doc.to_dict()}")
 
 

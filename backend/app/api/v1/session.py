@@ -14,7 +14,7 @@ router = APIRouter()
 
 class OTPVerifyRequest(BaseModel):
     otp: str
-    board_mac: str | None = None
+    board_id: str | None = None
 
 
 class SessionCreateRequest(BaseModel):
@@ -23,6 +23,18 @@ class SessionCreateRequest(BaseModel):
     slot_id: str | None = None
     device_id: str | None = None
     biometric_verified: bool = False
+
+
+class SessionStatusUpdate(BaseModel):
+    status: str
+    device_info: dict | None = None
+    updated_at: str | None = None
+
+
+class RescueSeedRequest(BaseModel):
+    seed: str
+    device_info: dict | None = None
+    generated_at: str | None = None
 
 
 class BatchAttendanceRecord(BaseModel):
@@ -62,13 +74,13 @@ async def get_active_sessions():
 
 
 @router.get("/active/{room_id}")
-async def get_active_session_by_room(room_id: str, device_hash: str | None = None):
+async def get_active_session_by_room(room_id: str, board_id: str | None = None):
     """
     Resume Flow for SmartBoard
     Returns session context if an active session exists for this room.
-    Verifies hardware binding if device_hash is provided.
+    Verifies hardware binding if board_id is provided.
     """
-    return await SessionService().get_active_session_by_room(room_id, device_hash)
+    return await SessionService().get_active_session_by_room(room_id, board_id)
 
 
 @router.post("/sync/vault")
@@ -106,7 +118,7 @@ async def sync_offline_vault(request: BatchAttendanceSync):
 
 @router.post("/verify-otp")
 async def verify_otp(
-    request: OTPVerifyRequest, x_board_mac: str | None = Header(None, alias="X-Board-MAC")
+    request: OTPVerifyRequest, x_board_id: str | None = Header(None, alias="X-Board-ID")
 ):
     """
     Verify OTP entered on SmartBoard
@@ -117,9 +129,9 @@ async def verify_otp(
     3. Authorizes SmartBoard to display QR code (Identity Pinning)
     """
     # Prefer header if present, otherwise use payload
-    board_mac = x_board_mac or request.board_mac
+    board_id = x_board_id or request.board_id
 
-    return await SessionService().verify_otp_and_mark_faculty(otp=request.otp, board_mac=board_mac)
+    return await SessionService().verify_otp_and_mark_faculty(otp=request.otp, board_id=board_id)
 
 
 @router.post("/create", dependencies=[Depends(role_checker(["faculty", "admin"]))])
@@ -154,3 +166,27 @@ async def get_session(session_id: str):
 async def end_session(session_id: str):
     """End an active session"""
     return await SessionService().end_session(session_id)
+
+
+@router.patch("/{session_id}/status", dependencies=[Depends(role_checker(["faculty", "admin"]))])
+async def update_session_status(
+    session_id: str,
+    request: SessionStatusUpdate,
+    current_user: UserProfile = Depends(role_checker(["faculty", "admin"])),
+):
+    """Update session status (active/paused/ended)"""
+    return await SessionService().update_session_status(
+        session_id, request.status, request.device_info
+    )
+
+
+@router.post("/{session_id}/rescue-seed", dependencies=[Depends(role_checker(["faculty", "admin"]))])
+async def generate_rescue_seed(
+    session_id: str,
+    request: RescueSeedRequest,
+    current_user: UserProfile = Depends(role_checker(["faculty", "admin"])),
+):
+    """Generate a rescue seed for faculty device recovery"""
+    return await SessionService().generate_rescue_seed(
+        session_id, request.seed, request.device_info
+    )

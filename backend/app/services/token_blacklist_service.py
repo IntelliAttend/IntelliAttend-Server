@@ -16,6 +16,8 @@ from typing import Optional
 
 from google.cloud.firestore import FieldFilter
 
+from fastapi import HTTPException, status
+
 from app.core.config import settings
 from app.core.firebase import db
 
@@ -80,6 +82,8 @@ class TokenBlacklistService:
         Check if a token's JTI is blacklisted.
 
         Checks Redis first; falls back to Firestore if Redis is down.
+        Fail-closed: if both backends are unreachable, treats the token as
+        blacklisted (conservative) so revoked tokens are never accepted.
         """
         if not jti:
             return False
@@ -104,8 +108,9 @@ class TokenBlacklistService:
             doc = await db.collection(TokenBlacklistService.COLLECTION_NAME).document(jti).get()
             return doc.exists
         except Exception as e:
-            logger.error("Firestore JTI check failed: %s", e)
-            return False
+            logger.error("Firestore JTI check also failed: %s", e)
+            # Fail-closed: both backends unreachable → treat as blacklisted
+            return True
 
     # ------------------------------------------------------------------
     # User-Level Global Revocation ("Kill Switch")
@@ -131,12 +136,18 @@ class TokenBlacklistService:
         from app.core.redis import redis_client
 
         if not redis_client:
-            logger.warning(
-                "Redis unavailable — user-level revocation for %s could not be set. "
-                "Tokens will remain valid until natural expiry.",
+            logger.error(
+                "Redis unavailable — user-level revocation FAILED for %s. "
+                "Admin must be notified: revocation infrastructure offline.",
                 uid,
             )
-            return
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail={
+                    "error_code": "REVOCATION_FAILED",
+                    "message": "Failed to revoke tokens. System infrastructure offline.",
+                },
+            )
 
         ttl = ttl_seconds if ttl_seconds is not None else settings.JWT_EXPIRES_IN
         try:

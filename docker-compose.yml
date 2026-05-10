@@ -35,12 +35,11 @@ services:
       - ENVIRONMENT=development
       - DEBUG=True
       - REDIS_URL=redis://redis-cache:6379/0
-      - FIREBASE_PROJECT_ID=intelliattend-test
-      - FIRESTORE_EMULATOR_HOST=firestore-emulator:8080
+      - FIREBASE_PROJECT_ID=intelliattend-a2564
+      - GOOGLE_APPLICATION_CREDENTIALS=/app/config/serviceAccountKey.json
       - JWT_SECRET=development-secret-key-32-chars-at-least
     depends_on:
       - redis-cache
-      - firestore-emulator
     networks:
       - intelliattend-net
 

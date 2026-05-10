@@ -1,0 +1,14 @@
+{
+  "name": "intelliattend-sync-pointers",
+  "description": "Cloud Functions that bump sync_pointers when schedule data changes",
+  "version": "1.0.0",
+  "private": true,
+  "engines": {
+    "node": "20"
+  },
+  "main": "functions/index.js",
+  "dependencies": {
+    "firebase-admin": "^12.1.0",
+    "firebase-functions": "^5.0.0"
+  }
+}

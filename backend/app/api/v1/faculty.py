@@ -2,10 +2,13 @@
 Faculty API routes - complete implementation for Phase 2
 """
 
-from datetime import datetime, timedelta
+import logging
+from datetime import datetime, timedelta, UTC
 
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from google.cloud.firestore import FieldFilter
+
+logger = logging.getLogger(__name__)
 
 from app.core.config import settings
 from app.core.firebase import db
@@ -225,24 +228,22 @@ async def generate_qr_token(
 
     session_id = verification_result["session_id"]
 
-    # Get current active token from ActiveSessionsService
-    token_data = await ActiveSessionsService.get_active_session(session_id)
-
-    if not token_data:
-        token_data = await ActiveSessionsService.rotate_token(session_id)
-
-    if not token_data:
+    # With TOTP, the SmartBoard generates QR codes locally using:
+    #   HMAC-SHA256(session_secret, floor(now / 5000))
+    # No server-side token needed. Return the session_id and secret for
+    # the faculty app to verify the board is connected.
+    session_data = await ActiveSessionsService.get_active_session(session_id)
+    if not session_data:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Session not active or failed to generate token",
+            detail="Session not active",
         )
 
-    expires_ts = token_data.get("currentExpiry", 0)
-    expires_at = datetime.fromtimestamp(expires_ts)
+    expires_at = datetime.now(UTC) + timedelta(seconds=30)
 
     return QRTokenResponse(
-        qr_token=token_data.get("currentToken"),
-        sequence_number=token_data.get("sequence"),
+        qr_token=session_id,
+        sequence_number=0,
         expires_at=expires_at,
     )
 
@@ -279,18 +280,289 @@ async def get_live_status(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Session not found")
 
 
-@router.get("/sync", response_model=FacultySyncResponse)
+@router.post("/manual-mark")
+async def manual_mark_attendance(
+    request: dict,
+    current_user: UserProfile = Depends(role_checker(["faculty", "admin"])),
+):
+    """
+    Faculty Manual Override.
+    Allows faculty to mark a student as present manually.
+    Bypasses QR and GPS trust checks but logs the action.
+    """
+    student_id = request.get("student_id")
+    session_id = request.get("session_id")
+    
+    if not student_id or not session_id:
+        raise HTTPException(status_code=400, detail="student_id and session_id are required")
+
+    from app.services.attendance_service import AttendanceService
+    from app.services.session_service import SessionService
+    
+    session_service = SessionService()
+    attendance_service = AttendanceService()
+    
+    # 1. Verify session exists and belongs to this faculty (or is admin)
+    session = await session_service.get_session_details(session_id)
+    if not session:
+        raise HTTPException(status_code=404, detail="Session not found")
+        
+    if current_user.role != "admin" and session.get("faculty_id") != current_user.email:
+        raise HTTPException(status_code=403, detail="You can only mark attendance for your own sessions")
+
+    # 2. Check for duplicates
+    await attendance_service.check_for_duplicates(student_id, session_id)
+
+    # 3. Create a high-trust manual override record
+    trust_result = {
+        "status": "ACCEPT",
+        "score": 100.0,
+        "flags": ["MANUAL_OVERRIDE", f"BY_{current_user.id}"],
+        "trust_qr_score": 100.0,
+        "location_validation_valid": True,
+    }
+
+    result = await attendance_service.record_attendance(
+        student_id=student_id,
+        session=session,
+        trust_result=trust_result,
+        device_fid=request.get("device_info", {}).get("deviceFingerprint", "FACULTY_MANUAL"),
+        is_offline=False,
+    )
+
+    return {"success": True, "message": f"Student {student_id} marked as present", "data": result}
+
+
+@router.get("/sync")
 async def sync_faculty_data(
+    since: str | None = Query(None, description="Last sync timestamp (ISO format). Returns 304 if no changes."),
     current_user: UserProfile = Depends(role_checker(["faculty", "admin", "super_admin"])),
 ):
     """
     Unified synchronization endpoint for faculty mobile app.
-    Dumps all profile, cohorts, weekly schedule, and ad-hoc sessions.
+    
+    First sync: call without `since` → returns full data blob.
+    Subsequent syncs: call with `since=<last_updated>` → returns 304 if unchanged,
+    or updated data if timetable_views.last_updated is newer.
     """
-    result = await FacultyService.get_sync_data(current_user.id)
+    if since:
+        result = await FacultyService.get_incremental_sync(current_user.id, since)
+        if result.get("unchanged"):
+            raise HTTPException(status_code=status.HTTP_304_NOT_MODIFIED, detail="No changes since last sync")
+    else:
+        result = await FacultyService.get_sync_data(current_user.id)
+
     if "error" in result:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=result["error"])
     return result
+
+
+@router.post("/attendance/offline-sync")
+async def sync_offline_attendance(
+    request: dict,
+    current_user: UserProfile = Depends(role_checker(["faculty", "admin", "super_admin"])),
+):
+    """
+    Accept queued attendance records when faculty comes back online.
+    
+    Body: { "records": [
+        { "student_id": "...", "session_id": "...", "status": "present|absent", "timestamp": "..." }
+    ]}
+    
+    Each record is processed by looking up the session and creating a high-trust
+    attendance entry (faculty manually marked it). Records are idempotent —
+    re-submitting the same student_id + session_id overwrites the previous entry.
+    """
+    from app.services.attendance_service import AttendanceService
+
+    records = request.get("records", [])
+    if not records:
+        raise HTTPException(status_code=400, detail="No attendance records provided")
+
+    attendance_service = AttendanceService()
+    results = []
+    synced_count = 0
+
+    for record in records:
+        student_id = record.get("student_id")
+        session_id = record.get("session_id")
+        status = record.get("status", "present")
+
+        if not student_id or not session_id:
+            results.append({
+                "student_id": student_id or "unknown",
+                "session_id": session_id or "unknown",
+                "success": False,
+                "error": "student_id and session_id are required"
+            })
+            continue
+
+        try:
+            # 1. Verify session exists and belongs to this faculty
+            session_doc = await db.collection("ActiveSessions").document(session_id).get()
+            if not session_doc.exists:
+                results.append({
+                    "student_id": student_id,
+                    "session_id": session_id,
+                    "success": False,
+                    "error": "Session not found"
+                })
+                continue
+
+            session_data = session_doc.to_dict() or {}
+            session_data["id"] = session_id
+
+            # Verify faculty owns this session
+            if current_user.role != "admin" and session_data.get("faculty_id") != current_user.email:
+                results.append({
+                    "student_id": student_id,
+                    "session_id": session_id,
+                    "success": False,
+                    "error": "Not your session"
+                })
+                continue
+
+            # 2. Create high-trust record (faculty manually marked)
+            trust_result = {
+                "status": "ACCEPT",
+                "score": 100.0,
+                "flags": ["MANUAL_OVERRIDE", "OFFLINE_SYNC", f"BY_{current_user.id}"],
+                "trust_qr_score": 100.0,
+                "location_validation_valid": True,
+            }
+
+            result = await attendance_service.record_attendance(
+                student_id=student_id,
+                session=session_data,
+                trust_result=trust_result,
+                device_fid="FACULTY_OFFLINE_SYNC",
+                is_offline=True,
+            )
+
+            results.append({
+                "student_id": student_id,
+                "session_id": session_id,
+                "success": True,
+                "attendance_id": result.get("id"),
+            })
+            synced_count += 1
+        except Exception as e:
+            logger.error(f"Failed to sync attendance for {student_id}/{session_id}: {e}")
+            results.append({
+                "student_id": student_id,
+                "session_id": session_id,
+                "success": False,
+                "error": str(e)
+            })
+
+    return {
+        "success": True,
+        "synced": synced_count,
+        "total": len(records),
+        "failed": len(records) - synced_count,
+        "results": results
+    }
+
+
+@router.post("/sessions/{session_id}/reconcile")
+async def reconcile_session_count(
+    session_id: str,
+    current_user: UserProfile = Depends(role_checker(["faculty", "admin", "super_admin"])),
+):
+    """
+    Self-healing counter: Re-count actual PRESENT records from the attendance
+    sub-collection and correct present_count in ActiveSessions if it drifted.
+
+    This is idempotent and safe to call multiple times. It does NOT change
+    individual attendance records — only the aggregate counter.
+    """
+    # 1. Verify session exists and belongs to this faculty (or admin)
+    session_doc = await db.collection("ActiveSessions").document(session_id).get()
+    if not session_doc.exists:
+        raise HTTPException(status_code=404, detail="Session not found")
+
+    session_data = session_doc.to_dict() or {}
+    if current_user.role != "admin" and session_data.get("faculty_id") != current_user.email:
+        raise HTTPException(status_code=403, detail="Not your session")
+
+    # 2. Count actual PRESENT records in the Attendance sub-collection
+    attendance_ref = (
+        db.collection("ActiveSessions")
+        .document(session_id)
+        .collection("Attendance")
+    )
+    actual_count = 0
+    async for doc in attendance_ref.where(filter=FieldFilter("status", "==", "PRESENT")).stream():
+        actual_count += 1
+
+    # 3. Compare with stored present_count
+    stored_count = session_data.get("present_count", 0)
+
+    if actual_count != stored_count:
+        # 4. Correct the counter
+        await db.collection("ActiveSessions").document(session_id).update({
+            "present_count": actual_count,
+            "present_count_reconciled_at": datetime.now(UTC),
+        })
+        logger.info(
+            "🔧 Reconciled session %s: present_count %d → %d",
+            session_id, stored_count, actual_count,
+        )
+
+    return {
+        "success": True,
+        "session_id": session_id,
+        "stored_count": stored_count,
+        "actual_count": actual_count,
+        "corrected": actual_count != stored_count,
+    }
+
+
+@router.post("/sessions/{session_id}/unlock-device")
+async def unlock_student_device(
+    session_id: str,
+    student_id: str,
+    current_user: UserProfile = Depends(role_checker(["faculty", "admin", "super_admin"])),
+):
+    """
+    Clear Redis device locks for a specific student + session pair.
+
+    Use case: genuine phone swap or app reinstall where the device fingerprint
+    changed mid-session. Faculty can unlock the student so they can re-scan.
+
+    This does NOT remove attendance records — only the anti-proxy Redis locks.
+    """
+    # 1. Verify session exists and belongs to this faculty
+    session_doc = await db.collection("ActiveSessions").document(session_id).get()
+    if not session_doc.exists:
+        raise HTTPException(status_code=404, detail="Session not found")
+
+    session_data = session_doc.to_dict() or {}
+    if current_user.role != "admin" and session_data.get("faculty_id") != current_user.email:
+        raise HTTPException(status_code=403, detail="Not your session")
+
+    # 2. Clear both lock keys
+    from app.core import redis as redis_core
+
+    if redis_core.redis_client:
+        student_lock = f"attendance:student_lock:{session_id}:{student_id}"
+        device_fingerprint = await redis_core.redis_client.get(student_lock)
+
+        await redis_core.redis_client.delete(student_lock)
+
+        if device_fingerprint:
+            device_lock = f"attendance:device_lock:{session_id}:{device_fingerprint}"
+            await redis_core.redis_client.delete(device_lock)
+
+        logger.info(
+            "🔓 Device unlock: student=%s session=%s (was bound to %s)",
+            student_id, session_id, device_fingerprint or "unknown",
+        )
+
+    return {
+        "success": True,
+        "message": f"Device lock cleared for {student_id}",
+    }
 
 
 @router.post("/adhoc/assign", status_code=status.HTTP_201_CREATED)
@@ -307,7 +579,7 @@ async def assign_adhoc_class(
         repo = AdhocSessionRepository()
 
         # Verify faculty exists
-        faculty_ref = db.collection("faculty").document(assignment.faculty_id)
+        faculty_ref = db.collection("faculties").document(assignment.faculty_id)
         if not (await faculty_ref.get()).exists:
             # Fallback check in users
             user_ref = db.collection("users").document(assignment.faculty_id)

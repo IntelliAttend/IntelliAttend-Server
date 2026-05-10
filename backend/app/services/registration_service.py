@@ -9,11 +9,51 @@ from datetime import datetime
 from fastapi import HTTPException, status
 
 from app.core.config import settings
+from app.core.firebase import db
+from app.core.security import get_password_hash_async
 from app.services.audit_service import AuditService
 from app.services.otp_service import OTPService
 from app.utils.email_utils import send_security_alert_email
 
 logger = logging.getLogger(__name__)
+
+
+# ──────────────────────────────────────────────────────────────────────────
+# Identity collection standardization (Part A of the cross-team plan).
+# Canonical collections are `faculties` / `students`. The legacy names
+# `faculty_profiles` / `student_profiles` are kept ONLY for dual-write during
+# the migration window so existing clients that still read them keep working.
+# After the soak period, the deprecated names will be denied via Firestore
+# Rules and removed from this file.
+# ──────────────────────────────────────────────────────────────────────────
+
+CANONICAL_PROFILE_COLLECTIONS: dict[str, str] = {
+    "student": "students",
+    "faculty": "faculties",
+}
+
+LEGACY_PROFILE_COLLECTIONS: dict[str, str] = {
+    "student": "student_profiles",
+    "faculty": "faculty_profiles",
+}
+
+
+def _profile_collections_for(role: str) -> tuple[str, str]:
+    """Return (canonical, legacy) collection names for the given role."""
+    canonical = CANONICAL_PROFILE_COLLECTIONS.get(role, "faculties")
+    legacy = LEGACY_PROFILE_COLLECTIONS.get(role, "faculty_profiles")
+    return canonical, legacy
+
+
+_PROFILE_FIELDS_TO_STRIP = {"password_hash"}
+
+
+def _strip_sensitive_profile_fields(profile: dict) -> dict:
+    """
+    Return a copy of the profile safe to send back over the wire. The doc
+    stores `password_hash` for local-auth fallback; clients must never see it.
+    """
+    return {k: v for k, v in profile.items() if k not in _PROFILE_FIELDS_TO_STRIP}
 
 
 class RegistrationService:
@@ -46,9 +86,10 @@ class RegistrationService:
         # 1. Standardize on Email as the Doc ID
         normalized_email = await RegistrationService.resolve_identifier(email)
 
-        # Check specific profile collection based on role
-        profile_collection = "students" if role == "student" else "faculty_profiles"
-        profile_ref = db.collection(profile_collection).document(normalized_email)
+        # Check the canonical profile collection (Part A standardization).
+        # Reads always come from the canonical name (`students` / `faculties`).
+        canonical_profile, _legacy_profile = _profile_collections_for(role)
+        profile_ref = db.collection(canonical_profile).document(normalized_email)
         profile_doc = await profile_ref.get()
 
         # Ensure 'users' document exists for auth synchronization, keyed by Email
@@ -173,19 +214,90 @@ class RegistrationService:
 
     @staticmethod
     async def complete_registration(
-        email_input: str, password: str, device_info: dict, role: str = "student"
-    ) -> bool:
+        email_input: str,
+        password: str,
+        device_info: dict,
+        role: str = "student",
+        firebase_id_token: str | None = None,
+    ) -> dict:
         """
-        REACTIVE v3.2: Complete registration strictly using Email ID.
+        Part A v1: Complete registration strictly using Email ID.
+
+        Returns the full profile dict so the caller (and the mobile client) can
+        treat the server response as authoritative for the `is_registered` flag.
+
+        Auth gating is role-aware:
+          - Students keep the 6-digit PIN flow (`pin_verified_at` required).
+          - Faculty MAY satisfy the gate by passing a valid Firebase ID token
+            whose `email` claim matches the registration email. This unblocks
+            the Faculty mobile app, which authenticates via Firebase Auth and
+            never had a PIN to verify in the first place.
+
+        The function is idempotent on email: if the canonical profile already
+        has `is_registered=True`, it returns the existing profile with HTTP 200
+        instead of raising a 409. The mobile client can re-issue the call after
+        a flaky network without seeing a confusing error.
         """
         from app.core.firebase import auth
 
         email = await RegistrationService.resolve_identifier(email_input)
+        canonical_profile, legacy_profile = _profile_collections_for(role)
 
-        logger.info("🏁 Completing registration for %s (role: %s, email: %s)", email, role, email)
+        logger.info("🏁 Completing registration for %s (role: %s)", email, role)
 
         try:
-            # 1. Verify the 'PIN Verified' gate
+            # 0. Idempotency short-circuit. If the canonical doc already says
+            # the user is registered, return it as-is — do not re-run side
+            # effects (Firebase Auth update, audit log). This makes /complete
+            # safe to retry from a flaky mobile network.
+            canonical_ref = db.collection(canonical_profile).document(email)
+            existing_canonical = await canonical_ref.get()
+            if existing_canonical.exists:
+                existing_data = existing_canonical.to_dict() or {}
+                if existing_data.get("is_registered") is True:
+                    logger.info(
+                        "↩️ Registration already complete for %s; returning existing profile",
+                        email,
+                    )
+                    return _strip_sensitive_profile_fields(existing_data)
+
+            # 1. Verify the auth gate FIRST before any Firestore lookup.
+            # Any role: validate Firebase ID token (invalid/mismatched → reject early).
+            # Fallback: validate pin_verified_at (checked after users doc fetch below).
+            firebase_uid_from_token: str | None = None
+            if firebase_id_token:
+                try:
+                    decoded = auth.verify_id_token(firebase_id_token)
+                except Exception as token_err:
+                    logger.warning(
+                        "🚫 Firebase token rejected for %s: %s", email, token_err
+                    )
+                    raise HTTPException(
+                        status_code=status.HTTP_401_UNAUTHORIZED,
+                        detail={
+                            "error_code": "INVALID_FIREBASE_TOKEN",
+                            "message": "Firebase ID token is invalid or expired.",
+                        },
+                    ) from token_err
+
+                token_email = (decoded.get("email") or "").strip().lower()
+                if token_email != email:
+                    logger.warning(
+                        "🚫 Token email mismatch: token=%s, payload=%s",
+                        token_email,
+                        email,
+                    )
+                    raise HTTPException(
+                        status_code=status.HTTP_403_FORBIDDEN,
+                        detail={
+                            "error_code": "TOKEN_EMAIL_MISMATCH",
+                            "message": "Firebase token does not match the registration email.",
+                        },
+                    )
+
+                firebase_uid_from_token = decoded.get("uid")
+
+            # 1b. Fetch the users doc (needed for name, department, PIN check).
             user_ref = db.collection("users").document(email)
             user_doc = await user_ref.get()
 
@@ -193,8 +305,23 @@ class RegistrationService:
                 raise HTTPException(status_code=404, detail="User not found")
 
             user_data = user_doc.to_dict()
-            if not user_data.get("pin_verified_at"):
-                raise HTTPException(status_code=400, detail="PIN verification required")
+
+            if firebase_uid_from_token:
+                # Firebase identity satisfies the verification gate.
+                # Stamp it on the user doc so audit logs see a verified-at
+                # timestamp consistent with the student PIN flow.
+                user_data["pin_verified_at"] = datetime.utcnow()
+            elif not user_data.get("pin_verified_at"):
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail={
+                        "error_code": "PIN_VERIFICATION_REQUIRED",
+                        "message": (
+                            "PIN verification required. Provide a valid Firebase ID token "
+                            "or complete PIN verification first."
+                        ),
+                    },
+                )
 
             # 2. HARDWARE VALIDATION (Server-Side Enforcement)
             def get_val(keys):
@@ -247,6 +374,35 @@ class RegistrationService:
                     },
                 )
 
+            # 2.2 Duplicate Device Binding Check (INT-QR-IDENTITY-002)
+            # Prevent one device from registering multiple accounts.
+            # Same user re-registering is allowed (idempotency).
+            existing_users_query = await db.collection("users").where("device_id", "==", device_id).get()
+
+            if existing_users_query:
+                existing_user = existing_users_query[0].to_dict() or {}
+                existing_email = (existing_user.get("email") or "").strip().lower()
+
+                # Allow same user to re-register (idempotent path)
+                if existing_email != email.lower():
+                    logger.warning(
+                        "🚫 Device Already Bound: device_id=%s is registered to %s, attempt by %s",
+                        device_id,
+                        existing_email,
+                        email,
+                    )
+                    raise HTTPException(
+                        status_code=status.HTTP_403_FORBIDDEN,
+                        detail={
+                            "error_code": "DEVICE_ALREADY_BOUND",
+                            "message": (
+                                "This device is already registered to another account "
+                                f"({existing_email}). Each device can only be bound to one account."
+                            ),
+                            "bound_to": existing_email,
+                        },
+                    )
+
             # 3. FIREBASE AUTH SYNC (Keyed by Email)
             auth_sync_success = False
             try:
@@ -292,13 +448,27 @@ class RegistrationService:
                 "updated_at": datetime.utcnow(),
             }
 
-            # 5. Atomically update Firestore (Keyed by Email)
+            # 4.5 Stamp the Firebase UID on the profile when we verified one
+            # via the faculty-token path; this keeps the canonical profile in
+            # sync with `users/{email}.firebase_uid` written below.
+            if firebase_uid_from_token:
+                update_payload["firebase_uid"] = firebase_uid_from_token
+
+            # 5. Atomically update Firestore (Keyed by Email).
+            #    Dual-write window: write to BOTH the canonical collection
+            #    (`faculties` / `students`) and the deprecated legacy
+            #    collection (`faculty_profiles` / `student_profiles`). This
+            #    keeps existing clients that still read the legacy name
+            #    working while new clients consume the canonical name. The
+            #    legacy write is removed in Phase A6 of the rollout.
             batch = db.batch()
             batch.set(user_ref, update_payload, merge=True)
 
-            profile_collection = "student_profiles" if role == "student" else "faculty_profiles"
-            profile_ref = db.collection(profile_collection).document(email)
-            batch.set(profile_ref, update_payload, merge=True)
+            canonical_ref = db.collection(canonical_profile).document(email)
+            batch.set(canonical_ref, update_payload, merge=True)
+
+            legacy_ref = db.collection(legacy_profile).document(email)
+            batch.set(legacy_ref, update_payload, merge=True)
 
             await batch.commit()
 
@@ -308,10 +478,21 @@ class RegistrationService:
                 action_type="REGISTRATION_COMPLETED",
                 resource="AUTH",
                 resource_id=email,
-                details={"role": role, "sync": "FIREBASE_AUTH_ACTIVE"},
+                details={
+                    "role": role,
+                    "sync": "FIREBASE_AUTH_ACTIVE",
+                    "auth_gate": "firebase_token" if firebase_uid_from_token else "pin",
+                    "canonical_collection": canonical_profile,
+                },
             )
 
-            return True
+            # 7. Return the freshly written canonical profile so the caller
+            # can hand it back to the client. The client uses this as the
+            # authoritative source for `is_registered` and never sets the
+            # flag locally.
+            written_doc = await canonical_ref.get()
+            written_profile = written_doc.to_dict() or {}
+            return _strip_sensitive_profile_fields(written_profile)
 
         except HTTPException:
             raise
@@ -353,14 +534,15 @@ class RegistrationService:
             {"pin_verified_at": datetime.utcnow()}, merge=True
         )
 
-        success = await RegistrationService.complete_registration(
+        profile = await RegistrationService.complete_registration(
             email_input=normalized_email,
             password=reg_data.password or "FIREBASE_IDENTITY_PROTECTED",
             device_info=reg_data.device_info.model_dump(),
             role=reg_data.role,
+            firebase_id_token=reg_data.token,
         )
 
-        if success:
+        if profile:
             # Link Firebase UID to Cloud Firestore document
             await db.collection("users").document(normalized_email).update(
                 {"firebase_uid": decoded_token.get("uid")}
@@ -369,6 +551,8 @@ class RegistrationService:
             return {
                 "success": True,
                 "message": "Institutional account registered and device bound successfully.",
+                "profile": profile,
+                "is_registered": True,
             }
 
         return {"success": False, "message": "Firebase Identity registration failed."}

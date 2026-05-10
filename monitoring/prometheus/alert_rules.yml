@@ -1,5 +1,5 @@
 groups:
-  - name: intelliattend_alerts
+  - name: intelliattend_slos
     rules:
       # 1. API Latency Alert (P95 > 500ms)
       - alert: HighApiLatency
@@ -11,17 +11,38 @@ groups:
           summary: "High API Latency on {{ $labels.route }}"
           description: "P95 latency is {{ $value }}s, which is above the 500ms threshold."
 
-      # 2. API Error Rate Alert (>5% errors)
-      - alert: HighErrorRate
-        expr: (sum(rate(http_requests_total{status_code=~"5.."}[5m])) by (route) / sum(rate(http_requests_total[5m])) by (route)) > 0.05
+      # 2. Error Budget Fast Burn (10x burn rate = 5% error rate)
+      - alert: ErrorBudgetFastBurn
+        expr: (sum(rate(http_requests_total{status_code=~"5.."}[1h])) / sum(rate(http_requests_total[1h]))) > 0.05
         for: 2m
         labels:
           severity: critical
         annotations:
-          summary: "High Error Rate on {{ $labels.route }}"
-          description: "Error rate is {{ $value | printf \"%.2f\" }}% for the last 5 minutes."
+          summary: "Critical Error Budget Burn (Fast)"
+          description: "Error rate is above 5% (10x burn rate). Budget will be exhausted in < 3 days."
 
-      # 3. System Resource Alerts
+      # 3. Error Budget Slow Burn (3x burn rate = 1.5% error rate)
+      - alert: ErrorBudgetSlowBurn
+        expr: (sum(rate(http_requests_total{status_code=~"5.."}[6h])) / sum(rate(http_requests_total[6h]))) > 0.015
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Error Budget Burn (Slow)"
+          description: "Error rate is above 1.5% (3x burn rate). Budget will be exhausted in < 10 days."
+
+      # 4. Immediate High Error Rate (>1% - SLO violation)
+      - alert: HighErrorRate
+        expr: (sum(rate(http_requests_total{status_code=~"5.."}[5m])) / sum(rate(http_requests_total[5m]))) > 0.01
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "High Error Rate (>1%)"
+          description: "Current error rate is {{ $value | printf \"%.2f\" }}%, violating the 1% SLO."
+
+  - name: intelliattend_infrastructure
+    rules:
       - alert: HighCpuUsage
         expr: system_cpu_usage_percent > 85
         for: 5m
@@ -40,7 +61,6 @@ groups:
           summary: "Low Disk Space"
           description: "Disk usage is at {{ $value }}%. Log rotation might not be enough."
 
-      # 4. Service Down Alert
       - alert: BackendServiceDown
         expr: up == 0
         for: 1m

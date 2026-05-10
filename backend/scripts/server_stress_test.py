@@ -95,18 +95,22 @@ async def run_mixed_campus_load(concurrency):
             elif roll < 0.92:
                 # 7% — Mock attendance scans (the heavy write path)
                 mock_payload = {
+                    "student_id": f"STU_{i}",
                     "session_id": f"stress_{i}",
-                    "qr_token": f"IATT::fake_payload_{i}::{'a'*16}",
-                    "scan_timestamp": int(time.time() * 1000),
-                    "latitude": 17.4948,
-                    "longitude": 78.3996,
+                    "qr_payload": f"c2Vzc19zdHJlc3Nf{i}=", # Dummy base64
+                    "qr_signature": "d4b4648f00000000",
+                    "gps_latitude": 17.4948,
+                    "gps_longitude": 78.3996,
+                    "gps_accuracy": 5.0,
+                    "device_fingerprint": f"device_{i}",
+                    "timestamp": int(time.time() * 1000)
                 }
                 tasks.append(
                     hit_endpoint(
                         session,
                         "POST",
-                        f"{BASE_URL}/api/v1/attendance/mock-scan",
-                        "attendance_scan",
+                        f"{BASE_URL}/api/v1/attendance/submit",
+                        "attendance_submit",
                         payload=mock_payload,
                     )
                 )

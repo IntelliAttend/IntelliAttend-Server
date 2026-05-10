@@ -2,71 +2,239 @@ rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
 
-    // Global Authentication Helpers
-    function isAuthenticated() {
+    // ─────────────────────────────────────────────────────────────
+    // Helper Functions
+    // ─────────────────────────────────────────────────────────────
+
+    function isSignedIn() {
       return request.auth != null;
     }
 
-    function isFaculty() {
-      // TEMP FIX: Bypassing the custom claim check so the mobile team can test.
-      // TODO: Revert to "request.auth.token.role == 'faculty'" before launching!
-      return isAuthenticated();
+    function isValidAttendanceRecord(data) {
+      return data.student_id is string &&
+             data.session_id is string &&
+             data.status in ['present', 'absent', 'suspicious'] &&
+             data.timestamp is timestamp;
     }
 
-    function isOwner(email) {
-      return isAuthenticated() &&
-             request.auth.token != null &&
-             (
-              (request.auth.token.email != null && email.lower() == request.auth.token.email.lower()) ||
-              (resource != null && resource.data != null && request.auth.uid == resource.data.uid)
-             );
-    }
+    // ─────────────────────────────────────────────────────────────
+    // Student Collections
+    // ─────────────────────────────────────────────────────────────
 
-    // Support both Legacy and v4.0 Collection Names
-    match /students/{email} { allow read: if isOwner(email); allow write: if false; }
-    match /student_profiles/{email} { allow read: if isOwner(email); allow write: if false; }
-
-    match /faculty_profiles/{email} {
-      allow read: if isFaculty() && isOwner(email);
+    match /students/{studentId} {
+      allow read: if isSignedIn();
       allow write: if false;
     }
+
+    match /student_stats/{studentId} {
+      allow read: if isSignedIn();
+      allow write: if false;
+    }
+
+    match /student_attendance/{recordId} {
+      allow read: if isSignedIn();
+      // Only server (Admin SDK) can write. Schema validation defined for defense-in-depth.
+      allow write: if false && isValidAttendanceRecord(request.resource.data);
+    }
+
+    // ─────────────────────────────────────────────────────────────
+    // Faculty Collections
+    // ─────────────────────────────────────────────────────────────
 
     match /faculties/{email} {
-      allow read: if isFaculty() && isOwner(email);
+      allow read: if isSignedIn();
       allow write: if false;
     }
 
-    // Operational Collections
-    match /timetable_slots/{slotId} { allow read: if isAuthenticated(); }
-    match /sections/{id} { allow read: if isAuthenticated(); }
-    match /subjects/{id} { allow read: if isAuthenticated(); }
-    match /classrooms/{id} { allow read: if isAuthenticated(); }
-
-    // v4.0: Dashboard Analytics & Reports
     match /faculty_stats/{email} {
-      allow read: if isFaculty() && request.auth.token.email.lower() == email.lower();
+      allow read: if isSignedIn();
+      allow write: if false;
     }
 
-    match /courses/{id} {
-      allow read: if isAuthenticated(); // Broad read for course selection
+    // ─────────────────────────────────────────────────────────────
+    // Session Collections
+    // ─────────────────────────────────────────────────────────────
+
+    match /ActiveSessions/{sessionId} {
+      // SmartBoard reads for live session display (unauthenticated kiosk)
+      allow read: if true;
+      // Only server (admin SDK) can write sessions
+      allow write: if false;
     }
 
-    match /sessions/{id} {
-      allow read: if isAuthenticated();
+    match /active_sessions/{sessionId} {
+      allow read: if isSignedIn();
+      allow write: if false;
     }
 
-    match /attendance_logs/{logId} {
-      allow create: if isAuthenticated();
-      allow read, update, delete: if false;
+    match /active_sessions/{sessionId}/attendees/{attendeeEmail} {
+      allow read: if isSignedIn();
+      allow write: if false;
     }
 
-    // Allow faculty to read adhoc sessions assigned to them
-    match /adhoc_sessions/{sessionId} {
-      allow read: if isFaculty();
-      allow write: if false; // Only the Python server/Admin can create these
+    match /ActiveSessions/{sessionId}/attendees/{attendeeEmail} {
+      allow read: if true;
+      allow write: if false;
     }
 
-    match /{path=**} {
+    match /ActiveSessions/{sessionId}/Attendance/{studentId} {
+      // SmartBoard reads for live trust-ring roster display
+      allow read: if true;
+      // Only server (Admin SDK) writes via Shadow Worker / reconciliation
+      allow write: if false;
+    }
+
+    match /sessions/{sessionId} {
+      allow read: if true;
+      allow write: if false;
+    }
+
+    // ─────────────────────────────────────────────────────────────
+    // Infrastructure
+    // ─────────────────────────────────────────────────────────────
+
+    match /timetable_slots/{slotId} {
+      // SmartBoard reads schedule by smart_board_id + day_of_week
+      allow read: if true;
+      allow write: if false;
+    }
+
+    match /timetable_overrides/{overrideId} {
+      allow read: if true;
+      allow write: if false;
+    }
+
+    match /classrooms/{roomId} {
+      allow read: if true;
+      allow write: if false;
+    }
+
+    match /subjects/{subjectId} {
+      allow read: if true;
+      allow write: if false;
+    }
+
+    match /courses/{courseId} {
+      allow read: if isSignedIn();
+      allow write: if false;
+    }
+
+    match /sections/{sectionId} {
+      allow read: if isSignedIn();
+      allow write: if false;
+    }
+
+    // ─────────────────────────────────────────────────────────────
+    // DEPRECATED identity collections — explicitly denied.
+    // These were renamed to `faculties` / `students` as part of the
+    // Part A identity standardisation. The server dual-writes to them
+    // during the soak window; after the soak they receive no writes and
+    // these rules prevent any client from reading stale data.
+    // ─────────────────────────────────────────────────────────────
+
+    match /faculty/{docId} {
+      allow read, write: if false;
+    }
+
+    match /faculty_profiles/{docId} {
+      allow read, write: if false;
+    }
+
+    match /student_profiles/{docId} {
+      allow read, write: if false;
+    }
+
+    // ─────────────────────────────────────────────────────────────
+    // Ad-hoc Sessions
+    // ─────────────────────────────────────────────────────────────
+
+    match /adhoc_sessions/{adhocId} {
+      allow read: if isSignedIn();
+      allow write: if false;
+    }
+
+    // ─────────────────────────────────────────────────────────────
+    // Attendance (readable by authenticated, writable only by server)
+    // ─────────────────────────────────────────────────────────────
+
+    match /student_attendance/{recordId} {
+      allow read: if isSignedIn();
+      // Only server (Admin SDK) can write. Schema validation defined for defense-in-depth.
+      allow write: if false && isValidAttendanceRecord(request.resource.data);
+    }
+
+    // ─────────────────────────────────────────────────────────────
+    // Timetable Views — migrated to subcollection architecture
+    // Meta doc + schedule/rosters/adhoc subcollections.
+    // Faculty apps listen via on_snapshot for real-time sync.
+    // Only Admin SDK (Titan) writes; signed-in faculty app reads.
+    // ─────────────────────────────────────────────────────────────
+
+    match /timetable_views/{facultyId}/{document=**} {
+      allow read: if isSignedIn();
+      allow write: if false;
+    }
+
+    // ─────────────────────────────────────────────────────────────
+    // Sync Pointers (read-only to mobile, writable only by Cloud Functions / Admin SDK)
+    // ─────────────────────────────────────────────────────────────
+    // CRITICAL: Mobile apps listen to this document but MUST NOT write to it.
+    // Only Cloud Functions (service account) and the backend Admin SDK can write.
+
+    match /sync_pointers/{facultyId} {
+      allow read: if isSignedIn();
+      allow write: if false;
+    }
+
+    // ─────────────────────────────────────────────────────────────
+    // SmartBoard
+    // ─────────────────────────────────────────────────────────────
+
+    match /smart_boards/{boardId} {
+      // Board reads its own metadata (room_name, building, etc.)
+      allow read: if true;
+      // Only server (admin SDK) can register/update boards
+      allow write: if false;
+    }
+
+    match /board_auth_tokens/{tokenId} {
+      // Server-side only — never exposed to clients
+      allow read, write: if false;
+    }
+
+    // ─────────────────────────────────────────────────────────────
+    // Users
+    // ─────────────────────────────────────────────────────────────
+
+    match /users/{email} {
+      allow read: if isSignedIn();
+      allow write: if false;
+    }
+
+    // ─────────────────────────────────────────────────────────────
+    // Configuration (Server-Side Only — read by ConfigWatcher)
+    // ─────────────────────────────────────────────────────────────
+
+    match /configs/{configId} {
+      // Only server (Admin SDK) can read or write trust engine config.
+      // Not exposed to any client.
+      allow read, write: if false;
+    }
+
+    // ─────────────────────────────────────────────────────────────
+    // DEPRECATED: otps moved to Redis. Explicitly deny to catch
+    // any stray client code still referencing Firestore OTPs.
+    // ─────────────────────────────────────────────────────────────
+
+    match /otps/{otpId} {
+      allow read, write: if false;
+    }
+
+    // ─────────────────────────────────────────────────────────────
+    // Default deny
+    // ─────────────────────────────────────────────────────────────
+
+    match /{document=**} {
       allow read, write: if false;
     }
   }

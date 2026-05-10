@@ -28,7 +28,7 @@ async def verify_magic_sync():
         "expected_longitude": 78.5,
         "created_at": SERVER_TIMESTAMP,
     }
-    await db.collection("active_sessions").document(session_id).set(session_payload)
+    await db.collection("ActiveSessions").document(session_id).set(session_payload)
     await db.collection("sessions").document(session_id).set(session_payload)
 
     # Setup Campus
@@ -93,9 +93,9 @@ async def verify_magic_sync():
         # 4. Verify the "Magic Sync" (The "Stream" Step)
         # Check if the attendee appeared in the sub-collection
         attendee_doc = (
-            await db.collection("active_sessions")
+            await db.collection("ActiveSessions")
             .document(session_id)
-            .collection("attendees")
+            .collection("Attendance")
             .document(student_id)
             .get()
         )
@@ -112,7 +112,7 @@ async def verify_magic_sync():
         print(f"❌ Error during verification: {str(e)}")
 
     # Cleanup (Optional)
-    # await db.collection("active_sessions").document(session_id).delete()
+    # await db.collection("ActiveSessions").document(session_id).delete()
 
 
 if __name__ == "__main__":

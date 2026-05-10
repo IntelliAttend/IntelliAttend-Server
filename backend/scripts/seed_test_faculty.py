@@ -27,7 +27,7 @@ async def seed_test_faculty():
     )
 
     # 2. Add to faculty collection
-    fac_ref = db.collection("faculty").document(test_id)
+    fac_ref = db.collection("faculties").document(test_id)
     await fac_ref.set(
         {
             "faculty_id": test_id,

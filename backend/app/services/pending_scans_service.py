@@ -177,15 +177,12 @@ class PendingScansService:
 
                 # Build proximity data
                 gps = payload.get("gps_coords", {})
-                ble = payload.get("ble_signal", {})
                 proximity_data = {
                     "gps": {
                         "latitude": gps.get("lat", 0),
                         "longitude": gps.get("lng", 0),
                         "accuracy": gps.get("acc", 0),
                     },
-                    "wifi": {"bssid": payload.get("wifi_bssid", "")},
-                    "ble": [{"uuid": ble.get("uuid", ""), "rssi": ble.get("rssi", 0)}],
                 }
 
                 # Evaluate trust

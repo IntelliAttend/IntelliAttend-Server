@@ -18,7 +18,7 @@ async def migrate_timetable():
     logger.info("🚀 Starting Timetable ID migration...")
 
     # 1. Fetch current faculty mapping
-    fac_docs = await db.collection("faculty").get()
+    fac_docs = await db.collection("faculties").get()
     fac_mapping = {}  # Name (normalized) -> FAC ID
     for doc in fac_docs:
         data = doc.to_dict()

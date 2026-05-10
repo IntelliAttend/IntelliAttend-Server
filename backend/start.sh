@@ -84,5 +84,5 @@ EOF
 export GRPC_ENABLE_FORK_SUPPORT=1
 
 # 2. Production-ready: Gunicorn with Uvicorn workers.
-# 3. Scaling factor: 8 workers (Matched to CPU cores for high-throughput batching)
-exec python -m gunicorn main:app -w 8 -k uvicorn.workers.UvicornWorker --bind 0.0.0.0:8000
+# 3. Scaling factor: 1 worker (Optimized for local dev/testing to prevent scheduler duplication)
+exec python -m gunicorn main:app -w 1 -k uvicorn.workers.UvicornWorker --bind 0.0.0.0:8000

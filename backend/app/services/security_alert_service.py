@@ -44,8 +44,26 @@ class SecurityAlertService:
 
             asyncio.create_task(SecurityAlertService._send_institutional_email(event))
 
-        # 3. Mobile Admin Routing (FCM Placeholder)
-        # TODO: Implement Firebase Cloud Messaging for mobile administration apps
+        # 3. Mobile Admin Routing (FCM)
+        try:
+            from firebase_admin import messaging
+            
+            message = messaging.Message(
+                notification=messaging.Notification(
+                    title=f"🚨 Security Alert: {event.event_type}",
+                    body=event.description,
+                ),
+                topic="admin_alerts",
+                data={
+                    "event_type": event.event_type,
+                    "severity": event.severity,
+                    "event_id": event_id,
+                },
+            )
+            messaging.send(message)
+            logger.info("📱 FCM Security Alert broadcasted to 'admin_alerts' topic")
+        except Exception as fcm_error:
+            logger.warning("⚠️ FCM alert failed (likely not initialized or no admin apps): %s", fcm_error)
 
         return event_id
 

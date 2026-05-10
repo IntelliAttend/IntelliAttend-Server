@@ -246,7 +246,7 @@ class AuditLog(BaseModel):
 
     audit_id: str | None = Field(None, description="Auto-generated audit ID")
     entity_type: str = Field(
-        ..., description="Type of entity (campus, building, floor, wifi, ble, etc.)"
+        ..., description="Type of entity (campus, building, floor, room, etc.)"
     )
     entity_id: str = Field(..., description="ID of the entity that was changed")
     action: AuditAction = Field(..., description="Type of action performed")

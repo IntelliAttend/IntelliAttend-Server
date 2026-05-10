@@ -32,7 +32,7 @@ async def inspect_final():
         print(f"❌ User doc {user_id} not found in 'users'")
 
     # 2. Inspect 'faculty' collection (The Profile Record)
-    fac_doc = await db.collection("faculty").document(user_id).get()
+    fac_doc = await db.collection("faculties").document(user_id).get()
     if fac_doc.exists:
         data = fac_doc.to_dict()
         print("\n[FACULTY COLLECTION]")

@@ -4,23 +4,12 @@ Pydantic schemas for attendance submission and verification
 
 from datetime import datetime
 
-from pydantic import BaseModel
-
-
-class BLESample(BaseModel):
-    """Single BLE beacon detection"""
-
-    uuid: str
-    rssi: int
-    timestamp: datetime
+from pydantic import BaseModel, validator
 
 
 class ScanSampleData(BaseModel):
     """Collection of sensor scan samples from prewarm phase"""
 
-    ble_samples: list[BLESample] | None = []
-    wifi_ssid: str | None = None
-    wifi_bssid: str | None = None
     gps_latitude: float | None = None
     gps_longitude: float | None = None
     gps_accuracy: float | None = None  # meters
@@ -42,8 +31,6 @@ class VerificationResult(BaseModel):
     status: str  # present/failed/pending
     confidence_score: float
     qr_valid: bool
-    ble_score: float
-    wifi_score: float
     gps_score: float
     verification_notes: str  # Changed from 'message'
 
@@ -62,26 +49,28 @@ class GPSCoords(BaseModel):
     acc: float
 
 
-class BLESignal(BaseModel):
-    uuid: str
-    rssi: int
-
-
 class AttendanceSubmissionRequest(BaseModel):
-    """Attendance submission from mobile app (v1.2.1)"""
+    """Attendance submission from mobile app (v1.2.1) - Aligned with Golden Contract"""
 
     student_id: str
     session_id: str
-    qr_token: str
-    gps_coords: GPSCoords
-    wifi_bssid: str
-    ble_signal: BLESignal
+    qr_payload: str
+    qr_signature: str
+    gps_latitude: float
+    gps_longitude: float
+    gps_accuracy: float | None = 1.0
+    device_fingerprint: str
     timestamp: int  # Unix milliseconds
-    device_fingerprint_hash: str
     integrity_token: str | None = None
     integrity_nonce: str | None = None
     is_offline: bool | None = False
     biometric_verified: bool | None = False
+
+    @validator("student_id")
+    def validate_student_id(cls, v):
+        if "@" in v:
+            raise ValueError("student_id must be a UID or Roll Number, not an email address.")
+        return v
 
 
 class AttendanceSubmissionResponse(BaseModel):

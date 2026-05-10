@@ -37,16 +37,16 @@ async def register_smartboard(request: SmartBoardRegistrationRequest):
 @router.post("/verify")
 async def verify_smartboard(request: SmartBoardVerificationRequest):
     """
-    Security check: Verifies if the hardware fingerprint matches the room assignment.
+    Security check: Verifies if the board ID matches the room assignment.
     Used by the SmartBoard app on startup.
     """
-    is_valid = await SmartBoardService.verify_device_binding(request.room_id, request.device_hash)
+    is_valid = await SmartBoardService.verify_device_binding(request.room_id, request.board_id)
     if not is_valid:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail={
                 "error_code": "UNAUTHORIZED_HARDWARE",
-                "message": f"Device {request.device_hash[:8]} is not authorized for Room {request.room_id}.",
+                "message": f"SmartBoard '{request.board_id}' is not authorized for Room {request.room_id}.",
             },
         )
     return {"status": "authorized", "room_id": request.room_id}
@@ -55,11 +55,11 @@ async def verify_smartboard(request: SmartBoardVerificationRequest):
 @router.post("/heartbeat")
 async def smartboard_heartbeat(telemetry: SmartBoardTelemetry):
     """
-    Periodic health report from the Native .EXE.
+    Periodic health report from the SmartBoard.
     Tracks CPU, RAM, and App Version for the Admin Dashboard.
     """
     success = await SmartBoardService.record_telemetry(
-        telemetry.device_hash, telemetry.model_dump(exclude={"device_hash"})
+        telemetry.board_id, telemetry.model_dump(exclude={"board_id"})
     )
     if not success:
         raise HTTPException(status_code=404, detail="SmartBoard not found.")

@@ -17,7 +17,7 @@ async def verify_phase_1():
     repo = FacultyRepository()
 
     print(f"   - Setting up test faculty: {test_faculty_id}")
-    await db.collection("faculty").document(test_faculty_id).set(
+    await db.collection("faculties").document(test_faculty_id).set(
         {
             "name": "Test Professor",
             "email": "test.prof@mrcet.ac.in",

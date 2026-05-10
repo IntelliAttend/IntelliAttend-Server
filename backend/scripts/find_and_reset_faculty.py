@@ -12,7 +12,7 @@ async def find_and_reset():
     print("🔍 Searching for a real faculty member to reset...")
 
     # 1. List first few faculty members
-    fac_ref = db.collection("faculty").limit(5).stream()
+    fac_ref = db.collection("faculties").limit(5).stream()
     faculties = []
     async for doc in fac_ref:
         faculties.append(doc.id)
@@ -44,7 +44,7 @@ async def find_and_reset():
     print(f"✅ Reset 'users' record for {target_id}")
 
     # 3. Reset in 'faculty' collection
-    fac_profile_ref = db.collection("faculty").document(target_id)
+    fac_profile_ref = db.collection("faculties").document(target_id)
     await fac_profile_ref.set(reset_payload, merge=True)
     print(f"✅ Reset 'faculty' record for {target_id}")
 

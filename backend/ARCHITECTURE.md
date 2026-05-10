@@ -27,8 +27,7 @@ To defeat location spoofing, the system requires a tight physical handshake betw
 2. **The "Trust Packet"**:
    The student app scans the TOTP token and bundles it with raw sensor telemetry into a "Trust Packet":
      - **GPS Coordinates**: (Latitude, Longitude, Accuracy) to ensure geofence compliance.
-     - **Wi-Fi BSSID/RSSI**: To verify the student is connected to the specific classroom network node.
-     - **Bluetooth Low Energy (BLE)**: Scans for localized classroom beacons to guarantee extreme physical proximity.
+     - **Cryptographic Token**: The scanned QR data, which is time-bound and mathematically linked to the specific session.
 
 ### 4. Communication Flow Summary
 1. **Faculty Creation**: Faculty clicks "Start Session" on their mobile app -> Server registers session in DB and issues an OTP.

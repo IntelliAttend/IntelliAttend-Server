@@ -30,7 +30,7 @@ async def final_email_lockdown():
 
     # 3. Verify 'timetables'
     print("📅 Verifying 'timetables'...")
-    async for doc in db.collection("timetables").stream():
+    async for doc in db.collection("timetable_slots").stream():
         d = doc.to_dict()
         if "faculty_email" not in d:
             faculty_id = d.get("faculty_id")

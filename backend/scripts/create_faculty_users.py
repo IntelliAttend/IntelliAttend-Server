@@ -21,7 +21,7 @@ def slugify(text):
 async def run():
     print("🚀 Creating User accounts for all Faculty members...")
 
-    faculty_coll = db.collection("faculty")
+    faculty_coll = db.collection("faculties")
     users_coll = db.collection("users")
 
     faculty_docs = faculty_coll.stream()

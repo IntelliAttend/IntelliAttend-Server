@@ -109,7 +109,8 @@ class SmartBoardService:
             return False
 
         data = doc.to_dict()
-        if data.get("room_id") != room_id:
+        registered_room = data.get("room_id") or data.get("classroom_id")
+        if registered_room != room_id:
             logger.warning(
                 "🛑 Room Mismatch: Device %s is registered for %s but tried to access %s",
                 device_id,

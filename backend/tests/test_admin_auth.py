@@ -189,5 +189,5 @@ async def test_password_reset_flow(mock_db):
             action_type="UPDATE",
             resource="USER",
             resource_id=admin_id,
-            details={"action": "password_reset"},
+            details={"action": "password_reset", "firebase_uid": None},
         )

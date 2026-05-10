@@ -18,7 +18,7 @@ async def map_faculty_sequentially():
 
     # 1. Gather all existing faculty records from 'faculty' collection
     # (These are the source of truth with the names)
-    faculty_docs = await db.collection("faculty").get()
+    faculty_docs = await db.collection("faculties").get()
 
     unique_faculty = []
     seen_ids = set()
@@ -54,9 +54,9 @@ async def map_faculty_sequentially():
 
         # Sync BOTH collections
         # A. Update 'faculty' collection
-        await db.collection("faculty").document(new_fac_id).set(data, merge=True)
+        await db.collection("faculties").document(new_fac_id).set(data, merge=True)
         if entry["original_id"] != new_fac_id:
-            await db.collection("faculty").document(entry["original_id"]).delete()
+            await db.collection("faculties").document(entry["original_id"]).delete()
 
         # B. Sync 'users' collection (The Auth anchor)
         # First, try to find the corresponding user doc by email or name if old ID is missing
@@ -76,9 +76,9 @@ async def map_faculty_sequentially():
 
     # 4. Final Cleanup: Delete the corrupted 'FACULTY' documents
     await db.collection("users").document("FACULTY").delete()
-    await db.collection("faculty").document("FACULTY").delete()
+    await db.collection("faculties").document("FACULTY").delete()
     await db.collection("users").document("faculty").delete()
-    await db.collection("faculty").document("faculty").delete()
+    await db.collection("faculties").document("faculty").delete()
 
     logger.info(f"✅ Re-mapped {len(unique_faculty)} faculty records to FACXX sequence.")
 

@@ -115,14 +115,26 @@ class TokenValidator:
 
             prefix, payload_b64, signature = parts
 
-            # Decode payload
+            # Decode payload. Current SmartBoard contract uses
+            # "session_id|timestamp_ms"; older server tokens used JSON.
             try:
                 # Add padding if needed
                 padding = "=" * (-len(payload_b64) % 4)
-                json_str = base64.urlsafe_b64decode(payload_b64 + padding).decode("utf-8")
-                data = json.loads(json_str)
+                decoded = base64.urlsafe_b64decode(payload_b64 + padding).decode("utf-8")
             except Exception:
                 return None
+
+            if "|" in decoded:
+                session_id, timestamp_raw = decoded.split("|", 1)
+                timestamp = int(timestamp_raw)
+                if timestamp > 10_000_000_000:
+                    timestamp = timestamp // 1000
+                data = {"sid": session_id, "rid": "", "ts": timestamp, "v": "6.0"}
+            else:
+                try:
+                    data = json.loads(decoded)
+                except Exception:
+                    return None
 
             return QRComponents(
                 session_id=data.get("sid", ""),
@@ -163,11 +175,21 @@ class TokenValidator:
             key = secret_key.encode("utf-8")
             message = payload_b64.encode("utf-8")
 
-            computed_bytes = hmac.new(key, message, hashlib.sha256).digest()
-            computed_b64 = base64.urlsafe_b64encode(computed_bytes).decode("utf-8")
-            computed_signature = computed_b64[:16]
+            computed_digest = hmac.new(key, message, hashlib.sha256).digest()
 
-            return hmac.compare_digest(signature, computed_signature)
+            # 1. Try full hex match (Native Board v6)
+            computed_hex_full = computed_digest.hex()
+            if hmac.compare_digest(signature.lower(), computed_hex_full):
+                return True
+
+            # 2. Try truncated hex match (legacy v5.2)
+            computed_hex = computed_hex_full[:16]
+            if hmac.compare_digest(signature.lower(), computed_hex):
+                return True
+
+            # 3. Fallback to Base64 match (Mobile App/Legacy)
+            computed_b64 = base64.urlsafe_b64encode(computed_digest).decode("utf-8").rstrip("=")[:16]
+            return hmac.compare_digest(signature, computed_b64)
 
         except Exception as e:
             logger.error("Signature verification error: %s", e)
@@ -305,7 +327,4 @@ class TokenValidator:
         )
 
 
-# Convenience function for quick validation
-def validate_token(qr_payload: str, scan_timestamp: int) -> ValidationResult:
-    """Quick validation function"""
-    return TokenValidator.validate_qr_token(qr_payload, scan_timestamp)
+

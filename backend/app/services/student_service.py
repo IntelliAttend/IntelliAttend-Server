@@ -89,7 +89,7 @@ class StudentService:
                     "room": db.collection("classrooms")
                     .document(data.get("classroom_id", ""))
                     .get(),
-                    "fac": db.collection("faculty").document(data.get("faculty_id", "")).get(),
+                    "fac": db.collection("faculties").document(data.get("faculty_id", "")).get(),
                 }
                 r_keys = list(rel_tasks.keys())
                 r_vals = await asyncio.gather(*rel_tasks.values(), return_exceptions=True)
@@ -116,11 +116,47 @@ class StudentService:
 
         student_data["today_schedule"] = schedule
 
-        # 4. State Calculation (Ongoing Class)
-        current_time = datetime.now().strftime("%H:%M")
-        student_data["ongoing_class"] = next(
-            (s for s in schedule if s["start_time"] <= current_time <= s["end_time"]), None
+        # 4. State Calculation (Ongoing Class - Live Session Priority)
+        current_time_str = datetime.now().strftime("%H:%M")
+        
+        # Default from static schedule
+        ongoing = next(
+            (s for s in schedule if s["start_time"] <= current_time_str <= s["end_time"]), None
         )
+
+        # OVERRIDE: Check for a LIVE ActiveSession for this section
+        if section_id:
+            try:
+                logger.info(f"🔍 Checking live sessions for section: {section_id}")
+                active_query = (
+                    db.collection("ActiveSessions")
+                    .where(filter=FieldFilter("section_id", "==", section_id))
+                    .where(filter=FieldFilter("status", "==", "active"))
+                    .limit(1)
+                    .stream()
+                )
+                
+                count = 0
+                async for doc in active_query:
+                    count += 1
+                    active_data = doc.to_dict()
+                    logger.info(f"✅ Found active session: {doc.id} for subject {active_data.get('subject_name')}")
+                    # If we find a live session, we prioritize its metadata
+                    ongoing = {
+                        "session_id": doc.id,
+                        "subject": active_data.get("subject_name", active_data.get("subject_id")),
+                        "room": active_data.get("room_id"),
+                        "faculty": active_data.get("faculty_name", "Live Faculty"),
+                        "start_time": active_data.get("ignition_time", current_time_str),
+                        "is_live": True
+                    }
+                
+                if count == 0:
+                    logger.warning(f"⚠️ No active sessions found for section {section_id}")
+            except Exception as e:
+                logger.error(f"Failed to fetch live session for student enrichment: {e}")
+
+        student_data["ongoing_class"] = ongoing
 
         return student_data
 

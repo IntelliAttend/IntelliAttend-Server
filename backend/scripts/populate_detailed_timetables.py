@@ -396,7 +396,7 @@ async def run():
 
             # Faculty
             if f_name != "H&S":
-                await db.collection("faculty").document(f_id).set(
+                await db.collection("faculties").document(f_id).set(
                     {
                         "faculty_id": f_id,
                         "name": f_name,
