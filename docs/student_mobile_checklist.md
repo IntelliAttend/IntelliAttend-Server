@@ -240,9 +240,9 @@ MOBILE APP                   FIREBASE AUTH              BACKEND SERVER          
 | 6 | POST | `/login-or-onboard` | None | LoginRequest | `{needs_registration, ...}` | Check if registered |
 | 7 | POST | `/firebase-onboard` | None | `{token, role: "student", device_info}` | `{success, profile, is_registered}` | Seamless onboarding |
 | 8 | GET | `/student/active-session` | JWT | — | `{session_id, ...}` | Get active class |
-| 9 | POST | `/student/mark-attendance` | JWT | AttendanceSubmissionRequest | `{status, trust_score}` | Mark attendance |
-| 10 | POST | `/student/attendance/verify` | JWT | AttendanceVerifyRequest | `{status, trust_score}` | Verify attendance (v6.1) |
-| 11 | POST | `/attendance/submit` | JWT | AttendanceSubmissionRequest | AttendanceSubmissionResponse | Fast-path attendance |
+| 9 | POST | `/api/v2/attendance/scan` | JWT | ScanV2Request | `{status, trust_score}` | ✅ SINGLE TRUTH: 4-Gate fast-path scan |
+| 10 | POST | `/api/v2/attendance/sync` | JWT | BatchSyncRequest | `{results: [...]}` | ✅ OFFLINE SYNC: batch upload → same 4-Gate engine |
+| 11 | GET | `/attendance/status/{session_id}` | JWT | — | `{status, trust_score}` | Check attendance status |
 | 12 | GET | `/attendance/status/{session_id}` | JWT | — | `{status, trust_score}` | Check attendance status |
 | 13 | GET | `/student/timetable` | JWT | `?date=YYYY-MM-DD` | `{date, day, classes}` | Get timetable |
 | 14 | GET | `/{student_id}/full-profile` | None | — | `{name, section, timetable, ...}` | Get full profile |

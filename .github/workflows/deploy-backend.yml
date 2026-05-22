@@ -93,14 +93,16 @@ jobs:
 
       - name: Build and Push Container
         run: |
-          docker build -t gcr.io/${{ secrets.GCP_PROJECT_ID }}/intelliattend-backend-staging:${{ github.sha }} ./backend
-          docker push gcr.io/${{ secrets.GCP_PROJECT_ID }}/intelliattend-backend-staging:${{ github.sha }}
+          TAG="asia-south1-docker.pkg.dev/${{ secrets.GCP_PROJECT_ID }}/titan-repo/titan-api:${{ github.sha }}"
+          docker build -t $TAG ./backend
+          docker push $TAG
 
-      - name: Deploy to Cloud Run (Staging)
+      - name: Deploy to Cloud Run (Production)
         run: |
-          gcloud run deploy intelliattend-backend-staging \
-            --image gcr.io/${{ secrets.GCP_PROJECT_ID }}/intelliattend-backend-staging:${{ github.sha }} \
-            --region us-central1 \
-            --platform managed \
-            --allow-unauthenticated \
-            --set-env-vars "FIREBASE_PROJECT_ID=${{ secrets.GCP_PROJECT_ID }},JWT_SECRET=${{ secrets.JWT_SECRET }},ENVIRONMENT=staging"
+          gcloud run deploy titan-service \
+            --image asia-south1-docker.pkg.dev/${{ secrets.GCP_PROJECT_ID }}/titan-repo/titan-api:${{ github.sha }} \
+            --region asia-south1 \
+            --vpc-connector titan-vpc-connector \
+            --set-secrets="FIREBASE_CREDENTIALS=FIREBASE_ADMIN_CREDENTIALS:latest" \
+            --set-env-vars "REDIS_HOST=${{ secrets.REDIS_INTERNAL_IP }},REDIS_PORT=6379,ENVIRONMENT=production" \
+            --allow-unauthenticated

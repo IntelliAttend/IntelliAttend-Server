@@ -2,10 +2,12 @@
 Admin API - Institutional Onboarding and Management
 """
 
+import logging
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException
 
+from app.core.constants import SessionStatus
 from app.core.security import get_current_user
 from app.schemas.admin_schema import (
     AcademicAssignmentRequest,
@@ -24,6 +26,7 @@ from app.schemas.admin_schema import (
     SubjectCreate,
     SubstitutionRequest,
 )
+from app.schemas.auth_schema import UserProfile
 from app.schemas.security_schema import (
     AdminPasswordResetRequest,
     ForceClearRequest,
@@ -32,7 +35,9 @@ from app.schemas.security_schema import (
 )
 from app.services.admin_service import AdminService
 from app.services.auth_service import AuthService  # For role checking if needed
+from app.services.key_manager_service import KeyManagerService
 
+logger = logging.getLogger(__name__)
 router = APIRouter()
 
 
@@ -544,30 +549,37 @@ async def unblock_user(data: ForceClearRequest, current_user: Any = Depends(get_
 @router.post("/maintenance/sweep-expired-sessions")
 async def sweep_expired_sessions(current_user: Any = Depends(get_current_user)):
     """
-    Close zombie sessions that exceed their scheduled duration.
+    Close zombie sessions and sweep ghost pre-allocations.
 
-    Queries all ActiveSessions with status="active" and closes any
-    that have been running longer than MAX_DURATION_MINUTES (default 180).
+    Phase 1 — Zombie active sessions:
+      Queries ActiveSessions with status="active" and closes any
+      that have been running longer than MAX_DURATION_MINUTES (180).
+
+    Phase 2 — Ghost pre-allocated sessions (Guardrail 3):
+      Queries ActiveSessions with status="pre-allocated" and hard-deletes
+      any that were created more than GHOST_TTL_MINUTES (45) ago.
+      These are sessions where preflight fired but ignition never happened
+      (e.g., faculty got sick, class canceled).
 
     Idempotent — safe to call from Cloud Scheduler every 10 minutes.
-    Designed to catch sessions where auto-end didn't fire because
-    attendance never reached 100%.
     """
     if current_user.role not in ["admin", "super_admin"]:
         raise HTTPException(status_code=403, detail="Admin privileges required.")
 
     MAX_DURATION_MINUTES = 180
+    GHOST_TTL_MINUTES = 45
     from datetime import UTC, datetime, timedelta
 
     from app.core.firebase import db
     from app.services.active_sessions_service import ActiveSessionsService
     from app.services.audit_service import AuditService
 
+    # ── Phase 1: Zombie active sessions ──────────────────────────────────
     cutoff = datetime.now(UTC) - timedelta(minutes=MAX_DURATION_MINUTES)
     closed = 0
     errors = 0
 
-    query = db.collection("ActiveSessions").where("status", "==", "active")
+    query = db.collection("sessions").where("status", "==", "active")
     async for doc in query.stream():
         data = doc.to_dict()
         ignited = data.get("ignited_at")
@@ -598,9 +610,85 @@ async def sweep_expired_sessions(current_user: Any = Depends(get_current_user)):
                 logger.error("Sweep failed for session %s: %s", session_id, e)
                 errors += 1
 
+    # ── Phase 2: Ghost pre-allocated sessions (Guardrail 3) ──────────────
+    ghost_cutoff = datetime.now(UTC) - timedelta(minutes=GHOST_TTL_MINUTES)
+    ghosts_purged = 0
+    ghost_errors = 0
+
+    ghost_query = db.collection("sessions").where("status", "==", SessionStatus.PRE_ALLOCATED)
+    async for doc in ghost_query.stream():
+        data = doc.to_dict()
+        preflighted = data.get("preflighted_at")
+        if not preflighted:
+            continue
+        if isinstance(preflighted, datetime):
+            preflight_ts = preflighted
+        else:
+            continue
+
+        if preflight_ts < ghost_cutoff:
+            session_id = doc.id
+            try:
+                await db.collection("sessions").document(session_id).delete()
+                logger.info("Ghost purged: pre-allocated session %s (age > %d min)", session_id, GHOST_TTL_MINUTES)
+                await AuditService.log_action(
+                    actor_id="system",
+                    action_type="SYSTEM_SWEEP_GHOST",
+                    resource="SESSION",
+                    resource_id=session_id,
+                    details={
+                        "reason": "Pre-allocated session expired without ignition",
+                        "preflighted_at": preflight_ts.isoformat(),
+                        "age_minutes": (datetime.now(UTC) - preflight_ts).total_seconds() // 60,
+                    },
+                )
+                ghosts_purged += 1
+            except Exception as e:
+                logger.error("Ghost sweep failed for %s: %s", session_id, e)
+                ghost_errors += 1
+
+    total_closed = closed + ghosts_purged
+    total_errors = errors + ghost_errors
     return {
         "success": True,
         "sessions_closed": closed,
-        "errors": errors,
-        "message": f"Closed {closed} zombie sessions ({errors} errors).",
+        "ghosts_purged": ghosts_purged,
+        "errors": total_errors,
+        "message": f"Closed {closed} zombie sessions, purged {ghosts_purged} ghosts ({total_errors} errors).",
     }
+
+
+# ═══════════════════════════════════════════════════════════════════
+# QR Key Rotation (Admin)
+# ═══════════════════════════════════════════════════════════════════
+
+
+@router.get("/qr-keys/status")
+async def get_qr_key_status(current_user: UserProfile = Depends(get_current_user)):
+    """View QR signing key status (without exposing key values)."""
+    if current_user.role not in ("admin", "super_admin"):
+        raise HTTPException(status_code=403, detail="Admin privileges required")
+    return await KeyManagerService.get_key_status()
+
+
+@router.post("/qr-keys/rotate")
+async def rotate_qr_key(current_user: UserProfile = Depends(get_current_user)):
+    """Generate a new QR signing key. Previous key enters grace period."""
+    if current_user.role not in ("admin", "super_admin"):
+        raise HTTPException(status_code=403, detail="Admin privileges required")
+    config = await KeyManagerService.rotate_key()
+    return {
+        "success": True,
+        "active_version": config.get("active_version"),
+        "rotated_at": config.get("rotated_at"),
+        "message": f"Key rotated. New active version: {config.get('active_version')}",
+    }
+
+
+@router.post("/sessions/sweep")
+async def manual_session_sweep(current_user: UserProfile = Depends(get_current_user)):
+    """Manually trigger the session lifecycle sweeper."""
+    if current_user.role not in ("admin", "super_admin"):
+        raise HTTPException(status_code=403, detail="Admin privileges required")
+    from app.services.session_sweeper import SessionSweeper
+    return await SessionSweeper.sweep_once_now()

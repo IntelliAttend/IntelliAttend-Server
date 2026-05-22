@@ -126,7 +126,8 @@ async def notify_attendance_marked(session_id: str, student_name: str = None):
     Fetches full stats and student list for the SmartBoard.
     """
     # 1. Fetch Session to get section_id for total student count
-    session_ref = db.collection("sessions").document(session_id)
+    # Read from ActiveSessions (source of truth for live sessions)
+    session_ref = db.collection("ActiveSessions").document(session_id)
     session_doc = await session_ref.get()
     if not session_doc.exists:
         return

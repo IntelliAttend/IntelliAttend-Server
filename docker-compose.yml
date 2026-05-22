@@ -38,6 +38,8 @@ services:
       - FIREBASE_PROJECT_ID=intelliattend-a2564
       - GOOGLE_APPLICATION_CREDENTIALS=/app/config/serviceAccountKey.json
       - JWT_SECRET=development-secret-key-32-chars-at-least
+    volumes:
+      - ./config:/app/config
     depends_on:
       - redis-cache
     networks:

@@ -114,6 +114,7 @@ async def test_zero_trust_hardware_violation():
     request = MagicMock()
     request.headers = {"X-Device-ID": "DEVICE_B_ID"}  # Different ID!
     request.client.host = "192.168.1.10"
+    request.url.path = "/api/v2/attendance/scan"  # Unified scan endpoint
 
     from app.core.security import get_current_user
 

@@ -34,9 +34,19 @@ class UserRole:
     SUPER_ADMIN = "super_admin"
 
 
-# Session status
+# Session status — canonical states for ActiveSessions.status.
+# Wire format is lowercase across the IntelliAttend contract; mobile clients
+# normalise on read. PENDING → IGNITING → ACTIVE → ENDED is the happy-path
+# lifecycle. EXPIRED and COMPLETED are legacy synonyms for ENDED kept for
+# back-compat reads against older Firestore documents.
 class SessionStatus:
+    PENDING = "pending"
+    OTP_PENDING = "otp_pending"
+    PRE_ALLOCATED = "pre-allocated"
+    SCHEDULED = "scheduled"  # Pre-created from timetable (v5.4)
+    IGNITING = "igniting"
     ACTIVE = "active"
+    ENDED = "ended"
     EXPIRED = "expired"
     COMPLETED = "completed"
 
@@ -44,6 +54,15 @@ class SessionStatus:
 # QR token configuration
 QR_TOKEN_PREFIX = "IATT"  # IntelliAttend Token
 QR_SEQUENCE_LENGTH = 6
+
+# v7.0 Binary Packing Configuration
+V7_TOKEN_LENGTH = 33                # Total chars: "IATT::" (6) + Base64URL (27)
+V7_RAW_BYTES = 20                   # Total raw bytes in packed payload
+V7_SID_HASH_LEN = 6                 # SHA256(sessionId)[:6] — 48 bits
+V7_TIMESTAMP_LEN = 4                # uint32 BE Unix epoch seconds
+V7_NONCE_LEN = 2                    # 16-bit random value
+V7_HMAC_LEN = 8                     # Truncated HMAC-SHA256 — 64 bits
+V7_HEADER_LEN = 12                  # sid_hash(6) + timestamp(4) + nonce(2)
 
 # GPS configuration
 GPS_ACCURACY_THRESHOLD_METERS = 50  # Required accuracy

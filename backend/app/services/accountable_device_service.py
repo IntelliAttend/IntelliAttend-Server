@@ -44,7 +44,7 @@ class AccountableDeviceService:
         Step 1: Board is already authenticated via Firebase ID Token (get_current_board).
         Checks registration status and triggers OTP if not registered.
         """
-        board_id = board_data.get("id") or board_data.get("board_id")
+        board_id = board_data.get("board_id") or board_data.get("id")
         is_registered = board_data.get("is_registered", False)
         
         otp_required = False
@@ -161,11 +161,21 @@ class AccountableDeviceService:
         # 5. Atomic Double-Write
         batch = db.batch()
         batch.set(alias_ref, update_payload, merge=True)
-        
+
         # Primary record keyed by hardware_id for machine-to-machine speed
         primary_ref = db.collection(AccountableDeviceService.COLLECTION_NAME).document(hardware_id)
         batch.set(primary_ref, {**board_data, **update_payload}, merge=True)
         await batch.commit()
+
+        # Cache hardware_id binding in Redis for heartbeat fast path
+        from app.core import redis as redis_core
+
+        redis_client = redis_core.redis_client
+        if redis_client:
+            try:
+                await redis_client.setex(f"board:hw:{board_id}", 86400, hardware_id)
+            except Exception as e:
+                logger.debug("Failed to cache hardware_id for board %s: %s", board_id, e)
         
         # 6. Audit Log
         await AuditService.log_action(
@@ -204,19 +214,52 @@ class AccountableDeviceService:
     async def record_heartbeat(board_id: str, heartbeat: DeviceHeartbeatRequest) -> dict:
         """
         Periodic telemetry and health report.
+        Uses canonical board_id (IASB-4208) as the single document key.
+
+        Redis fast path: hardware_id binding is cached in Redis at registration
+        time (key: board:hw:{board_id}), so the heartbeat avoids a Firestore
+        read on every call. Falls through to Firestore on cache miss.
         """
-        primary_ref = db.collection(AccountableDeviceService.COLLECTION_NAME).document(heartbeat.hardware_id)
-        primary_doc = await primary_ref.get()
-        
-        if not primary_doc.exists:
-            alias_ref = db.collection(AccountableDeviceService.COLLECTION_NAME).document(board_id)
-            alias_doc = await alias_ref.get()
-            if not alias_doc.exists:
-                raise HTTPException(status_code=404, detail="Board not found")
-            board_data = alias_doc.to_dict()
-        else:
-            board_data = primary_doc.to_dict()
-            
+        from app.core import redis as redis_core
+
+        cache_key = f"board:hw:{board_id}"
+        redis_client = redis_core.redis_client
+
+        # Fast path: check Redis cache for hardware_id binding
+        hardware_id_expected = None
+        board_data = None
+        if redis_client:
+            try:
+                hardware_id_expected = await redis_client.get(cache_key)
+            except Exception as e:
+                logger.debug("Heartbeat Redis cache miss for %s: %s", board_id, e)
+
+        if hardware_id_expected:
+            # Validate against cached binding
+            if hardware_id_expected != heartbeat.hardware_id:
+                raise HTTPException(status_code=401, detail="Hardware security binding violation.")
+            # Write telemetry directly — no need to read the full doc
+            doc_ref = db.collection(AccountableDeviceService.COLLECTION_NAME).document(board_id)
+            telemetry_update = {
+                "telemetry": {
+                    "screen_state": heartbeat.screen_state,
+                    "uptime_seconds": heartbeat.uptime_seconds,
+                    "app_version": heartbeat.app_version,
+                    "metrics": heartbeat.system_metrics.model_dump(),
+                    "reported_at": heartbeat.timestamp
+                },
+                "last_seen_at": firestore.SERVER_TIMESTAMP
+            }
+            await doc_ref.update(telemetry_update)
+            return {"status": "ok", "server_time": datetime.now(timezone.utc)}
+
+        # Slow path: cache miss — read from Firestore and re-validate
+        doc_ref = db.collection(AccountableDeviceService.COLLECTION_NAME).document(board_id)
+        doc = await doc_ref.get()
+        if not doc.exists:
+            raise HTTPException(status_code=404, detail="Board not found")
+        board_data = doc.to_dict()
+
         if board_data.get("hardware_id") != heartbeat.hardware_id or board_data.get("board_id") != board_id:
             raise HTTPException(status_code=401, detail="Hardware security binding violation.")
 
@@ -230,10 +273,14 @@ class AccountableDeviceService:
             },
             "last_seen_at": firestore.SERVER_TIMESTAMP
         }
-        
-        batch = db.batch()
-        batch.update(db.collection(AccountableDeviceService.COLLECTION_NAME).document(board_id), telemetry_update)
-        batch.update(db.collection(AccountableDeviceService.COLLECTION_NAME).document(heartbeat.hardware_id), telemetry_update)
-        await batch.commit()
-        
+
+        await doc_ref.update(telemetry_update)
+
+        # Populate Redis cache for next heartbeat
+        if redis_client and board_data and board_data.get("hardware_id"):
+            try:
+                await redis_client.setex(cache_key, 86400, board_data["hardware_id"])
+            except Exception as e:
+                logger.debug("Failed to cache hardware_id for %s: %s", board_id, e)
+
         return {"status": "ok", "server_time": datetime.now(timezone.utc)}

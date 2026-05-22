@@ -273,12 +273,21 @@ exports.onSectionChange = functions.firestore
   .document("sections/{sectionId}")
   .onWrite(async (change, context) => {
     try {
+      const before = change.before.data();
+      const after = change.after.data();
+
+      // Skip if it's not a deletion and important fields haven't changed (P1)
+      if (before && after && before.name === after.name && before.year === after.year) {
+        return null;
+      }
+
       // Section name/year changed → all faculty teaching this section are affected
       const facultyIds = await getFacultyForSection(context.params.sectionId);
       await bumpPointers(facultyIds, "sections");
     } catch (error) {
       functions.logger.error("onSectionChange error:", error);
     }
+    return null;
   });
 
 // ===========================================================================
@@ -289,12 +298,21 @@ exports.onSubjectChange = functions.firestore
   .document("subjects/{subjectId}")
   .onWrite(async (change, context) => {
     try {
+      const before = change.before.data();
+      const after = change.after.data();
+
+      // Skip if it's not a deletion and important fields haven't changed (P1)
+      if (before && after && before.name === after.name && before.code === after.code) {
+        return null;
+      }
+
       // Subject name/code changed → all faculty teaching this subject are affected
       const facultyIds = await getFacultyForSubject(context.params.subjectId);
       await bumpPointers(facultyIds, "subjects");
     } catch (error) {
       functions.logger.error("onSubjectChange error:", error);
     }
+    return null;
   });
 
 // ===========================================================================
@@ -305,12 +323,21 @@ exports.onClassroomChange = functions.firestore
   .document("classrooms/{classroomId}")
   .onWrite(async (change, context) => {
     try {
+      const before = change.before.data();
+      const after = change.after.data();
+
+      // Skip if it's not a deletion and important fields haven't changed (P1)
+      if (before && after && before.room_number === after.room_number) {
+        return null;
+      }
+
       // Classroom room_number changed → all faculty with slots in this room
       const facultyIds = await getFacultyForClassroom(context.params.classroomId);
       await bumpPointers(facultyIds, "classrooms");
     } catch (error) {
       functions.logger.error("onClassroomChange error:", error);
     }
+    return null;
   });
 
 // ===========================================================================
@@ -323,6 +350,77 @@ exports.onClassroomChange = functions.firestore
  *
  * Useful for admin panel or bulk invalidation.
  */
+// ===========================================================================
+// AUDIT: PendingAudit hourly re-verification job (via Cloud Scheduler)
+// ===========================================================================
+
+/**
+ * Scheduled function that runs every hour via Cloud Scheduler.
+ * Calls the server's audit/pending endpoint to re-verify offline scans.
+ *
+ * Deployment:
+ *   gcloud scheduler jobs create http intelliattend-pending-audit \
+ *     --schedule="0 * * * *" \
+ *     --uri="https://your-region-YOUR_PROJECT_ID.cloudfunctions.net/pendingAuditJob" \
+ *     --http-method=POST \
+ *     --oidc-service-account-email=your-sa@YOUR_PROJECT_ID.iam.gserviceaccount.com \
+ *     --oidc-token-audience="https://your-region-YOUR_PROJECT_ID.cloudfunctions.net/pendingAuditJob"
+ *
+ * Alternatively, deploy via Firebase:
+ *   firebase deploy --only functions:pendingAuditJob
+ */
+exports.pendingAuditJob = functions.https.onRequest(async (req, res) => {
+  // CORS for admin panel
+  res.set("Access-Control-Allow-Origin", "*");
+  res.set("Access-Control-Allow-Methods", "POST, OPTIONS");
+  res.set("Access-Control-Allow-Headers", "Content-Type, Authorization");
+
+  if (req.method === "OPTIONS") {
+    res.status(204).send("");
+    return;
+  }
+
+  if (req.method !== "POST") {
+    res.status(405).send("Method not allowed");
+    return;
+  }
+
+  try {
+    const { default: fetch } = await import("node-fetch");
+
+    // The server's internal audit endpoint.
+    // In production, this is the Cloud Run service URL.
+    const serverUrl = process.env.SERVER_URL || "http://localhost:8000";
+    const adminToken = process.env.ADMIN_API_KEY || "";
+
+    const response = await fetch(`${serverUrl}/api/v1/attendance/audit/pending`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "Authorization": `Bearer ${adminToken}`,
+      },
+    });
+
+    if (!response.ok) {
+      functions.logger.error(
+        "Pending audit call failed: %d %s",
+        response.status,
+        await response.text()
+      );
+      res.status(502).json({ error: "Audit server returned error" });
+      return;
+    }
+
+    const result = await response.json();
+    functions.logger.info("Pending audit completed: %j", result);
+
+    res.status(200).json(result);
+  } catch (error) {
+    functions.logger.error("pendingAuditJob error:", error);
+    res.status(500).json({ error: "Internal server error" });
+  }
+});
+
 exports.bumpPointerManual = functions.https.onRequest(async (req, res) => {
   // CORS headers for admin panel
   res.set("Access-Control-Allow-Origin", "*");

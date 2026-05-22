@@ -55,11 +55,15 @@ class TokenGenerator:
             DeprecationWarning,
             stacklevel=2,
         )
+        import secrets
+
         timestamp_ms = int(datetime.now(UTC).timestamp() * 1000)
         expiry_ms = timestamp_ms + (TokenGenerator.TOKEN_VALIDITY_SECONDS * 1000)
 
-        # 1. Construct payload: session_id|timestamp_ms
-        payload_str = f"{session_id}|{timestamp_ms}"
+        # 1. Construct payload: session_id|timestamp_ms|nonce. Nonce is
+        # mandatory under the QR contract — see token_validator.parse_qr_format.
+        nonce = secrets.token_urlsafe(4)
+        payload_str = f"{session_id}|{timestamp_ms}|{nonce}"
 
         # 2. Standard base64 (with padding) — matches SmartBoard TotpEngine
         payload_b64 = base64.b64encode(payload_str.encode("utf-8")).decode("utf-8")

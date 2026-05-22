@@ -3,22 +3,37 @@ service cloud.firestore {
   match /databases/{database}/documents {
 
     // ─────────────────────────────────────────────────────────────
+    // Helper Functions
+    // ─────────────────────────────────────────────────────────────
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isValidAttendanceRecord(data) {
+      return data.student_id is string &&
+             data.session_id is string &&
+             data.status in ['present', 'absent', 'suspicious'] &&
+             data.timestamp is timestamp;
+    }
+
+    // ─────────────────────────────────────────────────────────────
     // Student Collections
     // ─────────────────────────────────────────────────────────────
 
     match /students/{studentId} {
-      allow read: if request.auth != null;
+      allow read: if isSignedIn();
       allow write: if false;
     }
 
     match /student_stats/{studentId} {
-      allow read: if request.auth != null;
+      allow read: if isSignedIn();
       allow write: if false;
     }
 
     match /student_attendance/{recordId} {
-      allow read: if request.auth != null;
-      allow write: if false;
+      allow read: if isSignedIn();
+      allow write: if false && isValidAttendanceRecord(request.resource.data);
     }
 
     // ─────────────────────────────────────────────────────────────
@@ -26,12 +41,17 @@ service cloud.firestore {
     // ─────────────────────────────────────────────────────────────
 
     match /faculties/{email} {
-      allow read: if request.auth != null;
+      allow read: if isSignedIn();
       allow write: if false;
     }
 
     match /faculty_stats/{email} {
-      allow read: if request.auth != null;
+      allow read: if isSignedIn();
+      allow write: if false;
+    }
+
+    match /faculty_attendance/{recordId} {
+      allow read: if isSignedIn();
       allow write: if false;
     }
 
@@ -40,23 +60,26 @@ service cloud.firestore {
     // ─────────────────────────────────────────────────────────────
 
     match /ActiveSessions/{sessionId} {
-      // SmartBoard reads for live session display (unauthenticated kiosk)
       allow read: if true;
-      // Only server (admin SDK) can write sessions
       allow write: if false;
     }
 
     match /active_sessions/{sessionId} {
-      allow read: if request.auth != null;
+      allow read: if isSignedIn();
       allow write: if false;
     }
 
     match /active_sessions/{sessionId}/attendees/{attendeeEmail} {
-      allow read: if request.auth != null;
+      allow read: if isSignedIn();
       allow write: if false;
     }
 
     match /ActiveSessions/{sessionId}/attendees/{attendeeEmail} {
+      allow read: if true;
+      allow write: if false;
+    }
+
+    match /ActiveSessions/{sessionId}/Attendance/{studentId} {
       allow read: if true;
       allow write: if false;
     }
@@ -66,12 +89,16 @@ service cloud.firestore {
       allow write: if false;
     }
 
+    match /completed_sessions/{sessionId} {
+      allow read: if isSignedIn();
+      allow write: if false;
+    }
+
     // ─────────────────────────────────────────────────────────────
     // Infrastructure
     // ─────────────────────────────────────────────────────────────
 
     match /timetable_slots/{slotId} {
-      // SmartBoard reads schedule by smart_board_id + day_of_week
       allow read: if true;
       allow write: if false;
     }
@@ -92,22 +119,38 @@ service cloud.firestore {
     }
 
     match /courses/{courseId} {
-      allow read: if request.auth != null;
+      allow read: if isSignedIn();
       allow write: if false;
     }
 
     match /sections/{sectionId} {
-      allow read: if request.auth != null;
+      allow read: if isSignedIn();
       allow write: if false;
     }
 
     // ─────────────────────────────────────────────────────────────
-    // Faculty Profile (distinct from 'faculties' collection)
+    // Rooms (Student App Geofence)
     // ─────────────────────────────────────────────────────────────
 
-    match /faculty/{facultyId} {
-      allow read: if request.auth != null;
+    match /rooms/{roomId} {
+      allow read: if true;
       allow write: if false;
+    }
+
+    // ─────────────────────────────────────────────────────────────
+    // DEPRECATED identity collections — explicitly denied
+    // ─────────────────────────────────────────────────────────────
+
+    match /faculty/{docId} {
+      allow read, write: if false;
+    }
+
+    match /faculty_profiles/{docId} {
+      allow read, write: if false;
+    }
+
+    match /student_profiles/{docId} {
+      allow read, write: if false;
     }
 
     // ─────────────────────────────────────────────────────────────
@@ -115,7 +158,7 @@ service cloud.firestore {
     // ─────────────────────────────────────────────────────────────
 
     match /adhoc_sessions/{adhocId} {
-      allow read: if request.auth != null;
+      allow read: if isSignedIn();
       allow write: if false;
     }
 
@@ -124,26 +167,29 @@ service cloud.firestore {
     // ─────────────────────────────────────────────────────────────
 
     match /student_attendance/{recordId} {
-      allow read: if request.auth != null;
-      allow write: if false;
+      allow read: if isSignedIn();
+      allow write: if false && isValidAttendanceRecord(request.resource.data);
     }
 
-    // ─────────────────────────────────────────────────────────────
-    // Timetable Views (server-side cache — not for client access)
-    // ─────────────────────────────────────────────────────────────
-
-    match /timetable_views/{facultyId} {
+    match /attendance_records/{recordId} {
       allow read, write: if false;
     }
 
     // ─────────────────────────────────────────────────────────────
-    // Sync Pointers (read-only to mobile, writable only by Cloud Functions / Admin SDK)
+    // Timetable Views — subcollection support
     // ─────────────────────────────────────────────────────────────
-    // CRITICAL: Mobile apps listen to this document but MUST NOT write to it.
-    // Only Cloud Functions (service account) and the backend Admin SDK can write.
+
+    match /timetable_views/{facultyId}/{document=**} {
+      allow read: if isSignedIn();
+      allow write: if false;
+    }
+
+    // ─────────────────────────────────────────────────────────────
+    // Sync Pointers
+    // ─────────────────────────────────────────────────────────────
 
     match /sync_pointers/{facultyId} {
-      allow read: if request.auth != null;
+      allow read: if isSignedIn();
       allow write: if false;
     }
 
@@ -152,14 +198,16 @@ service cloud.firestore {
     // ─────────────────────────────────────────────────────────────
 
     match /smart_boards/{boardId} {
-      // Board reads its own metadata (room_name, building, etc.)
       allow read: if true;
-      // Only server (admin SDK) can register/update boards
+      allow write: if false;
+    }
+
+    match /device_registry/{deviceId} {
+      allow read: if isSignedIn();
       allow write: if false;
     }
 
     match /board_auth_tokens/{tokenId} {
-      // Server-side only — never exposed to clients
       allow read, write: if false;
     }
 
@@ -168,8 +216,33 @@ service cloud.firestore {
     // ─────────────────────────────────────────────────────────────
 
     match /users/{email} {
-      allow read: if request.auth != null;
+      allow read: if isSignedIn();
       allow write: if false;
+    }
+
+    // ─────────────────────────────────────────────────────────────
+    // Configuration (Server-Side Only)
+    // ─────────────────────────────────────────────────────────────
+
+    match /configs/{configId} {
+      allow read, write: if false;
+    }
+
+    // ─────────────────────────────────────────────────────────────
+    // Security Events
+    // ─────────────────────────────────────────────────────────────
+
+    match /SecurityEvents/{eventId} {
+      allow read: if isSignedIn();
+      allow write: if false;
+    }
+
+    // ─────────────────────────────────────────────────────────────
+    // OTPs — moved to Redis; deny explicitly
+    // ─────────────────────────────────────────────────────────────
+
+    match /otps/{otpId} {
+      allow read, write: if false;
     }
 
     // ─────────────────────────────────────────────────────────────

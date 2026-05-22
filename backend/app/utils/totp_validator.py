@@ -1,11 +1,12 @@
 """
 TOTP Validator for SmartBoard v3.0 Architecture
 
-Supports two formats:
+Supports three formats:
   1. Legacy (epoch-windowed): HMAC-SHA256(secret, epoch) — 64-char hex
   2. Signed Timestamp: "unix_seconds|" + HMAC-SHA256(secret, str(unix_seconds))
+  3. Signed Payload: "session_id|timestamp_ms[|nonce]|HMAC" — 3-part QR payload
 
-Auto-detects format: if token contains "|", uses signed timestamp validation.
+Auto-detects format: if token contains "|", uses signed timestamp/payload validation.
 Otherwise falls back to epoch-windowed (backward compat during migration).
 """
 
@@ -22,6 +23,24 @@ class TOTPValidator:
 
     WINDOW_SIZE_MS = 5000
     MAX_QR_AGE_SECONDS = 15
+
+    @staticmethod
+    def derive_full_secret(half1: str, hardware_id: str) -> str:
+        """Reconstruct the full session secret from half1 + hardware-bound half2.
+
+        Mirror of ignition_service._derive_full_secret — the board performs
+        the same derivation locally so the full secret is never transmitted
+        or stored.
+
+        half2 = HMAC-SHA256(hardware_id, half1).hexdigest()[:16]
+        full  = half1 + half2
+        """
+        half2 = hmac.new(
+            hardware_id.encode("utf-8"),
+            half1.encode("utf-8"),
+            hashlib.sha256,
+        ).hexdigest()[:16]
+        return half1 + half2
 
     @staticmethod
     def _normalize_secret(secret: str) -> str:
@@ -80,29 +99,47 @@ class TOTPValidator:
 
     @staticmethod
     def _validate_signed_timestamp(secret: str, token: str, server_time_s: int) -> bool:
-        """Signed timestamp validation: HMAC check + 15s age window.
+        """Signed payload validation: HMAC check + 15s age window.
 
+        Supports two inner formats:
+          - Legacy:     "unix_seconds|HMAC"
+          - SmartBoard: "session_id|timestamp_ms[|nonce]|HMAC"
+
+        Uses rsplit to isolate the signature from the variable-length content.
         Gate 1 of the Trust Engine. Pure CPU math — no I/O.
         """
-        parts = token.split("|", 1)
+        parts = token.rsplit("|", 1)
         if len(parts) != 2:
             return False
 
-        raw_ts, provided_hash = parts
-        try:
-            qr_timestamp = int(raw_ts)
-        except ValueError:
-            return False
+        content, provided_hash = parts
 
-        age = abs(server_time_s - qr_timestamp)
+        if "|" in content:
+            # SmartBoard 3-part payload: session_id|timestamp_ms[|nonce]
+            content_parts = content.split("|")
+            try:
+                qr_timestamp = int(content_parts[1])
+            except (IndexError, ValueError):
+                return False
+        else:
+            # Legacy signed timestamp: unix_seconds
+            try:
+                qr_timestamp = int(content)
+            except ValueError:
+                return False
+
+        age = abs(server_time_s - (qr_timestamp // 1000 if qr_timestamp > 10_000_000_000 else qr_timestamp))
         if age > TOTPValidator.MAX_QR_AGE_SECONDS:
             return False
 
         key = TOTPValidator._normalize_secret(secret).encode("utf-8")
-        message = raw_ts.encode("utf-8")
-        expected = hmac.new(key, message, hashlib.sha256).hexdigest()
+        message = content.encode("utf-8")
+        expected_full = hmac.new(key, message, hashlib.sha256).hexdigest()
+        expected_truncated = expected_full[:16]
 
-        return hmac.compare_digest(expected, provided_hash)
+        if hmac.compare_digest(expected_truncated, provided_hash):
+            return True
+        return len(provided_hash) > 16 and hmac.compare_digest(expected_full, provided_hash)
 
     @staticmethod
     def _validate_epoch_window(secret: str, token: str, current_timestamp_ms: int) -> bool:

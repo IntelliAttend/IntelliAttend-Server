@@ -96,7 +96,7 @@ async def display_all_data():
         att_query = (
             db.collection("ActiveSessions")
             .document(doc.id)
-            .collection("Attendance")
+            .collection("attendees")
             .limit(3)
             .stream()
         )

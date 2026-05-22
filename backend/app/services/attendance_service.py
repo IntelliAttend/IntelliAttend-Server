@@ -245,31 +245,25 @@ class AttendanceService:
             # 1. Persistent Audit (Historical Record)
             record_id = await self.attendance_repo.create_attendance_record(attendance_data)
 
-            # 2. REACTIVE MAGIC SYNC (v3.1)
-            # Update the ActiveSessions collection to trigger real-time UI updates on SmartBoard/Mobile
-            from app.core.firebase import SERVER_TIMESTAMP as FS_TIMESTAMP
-            from app.core.firebase import db as firestore_db
-
+            # 2. REACTIVE UI NOTIFICATION VIA WEBSOCKET (Zero-Cost, P0)
+            # REMOVED ActiveSessions/{id}/attendees subcollection write for cost optimization.
+            # Using WebSocket broadcast instead to update SmartBoard/Mobile in real-time.
             session_id = session["id"]
-            reactive_ref = (
-                firestore_db.collection("ActiveSessions")
-                .document(session_id)
-                .collection("Attendance")
-                .document(student_id)
-            )
-
-            # Lightweight reactive payload
-            await reactive_ref.set(
-                {
-                    "student_id": student_id,
-                    "studentId": student_id,
-                    "status": "PRESENT",
-                    "timestamp": FS_TIMESTAMP,
-                    "trust_score": trust_result["score"],
-                    "device_id": device_fid,
-                },
-                merge=True,
-            )
+            try:
+                from app.services.websocket_manager import manager
+                from datetime import UTC, datetime
+                await manager.broadcast_to_room(
+                    room_id=f"session_{session_id}",
+                    message={
+                        "type": "ATTENDANCE_MARKED",
+                        "student_id": student_id,
+                        "status": attendance_status,
+                        "trust_score": trust_result["score"],
+                        "recorded_at": datetime.now(UTC).isoformat(),
+                    }
+                )
+            except Exception as e:
+                logger.warning("WebSocket broadcast failed for scan %s: %s", student_id, e)
 
         return {
             "id": record_id,
@@ -499,7 +493,17 @@ class AttendanceService:
         """
         Specialized entry point for Native SmartBoard (v5.2).
         Bypasses QR/TOTP math-first checks as the board itself is a trusted hardware node.
+
+        v5.4 Change: Instead of writing through record_attendance() synchronously
+        (which does 2 Firestore reads + 1 write per scan), we push a validated
+        payload to the board_attendance_queue Redis list. The BoardAttendanceWorker
+        background loop drains the queue asynchronously.
+
+        This eliminates ALL Firestore writes from the board scan hot path.
         """
+        import json as _json
+        import time as _time
+
         # 1. Verify Session & Room Alignment (Zero-Trust)
         # We allow a slightly wider grace period for SmartBoard clocks
         session = await self.session_service.get_and_verify_session_for_attendance(
@@ -530,14 +534,41 @@ class AttendanceService:
             "location_validation_valid": True,
         }
 
-        # 4. Record & Sync (Using Micro-Batching Repo)
-        return await self.record_attendance(
-            student_id=student_id,
-            session=session,
-            trust_result=trust_result,
-            device_fid=f"SB_{room_id}",
-            is_offline=False,
-        )
+        # 4. Push to Redis queue — no Firestore write in the hot path
+        payload = {
+            "student_id": student_id,
+            "session": session,
+            "trust_result": trust_result,
+            "location_data": None,
+            "device_fid": f"SB_{room_id}",
+            "is_offline": False,
+            "enqueued_at": _time.time(),
+            "retry_count": 0,
+        }
+
+        from app.core.redis import get_redis
+
+        redis = await get_redis()
+        if redis:
+            await redis.rpush(
+                "board_attendance_queue",
+                _json.dumps(payload, default=str),
+            )
+        else:
+            logger.warning(
+                "Redis unavailable — executing board attendance inline for %s",
+                student_id,
+            )
+            asyncio.create_task(self.record_attendance(**{
+                k: v for k, v in payload.items()
+                if k in ("student_id", "session", "trust_result", "location_data", "device_fid", "is_offline")
+            }))
+
+        return {
+            "student_id": student_id,
+            "session_id": session_id,
+            "status": "queued",
+        }
 
     async def mark_attendance(
         self,
@@ -577,13 +608,14 @@ class AttendanceService:
             session_id, scan_timestamp, is_offline
         )
 
+        geo = session.get("geofence") or {}
         trust_result = await self.trust_engine.evaluate_trust(
             qr_valid=True,  # Proved by fast_check
             proximity_data=location_data or {},
             expected_context={
                 "room_id": fast_check["room_id"],
-                "latitude": session.get("expected_latitude"),
-                "longitude": session.get("expected_longitude"),
+                "latitude": geo.get("lat") or session.get("expected_latitude"),
+                "longitude": geo.get("lng") or session.get("expected_longitude"),
             },
             integrity_verdict=integrity_verdict,
         )

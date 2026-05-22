@@ -105,6 +105,34 @@ async def lifespan(app: FastAPI):
 
     await start_config_watcher()
 
+    # Start Board Attendance Worker (deferred Firestore writer for SmartBoard scans)
+    from app.services.board_attendance_worker import BoardAttendanceWorker
+
+    board_worker_task = asyncio.create_task(BoardAttendanceWorker.run_worker_loop())
+    logger.info("✅ BoardAttendanceWorker registered")
+
+    # Start L1 cache invalidator (Pub/Sub listener for instant cache purge)
+    from app.core.session_cache import start_cache_invalidator
+
+    start_cache_invalidator()
+    logger.info("✅ Cache invalidator registered")
+
+    # Start Redis WebSocket backplane listener (cross-instance real-time broadcast)
+    await manager.start_backplane_listener()
+    logger.info("✅ WS backplane listener registered")
+
+    # Start Predictive Warming Service (timetable-aware cache pre-heating)
+    from app.services.warming_service import WarmingService
+
+    await WarmingService.start()
+    logger.info("✅ WarmingService registered")
+
+    # Start Session Sweeper (lifecycle management for zombie/stale sessions)
+    from app.services.session_sweeper import SessionSweeper
+
+    sweeper_task = asyncio.create_task(SessionSweeper.run_forever())
+    logger.info("✅ SessionSweeper registered")
+
     yield
 
     # Shutdown
@@ -128,13 +156,40 @@ async def lifespan(app: FastAPI):
     except asyncio.CancelledError:
         pass
 
+    # Stop the Board Attendance Worker
+    board_worker_task.cancel()
+    try:
+        await board_worker_task
+    except asyncio.CancelledError:
+        pass
+
+    # Stop the Session Sweeper
+    sweeper_task.cancel()
+    try:
+        await sweeper_task
+    except asyncio.CancelledError:
+        pass
+
     # Cancel background tasks
     heartbeat_task.cancel()
     metrics_task.cancel()
 
+    # Stop L1 cache invalidator before closing Redis
+    from app.core.session_cache import stop_cache_invalidator
+
+    await stop_cache_invalidator()
+
+    # Stop Redis WebSocket backplane listener before closing Redis
+    await manager.stop_backplane_listener()
+
     await close_redis()
 
     # TOTP-based token rotation has no server-side scheduler — nothing to stop.
+
+    # Stop the Warming Service
+    from app.services.warming_service import WarmingService
+
+    await WarmingService.stop()
 
     # Stop Config Watcher
     from app.services.config_watcher import stop_config_watcher
@@ -258,12 +313,11 @@ from app.api.v1 import (
     attendance_controller,
     auth,
     board,
-    board_websocket,
     device,
     faculty,
     health,
-    ignition,
     infrastructure_provisioning,
+    notifications,
     schedule,
     session,
     student,
@@ -272,7 +326,8 @@ from app.api.v1 import (
     validation_log,
     websocket,
 )
-from app.api.v2 import attendance as attendance_v2
+
+# from app.api.v2 import attendance as v2_attendance
 from app.modules.attendance.resolution.api import router as sync_router
 from app.modules.gatepass.router import router as gatepass_router
 
@@ -301,7 +356,6 @@ app.include_router(websocket.router, prefix="/api/v1/websocket", tags=["WebSocke
 app.include_router(analytics.router, prefix="/api/v1/analytics", tags=["Analytics"])
 app.include_router(board.router, prefix="/api/v1/board", tags=["SmartBoard"])
 app.include_router(device.router, prefix="/api/v1/device", tags=["Accountable Devices"])
-app.include_router(board_websocket.router, prefix="/ws", tags=["SmartBoard WebSocket"])
 app.include_router(attendance_controller.router, prefix="/api/v1/attendance", tags=["Attendance"])
 app.include_router(sync_router, prefix="/api/v1/sync", tags=["Offline Sync Engine"])
 app.include_router(validation_log.router, prefix="/api/v1/attendance", tags=["Validation"])
@@ -315,12 +369,12 @@ app.include_router(super_admin.router, prefix="/api/v1/super-admin", tags=["Supe
 app.include_router(
     infrastructure_provisioning.router, prefix="/api/v1/infra", tags=["Infrastructure Provisioning"]
 )
-app.include_router(ignition.router, prefix="/api/v1/session", tags=["Session Ignition"])
 app.include_router(faculty.router, prefix="/api/v1/faculty", tags=["Faculty"])
 app.include_router(gatepass_router, prefix="/api/v1", tags=["Gate Pass & Perimeter"])
+app.include_router(notifications.router, prefix="/api/v1/admin", tags=["Board Notifications"])
 
-# V2 API Routes (Redis Fast-Path)
-app.include_router(attendance_v2.router, prefix="/api/v2", tags=["Attendance v2"])
+# V2 API Routes — Consolidated, cryptographically enforced
+# app.include_router(v2_attendance.router, prefix="/api/v2/attendance", tags=["V2 Attendance"])
 
 
 @app.get("/api/v1/time", tags=["SmartBoard Sync"])

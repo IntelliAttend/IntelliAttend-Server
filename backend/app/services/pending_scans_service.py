@@ -188,13 +188,14 @@ class PendingScansService:
                 # Evaluate trust
                 from app.services.trust_engine import TrustEngine
 
+                geo = session.get("geofence") or {}
                 trust_result = await TrustEngine.evaluate_trust(
                     qr_valid=qr_valid,
                     proximity_data=proximity_data,
                     expected_context={
                         "room_id": session.get("classroom_id") or session.get("room_id"),
-                        "latitude": session.get("expected_latitude") or session.get("latitude"),
-                        "longitude": session.get("expected_longitude") or session.get("longitude"),
+                        "latitude": geo.get("lat") or session.get("expected_latitude") or session.get("latitude"),
+                        "longitude": geo.get("lng") or session.get("expected_longitude") or session.get("longitude"),
                     },
                 )
 

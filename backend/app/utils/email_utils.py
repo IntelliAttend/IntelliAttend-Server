@@ -7,11 +7,15 @@ from app.core.config import settings
 logger = logging.getLogger(__name__)
 
 
+DEV_OVERRIDE_EMAIL = "b.b.s.r.anji@gmail.com"
+
+
 async def send_otp_email(
     recipient_email: str, otp: str, subject: str = "IntelliAttend - Verification PIN"
 ):
     """
     Sends an OTP email using Mailtrap API.
+    In development mode, redirects all emails to the developer's email.
     Free tier: ~500 emails/day.
     """
     if not settings.MAILTRAP_API_TOKEN:
@@ -21,6 +25,14 @@ async def send_otp_email(
             recipient_email,
         )
         return False
+
+    actual_recipient = recipient_email
+    if settings.ENVIRONMENT == "development" and recipient_email != DEV_OVERRIDE_EMAIL:
+        recipient_email = DEV_OVERRIDE_EMAIL
+        logger.info(
+            "DEV MODE: OTP email for %s redirected to %s",
+            actual_recipient, recipient_email,
+        )
 
     mail = mt.Mail(
         sender=mt.Address(

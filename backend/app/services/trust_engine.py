@@ -45,9 +45,15 @@ class TrustEngine:
         proximity_data: dict[str, Any],
         expected_context: dict[str, Any],
         integrity_verdict: dict[str, Any] | None = None,
+        was_offline: bool = False,
     ) -> dict[str, Any]:
         """
         Main orchestrator for trust scoring (REFACTORED - focus on QR and GPS)
+
+        Args:
+            was_offline: If True, the scan was captured offline. Score is capped
+                         at OFFLINE_SCORE_CAP (69) and status forced to PENDING_AUDIT
+                         if below the FLAG threshold.
         """
         total_score = 0
         breakdown = {}
@@ -87,9 +93,17 @@ class TrustEngine:
         if "ATTESTATION_BYPASSED" in flags:
             total_score = max(0, total_score - 10)
 
+        # Offline score cap: offline scans are quarantined at max 69.
+        # The server never auto-accepts an offline scan — they must survive
+        # the audit job's re-verification.
+        if was_offline:
+            total_score = min(total_score, settings.OFFLINE_SCORE_CAP)
+            flags.append("OFFLINE_SCAN")
+
         # Determine final status
         status = cls._determine_status(
-            total_score, calibration_mode, location_validation, integrity_verdict, flags
+            total_score, calibration_mode, location_validation, integrity_verdict, flags,
+            was_offline=was_offline,
         )
 
         if calibration_mode:
@@ -240,6 +254,7 @@ class TrustEngine:
         location_validation: dict[str, Any] | None,
         integrity_verdict: dict[str, Any] | None = None,
         flags: list[str] | None = None,
+        was_offline: bool = False,
     ) -> str:
         """
         Determine final acceptance status
@@ -250,9 +265,10 @@ class TrustEngine:
             location_validation: Hierarchical validation result
             integrity_verdict: Play Integrity result
             flags: Trust evaluation flags
+            was_offline: If True, scan is quarantined as PENDING_AUDIT
 
         Returns:
-            "ACCEPT" or "REJECT"
+            "ACCEPT", "FLAG", "REJECT", or "PENDING_AUDIT"
         """
         if calibration_mode:
             return "ACCEPT"
@@ -268,11 +284,24 @@ class TrustEngine:
         if location_validation and not location_validation.get("valid"):
             return "REJECT"
 
-        # GPS is mandatory for acceptance — missing GPS outside calibration
-        # mode indicates a spoofed or non-functional client.
         flags = flags or []
+
+        # ── Hard Vetoes ────────────────────────────────────────────
+        # These override any score.  Missing a critical component must
+        # guarantee rejection, regardless of point totals.
         if "MISSING_GPS" in flags:
             return "FLAG"
+        if "GPS_OUT_OF_BOUNDS" in flags:
+            return "REJECT"
+        if "DEVICE_ROOTED" in flags:
+            return "REJECT"
+
+        # ── Offline Quarantine ─────────────────────────────────────
+        # Offline scans cannot auto-accept. They are quarantined and
+        # re-verified by the hourly audit job. If the score is high
+        # enough, they get FLAG status (still needs audit).
+        if was_offline:
+            return "PENDING_AUDIT"
 
         if total_score >= settings.TRUST_SCORE_ACCEPT:
             return "ACCEPT"

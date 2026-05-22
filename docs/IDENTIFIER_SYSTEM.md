@@ -104,7 +104,7 @@ async def get_current_user(token: str = Depends(security)):
 #### Student Endpoints
 ```dart
 // Flutter - Student Attendance
-await dio.post('/api/v1/student/attendance/verify', data: {
+await dio.post('/api/v2/attendance/scan', data: {
   'student_id': firebaseUser.email,  // ✅ "23n31a6645@mrcet.ac.in"
   'session_id': sessionId,
   // ...
@@ -180,12 +180,12 @@ await api.verifyAttendance(studentId: email);  // ✅
 
 ```dart
 // ❌ WRONG - Causes 403
-await dio.post('/api/v1/student/attendance/verify', data: {
+await dio.post('/api/v2/attendance/scan', data: {
   'student_id': '23N31A6645',  // Roll number - WRONG!
 });
 
 // ✅ CORRECT
-await dio.post('/api/v1/student/attendance/verify', data: {
+await dio.post('/api/v2/attendance/scan', data: {
   'student_id': '23n31a6645@mrcet.ac.in',  // Email - CORRECT!
 });
 ```

@@ -1,7 +1,10 @@
 #!/usr/bin/env python3
 """
-Complete End-to-End Test for IntelliAttend SmartBoard System
+[DEPRECATED] Complete End-to-End Test for IntelliAttend SmartBoard System
 Tests the full flow: Registration Check → Idle Screen → OTP Entry → QR Generation
+
+NOTE: This script references removed endpoints (/board/sync-context, /board/session/initiate).
+The canonical flow now uses /device/register/* for registration and /board/preflight for session warm-up.
 """
 
 import requests

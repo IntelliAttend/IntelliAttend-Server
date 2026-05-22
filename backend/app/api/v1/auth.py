@@ -330,30 +330,6 @@ async def firebase_onboard(request: Request, reg_data: FirebaseIdentityRegistrat
     return await RegistrationService.onboard_with_firebase(reg_data, request)
 
 
-@router.post("/device-registration/initiate", deprecated=True)
-async def initiate_device_registration(request: RegistrationInitiateRequest):
-    raise HTTPException(
-        status_code=400,
-        detail="Deprecated. Use /student/register/initiate or /faculty/register/initiate",
-    )
-
-
-@router.post("/device-registration/verify", deprecated=True)
-async def verify_device_registration(request: RegistrationVerifyRequest):
-    raise HTTPException(
-        status_code=400,
-        detail="Deprecated. Use /student/register/verify or /faculty/register/verify",
-    )
-
-
-@router.post("/device-registration/complete", deprecated=True)
-async def complete_device_registration(request: RegistrationCompleteRequest):
-    raise HTTPException(
-        status_code=400,
-        detail="Deprecated. Use /student/register/complete or /faculty/register/complete",
-    )
-
-
 @router.post("/device-registration/complete-legacy")
 async def complete_device_registration_legacy(
     oob_code: str, device_fingerprint: str, roll_number: str

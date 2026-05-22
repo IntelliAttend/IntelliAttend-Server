@@ -21,16 +21,19 @@ class TestSessionService:
         """Test successful session retrieval"""
         # Arrange
         mock_repo = MagicMock()
-        mock_repo.get_by_id = AsyncMock(return_value={"id": "session123", "status": "active"})
-        mock_repo.get_total_present_count = AsyncMock(return_value=10)  # Added for v5.3.2 logic
-        service = SessionService(session_repo=mock_repo)
+        mock_repo.get_total_present_count = AsyncMock(return_value=10)
+        
+        mock_active_repo = MagicMock()
+        mock_active_repo.get_live_session = AsyncMock(return_value={"id": "session123", "status": "active"})
+        
+        service = SessionService(session_repo=mock_repo, active_session_repo=mock_active_repo)
 
         # Act
         session = await service.get_session_details("session123")
 
         # Assert
         assert session["status"] == "active"
-        mock_repo.get_by_id.assert_called_with("session123")
+        mock_active_repo.get_live_session.assert_called_with("session123")
 
 
 class TestDeviceService:

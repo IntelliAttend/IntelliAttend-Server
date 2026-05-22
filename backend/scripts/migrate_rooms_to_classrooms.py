@@ -7,7 +7,7 @@ references point to `rooms` docs instead of `classrooms`. This script:
 2. If `classrooms/{id}` doesn't exist, creates it with the relevant fields
 3. Reports what was migrated
 
-After this runs, the fallback lookup in `_get_board_context` can be removed.
+After this runs, the fallback lookup in `_get_board_context` can be removed (already removed).
 """
 
 import asyncio

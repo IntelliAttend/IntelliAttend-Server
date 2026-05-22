@@ -1,12 +1,12 @@
-# Google Cloud Build configuration
+# Google Cloud Build configuration (Titan API)
 steps:
   # Build the container image
   - name: 'gcr.io/cloud-builders/docker'
-    args: ['build', '-t', 'gcr.io/$PROJECT_ID/intelliattend-backend:$COMMIT_SHA', '.']
+    args: ['build', '-t', 'asia-south1-docker.pkg.dev/$PROJECT_ID/titan-repo/titan-api:$COMMIT_SHA', '.']
 
-  # Push the container image to Container Registry
+  # Push the container image to Artifact Registry
   - name: 'gcr.io/cloud-builders/docker'
-    args: ['push', 'gcr.io/$PROJECT_ID/intelliattend-backend:$COMMIT_SHA']
+    args: ['push', 'asia-south1-docker.pkg.dev/$PROJECT_ID/titan-repo/titan-api:$COMMIT_SHA']
 
   # Deploy container image to Cloud Run
   - name: 'gcr.io/google.com/cloudsdktool/cloud-sdk'
@@ -14,16 +14,14 @@ steps:
     args:
       - 'run'
       - 'deploy'
-      - 'intelliattend-backend'
+      - 'titan-service'
       - '--image'
-      - 'gcr.io/$PROJECT_ID/intelliattend-backend:$COMMIT_SHA'
+      - 'asia-south1-docker.pkg.dev/$PROJECT_ID/titan-repo/titan-api:$COMMIT_SHA'
       - '--region'
       - 'asia-south1'
-      - '--platform'
-      - 'managed'
+      - '--set-secrets=FIREBASE_CREDENTIALS=FIREBASE_ADMIN_CREDENTIALS:latest,REDIS_URL=TITAN_REDIS_URL:latest'
+      - '--set-env-vars=REDIS_ENABLED=true,ENVIRONMENT=production'
       - '--allow-unauthenticated'
-      - '--set-env-vars'
-      - 'FIREBASE_PROJECT_ID=intelliattend-a2564'
 
 images:
-  - 'gcr.io/$PROJECT_ID/intelliattend-backend:$COMMIT_SHA'
+  - 'asia-south1-docker.pkg.dev/$PROJECT_ID/titan-repo/titan-api:$COMMIT_SHA'

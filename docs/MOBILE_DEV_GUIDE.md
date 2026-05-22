@@ -170,7 +170,7 @@ Future<Map<String, dynamic>> verifyAttendance({
 
   try {
     final response = await dio.post(
-      '/api/v1/student/attendance/verify',
+      '/api/v2/attendance/scan',
       data: data,
       options: Options(
         headers: {

@@ -104,7 +104,7 @@ if __name__ == "__main__":
     FINGERPRINT = "6c56692d1d58342df640c49e8310ac1f80e43231ab6b0b58bddfb770812114b1"
     CLASSROOM_ID = "room_4208"
     ROOM_NAME = "Hall 4208"
-    ADMIN_EMAIL = "ITadmin@mrcet.ac.in" # Fallback from previous logs
+    ADMIN_EMAIL = "b.b.s.r.anji@gmail.com" # Fallback from previous logs
     
     initialize_firebase()
     asyncio.run(reset_smartboard(BOARD_ID, FINGERPRINT, CLASSROOM_ID, ROOM_NAME, ADMIN_EMAIL))

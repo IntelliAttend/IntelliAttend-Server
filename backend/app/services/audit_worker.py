@@ -22,6 +22,7 @@ import asyncio
 import json
 import logging
 import time
+from datetime import UTC, datetime
 from typing import Any
 
 logger = logging.getLogger(__name__)
@@ -80,6 +81,10 @@ class AuditWorker:
             record = {
                 "student_id": student_id,
                 "session_id": session_id,
+                "timestamp": payload.get("timestamp", SERVER_TIMESTAMP),
+                "device_id": payload.get("device_id", "unknown"),
+                "scan_coordinates": payload.get("scan_coordinates"),
+                "validation_method": payload.get("validation_method", "QR_TOTP"),
                 "status": "present",
                 "qr_valid": payload.get("qr_valid", True),
                 "gps_distance_meters": payload.get("gps_distance_meters"),
@@ -102,18 +107,30 @@ class AuditWorker:
             )
 
             # 2. Sentinel live UI subcollection — wakes up the Firestore listener
-            batch.set(
-                db.collection("ActiveSessions").document(session_id)
-                .collection("Attendance").document(student_id),
-                {
-                    "status": "PRESENT",
-                    "trust_score": payload.get("trust_score", 0),
-                    "recorded_at": SERVER_TIMESTAMP,
-                },
-                merge=True,
-            )
+            # REMOVED for cost optimization (P0). Using WebSocket broadcast instead.
+            # batch.set(...)
+
+            # 3. Hierarchical audit trail: classes/{course_id}/sessions/{session_id}/attendance/{student_id}
+            # REMOVED for cost optimization (P0). student_attendance is the single source of truth.
 
             await batch.commit()
+
+            # Real-time UI notification via WebSocket (Zero-Cost)
+            try:
+                from app.services.websocket_manager import manager
+                await manager.broadcast_to_room(
+                    room_id=f"session_{session_id}",
+                    message={
+                        "type": "ATTENDANCE_MARKED",
+                        "student_id": student_id,
+                        "status": "PRESENT",
+                        "trust_score": payload.get("trust_score", 0),
+                        "recorded_at": datetime.now(UTC).isoformat(),
+                    }
+                )
+            except Exception as e:
+                logger.warning("WebSocket broadcast failed in worker for %s: %s", student_id, e)
+
             logger.debug(
                 "Audit committed: %s in session %s (trust=%d)",
                 student_id, session_id, payload.get("trust_score", 0),

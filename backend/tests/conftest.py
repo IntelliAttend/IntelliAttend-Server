@@ -56,6 +56,7 @@ sys.modules["firebase_admin.firestore"] = MagicMock()
 import pytest
 
 from app.core.observability import shutdown_observability
+from app.core.session_cache import clear_all as clear_l1_cache
 
 
 @pytest.fixture(scope="session", autouse=True)
@@ -63,3 +64,10 @@ def cleanup_observability():
     """Ensure observability is shut down after the test session"""
     yield
     shutdown_observability()
+
+
+@pytest.fixture(autouse=True)
+def clear_l1_cache_before_each():
+    """Clear in-process session cache so tests don't leak state."""
+    clear_l1_cache()
+    yield

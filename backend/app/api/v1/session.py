@@ -2,7 +2,7 @@
 Session API routes
 """
 
-from fastapi import APIRouter, Depends, Header
+from fastapi import APIRouter, Depends
 from pydantic import BaseModel
 
 from app.core.security import role_checker
@@ -10,19 +10,6 @@ from app.schemas.auth_schema import UserProfile
 from app.services.session_service import SessionService
 
 router = APIRouter()
-
-
-class OTPVerifyRequest(BaseModel):
-    otp: str
-    board_id: str | None = None
-
-
-class SessionCreateRequest(BaseModel):
-    faculty_id: str
-    course_id: str
-    slot_id: str | None = None
-    device_id: str | None = None
-    biometric_verified: bool = False
 
 
 class SessionStatusUpdate(BaseModel):
@@ -114,46 +101,6 @@ async def sync_offline_vault(request: BatchAttendanceSync):
             results.append({"student_id": record.student_id, "status": "failed", "error": str(e)})
 
     return {"status": "success", "processed_count": len(request.records), "results": results}
-
-
-@router.post("/verify-otp")
-async def verify_otp(
-    request: OTPVerifyRequest, x_board_id: str | None = Header(None, alias="X-Board-ID")
-):
-    """
-    Verify OTP entered on SmartBoard
-
-    This endpoint:
-    1. Validates the OTP against active sessions
-    2. Marks faculty as PRESENT (attendance logging)
-    3. Authorizes SmartBoard to display QR code (Identity Pinning)
-    """
-    # Prefer header if present, otherwise use payload
-    board_id = x_board_id or request.board_id
-
-    return await SessionService().verify_otp_and_mark_faculty(otp=request.otp, board_id=board_id)
-
-
-@router.post("/create", dependencies=[Depends(role_checker(["faculty", "admin"]))])
-async def create_session(
-    request: SessionCreateRequest,
-    current_user: UserProfile = Depends(role_checker(["faculty", "admin"])),
-):
-    """
-    Create a new attendance session
-
-    Faculty calls this from mobile app to start a session.
-    Returns OTP that faculty must enter on SmartBoard.
-
-    If slot_id is provided, validates schedule and time window.
-    """
-    return await SessionService().create_session(
-        request.faculty_id,
-        request.course_id,
-        request.slot_id,
-        request.device_id,
-        request.biometric_verified,
-    )
 
 
 @router.get("/{session_id}")

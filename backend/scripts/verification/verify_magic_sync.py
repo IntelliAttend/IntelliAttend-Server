@@ -95,7 +95,7 @@ async def verify_magic_sync():
         attendee_doc = (
             await db.collection("ActiveSessions")
             .document(session_id)
-            .collection("Attendance")
+            .collection("attendees")
             .document(student_id)
             .get()
         )

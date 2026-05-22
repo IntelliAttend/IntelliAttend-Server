@@ -3,7 +3,7 @@ Faculty API routes - complete implementation for Phase 2
 """
 
 import logging
-from datetime import datetime, timedelta, UTC
+from datetime import UTC, datetime, timedelta
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from google.cloud.firestore import FieldFilter
@@ -41,15 +41,26 @@ router = APIRouter()
 @router.post("/register-device", response_model=DeviceRegisterResponse)
 async def register_faculty_device(
     device_data: DeviceRegisterRequest,
+    request: Request,
     current_user: UserProfile = Depends(role_checker(["faculty", "admin", "super_admin"])),
 ):
     """
     First-time Hardware Handshake.
     Binds a physical device ID to the faculty's account.
-    Only the Backend Admin SDK can perform this write.
+    Uses X-Device-ID header as canonical device identifier.
     """
     faculty_id = current_user.id
     repo = FacultyRepository()
+
+    binding_device_id = request.headers.get("X-Device-ID")
+    if not binding_device_id:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail={
+                "error_code": "MISSING_DEVICE_ID",
+                "message": "X-Device-ID header is required for device registration.",
+            },
+        )
 
     # 1. Check if faculty exists in the 'faculty' collection
     faculty_profile = await repo.get_by_id(faculty_id)
@@ -60,7 +71,7 @@ async def register_faculty_device(
 
     # 2. Check if device is already registered
     existing_device_id = faculty_profile.get("device_id")
-    if existing_device_id and existing_device_id != device_data.device_id:
+    if existing_device_id and existing_device_id != binding_device_id:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail={
@@ -71,7 +82,7 @@ async def register_faculty_device(
 
     # 3. Perform the binding (Stateless Handshake)
     update_data = {
-        "device_id": device_data.device_id,
+        "device_id": binding_device_id,
         "device_model": device_data.device_model,
         "device_brand": device_data.device_brand,
         "os_version": device_data.os_version,
@@ -82,18 +93,18 @@ async def register_faculty_device(
 
     await repo.update_faculty(faculty_id, update_data)
 
-    # 4. Optional: Sync to 'users' collection for Auth consistency
+    # 4. Sync to 'users' collection for Auth consistency
     from app.repositories.user_repository import UserRepository
 
     user_repo = UserRepository()
     await user_repo.update_user(
-        faculty_id, {"device_id": device_data.device_id, "account_status": "ACTIVE"}
+        faculty_id, {"device_id": binding_device_id, "account_status": "ACTIVE"}
     )
 
     return DeviceRegisterResponse(
         success=True,
         message="Device successfully bound to account.",
-        device_id=device_data.device_id,
+        device_id=binding_device_id,
         registered_at=datetime.utcnow(),
     )
 
@@ -114,37 +125,72 @@ async def get_faculty_cohorts(
     current_user: UserProfile = Depends(role_checker(["faculty", "admin", "super_admin"])),
 ):
     """
-    Get all unique cohorts (Year + Section + Subject) assigned to this faculty
+    Get all unique cohorts (Year + Section + Subject) assigned to this faculty.
+
+    Uses batch-fetch pattern: collect all unique subject/section IDs first,
+    then fetch them all in parallel. Eliminates N*2 Firestore round-trips.
     """
+    import asyncio
+
+    from app.core.doc_cache import get_cached_doc
+    from app.services.timetable_assignment_service import TimetableAssignmentService
+
     faculty_id = current_user.id
 
-    # Query all slots for this faculty across all days
-    slots_query = db.collection("timetable_slots").where(
-        filter=FieldFilter("faculty_id", "==", faculty_id)
-    )
-    slots_stream = slots_query.stream()
+    # Phase 1: Scan assignments/slots to collect unique cohort keys
+    cohort_entries = {}
+    unique_subject_ids = set()
+    unique_section_ids = set()
 
-    cohorts_map = {}
+    # Try new schema first
+    try:
+        assignments = await TimetableAssignmentService.get_all_by_faculty(faculty_id)
+    except Exception:
+        assignments = []
 
-    async for doc in slots_stream:
-        data = doc.to_dict()
-        # Create a unique key for the cohort
-        key = f"{data['section_id']}_{data['subject_id']}"
+    if assignments:
+        for a in assignments:
+            key = f"{a['section_id']}_{a['subject_id']}"
+            if key not in cohort_entries:
+                cohort_entries[key] = a
+                unique_subject_ids.add(a["subject_id"])
+                unique_section_ids.add(a["section_id"])
+    else:
+        # Legacy fallback
+        slots_query = db.collection("timetable_slots").where(
+            filter=FieldFilter("faculty_id", "==", faculty_id)
+        )
+        async for doc in slots_query.stream():
+            data = doc.to_dict()
+            key = f"{data['section_id']}_{data['subject_id']}"
+            if key not in cohort_entries:
+                cohort_entries[key] = data
+                unique_subject_ids.add(data["subject_id"])
+                unique_section_ids.add(data["section_id"])
 
-        if key not in cohorts_map:
-            # Fetch names in parallel for efficiency
-            import asyncio
+    # Phase 2: Batch-fetch all unique documents in parallel
+    subject_tasks = [get_cached_doc("subjects", sid) for sid in unique_subject_ids]
+    section_tasks = [get_cached_doc("sections", sid) for sid in unique_section_ids]
 
-            details_tasks = [
-                db.collection("subjects").document(data["subject_id"]).get(),
-                db.collection("sections").document(data["section_id"]).get(),
-            ]
-            details_results = await asyncio.gather(*details_tasks)
+    all_results = await asyncio.gather(*subject_tasks, *section_tasks)
 
-            subject_data = details_results[0].to_dict() if details_results[0].exists else {}
-            section_data = details_results[1].to_dict() if details_results[1].exists else {}
+    subjects_map = {
+        sid: result or {}
+        for sid, result in zip(unique_subject_ids, all_results[: len(subject_tasks)])
+    }
+    sections_map = {
+        sid: result or {}
+        for sid, result in zip(unique_section_ids, all_results[len(subject_tasks) :])
+    }
 
-            cohorts_map[key] = FacultyCohort(
+    # Phase 3: Assemble cohorts from pre-fetched data
+    cohorts = []
+    for key, data in cohort_entries.items():
+        subject_data = subjects_map.get(data["subject_id"], {})
+        section_data = sections_map.get(data["section_id"], {})
+
+        cohorts.append(
+            FacultyCohort(
                 year=section_data.get("year", 0),
                 section_id=data["section_id"],
                 section_name=section_data.get("section_name", "Unknown"),
@@ -152,8 +198,9 @@ async def get_faculty_cohorts(
                 subject_name=subject_data.get("name", "Unknown"),
                 subject_code=subject_data.get("code", "Unknown"),
             )
+        )
 
-    return FacultyCohortsResponse(faculty_id=faculty_id, cohorts=list(cohorts_map.values()))
+    return FacultyCohortsResponse(faculty_id=faculty_id, cohorts=cohorts)
 
 
 @router.post("/start_session", response_model=OTPResponse)
@@ -162,44 +209,100 @@ async def start_session(
     request: Request,
     current_user: UserProfile = Depends(role_checker(["faculty", "admin", "super_admin"])),
 ):
+    """Faculty-facing transport for the canonical ignition engine.
+
+    Wire shape stays as the mobile Faculty app expects (`OTPResponse` with the
+    OTP visible on-screen). Internally this delegates to
+    `IgnitionService.request_ignition` so there is exactly one engine producing
+    OTP, session_secret, and Redis state — the SmartBoard's `/session/initiate`
+    consumes the same secret.
     """
-    Start new attendance session and generate OTP.
-    Supports either explicit slot_id (from schedule) or legacy class_id.
-    """
-    faculty_id = current_user.email  # [CRITICAL] Align with ScheduleService & FacultyRepository IDs
-    try:
-        session_service = SessionService()
-        result = await session_service.create_session(
-            faculty_id=faculty_id,
-            course_id=session_data.class_id,
-            slot_id=session_data.slot_id,
-            device_id=getattr(
-                current_user, "device_id", None
-            ),  # Use device_id from authenticated profile
-        )
-
-        expires_at = datetime.utcnow() + timedelta(
-            minutes=getattr(settings, "SESSION_OTP_EXPIRES_MINUTES", 5)
-        )
-
-        return OTPResponse(
-            otp=result["otp"],
-            expires_at=expires_at,
-            current_time=datetime.utcnow(),
-            seconds_remaining=settings.OTP_EXPIRY_SECONDS,
-            session_id=result["session_id"],
-        )
-    except HTTPException as e:
-        # Re-raise HTTP exceptions (403, 400, etc.) from logic services
-        raise e
-    except Exception as e:
-        import logging
-
-        logging.error(f"CRITICAL SERVER ERROR: {str(e)}", exc_info=True)
+    if not session_data.slot_id:
         raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail={"message": "Internal Server Error"},
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail={
+                "error_code": "MISSING_SLOT_ID",
+                "message": "slot_id is required. Start sessions from a scheduled timetable slot.",
+            },
         )
+
+    faculty_id = current_user.email
+
+    from app.services.timetable_assignment_service import TimetableAssignmentService
+
+    assignment = await TimetableAssignmentService.get_by_id(session_data.slot_id)
+    slot = None
+
+    if assignment:
+        slot = assignment
+    else:
+        slot_doc = await db.collection("timetable_slots").document(session_data.slot_id).get()
+        if not slot_doc.exists:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail={"error_code": "SLOT_NOT_FOUND", "message": "Timetable slot not found."},
+            )
+        slot = slot_doc.to_dict() or {}
+
+    if faculty_id not in slot.get("faculty_emails", []) and slot.get("faculty_id") != faculty_id:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail={
+                "error_code": "SLOT_OWNERSHIP_MISMATCH",
+                "message": "This timetable slot does not belong to the authenticated faculty.",
+            },
+        )
+
+    classroom_id = slot.get("classroom_id")
+    section_id = slot.get("section_id")
+    subject_id = slot.get("subject_id")
+    if not (classroom_id and section_id and subject_id):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail={
+                "error_code": "SLOT_INCOMPLETE",
+                "message": "Slot is missing classroom_id, section_id, or subject_id.",
+            },
+        )
+
+    classroom_doc = await db.collection("classrooms").document(classroom_id).get()
+    classroom = classroom_doc.to_dict() or {}
+    smartboard_id = (
+        classroom.get("smartboard_id")
+        or (classroom.get("devices") or {}).get("smartboard_id")
+        or slot.get("smart_board_id")
+    )
+    if not smartboard_id:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail={
+                "error_code": "BOARD_UNBOUND",
+                "message": f"No SmartBoard is bound to classroom {classroom_id}.",
+            },
+        )
+
+    from app.services.ignition_service import IgnitionService
+
+    result = await IgnitionService.request_ignition(
+        smartboard_id=smartboard_id,
+        faculty_id=faculty_id,
+        classroom_id=classroom_id,
+        section_id=section_id,
+        subject_id=subject_id,
+        slot_id=session_data.slot_id,
+    )
+
+    expires_at = result["expires_at"]
+    now = datetime.now(UTC)
+    seconds_remaining = max(0, int((expires_at - now).total_seconds()))
+
+    return OTPResponse(
+        otp=result["otp"],
+        expires_at=expires_at,
+        current_time=now,
+        seconds_remaining=seconds_remaining,
+        session_id=result["session_id"],
+    )
 
 
 @router.post("/refresh_otp", response_model=OTPResponse)
@@ -399,7 +502,7 @@ async def sync_offline_attendance(
 
         try:
             # 1. Verify session exists and belongs to this faculty
-            session_doc = await db.collection("ActiveSessions").document(session_id).get()
+            session_doc = await db.collection("sessions").document(session_id).get()
             if not session_doc.exists:
                 results.append({
                     "student_id": student_id,
@@ -477,7 +580,7 @@ async def reconcile_session_count(
     individual attendance records — only the aggregate counter.
     """
     # 1. Verify session exists and belongs to this faculty (or admin)
-    session_doc = await db.collection("ActiveSessions").document(session_id).get()
+    session_doc = await db.collection("sessions").document(session_id).get()
     if not session_doc.exists:
         raise HTTPException(status_code=404, detail="Session not found")
 
@@ -485,22 +588,23 @@ async def reconcile_session_count(
     if current_user.role != "admin" and session_data.get("faculty_id") != current_user.email:
         raise HTTPException(status_code=403, detail="Not your session")
 
-    # 2. Count actual PRESENT records in the Attendance sub-collection
-    attendance_ref = (
-        db.collection("ActiveSessions")
-        .document(session_id)
-        .collection("Attendance")
+    # 2. Count actual present records from student_attendance (single source of truth, P1)
+    # Previously queried the removed ActiveSessions/{id}/attendees subcollection.
+    attendance_query = (
+        db.collection("student_attendance")
+        .where(filter=FieldFilter("session_id", "==", session_id))
+        .where(filter=FieldFilter("status", "==", "present"))
+        .count()
     )
-    actual_count = 0
-    async for doc in attendance_ref.where(filter=FieldFilter("status", "==", "PRESENT")).stream():
-        actual_count += 1
+    count_res = await attendance_query.get()
+    actual_count = count_res[0].value
 
     # 3. Compare with stored present_count
     stored_count = session_data.get("present_count", 0)
 
     if actual_count != stored_count:
         # 4. Correct the counter
-        await db.collection("ActiveSessions").document(session_id).update({
+        await db.collection("sessions").document(session_id).update({
             "present_count": actual_count,
             "present_count_reconciled_at": datetime.now(UTC),
         })
@@ -533,7 +637,7 @@ async def unlock_student_device(
     This does NOT remove attendance records — only the anti-proxy Redis locks.
     """
     # 1. Verify session exists and belongs to this faculty
-    session_doc = await db.collection("ActiveSessions").document(session_id).get()
+    session_doc = await db.collection("sessions").document(session_id).get()
     if not session_doc.exists:
         raise HTTPException(status_code=404, detail="Session not found")
 

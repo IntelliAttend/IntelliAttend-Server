@@ -126,7 +126,7 @@ async def test_happy_path():
     print(f"\n5️⃣ Verifying Results...")
     
     # Check ActiveSessions for reactive sync
-    active_session_doc = await db.collection("ActiveSessions").document(session_id).collection("Attendance").document(student_id).get()
+    active_session_doc = await db.collection("ActiveSessions").document(session_id).collection("attendees").document(student_id).get()
     if active_session_doc.exists:
         print(f"✅ Reactive Sync Verified: Student {student_id} found in ActiveSessions attendees.")
     else:

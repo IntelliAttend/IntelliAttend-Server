@@ -63,7 +63,6 @@ class AttendanceSubmissionRequest(BaseModel):
     timestamp: int  # Unix milliseconds
     integrity_token: str | None = None
     integrity_nonce: str | None = None
-    is_offline: bool | None = False
     biometric_verified: bool | None = False
 
     @validator("student_id")

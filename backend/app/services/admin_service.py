@@ -239,8 +239,28 @@ class AdminService:
                     f"Faculty {email} is already teaching another class during this time."
                 )
 
-        # 4. Success: Create Slot
+        # 4. Success: Create Assignment (new schema) + Legacy Slot
         slot_id = f"{day[:3].upper()}_{start.replace(':','')}_{section_id}".lower()
+
+        # Write to new timetable_assignments collection
+        assignment_data = {
+            "section_id": section_id,
+            "day_of_week": day,
+            "slot_id": data.get("slot_definition_id", ""),
+            "subject_id": data.get("subject_id", ""),
+            "subject_name": data.get("subject_name", ""),
+            "classroom_id": data.get("classroom_id", ""),
+            "faculty_emails": data.get("faculty_emails", []),
+            "faculty_id": data.get("faculty_id", data.get("faculty_emails", [None])[0] if data.get("faculty_emails") else ""),
+            "faculty_name": data.get("faculty_name", ""),
+            "class_type": "Lab" if data.get("is_lab") else "Lecture",
+            "is_lab": bool(data.get("is_lab", False)),
+            "created_at": SERVER_TIMESTAMP,
+        }
+        await db.collection("timetable_assignments").document(slot_id).set(assignment_data)
+        logger.info("Timetable assignment created: %s", slot_id)
+
+        # Legacy write (backward compatibility)
         data["created_at"] = SERVER_TIMESTAMP
         await db.collection("timetable_slots").document(slot_id).set(data)
 

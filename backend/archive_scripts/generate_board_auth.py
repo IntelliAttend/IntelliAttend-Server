@@ -82,7 +82,7 @@ async def generate_and_provision(board_id: str):
             "firebase_uid": new_user.uid,
             "status": "PENDING_DEVICE",
             "is_registered": False,
-            "it_admin_email": "ITadmin@mrcet.ac.in",
+            "it_admin_email": "b.b.s.r.anji@gmail.com",
             "room_name": "Hall 4208",
             "classroom_id": "room_4208",
             "provisioned_at": firestore.SERVER_TIMESTAMP,

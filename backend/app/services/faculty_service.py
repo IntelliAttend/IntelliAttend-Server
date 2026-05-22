@@ -172,30 +172,40 @@ class FacultyService:
         import json
 
         from app.core.redis import redis_client
+        from app.services.timetable_assignment_service import TimetableAssignmentService
 
-        # Stage 1: Broad Parallel Fetch
+        # Stage 1: Broad Parallel Fetch — try new schema first
+        try:
+            new_assignments = await TimetableAssignmentService.get_all_by_faculty(faculty_id)
+        except Exception:
+            new_assignments = []
+
         tasks = {
             "profile": db.collection("faculties").document(faculty_id).get(),
-            "slots": db.collection("timetable_slots")
-            .where(filter=FieldFilter("faculty_emails", "array_contains", faculty_id))
-            .get(),
             "adhoc_sessions": ScheduleService.get_adhoc_sessions(faculty_id),
         }
+
+        if not new_assignments:
+            # Legacy fallback
+            tasks["slots"] = db.collection("timetable_slots").where(
+                filter=FieldFilter("faculty_emails", "array_contains", faculty_id)
+            ).get()
 
         results = await asyncio.gather(*tasks.values(), return_exceptions=True)
         mapped = dict(zip(tasks.keys(), results))
 
-        for key in ["profile", "slots"]:
-            if isinstance(mapped[key], Exception):
-                logger.error(f"Error fetching stage 1/{key} for {faculty_id}: {mapped[key]}")
-                return {"error": "FETCH_ERROR"}
+        if not new_assignments:
+            for key in ["profile", "slots"]:
+                if isinstance(mapped[key], Exception):
+                    logger.error(f"Error fetching stage 1/{key} for {faculty_id}: {mapped[key]}")
+                    return {"error": "FETCH_ERROR"}
 
         profile_doc = mapped["profile"]
         if not profile_doc.exists:
             return {"error": "FACULTY_NOT_FOUND"}
 
         faculty_data = profile_doc.to_dict()
-        prefetched_slots = mapped["slots"]
+        prefetched_slots = new_assignments if new_assignments else mapped.get("slots", [])
         adhoc_sessions = (
             mapped["adhoc_sessions"] if not isinstance(mapped["adhoc_sessions"], Exception) else []
         )
@@ -444,26 +454,31 @@ class FacultyService:
         if not cohorts:
             return {}
 
-        rosters = {}
+        rosters: dict[str, list[dict[str, Any]]] = {}
         unique_section_ids = list({c["section_id"] for c in cohorts})
+
+        # Batch fetch: one query per unique section_id instead of per cohort (P0)
+        section_students: dict[str, list[dict[str, Any]]] = {}
+        for section_id in unique_section_ids:
+            students_query = db.collection("students").where(
+                filter=FieldFilter("section_id", "==", section_id)
+            )
+            students_stream = students_query.stream()
+            section_students[section_id] = [doc async for doc in students_stream]
 
         for cohort in cohorts:
             cohort_key = f"{cohort['section_id']}_{cohort['subject_id']}"
-
-            students_query = db.collection("students").where(
-                filter=FieldFilter("section_id", "==", cohort["section_id"])
-            )
-            students_stream = students_query.stream()
+            section_id = cohort["section_id"]
 
             students = []
-            async for doc in students_stream:
+            for doc in section_students.get(section_id, []):
                 student = doc.to_dict()
                 students.append({
                     "student_id": doc.id,
                     "name": student.get("name", "Unknown"),
                     "roll_number": student.get("roll_number", ""),
                     "email": student.get("email", ""),
-                    "section_id": cohort["section_id"],
+                    "section_id": section_id,
                     "subject_id": cohort["subject_id"],
                 })
 

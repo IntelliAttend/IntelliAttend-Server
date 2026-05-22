@@ -88,7 +88,7 @@ async def provision_board():
         "is_registered": False,
         "classroom_id": classroom_id,
         "room_name": room_name,
-        "it_admin_email": "ITadmin@mrcet.ac.in",
+        "it_admin_email": "b.b.s.r.anji@gmail.com",
         "provisioned_at": google_firestore.SERVER_TIMESTAMP,
         "setup_password_hash": setup_password_hash,
         "hardware_id": None,

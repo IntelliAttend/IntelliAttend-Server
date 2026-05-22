@@ -43,7 +43,7 @@ async def test_trust_engine_scenarios():
     assert result["score"] == 90  # QR(50) + GPS(40)
     assert result["status"] == "ACCEPT"
 
-    # Scenario 2: Invalid QR, Valid GPS (Score 40 → FLAG, marked for review)
+    # Scenario 2: Invalid QR, Valid GPS (Score 40 < FLAG 70 → REJECT)
     print("\n🔴 Scenario 2: Invalid QR, Valid GPS")
     proximity_no_qr = {
         "gps": {"latitude": 17.55631, "longitude": 78.56161, "accuracy": 10},
@@ -51,14 +51,14 @@ async def test_trust_engine_scenarios():
     result = await TrustEngine.evaluate_trust(False, proximity_no_qr, expected_context)
     print(f"   Score: {result['score']}/100 | Status: {result['status']}")
     assert result["score"] == 40  # GPS only
-    assert result["status"] == "FLAG"  # QR missing → flagged for review
+    assert result["status"] == "REJECT"  # below FLAG 70 → REJECT
 
-    # Scenario 3: Valid QR, No GPS (Score 50)
+    # Scenario 3: Valid QR, No GPS (Score 50 < FLAG 70 → REJECT)
     print("\n🟡 Scenario 3: Valid QR, No GPS data")
     result = await TrustEngine.evaluate_trust(True, {}, expected_context)
     print(f"   Score: {result['score']}/100 | Status: {result['status']}")
     assert result["score"] == 50  # QR only
-    assert result["status"] == "FLAG"  # QR alone without GPS is flagged
+    assert result["status"] == "REJECT"  # QR alone without GPS is below FLAG 70
 
     # Scenario 4: Calibration Mode (always ACCEPT regardless of score)
     print("\n🟠 Scenario 4: Calibration Mode")

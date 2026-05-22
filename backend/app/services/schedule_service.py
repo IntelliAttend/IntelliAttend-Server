@@ -1,8 +1,12 @@
 """
-Schedule Service - Fetch faculty schedules from Firestore
+Schedule Service - Fetch faculty schedules using normalized timetable schema.
+
+Uses timetable_assignments + slot_definitions for all queries.
+Falls back to legacy timetable_slots if new collections are empty.
 """
 
 import asyncio
+import logging
 from datetime import datetime
 from typing import Any
 
@@ -10,6 +14,8 @@ from fastapi import HTTPException, status
 from google.cloud.firestore import FieldFilter
 
 from app.core.firebase import db
+
+logger = logging.getLogger(__name__)
 
 
 class ScheduleService:
@@ -34,34 +40,77 @@ class ScheduleService:
     @staticmethod
     def _can_start_session(slot_start: str, current_time: str, config: dict = None) -> bool:
         """Check if session can be started (using institutional timing buffers)"""
-        # Parse times (format: "HH:MM")
         start_hour, start_min = map(int, slot_start.split(":"))
         current_hour, current_min = map(int, current_time.split(":"))
 
-        # Convert to minutes
         start_minutes = start_hour * 60 + start_min
         current_minutes = current_hour * 60 + current_min
 
-        # Get thresholds from config (Fallback to defaults)
         pre_min = config.get("scheduling", {}).get("window_pre_min", 5) if config else 5
         post_min = config.get("scheduling", {}).get("window_post_min", 60) if config else 60
 
-        # Check if within window (-pre to +post minutes)
         diff = current_minutes - start_minutes
         return -pre_min <= diff <= post_min
 
     @staticmethod
+    async def _get_assignments_for_faculty(
+        faculty_id: str, day_name: str, institution_id: str | None = None
+    ) -> list[dict[str, Any]]:
+        """Fetch assignments for a faculty, trying new schema first with legacy fallback."""
+        from app.services.timetable_assignment_service import TimetableAssignmentService
+
+        try:
+            assignments = await TimetableAssignmentService.get_by_faculty_and_day(
+                faculty_id=faculty_id, day_of_week=day_name, institution_id=institution_id,
+            )
+            if assignments:
+                return assignments
+        except Exception as e:
+            logger.warning("New schema fetch failed for faculty %s: %s", faculty_id, e)
+
+        # Legacy fallback: query timetable_slots
+        seen_ids = set()
+        legacy_docs = []
+
+        query1 = (
+            db.collection("timetable_slots")
+            .where(filter=FieldFilter("faculty_emails", "array_contains", faculty_id))
+            .where(filter=FieldFilter("day_of_week", "==", day_name))
+        )
+        async for doc in query1.stream():
+            if doc.id not in seen_ids:
+                legacy_docs.append(doc)
+                seen_ids.add(doc.id)
+
+        query2 = (
+            db.collection("timetable_slots")
+            .where(filter=FieldFilter("faculty_id", "==", faculty_id))
+            .where(filter=FieldFilter("day_of_week", "==", day_name))
+        )
+        async for doc in query2.stream():
+            if doc.id not in seen_ids:
+                legacy_docs.append(doc)
+                seen_ids.add(doc.id)
+
+        result = []
+        for doc in legacy_docs:
+            data = doc.to_dict() or {}
+            data["id"] = doc.id
+            data["_is_legacy"] = True
+            result.append(data)
+        return result
+
+    @staticmethod
     async def get_faculty_schedule(faculty_id: str, date: str = None):
         """
-        Get faculty schedule for a specific date with Dynamic Overrides and Configurable Windows
+        Get faculty schedule for a specific date with Dynamic Overrides and Configurable Windows.
+        Uses timetable_assignments (new schema) with legacy fallback.
         """
         from app.services.config_service import ConfigService
 
-        # 0. Resolve Tenant & Config
         tenant_id = await ConfigService.resolve_tenant_id(faculty_id)
         config = await ConfigService.get_institution_config(tenant_id) if tenant_id else None
 
-        # 1. Parse date or use today
         if date:
             target_date = datetime.strptime(date, "%Y-%m-%d")
         else:
@@ -70,81 +119,77 @@ class ScheduleService:
         day_name = ScheduleService._get_day_name(target_date)
         current_time = target_date.strftime("%H:%M")
 
-        # 2. Query timetable slots for this faculty (both faculty_id and faculty_emails) and day
-        # Query 1: Check faculty_emails array (for email-based lookups)
-        query1 = (
-            db.collection("timetable_slots")
-            .where(filter=FieldFilter("faculty_emails", "array_contains", faculty_id))
-            .where(filter=FieldFilter("day_of_week", "==", day_name))
+        assignments = await ScheduleService._get_assignments_for_faculty(
+            faculty_id, day_name, institution_id=tenant_id,
         )
 
-        # Query 2: Check faculty_id string field (for ID-based lookups)
-        query2 = (
-            db.collection("timetable_slots")
-            .where(filter=FieldFilter("faculty_id", "==", faculty_id))
-            .where(filter=FieldFilter("day_of_week", "==", day_name))
-        )
-
-        # Collect all docs from both queries, deduplicate by ID
-        slot_docs = []
-        seen_ids = set()
-
-        async for doc in query1.stream():
-            if doc.id not in seen_ids:
-                slot_docs.append(doc)
-                seen_ids.add(doc.id)
-
-        async for doc in query2.stream():
-            if doc.id not in seen_ids:
-                slot_docs.append(doc)
-                seen_ids.add(doc.id)
-
-        # 3. Query Overrides for this date
         date_str = target_date.strftime("%Y-%m-%d")
         overrides_query = db.collection("timetable_overrides").where(
             filter=FieldFilter("date", "==", date_str)
         )
         overrides_stream = overrides_query.stream()
-        overrides = {doc.to_dict()["slot_id"]: doc.to_dict() async for doc in overrides_stream}
+        overrides = {}  # key: slot_id -> override_data
+        async for doc in overrides_stream:
+            od = doc.to_dict()
+            overrides[od.get("slot_id")] = od
 
-        # 4. Check if this faculty is a SUBSTITUTE for any other slots today
+        # Check substitute overrides for this faculty
         sub_overrides_query = (
             db.collection("timetable_overrides")
             .where(filter=FieldFilter("date", "==", date_str))
             .where(filter=FieldFilter("substitute_id", "==", faculty_id))
         )
-        sub_overrides_stream = sub_overrides_query.stream()
-        async for doc in sub_overrides_stream:
+        async for doc in sub_overrides_query.stream():
             data = doc.to_dict()
-            orig_slot = await db.collection("timetable_slots").document(data["slot_id"]).get()
-            if orig_slot.exists:
-                slot_docs.append(orig_slot)
+            orig_id = data.get("slot_id", "")
+            if orig_id:
+                try:
+                    # Try new schema first
+                    from app.services.timetable_assignment_service import TimetableAssignmentService
+                    orig = await TimetableAssignmentService.get_by_id(orig_id)
+                    if orig:
+                        orig["_is_legacy"] = False
+                        assignments.append(orig)
+                    else:
+                        # Fallback to legacy
+                        orig_doc = await db.collection("timetable_slots").document(orig_id).get()
+                        if orig_doc.exists:
+                            odata = orig_doc.to_dict()
+                            odata["id"] = orig_doc.id
+                            odata["_is_legacy"] = True
+                            assignments.append(odata)
+                except Exception:
+                    pass
 
-        async def fetch_slot_details(slot_doc):
-            slot_id = slot_doc.id
-            slot_data = slot_doc.to_dict()
+        async def fetch_slot_details(assignment):
+            slot_id = assignment.get("id", assignment.get("slot_id", ""))
             override = overrides.get(slot_id)
 
             if override and override.get("type") == "CANCELLATION":
                 return None
 
+            from app.core.doc_cache import get_cached_doc
+
             details_tasks = [
-                db.collection("subjects").document(slot_data["subject_id"]).get(),
-                db.collection("classrooms").document(slot_data["classroom_id"]).get(),
-                db.collection("sections").document(slot_data["section_id"]).get(),
+                get_cached_doc("subjects", assignment.get("subject_id", "")),
+                get_cached_doc("classrooms", assignment.get("classroom_id", "")),
+                get_cached_doc("sections", assignment.get("section_id", "")),
             ]
 
             details_results = await asyncio.gather(*details_tasks)
-            subject_data = details_results[0].to_dict() if details_results[0].exists else {}
-            classroom_data = details_results[1].to_dict() if details_results[1].exists else {}
-            section_data = details_results[2].to_dict() if details_results[2].exists else {}
+            subject_data = details_results[0] or {}
+            classroom_data = details_results[1] or {}
+            section_data = details_results[2] or {}
+
+            slot_start = assignment.get("start_time", "")
+            slot_end = assignment.get("end_time", "")
 
             slot_status = ScheduleService._calculate_status(
-                slot_data["start_time"], slot_data["end_time"], current_time
+                slot_start, slot_end, current_time
             )
 
             can_start = ScheduleService._can_start_session(
-                slot_data["start_time"], current_time, config
+                slot_start, current_time, config
             )
 
             subject_name = subject_data.get("subject_name", "Unknown")
@@ -161,17 +206,17 @@ class ScheduleService:
 
             return {
                 "slot_id": slot_id,
-                "slot_number": slot_data.get("slot_number"),
-                "subject_id": slot_data["subject_id"],
+                "slot_number": assignment.get("slot_number"),
+                "subject_id": assignment.get("subject_id", ""),
                 "subject_name": subject_name,
                 "subject_code": subject_data.get("subject_code", ""),
-                "section_id": slot_data["section_id"],
+                "section_id": assignment.get("section_id", ""),
                 "section_name": section_data.get("section_name", ""),
-                "classroom_id": slot_data["classroom_id"],
+                "classroom_id": assignment.get("classroom_id", ""),
                 "room_number": classroom_data.get("room_number", ""),
-                "start_time": slot_data["start_time"],
-                "end_time": slot_data["end_time"],
-                "is_lab": slot_data.get("is_lab", False),
+                "start_time": slot_start,
+                "end_time": slot_end,
+                "is_lab": assignment.get("is_lab", False),
                 "status": slot_status,
                 "can_start": can_start and slot_status != "completed" and not is_substituted_out,
                 "system_message": (
@@ -181,7 +226,7 @@ class ScheduleService:
                 ),
             }
 
-        schedule_tasks = [fetch_slot_details(doc) for doc in slot_docs]
+        schedule_tasks = [fetch_slot_details(a) for a in assignments]
         raw_schedule = await asyncio.gather(*schedule_tasks)
 
         seen_slots = set()
@@ -206,22 +251,31 @@ class ScheduleService:
         """
         Validates if a session can be started for the given slot.
         Checks faculty authorization, day/time windows, and existing active sessions.
+        Tries timetable_assignments first, falls back to timetable_slots.
         """
-        # 1. Fetch Slot
-        slot_ref = db.collection("timetable_slots").document(slot_id)
-        slot_doc = await slot_ref.get()
+        from app.services.timetable_assignment_service import TimetableAssignmentService
 
-        if not slot_doc.exists:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND, detail="Schedule slot not found in database."
-            )
+        # 1. Fetch Slot — try new schema first
+        assignment = await TimetableAssignmentService.get_by_id(slot_id)
+        slot_data = None
 
-        slot_data = slot_doc.to_dict()
-        slot_data["id"] = slot_doc.id  # Match SPEC
+        if assignment:
+            slot_data = assignment
+            slot_data["id"] = slot_id
+        else:
+            # Legacy fallback
+            slot_ref = db.collection("timetable_slots").document(slot_id)
+            slot_doc = await slot_ref.get()
+            if not slot_doc.exists:
+                raise HTTPException(
+                    status_code=status.HTTP_404_NOT_FOUND,
+                    detail="Schedule slot not found in database.",
+                )
+            slot_data = slot_doc.to_dict()
+            slot_data["id"] = slot_doc.id
 
         # 2. Verify Faculty Authorization (Email array)
         if faculty_id not in slot_data.get("faculty_emails", []):
-            # Fallback check for faculty_id field
             if slot_data.get("faculty_id") != faculty_id:
                 raise HTTPException(
                     status_code=status.HTTP_403_FORBIDDEN,
@@ -229,7 +283,6 @@ class ScheduleService:
                 )
 
         # 3. Check for existing ACTIVE session for this slot
-        # This prevents duplicate sessions for the same class/slot
         existing_query = (
             db.collection("sessions")
             .where(filter=FieldFilter("slot_id", "==", slot_id))
@@ -248,7 +301,10 @@ class ScheduleService:
         if slot_data.get("day_of_week") != day_name and slot_data.get("day") != day_name:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                detail=f"This class is scheduled for {slot_data.get('day_of_week')}, not today ({day_name}).",
+                detail=(
+                    f"This class is scheduled for {slot_data.get('day_of_week')}, "
+                    f"not today ({day_name})."
+                ),
             )
 
         # 5. Check Timing Window (Configurable)
@@ -258,10 +314,21 @@ class ScheduleService:
         tenant_id = await ConfigService.resolve_tenant_id(faculty_id)
         config = await ConfigService.get_institution_config(tenant_id) if tenant_id else None
 
-        if not ScheduleService._can_start_session(slot_data["start_time"], current_time, config):
+        slot_start = slot_data.get("start_time", "")
+        if not slot_start and assignment:
+            # Try resolving from slot_definitions
+            from app.services.slot_definition_service import SlotDefinitionService
+            defs = await SlotDefinitionService.get_definitions(tenant_id)
+            slot_def = SlotDefinitionService.resolve_slot(
+                assignment.get("slot_id", ""), defs or {}
+            )
+            if slot_def:
+                slot_start = slot_def.get("start", "")
+
+        if not ScheduleService._can_start_session(slot_start, current_time, config):
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                detail=f"Classes can only be started within the scheduled window ({slot_data['start_time']}).",
+                detail=(f"Classes can only be started within the scheduled window ({slot_start})."),
             )
 
         return {"slot_data": slot_data}
@@ -275,27 +342,61 @@ class ScheduleService:
 
     @staticmethod
     async def check_room_availability(room_id: str, day: str, start: str, end: str) -> bool:
-        query = (
-            db.collection("timetable_slots")
-            .where(filter=FieldFilter("classroom_id", "==", room_id))
-            .where(filter=FieldFilter("day_of_week", "==", day))
-        )
-        async for doc in query.stream():
-            slot = doc.to_dict()
-            if not (end <= slot["start_time"] or start >= slot["end_time"]):
+        from app.services.slot_definition_service import SlotDefinitionService
+        from app.services.timetable_assignment_service import TimetableAssignmentService
+
+        try:
+            assignments = await TimetableAssignmentService.get_by_classroom_and_day(room_id, day)
+        except Exception:
+            assignments = []
+
+        if not assignments:
+            # Legacy fallback
+            query = (
+                db.collection("timetable_slots")
+                .where(filter=FieldFilter("classroom_id", "==", room_id))
+                .where(filter=FieldFilter("day_of_week", "==", day))
+            )
+            async for doc in query.stream():
+                slot = doc.to_dict()
+                if not (end <= slot.get("start_time", "") or start >= slot.get("end_time", "")):
+                    return False
+            return True
+
+        for a in assignments:
+            s = a.get("start_time", "")
+            e = a.get("end_time", "")
+            if not (end <= s or start >= e):
                 return False
         return True
 
     @staticmethod
     async def check_faculty_availability(email: str, day: str, start: str, end: str) -> bool:
-        query = (
-            db.collection("timetable_slots")
-            .where(filter=FieldFilter("faculty_emails", "array_contains", email))
-            .where(filter=FieldFilter("day_of_week", "==", day))
-        )
-        async for doc in query.stream():
-            slot = doc.to_dict()
-            if not (end <= slot["start_time"] or start >= slot["end_time"]):
+        from app.services.slot_definition_service import SlotDefinitionService
+        from app.services.timetable_assignment_service import TimetableAssignmentService
+
+        try:
+            assignments = await TimetableAssignmentService.get_by_faculty_and_day(email, day)
+        except Exception:
+            assignments = []
+
+        if not assignments:
+            # Legacy fallback
+            query = (
+                db.collection("timetable_slots")
+                .where(filter=FieldFilter("faculty_emails", "array_contains", email))
+                .where(filter=FieldFilter("day_of_week", "==", day))
+            )
+            async for doc in query.stream():
+                slot = doc.to_dict()
+                if not (end <= slot.get("start_time", "") or start >= slot.get("end_time", "")):
+                    return False
+            return True
+
+        for a in assignments:
+            s = a.get("start_time", "")
+            e = a.get("end_time", "")
+            if not (end <= s or start >= e):
                 return False
         return True
 
@@ -366,74 +467,115 @@ class ScheduleService:
     async def get_full_week_schedule(
         faculty_id: str, prefetched_slots: list | None = None
     ) -> list[dict[str, Any]]:
-        if prefetched_slots is None:
-            query = db.collection("timetable_slots").where(
-                filter=FieldFilter("faculty_emails", "array_contains", faculty_id)
-            )
-            prefetched_slots = [doc async for doc in query.stream()]
+        from app.services.timetable_assignment_service import TimetableAssignmentService
 
+        if prefetched_slots is not None:
+            # prefetched_slots is unused in new schema but kept for API compatibility
+            raw = []
+            for doc in prefetched_slots:
+                data = doc.to_dict() if hasattr(doc, "to_dict") else doc
+                raw.append(data)
+            if raw:
+                return await _build_weekly_from_raw(raw)
+        else:
+            try:
+                assignments = await TimetableAssignmentService.get_all_by_faculty(faculty_id)
+                if assignments:
+                    return await _build_weekly_from_raw(assignments)
+            except Exception as e:
+                logger.debug("New schema week schedule failed: %s", e)
+
+        # Legacy fallback
+        query = db.collection("timetable_slots").where(
+            filter=FieldFilter("faculty_emails", "array_contains", faculty_id)
+        )
+        prefetched_slots = [doc async for doc in query.stream()]
         raw = []
         for doc in prefetched_slots:
             data = doc.to_dict() if hasattr(doc, "to_dict") else doc
             raw.append(data)
+        return await _build_weekly_from_raw(raw)
 
-        if not raw:
-            return []
 
-        subject_ids = {s["subject_id"] for s in raw if s.get("subject_id")}
-        section_ids = {s["section_id"] for s in raw if s.get("section_id")}
-        classroom_ids = {s["classroom_id"] for s in raw if s.get("classroom_id")}
+async def _build_weekly_from_raw(raw: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Build weekly schedule grouped by day from raw assignment/slot data."""
+    if not raw:
+        return []
 
-        tasks = []
-        for sid in subject_ids:
-            tasks.append(db.collection("subjects").document(sid).get())
-        for sid in section_ids:
-            tasks.append(db.collection("sections").document(sid).get())
-        for cid in classroom_ids:
-            tasks.append(db.collection("classrooms").document(cid).get())
+    subject_ids = {s["subject_id"] for s in raw if s.get("subject_id")}
+    section_ids = {s["section_id"] for s in raw if s.get("section_id")}
+    classroom_ids = {s["classroom_id"] for s in raw if s.get("classroom_id")}
 
-        results = await asyncio.gather(*tasks, return_exceptions=True)
-        lookup = {}
-        for r in results:
-            if isinstance(r, Exception) or not r.exists:
-                continue
-            lookup[r.id] = r.to_dict()
+    tasks = []
+    for sid in subject_ids:
+        tasks.append(db.collection("subjects").document(sid).get())
+    for sid in section_ids:
+        tasks.append(db.collection("sections").document(sid).get())
+    for cid in classroom_ids:
+        tasks.append(db.collection("classrooms").document(cid).get())
 
-        days_order = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
-        grouped: dict[str, list] = {d: [] for d in days_order}
+    results = await asyncio.gather(*tasks, return_exceptions=True)
+    lookup = {}
+    for r in results:
+        if isinstance(r, Exception) or not r.exists:
+            continue
+        lookup[r.id] = r.to_dict()
 
-        for s in raw:
-            day = s.get("day_of_week") or s.get("day", "")
-            if day not in grouped:
-                continue
-            sub = lookup.get(s.get("subject_id", ""), {})
-            sec = lookup.get(s.get("section_id", ""), {})
-            cls_room = lookup.get(s.get("classroom_id", ""), {})
-            grouped[day].append({
-                "slot_id": s.get("id") or s.get("slot_id", ""),
-                "subject_id": s.get("subject_id", ""),
-                "subject_name": sub.get("subject_name") or sub.get("name", "Unknown"),
-                "subject_code": sub.get("subject_code", ""),
-                "section_id": s.get("section_id", ""),
-                "section_name": sec.get("section_name", "Unknown"),
-                "classroom_id": s.get("classroom_id", ""),
-                "room_number": cls_room.get("room_number", ""),
-                "start_time": s.get("start_time", ""),
-                "end_time": s.get("end_time", ""),
-                "status": "upcoming",
-                "can_start": False,
-            })
+    days_order = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
+    grouped: dict[str, list] = {d: [] for d in days_order}
 
-        weekly = []
-        for day in days_order:
-            if grouped[day]:
-                grouped[day].sort(key=lambda x: x["start_time"])
-                weekly.append({"day": day, "classes": grouped[day]})
+    for s in raw:
+        day = s.get("day_of_week") or s.get("day", "")
+        if day not in grouped:
+            continue
+        sub = lookup.get(s.get("subject_id", ""), {})
+        sec = lookup.get(s.get("section_id", ""), {})
+        cls_room = lookup.get(s.get("classroom_id", ""), {})
+        grouped[day].append({
+            "slot_id": s.get("id") or s.get("slot_id", ""),
+            "subject_id": s.get("subject_id", ""),
+            "subject_name": sub.get("subject_name") or sub.get("name", "Unknown"),
+            "subject_code": sub.get("subject_code", ""),
+            "section_id": s.get("section_id", ""),
+            "section_name": sec.get("section_name", "Unknown"),
+            "classroom_id": s.get("classroom_id", ""),
+            "room_number": cls_room.get("room_number", ""),
+            "start_time": s.get("start_time", ""),
+            "end_time": s.get("end_time", ""),
+            "status": "upcoming",
+            "can_start": False,
+        })
 
-        return weekly
+    weekly = []
+    for day in days_order:
+        if grouped[day]:
+            grouped[day].sort(key=lambda x: x["start_time"])
+            weekly.append({"day": day, "classes": grouped[day]})
+
+    return weekly
 
     @staticmethod
     async def get_master_timetable():
+        from app.services.slot_definition_service import SlotDefinitionService
+        from app.services.timetable_assignment_service import TimetableAssignmentService
+
+        try:
+            assignments = await TimetableAssignmentService.get_all_raw()
+            if assignments:
+                defs = await SlotDefinitionService.get_definitions()
+                if defs:
+                    for a in assignments:
+                        slot_def = SlotDefinitionService.resolve_slot(
+                            a.get("slot_id", ""), defs
+                        )
+                        if slot_def:
+                            a["start_time"] = slot_def.get("start", "")
+                            a["end_time"] = slot_def.get("end", "")
+                return assignments
+        except Exception as e:
+            logger.debug("New schema master timetable failed: %s", e)
+
+        # Legacy fallback
         docs = db.collection("timetable_slots").stream()
         slots = []
         async for doc in docs:

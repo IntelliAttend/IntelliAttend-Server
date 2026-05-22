@@ -259,7 +259,17 @@ class RegistrationService:
                         "↩️ Registration already complete for %s; returning existing profile",
                         email,
                     )
-                    return _strip_sensitive_profile_fields(existing_data)
+                    result = _strip_sensitive_profile_fields(existing_data)
+                    existing_uid = existing_data.get("firebase_uid")
+                    if existing_uid and not result.get("custom_token"):
+                        try:
+                            raw = auth.create_custom_token(existing_uid, developer_claims={"role": role})
+                            if isinstance(raw, bytes):
+                                raw = raw.decode("utf-8")
+                            result["custom_token"] = raw
+                        except Exception as e:
+                            logger.warning("Failed to generate custom token for %s: %s", email, e)
+                    return result
 
             # 1. Verify the auth gate FIRST before any Firestore lookup.
             # Any role: validate Firebase ID token (invalid/mismatched → reject early).
@@ -486,13 +496,33 @@ class RegistrationService:
                 },
             )
 
-            # 7. Return the freshly written canonical profile so the caller
+            # 7. Generate Firebase custom token so the app can sign in immediately
+            custom_token = None
+            app_uid = firebase_uid_from_token
+            if not app_uid and auth_sync_success:
+                try:
+                    app_uid = user.uid
+                except UnboundLocalError:
+                    app_uid = None
+            if app_uid:
+                try:
+                    raw = auth.create_custom_token(app_uid, developer_claims={"role": role})
+                    if isinstance(raw, bytes):
+                        raw = raw.decode("utf-8")
+                    custom_token = raw
+                except Exception as e:
+                    logger.warning("Failed to generate custom token for %s: %s", email, e)
+
+            # 8. Return the freshly written canonical profile so the caller
             # can hand it back to the client. The client uses this as the
             # authoritative source for `is_registered` and never sets the
             # flag locally.
             written_doc = await canonical_ref.get()
             written_profile = written_doc.to_dict() or {}
-            return _strip_sensitive_profile_fields(written_profile)
+            result = _strip_sensitive_profile_fields(written_profile)
+            if custom_token:
+                result["custom_token"] = custom_token
+            return result
 
         except HTTPException:
             raise

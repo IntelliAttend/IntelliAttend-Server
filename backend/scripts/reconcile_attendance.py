@@ -90,7 +90,7 @@ async def reconcile_session(
 
             sentinel_ref = (
                 db.collection("ActiveSessions").document(session_id)
-                .collection("Attendance").document(sid)
+                .collection("attendees").document(sid)
             )
             batch.set(sentinel_ref, {
                 "status": "PRESENT",

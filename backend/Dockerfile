@@ -1,9 +1,11 @@
-# IntelliAttend Backend - Production Dockerfile
-
+# IntelliAttend Titan - Production Dockerfile
 FROM python:3.11-slim
 
 # Set working directory
 WORKDIR /app
+
+# Set timezone for Mumbai region (TOTP Sync)
+ENV TZ=Asia/Kolkata
 
 # Install system dependencies
 RUN apt-get update && apt-get install -y \
@@ -23,12 +25,8 @@ COPY . .
 RUN useradd -m -u 1000 appuser && chown -R appuser:appuser /app
 USER appuser
 
-# Expose port
-EXPOSE 8000
+# Cloud Run expects port 8080
+EXPOSE 8080
 
-# Health check
-HEALTHCHECK --interval=30s --timeout=10s --start-period=5s --retries=3 \
-    CMD python -c "import requests; requests.get('http://localhost:8000/health')"
-
-# Run application
-CMD ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8000"]
+# Run FastAPI with 4 workers for production scale
+CMD ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8080", "--workers", "4"]

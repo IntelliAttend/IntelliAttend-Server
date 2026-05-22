@@ -38,19 +38,22 @@ class NotificationService:
             "message": "Dynamic schedule update received.",
         }
 
-        # 3. Send message to all registered devices
-        success_count = 0
-        for token in tokens:
+        # 3. Send message to all registered devices using Multicast (P2)
+        if tokens:
             try:
-                message = messaging.Message(data=data_payload, token=token)
-                messaging.send(message)
-                success_count += 1
+                messages = [messaging.Message(data=data_payload, token=token) for token in tokens]
+                response = messaging.send_each(messages)
+                success_count = response.success_count
+                logger.info(
+                    "FCM: Sent silent sync ping to %d/%d device(s) for user %s",
+                    success_count, len(tokens), user_id
+                )
             except Exception as e:
-                logger.error("FCM: Failed to send ping to token %s...: %s", token[:10], e)
+                logger.error("FCM Multicast failed for user %s: %s", user_id, e)
+                success_count = 0
+        else:
+            success_count = 0
 
-        logger.info(
-            "FCM: Sent silent sync ping to %d device(s) for user %s", success_count, user_id
-        )
         return success_count > 0
 
     @staticmethod
@@ -78,10 +81,10 @@ class NotificationService:
             "priority": "HIGH",
         }
 
-        # Send to all devices
-        for token in tokens:
-            try:
-                message = messaging.Message(
+        # Send to all devices using multicast (P2 — replaces per-token loop to reduce latency)
+        try:
+            messages = [
+                messaging.Message(
                     data=data_payload,
                     notification=messaging.Notification(
                         title="New Substitution Assigned",
@@ -89,8 +92,14 @@ class NotificationService:
                     ),
                     token=token,
                 )
-                messaging.send(message)
-            except Exception as e:
-                logger.error("FCM: Substitution Notify Failed for %s: %s", faculty_id, e)
+                for token in tokens
+            ]
+            response = messaging.send_each(messages)
+            logger.info(
+                "FCM: Substitution notification sent to %d/%d device(s) for faculty %s",
+                response.success_count, len(tokens), faculty_id,
+            )
+        except Exception as e:
+            logger.error("FCM: Substitution multicast failed for %s: %s", faculty_id, e)
 
         return True

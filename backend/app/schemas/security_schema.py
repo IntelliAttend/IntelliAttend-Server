@@ -18,6 +18,12 @@ class SecurityEventCreate(BaseModel):
             "|ANOMALY_DETECTED"
             "|AUTO_SUSPENSION_HIGH"
             "|AUTO_SUSPENSION_CRITICAL"
+            "|DEVICE_COMPROMISED"
+            "|POISON_PILL_ACCEPTED"
+            "|SIG_INVALID"
+            "|MONOTONIC_DRIFT"
+            "|ATTESTATION_FAILED"
+            "|KEYSTORE_ENROLLED"
             ")$"
         ),
     )

@@ -95,8 +95,25 @@ db.collection("classrooms").document("room_4208").set(
         },
         "wifi_ssid": "MRCET_4208",
         "wifi_bssid": "AA:BB:CC:DD:EE:01",
-        "coordinates": {"latitude": 17.5563, "longitude": 78.5616, "floor_level": 2},
+        "coordinates": {"latitude": 17.365028, "longitude": 78.394420, "floor_level": 2},
         "facilities": ["projector", "smartboard", "ac", "wifi", "cctv"],
+        "created_at": firestore.SERVER_TIMESTAMP,
+    }
+)
+
+# Rooms collection (primary geofence source for student mobile app)
+print("📍 Creating Room entry for geofence...")
+db.collection("rooms").document("room_4208").set(
+    {
+        "room_id": "room_4208",
+        "classroom_id": "room_4208",
+        "latitude": 17.365028,
+        "longitude": 78.394420,
+        "gps_tolerance_meters": 200,
+        "campus_id": "mrcet_main",
+        "block_id": "block_4",
+        "floor_id": "block4_floor2",
+        "status": "active",
         "created_at": firestore.SERVER_TIMESTAMP,
     }
 )
@@ -161,7 +178,7 @@ db.collection("bluetooth_beacons").document("beacon_4208").set(
         "floor_id": "block4_floor2",
         "block_id": "block_4",
         "campus_id": "mrcet_main",
-        "coordinates": {"latitude": 17.5563, "longitude": 78.5616},
+        "coordinates": {"latitude": 17.365028, "longitude": 78.394420},
         "battery_level": 85,
         "status": "active",
         "created_at": firestore.SERVER_TIMESTAMP,

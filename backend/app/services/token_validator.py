@@ -1,6 +1,10 @@
 """
 Token Validator - QR Token Validation & Verification
 Handles HMAC signature verification and timestamp validation
+
+Supports:
+  - v6.x: IATT::<base64_payload>::<hex_signature>  (~86 chars)
+  - v7.0: IATT::<Base64URL(20 raw bytes)>           (33 chars)
 """
 
 import base64
@@ -8,12 +12,22 @@ import hashlib
 import hmac
 import json
 import logging
+import struct
 import time
 from dataclasses import dataclass
 
 from app.core.config import settings
 
 logger = logging.getLogger(__name__)
+
+# v7.0 binary packing constants
+V7_TOKEN_LENGTH = 33
+V7_RAW_BYTES = 20
+V7_SID_HASH_LEN = 6
+V7_TIMESTAMP_LEN = 4
+V7_NONCE_LEN = 2
+V7_HMAC_LEN = 8
+V7_HEADER_LEN = V7_SID_HASH_LEN + V7_TIMESTAMP_LEN + V7_NONCE_LEN  # 12 bytes
 
 
 @dataclass
@@ -28,7 +42,7 @@ class ValidationResult:
 
 @dataclass
 class QRComponents:
-    """Parsed QR token components (Protocol v5.1)"""
+    """Parsed QR token components (Protocol v5.1 / v6.x)"""
 
     session_id: str
     room_id: str
@@ -36,6 +50,19 @@ class QRComponents:
     version: str
     signature: str
     raw_payload: str
+    nonce: str | None = None
+
+
+@dataclass
+class QRComponentsV7:
+    """Parsed QR token components (Protocol v7.0 — binary packed)"""
+
+    session_id_hash: bytes       # 6 bytes — SHA256(sessionId)[:6]
+    timestamp_sec: int           # Unix epoch seconds (uint32 BE)
+    nonce: bytes                 # 2 bytes — random 16-bit value
+    hmac_64: bytes               # 8 bytes — truncated HMAC-SHA256
+    raw_token: str               # Full token string for logging
+    version: str = "7.0"
 
 
 class TokenValidator:
@@ -124,11 +151,25 @@ class TokenValidator:
             except Exception:
                 return None
 
+            nonce: str | None = None
             if "|" in decoded:
-                session_id, timestamp_raw = decoded.split("|", 1)
-                timestamp = int(timestamp_raw)
+                # Canonical SmartBoard payload: session_id|timestamp_ms|nonce.
+                # Nonce is mandatory under the IntelliAttend QR contract — it's
+                # what makes per-token replay distinguishable from a stale
+                # second-scan of the same valid QR. HMAC is computed over the
+                # full base64 blob, so the nonce is inside the signed envelope.
+                parts_decoded = decoded.split("|")
+                if len(parts_decoded) < 3 or not parts_decoded[2]:
+                    logger.warning(
+                        "QR payload missing nonce (got %d parts) — rejecting",
+                        len(parts_decoded),
+                    )
+                    return None
+                session_id = parts_decoded[0]
+                timestamp = int(parts_decoded[1])
                 if timestamp > 10_000_000_000:
                     timestamp = timestamp // 1000
+                nonce = parts_decoded[2]
                 data = {"sid": session_id, "rid": "", "ts": timestamp, "v": "6.0"}
             else:
                 try:
@@ -143,6 +184,7 @@ class TokenValidator:
                 version=data.get("v", "5.0"),
                 signature=signature,
                 raw_payload=qr_payload,
+                nonce=nonce,
             )
 
         except Exception as e:
@@ -150,9 +192,110 @@ class TokenValidator:
             return None
 
     @staticmethod
+    def detect_format(token: str) -> str:
+        """Detect QR token format by length.
+
+        Returns:
+            'v7.0' for binary-packed format (33 chars)
+            'v6.x' for text-based format (>40 chars)
+            'unknown' for anything else
+        """
+        token = token.strip()
+        if not token.startswith("IATT::"):
+            return "unknown"
+        if len(token) == V7_TOKEN_LENGTH:
+            return "v7.0"
+        if len(token) > 40:
+            return "v6.x"
+        return "unknown"
+
+    @staticmethod
+    def parse_qr_format_v7(token: str) -> QRComponentsV7 | None:
+        """Parse v7.0 binary-packed QR token.
+
+        Format: IATT::<Base64URL(20 raw bytes)>
+        Byte layout:
+          [0:6]   sessionIdHash  — SHA256(sessionId)[:6]
+          [6:10]  timestampSec   — uint32 big-endian Unix epoch seconds
+          [10:12] nonce          — 2 random bytes
+          [12:20] hmac           — HMAC-SHA256(secret, header)[:8]
+        """
+        try:
+            token = token.strip()
+            if not token.startswith("IATT::"):
+                return None
+
+            b64_payload = token[6:]  # Strip "IATT::"
+
+            # Restore Base64 padding (board strips '=' to save 1 char)
+            padding_needed = (-len(b64_payload)) % 4
+            b64_payload += "=" * padding_needed
+
+            raw = base64.urlsafe_b64decode(b64_payload)
+            if len(raw) != V7_RAW_BYTES:
+                logger.error(
+                    "v7.0 token has wrong byte length: expected %d, got %d",
+                    V7_RAW_BYTES, len(raw),
+                )
+                return None
+
+            sid_hash = raw[0:V7_SID_HASH_LEN]
+            ts = struct.unpack(">I", raw[V7_SID_HASH_LEN:V7_SID_HASH_LEN + V7_TIMESTAMP_LEN])[0]
+            nonce = raw[V7_SID_HASH_LEN + V7_TIMESTAMP_LEN:V7_HEADER_LEN]
+            provided_hmac = raw[V7_HEADER_LEN:]
+
+            return QRComponentsV7(
+                session_id_hash=sid_hash,
+                timestamp_sec=ts,
+                nonce=nonce,
+                hmac_64=provided_hmac,
+                raw_token=token,
+            )
+
+        except Exception as e:
+            logger.error("Error parsing v7.0 QR format: %s", e)
+            return None
+
+    @staticmethod
+    def verify_signature_v7(
+        token: str,
+        full_secret: str,
+        components: QRComponentsV7,
+    ) -> bool:
+        """Verify v7.0 HMAC signature.
+
+        HMAC is computed over the 12-byte header (sid_hash + timestamp + nonce),
+        not over the Base64 string. This is a key difference from v6.x.
+        """
+        try:
+            # Reconstruct the 12-byte header
+            header = (
+                components.session_id_hash
+                + struct.pack(">I", components.timestamp_sec)
+                + components.nonce
+            )
+
+            expected_hmac = hmac.new(
+                full_secret.encode("utf-8"),
+                header,
+                hashlib.sha256,
+            ).digest()[:V7_HMAC_LEN]
+
+            return hmac.compare_digest(components.hmac_64, expected_hmac)
+
+        except Exception as e:
+            logger.error("v7.0 signature verification error: %s", e)
+            return False
+
+    @staticmethod
+    def compute_session_id_hash(session_id: str) -> bytes:
+        """Compute the 6-byte session ID hash used in v7.0 tokens."""
+        return hashlib.sha256(session_id.encode("utf-8")).digest()[:V7_SID_HASH_LEN]
+
+    @staticmethod
     def verify_signature(qr_payload: str, secret_key: str = settings.QR_SECRET_KEY) -> bool:
         """
-        Verify the signature of the IATT token.
+        Verify the signature of the IATT token (v6.x format).
         Format: IATT::<payload>::<signature>
         Signature is HMAC-SHA256(payload) -> truncated 16 chars
         """

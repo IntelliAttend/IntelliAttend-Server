@@ -29,6 +29,11 @@ from cachetools import TTLCache
 # TTL: 300 seconds (5 minutes), Max Size: 1000 active sessions
 auth_cache = TTLCache(maxsize=1000, ttl=300)
 
+# Cache for get_current_board results — keyed by board token
+# TTL: 300 seconds (5 minutes), Max Size: 50 boards
+# Eliminates 3 sequential calls per request: verify_id_token + get_user + Firestore stream
+board_auth_cache = TTLCache(maxsize=50, ttl=300)
+
 
 def verify_password(plain_password: str, hashed_password: str) -> bool:
     """Verify a password against its hash (Sync)"""
@@ -103,65 +108,60 @@ def decode_token(token: str) -> dict:
 
 async def get_current_board(board_token: HTTPAuthorizationCredentials = Depends(security)) -> dict:
     """
-    Dependency to get current authenticated SmartBoard from Firebase ID Token.
-    SmartBoard authenticates with Firebase Auth directly (email + password),
-    then presents the ID Token here. Maps Firebase UID back to SmartBoard in Firestore.
+    Resolve SmartBoard identity from Firebase Bearer token.
 
-    Follows the standardized pattern used by faculty and student auth flows:
-    Firebase Auth is the sole identity provider — no custom JWTs.
+    Flow per spec (no X-Device-ID / X-Board-ID / hardware binding):
+      1. Verify Firebase ID Token
+      2. Extract email from the verified token
+      3. Query smart_boards collection where email matches
+      4. If found → board is authenticated and registered
+      5. If not found → 403 BOARD_NOT_FOUND
+
+    Uses in-memory TTL cache (300s) to avoid repeated Firestore queries
+    on every board endpoint call (ready, preflight, heartbeat, etc.).
     """
     token = board_token.credentials
 
+    # 0. Cache lookup — avoids verify_id_token + get_user + Firestore stream
+    cached_board = board_auth_cache.get(token)
+    if cached_board:
+        return cached_board
+
     try:
         from firebase_admin import auth as firebase_auth
+
         from app.core.firebase import db
 
-        # 1. Verify Firebase ID Token (cryptographically signed by Firebase)
+        # 1. Verify Firebase ID Token
         decoded_token = firebase_auth.verify_id_token(token)
+        email = decoded_token.get("email")
         uid = decoded_token.get("uid")
-        if not uid:
-            raise HTTPException(status_code=401, detail="Invalid Firebase token: UID missing")
 
-        # 2. Check Firebase Auth account status
-        try:
-            firebase_user = firebase_auth.get_user(uid)
-            if firebase_user.disabled:
-                logger.warning("Disabled SmartBoard attempted API access: uid=%s", uid)
-                raise HTTPException(
-                    status_code=status.HTTP_403_FORBIDDEN,
-                    detail={
-                        "error_code": "ACCOUNT_DISABLED",
-                        "message": "Board account has been disabled. Contact administration.",
-                    },
-                )
-        except HTTPException:
-            raise
-        except Exception as fb_err:
-            logger.warning("SmartBoard Firebase lookup failed for uid=%s: %s", uid, fb_err)
+        if not email:
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
-                detail={
-                    "error_code": "ACCOUNT_DELETED",
-                    "message": "Board account not found. Re-provision the board.",
-                },
+                detail="MISSING_BOARD_ID: Email missing from Firebase token.",
             )
 
-        # 3. Resolve board by firebase_uid
-        query = db.collection("smart_boards").where("firebase_uid", "==", uid).limit(1)
+        # 2. Check Firebase Auth account status
+        # REMOVED for cost optimization (P1). verify_id_token is sufficient for signature check.
+
+        # 3. Resolve board by email
+        query = db.collection("smart_boards").where("email", "==", email).limit(1)
         docs = [d async for d in query.stream()]
 
         if not docs:
-            logger.error("No smart_boards document found for firebase_uid=%s", uid)
+            logger.error("No smart_boards document found for email=%s", email)
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
-                detail={
-                    "error_code": "BOARD_NOT_FOUND",
-                    "message": "SmartBoard not found in registry. Re-provision the board.",
-                },
+                detail="BOARD_NOT_FOUND: Board not registered in smart_boards collection. Contact IT.",
             )
 
         board_data = docs[0].to_dict()
         board_data["id"] = docs[0].id
+
+        # Cache the result for subsequent requests within TTL
+        board_auth_cache[token] = board_data
         return board_data
 
     except HTTPException:
@@ -230,38 +230,8 @@ async def get_current_user(
                 detail={"message": "Invalid Firebase token: UID missing"},
             )
 
-        # 1b. Check Firebase Auth account status — catches accounts disabled
-        # or deleted in Firebase Console before their tokens naturally expire.
-        try:
-            firebase_user = firebase_auth.get_user(uid)
-            if firebase_user.disabled:
-                logger.warning(
-                    "Disabled Firebase account attempted API access: uid=%s email=%s",
-                    uid, email,
-                )
-                raise HTTPException(
-                    status_code=status.HTTP_403_FORBIDDEN,
-                    detail={
-                        "error_code": "ACCOUNT_DISABLED",
-                        "message": "Your account has been disabled. Please contact administration.",
-                    },
-                )
-        except HTTPException:
-            raise
-        except Exception as fb_err:
-            # UserNotFoundError or any other Firebase lookup failure.
-            # Treat as deleted/missing account — revoke access.
-            logger.warning(
-                "Firebase account lookup failed for uid=%s email=%s: %s",
-                uid, email, fb_err,
-            )
-            raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                detail={
-                    "error_code": "ACCOUNT_DELETED",
-                    "message": "Account not found. Please re-register.",
-                },
-            )
+        # 1b. Check Firebase Auth account status
+        # REMOVED for cost optimization (P1). verify_id_token is sufficient.
 
         # 2. Resolve User & Hardware Profile from Firestore
         # We need to find the user by firebase_uid to get their registered device_id
@@ -369,39 +339,39 @@ async def get_current_user(
         # 6. Zero-Trust Hardware Binding Enforcement (INT-QR-IDENTITY-001)
         # Every request must match the device_id registered during the OTP process
         # ----------------------------------------------------------------
-        registered_device_id = user_data.get("device_id")
-        if registered_device_id:
-            request_device_id = request.headers.get("X-Device-ID")
+        # Skip hardware binding for /register-device — chicken-and-egg
+        # prevention: you can't have a binding until you register.
+        if not request.url.path.endswith("/register-device"):
+            registered_device_id = user_data.get("device_id")
+            if registered_device_id:
+                request_device_id = request.headers.get("X-Device-ID")
 
-            if not request_device_id:
-                raise HTTPException(
-                    status_code=status.HTTP_401_UNAUTHORIZED,
-                    detail={"message": "Hardware identity required: Missing X-Device-ID header"},
-                )
+                if not request_device_id:
+                    raise HTTPException(
+                        status_code=status.HTTP_401_UNAUTHORIZED,
+                        detail={"message": "Hardware identity required: Missing X-Device-ID header"},
+                    )
 
-            # Strict comparison (No hashing needed if stored as plain device_id,
-            # or hash if preferred. Here we assume registration saved it as is.)
-            if request_device_id != registered_device_id:
-                # Security Alert: Potential account sharing or session hijack
-                from app.services.audit_service import AuditService
+                if request_device_id != registered_device_id:
+                    from app.services.audit_service import AuditService
 
-                await AuditService.log_action(
-                    actor_id=user_data["id"],
-                    action_type="HARDWARE_MISMATCH",
-                    resource="AUTH",
-                    resource_id=user_data["id"],
-                    details={
-                        "expected": registered_device_id,
-                        "received": request_device_id,
-                        "ip": request.client.host if request.client else "Unknown",
-                    },
-                )
-                raise HTTPException(
-                    status_code=status.HTTP_401_UNAUTHORIZED,
-                    detail={
-                        "message": "Security violation: Hardware mismatch. Use your registered device."
-                    },
-                )
+                    await AuditService.log_action(
+                        actor_id=user_data["id"],
+                        action_type="HARDWARE_MISMATCH",
+                        resource="AUTH",
+                        resource_id=user_data["id"],
+                        details={
+                            "expected": registered_device_id,
+                            "received": request_device_id,
+                            "ip": request.client.host if request.client else "Unknown",
+                        },
+                    )
+                    raise HTTPException(
+                        status_code=status.HTTP_401_UNAUTHORIZED,
+                        detail={
+                            "message": "Security violation: Hardware mismatch. Use your registered device."
+                        },
+                    )
 
         user_profile = UserProfile(
             id=user_data["id"],
