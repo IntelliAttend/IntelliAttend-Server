@@ -147,23 +147,27 @@ class TrustEngine:
         Evaluate T-3 Anchor GPS.
         The student should have been near the room at T-3.
         """
-        t3_lat = t3_data.get("t3_lat")
-        t3_lng = t3_data.get("t3_lng")
-        
-        if t3_lat is None or t3_lng is None:
-            return 0
+        try:
+            t3_lat = t3_data.get("t3_lat")
+            t3_lng = t3_data.get("t3_lng")
             
-        dist = cls.calculate_distance(
-            t3_lat, t3_lng,
-            expected_context.get("latitude", 0),
-            expected_context.get("longitude", 0)
-        )
-        
-        # T-3 anchor should be within 100m (student arriving at classroom)
-        if dist <= 100:
-            return 10
-        else:
-            t3_data.setdefault("flags", []).append("T3_ANCHOR_MISMATCH")
+            if t3_lat is None or t3_lng is None:
+                return 0
+                
+            dist = cls.calculate_distance(
+                float(t3_lat), float(t3_lng),
+                float(expected_context.get("latitude", 0)),
+                float(expected_context.get("longitude", 0))
+            )
+            
+            # T-3 anchor should be within 100m (student arriving at classroom)
+            if dist <= 100:
+                return 10
+            else:
+                t3_data.setdefault("flags", []).append("T3_ANCHOR_MISMATCH")
+                return 0
+        except Exception as e:
+            logger.error("Error evaluating T3 anchor: %s", e, exc_info=True)
             return 0
 
     @classmethod
@@ -175,25 +179,32 @@ class TrustEngine:
         If the last coordinate is inside the geofence -> Valid.
         If the last coordinate is outside -> FRAUD.
         """
-        if not trail:
+        try:
+            if not trail:
+                return 0
+                
+            room_lat = expected_context.get("latitude")
+            room_lng = expected_context.get("longitude")
+            radius = expected_context.get("radius_meters", 50)
+            
+            if not room_lat or not room_lng:
+                return 0
+                
+            # Extract the last point closest to the session end
+            last_point = trail[-1]
+            
+            dist = cls.calculate_distance(
+                float(last_point["lat"]), float(last_point["lng"]),
+                float(room_lat), float(room_lng)
+            )
+            
+            if dist > radius * 3: # 3x buffer for general campus area return
+                return -50 # Critical penalty: Student left and never returned
+                
+            return 10 # Bonus: Student returned to the session area
+        except Exception as e:
+            logger.error("Error evaluating shadow trail: %s", e, exc_info=True)
             return 0
-            
-        room_lat = expected_context.get("latitude")
-        room_lng = expected_context.get("longitude")
-        radius = expected_context.get("radius_meters", 50)
-        
-        if not room_lat or not room_lng:
-            return 0
-            
-        # Extract the last point closest to the session end
-        last_point = trail[-1]
-        
-        dist = cls.calculate_distance(last_point["lat"], last_point["lng"], room_lat, room_lng)
-        
-        if dist > radius * 3: # 3x buffer for general campus area return
-            return -50 # Critical penalty: Student left and never returned
-            
-        return 10 # Bonus: Student returned to the session area
 
     @staticmethod
     async def _perform_location_validation(
@@ -255,52 +266,65 @@ class TrustEngine:
         - Buffer Zone (15m-40m): 60 points + flag
         - Outer Zone (>40m): 0 points
         """
-        gps_data = proximity_data.get("gps")
-        if not gps_data:
-            return {"score": 0, "breakdown": {"trust_gps_score": 0}, "flags": ["MISSING_GPS"]}
+        try:
+            gps_data = proximity_data.get("gps") if isinstance(proximity_data, dict) else None
+            if not gps_data or not isinstance(gps_data, dict):
+                return {"score": 0, "breakdown": {"trust_gps_score": 0}, "flags": ["MISSING_GPS"]}
 
-        flags = []
-        breakdown = {}
-        score = 0
-
-        # Accuracy check
-        accuracy = gps_data.get("accuracy", 0)
-        if accuracy > settings.GPS_MAX_ACCURACY_METERS:
-            flags.append("LOW_GPS_ACCURACY")
-
-        # 1. Distance Calculation
-        dist = 99999
-        if expected_context.get("latitude"):
-            dist = cls.calculate_distance(
-                gps_data["latitude"],
-                gps_data["longitude"],
-                expected_context["latitude"],
-                expected_context["longitude"],
-            )
-        
-        breakdown["trust_gps_distance"] = round(dist, 2)
-
-        # 2. Smart Zone Scoring
-        if dist <= 15:
-            score = settings.POINTS_GPS  # Full points
-        elif dist <= 40:
-            score = int(settings.POINTS_GPS * 0.6)  # 60% points
-            flags.append("LOW_GEOPRECISION")
-            logger.info("⚠️ Medium Trust GPS: %s is %.2fm away (Accuracy: %.2fm)", 
-                        expected_context.get("student_id", "Unknown"), dist, accuracy)
-        else:
+            flags = []
+            breakdown = {}
             score = 0
-            flags.append("GPS_OUT_OF_BOUNDS")
 
-        # 3. Layered Validation (Campus check)
-        if location_validation:
-            campus_layer = location_validation.get("layers", {}).get("campus", {})
-            if not campus_layer.get("valid", False):
+            # Accuracy check
+            accuracy = gps_data.get("accuracy") or 0
+            try:
+                accuracy = float(accuracy)
+            except (ValueError, TypeError):
+                accuracy = 9999.0
+            
+            if accuracy > settings.GPS_MAX_ACCURACY_METERS:
+                flags.append("LOW_GPS_ACCURACY")
+
+            # 1. Distance Calculation
+            dist = 99999.0
+            if expected_context and isinstance(expected_context, dict) and expected_context.get("latitude") and expected_context.get("longitude"):
+                try:
+                    dist = cls.calculate_distance(
+                        float(gps_data["latitude"]),
+                        float(gps_data["longitude"]),
+                        float(expected_context["latitude"]),
+                        float(expected_context["longitude"]),
+                    )
+                except (KeyError, ValueError, TypeError) as ex:
+                    logger.warning("Failed to calculate distance due to malformed coordinate types: %s", ex)
+                    dist = 99999.0
+            
+            breakdown["trust_gps_distance"] = round(dist, 2) if dist != 99999.0 else None
+
+            # 2. Smart Zone Scoring
+            if dist <= 15:
+                score = settings.POINTS_GPS  # Full points
+            elif dist <= 40:
+                score = int(settings.POINTS_GPS * 0.6)  # 60% points
+                flags.append("LOW_GEOPRECISION")
+                logger.info("⚠️ Medium Trust GPS: %s is %.2fm away (Accuracy: %.2fm)", 
+                            expected_context.get("student_id", "Unknown"), dist, accuracy)
+            else:
                 score = 0
-                flags.append("GPS_OUTSIDE_CAMPUS")
+                flags.append("GPS_OUT_OF_BOUNDS")
 
-        breakdown["trust_gps_score"] = score
-        return {"score": score, "breakdown": breakdown, "flags": flags}
+            # 3. Layered Validation (Campus check)
+            if location_validation and isinstance(location_validation, dict):
+                campus_layer = location_validation.get("layers", {}).get("campus", {})
+                if not campus_layer.get("valid", False):
+                    score = 0
+                    flags.append("GPS_OUTSIDE_CAMPUS")
+
+            breakdown["trust_gps_score"] = score
+            return {"score": score, "breakdown": breakdown, "flags": flags}
+        except Exception as e:
+            logger.error("Error evaluating GPS trust score: %s", e, exc_info=True)
+            return {"score": 0, "breakdown": {"trust_gps_score": 0}, "flags": ["GPS_EVALUATION_ERROR"]}
 
     @staticmethod
     def _evaluate_integrity(integrity_verdict: dict[str, Any] | None) -> dict[str, Any]:

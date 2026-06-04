@@ -1,35 +1,39 @@
-name: Continuous Deployment (Local-Cloud PC)
+name: Production Deployment
 
 on:
   push:
     branches:
       - main
-      - dev
 
 jobs:
   deploy:
-    name: Deploy to Linux PC
     runs-on: self-hosted
-
     steps:
-      - name: Checkout Repository
+      - name: Checkout Code
         uses: actions/checkout@v4
 
-      - name: Setup Python Virtual Environment & Install Dependencies
+      - name: Environment Validation
         run: |
+          if [ ! -f backend/.env ]; then
+            echo "backend/.env file is missing!"
+            exit 1
+          fi
+
+      - name: Install & Build
+        run: |
+          # Perform clean install and dependency setup for the Python backend
           cd backend
           python3 -m venv venv
           source venv/bin/activate
           python -m pip install --upgrade pip
           if [ -f requirements.txt ]; then pip install -r requirements.txt; fi
 
-      - name: Run Backend Tests
+      - name: Run Tests
         run: |
           cd backend
           source venv/bin/activate
           PYTHONPATH=. pytest
 
-      - name: Deploy & Reload PM2 Application
+      - name: Zero-Downtime Reload
         run: |
-          # Reload using ecosystem.config.js
-          pm2 reload intelliattend-backend || pm2 start ecosystem.config.js
+          pm2 reload spatial-auth --update-env || pm2 start ecosystem.config.js
