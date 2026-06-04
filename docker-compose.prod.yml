@@ -1,0 +1,43 @@
+version: "3.8"
+
+services:
+  redis-cache:
+    image: redis:7-alpine
+    container_name: redis-cache-prod
+    command: redis-server --appendonly yes --appendfsync everysec
+    restart: always
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_prod_data:/data
+    networks:
+      - intelliattend-prod-net
+
+  spatial-auth-backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: spatial-auth-backend-prod
+    restart: always
+    ports:
+      - "8000:8080" # Maps public port 8000 to the container's production port 8080
+    env_file:
+      - ./backend/.env
+    environment:
+      - ENVIRONMENT=production
+      - DEBUG=False
+      - REDIS_URL=redis://redis-cache:6379/0
+    volumes:
+      - ./backend/logs:/app/logs
+      - ./backend/firebase-credentials.json:/app/firebase-credentials.json
+    depends_on:
+      - redis-cache
+    networks:
+      - intelliattend-prod-net
+
+networks:
+  intelliattend-prod-net:
+    driver: bridge
+
+volumes:
+  redis_prod_data:
