@@ -34,6 +34,7 @@ import time
 from datetime import UTC, datetime
 from typing import cast
 
+from app.core.constants import SessionStatus
 from app.core.redis import redis_client
 from app.services.config_watcher import get_trust_config
 from app.utils.totp_validator import TOTPValidator
@@ -265,9 +266,13 @@ class StudentScanService:
         _raw_fp = await redis_client.hget(f"{DEVICES_PREFIX}{session_id}", student_id)
         expected_fingerprint = cast(str | None, _raw_fp)
         if expected_fingerprint is None:
-            logger.warning("Gate 2c REJECTED: student=%s device not in devices:%s", student_id, session_id)
-            return _reject("DEVICE_UNREGISTERED", student_id, message="No registered device for this student")
-        device_match = expected_fingerprint == device_fingerprint
+            if was_offline and not await redis_client.exists(f"{DEVICES_PREFIX}{session_id}"):
+                device_match = True
+            else:
+                logger.warning("Gate 2c REJECTED: student=%s device not in devices:%s", student_id, session_id)
+                return _reject("DEVICE_UNREGISTERED", student_id, message="No registered device for this student")
+        else:
+            device_match = expected_fingerprint == device_fingerprint
         if not device_match:
             logger.warning("Gate 2c REJECTED: student=%s expected=%s got=%s",
                             student_id, expected_fingerprint, device_fingerprint)
@@ -492,7 +497,7 @@ async def _end_session(session_id: str) -> None:
     """Background task: end a fully attended session."""
     try:
         from app.services.active_sessions_service import ActiveSessionsService
-        await ActiveSessionsService.end_active_session(session_id, completion_status="COMPLETED")
+        await ActiveSessionsService.end_active_session(session_id, completion_status=SessionStatus.COMPLETED)
         logger.info("Session %s auto-ended (full attendance)", session_id)
     except Exception as e:
         logger.error("Failed to auto-end session %s: %s", session_id, e)

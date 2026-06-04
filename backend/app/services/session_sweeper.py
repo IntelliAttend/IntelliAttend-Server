@@ -4,7 +4,7 @@ Session Sweeper — standalone background task for session lifecycle management.
 Operates independently of WarmingService. Handles edge cases that the
 WarmingService lifecycle loop might miss:
   - Zombie active sessions past timetable end time + grace
-  - Sessions stuck in SCHEDULED/IGNITING that never activated
+  - Sessions stuck in PRE-ALLOCATED/SCHEDULED/IGNITING that never activated
   - Server restart recovery (checks state fresh on each cycle)
 
 Can run as:
@@ -79,8 +79,31 @@ class SessionSweeper:
                     pass
 
     @staticmethod
+    async def _get_timestamp_field(data: dict) -> datetime | None:
+        """Extract the best available timestamp from a session document.
+
+        Tries all known timestamp fields set by different session creation paths.
+        Returns the parsed datetime or None if no timestamp found.
+        """
+        for field in ("activated_at", "ignited_at", "scheduled_at", "preflighted_at", "server_time", "created_at"):
+            raw = data.get(field)
+            if raw:
+                try:
+                    if isinstance(raw, str):
+                        return datetime.fromisoformat(raw)
+                    return raw.replace(tzinfo=UTC) if raw.tzinfo is None else raw
+                except Exception:
+                    continue
+        return None
+
+    @staticmethod
     async def _terminate_expired_active(now: datetime, now_ms: int):
-        """End active sessions that exceed timetable end_time + grace."""
+        """End active sessions that exceed timetable end_time + grace.
+
+        Two termination paths:
+          1. Sessions with timetable end_time → end_time + 10min grace
+          2. Sessions without end_time (ad-hoc) → activated_at + 180min absolute timeout
+        """
         from google.cloud.firestore import FieldFilter
 
         logger.debug("Sweeping expired active sessions...")
@@ -97,24 +120,34 @@ class SessionSweeper:
                     session_id = doc.id
                     end_time = data.get("end_time")
 
-                    if not end_time:
-                        continue
-
-                    if isinstance(end_time, str):
-                        end_dt = datetime.fromisoformat(end_time)
+                    if end_time:
+                        if isinstance(end_time, str):
+                            end_dt = datetime.fromisoformat(end_time)
+                        else:
+                            end_dt = end_time.replace(tzinfo=UTC) if end_time.tzinfo is None else end_time
+                        deadline = end_dt + timedelta(minutes=GRACE_AFTER_END_MINUTES)
                     else:
-                        end_dt = end_time.replace(tzinfo=UTC) if end_time.tzinfo is None else end_time
-
-                    deadline = end_dt + timedelta(minutes=GRACE_AFTER_END_MINUTES)
+                        created_dt = await SessionSweeper._get_timestamp_field(data)
+                        if not created_dt:
+                            logger.warning(
+                                "Sweeper skipping active session %s — no end_time or timestamp field",
+                                session_id,
+                            )
+                            continue
+                        deadline = created_dt + timedelta(minutes=ACTIVE_SESSION_TIMEOUT_MINUTES)
+                        logger.debug(
+                            "Sweeper using absolute timeout for ad-hoc session %s (activated_at=%s, deadline=%s)",
+                            session_id, created_dt.isoformat(), deadline.isoformat(),
+                        )
 
                     if now < deadline:
                         continue
 
                     logger.info(
                         "Sweeper terminating expired session %s (ended at %s, grace ended %s)",
-                        session_id, end_dt.isoformat(), deadline.isoformat(),
+                        session_id, end_dt.isoformat() if end_time else "N/A", deadline.isoformat(),
                     )
-                    await SessionSweeper._end_session(session_id, "EXPIRED")
+                    await SessionSweeper._end_session(session_id, "expired")
                     count += 1
 
                 except Exception as e:
@@ -128,12 +161,13 @@ class SessionSweeper:
 
     @staticmethod
     async def _cleanup_stale_sessions(now: datetime, now_ms: int):
-        """Clean up sessions stuck in SCHEDULED or IGNITING."""
+        """Clean up sessions stuck in PRE-ALLOCATED, SCHEDULED, or IGNITING."""
         from google.cloud.firestore import FieldFilter
 
         for stale_status, max_age_minutes, terminal_status in [
-            ("scheduled", SCHEDULED_STALE_MINUTES, "EXPIRED"),
-            ("igniting", IGNITING_STALE_MINUTES, "EXPIRED"),
+            ("pre-allocated", SCHEDULED_STALE_MINUTES, "expired"),
+            ("scheduled", SCHEDULED_STALE_MINUTES, "expired"),
+            ("igniting", IGNITING_STALE_MINUTES, "expired"),
         ]:
             count = 0
             try:
@@ -145,15 +179,14 @@ class SessionSweeper:
                     try:
                         data = doc.to_dict()
                         session_id = doc.id
-                        created = data.get("server_time") or data.get("created_at")
+                        created_dt = await SessionSweeper._get_timestamp_field(data)
 
-                        if not created:
+                        if not created_dt:
+                            logger.warning(
+                                "Sweeper skipping stale %s session %s — no timestamp field found",
+                                stale_status, session_id,
+                            )
                             continue
-
-                        if isinstance(created, str):
-                            created_dt = datetime.fromisoformat(created)
-                        else:
-                            created_dt = created.replace(tzinfo=UTC) if created.tzinfo is None else created
 
                         age_minutes = (now - created_dt).total_seconds() / 60
 
@@ -177,7 +210,7 @@ class SessionSweeper:
                 logger.info("SessionSweeper cleaned %d stale %s sessions", count, stale_status)
 
     @staticmethod
-    async def _end_session(session_id: str, status: str = "EXPIRED"):
+    async def _end_session(session_id: str, status: str = "expired"):
         """End a session — updates Firestore, cleans Redis."""
         from app.services.active_sessions_service import ActiveSessionsService
 

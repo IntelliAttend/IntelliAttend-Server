@@ -630,7 +630,8 @@ async def sweep_expired_sessions(current_user: Any = Depends(get_current_user)):
         if preflight_ts < ghost_cutoff:
             session_id = doc.id
             try:
-                await db.collection("sessions").document(session_id).delete()
+                from app.services.active_sessions_service import ActiveSessionsService
+                await ActiveSessionsService.end_active_session(session_id, completion_status="expired")
                 logger.info("Ghost purged: pre-allocated session %s (age > %d min)", session_id, GHOST_TTL_MINUTES)
                 await AuditService.log_action(
                     actor_id="system",

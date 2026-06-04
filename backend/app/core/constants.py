@@ -36,9 +36,11 @@ class UserRole:
 
 # Session status — canonical states for ActiveSessions.status.
 # Wire format is lowercase across the IntelliAttend contract; mobile clients
-# normalise on read. PENDING → IGNITING → ACTIVE → ENDED is the happy-path
-# lifecycle. EXPIRED and COMPLETED are legacy synonyms for ENDED kept for
-# back-compat reads against older Firestore documents.
+# normalise on read.
+#   PENDING → IGNITING → ACTIVE → ENDED/COMPLETED/EXPIRED is the lifecycle.
+#   ENDED       = faculty/board manually ended the session
+#   COMPLETED   = 100% attendance reached (auto-complete)
+#   EXPIRED     = time-based sweeper / admin force-end / warming auto-terminate
 class SessionStatus:
     PENDING = "pending"
     OTP_PENDING = "otp_pending"

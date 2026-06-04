@@ -158,11 +158,16 @@ class PendingScansService:
                 # Validate QR token
                 from app.utils.totp_validator import TOTPValidator
 
-                session_secret = session.get("session_secret")
+                half1 = session.get("session_secret_half1")
+                hw_id = session.get("hardware_id")
+                full_secret = None
+                if half1 and hw_id:
+                    full_secret = TOTPValidator.derive_full_secret(half1, hw_id)
+
                 qr_valid = False
-                if session_secret:
+                if full_secret:
                     qr_valid = TOTPValidator.validate_token(
-                        secret=session_secret,
+                        secret=full_secret,
                         token=payload.get("qr_token", ""),
                         current_timestamp_ms=payload.get("timestamp", 0),
                     )

@@ -12,6 +12,7 @@ write to the legacy active_session:{id} key — that split-brain has been
 eliminated.
 """
 
+import hashlib
 import json
 import logging
 from datetime import UTC, datetime
@@ -166,7 +167,24 @@ class ActiveSessionsService:
                                 creates the doc if it never existed there
                                 (safe for v2-only sessions)
         """
+        from app.core.firebase import SERVER_TIMESTAMP, db
         from app.core.session_cache import invalidate_session
+
+        # ── Guard: skip if already terminal (prevents race between auto-complete,
+        # sweeper, and manual end all firing at the same second).
+        try:
+            current_doc = await db.collection(ActiveSessionsService.COLLECTION_NAME).document(session_id).get()
+            if current_doc.exists:
+                current_status = current_doc.to_dict().get("status")
+                if current_status in ("ended", "completed", "expired"):
+                    logger.info(
+                        "Session %s already %s — skipping redundant end (caller wanted %s)",
+                        session_id, current_status, completion_status,
+                    )
+                    return True
+        except Exception:
+            pass  # Proceed on read failure — better to do redundant cleanup than miss
+
         invalidate_session(session_id)
 
         if redis_core.redis_client:
@@ -187,22 +205,44 @@ class ActiveSessionsService:
             except Exception:
                 pass
             try:
-                keys_to_delete = [
+                sid_hash = hashlib.sha256(session_id.encode("utf-8")).digest()[:6]
+                sid_hash_hex = sid_hash.hex()
+
+                # Heavy data — delete immediately to free Redis memory
+                heavy_keys = [
                     f"active_session:{session_id}",
-                    f"session:{session_id}",
-                    f"session_secret:{session_id}",
                     f"roster:{session_id}",
                     f"devices:{session_id}",
                     f"present_students:{session_id}",
                     f"present_count:{session_id}",
+                    f"precreated:{session_id}",
                 ]
-                await redis_core.redis_client.delete(*keys_to_delete)
-                await redis_core.redis_client.srem(ActiveSessionsService.ACTIVE_SESSIONS_SET, session_id)
-                logger.info("Redis: Session %s evicted (%d keys)", session_id, len(keys_to_delete))
+
+                # Crypto keys — extend TTL to EOD so offline scans can still validate
+                _now = datetime.now(UTC)
+                eod = datetime(_now.year, _now.month, _now.day, 23, 59, 59, tzinfo=UTC)
+                eod_ttl = int((eod - _now).total_seconds())
+                crypto_keys = [
+                    f"session:{session_id}",
+                    f"session_secret:{session_id}",
+                    f"v7:sid_hash:{sid_hash_hex}",
+                ]
+
+                pipe = redis_core.redis_client.pipeline()
+                if heavy_keys:
+                    pipe.delete(*heavy_keys)
+                for key in crypto_keys:
+                    pipe.expire(key, max(eod_ttl, 3600))
+                pipe.srem(ActiveSessionsService.ACTIVE_SESSIONS_SET, session_id)
+                await pipe.execute()
+
+                logger.info(
+                    "Redis: Session %s — %d heavy keys deleted, %d crypto keys "
+                    "extended to EOD (TTL=%ds)", session_id, len(heavy_keys),
+                    len(crypto_keys), max(eod_ttl, 3600),
+                )
             except Exception as e:
                 logger.error("Redis eviction failed for %s: %s", session_id, e)
-
-        from app.core.firebase import SERVER_TIMESTAMP, db
 
         batch = db.batch()
 
@@ -314,7 +354,7 @@ class ActiveSessionsService:
 
         if expected_count > 0 and present_count >= expected_count:
             logger.info("Session %s is FULL (%d/%d). Ending session.", session_id, present_count, expected_count)
-            await ActiveSessionsService.end_active_session(session_id)
+            await ActiveSessionsService.end_active_session(session_id, completion_status="completed")
             return True
 
         return False

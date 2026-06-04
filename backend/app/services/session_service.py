@@ -322,7 +322,7 @@ class SessionService:
         """
         from app.services.active_sessions_service import ActiveSessionsService
 
-        await ActiveSessionsService.end_active_session(session_id)
+        await ActiveSessionsService.end_active_session(session_id, completion_status="ended")
 
         # Final reconciliation pass for any remaining orphaned scans
         try:
@@ -363,7 +363,7 @@ class SessionService:
 
         if status == "ended":
             try:
-                await ActiveSessionsService.end_active_session(session_id)
+                await ActiveSessionsService.end_active_session(session_id, completion_status="ended")
             except Exception as e:
                 logger.warning("Failed to end ActiveSession: %s", e)
 

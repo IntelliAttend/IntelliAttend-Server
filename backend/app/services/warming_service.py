@@ -414,10 +414,37 @@ class WarmingService:
         if not assignments:
             return
 
+        # ── Build set of cancelled slot_ids for today ────────────────────
+        # Skip slots that have an APPROVED CANCELLATION override.
+        # Uses date-only query + in-memory filtering to avoid needing a
+        # composite index on [date, type].
+        today_date = now.strftime("%Y-%m-%d")
+        cancelled_slots: set[str] = set()
+        try:
+            overrides = (
+                db.collection("timetable_overrides")
+                .where(filter=FieldFilter("date", "==", today_date))
+                .stream()
+            )
+            async for override_doc in overrides:
+                od = override_doc.to_dict() or {}
+                if od.get("type") == "CANCELLATION" and od.get("status") == "APPROVED":
+                    cancelled_slots.add(od.get("slot_id"))
+        except Exception as e:
+            logger.warning("Pre-create: Failed to fetch timetable_overrides: %s", e)
+
         for a in assignments:
             try:
                 assignment_id = a.get("id", a.get("slot_id", ""))
                 session_id = generate_deterministic_session_id(slot_id=assignment_id)
+
+                # Skip if slot is cancelled via timetable_overrides
+                if assignment_id in cancelled_slots:
+                    logger.info(
+                        "Pre-create: Skipping cancelled slot %s (session=%s)",
+                        assignment_id, session_id,
+                    )
+                    continue
 
                 # Skip if session already exists in any active state
                 existing = await db.collection("sessions").document(session_id).get()

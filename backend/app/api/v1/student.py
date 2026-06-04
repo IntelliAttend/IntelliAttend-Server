@@ -779,9 +779,17 @@ async def verify_attendance_contract(
                 session_snap = await db.collection("sessions").document(session_id).get()
                 if session_snap.exists:
                     s_data = session_snap.to_dict()
-                    full_secret = s_data.get("session_secret")
+                    f_half1 = s_data.get("session_secret_half1")
+                    f_hw_id = s_data.get("hardware_id")
+                    if f_half1 and f_hw_id:
+                        full_secret = TOTPValidator.derive_full_secret(f_half1, f_hw_id)
+                    else:
+                        result = _make_error("SESSION_MISCONFIGURED", "Session secret not available")
+                        if idempotency_key and acquired:
+                            await IdempotencyService.store_result(idempotency_key, result)
+                        return result
                 else:
-                    result = _make_error("SESSION_NOT_FOUND", "Session secret not available")
+                    result = _make_error("SESSION_NOT_FOUND", "Session not found")
                     if idempotency_key and acquired:
                         await IdempotencyService.store_result(idempotency_key, result)
                     return result

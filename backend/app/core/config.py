@@ -1,5 +1,7 @@
-from pydantic_settings import BaseSettings
 from typing import List, Optional
+
+from pydantic_settings import BaseSettings
+
 
 class Settings(BaseSettings):
     # Core
@@ -47,7 +49,7 @@ class Settings(BaseSettings):
     QR_TOKEN_EXPIRY_SECONDS: int = 30
     QR_CLOCK_SKEW_TOLERANCE_SECONDS: int = 5
     QR_MAX_NETWORK_DELAY_SECONDS: int = 15
-    QR_MAX_OFFLINE_DELAY_SECONDS: int = 3600
+    QR_MAX_OFFLINE_DELAY_SECONDS: int = 86400
     PENDING_SCAN_TTL_HOURS: int = 24
     
     # Trust Engine & Geofencing

@@ -23,11 +23,11 @@ import time
 from datetime import UTC, datetime, timedelta
 
 from fastapi import HTTPException, status
+from google.cloud.firestore_v1.base_query import FieldFilter
 
 from app.core import redis as redis_core
 from app.core.constants import SessionStatus
 from app.core.geofence import fetch_room_geofence
-from google.cloud.firestore_v1.base_query import FieldFilter
 from app.core.session_id import generate_deterministic_session_id
 
 logger = logging.getLogger(__name__)
@@ -195,7 +195,18 @@ class IgnitionService:
                 },
             )
 
-        # ── Firestore ACTIVE — triggers student "Swipe to Scan" ──
+        # ── Critical Redis hydration (synchronous, no Firestore reads) ──
+        # Must complete before returning the OTP to eliminate the race:
+        # if faculty types OTP before _instant_activation() finishes,
+        # student scans would fail with "Session not found in Redis cache".
+        # This sets only the essential fields (half1, hardware_id, sid_hash).
+        await _hydrate_critical_redis(
+            session_id=session_id,
+            session_secret_half1=session_secret_half1,
+            hardware_id=smartboard_id,
+        )
+
+        # ── Background enrichment (roster, devices, geofence, Firestore) ──
         async def _instant_activation():
             try:
                 from app.core.firebase import SERVER_TIMESTAMP, db
@@ -209,9 +220,9 @@ class IgnitionService:
                 if not geofence:
                     geofence = await fetch_room_geofence(classroom_id)
 
-                # 1. Hydrate Thundering Bird (Redis) instantly
-                # This makes Gate B (attendance/verify) functional for students immediately.
-                # Uses smartboard_id as hardware_id fallback; Phase 2 updates if different.
+                # 1. Enrich Thundering Bird (Redis) with roster, devices, geofence
+                # Critical fields (half1, hardware_id, sid_hash) were already set
+                # synchronously in request_ignition() before returning the OTP.
                 await _hydrate_thundering_bird(
                     session_id=session_id,
                     session_secret_half1=session_secret_half1,
@@ -247,6 +258,7 @@ class IgnitionService:
                     "subject_name": course_name,
                     "smart_board_id": smartboard_id,
                     "session_secret_half1": session_secret_half1,
+                    "hardware_id": smartboard_id,
                     "present_count": 0,
                     "expected_count": roster_count,
                     "ignited_at": SERVER_TIMESTAMP,
@@ -499,7 +511,11 @@ class IgnitionService:
                 from app.core.redis import redis_client as _r
                 if _r:
                     await _r.hset(f"session:{session_id}", "hardware_id", hw_id)
-                    await _r.set(f"board:session:{board_id}", session_id, ex=7200)
+                    await _r.set(
+                        f"board:session:{board_id}",
+                        json.dumps({"session_id": session_id, "status": SessionStatus.ACTIVE}),
+                        ex=7200,
+                    )
 
                 from app.services.websocket_manager import manager
                 await manager.broadcast_to_room(
@@ -738,6 +754,47 @@ async def _mark_otp_verified(
         logger.info("WebSocket otp_verified broadcast for %s", session_id)
     except Exception as ws_err:
         logger.warning("WebSocket otp_verified broadcast failed: %s", ws_err)
+
+
+async def _hydrate_critical_redis(
+    session_id: str,
+    session_secret_half1: str,
+    hardware_id: str,
+) -> None:
+    """Synchronously hydrate minimal Redis keys needed for scan validation.
+
+    Sets only session_secret_half1 and hardware_id in the session:{id} HSET,
+    plus the sid_hash reverse index for v7.0 QR resolution. No Firestore
+    reads — uses only data already available at request_ignition time.
+
+    Must be called before returning the OTP to eliminate the race between
+    OTP delivery and Redis hydration. Full enrichment (roster, devices,
+    geofence, expected_count) follows asynchronously via _hydrate_thundering_bird().
+    """
+    if not redis_core.redis_client:
+        return
+
+    try:
+        pipeline = redis_core.redis_client.pipeline()
+
+        sid_hash = hashlib.sha256(session_id.encode("utf-8")).digest()[:6]
+        sid_hash_hex = sid_hash.hex()
+        pipeline.set(f"v7:sid_hash:{sid_hash_hex}", session_id, ex=7200)
+
+        key = f"session:{session_id}"
+        pipeline.hset(key, mapping={
+            "session_secret_half1": session_secret_half1,
+            "hardware_id": hardware_id,
+        })
+        pipeline.expire(key, 7200)
+
+        await pipeline.execute()
+        logger.info(
+            "Critical Redis hydrated: session=%s half1=%s... hw_id=%s...",
+            session_id, session_secret_half1[:8], hardware_id[:8],
+        )
+    except Exception as e:
+        logger.error("Critical Redis hydration failed for %s: %s", session_id, e)
 
 
 async def _hydrate_thundering_bird(
