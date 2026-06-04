@@ -25,6 +25,7 @@ class Settings(BaseSettings):
     # Logging & Observability
     LOG_LEVEL: str = "INFO"
     OTEL_ENABLED: bool = False
+    DEBUG_TELEMETRY_STREAM: bool = False
     
     # CORS — explicit allowlist. Add production admin panel domain via env override.
     # Wildcard removed: incompatible with allow_credentials=True and a security risk.
@@ -36,7 +37,7 @@ class Settings(BaseSettings):
     
     # OTP & Registration
     OTP_LENGTH: int = 6
-    OTP_EXPIRY_SECONDS: int = 300
+    OTP_EXPIRY_SECONDS: int = 30
 
     # Board access token expiry (default 4h for long lab sessions, override for shorter classes)
     BOARD_TOKEN_EXPIRY_HOURS: int = 4
@@ -50,8 +51,8 @@ class Settings(BaseSettings):
     PENDING_SCAN_TTL_HOURS: int = 24
     
     # Trust Engine & Geofencing
-    GPS_GEOFENCE_RADIUS_METERS: int = 100
-    GPS_MAX_ACCURACY_METERS: int = 50
+    GPS_GEOFENCE_RADIUS_METERS: int = 200
+    GPS_MAX_ACCURACY_METERS: int = 200
     TRUST_SCORE_ACCEPT: float = 90.0
     TRUST_SCORE_FLAG: float = 70.0
     ROOTED_DEVICE_POLICY: str = "BLOCK"

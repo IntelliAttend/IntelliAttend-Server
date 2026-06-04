@@ -1,0 +1,35 @@
+name: Continuous Deployment (Local-Cloud PC)
+
+on:
+  push:
+    branches:
+      - main
+      - dev
+
+jobs:
+  deploy:
+    name: Deploy to Linux PC
+    runs-on: self-hosted
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Setup Python Virtual Environment & Install Dependencies
+        run: |
+          cd backend
+          python3 -m venv venv
+          source venv/bin/activate
+          python -m pip install --upgrade pip
+          if [ -f requirements.txt ]; then pip install -r requirements.txt; fi
+
+      - name: Run Backend Tests
+        run: |
+          cd backend
+          source venv/bin/activate
+          PYTHONPATH=. pytest
+
+      - name: Deploy & Reload PM2 Application
+        run: |
+          # Reload using ecosystem.config.js
+          pm2 reload intelliattend-backend || pm2 start ecosystem.config.js

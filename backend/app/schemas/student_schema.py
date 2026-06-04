@@ -248,6 +248,7 @@ class AttendanceVerifyContractRequest(BaseModel):
     session_id: str | None = Field(None, description="From decoded QR payload (optional for v7.0 tokens)")
     qr_payload: str = Field(..., description="Raw base64 payload from QR (or full v7.0 token without IATT:: prefix)")
     qr_signature: str | None = Field(None, description="HMAC from QR (not needed for v7.0 — embedded in binary)")
+    is_v7: bool = Field(False, description="True if QR token uses v7.0 binary-packed format")
     gps_latitude: float = Field(..., description="From phone GPS")
     gps_longitude: float = Field(..., description="From phone GPS")
     gps_accuracy: float = Field(..., description="GPS accuracy in meters")
@@ -256,6 +257,10 @@ class AttendanceVerifyContractRequest(BaseModel):
     is_offline: bool = Field(False, description="True if scan was queued offline and submitted later")
     monotonic_timestamp: int | None = Field(
         None, description="SystemClock.elapsedRealtime() value — used for monotonic progression check"
+    )
+    reboot_seq: int | None = Field(
+        None, ge=1,
+        description="Monotonic reboot counter — incremented each time the device reboots",
     )
     crypto_signature: str | None = Field(
         None, description="ECDSA signature over session_id|student_id|nonce|lat|lng|monotonic_timestamp"
@@ -270,6 +275,22 @@ class AttendanceVerifyContractRequest(BaseModel):
         None, description="The exact UTF-8 string that was signed by the hardware key"
     )
     biometric_verified: bool = Field(False, description="True if biometric auth succeeded before scan")
+
+    # Idempotency
+    client_request_id: str = Field(
+        "", description="Client-generated idempotency key (also sent as Idempotency-Key header)"
+    )
+
+    # T-3 Anchor (GPS stillness verification)
+    t3_lat: float = Field(default=0.0, description="GPS latitude at T-3 minutes before scan")
+    t3_lng: float = Field(default=0.0, description="GPS longitude at T-3 minutes before scan")
+    t3_acc: float = Field(default=0.0, description="GPS accuracy at T-3 minutes before scan")
+    anchor_step_count: int | None = Field(None, description="Pedometer steps at T-3 anchor")
+    pedometer_delta: int | None = Field(None, description="Steps walked since T-3 anchor")
+    t3_timestamp_ms: int | None = Field(None, description="Epoch ms of T-3 anchor recording")
+
+    # Shadow trail (breadcrumb GPS)
+    shadow_trail: list[dict] | None = Field(None, description="Breadcrumb GPS trail points")
 
 
 class AttendanceVerifyContractResponse(BaseModel):

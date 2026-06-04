@@ -91,43 +91,67 @@ def setup_logging():
     file_handler.setFormatter(formatter)
     root_logger.addHandler(file_handler)
 
-    # 3. Silence apscheduler log spam (Interval Heartbeat)
-    logging.getLogger("apscheduler").setLevel(logging.WARNING)
+    for noisy in ("apscheduler", "google.api_core", "google.cloud", "grpc", "urllib3", "asyncio"):
+        logging.getLogger(noisy).setLevel(logging.WARNING)
 
     logging.info("Logging system initialized. Persistent log at: %s", log_file)
 
 
-async def log_request_middleware(request, call_next):
-    """Middleware to log every incoming request for deep debugging."""
-    url = str(request.url)
-    method = request.method
-    client_ip = request.client.host if request.client else "unknown"
-    user_agent = request.headers.get("user-agent", "unknown")
+CATEGORY_MAP: list[tuple[str, str]] = [
+    ("/api/v1/health", "HEALTH"),
+    ("/api/v1/websocket", "WS"),
+    ("/api/v1/attendance", "ATTEND"),
+    ("/api/v2/attendance", "ATTEND"),
+    ("/api/v1/auth", "AUTH"),
+    ("/api/v1/session", "SESSION"),
+    ("/api/v1/student", "STUDENT"),
+    ("/api/v1/faculty", "FACULTY"),
+    ("/api/v1/admin", "ADMIN"),
+    ("/api/v1/super-admin", "SUPER"),
+    ("/api/v1/board", "BOARD"),
+    ("/api/v1/schedule", "SCHED"),
+    ("/api/v1/device", "DEVICE"),
+    ("/api/v1/sync", "SYNC"),
+    ("/api/v1/analytics", "ANALYTICS"),
+    ("/api/v1/infra", "INFRA"),
+    ("/api/v1/time", "TIME"),
+    ("/metrics", "METRICS"),
+    ("/docs", "DOCS"),
+    ("/openapi.json", "OPENAPI"),
+]
 
-    # Trace ID setup for the request lifecycle
+
+def _categorize(path: str) -> str:
+    for prefix, tag in CATEGORY_MAP:
+        if path.startswith(prefix):
+            return tag
+    return "OTHER"
+
+
+async def log_request_middleware(request, call_next):
+    path = request.url.path
+    method = request.method
+    category = _categorize(path)
+
     trace_id = request.headers.get("X-Trace-ID", str(uuid.uuid4()))
     token = request_trace_id.set(trace_id)
 
     start_time = time.time()
 
-    # Try to extract user ID and role if already set by previous middleware
-    user_id = getattr(request.state, "user_id", "anonymous")
-
-    auth_header = request.headers.get("authorization", "MISSING")
-    device_id_header = request.headers.get("x-device-id", "MISSING")
-
-    logging.info(f"➡️ {method} {url} | User: {user_id} | Device: {device_id_header}")
-
     try:
         response = await call_next(request)
-        process_time = (time.time() - start_time) * 1000
+        ms = (time.time() - start_time) * 1000
 
-        logging.info(
-            f"⬅️ {response.status_code} | {process_time:.2f}ms",
-            extra={
-                "extra_info": {"status_code": response.status_code, "duration_ms": process_time}
-            },
-        )
+        if ms < 100:
+            dur = f"{ms:.1f}ms"
+        elif ms < 1000:
+            dur = f"{ms:.0f}ms"
+        else:
+            dur = f"{ms/1000:.1f}s"
+
+        status = response.status_code
+        icon = "✓" if status < 400 else "✗" if status < 500 else "💥"
+        logging.info(f"[{category:>8}] {method:<6} {path:<50} {icon} {status}  {dur}")
         return response
     finally:
         request_trace_id.reset(token)

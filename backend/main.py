@@ -24,12 +24,6 @@ from app.core.metrics_middleware import MetricsMiddleware
 from app.core.redis import close_redis, init_redis
 from app.core.security_headers import SecurityHeadersMiddleware
 
-# Configure structured logging
-logging.basicConfig(
-    level=logging.INFO if not settings.DEBUG else logging.DEBUG,
-    format="%(asctime)s - %(name)s - %(levelname)s - %(message)s",
-    handlers=[logging.StreamHandler(sys.stdout)],
-)
 setup_logging()
 
 logger = logging.getLogger(__name__)
@@ -374,7 +368,8 @@ app.include_router(gatepass_router, prefix="/api/v1", tags=["Gate Pass & Perimet
 app.include_router(notifications.router, prefix="/api/v1/admin", tags=["Board Notifications"])
 
 # V2 API Routes — Consolidated, cryptographically enforced
-# app.include_router(v2_attendance.router, prefix="/api/v2/attendance", tags=["V2 Attendance"])
+from app.api.v2 import attendance as v2_attendance
+app.include_router(v2_attendance.router, prefix="/api/v2/attendance", tags=["V2 Attendance"])
 
 
 @app.get("/api/v1/time", tags=["SmartBoard Sync"])
@@ -395,4 +390,4 @@ async def root():
 if __name__ == "__main__":
     import uvicorn
 
-    uvicorn.run("main:app", host=settings.HOST, port=settings.PORT, reload=settings.DEBUG)
+    uvicorn.run("main:app", host=settings.HOST, port=settings.PORT, reload=settings.DEBUG, access_log=False)

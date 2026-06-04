@@ -228,6 +228,7 @@ async def start_session(
 
     faculty_id = current_user.email
 
+    from app.core.doc_cache import get_cached_doc
     from app.services.timetable_assignment_service import TimetableAssignmentService
 
     assignment = await TimetableAssignmentService.get_by_id(session_data.slot_id)
@@ -236,13 +237,12 @@ async def start_session(
     if assignment:
         slot = assignment
     else:
-        slot_doc = await db.collection("timetable_slots").document(session_data.slot_id).get()
-        if not slot_doc.exists:
+        slot = await get_cached_doc("timetable_slots", session_data.slot_id)
+        if not slot:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail={"error_code": "SLOT_NOT_FOUND", "message": "Timetable slot not found."},
             )
-        slot = slot_doc.to_dict() or {}
 
     if faculty_id not in slot.get("faculty_emails", []) and slot.get("faculty_id") != faculty_id:
         raise HTTPException(
@@ -265,8 +265,13 @@ async def start_session(
             },
         )
 
-    classroom_doc = await db.collection("classrooms").document(classroom_id).get()
-    classroom = classroom_doc.to_dict() or {}
+    classroom = await get_cached_doc("classrooms", classroom_id)
+    if not classroom:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail={"error_code": "CLASSROOM_NOT_FOUND", "message": f"Classroom {classroom_id} not found."},
+        )
+
     smartboard_id = (
         classroom.get("smartboard_id")
         or (classroom.get("devices") or {}).get("smartboard_id")

@@ -10,6 +10,7 @@ from datetime import datetime, timedelta
 import firebase_admin
 import numpy as np
 from firebase_admin import firestore
+from google.cloud.firestore_v1.base_query import FieldFilter
 
 from app.core import firebase
 
@@ -83,8 +84,8 @@ class AnalyticsService:
 
         sessions = (
             db.collection("sessions")
-            .where("faculty_id", "==", faculty_id)
-            .where("created_at", ">=", cutoff_date)
+            .where(filter=FieldFilter("faculty_id", "==", faculty_id))
+            .where(filter=FieldFilter("created_at", ">=", cutoff_date))
             .stream()
         )
 
@@ -99,8 +100,8 @@ class AnalyticsService:
 
             attendance_query = (
                 db.collection("student_attendance")
-                .where("session_id", "==", session_doc.id)
-                .where("status", "==", "present")
+                .where(filter=FieldFilter("session_id", "==", session_doc.id))
+                .where(filter=FieldFilter("status", "==", "present"))
                 .count()
             )
             count_res = await attendance_query.get()
@@ -108,8 +109,8 @@ class AnalyticsService:
 
         faculty_attendance_query = (
             db.collection("faculty_attendance")
-            .where("faculty_id", "==", faculty_id)
-            .where("timestamp", ">=", cutoff_date)
+            .where(filter=FieldFilter("faculty_id", "==", faculty_id))
+            .where(filter=FieldFilter("timestamp", ">=", cutoff_date))
             .count()
         )
         fac_count_res = await faculty_attendance_query.get()
@@ -155,7 +156,7 @@ class AnalyticsService:
 
         # Get all attendance records
         attendance_records = (
-            db.collection("student_attendance").where("session_id", "==", session_id).stream()
+            db.collection("student_attendance").where(filter=FieldFilter("session_id", "==", session_id)).stream()
         )
 
         present_count = 0
@@ -226,12 +227,12 @@ class AnalyticsService:
 
         query = (
             db.collection("sessions")
-            .where("subject_id", "==", subject_id)
-            .where("created_at", ">=", cutoff_date)
+            .where(filter=FieldFilter("subject_id", "==", subject_id))
+            .where(filter=FieldFilter("created_at", ">=", cutoff_date))
         )
 
         if section_id:
-            query = query.where("section_id", "==", section_id)
+            query = query.where(filter=FieldFilter("section_id", "==", section_id))
 
         sessions = query.stream()
 
@@ -244,8 +245,8 @@ class AnalyticsService:
 
             present_query = (
                 db.collection("student_attendance")
-                .where("session_id", "==", session_doc.id)
-                .where("status", "==", "present")
+                .where(filter=FieldFilter("session_id", "==", session_doc.id))
+                .where(filter=FieldFilter("status", "==", "present"))
                 .count()
             )
             present_res = await present_query.get()
@@ -312,8 +313,8 @@ class AnalyticsService:
 
         sessions = (
             db.collection("sessions")
-            .where("section_id", "==", section_id)
-            .where("created_at", ">=", cutoff_date)
+            .where(filter=FieldFilter("section_id", "==", section_id))
+            .where(filter=FieldFilter("created_at", ">=", cutoff_date))
             .stream()
         )
 
@@ -326,8 +327,8 @@ class AnalyticsService:
 
             present_query = (
                 db.collection("student_attendance")
-                .where("session_id", "==", session_doc.id)
-                .where("status", "==", "present")
+                .where(filter=FieldFilter("session_id", "==", session_doc.id))
+                .where(filter=FieldFilter("status", "==", "present"))
                 .count()
             )
             present_res = await present_query.get()
@@ -388,8 +389,8 @@ class AnalyticsService:
 
         query = (
             db.collection("student_attendance")
-            .where("status", "==", "suspicious")
-            .where("marked_at", ">=", cutoff_date)
+            .where(filter=FieldFilter("status", "==", "suspicious"))
+            .where(filter=FieldFilter("marked_at", ">=", cutoff_date))
             .order_by("marked_at", direction="DESCENDING")
             .limit(limit)
         )
@@ -440,8 +441,8 @@ class AnalyticsService:
         # Get last 30 attendance records
         records = (
             db.collection("student_attendance")
-            .where("student_id", "==", student_id)
-            .where("status", "==", "present")
+            .where(filter=FieldFilter("student_id", "==", student_id))
+            .where(filter=FieldFilter("status", "==", "present"))
             .order_by("marked_at", direction="DESCENDING")
             .limit(30)
             .stream()
@@ -505,7 +506,7 @@ class AnalyticsService:
         db = AnalyticsService._get_db()
         cutoff_date = datetime.now() - timedelta(days=days)
 
-        query = db.collection("student_attendance").where("marked_at", ">=", cutoff_date)
+        query = db.collection("student_attendance").where(filter=FieldFilter("marked_at", ">=", cutoff_date))
         records = query.stream()
 
         # Matrix: Day (0-6) x Hour (0-23)
@@ -545,7 +546,7 @@ class AnalyticsService:
         # Get last 10 sessions in this room
         sessions = (
             db.collection("sessions")
-            .where("classroom_id", "==", classroom_id)
+            .where(filter=FieldFilter("classroom_id", "==", classroom_id))
             .order_by("created_at", direction="DESCENDING")
             .limit(10)
             .stream()
@@ -558,7 +559,7 @@ class AnalyticsService:
             # Count attendance
             attendance_count = (
                 await db.collection("student_attendance")
-                .where("session_id", "==", sess_doc.id)
+                .where(filter=FieldFilter("session_id", "==", sess_doc.id))
                 .count()
                 .get()
             )
@@ -597,12 +598,12 @@ class AnalyticsService:
 
         # 1. Active Sessions
         active_sessions_count = 0
-        active_query = db.collection("ActiveSessions").where("status", "==", "active").count().get()
+        active_query = db.collection("ActiveSessions").where(filter=FieldFilter("status", "==", "active")).count().get()
         active_sessions_count = active_query[0][0].value
 
         # 2. RPS (proxy using last hour attendance)
         attendance_1h = (
-            db.collection("student_attendance").where("marked_at", ">=", cutoff_1h).count().get()
+            db.collection("student_attendance").where(filter=FieldFilter("marked_at", ">=", cutoff_1h)).count().get()
         )
         requests_1h = attendance_1h[0][0].value
         rps = requests_1h / 3600.0
@@ -623,7 +624,7 @@ class AnalyticsService:
         # 4. Error Rate (Last 100 validation failures)
         failures_count = 0
         failures_query = (
-            db.collection("ValidationFailures").where("logged_at", ">=", cutoff_1h).count().get()
+            db.collection("ValidationFailures").where(filter=FieldFilter("logged_at", ">=", cutoff_1h)).count().get()
         )
         failures_count = failures_query[0][0].value
 
@@ -662,7 +663,7 @@ class AnalyticsService:
         cutoff = datetime.now() - timedelta(days=1)
         attendance_stream = (
             db.collection("student_attendance")
-            .where("marked_at", ">=", cutoff)
+            .where(filter=FieldFilter("marked_at", ">=", cutoff))
             .order_by("marked_at")
             .stream()
         )
@@ -681,7 +682,7 @@ class AnalyticsService:
         suspicious_records = []
         suspicious_stream = (
             db.collection("student_attendance")
-            .where("trust_score", "<", 0.7)
+            .where(filter=FieldFilter("trust_score", "<", 0.7))
             .order_by("marked_at", direction="DESCENDING")
             .limit(10)
             .stream()
@@ -741,7 +742,7 @@ class AnalyticsService:
         db = AnalyticsService._get_db()
 
         records_stream = (
-            db.collection("course_performance").where("course_id", "==", course_id).stream()
+            db.collection("course_performance").where(filter=FieldFilter("course_id", "==", course_id)).stream()
         )
 
         students = []

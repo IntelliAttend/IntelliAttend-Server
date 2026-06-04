@@ -65,7 +65,7 @@ V7_HMAC_LEN = 8                     # Truncated HMAC-SHA256 — 64 bits
 V7_HEADER_LEN = 12                  # sid_hash(6) + timestamp(4) + nonce(2)
 
 # GPS configuration
-GPS_ACCURACY_THRESHOLD_METERS = 50  # Required accuracy
+GPS_ACCURACY_THRESHOLD_METERS = 200  # Required accuracy
 EARTH_RADIUS_METERS = 6371000  # For Haversine calculation
 
 # Error messages

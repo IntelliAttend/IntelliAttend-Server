@@ -269,13 +269,14 @@ class WarmingService:
         # Priority 3: Legacy timetable_slots fallback
         if not assignments:
             from app.core.firebase import db
+            from google.cloud.firestore_v1.base_query import FieldFilter
             try:
                 slots_ref = db.collection("timetable_slots")
                 query = (
                     slots_ref
-                    .where("day_of_week", "==", day_of_week)
-                    .where("start_time", ">=", current_time)
-                    .where("start_time", "<=", window_end)
+                    .where(filter=FieldFilter("day_of_week", "==", day_of_week))
+                    .where(filter=FieldFilter("start_time", ">=", current_time))
+                    .where(filter=FieldFilter("start_time", "<=", window_end))
                 )
                 slot_docs = [doc async for doc in query.stream()]
                 assignments = []
@@ -621,11 +622,12 @@ class WarmingService:
             # Legacy fallback: query timetable_slots directly
             try:
                 slots_ref = db.collection("timetable_slots")
+                from google.cloud.firestore_v1.base_query import FieldFilter
                 query = (
                     slots_ref
-                    .where("day_of_week", "==", day_of_week)
-                    .where("end_time", ">=", time_window_start)
-                    .where("end_time", "<=", current_time)
+                    .where(filter=FieldFilter("day_of_week", "==", day_of_week))
+                    .where(filter=FieldFilter("end_time", ">=", time_window_start))
+                    .where(filter=FieldFilter("end_time", "<=", current_time))
                 )
                 slot_docs = [doc async for doc in query.stream()]
             except Exception as e:
@@ -672,8 +674,9 @@ class WarmingService:
             pass
 
         from app.core.firebase import db
+        from google.cloud.firestore_v1.base_query import FieldFilter
         roster = set()
-        async for doc in db.collection("students").where("section_id", "==", section_id).stream():
+        async for doc in db.collection("students").where(filter=FieldFilter("section_id", "==", section_id)).stream():
             roster.add(doc.id)
 
         if roster:
@@ -694,8 +697,9 @@ class WarmingService:
             pass
 
         from app.core.firebase import db
+        from google.cloud.firestore_v1.base_query import FieldFilter
         device_map = {}
-        async for doc in db.collection("users").where("section_id", "==", section_id).stream():
+        async for doc in db.collection("users").where(filter=FieldFilter("section_id", "==", section_id)).stream():
             data = doc.to_dict()
             device_id = data.get("device_id") or data.get("deviceId")
             if device_id:

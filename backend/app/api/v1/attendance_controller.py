@@ -11,6 +11,7 @@ from app.schemas.attendance_schema import AttendanceSubmissionRequest, Attendanc
 from app.schemas.auth_schema import UserProfile
 from app.services.attendance_service import AttendanceService
 from app.services.commit_queue_service import CommitQueueService
+from google.cloud.firestore_v1.base_query import FieldFilter
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -140,7 +141,7 @@ async def audit_pending_scans(
     now = int(__import__("time").time() * 1000)
     max_age_ms = 24 * 60 * 60 * 1000
 
-    pending_query = db.collection("PendingAudit").where("status", "==", "PENDING_AUDIT")
+    pending_query = db.collection("PendingAudit").where(filter=FieldFilter("status", "==", "PENDING_AUDIT"))
     processed = {"promoted": 0, "rejected": 0, "skipped": 0, "errors": 0}
 
     async for doc in pending_query.stream():
@@ -155,6 +156,16 @@ async def audit_pending_scans(
                     "reject_reason": "PENDING_AUDIT_MAX_AGE_EXCEEDED",
                     "audited_at": SERVER_TIMESTAMP,
                 })
+                att_doc_id = scan.get("attendance_doc_id")
+                if att_doc_id:
+                    try:
+                        await db.collection("student_attendance").document(att_doc_id).update({
+                            "status": "ESCALATED",
+                            "reject_reason": "PENDING_AUDIT_MAX_AGE_EXCEEDED",
+                            "audited_at": SERVER_TIMESTAMP,
+                        })
+                    except Exception:
+                        logger.warning("Failed to escalate student_attendance %s", att_doc_id)
                 processed["rejected"] += 1
                 continue
 
@@ -193,12 +204,21 @@ async def audit_pending_scans(
                     checks_passed = False
                     reject_reasons.append("MONOTONIC_REVERIFY_FAILED")
 
+            att_doc_id = scan.get("attendance_doc_id")
             if checks_passed:
                 await doc.reference.update({
                     "status": "PROMOTED",
                     "audited_at": SERVER_TIMESTAMP,
                     "audit_message": "All checks passed on re-verification",
                 })
+                if att_doc_id:
+                    try:
+                        await db.collection("student_attendance").document(att_doc_id).update({
+                            "status": "PRESENT",
+                            "audited_at": SERVER_TIMESTAMP,
+                        })
+                    except Exception:
+                        logger.warning("Failed to promote student_attendance %s", att_doc_id)
                 processed["promoted"] += 1
             else:
                 await doc.reference.update({
@@ -206,6 +226,15 @@ async def audit_pending_scans(
                     "reject_reason": "; ".join(reject_reasons),
                     "audited_at": SERVER_TIMESTAMP,
                 })
+                if att_doc_id:
+                    try:
+                        await db.collection("student_attendance").document(att_doc_id).update({
+                            "status": "REJECTED",
+                            "reject_reason": "; ".join(reject_reasons),
+                            "audited_at": SERVER_TIMESTAMP,
+                        })
+                    except Exception:
+                        logger.warning("Failed to reject student_attendance %s", att_doc_id)
                 processed["rejected"] += 1
 
         except Exception as e:

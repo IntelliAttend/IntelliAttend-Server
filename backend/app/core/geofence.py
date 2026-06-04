@@ -52,7 +52,7 @@ async def fetch_room_geofence(classroom_id: str) -> dict:
 
     lat: float | None = None
     lng: float | None = None
-    radius: int = 40
+    radius: int = 200
 
     try:
         room_doc = await db.collection("rooms").document(classroom_id).get()
@@ -64,7 +64,7 @@ async def fetch_room_geofence(classroom_id: str) -> dict:
                 loc = rd.get("location") or {}
                 lat = loc.get("latitude")
                 lng = loc.get("longitude")
-            radius = rd.get("gps_tolerance_meters") or rd.get("gps_override_radius") or 40
+            radius = rd.get("gps_tolerance_meters") or rd.get("gps_override_radius") or 200
 
         if lat is None or lng is None:
             classroom_doc = await db.collection("classrooms").document(classroom_id).get()
@@ -73,7 +73,8 @@ async def fetch_room_geofence(classroom_id: str) -> dict:
                 lat = cd.get("latitude") or (cd.get("coordinates") or {}).get("latitude")
                 lng = cd.get("longitude") or (cd.get("coordinates") or {}).get("longitude")
                 if lat is not None and lng is not None:
-                    radius = cd.get("gps_override_radius", 40)
+                    radius = cd.get("gps_override_radius", 200)
+
 
     except Exception:
         logger.warning("Failed to fetch room geofence for %s", classroom_id)

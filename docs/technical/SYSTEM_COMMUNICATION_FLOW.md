@@ -19,16 +19,23 @@ sequenceDiagram
     CA->>BE: Provision Infrastructure (Wi-Fi, BLE)
 
     Note over F, BE: 2. Session Initiation (REST + WebSocket)
-    F->>BE: Start Class Session (POST /sessions)
-    BE-->>F: Return Session ID + OTP
+    F->>BE: Start Class Session (POST /faculty/start_session)
+    BE-->>BE: 1. Generate OTP & Secret
+    BE-->>BE: 2. Set status: ACTIVE in Firestore
+    BE-->>BE: 3. Hydrate Redis (Secrets/Roster)
+    BE-->>F: Return OTP (Phase 1)
+    
+    Note over S, BE: 3. Instant Scanning (Parallel Flow)
+    S->>S: Firestore Listener detects status: ACTIVE
+    S->>S: Enable "Swipe to Scan" Slider
+    S->>SB: Scans QR Code (from SB standby or active)
+    
+    Note over F, SB: 4. Finalization Gate
     F->>SB: Enter OTP on SmartBoard
-    SB->>BE: Validate OTP & Establish WebSocket Link
-
-    Note over BE, SB: 3. Dynamic QR Stream (WebSocket)
-    loop Every 5 Seconds
-        BE->>SB: Push Encrypted QR Token
-        SB->>SB: Render Animated QR Code
-    end
+    SB->>BE: POST /session/activate (Phase 2)
+    BE-->>BE: 1. Audit Faculty Presence
+    BE-->>BE: 2. Bind hardware_id
+    BE-->>SB: Return Session Meta & Full Secret
 
     Note over S, BE: 4. Verification Flow (REST)
     S->>SB: Scans QR Code
@@ -74,7 +81,7 @@ sequenceDiagram
 
 ### 🛡️ Super Admin (Platform Anchor)
 - **Primary Interface:** Web Dashboard.
-- **Coordination:** Sets the "Security Policy" (e.g., GPS radius = 50m). All other components obey these globally pushed configs.
+- **Coordination:** Sets the "Security Policy" (e.g., GPS radius = 200m). All other components obey these globally pushed configs.
 
 ### 🏛️ College Admin (Operational Anchor)
 - **Primary Interface:** Web Portal.

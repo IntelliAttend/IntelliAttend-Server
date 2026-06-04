@@ -11,9 +11,9 @@ echo "========================================="
 # [0/3] Port Cleanup (v5.3 Dev UX Improvement)
 PORT=8000
 echo "🔍 Checking if port $PORT is occupied..."
-if lsof -Pi :$PORT -sTCP:LISTEN -t >/dev/null ; then
+if lsof -i :$PORT -t >/dev/null ; then
     echo "⚠️  Port $PORT is already in use. Cleaning up stale processes..."
-    lsof -ti :$PORT | xargs kill -9
+    kill -9 $(lsof -t -i:$PORT) 2>/dev/null || true
     sleep 1
     echo "✅ Port $PORT cleared."
 else
@@ -85,4 +85,4 @@ export GRPC_ENABLE_FORK_SUPPORT=1
 
 # 2. Production-ready: Gunicorn with Uvicorn workers.
 # 3. Scaling factor: 1 worker (Optimized for local dev/testing to prevent scheduler duplication)
-exec python -m gunicorn main:app -w 1 -k uvicorn.workers.UvicornWorker --bind 0.0.0.0:8000
+exec python -m gunicorn main:app -w 1 -k uvicorn.workers.UvicornWorker --bind 0.0.0.0:8000 --timeout 120

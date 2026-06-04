@@ -143,12 +143,12 @@ class LocationValidationService:
         # ====================================================================
         from app.core.config import settings
 
-        accuracy = gps_coords.get("accuracy", 100)
+        accuracy = gps_coords.get("accuracy", 200)
         if accuracy > settings.GPS_MAX_ACCURACY_METERS:
             result["flags"].append("LOW_GPS_ACCURACY")
 
-        # If accuracy is extremely poor (>100m), we reject even if within radius
-        if accuracy > 100:
+        # If accuracy is extremely poor (>200m), we reject even if within radius
+        if accuracy > 200:
             result["valid"] = False
             result["reject_reason"] = "EXTREMELY_LOW_GPS_ACCURACY"
             return result

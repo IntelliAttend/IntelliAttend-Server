@@ -11,6 +11,7 @@ from fastapi import HTTPException, status
 
 from app.core.config import settings
 from app.core.firebase import SERVER_TIMESTAMP, db
+from google.cloud.firestore_v1.base_query import FieldFilter
 from app.core.security import create_access_token, decode_token
 from app.services.otp_service import OTPService
 from app.services.smartboard_service import SmartBoardService
@@ -165,7 +166,7 @@ class BoardAuthService:
         # Verify board is still active
         board_query = (
             db.collection(SmartBoardService.COLLECTION_NAME)
-            .where("board_id", "==", board_id)
+            .where(filter=FieldFilter("board_id", "==", board_id))
             .limit(1)
         )
         board_docs = [doc async for doc in board_query.stream()]
@@ -218,8 +219,8 @@ class BoardAuthService:
         """Revoke all refresh tokens for a board (Force Re-bind / Security incident)."""
         tokens_query = (
             db.collection(BOARD_AUTH_COLLECTION)
-            .where("board_id", "==", board_id)
-            .where("is_revoked", "==", False)
+            .where(filter=FieldFilter("board_id", "==", board_id))
+            .where(filter=FieldFilter("is_revoked", "==", False))
         )
         async for doc in tokens_query.stream():
             await doc.reference.update({"is_revoked": True})

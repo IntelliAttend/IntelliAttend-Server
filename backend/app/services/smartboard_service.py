@@ -5,6 +5,7 @@ from typing import Any, Optional
 
 from app.core.firebase import SERVER_TIMESTAMP, db
 from app.schemas.smartboard_schema import SmartBoardHardwareInfo
+from google.cloud.firestore_v1.base_query import FieldFilter
 
 logger = logging.getLogger(__name__)
 
@@ -39,7 +40,7 @@ class SmartBoardService:
         # 1. Check for existing board in this room
         existing_query = (
             db.collection(SmartBoardService.COLLECTION_NAME)
-            .where("room_id", "==", room_id)
+            .where(filter=FieldFilter("room_id", "==", room_id))
             .limit(1)
         )
         existing_docs = [doc async for doc in existing_query.stream()]
@@ -149,7 +150,7 @@ class SmartBoardService:
         List all hardware assigned to a specific college/campus.
         """
         query = db.collection(SmartBoardService.COLLECTION_NAME).where(
-            "institution_id", "==", institution_id
+            filter=FieldFilter("institution_id", "==", institution_id)
         )
         docs = query.stream()
         return [{"id": d.id, **d.to_dict()} async for d in docs]

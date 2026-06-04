@@ -90,7 +90,7 @@ class SessionService:
 
         # 1. Fetch current session — ActiveSessions only (source of truth for live sessions)
         session = await self.active_session_repo.get_live_session(session_id)
-        if not session or session.get("status") != "active":
+        if not session or session.get("status") not in ("active", "igniting"):
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND, detail="Active session not found"
             )
@@ -201,7 +201,6 @@ class SessionService:
             "status": "success",
             "message": "Session context recovered.",
             "session_id": session_id,
-            "session_secret_half1": session_data.get("session_secret_half1") or (session_data.get("session_secret", "")[:22] if session_data.get("session_secret") else None),
             "access_token": access_token,
             "context_ids": {
                 "faculty_id": session_data.get("faculty_id"),
@@ -517,11 +516,9 @@ class SessionService:
                 session.get("session_id"),
                 session_section,
             )
-            # In production, this would raise a 403. For now, we log and allow.
-            # raise HTTPException(
-            #     status_code=status.HTTP_403_FORBIDDEN,
-            #     detail={"error_code": "ENROLLMENT_MISMATCH", "message": "You are not enrolled in this section"}
-            # )
-            pass
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail={"error_code": "ENROLLMENT_MISMATCH", "message": "You are not enrolled in this section"},
+            )
 
         return True

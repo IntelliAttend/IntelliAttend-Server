@@ -36,6 +36,7 @@ from app.schemas.security_schema import (
 from app.services.admin_service import AdminService
 from app.services.auth_service import AuthService  # For role checking if needed
 from app.services.key_manager_service import KeyManagerService
+from google.cloud.firestore_v1.base_query import FieldFilter
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -579,7 +580,7 @@ async def sweep_expired_sessions(current_user: Any = Depends(get_current_user)):
     closed = 0
     errors = 0
 
-    query = db.collection("sessions").where("status", "==", "active")
+    query = db.collection("sessions").where(filter=FieldFilter("status", "==", "active"))
     async for doc in query.stream():
         data = doc.to_dict()
         ignited = data.get("ignited_at")
@@ -615,7 +616,7 @@ async def sweep_expired_sessions(current_user: Any = Depends(get_current_user)):
     ghosts_purged = 0
     ghost_errors = 0
 
-    ghost_query = db.collection("sessions").where("status", "==", SessionStatus.PRE_ALLOCATED)
+    ghost_query = db.collection("sessions").where(filter=FieldFilter("status", "==", SessionStatus.PRE_ALLOCATED))
     async for doc in ghost_query.stream():
         data = doc.to_dict()
         preflighted = data.get("preflighted_at")

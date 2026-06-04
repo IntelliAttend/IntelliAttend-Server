@@ -72,7 +72,7 @@ class ActiveSessionsService:
                     "room_id": existing.get("room_id", "UNKNOWN"),
                     "latitude": None,
                     "longitude": None,
-                    "radius_meters": 50,
+                    "radius_meters": 200,
                     "campus_id": None,
                     "block_id": None,
                     "floor_id": None,
@@ -174,6 +174,15 @@ class ActiveSessionsService:
                 await redis_core.redis_client.publish(
                     "session:events",
                     json.dumps({"event": "ended", "session_id": session_id}),
+                )
+                await redis_core.redis_client.publish(
+                    "student:events",
+                    json.dumps({
+                        "event": "session_ended",
+                        "session_id": session_id,
+                        "status": completion_status,
+                        "timestamp": datetime.now(UTC).isoformat(),
+                    }),
                 )
             except Exception:
                 pass

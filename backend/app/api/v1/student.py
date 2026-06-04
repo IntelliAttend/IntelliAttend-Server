@@ -12,12 +12,12 @@ import secrets
 import time
 from datetime import UTC, datetime
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Request, status
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, status
 from fastapi.responses import JSONResponse
 
+from app.core import redis as redis_core
 from app.core.config import settings
 from app.core.firebase import SERVER_TIMESTAMP, db
-from app.core.redis import redis_client
 from app.core.security import get_current_user
 from app.schemas.auth_schema import UserProfile
 from app.schemas.keystore_schema import (
@@ -50,6 +50,9 @@ logger = logging.getLogger(__name__)
 router = APIRouter()
 
 EARTH_RADIUS_METERS = 6_371_000
+
+import asyncio
+import json as json_lib
 
 
 @router.post("/keystore/enroll", response_model=KeystoreEnrollResponse)
@@ -155,7 +158,7 @@ async def get_active_session_for_student(
     active_query = (
         db.collection("sessions")
         .where(filter=FieldFilter("section_id", "==", section_id))
-        .where(filter=FieldFilter("status", "in", ["active", "igniting"]))
+        .where(filter=FieldFilter("status", "==", "active"))
         .limit(1)
     )
 
@@ -181,6 +184,150 @@ async def get_active_session_for_student(
     }
 
     return {"session": safe_session, "message": "Active session found."}
+
+
+@router.get("/session/stream")
+async def student_session_stream(student_id: str = Query(...)):
+    """
+    SSE (Server-Sent Events) endpoint for real-time session state updates.
+
+    The student app connects to this endpoint to receive push notifications
+    when a session transitions through its lifecycle:
+      - session_activated (board verified OTP → status=active)
+      - session_ended     (session terminated)
+
+    The endpoint subscribes to the Redis `student:events` pub/sub channel
+    and filters events for the requesting student's section.
+
+    If Redis is unavailable, falls back to polling Firestore every 3 seconds.
+    """
+    from fastapi.responses import StreamingResponse
+
+    # Lookup student's section_id
+    section_id = None
+    if redis_core.redis_client:
+        section_id_raw = await redis_core.redis_client.get(f"student_section:{student_id}")
+        if section_id_raw:
+            section_id = section_id_raw.decode() if isinstance(section_id_raw, bytes) else section_id_raw
+
+    if not section_id:
+        try:
+            student_doc = await db.collection("users").document(student_id).get()
+            if student_doc.exists:
+                section_id = student_doc.to_dict().get("section_id")
+        except Exception as e:
+            logger.warning("Failed to lookup section for student %s: %s", student_id, e)
+
+    if not section_id:
+        async def _empty_stream():
+            yield "data: {\"type\":\"error\",\"message\":\"Student section not found\"}\n\n"
+
+        return StreamingResponse(_empty_stream(), media_type="text/event-stream")
+
+    logger.info("SSE stream started for student=%s section=%s", student_id, section_id)
+
+    async def _event_generator():
+        last_session_state = {}
+        poll_count = 0
+
+        # Try Redis pub/sub first
+        if redis_core.redis_client:
+            try:
+                pubsub = redis_core.redis_client.pubsub()
+                await pubsub.subscribe("student:events")
+                logger.debug("SSE: Subscribed to student:events for student=%s", student_id)
+
+                async for message in pubsub.listen():
+                    if message.get("type") != "message":
+                        continue
+                    try:
+                        data = json_lib.loads(message.get("data", "{}"))
+                        if data.get("section_id") != section_id:
+                            continue
+
+                        event_type = data.get("event", "")
+                        status = data.get("status", "")
+                        event_data = {
+                            "session_id": data.get("session_id", ""),
+                            "subject_id": data.get("subject_id", ""),
+                            "subject_name": data.get("subject_name", ""),
+                            "faculty_name": data.get("faculty_name", ""),
+                            "section_id": section_id,
+                            "department": data.get("department", ""),
+                        }
+
+                        sse_type = event_type  # session_created, session_activated, session_ended
+                        if sse_type:
+                            payload = json_lib.dumps({
+                                "type": sse_type,
+                                "data": event_data,
+                            })
+                            yield f"data: {payload}\n\n"
+
+                            if sse_type == "session_ended":
+                                last_session_state.pop(data.get("session_id", ""), None)
+                            else:
+                                last_session_state[data.get("session_id", "")] = {
+                                    "type": sse_type,
+                                    "data": event_data,
+                                }
+                    except Exception:
+                        continue
+
+                await pubsub.unsubscribe("student:events")
+            except Exception as e:
+                logger.warning("SSE Redis subscription failed for %s: %s", student_id, e)
+
+        # Fallback: poll Firestore every 3 seconds
+        from google.cloud.firestore import FieldFilter
+
+        while True:
+            try:
+                active_query = (
+                    db.collection("sessions")
+                    .where(filter=FieldFilter("section_id", "==", section_id))
+                    .where(filter=FieldFilter("status", "==", "active"))
+                    .limit(5)
+                )
+                current_sessions = {}
+                async for doc in active_query.stream():
+                    data = doc.to_dict()
+                    status = data.get("status", "")
+                    session_id = doc.id
+                    prev_state = last_session_state.get(session_id, {}).get("type")
+
+                    if status == "active" and prev_state != "session_activated":
+                        event_data = {
+                            "session_id": session_id,
+                            "subject_id": data.get("subject_id", ""),
+                            "subject_name": data.get("subject_name", ""),
+                            "faculty_name": data.get("faculty_name", ""),
+                            "section_id": section_id,
+                        }
+                        payload = json_lib.dumps({"type": "session_activated", "data": event_data})
+                        yield f"data: {payload}\n\n"
+                        last_session_state[session_id] = {"type": "session_activated", "data": event_data}
+
+                    current_sessions[session_id] = True
+
+                # Detect ended sessions (was active, now gone)
+                for sid in list(last_session_state.keys()):
+                    if sid not in current_sessions:
+                        payload = json_lib.dumps({"type": "session_ended", "data": {"session_id": sid}})
+                        yield f"data: {payload}\n\n"
+                        last_session_state.pop(sid, None)
+
+            except Exception as e:
+                logger.warning("SSE Firestore poll error for %s: %s", student_id, e)
+
+            poll_count += 1
+            # Keepalive every 15 seconds
+            if poll_count % 5 == 0:
+                yield ": keepalive\n\n"
+
+            await asyncio.sleep(3)
+
+    return StreamingResponse(_event_generator(), media_type="text/event-stream")
 
 
 @router.post("/register/initiate")
@@ -589,8 +736,8 @@ async def verify_attendance_contract(
             # Resolve session_id from sid_hash reverse index
             sid_hash_hex = v7_parsed["sid_hash_hex"]
             session_id = None
-            if redis_client:
-                session_id_raw = await redis_client.get(f"v7:sid_hash:{sid_hash_hex}")
+            if redis_core.redis_client:
+                session_id_raw = await redis_core.redis_client.get(f"v7:sid_hash:{sid_hash_hex}")
                 if session_id_raw:
                     session_id = session_id_raw.decode() if isinstance(session_id_raw, bytes) else session_id_raw
 
@@ -609,8 +756,8 @@ async def verify_attendance_contract(
                     if doc_hash == target_hash:
                         session_id = doc.id
                         # Update Redis to prevent future misses
-                        if redis_client:
-                            await redis_client.set(f"v7:sid_hash:{sid_hash_hex}", session_id, ex=7200)
+                        if redis_core.redis_client:
+                            await redis_core.redis_client.set(f"v7:sid_hash:{sid_hash_hex}", session_id, ex=7200)
                         break
 
             if not session_id:
@@ -622,7 +769,7 @@ async def verify_attendance_contract(
             # Look up session secret from L1/L2 cache
             from app.core.session_cache import get_session_hset
 
-            session_data = await get_session_hset(session_id, redis_client)
+            session_data = await get_session_hset(session_id, redis_core.redis_client)
 
             half1 = session_data.get("session_secret_half1") if session_data else None
             hw_id = session_data.get("hardware_id") if session_data else None
@@ -654,11 +801,10 @@ async def verify_attendance_contract(
                     await IdempotencyService.store_result(idempotency_key, result)
                 return result
 
-            # ── Step 2: Strict Time Window (v7.0 uses seconds) ────────
+            # ── Step 2: Strict Time Window (v7.0 — 4-second window) ────
             t_start_ms = v7_parsed["t_start_ms"]
             t_end_ms = v7_parsed["t_end_ms"]
-            # Allowance: ±300s (per implementation guide)
-            if abs(now_ms - t_start_ms) > 300_000:
+            if now_ms < t_start_ms or now_ms > t_end_ms:
                 result = _make_error("TOKEN_EXPIRED", "QR token outside acceptance window")
                 if idempotency_key and acquired:
                     await IdempotencyService.store_result(idempotency_key, result)
@@ -676,7 +822,7 @@ async def verify_attendance_contract(
 
             from app.core.session_cache import get_session_hset
 
-            session_data = await get_session_hset(resolved_session_id, redis_client)
+            session_data = await get_session_hset(resolved_session_id, redis_core.redis_client)
             half1 = session_data.get("session_secret_half1") if session_data else None
             hw_id = session_data.get("hardware_id") if session_data else None
 
@@ -727,15 +873,15 @@ async def verify_attendance_contract(
                 f"{request.qr_payload}|{request.qr_signature or ''}".encode()
             ).hexdigest()
 
-        if redis_client:
+        if redis_core.redis_client:
             replay_key = f"attendance_replay:{resolved_session_id}:{nonce}"
-            replay_stored = await redis_client.set(replay_key, request.student_id, nx=True)
+            replay_stored = await redis_core.redis_client.set(replay_key, request.student_id, nx=True)
             if not replay_stored:
                 result = _make_error("DUPLICATE_SCAN", "This scan has already been processed")
                 if idempotency_key and acquired:
                     await IdempotencyService.store_result(idempotency_key, result)
                 return result
-            await redis_client.expire(replay_key, 3600)
+            await redis_core.redis_client.expire(replay_key, 3600)
 
         # ── Step 4: Monotonic Progression ─────────────────────────────
         if request.monotonic_timestamp is not None:
@@ -745,6 +891,7 @@ async def verify_attendance_contract(
                 monotonic_result = await MonotonicService.verify(
                     roll_number=request.student_id,
                     monotonic_timestamp_ms=request.monotonic_timestamp,
+                    reboot_seq=request.reboot_seq or 0,
                     platform="android",
                     ingress_time_ms=now_ms,
                     client_timestamp_ms=request.timestamp,
@@ -763,6 +910,12 @@ async def verify_attendance_contract(
                     return result
             except Exception as e:
                 logger.warning("Monotonic check failed for %s: %s", request.student_id, e)
+                result = _make_error("SUSPICIOUS", f"Monotonic check error: {e}", now_ms)
+                result["trust_score"] = 0
+                result["flags"] = ["MONOTONIC_ERROR"]
+                if idempotency_key and acquired:
+                    await IdempotencyService.store_result(idempotency_key, result)
+                return result
 
         # ── Step 5: Geofence Check ────────────────────────────────────
         from app.core.geofence import fetch_room_geofence
@@ -776,26 +929,53 @@ async def verify_attendance_contract(
 
         session_data = session_doc.to_dict()
         room_id = session_data.get("room_id")
-        if room_id:
-            geofence = await fetch_room_geofence(room_id)
-            lat = geofence.get("lat")
-            lng = geofence.get("lng")
-            radius = geofence.get("radius", 40)
-            if lat is not None and lng is not None:
-                distance = _haversine(
-                    request.gps_latitude, request.gps_longitude,
-                    float(lat), float(lng),
-                )
-                if distance > radius:
-                    result = _make_error("GPS_OUT_OF_BOUNDS", "You are outside the classroom geofence")
-                    if idempotency_key and acquired:
-                        await IdempotencyService.store_result(idempotency_key, result)
-                    return result
+        
+        # ── Step 5.5: Trust Evaluation (v7.0 Signals) ──────────────────
+        from app.services.trust_engine import TrustEngine
+        
+        geo = session_data.get("geofence") or {}
+        t3_data = {
+            "t3_lat": request.t3_lat,
+            "t3_lng": request.t3_lng,
+            "t3_acc": request.t3_acc,
+            "anchor_step_count": request.anchor_step_count,
+            "pedometer_delta": request.pedometer_delta,
+            "t3_timestamp_ms": request.t3_timestamp_ms,
+            "shadow_trail": request.shadow_trail,
+        }
+        
+        trust_result = await TrustEngine.evaluate_trust(
+            qr_valid=True,
+            proximity_data={
+                "gps": {
+                    "latitude": request.gps_latitude,
+                    "longitude": request.gps_longitude,
+                    "accuracy": request.gps_accuracy,
+                },
+                "shadow_trail": request.shadow_trail or [],
+            },
+            expected_context={
+                "room_id": room_id,
+                "latitude": geo.get("lat"),
+                "longitude": geo.get("lng"),
+                "radius_meters": geo.get("radius", 40),
+            },
+            was_offline=request.is_offline,
+            t3_data=t3_data,
+        )
+        
+        if trust_result["status"] == "REJECT":
+            result = _make_error(trust_result.get("flags", ["TRUST_REJECTED"])[0], "Attendance rejected by trust engine")
+            result["trust_score"] = trust_result["score"]
+            result["flags"] = trust_result["flags"]
+            if idempotency_key and acquired:
+                await IdempotencyService.store_result(idempotency_key, result)
+            return result
 
         # ── Step 6: Device Integrity Check ────────────────────────────
-        if redis_client:
+        if redis_core.redis_client:
             compromised_key = f"pill:rate:{request.device_fingerprint}"
-            is_compromised = await redis_client.exists(compromised_key)
+            is_compromised = await redis_core.redis_client.exists(compromised_key)
             if is_compromised:
                 result = _make_error("DEVICE_BLACKLISTED", "Device fingerprint found in compromised list")
                 if idempotency_key and acquired:
@@ -858,8 +1038,8 @@ async def verify_attendance_contract(
 
         # ── Step 7: Store Idempotency Result (pre-commit cache) ──────
         attendance_id = f"att_{request.student_id}_{resolved_session_id}_{int(time.time())}"
-        trust_score = 0.95 if not request.is_offline else 0.69
-        flags: list[str] = []
+        trust_score = trust_result["score"]
+        flags = trust_result.get("flags", [])
         if request.is_offline:
             flags.append("OFFLINE_SCAN")
 
@@ -867,7 +1047,7 @@ async def verify_attendance_contract(
             success=True,
             message="Attendance marked",
             attendance_id=attendance_id,
-            status="PRESENT",
+            status=trust_result["status"],
             trust_score=trust_score,
             flags=flags,
         ).model_dump()
@@ -880,7 +1060,7 @@ async def verify_attendance_contract(
             "student_id": request.student_id,
             "student_name": request.student_name or "",
             "timestamp": SERVER_TIMESTAMP,
-            "status": "PRESENT",
+            "status": trust_result["status"],
             "trust_score": trust_score,
             "gps_latitude": request.gps_latitude,
             "gps_longitude": request.gps_longitude,
@@ -889,6 +1069,14 @@ async def verify_attendance_contract(
             "monotonic_timestamp": request.monotonic_timestamp,
             "nonce": nonce,
             "biometric_verified": request.biometric_verified,
+            "trust_flags": flags,
+            "t3_lat": request.t3_lat,
+            "t3_lng": request.t3_lng,
+            "t3_acc": request.t3_acc,
+            "anchor_step_count": request.anchor_step_count,
+            "pedometer_delta": request.pedometer_delta,
+            "t3_timestamp_ms": request.t3_timestamp_ms,
+            "shadow_trail": request.shadow_trail,
         }
 
         # Broadcast the attendance event via WebSockets instead of writing to subcollection
@@ -908,6 +1096,7 @@ async def verify_attendance_contract(
         except Exception as ws_err:
             logger.warning("WebSocket broadcast failed in verify_attendance_contract: %s", ws_err)
 
+        now_ms = int(time.time() * 1000)
         student_attendance_payload = {
             **attendee_payload,
             "session_id": resolved_session_id,
@@ -916,11 +1105,43 @@ async def verify_attendance_contract(
             "is_offline": request.is_offline,
             "idempotency_key": idempotency_key or "",
             "marked_at": SERVER_TIMESTAMP,
+            "recorded_at_ms": now_ms,
         }
 
         await db.collection("student_attendance") \
             .document(attendance_id) \
             .set(student_attendance_payload)
+
+        # ── PendingAudit: offline scans need re-verification ──────────
+        # The hourly audit job reads from PendingAudit, promotes to PRESENT
+        # if all checks pass, or marks REJECTED/ESCALATED otherwise.
+        # The attendance_doc_id lets the audit job update the main record.
+        if trust_result["status"] == "PENDING_AUDIT":
+            pending_id = f"{request.student_id}_{resolved_session_id}"
+            await db.collection("PendingAudit").document(pending_id).set({
+                "student_id": request.student_id,
+                "session_id": resolved_session_id,
+                "status": "PENDING_AUDIT",
+                "trust_score": trust_score,
+                "flags": flags,
+                "device_fingerprint": request.device_fingerprint,
+                "scan_coordinates": {
+                    "lat": request.gps_latitude,
+                    "lng": request.gps_longitude,
+                },
+                "gps_accuracy": request.gps_accuracy,
+                "was_offline": True,
+                "attendance_doc_id": attendance_id,
+                "recorded_at_ms": now_ms,
+                "monotonic_timestamp_ms": request.monotonic_timestamp,
+                "platform": "android",
+                "client_timestamp_ms": request.timestamp,
+                "keystore_public_key": request.keystore_public_key,
+                "crypto_signature": request.crypto_signature,
+                "signed_payload_string": request.signed_payload_string,
+                "nonce": nonce,
+                "gate0_signed": request.keystore_public_key is not None,
+            })
 
         logger.info(
             "Attendance marked: %s in %s (trust=%.2f, offline=%s)",

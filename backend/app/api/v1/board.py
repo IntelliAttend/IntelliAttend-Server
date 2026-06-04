@@ -15,6 +15,7 @@ from pydantic import BaseModel
 from app.core.constants import SessionStatus
 from app.core.firebase import SERVER_TIMESTAMP, db
 from app.core.geofence import fetch_room_geofence
+from google.cloud.firestore_v1.base_query import FieldFilter
 from app.core.redis import redis_client
 from app.core.security import get_current_board
 from app.schemas.smartboard_schema import SmartBoardLiveScanRequest
@@ -91,9 +92,9 @@ async def get_board_timetable(
         }
 
     # Legacy fallback
-    query = db.collection("timetable_slots").where("classroom_id", "==", classroom_id)
+    query = db.collection("timetable_slots").where(filter=FieldFilter("classroom_id", "==", classroom_id))
     if day_of_week:
-        query = query.where("day_of_week", "==", day_of_week)
+        query = query.where(filter=FieldFilter("day_of_week", "==", day_of_week))
 
     slots: list[dict] = []
     async for doc in query.stream():
@@ -236,8 +237,8 @@ async def get_board_preflight(
                 "created_at": time.time(),
             })
             pipe = redis_client.pipeline()
-            pipe.setex(otp_index_key, 120, pre_allocated_id)
-            pipe.setex(auth_key, 120, auth_payload)
+            pipe.setex(otp_index_key, 180, pre_allocated_id)
+            pipe.setex(auth_key, 180, auth_payload)
             await pipe.execute()
         except Exception as e:
             logger.error("Preflight: failed to write OTP to Redis: %s", e)

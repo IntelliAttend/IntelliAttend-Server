@@ -82,6 +82,7 @@ class TestOfflineReconciliation(unittest.IsolatedAsyncioTestCase):
             side_effect=[
                 mock_slot,
                 mock_override_none,
+                mock_override_none,
             ]
         )
 

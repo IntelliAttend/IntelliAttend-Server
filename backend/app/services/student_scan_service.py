@@ -118,6 +118,11 @@ class StudentScanService:
         was_offline: bool = False,
         client_version: str | None = None,
         signed_payload_string: str | None = None,
+        t3_lat: float | None = None,
+        t3_lng: float | None = None,
+        t3_acc: float | None = None,
+        pedometer_delta: int | None = None,
+        shadow_trail: list[dict] | None = None,
     ) -> dict:
         """
         Process a student QR scan through the four-gate Trust Engine (v6.2).
@@ -221,12 +226,16 @@ class StudentScanService:
             return _reject("SESSION_INCOMPLETE", student_id, message="Session missing cryptographic key")
         session_secret = TOTPValidator.derive_full_secret(half1, hw_id)
 
+        logger.info("Gate 1: session=%s half1_found=%s hw_id_found=%s",
+                     session_id, bool(half1), bool(hw_id))
         qr_valid = TOTPValidator.validate_token(
             session_secret, qr_token,
             current_timestamp_ms=current_timestamp_ms,
         )
         if not qr_valid:
+            logger.warning("Gate 1 REJECTED: student=%s qr_token=%s...", student_id, qr_token[:30])
             return _reject("QR_EXPIRED", student_id, message="QR Code expired. Please scan the board again.")
+        logger.info("Gate 1 PASSED: student=%s", student_id)
 
         # ── Rate limit (after crypto, before further I/O) ────────────────
         rate_key = f"{RATE_LIMIT_PREFIX}{student_id}"
@@ -249,16 +258,21 @@ class StudentScanService:
 
         # 2b. OS integrity — GPS mocking detection
         if is_mocked:
+            logger.warning("Gate 2b REJECTED: student=%s is_mocked=True", student_id)
             return _reject("DEVICE_MOCKED", student_id, message="Mock location detected. Trust score too low.")
 
         # 2c. Fingerprint check — does the hardware match the registered device?
         _raw_fp = await redis_client.hget(f"{DEVICES_PREFIX}{session_id}", student_id)
         expected_fingerprint = cast(str | None, _raw_fp)
         if expected_fingerprint is None:
+            logger.warning("Gate 2c REJECTED: student=%s device not in devices:%s", student_id, session_id)
             return _reject("DEVICE_UNREGISTERED", student_id, message="No registered device for this student")
         device_match = expected_fingerprint == device_fingerprint
         if not device_match:
+            logger.warning("Gate 2c REJECTED: student=%s expected=%s got=%s",
+                            student_id, expected_fingerprint, device_fingerprint)
             return _reject("DEVICE_MISMATCH", student_id, message="Device fingerprint does not match registered device")
+        logger.info("Gate 2 PASSED: student=%s device=%s", student_id, device_fingerprint)
 
         # 2d. Monotonic Clock Verification — detect time tampering
         if monotonic_timestamp_ms is not None and platform and reboot_seq is not None:
@@ -281,23 +295,55 @@ class StudentScanService:
 
         # ── Gate 3: Spatial Verification (Geofence) ──────────────────────
         live_cfg = await get_trust_config()
-        classroom_lat = float(session.get(b"lat")) if session.get(b"lat") else None
-        classroom_lng = float(session.get(b"lng")) if session.get(b"lng") else None
+        classroom_lat = float(session["lat"]) if session.get("lat") else None
+        classroom_lng = float(session["lng"]) if session.get("lng") else None
         gps_radius = (
-            int(session.get(b"radius"))
-            if session.get(b"radius")
-            else live_cfg.get("gps_geofence_radius_meters", 50)
+            int(session["radius"])
+            if session.get("radius")
+            else live_cfg.get("gps_geofence_radius_meters", 200)
         )
         gps_distance: float | None = None
         gps_valid = True
         if classroom_lat is not None and classroom_lng is not None:
             gps_distance = _haversine_distance(
-                gps_lat, gps_lng, float(classroom_lat), float(classroom_lng),
+                gps_lat, gps_lng, classroom_lat, classroom_lng,
             )
             gps_valid = gps_distance <= gps_radius
 
+        if gps_distance is not None:
+            logger.info("Gate 3: student=%s dist=%.1fm radius=%dm valid=%s",
+                         student_id, gps_distance, gps_radius, gps_valid)
+        else:
+            logger.info("Gate 3: student=%s geofence=unconfigured (no lat/lng in session)", student_id)
         if not gps_valid:
+            logger.warning("Gate 3 REJECTED: student=%s dist=%.1fm > radius=%dm",
+                            student_id, gps_distance, gps_radius)
             return _reject("LOCATION_OUTSIDE_GEOFENCE", student_id, message="You are outside the classroom geofence")
+
+        # ── Gate 3.5: T-3 Anchor Stillness Verification ───────────────────
+        # If the student provided a T-3 anchor (GPS from ~3 minutes ago),
+        # verify they haven't teleported — current GPS must be within a
+        # plausible distance of the anchor point.
+        t3_teleport_threshold_meters = 1000
+        t3_freshness_max_seconds = 300
+        t3_still_valid = True
+        if t3_lat is not None and t3_lng is not None and t3_acc is not None:
+            if t3_acc < 100 and t3_lat != 0.0 and t3_lng != 0.0:
+                t3_distance = _haversine_distance(gps_lat, gps_lng, t3_lat, t3_lng)
+                if t3_distance > t3_teleport_threshold_meters:
+                    logger.warning(
+                        "Gate 3.5 T3 TELEPORT: student=%s dist=%.0fm (max %dm)",
+                        student_id, t3_distance, t3_teleport_threshold_meters,
+                    )
+                    return _reject("LOCATION_TELEPORT", student_id, message="GPS position discontinuity detected")
+                if t3_distance > t3_teleport_threshold_meters * 0.5:
+                    t3_still_valid = False
+                else:
+                    logger.info("Gate 3.5 PASSED: student=%s t3_dist=%.0fm", student_id, t3_distance)
+            else:
+                logger.info("Gate 3.5 SKIPPED: student=%s (low acc or zero anchor)", student_id)
+        else:
+            logger.info("Gate 3.5 SKIPPED: student=%s (no T-3 anchor)", student_id)
 
         # ── Trust Score ──────────────────────────────────────────────────
         score = 100
@@ -331,7 +377,7 @@ class StudentScanService:
 
         # ── Auto-completion check (SCARD vs expected_count) ──────────────
         try:
-            expected_count = int(session.get(b"expected_count", 0))
+            expected_count = int(session.get("expected_count", 0))
             if expected_count > 0:
                 current_count = cast(int, await redis_client.scard(
                     f"{PRESENT_STUDENTS_PREFIX}{session_id}"

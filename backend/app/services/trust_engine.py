@@ -46,29 +46,15 @@ class TrustEngine:
         expected_context: dict[str, Any],
         integrity_verdict: dict[str, Any] | None = None,
         was_offline: bool = False,
+        t3_data: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         """
-        Main orchestrator for trust scoring (REFACTORED - focus on QR and GPS)
-
-        Args:
-            was_offline: If True, the scan was captured offline. Score is capped
-                         at OFFLINE_SCORE_CAP (69) and status forced to PENDING_AUDIT
-                         if below the FLAG threshold.
+        Main orchestrator for trust scoring (v7.0 - includes T-3, Pedometer, and Shadow Trail)
         """
         total_score = 0
         breakdown = {}
         flags = []
         calibration_mode = expected_context.get("calibration_mode", False)
-
-        # Hierarchical location validation
-        with tracer.start_as_current_span("location_validation_hierarchical"):
-            location_validation = await cls._perform_location_validation(
-                proximity_data, expected_context
-            )
-
-        if location_validation:
-            flags.extend(location_validation.get("flags", []))
-            breakdown["location_validation"] = location_validation
 
         # Evaluate individual signals
         with tracer.start_as_current_span("evaluate_qr"):
@@ -76,8 +62,24 @@ class TrustEngine:
 
         with tracer.start_as_current_span("evaluate_gps"):
             gps_result = await cls._evaluate_gps(
-                proximity_data, expected_context, location_validation
+                proximity_data, expected_context, None
             )
+
+        # Pedometer & T-3 Anchor (Layer 1.5)
+        pedometer_score = 0
+        t3_score = 0
+        if t3_data:
+            pedometer_score = cls._evaluate_pedometer(t3_data, was_offline)
+            t3_score = cls._evaluate_t3_anchor(t3_data, expected_context)
+            if "STATIONARY_SCAN" in t3_data.get("flags", []):
+                flags.append("STATIONARY_SCAN")
+            if "T3_ANCHOR_MISMATCH" in t3_data.get("flags", []):
+                flags.append("T3_ANCHOR_MISMATCH")
+
+        # Shadow Trail (Layer 1.6)
+        shadow_score = cls._evaluate_shadow_trail(proximity_data.get("shadow_trail", []), expected_context)
+        if shadow_score < 0:
+            flags.append("SHADOW_TRAIL_OUT_OF_BOUNDS")
 
         # Integrity Validation (Layer 2)
         integrity_result = cls._evaluate_integrity(integrity_verdict)
@@ -87,22 +89,22 @@ class TrustEngine:
         # Aggregate scores
         total_score += qr_score
         total_score += gps_result["score"]
+        total_score += pedometer_score
+        total_score += t3_score
+        total_score += max(0, shadow_score)
 
-        # Attestation bypass penalty: reduce trust score when Play Integrity
-        # was unreachable — flags the record for audit review.
+        # Attestation bypass penalty
         if "ATTESTATION_BYPASSED" in flags:
             total_score = max(0, total_score - 10)
 
-        # Offline score cap: offline scans are quarantined at max 69.
-        # The server never auto-accepts an offline scan — they must survive
-        # the audit job's re-verification.
+        # Offline score cap
         if was_offline:
             total_score = min(total_score, settings.OFFLINE_SCORE_CAP)
             flags.append("OFFLINE_SCAN")
 
         # Determine final status
         status = cls._determine_status(
-            total_score, calibration_mode, location_validation, integrity_verdict, flags,
+            total_score, calibration_mode, None, integrity_verdict, flags,
             was_offline=was_offline,
         )
 
@@ -113,14 +115,85 @@ class TrustEngine:
             "score": total_score,
             "status": status,
             "trust_qr_score": qr_score,
+            "trust_pedometer_score": pedometer_score,
+            "trust_t3_score": t3_score,
             **gps_result.get("breakdown", {}),
             "flags": flags,
             "calibration_active": calibration_mode,
-            "location_validation_valid": (
-                location_validation.get("valid", False) if location_validation else None
-            ),
             "integrity_valid": integrity_verdict.get("valid") if integrity_verdict else None,
         }
+
+    @staticmethod
+    def _evaluate_pedometer(t3_data: dict[str, Any], was_offline: bool) -> int:
+        """
+        Evaluate pedometer signal.
+        Student should have walked some steps between T-3 and Scan.
+        If delta is 0, they might be using a stationary spoofing device.
+        """
+        delta = t3_data.get("pedometer_delta")
+        if delta is None:
+            return 0
+        
+        # 10 steps minimum to avoid "STATIONARY_SCAN" flag
+        if delta < 10:
+            t3_data.setdefault("flags", []).append("STATIONARY_SCAN")
+            return 5 # Minimal points for presence but suspicious
+        
+        return 15 # Full points for verified movement
+
+    @classmethod
+    def _evaluate_t3_anchor(cls, t3_data: dict[str, Any], expected_context: dict[str, Any]) -> int:
+        """
+        Evaluate T-3 Anchor GPS.
+        The student should have been near the room at T-3.
+        """
+        t3_lat = t3_data.get("t3_lat")
+        t3_lng = t3_data.get("t3_lng")
+        
+        if t3_lat is None or t3_lng is None:
+            return 0
+            
+        dist = cls.calculate_distance(
+            t3_lat, t3_lng,
+            expected_context.get("latitude", 0),
+            expected_context.get("longitude", 0)
+        )
+        
+        # T-3 anchor should be within 100m (student arriving at classroom)
+        if dist <= 100:
+            return 10
+        else:
+            t3_data.setdefault("flags", []).append("T3_ANCHOR_MISMATCH")
+            return 0
+
+    @classmethod
+    def _evaluate_shadow_trail(cls, trail: list[dict], expected_context: dict[str, Any]) -> int:
+        """
+        Evaluate Shadow Trail (Breadcrumbs).
+        Rule: A student may walk away (e.g., restroom) but must return.
+        We evaluate the LAST coordinate in the trail.
+        If the last coordinate is inside the geofence -> Valid.
+        If the last coordinate is outside -> FRAUD.
+        """
+        if not trail:
+            return 0
+            
+        room_lat = expected_context.get("latitude")
+        room_lng = expected_context.get("longitude")
+        radius = expected_context.get("radius_meters", 50)
+        
+        if not room_lat or not room_lng:
+            return 0
+            
+        # Extract the last point closest to the session end
+        last_point = trail[-1]
+        
+        dist = cls.calculate_distance(last_point["lat"], last_point["lng"], room_lat, room_lng)
+        
+        if dist > radius * 3: # 3x buffer for general campus area return
+            return -50 # Critical penalty: Student left and never returned
+            
+        return 10 # Bonus: Student returned to the session area
 
     @staticmethod
     async def _perform_location_validation(

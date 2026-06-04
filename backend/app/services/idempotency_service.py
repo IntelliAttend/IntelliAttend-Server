@@ -39,7 +39,7 @@ import json
 import logging
 from typing import Any
 
-from app.core.redis import redis_client
+from app.core import redis as redis_core
 
 logger = logging.getLogger(__name__)
 
@@ -69,7 +69,7 @@ class IdempotencyService:
             - (False, None,   True)  → another worker is processing; caller
                                        should raise 409 RETRY_LATER.
         """
-        if redis_client is None:
+        if redis_core.redis_client is None:
             # Redis is the *only* shock-absorber for idempotency. Without it
             # we cannot guarantee exactly-once. Fail open (allow processing)
             # but log loudly so on-call SREs notice the gap.
@@ -83,7 +83,7 @@ class IdempotencyService:
         key = IdempotencyService._key(idempotency_key)
 
         # Phase 1: try to acquire the slot atomically (NX = only if not exists).
-        acquired = await redis_client.set(
+        acquired = await redis_core.redis_client.set(
             key,
             IdempotencyService.SENTINEL,
             ex=IdempotencyService.INPROGRESS_TTL_SECONDS,
@@ -93,7 +93,7 @@ class IdempotencyService:
             return True, None, False
 
         # Phase 2: someone else got here first. Read what's stored.
-        existing = await redis_client.get(key)
+        existing = await redis_core.redis_client.get(key)
         if existing == IdempotencyService.SENTINEL:
             # Another worker is actively processing — tell caller to 409.
             return False, None, True
@@ -110,7 +110,7 @@ class IdempotencyService:
                 idempotency_key,
                 existing,
             )
-            await redis_client.delete(key)
+            await redis_core.redis_client.delete(key)
             return await IdempotencyService.acquire_or_get_cached(idempotency_key)
 
     @staticmethod
@@ -121,14 +121,14 @@ class IdempotencyService:
         token expired, trust rejected). Do NOT call for 5xx — those should remain
         retryable. Use `release_on_failure` for server errors instead.
         """
-        if redis_client is None:
+        if redis_core.redis_client is None:
             return
         try:
             payload = json.dumps(response, default=str)
         except (TypeError, ValueError) as e:
             logger.error("Could not JSON-encode idempotency result for key=%s: %s", idempotency_key, e)
             return
-        await redis_client.set(
+        await redis_core.redis_client.set(
             IdempotencyService._key(idempotency_key),
             payload,
             ex=IdempotencyService.RESULT_TTL_SECONDS,
@@ -143,6 +143,6 @@ class IdempotencyService:
         deletes the IN_PROGRESS sentinel before its 30s TTL would naturally
         expire, allowing the Hive queue to retry immediately on reconnect.
         """
-        if redis_client is None:
+        if redis_core.redis_client is None:
             return
-        await redis_client.delete(IdempotencyService._key(idempotency_key))
+        await redis_core.redis_client.delete(IdempotencyService._key(idempotency_key))

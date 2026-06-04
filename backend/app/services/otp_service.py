@@ -16,7 +16,7 @@ logger = logging.getLogger(__name__)
 
 class OTPService:
     REDIS_PREFIX = "otp:auth:"
-    OTP_TTL_SECONDS = 120
+    OTP_TTL_SECONDS = 30
     MAX_ATTEMPTS = 3
 
     @staticmethod

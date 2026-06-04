@@ -26,8 +26,8 @@ from app.core.redis import redis_client
 logger = logging.getLogger(__name__)
 
 SWEEPER_LOCK_KEY = "sweeper:lifecycle:lock"
-SWEEPER_LOCK_TTL = 120
-SCAN_INTERVAL_SECONDS = 120
+SWEEPER_LOCK_TTL = 180
+SCAN_INTERVAL_SECONDS = 180
 ACTIVE_SESSION_TIMEOUT_MINUTES = 180  # 3 hours max for any active session
 SCHEDULED_STALE_MINUTES = 15  # sessions stuck in scheduled >15min past start
 IGNITING_STALE_MINUTES = 10  # sessions stuck in igniting >10min

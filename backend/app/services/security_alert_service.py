@@ -8,6 +8,7 @@ from typing import Any, Dict, Optional
 from app.core.config import settings
 from app.core.firebase import SERVER_TIMESTAMP, db
 from app.schemas.security_schema import SecurityEventCreate
+from google.cloud.firestore_v1.base_query import FieldFilter
 
 logger = logging.getLogger(__name__)
 
@@ -120,7 +121,7 @@ class SecurityAlertService:
         )
 
         if unresolved_only:
-            query = query.where("is_resolved", "==", False)
+            query = query.where(filter=FieldFilter("is_resolved", "==", False))
 
         docs = await query.limit(limit).get()
         return [{"id": d.id, **d.to_dict()} for d in docs]

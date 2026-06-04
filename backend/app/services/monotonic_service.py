@@ -33,7 +33,7 @@ from typing import Any
 
 from app.core.config import settings
 from app.core.firebase import db
-from app.core.redis import redis_client
+from app.core import redis as redis_core
 
 logger = logging.getLogger(__name__)
 
@@ -56,10 +56,10 @@ class MonotonicService:
     @staticmethod
     async def get_anchor(roll_number: str) -> dict[str, Any] | None:
         key = f"{MONOTONIC_CACHE_PREFIX}{roll_number}"
-        if redis_client:
+        if redis_core.redis_client:
             try:
                 import json
-                cached = await redis_client.get(key)
+                cached = await redis_core.redis_client.get(key)
                 if cached:
                     return json.loads(cached)
             except Exception:
@@ -74,10 +74,10 @@ class MonotonicService:
         if not anchor:
             return None
 
-        if redis_client:
+        if redis_core.redis_client:
             try:
                 import json
-                await redis_client.set(key, json.dumps(anchor), ex=86400)
+                await redis_core.redis_client.set(key, json.dumps(anchor), ex=86400)
             except Exception:
                 pass
 
@@ -88,10 +88,10 @@ class MonotonicService:
         await db.collection(KEYSTORE_COLLECTION).document(roll_number).update(
             {"monotonic_anchor": anchor}
         )
-        if redis_client:
+        if redis_core.redis_client:
             try:
                 import json
-                await redis_client.set(
+                await redis_core.redis_client.set(
                     f"{MONOTONIC_CACHE_PREFIX}{roll_number}",
                     json.dumps(anchor),
                     ex=86400,
@@ -151,7 +151,7 @@ class MonotonicService:
         server_anchor = anchor["server_time_anchor_ms"]
         mono_anchor = anchor["monotonic_anchor_ms"]
 
-        time_source = ingress_time_ms if client_timestamp_ms is None else client_timestamp_ms
+        time_source = client_timestamp_ms if was_offline else ingress_time_ms
 
         expected_server_time = server_anchor + (monotonic_timestamp_ms - mono_anchor)
         drift = abs(time_source - expected_server_time)

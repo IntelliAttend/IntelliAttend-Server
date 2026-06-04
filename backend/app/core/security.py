@@ -147,7 +147,7 @@ async def get_current_board(board_token: HTTPAuthorizationCredentials = Depends(
         # REMOVED for cost optimization (P1). verify_id_token is sufficient for signature check.
 
         # 3. Resolve board by email
-        query = db.collection("smart_boards").where("email", "==", email).limit(1)
+        query = db.collection("smart_boards").where(filter=FieldFilter("email", "==", email)).limit(1)
         docs = [d async for d in query.stream()]
 
         if not docs:

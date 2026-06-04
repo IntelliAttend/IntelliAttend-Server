@@ -11,6 +11,7 @@ from fastapi import HTTPException, status
 from app.core.config import settings
 from app.core.firebase import db
 from app.core.security import get_password_hash_async
+from google.cloud.firestore_v1.base_query import FieldFilter
 from app.services.audit_service import AuditService
 from app.services.otp_service import OTPService
 from app.utils.email_utils import send_security_alert_email
@@ -387,7 +388,7 @@ class RegistrationService:
             # 2.2 Duplicate Device Binding Check (INT-QR-IDENTITY-002)
             # Prevent one device from registering multiple accounts.
             # Same user re-registering is allowed (idempotency).
-            existing_users_query = await db.collection("users").where("device_id", "==", device_id).get()
+            existing_users_query = await db.collection("users").where(filter=FieldFilter("device_id", "==", device_id)).get()
 
             if existing_users_query:
                 existing_user = existing_users_query[0].to_dict() or {}

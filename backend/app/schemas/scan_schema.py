@@ -18,12 +18,17 @@ Trust Engine evaluation.
 from pydantic import BaseModel, Field
 
 
+class ShadowTrailPoint(BaseModel):
+    lat: float = Field(..., description="GPS latitude at this breadcrumb")
+    lng: float = Field(..., description="GPS longitude at this breadcrumb")
+    accuracy: float = Field(default=0.0, description="GPS accuracy in meters")
+    timestamp_ms: int = Field(..., description="Epoch ms when this point was recorded")
+
+
 class ScanV2Request(BaseModel):
     # Identity
-    session_id: str = Field(..., description="Active session ID")
-    student_id: str | None = Field(
-        None, description="Student roll number (resolved from JWT if omitted)"
-    )
+    student_id: str = Field(..., description="Student roll number or Firebase UID")
+    student_name: str | None = Field(None, description="Display name (optional)")
 
     # Gate 0 — Keystore Hardware Signature
     signature: str | None = Field(
@@ -49,7 +54,8 @@ class ScanV2Request(BaseModel):
     # Gate 1 — QR TOTP
     qr_token: str = Field(
         ...,
-        description="Signed timestamp payload: unix_seconds|HMAC-SHA256(session_secret, unix_seconds)",
+        description="Signed timestamp payload: unix_seconds|HMAC-SHA256(session_secret, unix_seconds) "
+        "or SmartBoard format: session_id|timestamp_ms|HMAC",
     )
 
     # Gate 2 — Hardware Integrity
@@ -80,6 +86,102 @@ class ScanV2Request(BaseModel):
     client_timestamp_ms: int | None = Field(
         None, description="Client-side capture timestamp for clock drift analysis"
     )
+
+    # Idempotency
+    client_request_id: str = Field(
+        "", description="Client-generated idempotency key (also sent as Idempotency-Key header)"
+    )
+
+    # T-3 Anchor (GPS stillness verification)
+    t3_lat: float = Field(default=0.0, description="GPS latitude recorded at T-3 minutes before scan")
+    t3_lng: float = Field(default=0.0, description="GPS longitude recorded at T-3 minutes before scan")
+    t3_acc: float = Field(default=0.0, description="GPS accuracy at T-3 minutes before scan")
+    anchor_step_count: int | None = Field(None, description="Pedometer step count at T-3 anchor time")
+    pedometer_delta: int | None = Field(None, description="Steps walked since T-3 anchor")
+    t3_timestamp_ms: int | None = Field(None, description="Epoch ms of the T-3 anchor recording")
+
+    # Shadow trail (breadcrumb GPS when student moved)
+    shadow_trail: list[ShadowTrailPoint] | None = Field(None, description="Breadcrumb GPS trail")
+
+
+class ScanV2MobileRequest(BaseModel):
+    """
+    Exact mobile app request format.
+
+    Maps mobile field names to the canonical V2 format.
+    The mobile sends qr_payload+qr_signature instead of a single qr_token,
+    and uses gps_latitude/gps_longitude instead of gps_lat/gps_lng.
+    """
+
+    student_id: str
+    student_name: str | None = None
+    session_id: str | None = None
+    qr_payload: str = Field(..., description="Raw base64 payload from QR (or full v7.0 token without IATT:: prefix)")
+    qr_signature: str | None = Field(None, description="HMAC hex signature (not needed for v7.0 — embedded in binary)")
+    gps_latitude: float = 0.0
+    gps_longitude: float = 0.0
+    gps_accuracy: float = 0.0
+    device_fingerprint: str = "unknown"
+    timestamp: int = 0
+    is_offline: bool = False
+    monotonic_timestamp: int | None = None
+    crypto_signature: str | None = Field(None, description="ECDSA signature (base64 or hex)")
+    keystore_public_key: str | None = Field(None, description="Public key DER base64")
+    nonce: str = ""
+    biometric_verified: bool = False
+    client_request_id: str = ""
+    signed_payload_string: str | None = None
+    is_v7: bool = False
+    t3_lat: float = 0.0
+    t3_lng: float = 0.0
+    t3_acc: float = 0.0
+    anchor_step_count: int | None = None
+    pedometer_delta: int | None = None
+    t3_timestamp_ms: int | None = None
+    shadow_trail: list[ShadowTrailPoint] | None = None
+
+    def to_scan_v2(self) -> "ScanV2Request":
+        """
+        Convert mobile-format request to the canonical ScanV2Request.
+
+        Handles both v6.x and v7.0 QR formats:
+        - v6.x: Combines qr_payload|qr_signature into qr_token
+        - v7.0: Passes the raw binary token as qr_token
+        """
+        if self.is_v7:
+            qr_token = self.qr_payload
+        else:
+            payload = self.qr_payload
+            sig = self.qr_signature or ""
+            qr_token = f"{payload}|{sig}" if sig else payload
+
+        return ScanV2Request(
+            student_id=self.student_id,
+            student_name=self.student_name,
+            signature=self.crypto_signature,
+            signed_payload_string=self.signed_payload_string,
+            nonce=self.nonce or None,
+            platform=None,
+            qr_token=qr_token,
+            device_fingerprint=self.device_fingerprint,
+            is_mocked=False,
+            is_rooted=False,
+            monotonic_timestamp_ms=self.monotonic_timestamp,
+            reboot_seq=None,
+            gps_lat=self.gps_latitude,
+            gps_lng=self.gps_longitude,
+            gps_accuracy=self.gps_accuracy,
+            was_offline=self.is_offline,
+            client_timestamp_ms=self.timestamp or None,
+            client_request_id=self.client_request_id,
+            t3_lat=self.t3_lat,
+            t3_lng=self.t3_lng,
+            t3_acc=self.t3_acc,
+            anchor_step_count=self.anchor_step_count,
+            pedometer_delta=self.pedometer_delta,
+            t3_timestamp_ms=self.t3_timestamp_ms,
+            shadow_trail=self.shadow_trail,
+        )
 
 
 class ScanV2Response(BaseModel):

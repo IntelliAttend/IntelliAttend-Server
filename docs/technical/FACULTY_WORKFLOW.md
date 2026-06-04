@@ -27,11 +27,13 @@ If a professor is teaching an "Extra Class" or covering for a colleague:
 *   **UI Result:** A clean list of all unique Subject/Section groups the professor is authorized to teach.
 *   **Selection:** Professor taps a cohort -> App finds the most appropriate Room -> Redirects to "Start Session".
 
-### **State 3: Session Initiation**
+### **State 3: Session Initiation (Instant Activation)**
 Once a class is selected:
 *   **API:** `POST /api/v1/faculty/start_session`
-*   **Payload:** `{ "slot_id": "..." }` or `{ "cohort_id": "..." }`
-*   **Result:** A 6-digit OTP appears on the mobile app. The professor enters this PIN on the **SmartBoard** in the room to wake it up.
+*   **Action:** Server immediately creates an **`ACTIVE`** session.
+*   **Result:** A 6-digit OTP appears on the mobile app. 
+*   **Student Impact:** Students see the "Swipe to Scan" slider **instantly**.
+*   **Finalization:** The professor enters the PIN on the **SmartBoard** to finalize the audit trail and enable QR display.
 
 ---
 

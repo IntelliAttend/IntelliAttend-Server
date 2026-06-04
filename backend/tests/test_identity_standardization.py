@@ -93,7 +93,7 @@ def _build_db_mock(
         query_mock.get = AsyncMock(return_value=existing_docs)
         query_mock.__iter__ = MagicMock(return_value=iter(existing_docs))
 
-        def mock_where(field, op, value):
+        def mock_where(*args, **kwargs):
             return query_mock
     else:
         # Default: no existing users with same device_id
@@ -101,7 +101,7 @@ def _build_db_mock(
         empty_query.docs = []
         empty_query.get = AsyncMock(return_value=[])
 
-        def mock_where(field, op, value):
+        def mock_where(*args, **kwargs):
             return empty_query
 
     # Users collection mock

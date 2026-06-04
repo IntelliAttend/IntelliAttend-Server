@@ -27,13 +27,16 @@ from fastapi import HTTPException, status
 from app.core import redis as redis_core
 from app.core.constants import SessionStatus
 from app.core.geofence import fetch_room_geofence
+from google.cloud.firestore_v1.base_query import FieldFilter
 from app.core.session_id import generate_deterministic_session_id
 
 logger = logging.getLogger(__name__)
 
 SESSION_AUTH_PREFIX = "session_auth:"
 OTP_INDEX_PREFIX = "session_auth:otp:"
-SESSION_AUTH_TTL_SECONDS = 120
+SESSION_AUTH_TTL_SECONDS = 180
+OTP_ATTEMPT_PREFIX = "otp_attempt:"
+OTP_MAX_ATTEMPTS = 5
 
 # Split-knowledge layout: the backend retains half1, the SmartBoard derives
 # half2 = HMAC-SHA256(board_hardware_id, half1) and concatenates. The final
@@ -192,38 +195,87 @@ class IgnitionService:
                 },
             )
 
-        # ── Firestore IGNITING — triggers student Firebase listener ──
-        try:
-            from app.core.firebase import SERVER_TIMESTAMP, db
+        # ── Firestore ACTIVE — triggers student "Swipe to Scan" ──
+        async def _instant_activation():
+            try:
+                from app.core.firebase import SERVER_TIMESTAMP, db
 
-            if is_precreated:
-                # Doc already exists with full metadata — just toggle status
-                await db.collection("sessions").document(session_id).update({
-                    "status": SessionStatus.IGNITING,
-                    "ignited_at": SERVER_TIMESTAMP,
-                })
-                logger.info("Firestore IGNITING toggled (precreated) for session %s", session_id)
-            else:
-                # Normal flow: create doc with geofence
-                geofence = await fetch_room_geofence(classroom_id)
-                await db.collection("sessions").document(session_id).set(
-                    {
-                        "status": SessionStatus.IGNITING,
-                        "geofence": {
-                            "lat": geofence["lat"],
-                            "lng": geofence["lng"],
-                            "radius_meters": geofence["radius"],
-                        },
-                        "ignited_at": SERVER_TIMESTAMP,
-                    },
-                    merge=True,
+                # Resolve human-readable metadata in parallel (Phase 1 enrichment)
+                course_name, faculty_name, roster_count = await _resolve_session_metadata(
+                    faculty_id=faculty_id, subject_id=subject_id, section_id=section_id,
                 )
-                logger.info("Firestore IGNITING set for session %s", session_id)
-        except Exception as e:
-            logger.warning("Failed to set IGNITING state in Firestore: %s", e)
 
-        # Dispatch OTP to faculty device (async — do not block the response)
+                geofence = precreated_geofence
+                if not geofence:
+                    geofence = await fetch_room_geofence(classroom_id)
+
+                # 1. Hydrate Thundering Bird (Redis) instantly
+                # This makes Gate B (attendance/verify) functional for students immediately.
+                # Uses smartboard_id as hardware_id fallback; Phase 2 updates if different.
+                await _hydrate_thundering_bird(
+                    session_id=session_id,
+                    session_secret_half1=session_secret_half1,
+                    hardware_id=smartboard_id,
+                    classroom_id=classroom_id,
+                    section_id=section_id,
+                    expected_count=roster_count,
+                    geofence=geofence,
+                )
+
+                # 2. Update Firestore with IGNITING state (Phase 1 — faculty swiped, OTP pending)
+                # Option A: status=igniting → students see "Warming up sensors..."
+                # Phase 2 (OTP verification) will transition to ACTIVE and broadcast.
+                # Resolve room_number from classroom for student display
+                room_number = None
+                try:
+                    from app.core.doc_cache import get_cached_doc as _g
+                    room_doc = await _g("classrooms", classroom_id)
+                    if room_doc:
+                        room_number = room_doc.get("room_number")
+                except Exception:
+                    pass
+
+                doc_data = {
+                    "session_id": session_id,
+                    "status": SessionStatus.IGNITING,
+                    "faculty_id": faculty_id,
+                    "faculty_name": faculty_name,
+                    "classroom_id": classroom_id,
+                    "room_id": classroom_id if not room_number else room_number,
+                    "section_id": section_id,
+                    "subject_id": subject_id,
+                    "subject_name": course_name,
+                    "smart_board_id": smartboard_id,
+                    "session_secret_half1": session_secret_half1,
+                    "present_count": 0,
+                    "expected_count": roster_count,
+                    "ignited_at": SERVER_TIMESTAMP,
+                    "board_connected": False,
+                    "otp_verified": False,
+                    "otp_attempt_count": 0,
+                }
+
+                if geofence.get("lat") is not None:
+                    doc_data["geofence"] = {
+                        "lat": geofence["lat"],
+                        "lng": geofence["lng"],
+                        "radius_meters": geofence["radius"],
+                    }
+
+                await db.collection("sessions").document(session_id).set(doc_data, merge=True)
+                logger.info("Firestore IGNITING set (Phase 1) for session %s", session_id)
+
+                # NOTE: No Redis publish to "student:events" here.
+                # Students must NOT be notified until OTP is verified on SmartBoard (Phase 2).
+                # Phase 2's activate_session() handles both Firestore status=active
+                # and Redis session_activated publish synchronously.
+
+            except Exception as e:
+                logger.error("Failed to perform instant activation for %s: %s", session_id, e)
+
+        # Dispatch instant activation and OTP in background — response is immediate.
         asyncio_create_task = __import__("asyncio").create_task
+        asyncio_create_task(_instant_activation())
         asyncio_create_task(_dispatch_otp(faculty_id, otp))
 
         # The OTP is included for trusted same-process callers (e.g. the
@@ -251,6 +303,14 @@ class IgnitionService:
         The board's `idle_screen._deriveSecret` performs the symmetric
         derivation locally, so neither party transmits the full secret over
         the wire.
+
+        Every OTP attempt is tracked:
+          - On success: writes otp_verified/otp_verified_at to Firestore,
+            broadcasts otp_verified WebSocket event
+          - On failure: increments otp_attempt_count, writes
+            otp_last_attempt_at to Firestore, broadcasts otp_failed
+            WebSocket event. Keys preserved for retries until
+            OTP_MAX_ATTEMPTS exhausted.
 
         Args:
             otp: 6-digit OTP from the faculty app.
@@ -304,23 +364,51 @@ class IgnitionService:
 
         auth_payload = json.loads(raw)
 
+        half1 = auth_payload["session_secret_half1"]
+        hw_id = hardware_id or board_id
+        faculty_id = auth_payload["faculty_id"]
+        classroom_id = auth_payload["classroom_id"]
+        section_id = auth_payload["section_id"]
+        subject_id = auth_payload["subject_id"]
+
         # Defense in depth: re-verify the OTP from the payload. The index
         # match alone is not authoritative — a stale index key from a prior
         # session reuse could in theory survive past payload eviction.
         stored_otp = auth_payload.get("otp")
         if not stored_otp or stored_otp != otp:
-            pipe = redis_core.redis_client.pipeline()
-            pipe.delete(_auth_key(session_id))
-            pipe.delete(_otp_index_key(otp))
-            await pipe.execute()
-            logger.warning("OTP mismatch on activation: session=%s board=%s", session_id, board_id)
+            # Track this failure — increment Redis counter, write to Firestore,
+            # broadcast to faculty. Do NOT delete auth keys yet — allow retries.
+            attempt_count = await _track_otp_failure(session_id, board_id, auth_payload)
+            logger.warning(
+                "OTP mismatch: session=%s board=%s attempt=%d/%d",
+                session_id, board_id, attempt_count, OTP_MAX_ATTEMPTS,
+            )
+
+            if attempt_count >= OTP_MAX_ATTEMPTS:
+                # Exhausted — delete keys, faculty must re-swipe
+                await redis_core.redis_client.delete(_auth_key(session_id))
+                await redis_core.redis_client.delete(_otp_index_key(otp))
+                raise HTTPException(
+                    status_code=status.HTTP_401_UNAUTHORIZED,
+                    detail={
+                        "error_code": "OTP_EXHAUSTED",
+                        "message": "Maximum OTP attempts exceeded. Please start a new session.",
+                        "retries_remaining": 0,
+                        "max_attempts": OTP_MAX_ATTEMPTS,
+                    },
+                )
+
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
                 detail={
                     "error_code": "OTP_MISMATCH",
-                    "message": "Invalid OTP. Ask the faculty to start a new session.",
+                    "message": f"Invalid OTP. {OTP_MAX_ATTEMPTS - attempt_count} attempt(s) remaining.",
+                    "retries_remaining": OTP_MAX_ATTEMPTS - attempt_count,
+                    "max_attempts": OTP_MAX_ATTEMPTS,
                 },
             )
+
+        # ── OTP Verified! ─────────────────────────────────────────────
 
         expected_board = auth_payload.get("smartboard_id")
         if expected_board and expected_board != board_id:
@@ -342,60 +430,96 @@ class IgnitionService:
         pipe.delete(_otp_index_key(otp))
         await pipe.execute()
 
-        half1 = auth_payload["session_secret_half1"]
-        hw_id = hardware_id or board_id
-        faculty_id = auth_payload["faculty_id"]
-        classroom_id = auth_payload["classroom_id"]
-        section_id = auth_payload["section_id"]
-        subject_id = auth_payload["subject_id"]
+        # Mark OTP verified in Firestore + broadcast to faculty
+        await _mark_otp_verified(session_id, auth_payload)
 
-        # Enrichment for the SmartBoard UI. These reads are best-effort —
-        # if Firestore is slow we still return the activation success.
+        # Enrichment for the SmartBoard UI. These reads are best-effort.
         course_name, faculty_name, roster_count = await _resolve_session_metadata(
             faculty_id=faculty_id, subject_id=subject_id, section_id=section_id,
         )
 
-        # Background tasks: for pre-created sessions, use lightweight path
-        # (status toggle + hydrate session:{id} HSET with ignition-generated half1).
-        # For ad-hoc sessions, full post-activation work (doc creation + hydration).
-        asyncio_create_task = __import__("asyncio").create_task
-        is_precreated = auth_payload.get("_precreated", False)
+        # ── SYNCHRONOUS: Update Firestore to ACTIVE (student trigger) ──
+        # This is the critical path — students see swipe-to-scan when
+        # status becomes active. Must succeed before returning to SmartBoard.
+        max_retries = 3
+        for attempt in range(max_retries):
+            try:
+                from app.core.firebase import SERVER_TIMESTAMP as _STS
+                from app.core.firebase import db as _db
+                await _db.collection("sessions").document(session_id).set({
+                    "smart_board_id": board_id,
+                    "status": SessionStatus.ACTIVE,
+                    "board_connected": True,
+                    "qr_rendered": True,
+                    "activated_at": _STS,
+                }, merge=True)
+                break
+            except Exception as e:
+                if attempt == max_retries - 1:
+                    logger.error(
+                        "Failed to update status=active for session %s after %d retries: %s",
+                        session_id, max_retries, e,
+                    )
+                    raise HTTPException(
+                        status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                        detail={
+                            "error_code": "ACTIVATION_FAILED",
+                            "message": "Failed to activate session. Please retry.",
+                        },
+                    )
+                logger.warning(
+                    "Retry %d/%d updating status=active for session %s: %s",
+                    attempt + 1, max_retries, session_id, e,
+                )
+                await __import__("asyncio").sleep(0.1 * (attempt + 1))
 
-        if is_precreated:
-            precreated_geofence = auth_payload.get("_precreated_geofence")
-            asyncio_create_task(
-                _lightweight_activation(
-                    session_id=session_id,
-                    faculty_id=faculty_id,
-                    classroom_id=classroom_id,
-                    board_id=board_id,
-                    hw_id=hw_id,
-                    half1=half1,
-                    section_id=section_id,
-                    roster_count=roster_count,
-                    geofence=precreated_geofence,
+        logger.info("Session %s → ACTIVE (Phase 2) on SmartBoard %s", session_id, board_id)
+
+        # ── SYNCHRONOUS: Publish session_activated to Redis for SSE subscribers ──
+        try:
+            from app.core.redis import redis_client as _redis_c
+            if _redis_c:
+                payload = json.dumps({
+                    "event": "session_activated",
+                    "session_id": session_id,
+                    "section_id": section_id,
+                    "status": SessionStatus.ACTIVE,
+                    "subject_id": subject_id,
+                    "timestamp": datetime.now(UTC).isoformat(),
+                })
+                await _redis_c.publish("student:events", payload)
+        except Exception as pub_err:
+            logger.warning("Redis publish session_activated failed: %s", pub_err)
+
+        # ── BACKGROUND: Non-critical tasks (faculty presence, Redis hydration, WebSocket) ──
+        async def _background_post_activation():
+            try:
+                await _mark_faculty_present(session_id, faculty_id, classroom_id)
+
+                from app.core.redis import redis_client as _r
+                if _r:
+                    await _r.hset(f"session:{session_id}", "hardware_id", hw_id)
+                    await _r.set(f"board:session:{board_id}", session_id, ex=7200)
+
+                from app.services.websocket_manager import manager
+                await manager.broadcast_to_room(
+                    room_id=f"session_{session_id}",
+                    message={
+                        "type": "session_activated",
+                        "session_id": session_id,
+                        "status": SessionStatus.ACTIVE,
+                        "timestamp": __import__("datetime").datetime.now(UTC).isoformat(),
+                    },
                 )
-            )
-        else:
-            asyncio_create_task(
-                _post_activation_work(
-                    session_id=session_id,
-                    session_secret_half1=half1,
-                    faculty_id=faculty_id,
-                    classroom_id=classroom_id,
-                    section_id=section_id,
-                    subject_id=subject_id,
-                    device_id=hw_id,
-                    board_id=board_id,
-                    roster_count=roster_count,
-                    faculty_name=faculty_name,
-                    course_name=course_name,
-                )
-            )
+            except Exception as e:
+                logger.warning("Background post-activation failed for %s: %s", session_id, e)
+
+        asyncio_create_task = __import__("asyncio").create_task
+        asyncio_create_task(_background_post_activation())
 
         logger.info(
-            "Session activated: %s faculty=%s board=%s (precreated=%s)",
-            session_id, faculty_id, board_id, is_precreated,
+            "Session activation finalized: %s faculty=%s board=%s",
+            session_id, faculty_id, board_id,
         )
 
         return {
@@ -481,7 +605,7 @@ async def _resolve_session_metadata(
                 if cached:
                     roster_count = int(cached)
                     return
-            count_result = await db.collection("students").where("section_id", "==", section_id).count().get()
+            count_result = await db.collection("students").where(filter=FieldFilter("section_id", "==", section_id)).count().get()
             if count_result:
                 roster_count = int(count_result[0][0].value)
         except Exception as e:
@@ -490,136 +614,6 @@ async def _resolve_session_metadata(
     await asyncio.gather(_fetch_subject(), _fetch_faculty(), _fetch_roster_count())
 
     return course_name, faculty_name, roster_count
-
-
-async def _lightweight_activation(
-    session_id: str,
-    faculty_id: str,
-    classroom_id: str,
-    board_id: str,
-    hw_id: str,
-    half1: str,
-    section_id: str,
-    roster_count: int,
-    geofence: dict | None = None,
-) -> None:
-    """Background work for pre-created sessions.
-
-    The Firestore doc + Redis caches (roster, devices) were created by
-    WarmingService, but the session:{id} HSET (which requires half1)
-    was deliberately skipped. We create it now:
-      1. Mark faculty presence (audit trail)
-      2. Toggle status from SCHEDULED → ACTIVE
-      3. Hydrate session:{id} HSET with half1 + geofence + roster metadata
-    """
-    await _mark_faculty_present(session_id, faculty_id, classroom_id)
-
-    try:
-        from app.core.firebase import SERVER_TIMESTAMP, db
-
-        await db.collection("sessions").document(session_id).update({
-            "status": "active",
-            "smart_board_id": board_id,
-            "activated_at": SERVER_TIMESTAMP,
-        })
-        from app.core.redis import redis_client as board_redis
-        if board_redis:
-            try:
-                await board_redis.set(
-                    f"board:session:{board_id}",
-                    json.dumps({"session_id": session_id, "status": "active"}),
-                    ex=7200,
-                )
-            except Exception:
-                pass
-        logger.info(
-            "Lightweight activation: session %s toggled ACTIVE (faculty=%s, board=%s)",
-            session_id, faculty_id, board_id,
-        )
-    except Exception as e:
-        logger.warning("Lightweight activation: Firestore update failed for %s: %s", session_id, e)
-
-    # Hydrate session:{id} HSET with the ignition-generated half1
-    # (WarmingService skipped this to avoid pre-generating the secret)
-    await _hydrate_thundering_bird(
-        session_id=session_id,
-        session_secret_half1=half1,
-        hardware_id=hw_id,
-        classroom_id=classroom_id,
-        section_id=section_id,
-        expected_count=roster_count,
-        geofence=geofence,
-    )
-
-
-async def _post_activation_work(
-    session_id: str,
-    session_secret_half1: str,
-    faculty_id: str,
-    classroom_id: str,
-    section_id: str,
-    subject_id: str,
-    device_id: str,
-    board_id: str,
-    roster_count: int,
-    faculty_name: str,
-    course_name: str,
-) -> None:
-    """Background tasks that run after successful OTP verification.
-
-    Fire-and-forget — the Sentinel already has its half1. If any task fails
-    it logs but does not revert the activation.
-
-    Fetches the classroom geofence ONCE and flattens it into BOTH the
-    Firestore ActiveSession document (for the mobile "Bouncer") and the
-    Redis HSET (for the server-side Trust Engine hot path).
-
-    All three post-activation tasks run in parallel via asyncio.gather
-    instead of sequentially, preventing faculty-presence writes from
-    blocking the ActiveSessions write and Redis hydration.
-    """
-    import asyncio
-
-    from app.core.redis import redis_client
-
-    geofence = await fetch_room_geofence(classroom_id)
-
-    tasks = [
-        _mark_faculty_present(session_id, faculty_id, classroom_id),
-        _activate_firestore_session(
-            session_id=session_id,
-            session_secret_half1=session_secret_half1,
-            faculty_id=faculty_id,
-            faculty_name=faculty_name,
-            classroom_id=classroom_id,
-            section_id=section_id,
-            subject_id=subject_id,
-            subject_name=course_name,
-            device_id=device_id,
-            roster_count=roster_count,
-            geofence_lat=geofence["lat"],
-            geofence_lng=geofence["lng"],
-            geofence_radius=geofence["radius"],
-        ),
-        _hydrate_thundering_bird(
-            session_id, session_secret_half1, device_id, classroom_id, section_id, roster_count,
-            geofence=geofence,
-        ),
-    ]
-    results = await asyncio.gather(*tasks, return_exceptions=True)
-    for result in results:
-        if isinstance(result, Exception):
-            logger.error("Post-activation task failed for %s: %s", session_id, result)
-
-    if redis_client:
-        try:
-            await redis_client.set(
-                f"board:session:{board_id}",
-                session_id,
-                ex=7200,
-            )
-        except Exception as e:
-            logger.warning("Failed to set board:session mapping for %s: %s", board_id, e)
 
 
 async def _mark_faculty_present(
@@ -649,60 +643,101 @@ async def _mark_faculty_present(
     logger.info("Faculty presence recorded: %s in session %s", faculty_id, session_id)
 
 
-async def _activate_firestore_session(
+async def _track_otp_failure(
     session_id: str,
-    session_secret_half1: str,
-    faculty_id: str,
-    faculty_name: str,
-    classroom_id: str,
-    section_id: str,
-    subject_id: str,
-    subject_name: str,
-    device_id: str,
-    roster_count: int,
-    geofence_lat: float | None = None,
-    geofence_lng: float | None = None,
-    geofence_radius: int = 40,
+    board_id: str,
+    auth_payload: dict,
+) -> int:
+    """Track an OTP verification failure.
+
+    Increments Redis OTP attempt counter, writes attempt metadata to Firestore,
+    and broadcasts an otp_failed WebSocket event to the session room so the
+    faculty app can show real-time feedback.
+
+    Returns the current attempt count (1-indexed).
+    """
+    from app.core.firebase import SERVER_TIMESTAMP, db
+    from app.core.redis import redis_client as redis_c
+
+    attempt_key = f"{OTP_ATTEMPT_PREFIX}{session_id}"
+    attempt_count = 0
+
+    if redis_c:
+        try:
+            attempt_count = await redis_c.incr(attempt_key)
+            if attempt_count == 1:
+                await redis_c.expire(attempt_key, SESSION_AUTH_TTL_SECONDS)
+        except Exception as e:
+            logger.warning("Failed to increment OTP attempt counter: %s", e)
+
+    # Write attempt metadata to Firestore
+    try:
+        await db.collection("sessions").document(session_id).update({
+            "otp_attempt_count": attempt_count,
+            "otp_last_attempt_at": SERVER_TIMESTAMP,
+            "otp_last_attempt_board": board_id,
+        })
+    except Exception as e:
+        logger.warning("Failed to write OTP attempt to Firestore: %s", e)
+
+    # Broadcast otp_failed WebSocket event to session room
+    try:
+        from app.services.websocket_manager import manager
+        await manager.broadcast_to_room(
+            room_id=f"session_{session_id}",
+            message={
+                "type": "otp_failed",
+                "session_id": session_id,
+                "attempt_count": attempt_count,
+                "retries_remaining": max(0, OTP_MAX_ATTEMPTS - attempt_count),
+                "max_attempts": OTP_MAX_ATTEMPTS,
+                "timestamp": datetime.now(UTC).isoformat(),
+            },
+        )
+        logger.info("WebSocket otp_failed broadcast for %s (attempt %d)", session_id, attempt_count)
+    except Exception as ws_err:
+        logger.warning("WebSocket otp_failed broadcast failed: %s", ws_err)
+
+    return attempt_count
+
+
+async def _mark_otp_verified(
+    session_id: str,
+    auth_payload: dict,
 ) -> None:
-    """Write the ActiveSessions read-model that the SmartBoard, Student, and
-    Faculty apps all subscribe to.
+    """Mark OTP as verified in Firestore and notify the faculty app.
 
-    Includes the ``geofence`` sub-object (``lat``, ``lng``, ``radius_meters``)
-    so the student mobile app can run client-side distance checks (the "Bouncer")
-    the moment the Firestore snapshot fires, without a secondary query.
-
-    Only half1 lives in Firestore — never the full secret. Half1 is enough for
-    the SmartBoard to re-derive the full secret on its own; nobody else needs it.
+    Writes otp_verified/otp_verified_at to the session document and broadcasts
+    an otp_verified WebSocket event so the faculty attendance code screen can
+    show "Board Connected ✓".
     """
     from app.core.firebase import SERVER_TIMESTAMP, db
 
-    doc = {
-        "session_id": session_id,
-        "status": "active",
-        "faculty_id": faculty_id,
-        "faculty_name": faculty_name,
-        "classroom_id": classroom_id,
-        "section_id": section_id,
-        "class_id": section_id,  # LEGACY BRIDGE: remove when Mobile v2 ships
-        "subject_id": subject_id,
-        "subject_name": subject_name,
-        "smart_board_id": device_id,
-        "session_secret_half1": session_secret_half1,
-        "present_count": 0,
-        "expected_count": roster_count,
-        "rotation_sequence": 0,
-        "ignited_at": SERVER_TIMESTAMP,
-    }
+    try:
+        await db.collection("sessions").document(session_id).update({
+            "otp_verified": True,
+            "otp_verified_at": SERVER_TIMESTAMP,
+            "board_connected": True,
+        })
+        logger.info("OTP verified and written to Firestore: session=%s", session_id)
+    except Exception as e:
+        logger.warning("Failed to write OTP verified to Firestore: %s", e)
 
-    if geofence_lat is not None and geofence_lng is not None:
-        doc["geofence"] = {
-            "lat": geofence_lat,
-            "lng": geofence_lng,
-            "radius_meters": geofence_radius,
-        }
-
-    await db.collection("sessions").document(session_id).set(doc, merge=True)
-    logger.info("Firestore ActiveSession updated: %s (geofence=%s)", session_id, "set" if "geofence" in doc else "unavailable")
+    # Broadcast otp_verified WebSocket event to session room (faculty listens)
+    try:
+        from app.services.websocket_manager import manager
+        await manager.broadcast_to_room(
+            room_id=f"session_{session_id}",
+            message={
+                "type": "otp_verified",
+                "session_id": session_id,
+                "status": SessionStatus.ACTIVE,
+                "timestamp": datetime.now(UTC).isoformat(),
+            },
+        )
+        logger.info("WebSocket otp_verified broadcast for %s", session_id)
+    except Exception as ws_err:
+        logger.warning("WebSocket otp_verified broadcast failed: %s", ws_err)
 
 
 async def _hydrate_thundering_bird(
@@ -801,7 +836,7 @@ async def _hydrate_thundering_bird(
 
         if not roster:
             from app.core.firebase import db
-            async for doc in db.collection("students").where("section_id", "==", section_id).stream():
+            async for doc in db.collection("students").where(filter=FieldFilter("section_id", "==", section_id)).stream():
                 roster.add(doc.id)
             
             if roster:
@@ -831,7 +866,7 @@ async def _hydrate_thundering_bird(
 
         if not device_map:
             from app.core.firebase import db
-            async for doc in db.collection("users").where("section_id", "==", section_id).stream():
+            async for doc in db.collection("users").where(filter=FieldFilter("section_id", "==", section_id)).stream():
                 data = doc.to_dict()
                 device_id = data.get("device_id") or data.get("deviceId")
                 if device_id:

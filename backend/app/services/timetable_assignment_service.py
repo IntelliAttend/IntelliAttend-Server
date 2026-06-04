@@ -33,10 +33,8 @@ class TimetableAssignmentService:
 
     @staticmethod
     async def get_by_id(assignment_id: str) -> dict[str, Any] | None:
-        doc = await db.collection(TimetableAssignmentService.COLLECTION).document(assignment_id).get()
-        if doc.exists:
-            return TimetableAssignmentService._doc_to_dict(doc)
-        return None
+        from app.core.doc_cache import get_cached_doc
+        return await get_cached_doc(TimetableAssignmentService.COLLECTION, assignment_id)
 
     @staticmethod
     async def find(

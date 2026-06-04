@@ -11,6 +11,7 @@ from fastapi import HTTPException, status
 from opentelemetry import trace
 
 from app.core.config import settings
+from app.core.firebase import SERVER_TIMESTAMP
 from app.repositories.attendance_repository import AttendanceRepository
 from app.services.anomaly_detection_service import AnomalyDetectionService
 
@@ -152,21 +153,10 @@ class AttendanceService:
         is_offline: bool = False,
         integrity_verdict: dict[str, Any] | None = None,
         firebase_uid: str | None = None,
+        t3_data: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         """
-        Create attendance record in the database.
-
-        Args:
-            student_id: Unique student identifier.
-            session: Session metadata dictionary.
-            trust_result: Result from TrustEngine evaluation.
-            location_data: raw sensor data (GPS, Wi-Fi, BLE).
-            device_fid: Device hardware fingerprint.
-            is_offline: Whether this is an offline sync event.
-            integrity_verdict: Play Integrity validation result.
-
-        Returns:
-            The created attendance record with generated ID.
+        Create attendance record in the database with v7.0 signals.
         """
         # Run Anomaly Detection (AI Heuristics)
         with tracer.start_as_current_span("anomaly_detection_analysis"):
@@ -192,8 +182,6 @@ class AttendanceService:
 
         # ----------------------------------------------------------------
         # Automated Action Engine — converts flags into enforcement
-        # Runs in the background so it never adds latency to the response.
-        # Requires firebase_uid to set the user-level Redis kill switch.
         # ----------------------------------------------------------------
         if anomaly_flags and firebase_uid:
             from app.services.suspicious_user_action_service import SuspiciousUserActionService
@@ -207,29 +195,33 @@ class AttendanceService:
                     role="student",
                 )
             )
-        elif anomaly_flags and not firebase_uid:
-            logger.warning(
-                "Action Engine skipped for student=%s: firebase_uid not provided. "
-                "Pass firebase_uid to record_attendance() to enable automated enforcement.",
-                student_id,
-            )
 
         attendance_data = {
             "student_id": student_id,
             "session_id": session["id"],
-            "faculty_id": session.get("faculty_id"),  # CRITICAL for Security Rules
+            "faculty_id": session.get("faculty_id"),
             "status": attendance_status,
             "trust_score": trust_result["score"],
             "trust_qr_score": trust_result.get("trust_qr_score", 0),
             "trust_gps_score": trust_result.get("trust_gps_score", 0),
-            "trust_gps_distance": trust_result.get("trust_gps_distance"),
+            "trust_pedometer_score": trust_result.get("trust_pedometer_score", 0),
+            "trust_t3_score": trust_result.get("trust_t3_score", 0),
             "trust_flags": trust_flags,
             "device_fid": device_fid,
-            "location_validation_valid": trust_result.get("location_validation_valid"),
             "is_offline": is_offline,
-            "integrity_valid": integrity_verdict.get("valid") if integrity_verdict else None,
-            "integrity_verdict": integrity_verdict.get("verdict") if integrity_verdict else None,
+            "marked_at": SERVER_TIMESTAMP,
         }
+
+        if t3_data:
+            attendance_data.update({
+                "t3_lat": t3_data.get("t3_lat"),
+                "t3_lng": t3_data.get("t3_lng"),
+                "t3_acc": t3_data.get("t3_acc"),
+                "pedometer_delta": t3_data.get("pedometer_delta"),
+                "anchor_step_count": t3_data.get("anchor_step_count"),
+                "t3_timestamp_ms": t3_data.get("t3_timestamp_ms"),
+                "shadow_trail": t3_data.get("shadow_trail"),
+            })
 
         if location_data:
             gps = location_data.get("gps", {})
@@ -242,12 +234,9 @@ class AttendanceService:
             )
 
         with tracer.start_as_current_span("db_create_attendance_record"):
-            # 1. Persistent Audit (Historical Record)
             record_id = await self.attendance_repo.create_attendance_record(attendance_data)
 
-            # 2. REACTIVE UI NOTIFICATION VIA WEBSOCKET (Zero-Cost, P0)
-            # REMOVED ActiveSessions/{id}/attendees subcollection write for cost optimization.
-            # Using WebSocket broadcast instead to update SmartBoard/Mobile in real-time.
+            # WebSocket broadcast
             session_id = session["id"]
             try:
                 from app.services.websocket_manager import manager
@@ -346,7 +335,7 @@ class AttendanceService:
             "session_coords": {
                 "latitude": cache_data.get("latitude"),
                 "longitude": cache_data.get("longitude"),
-                "radius_meters": cache_data.get("radius_meters", 50),
+                "radius_meters": cache_data.get("radius_meters", 200),
                 "campus_id": cache_data.get("campus_id"),
                 "block_id": cache_data.get("block_id"),
                 "floor_id": cache_data.get("floor_id"),
@@ -582,6 +571,7 @@ class AttendanceService:
         integrity_verdict: dict[str, Any] | None = None,
         ingress_timestamp: float | None = None,
         firebase_uid: str | None = None,
+        t3_data: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         """
         Unified entry point following the 5-step Silver Bullet workflow.
@@ -602,15 +592,14 @@ class AttendanceService:
             ingress_timestamp=ingress_timestamp,
         )
 
-        # RECORD (Synchronous for now to maintain API compatibility,
-        # but refactored internal logic will be called)
+        # RECORD
         session = await self.session_service.get_and_verify_session_for_attendance(
             session_id, scan_timestamp, is_offline
         )
 
         geo = session.get("geofence") or {}
         trust_result = await self.trust_engine.evaluate_trust(
-            qr_valid=True,  # Proved by fast_check
+            qr_valid=True,
             proximity_data=location_data or {},
             expected_context={
                 "room_id": fast_check["room_id"],
@@ -618,6 +607,8 @@ class AttendanceService:
                 "longitude": geo.get("lng") or session.get("expected_longitude"),
             },
             integrity_verdict=integrity_verdict,
+            was_offline=is_offline,
+            t3_data=t3_data,
         )
 
         return await self.record_attendance(
@@ -629,4 +620,5 @@ class AttendanceService:
             integrity_verdict=integrity_verdict,
             device_fid=device_id,
             firebase_uid=firebase_uid,
+            t3_data=t3_data,
         )

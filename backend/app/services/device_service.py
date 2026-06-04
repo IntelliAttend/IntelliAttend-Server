@@ -6,6 +6,8 @@ Standardized for production usage across all portals.
 import logging
 from datetime import datetime
 
+from google.cloud.firestore_v1.base_query import FieldFilter
+
 logger = logging.getLogger(__name__)
 
 from app.repositories.user_repository import StudentRepository
@@ -328,7 +330,7 @@ class DeviceService:
         # Fetch device change requests
         change_requests = (
             db.collection("device_change_requests")
-            .where("student_id", "==", student_id)
+            .where(filter=FieldFilter("student_id", "==", student_id))
             .order_by("requested_at", direction="DESCENDING")
             .stream()
         )
@@ -351,8 +353,8 @@ class DeviceService:
         # Fetch security audit events for this student
         audit_logs = (
             db.collection("security_audit_log")
-            .where("student_id", "==", student_id)
-            .where("event_type", "in", ["DEVICE_CHANGE_APPROVED", "DEVICE_CHANGE_REJECTED", "DEVICE_MISMATCH"])
+            .where(filter=FieldFilter("student_id", "==", student_id))
+            .where(filter=FieldFilter("event_type", "in", ["DEVICE_CHANGE_APPROVED", "DEVICE_CHANGE_REJECTED", "DEVICE_MISMATCH"]))
             .order_by("timestamp", direction="DESCENDING")
             .limit(50)
             .stream()

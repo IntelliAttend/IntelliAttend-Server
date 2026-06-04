@@ -3,6 +3,7 @@ from datetime import datetime, timezone, timedelta
 
 from fastapi import HTTPException, status
 from google.cloud import firestore
+from google.cloud.firestore_v1.base_query import FieldFilter
 
 from app.core.firebase import db
 from app.core.security import create_access_token, decode_token
@@ -133,7 +134,7 @@ class AccountableDeviceService:
         board_data = alias_doc.to_dict()
         
         # 3. Prevent duplicate hardware binding
-        hw_query = db.collection(AccountableDeviceService.COLLECTION_NAME).where("hardware_id", "==", hardware_id).limit(1)
+        hw_query = db.collection(AccountableDeviceService.COLLECTION_NAME).where(filter=FieldFilter("hardware_id", "==", hardware_id)).limit(1)
         hw_docs = [d async for d in hw_query.stream()]
         
         if hw_docs:

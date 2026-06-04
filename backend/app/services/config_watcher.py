@@ -20,8 +20,8 @@ _config_lock = asyncio.Lock()
 _watch = None
 
 DEFAULT_TRUST_CONFIG = {
-    "gps_geofence_radius_meters": 50,
-    "gps_max_accuracy_meters": 50,
+    "gps_geofence_radius_meters": 200,
+    "gps_max_accuracy_meters": 200,
     "trust_score_accept": 60,
     "trust_score_flag": 40,
     "require_gps": True,
