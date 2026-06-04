@@ -1,14 +1,17 @@
+const path = require('path');
+const projectRoot = path.resolve(__dirname);
+
 module.exports = {
   apps: [
     {
       name: 'spatial-auth',
-      script: './start.sh',
+      script: path.join(projectRoot, 'backend', 'start.sh'),
       interpreter: '/bin/bash',
-      cwd: './backend',
+      cwd: path.join(projectRoot, 'backend'),
       watch: false,
-      error_file: './logs/err.log',
-      out_file: './logs/out.log',
-      log_file: './logs/combined.log',
+      error_file: path.join(projectRoot, 'backend', 'logs', 'err.log'),
+      out_file: path.join(projectRoot, 'backend', 'logs', 'out.log'),
+      log_file: path.join(projectRoot, 'backend', 'logs', 'combined.log'),
       time: true,
       env: {
         ENVIRONMENT: 'development',
