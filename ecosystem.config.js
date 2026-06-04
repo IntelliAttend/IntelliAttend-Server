@@ -15,7 +15,7 @@ module.exports = {
         PORT: 8000
       },
       env_production: {
-        ENVIRONMENT: 'production',
+        ENVIRONMENT: 'staging',
         PORT: 8000
       }
     }

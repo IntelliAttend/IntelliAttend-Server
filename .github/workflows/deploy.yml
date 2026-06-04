@@ -34,6 +34,10 @@ jobs:
           source venv/bin/activate
           PYTHONPATH=. pytest
 
-      - name: Zero-Downtime Reload
+      - name: Sync to project dir & restart
         run: |
+          rsync -a --delete --exclude='.env' --exclude='venv' --exclude='firebase-credentials.json' --exclude='__pycache__' --exclude='.git' --exclude='*.pyc' ${GITHUB_WORKSPACE}/ ~/projects/IntelliAttend-Server/
+          cd ~/projects/IntelliAttend-Server/backend
+          source venv/bin/activate
+          pip install -r requirements.txt -q
           pm2 reload spatial-auth --update-env || pm2 start ecosystem.config.js

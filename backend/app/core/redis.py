@@ -33,6 +33,8 @@ async def init_redis():
             max_connections=20,
             retry_on_timeout=True,
             socket_keepalive=True,
+            socket_timeout=30,
+            socket_connect_timeout=10,
             health_check_interval=30,
         )
         # Test connection

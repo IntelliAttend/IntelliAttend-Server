@@ -84,5 +84,6 @@ EOF
 export GRPC_ENABLE_FORK_SUPPORT=1
 
 # 2. Production-ready: Gunicorn with Uvicorn workers.
-# 3. Scaling factor: 1 worker (Optimized for local dev/testing to prevent scheduler duplication)
-exec python -m gunicorn main:app -w 1 -k uvicorn.workers.UvicornWorker --bind 0.0.0.0:8000 --timeout 120
+# 3. Scaling factor: 1 worker (queue-based architecture: CommitQueue, AuditWorker, BoardWorker
+#    all use blocking BRPOP on Redis, so multiple workers would duplicate/contend)
+exec python -m gunicorn main:app -w 1 -k uvicorn.workers.UvicornWorker --bind 0.0.0.0:8000 --timeout 120 --backlog 2048
