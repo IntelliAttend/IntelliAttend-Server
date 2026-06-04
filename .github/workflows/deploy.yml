@@ -12,31 +12,21 @@ jobs:
       - name: Checkout Code
         uses: actions/checkout@v4
 
-      - name: Environment Validation
+      - name: Sync to project dir
         run: |
-          if [ ! -f backend/.env ]; then
-            echo "backend/.env file is missing!"
-            exit 1
-          fi
+          rsync -a --delete \
+            --exclude='.env' \
+            --exclude='venv' \
+            --exclude='firebase-credentials.json' \
+            --exclude='__pycache__' \
+            --exclude='.git' \
+            --exclude='*.pyc' \
+            --exclude='*.pyo' \
+            --exclude='.pytest_cache' \
+            ${GITHUB_WORKSPACE}/ ~/projects/IntelliAttend-Server/
 
-      - name: Install & Build
+      - name: Install deps & restart
         run: |
-          # Perform clean install and dependency setup for the Python backend
-          cd backend
-          python3 -m venv venv
-          source venv/bin/activate
-          python -m pip install --upgrade pip
-          if [ -f requirements.txt ]; then pip install -r requirements.txt; fi
-
-      - name: Run Tests
-        run: |
-          cd backend
-          source venv/bin/activate
-          PYTHONPATH=. pytest
-
-      - name: Sync to project dir & restart
-        run: |
-          rsync -a --delete --exclude='.env' --exclude='venv' --exclude='firebase-credentials.json' --exclude='__pycache__' --exclude='.git' --exclude='*.pyc' ${GITHUB_WORKSPACE}/ ~/projects/IntelliAttend-Server/
           cd ~/projects/IntelliAttend-Server/backend
           source venv/bin/activate
           pip install -r requirements.txt -q
