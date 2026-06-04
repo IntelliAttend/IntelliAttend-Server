@@ -30,4 +30,5 @@ jobs:
           cd ~/projects/IntelliAttend-Server/backend
           source venv/bin/activate
           pip install -r requirements.txt -q
-          pm2 reload spatial-auth --update-env || pm2 start ecosystem.config.js
+          cd ..
+          pm2 restart spatial-auth --update-env || pm2 start ecosystem.config.js
