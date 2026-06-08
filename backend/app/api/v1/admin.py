@@ -6,9 +6,10 @@ import logging
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException
+from google.cloud.firestore_v1.base_query import FieldFilter
 
 from app.core.constants import SessionStatus
-from app.core.security import get_current_user
+from app.core.security import get_current_user, role_checker
 from app.schemas.admin_schema import (
     AcademicAssignmentRequest,
     BlockCreate,
@@ -28,6 +29,7 @@ from app.schemas.admin_schema import (
 )
 from app.schemas.auth_schema import UserProfile
 from app.schemas.security_schema import (
+    AccountRecoveryRequest,
     AdminPasswordResetRequest,
     ForceClearRequest,
     RevokeDeviceRequest,
@@ -36,14 +38,16 @@ from app.schemas.security_schema import (
 from app.services.admin_service import AdminService
 from app.services.auth_service import AuthService  # For role checking if needed
 from app.services.key_manager_service import KeyManagerService
-from google.cloud.firestore_v1.base_query import FieldFilter
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
 
 
 @router.post("/institutions", response_model=dict[str, str])
-async def onboard_institution(data: InstitutionOnboarding):
+async def onboard_institution(
+    data: InstitutionOnboarding,
+    current_user: UserProfile = Depends(role_checker(["super_admin"])),
+):
     """Register a new institution (creates a campus)"""
     try:
         inst_id = await AdminService.onboard_institution(data)
@@ -53,7 +57,10 @@ async def onboard_institution(data: InstitutionOnboarding):
 
 
 @router.post("/departments", response_model=dict[str, str])
-async def create_department(dept: DepartmentCreate):
+async def create_department(
+    dept: DepartmentCreate,
+    current_user: UserProfile = Depends(role_checker(["admin", "super_admin"])),
+):
     """Register a new department"""
     try:
         dept_id = await AdminService.create_department(dept)
@@ -63,14 +70,20 @@ async def create_department(dept: DepartmentCreate):
 
 
 @router.get("/departments", response_model=list[DepartmentResponse])
-async def list_departments(institution_id: str | None = None):
+async def list_departments(
+    institution_id: str | None = None,
+    current_user: UserProfile = Depends(role_checker(["admin", "super_admin"])),
+):
     """List all departments"""
     departments = await AdminService.list_departments(institution_id)
     return departments
 
 
 @router.post("/students", response_model=dict[str, str])
-async def onboard_student(data: StudentOnboarding):
+async def onboard_student(
+    data: StudentOnboarding,
+    current_user: UserProfile = Depends(role_checker(["admin", "super_admin"])),
+):
     """Onboard a student and create auth record"""
     try:
         roll_number = await AdminService.onboard_student(data)
@@ -80,7 +93,10 @@ async def onboard_student(data: StudentOnboarding):
 
 
 @router.post("/faculty", response_model=dict[str, str])
-async def onboard_faculty(data: FacultyOnboarding):
+async def onboard_faculty(
+    data: FacultyOnboarding,
+    current_user: UserProfile = Depends(role_checker(["admin", "super_admin"])),
+):
     """Onboard a faculty member"""
     try:
         faculty_email = await AdminService.onboard_faculty(data)
@@ -106,7 +122,10 @@ async def list_faculty(limit: int = 100, current_user: Any = Depends(get_current
 
 
 @router.post("/infrastructure/rooms", response_model=dict[str, str])
-async def register_room(data: RoomOnboarding):
+async def register_room(
+    data: RoomOnboarding,
+    current_user: UserProfile = Depends(role_checker(["admin", "super_admin", "infrastructure_admin"])),
+):
     """Register a room with basic details"""
     try:
         room_id = await AdminService.register_room_complete(data)
@@ -116,7 +135,10 @@ async def register_room(data: RoomOnboarding):
 
 
 @router.post("/infrastructure/blocks", response_model=dict[str, str])
-async def create_block(data: BlockCreate):
+async def create_block(
+    data: BlockCreate,
+    current_user: UserProfile = Depends(role_checker(["admin", "super_admin", "infrastructure_admin"])),
+):
     """Register a physical block"""
     try:
         block_id = await AdminService.create_block(data)
@@ -126,7 +148,10 @@ async def create_block(data: BlockCreate):
 
 
 @router.post("/academic/sections", response_model=dict[str, str])
-async def create_section(data: SectionCreate):
+async def create_section(
+    data: SectionCreate,
+    current_user: UserProfile = Depends(role_checker(["admin", "super_admin"])),
+):
     """Register an academic section"""
     try:
         section_id = await AdminService.create_section(data)
@@ -136,7 +161,10 @@ async def create_section(data: SectionCreate):
 
 
 @router.post("/academic/subjects", response_model=dict[str, str])
-async def create_subject(data: SubjectCreate):
+async def create_subject(
+    data: SubjectCreate,
+    current_user: UserProfile = Depends(role_checker(["admin", "super_admin"])),
+):
     """Register an academic subject/course"""
     try:
         subject_id = await AdminService.create_subject(data)
@@ -146,7 +174,9 @@ async def create_subject(data: SubjectCreate):
 
 
 @router.get("/snapshot", response_model=DatabaseSnapshot)
-async def get_database_snapshot():
+async def get_database_snapshot(
+    current_user: UserProfile = Depends(role_checker(["admin", "super_admin"])),
+):
     """Get a complete overview of all hierarchical data"""
     try:
         return await AdminService.get_snapshot()
@@ -177,7 +207,10 @@ async def permit_device_swap(
 
 
 @router.post("/academic/assign-faculty")
-async def assign_faculty(data: AcademicAssignmentRequest):
+async def assign_faculty(
+    data: AcademicAssignmentRequest,
+    current_user: UserProfile = Depends(role_checker(["admin", "super_admin"])),
+):
     """Bind a faculty member to a specific subject and section"""
     from app.services.academic_assignment_service import AcademicAssignmentService
 
@@ -190,7 +223,10 @@ async def assign_faculty(data: AcademicAssignmentRequest):
 
 
 @router.post("/timetable/slot")
-async def create_timetable_slot(data: dict):
+async def create_timetable_slot(
+    data: dict,
+    current_user: UserProfile = Depends(role_checker(["admin", "super_admin"])),
+):
     """Create a validated timetable slot with conflict detection"""
     try:
         slot_id = await AdminService.create_timetable_slot(data)
@@ -202,7 +238,9 @@ async def create_timetable_slot(data: dict):
 
 
 @router.get("/timetable/master")
-async def get_master_timetable():
+async def get_master_timetable(
+    current_user: UserProfile = Depends(role_checker(["admin", "super_admin"])),
+):
     """Get the full institutional weekly schedule"""
     from app.services.schedule_service import ScheduleService
 
@@ -210,7 +248,10 @@ async def get_master_timetable():
 
 
 @router.post("/timetable/substitute")
-async def request_substitution(data: SubstitutionRequest):
+async def request_substitution(
+    data: SubstitutionRequest,
+    current_user: UserProfile = Depends(role_checker(["admin", "super_admin"])),
+):
     """Assign a substitute faculty for a specific date/slot"""
     from app.services.academic_assignment_service import AcademicAssignmentService
 
@@ -223,7 +264,10 @@ async def request_substitution(data: SubstitutionRequest):
 
 
 @router.post("/timetable/cancel")
-async def cancel_class(data: CancellationRequest):
+async def cancel_class(
+    data: CancellationRequest,
+    current_user: UserProfile = Depends(role_checker(["admin", "super_admin"])),
+):
     """Cancel a class session for a specific date/slot"""
     from app.services.academic_assignment_service import AcademicAssignmentService
 
@@ -235,7 +279,10 @@ async def cancel_class(data: CancellationRequest):
 
 
 @router.get("/infrastructure/smartboards")
-async def list_smartboards(institution_id: str):
+async def list_smartboards(
+    institution_id: str,
+    current_user: UserProfile = Depends(role_checker(["admin", "super_admin", "infrastructure_admin"])),
+):
     """List all registered hardware for an institution"""
     return await AdminService.list_smartboards(institution_id)
 
@@ -499,6 +546,49 @@ async def reset_user_password(
     )
 
     return {"success": True, "message": message}
+
+
+@router.post("/recovery/full-account-recovery")
+async def full_account_recovery(
+    data: AccountRecoveryRequest, current_user: Any = Depends(get_current_user)
+):
+    """
+    COMPLETE ACCOUNT RECOVERY: One-shot reset for total lockout scenarios.
+
+    Use this when a user has completely lost access — no password, no email
+    access, no registered device. The admin verifies the user's identity
+    out-of-band (in person), then fires this single endpoint.
+
+    What it does atomically:
+      1. Generates a cryptographically secure temporary password (16 chars)
+      2. Updates Firebase Auth password (or Firestore hash if pre-migration)
+      3. Clears device binding so user can register a new device
+      4. Revokes all active sessions/tokens
+      5. Sets account status to ACTIVE + permit_swap for immediate registration
+      6. Sends a security alert email to the user's registered email
+      7. Logs a full audit trail (action type: ADMIN_FULL_ACCOUNT_RECOVERY)
+
+    Returns the temporary password — the admin gives it to the user in person.
+    The user must change it on first login.
+    """
+    if current_user.role not in ["admin", "super_admin"]:
+        raise HTTPException(status_code=403, detail="Admin privileges required.")
+
+    success, temp_password = await AdminService.full_account_recovery(
+        data.user_id, current_user.id, data.reason
+    )
+
+    if not success:
+        raise HTTPException(status_code=404, detail=f"User '{data.user_id}' not found.")
+
+    return {
+        "success": True,
+        "message": f"Account recovery completed for '{data.user_id}'.",
+        "temporary_password": temp_password,
+        "user_id": data.user_id,
+        "requires_device_registration": True,
+        "note": "Provide this temporary password to the user in person. User must register a new device and change password on first login.",
+    }
 
 
 @router.post("/recovery/unblock-user")

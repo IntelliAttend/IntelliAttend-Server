@@ -10,12 +10,12 @@ import time
 from datetime import UTC, datetime
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
+from google.cloud.firestore_v1.base_query import FieldFilter
 from pydantic import BaseModel
 
 from app.core.constants import SessionStatus
 from app.core.firebase import SERVER_TIMESTAMP, db
 from app.core.geofence import fetch_room_geofence
-from google.cloud.firestore_v1.base_query import FieldFilter
 from app.core.redis import redis_client
 from app.core.security import get_current_board
 from app.schemas.smartboard_schema import SmartBoardLiveScanRequest
@@ -52,9 +52,11 @@ class TelemetryRequest(BaseModel):
 async def get_board_timetable(
     classroom_id: str,
     day_of_week: str | None = None,
+    board_data: dict = Depends(get_current_board),
 ):
-    """No auth. Returns today's slots for the board's classroom.
+    """Returns today's slots for the board's classroom.
 
+    Auth: Bearer token required (SmartBoard identity).
     Uses timetable_assignments (new schema) with legacy timetable_slots fallback.
     """
     from app.services.timetable_assignment_service import TimetableAssignmentService
@@ -510,6 +512,29 @@ async def sync_vault(
     body = await request.json()
     session_id = body.get("session_id", "")
     queued_scans = body.get("queued_scans", [])
+
+    # Verify board owns the session
+    session_doc = await db.collection("sessions").document(session_id).get()
+    if session_doc.exists:
+        session_data = session_doc.to_dict()
+        board_classroom = board_data.get("classroom_id")
+        session_classroom = session_data.get("classroom_id")
+        if board_classroom and session_classroom and board_classroom != session_classroom:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="SESSION_OWNERSHIP_MISMATCH: This board does not own this session",
+            )
+    elif db.collection("ActiveSessions"):
+        active_doc = await db.collection("ActiveSessions").document(session_id).get()
+        if active_doc.exists:
+            active_data = active_doc.to_dict()
+            board_classroom = board_data.get("classroom_id")
+            session_classroom = active_data.get("classroom_id")
+            if board_classroom and session_classroom and board_classroom != session_classroom:
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="SESSION_OWNERSHIP_MISMATCH: This board does not own this session",
+                )
 
     service = AttendanceService()
 

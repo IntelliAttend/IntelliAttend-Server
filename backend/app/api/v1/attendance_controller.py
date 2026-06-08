@@ -4,14 +4,14 @@ import logging
 
 from fastapi import APIRouter, Depends, Request, status
 from fastapi.responses import JSONResponse
+from google.cloud.firestore_v1.base_query import FieldFilter
 
 from app.core.limiter import limiter
-from app.core.security import role_checker
+from app.core.security import get_current_user, role_checker
 from app.schemas.attendance_schema import AttendanceSubmissionRequest, AttendanceSubmissionResponse
 from app.schemas.auth_schema import UserProfile
 from app.services.attendance_service import AttendanceService
 from app.services.commit_queue_service import CommitQueueService
-from google.cloud.firestore_v1.base_query import FieldFilter
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -25,6 +25,7 @@ def get_attendance_service() -> AttendanceService:
 @router.post("/mock-scan", response_model=AttendanceSubmissionResponse)
 async def mock_scan_test(
     submission: AttendanceSubmissionRequest,
+    current_user: UserProfile = Depends(role_checker(["admin", "faculty"])),
 ):
     """
     Mock endpoint for high-speed scanning UI performance measurement.
