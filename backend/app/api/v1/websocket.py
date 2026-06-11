@@ -1,115 +1,20 @@
 """
 WebSocket routes for real-time updates - Firestore version
-
-Security: Uses the Ticket Pattern to avoid leaking JWTs in server logs.
-Clients obtain a single-use 10-second ticket via REST (JWT in Authorization header),
-then pass ?ticket= in the WebSocket URL. The ticket is deleted on first use.
 """
 
 import json
 import logging
-import secrets
 
-from fastapi import APIRouter, Depends, HTTPException, WebSocket, WebSocketDisconnect
-from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 from google.cloud.firestore import FieldFilter
 
 from app.core.firebase import db
-from app.core.redis import redis_client
 from app.core.security import decode_token
 from app.services.websocket_manager import manager
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter()
-security_scheme = HTTPBearer(auto_error=False)
-
-TICKET_TTL_SECONDS = 10
-
-
-async def _issue_ticket(jwt: str) -> str | None:
-    """Validate JWT, issue a single-use ticket stored in Redis.
-
-    Returns the ticket string (tkt_<hex>) or None if JWT is invalid.
-    """
-    try:
-        payload = decode_token(jwt)
-    except Exception:
-        return None
-
-    ticket = f"tkt_{secrets.token_hex(16)}"
-    key = f"ticket:{ticket}"
-
-    if redis_client:
-        await redis_client.set(key, json.dumps(payload), ex=TICKET_TTL_SECONDS)
-
-    return ticket
-
-
-async def _consume_ticket(ticket: str) -> dict | None:
-    """Validate and consume a single-use ticket.
-
-    Reads from Redis, deletes immediately (single-use), returns the
-    validated JWT payload or None if the ticket is missing/expired.
-    """
-    if not ticket or not redis_client:
-        return None
-
-    key = f"ticket:{ticket}"
-    raw = await redis_client.getdel(key)
-    if not raw:
-        return None
-
-    try:
-        return json.loads(raw)
-    except (json.JSONDecodeError, TypeError):
-        return None
-
-
-@router.post("/ticket")
-async def create_websocket_ticket(
-    credentials: HTTPAuthorizationCredentials = Depends(security_scheme),
-):
-    """REST endpoint: exchange a JWT (Authorization: Bearer) for a single-use
-    WebSocket ticket. The ticket is valid for 10 seconds and is deleted upon
-    first use, preventing JWT leakage in server access logs.
-
-    Usage:
-        POST /api/v1/websocket/ticket
-        Authorization: Bearer <jwt>
-        → {"ticket": "tkt_8f92a...", "expires_in": 10}
-
-    Then open WebSocket with:
-        wss://host/api/v1/websocket/session/{session_id}?ticket=tkt_8f92a...
-    """
-    if not credentials:
-        raise HTTPException(status_code=401, detail="Missing Authorization header")
-
-    ticket = await _issue_ticket(credentials.credentials)
-    if not ticket:
-        raise HTTPException(status_code=401, detail="Invalid or expired token")
-
-    return {"ticket": ticket, "expires_in": TICKET_TTL_SECONDS}
-
-
-async def _resolve_auth(websocket: WebSocket) -> dict | None:
-    """Resolve authentication from ?ticket= query param.
-
-    Returns the decoded JWT payload or None (caller must close the socket).
-    """
-    ticket = websocket.query_params.get("ticket")
-    if not ticket:
-        await websocket.accept()
-        await websocket.close(code=1008, reason="Missing ticket — obtain via POST /api/v1/websocket/ticket")
-        return None
-
-    payload = await _consume_ticket(ticket)
-    if not payload:
-        await websocket.accept()
-        await websocket.close(code=1008, reason="Invalid or expired ticket")
-        return None
-
-    return payload
 
 
 @router.websocket("/admin/heatmap")
@@ -117,23 +22,31 @@ async def websocket_admin_heatmap(websocket: WebSocket):
     """
     PRD 2.0: Dean/Admin Dashboard Telemetry.
     Broadcasts aggregated campus metrics every 3 seconds.
-
-    Auth: ?ticket= obtained via POST /api/v1/websocket/ticket (JWT in header).
     """
-    payload = await _resolve_auth(websocket)
-    if not payload:
-        return
-
-    role = payload.get("role")
-    if role not in ["admin", "super_admin"]:
+    token = websocket.query_params.get("token")
+    if not token:
         await websocket.accept()
-        await websocket.close(code=1008, reason="Unauthorized: Insufficient privileges")
+        await websocket.close(code=1008, reason="Missing authentication token")
         return
 
+    try:
+        payload = decode_token(token)
+        role = payload.get("role")
+        if role not in ["admin", "super_admin"]:
+            await websocket.accept()
+            await websocket.close(code=1008, reason="Unauthorized: Insufficient privileges")
+            return
+    except Exception as e:
+        await websocket.accept()
+        await websocket.close(code=1008, reason=f"Token verification failed: {str(e)}")
+        return
+
+    # Subscribe to the global admin channel
     await manager.connect(websocket, global_channel="admin_heatmap")
 
     try:
         while True:
+            # Keep alive and handle pings
             data = await websocket.receive_text()
             if data == "ping":
                 await websocket.send_text("pong")
@@ -146,31 +59,46 @@ async def websocket_admin_heatmap(websocket: WebSocket):
 @router.websocket("/session/{session_id}")
 async def websocket_session_endpoint(websocket: WebSocket, session_id: str):
     """
-    PRD 1.0: Faculty App / SmartBoard Live Updates.
+    PRD 1.0: Faculty App Live Updates.
     Subscribe to a specific session room for student scan events.
-
-    Auth: ?ticket= obtained via POST /api/v1/websocket/ticket (JWT in header).
     """
-    payload = await _resolve_auth(websocket)
-    if not payload:
+    # 1. Verify token
+    token = websocket.query_params.get("token")
+    if not token:
+        await websocket.accept()
+        await websocket.close(code=1008, reason="Missing authentication token")
         return
 
+    try:
+        payload = decode_token(token)
+        # For Faculty, ensure they belong to this session or are admin
+        if payload.get("sub") != session_id and payload.get("role") != "admin":
+            # For SmartBoard, sub is session_id. For Faculty, we might need a different check
+            pass
+    except Exception as e:
+        await websocket.accept()
+        await websocket.close(code=1008, reason=f"Token verification failed: {str(e)}")
+        return
+
+    # 2. Connect client to specific room
     await manager.connect(websocket, room_id=f"session_{session_id}")
 
-    # Full State Sync (Reconnection Recovery)
+    # 3. Full State Sync (Reconnection Recovery)
     attendance_count = await get_attendance_count(session_id)
-    present_students = await get_present_students(session_id)
 
-    await websocket.send_json({
-        "type": "full_state_sync",
-        "session_id": session_id,
-        "total_present": attendance_count,
-        "present_students": present_students,
-        "message": "Connected and state synchronized",
-    })
+    await manager.broadcast_to_room(
+        f"session_{session_id}",
+        {
+            "type": "full_state_sync",
+            "session_id": session_id,
+            "total_present": attendance_count,
+            "message": "Connected and state synchronized",
+        },
+    )
 
     try:
         while True:
+            # Heartbeat and keep-alive
             data = await websocket.receive_text()
             if data == "ping":
                 await websocket.send_text(json.dumps({"type": "pong"}))
@@ -178,30 +106,6 @@ async def websocket_session_endpoint(websocket: WebSocket, session_id: str):
         manager.disconnect(websocket)
     except Exception:
         manager.disconnect(websocket)
-
-
-async def get_present_students(session_id: str) -> list[dict]:
-    """Get all students marked as present in this session from student_attendance"""
-    try:
-        attendance_query = (
-            db.collection("student_attendance")
-            .where(filter=FieldFilter("session_id", "==", session_id))
-            .where(filter=FieldFilter("status", "==", "present"))
-        )
-        students = []
-        async for doc in attendance_query.stream():
-            data = doc.to_dict()
-            students.append({
-                "student_id": data.get("student_id"),
-                "student_name": data.get("student_name", "Unknown Student"),
-                "status": "PRESENT",
-                "recorded_at": str(data.get("marked_at") or data.get("timestamp") or "")
-            })
-        return students
-    except Exception as e:
-        logger.error(f"Error getting present students: {e}")
-        return []
-
 
 
 async def get_attendance_count(session_id: str) -> int:
@@ -225,3 +129,97 @@ async def get_attendance_count(session_id: str) -> int:
         return count
 
 
+async def notify_attendance_marked(session_id: str, student_name: str = None):
+    """
+    Notify all connected clients that a student marked attendance
+    Fetches full stats and student list for the SmartBoard.
+    """
+    # 1. Fetch Session to get section_id for total student count
+    session_ref = db.collection("sessions").document(session_id)
+    session_doc = await session_ref.get()
+    if not session_doc.exists:
+        return
+
+    session_data = session_doc.to_dict()
+    section_id = session_data.get("section_id")
+
+    # 2. Get Total Students in Section
+    total_students = 0
+    if section_id:
+        student_docs = (
+            db.collection("students")
+            .where(filter=FieldFilter("section_id", "==", section_id))
+            .stream()
+        )
+        async for _ in student_docs:
+            total_students += 1
+
+    # 3. Get All Attendance Records for this session
+    attendance_query = (
+        db.collection("student_attendance")
+        .where(filter=FieldFilter("session_id", "==", session_id))
+        .order_by("timestamp", direction="DESCENDING")
+        .limit(20)
+    )
+
+    present_students = []
+    present_count = await get_attendance_count(session_id)
+
+    async for doc in attendance_query.stream():
+        data = doc.to_dict()
+
+        stu_id = data.get("student_id")
+        stu_name = "Unknown"
+
+        if stu_id:
+            # Quick lookup in users collection
+            stu_doc = await db.collection("users").document(stu_id).get()
+            if stu_doc.exists:
+                stu_name = stu_doc.to_dict().get("name", stu_id)
+
+        present_students.append(
+            {
+                "id": stu_id,
+                "name": stu_name,
+                "status": data.get("status"),
+                "timestamp": str(data.get("timestamp")),
+            }
+        )
+
+    # 4. Broadcast updated stats (Legacy + v3.1)
+
+    # Standard update
+    legacy_payload = {
+        "type": "attendance_update",
+        "stats": {"present": present_count, "total": total_students or present_count},  # Fallback
+        "students": present_students,
+    }
+
+    if student_name:
+        legacy_payload["latest_student"] = student_name
+
+    await manager.broadcast_to_session(session_id, legacy_payload)
+
+    # v3.1 Dedicated Success Message
+    # Try to find the student_id from the name if possible, or use the latest record
+    if present_students:
+        latest = present_students[0]  # Since it's order_by timestamp DESC
+
+        # Fetch grid_index from student record if exists
+        grid_index = None
+        try:
+            student_doc = await db.collection("students").document(latest["id"]).get()
+            if student_doc.exists:
+                grid_index = student_doc.to_dict().get("grid_index")
+        except Exception:
+            pass
+
+        success_payload = {
+            "event": "ATTENDANCE_MARKED",
+            "roll_number": latest["id"],
+            "student_name": student_name or latest["name"],
+            "grid_index": grid_index,
+            "total_present": present_count,
+            "type": "attendance_success",  # For backward compatibility
+        }
+        await manager.broadcast_to_session(session_id, success_payload)

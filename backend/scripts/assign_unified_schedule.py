@@ -17,7 +17,7 @@ async def assign_unified_schedule():
     print(f"🚀 Starting unified assignment for Faculty {faculty_id} and Students 23, 3186645...")
 
     # 1. Ensure Faculty exists
-    faculty_ref = db.collection("faculties").document(faculty_id)
+    faculty_ref = db.collection("faculty").document(faculty_id)
     await faculty_ref.set({
         "faculty_id": faculty_id,
         "name": "Prof. Faculty Three",
@@ -77,7 +77,7 @@ async def assign_unified_schedule():
         }, merge=True)
 
         # Ensure Course exists
-        await db.collection("subjects").document(course_id).set({
+        await db.collection("courses").document(course_id).set({
             "id": course_id,
             "name": cls["name"],
             "subject_id": subject_id,

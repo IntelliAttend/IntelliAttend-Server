@@ -10,7 +10,7 @@ from app.core.firebase import db
 
 async def check_session():
     print("🔬 Checking 'active_sessions' for MOCK_SESSION_SAT...")
-    doc = await db.collection("ActiveSessions").document("MOCK_SESSION_SAT").get()
+    doc = await db.collection("active_sessions").document("MOCK_SESSION_SAT").get()
     if doc.exists:
         print(f"✅ Found: {doc.to_dict()}")
     else:

@@ -17,29 +17,15 @@ redis_client: redis.Redis | None = None
 async def init_redis():
     """Initialize Redis client"""
     global redis_client
-    if not settings.is_redis_active:
+    if not settings.REDIS_ENABLED:
         logger.warning("Redis is disabled in settings")
         return None
 
     try:
-        is_external = "upstash" in settings.REDIS_URL.lower() or "rediss://" in settings.REDIS_URL.lower()
-        connection_type = "External (Zero-Cost)" if is_external else "Internal (Memorystore)"
-        
-        # Optimization (P2): Connection Pooling, Retries, and Health Checks
-        redis_client = redis.from_url(
-            settings.REDIS_URL,
-            encoding="utf-8",
-            decode_responses=True,
-            max_connections=20,
-            retry_on_timeout=True,
-            socket_keepalive=True,
-            socket_timeout=30,
-            socket_connect_timeout=10,
-            health_check_interval=30,
-        )
+        redis_client = redis.from_url(settings.REDIS_URL, encoding="utf-8", decode_responses=True)
         # Test connection
         await redis_client.ping()
-        logger.info("✅ Redis connected successfully [%s] at %s", connection_type, settings.REDIS_URL.split("@")[-1])
+        logger.info("✅ Redis connected successfully at %s", settings.REDIS_URL)
         return redis_client
     except Exception as e:
         logger.error("❌ Failed to connect to Redis: %s", e)

@@ -29,11 +29,6 @@ from cachetools import TTLCache
 # TTL: 300 seconds (5 minutes), Max Size: 1000 active sessions
 auth_cache = TTLCache(maxsize=1000, ttl=300)
 
-# Cache for get_current_board results — keyed by board token
-# TTL: 300 seconds (5 minutes), Max Size: 50 boards
-# Eliminates 3 sequential calls per request: verify_id_token + get_user + Firestore stream
-board_auth_cache = TTLCache(maxsize=50, ttl=300)
-
 
 def verify_password(plain_password: str, hashed_password: str) -> bool:
     """Verify a password against its hash (Sync)"""
@@ -53,24 +48,6 @@ def get_password_hash(password: str) -> str:
 async def get_password_hash_async(password: str) -> str:
     """Hash a password using pbkdf2_sha256 (Async - Offloaded to thread)"""
     return await anyio.to_thread.run_sync(pwd_context.hash, password)
-
-
-def create_reset_token(data: dict, expires_delta: timedelta | None = None) -> str:
-    """Create a short-lived password reset token using a dedicated secret."""
-    to_encode = data.copy()
-    expire = datetime.utcnow() + (expires_delta or timedelta(minutes=15))
-    to_encode.update({"exp": expire, "type": "password_reset", "jti": str(uuid.uuid4())})
-    return jwt.encode(to_encode, settings.RESET_TOKEN_SECRET, algorithm=settings.JWT_ALGORITHM)
-
-
-def decode_reset_token(token: str) -> dict:
-    """Decode and verify a password reset token."""
-    try:
-        return jwt.decode(token, settings.RESET_TOKEN_SECRET, algorithms=[settings.JWT_ALGORITHM])
-    except JWTError as e:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED, detail=f"Invalid reset token: {str(e)}"
-        )
 
 
 def create_access_token(data: dict, expires_delta: timedelta | None = None) -> str:
@@ -108,69 +85,70 @@ def decode_token(token: str) -> dict:
 
 async def get_current_board(board_token: HTTPAuthorizationCredentials = Depends(security)) -> dict:
     """
-    Resolve SmartBoard identity from Firebase Bearer token.
-
-    Flow per spec (no X-Device-ID / X-Board-ID / hardware binding):
-      1. Verify Firebase ID Token
-      2. Extract email from the verified token
-      3. Query smart_boards collection where email matches
-      4. If found → board is authenticated and registered
-      5. If not found → 403 BOARD_NOT_FOUND
-
-    Uses in-memory TTL cache (300s) to avoid repeated Firestore queries
-    on every board endpoint call (ready, preflight, heartbeat, etc.).
+    Dependency to get current authenticated SmartBoard from JWT.
+    Replaces X-Board-MAC header validation with cryptographic trust.
     """
     token = board_token.credentials
-
-    # 0. Cache lookup — avoids verify_id_token + get_user + Firestore stream
-    cached_board = board_auth_cache.get(token)
-    if cached_board:
-        return cached_board
-
+    
     try:
-        from firebase_admin import auth as firebase_auth
-
-        from app.core.firebase import db
-
-        # 1. Verify Firebase ID Token
-        decoded_token = firebase_auth.verify_id_token(token)
-        email = decoded_token.get("email")
-        uid = decoded_token.get("uid")
-
-        if not email:
+        # Decode and verify JWT
+        payload = decode_token(token)
+        
+        # Verify this is a board access token
+        if payload.get("type") != "board_access":
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
-                detail="MISSING_BOARD_ID: Email missing from Firebase token.",
+                detail={"error_code": "INVALID_TOKEN_TYPE", "message": "Not a board access token"}
             )
-
-        # 2. Check Firebase Auth account status
-        # REMOVED for cost optimization (P1). verify_id_token is sufficient for signature check.
-
-        # 3. Resolve board by email
-        query = db.collection("smart_boards").where(filter=FieldFilter("email", "==", email)).limit(1)
-        docs = [d async for d in query.stream()]
-
-        if not docs:
-            logger.error("No smart_boards document found for email=%s", email)
+        
+        board_id = payload.get("board_id")
+        if not board_id:
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail={"error_code": "MISSING_BOARD_ID", "message": "Board ID not in token"}
+            )
+        
+        # Check token blacklist
+        jti = payload.get("jti")
+        if jti:
+            from app.services.token_blacklist_service import TokenBlacklistService
+            if await TokenBlacklistService.is_token_blacklisted(jti):
+                raise HTTPException(
+                    status_code=status.HTTP_401_UNAUTHORIZED,
+                    detail={"message": "Session has been revoked. Please log in again."}
+                )
+        
+        # Fetch board data from database
+        from app.core.firebase import db
+        from app.services.smartboard_service import SmartBoardService
+        
+        board_ref = db.collection(SmartBoardService.COLLECTION_NAME).document(board_id)
+        board_doc = await board_ref.get()
+        
+        if not board_doc.exists:
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
-                detail="BOARD_NOT_FOUND: Board not registered in smart_boards collection. Contact IT.",
+                detail={"error_code": "BOARD_NOT_FOUND", "message": "Board registration not found"}
             )
-
-        board_data = docs[0].to_dict()
-        board_data["id"] = docs[0].id
-
-        # Cache the result for subsequent requests within TTL
-        board_auth_cache[token] = board_data
+        
+        board_data = board_doc.to_dict()
+        
+        # Verify board is active
+        if board_data.get("status") != "ACTIVE":
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail={"error_code": "BOARD_INACTIVE", "message": "Board is not active"}
+            )
+        
         return board_data
-
+        
     except HTTPException:
         raise
     except Exception as e:
         logger.error(f"Board authentication failed: {e}")
         raise HTTPException(
-            status_code=401,
-            detail={"error_code": "AUTH_FAILED", "message": f"Board authentication failed: {str(e)}"}
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail={"error_code": "AUTH_FAILED", "message": "Board authentication failed"}
         )
 
 
@@ -229,9 +207,6 @@ async def get_current_user(
                 status_code=status.HTTP_401_UNAUTHORIZED,
                 detail={"message": "Invalid Firebase token: UID missing"},
             )
-
-        # 1b. Check Firebase Auth account status
-        # REMOVED for cost optimization (P1). verify_id_token is sufficient.
 
         # 2. Resolve User & Hardware Profile from Firestore
         # We need to find the user by firebase_uid to get their registered device_id
@@ -316,10 +291,8 @@ async def get_current_user(
 
         # ----------------------------------------------------------------
         # 5. Account Status Enforcement — BLOCKED accounts are denied access
-        # Unified: reads from 'account_status' (canonical) with fallback to
-        # legacy 'status' field for backward compatibility during migration.
         # ----------------------------------------------------------------
-        account_status = user_data.get("account_status") or user_data.get("status", "ACTIVE")
+        account_status = user_data.get("status", "ACTIVE")
         if account_status == "BLOCKED":
             logger.warning(
                 "Blocked account attempted API access: user=%s uid=%s",
@@ -339,39 +312,39 @@ async def get_current_user(
         # 6. Zero-Trust Hardware Binding Enforcement (INT-QR-IDENTITY-001)
         # Every request must match the device_id registered during the OTP process
         # ----------------------------------------------------------------
-        # Skip hardware binding for /register-device — chicken-and-egg
-        # prevention: you can't have a binding until you register.
-        if not request.url.path.endswith("/register-device"):
-            registered_device_id = user_data.get("device_id")
-            if registered_device_id:
-                request_device_id = request.headers.get("X-Device-ID")
+        registered_device_id = user_data.get("device_id")
+        if registered_device_id:
+            request_device_id = request.headers.get("X-Device-ID")
 
-                if not request_device_id:
-                    raise HTTPException(
-                        status_code=status.HTTP_401_UNAUTHORIZED,
-                        detail={"message": "Hardware identity required: Missing X-Device-ID header"},
-                    )
+            if not request_device_id:
+                raise HTTPException(
+                    status_code=status.HTTP_401_UNAUTHORIZED,
+                    detail={"message": "Hardware identity required: Missing X-Device-ID header"},
+                )
 
-                if request_device_id != registered_device_id:
-                    from app.services.audit_service import AuditService
+            # Strict comparison (No hashing needed if stored as plain device_id,
+            # or hash if preferred. Here we assume registration saved it as is.)
+            if request_device_id != registered_device_id:
+                # Security Alert: Potential account sharing or session hijack
+                from app.services.audit_service import AuditService
 
-                    await AuditService.log_action(
-                        actor_id=user_data["id"],
-                        action_type="HARDWARE_MISMATCH",
-                        resource="AUTH",
-                        resource_id=user_data["id"],
-                        details={
-                            "expected": registered_device_id,
-                            "received": request_device_id,
-                            "ip": request.client.host if request.client else "Unknown",
-                        },
-                    )
-                    raise HTTPException(
-                        status_code=status.HTTP_401_UNAUTHORIZED,
-                        detail={
-                            "message": "Security violation: Hardware mismatch. Use your registered device."
-                        },
-                    )
+                await AuditService.log_action(
+                    actor_id=user_data["id"],
+                    action_type="HARDWARE_MISMATCH",
+                    resource="AUTH",
+                    resource_id=user_data["id"],
+                    details={
+                        "expected": registered_device_id,
+                        "received": request_device_id,
+                        "ip": request.client.host if request.client else "Unknown",
+                    },
+                )
+                raise HTTPException(
+                    status_code=status.HTTP_401_UNAUTHORIZED,
+                    detail={
+                        "message": "Security violation: Hardware mismatch. Use your registered device."
+                    },
+                )
 
         user_profile = UserProfile(
             id=user_data["id"],

@@ -15,16 +15,6 @@ htmlcov/
 .env
 .env.local
 .DS_Store
-
-# Development-only directories
-scripts/
-tests/
-backups/
-docs/
-monitoring/
-reports/
-
-# Build artifacts
 node_modules/
 dist/
 build/

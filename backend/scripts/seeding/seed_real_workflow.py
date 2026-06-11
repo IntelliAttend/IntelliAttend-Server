@@ -111,7 +111,7 @@ def seed_real_workflow():
 
     # 6. Ensure Faculty exists
     faculty_id = "faculty_kannaiah"
-    db.collection("faculties").document(faculty_id).set(
+    db.collection("faculty").document(faculty_id).set(
         {
             "faculty_id": faculty_id,
             "name": "Dr. Kannaiah",

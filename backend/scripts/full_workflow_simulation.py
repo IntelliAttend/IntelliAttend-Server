@@ -17,7 +17,7 @@ async def run_full_real_world_simulation():
         print("Redis unavailable - aborting")
         return
 
-    from app.services.ignition_service import IgnitionService
+    from app.services.auth.ignition_service import IgnitionService
 
     print("REAL-WORLD WORKFLOW SIMULATION (v7.0 - Current Architecture)\n")
 

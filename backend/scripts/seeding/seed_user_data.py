@@ -66,7 +66,7 @@ db.collection("sessions").document(session_id).set(
         "classroom_id": "room_4208",
         "status": "active",
         "start_time": firestore.SERVER_TIMESTAMP,
-        "expected_location": {"latitude": 17.365028, "longitude": 78.394420, "radius_meters": 100},
+        "expected_location": {"latitude": 17.5563, "longitude": 78.5616, "radius_meters": 100},
         "created_at": firestore.SERVER_TIMESTAMP,
     }
 )

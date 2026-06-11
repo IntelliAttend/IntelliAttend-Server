@@ -56,7 +56,7 @@ async def hydrate_database():
         {"id": "ML", "code": "CS302", "name": "Machine Learning", "progress": 0.45},
     ]
     for c in courses:
-        await db.collection("subjects").document(c["id"]).set(
+        await db.collection("courses").document(c["id"]).set(
             {
                 "course_code": c["code"],
                 "course_name": c["name"],
@@ -93,7 +93,7 @@ async def hydrate_database():
     # 5. REAL-TIME LIVE MONITOR (Mock Active Session)
     print("⚡ Hydrating 'active_sessions' for Live Monitor test...")
     session_id = "MOCK_SESSION_SAT"
-    await db.collection("ActiveSessions").document(session_id).set(
+    await db.collection("active_sessions").document(session_id).set(
         {
             "faculty_email": fac_email,
             "status": "active",
@@ -111,7 +111,7 @@ async def hydrate_database():
         {"id": "23N31A6603", "name": "C MOUNIKA"},
     ]
     for a in attendees:
-        await db.collection("ActiveSessions").document(session_id).collection(
+        await db.collection("active_sessions").document(session_id).collection(
             "attendees"
         ).document(a["id"]).set(
             {

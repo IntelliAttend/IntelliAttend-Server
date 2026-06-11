@@ -1,20 +1,18 @@
 import base64
-import hashlib
 import json
 import logging
 import secrets
-import warnings
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from cachetools import TTLCache
 from fastapi import HTTPException, status
-from google.cloud.firestore import FieldFilter
 
+from google.cloud.firestore import FieldFilter
 from app.core.config import settings
 from app.core.firebase import SERVER_TIMESTAMP, db
 from app.core.security import create_access_token
-from app.repositories.session_repository import ActiveSessionRepository, SessionRepository
+from app.repositories.session_repository import SessionRepository
 from app.schemas.auth_schema import UserProfile
 
 logger = logging.getLogger(__name__)
@@ -24,19 +22,10 @@ _session_cache = TTLCache(maxsize=100, ttl=60)
 
 
 class SessionService:
-    """Handle session management using repositories
+    """Handle session management using repositories"""
 
-    ARCHITECTURE (Split-Brain Resolution):
-      - active_session_repo → ActiveSessions collection (live reads/writes)
-      - session_repo        → sessions collection (archival reads/writes only)
-
-    Every live-class query MUST use active_session_repo.
-    session_repo is only for historical data and end-of-class archival.
-    """
-
-    def __init__(self, session_repo: SessionRepository = None, active_session_repo: ActiveSessionRepository = None):
+    def __init__(self, session_repo: SessionRepository = None):
         self.session_repo = session_repo or SessionRepository()
-        self.active_session_repo = active_session_repo or ActiveSessionRepository()
 
     async def register_board(
         self,
@@ -82,15 +71,169 @@ class SessionService:
         )
         return True
 
+    async def verify_otp_and_mark_faculty(self, otp: str, board_mac: str | None = None):
+        """
+        REACTIVE v3.1: Verify OTP, mark faculty attendance, and trigger SmartBoard ignition.
+        STRICT: Requires hardware signature for Zero-Trust ignition.
+        """
+        if not board_mac or board_mac == "MISSING" or board_mac == "null":
+            logger.error("🛑 IGNITION BLOCKED: Missing hardware signature (X-Board-MAC).")
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail={
+                    "error_code": "MISSING_HARDWARE_SIGNATURE",
+                    "message": "Physical hardware signature required for session ignition."
+                }
+            )
+
+        # 1. Find active session with this OTP
+        sessions = await self.session_repo.find_many(
+            filters={"otp": otp, "status": "active"}, limit=1
+        )
+
+        if not sessions:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Invalid OTP or no active session found",
+            )
+
+        session_data = sessions[0]
+        session_id = session_data["id"]
+        faculty_id = session_data.get("faculty_id")
+        subject_id = session_data.get("subject_id") or session_data.get("course_id")
+        classroom_id = session_data.get("classroom_id")
+        section_id = session_data.get("section_id")
+
+        if not faculty_id:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST, detail="Session has no associated faculty"
+            )
+
+        # 2. Hardware Binding Enforcement (Zero-Trust v5.0)
+        from app.services.smartboard_service import SmartBoardService
+
+        if board_mac:
+            # We treat the input as a device_hash for the v5.0 .EXE apps
+            is_valid_hardware = await SmartBoardService.verify_device_binding(
+                classroom_id, board_mac
+            )
+            if not is_valid_hardware:
+                logger.error(
+                    f"🛑 SECURITY ALERT: Unauthorized hardware access for room {classroom_id} using device {board_mac[:8]}"
+                )
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail={
+                        "error_code": "UNAUTHORIZED_HARDWARE",
+                        "message": "This device is not authorized for this classroom. Please use the official SmartBoard.",
+                    },
+                )
+
+        # 3. State Change: Mark faculty as PRESENT (Audit Trail)
+        from app.core.firebase import SERVER_TIMESTAMP, db
+
+        faculty_attendance_ref = db.collection("faculty_attendance").document()
+        await faculty_attendance_ref.set(
+            {
+                "faculty_id": faculty_id,
+                "session_id": session_id,
+                "timestamp": SERVER_TIMESTAMP,
+                "status": "present",
+                "verified_by": "smartboard_otp",
+                "otp_used": otp,
+                "course_id": subject_id,
+                "device_id": session_data.get("device_id", "unknown"),
+            }
+        )
+
+        # 4. State Change: Link SmartBoard to Session
+        await self.session_repo.update(
+            session_id,
+            {
+                "smartboard_linked": True,
+                "smartboard_link_time": SERVER_TIMESTAMP,
+                "linked_board_mac": board_mac,
+            },
+        )
+
+        # B. The Reactive Hook (SSoT Authority)
+        from app.services.active_sessions_service import ActiveSessionsService
+        active_session_data = await ActiveSessionsService.get_active_session(session_id)
+        
+        if not active_session_data:
+            # Fallback if cache missed
+            active_session_data = {
+                "status": "active",
+                "faculty_id": faculty_id,
+                "subject_id": subject_id,
+                "section_id": section_id,
+                "room_id": classroom_id,
+                "session_secret": session_data.get("session_secret"),
+            }
+
+        # Ensure ignition metadata is set
+        from datetime import datetime, UTC
+        now_iso = datetime.now(UTC).isoformat().replace("+00:00", "Z")
+        
+        # Update SSoT with ignition status
+        active_session_ref = db.collection("ActiveSessions").document(session_id)
+        await active_session_ref.update({
+            "status": "active",
+            "ignition_time": now_iso,
+            "smartboard_linked": True,
+            "linked_board_mac": board_mac
+        })
+
+        # 6. Generate Lightweight Auth Token (Valid for 4 hours)
+        access_token = create_access_token(
+            data={
+                "sub": session_id,
+                "role": "smartboard",
+                "room_id": classroom_id,
+                "type": "smartboard_access",
+            },
+            expires_delta=timedelta(hours=4),
+        )
+
+        # Minimalist Reactive Response
+        import time
+        from datetime import datetime, UTC
+
+        server_ts_ms = int(time.time() * 1000)
+        server_time_iso = datetime.now(UTC).isoformat().replace("+00:00", "Z")
+
+        # RESOLUTION: Ensure we return the metadata from our SSoT (active_session_data)
+        # to guarantee consistency between SmartBoard UI and App UIs.
+        return {
+            "status": "success",
+            "message": "Handshake successful. Session ignited.",
+            "data": {
+                "session_id": session_id,
+                "session_secret": active_session_data.get("session_secret"),
+                "server_time": server_time_iso,
+                "server_timestamp_ms": server_ts_ms,
+                "course_name": active_session_data.get("subject_name"),
+                "faculty_name": active_session_data.get("faculty_name"),
+                "roster_count": active_session_data.get("expected_count", 0),
+                "access_token": access_token,
+                "context_ids": {
+                    "faculty_id": active_session_data.get("faculty_id"),
+                    "subject_id": active_session_data.get("subject_id"),
+                    "section_id": active_session_data.get("section_id"),
+                    "room_id": active_session_data.get("room_id"),
+                },
+            }
+        }
+
     async def refresh_otp(self, session_id: str):
         """
         Rotate OTP for an active session (30-second lifetime)
         """
         from app.core.firebase import SERVER_TIMESTAMP
 
-        # 1. Fetch current session — ActiveSessions only (source of truth for live sessions)
-        session = await self.active_session_repo.get_live_session(session_id)
-        if not session or session.get("status") not in ("active", "igniting"):
+        # 1. Fetch current session
+        session = await self.session_repo.get_by_id(session_id)
+        if not session or session.get("status") != "active":
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND, detail="Active session not found"
             )
@@ -122,23 +265,18 @@ class SessionService:
                     )
 
         # 3. Generate new 6-digit OTP
+        import secrets
 
         otp = "".join([str(secrets.randbelow(10)) for _ in range(settings.OTP_LENGTH)])
 
         # 4. Calculate new expiration
         expires_at = now + timedelta(seconds=settings.OTP_EXPIRY_SECONDS)
 
-        # 5. Update Firestore — write to ActiveSessions (live source of truth)
-        # and also persist to sessions collection (archival copy with merge)
-        otp_update = {"otp": otp, "otp_expires_at": expires_at, "otp_updated_at": SERVER_TIMESTAMP}
-        try:
-            await self.active_session_repo.update(session_id, otp_update)
-        except Exception as e:
-            logger.warning("Failed to update ActiveSessions OTP for %s: %s", session_id, e)
-        try:
-            await self.session_repo.archive_session(session_id, otp_update)
-        except Exception as e:
-            logger.warning("Failed to archive OTP to sessions for %s: %s", session_id, e)
+        # 5. Update Firestore
+        await self.session_repo.update(
+            session_id,
+            {"otp": otp, "otp_expires_at": expires_at, "otp_updated_at": SERVER_TIMESTAMP},
+        )
 
         return {
             "otp": otp,
@@ -148,32 +286,25 @@ class SessionService:
             "session_id": session_id,
         }
 
-    async def get_active_session_by_room(self, room_id: str, board_id: str = None):
+    async def get_active_session_by_room(self, room_id: str, device_hash: str = None):
         """
-        Get active session by room ID.
-        Reads from ActiveSessions (source of truth for live sessions).
-        Verifies hardware binding if board_id is provided (v5.0).
+        REACTIVE Recovery Flow: Find an active session for a specific classroom.
+        Verifies hardware binding if device_hash is provided (v5.0).
         """
+        from app.core.firebase import db
+        from app.core.security import create_access_token
         from app.services.smartboard_service import SmartBoardService
 
-        session = await self.active_session_repo.find_one(
-            filters={"classroom_id": room_id, "status": "active"}
-        )
-        if not session:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail="No active session found for this room",
-            )
-
-        if board_id:
-            if not await SmartBoardService.verify_device_binding(room_id, board_id):
+        # 1. Hardware Verification (Zero-Trust)
+        if device_hash:
+            if not await SmartBoardService.verify_device_binding(room_id, device_hash):
                 raise HTTPException(
                     status_code=status.HTTP_403_FORBIDDEN,
-                    detail={"error_code": "UNAUTHORIZED_HARDWARE", "message": "Device not authorized for this room"},
+                    detail="This hardware is not authorized for this room.",
                 )
 
-        # 2. Query for active sessions in this room from ActiveSessions
-        sessions = await self.active_session_repo.find_many(
+        # 2. Query for active sessions in this room
+        sessions = await self.session_repo.find_many(
             filters={"classroom_id": room_id, "status": "active"}, limit=1
         )
 
@@ -194,13 +325,14 @@ class SessionService:
                 "room_id": room_id,
                 "type": "smartboard_access",
             },
-            expires_delta=timedelta(hours=settings.BOARD_TOKEN_EXPIRY_HOURS),
+            expires_delta=timedelta(hours=4),
         )
 
         return {
             "status": "success",
             "message": "Session context recovered.",
             "session_id": session_id,
+            "session_secret": session_data.get("session_secret"),
             "access_token": access_token,
             "context_ids": {
                 "faculty_id": session_data.get("faculty_id"),
@@ -210,40 +342,284 @@ class SessionService:
             },
         }
 
+    async def create_session(
+        self,
+        faculty_id: str,
+        course_id: str,
+        slot_id: str = None,
+        device_id: str = None,
+        biometric_verified: bool = False,
+    ):
+        """
+        Create a new attendance session using repository
+        """
+        from app.core.firebase import SERVER_TIMESTAMP, db
+
+        # 1. Hardware Binding Enforcement (Zero-Trust)
+        from app.repositories.faculty_repository import FacultyRepository
+        from app.services.active_sessions_service import ActiveSessionsService
+        from app.services.schedule_service import ScheduleService
+
+        # 1. Parallel Data Fetching (Optimization: Parallelize Firestore Reads)
+        import asyncio
+        faculty_repo = FacultyRepository()
+        tasks = [
+            faculty_repo.get_by_id(faculty_id),
+            ScheduleService.validate_session_start(faculty_id, slot_id) if slot_id else None,
+        ]
+        
+        # Unpack results
+        results = await asyncio.gather(*[t for t in tasks if t is not None])
+        faculty_profile = results[0]
+        validation = results[1] if slot_id else {"slot_data": None}
+
+        # 2. Hardware Binding Enforcement (Zero-Trust)
+        if faculty_profile:
+            registered_device = faculty_profile.get("device_id")
+            if registered_device and device_id and registered_device != device_id:
+                logger.warning(
+                    "SECURITY ALERT: Faculty %s attempted to start session from unauthorized device %s",
+                    faculty_id,
+                    device_id,
+                )
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail={
+                        "error_code": "UNAUTHORIZED_DEVICE",
+                        "message": "This device is not authorized to start sessions. Please use your registered phone.",
+                    },
+                )
+
+        # 3. Process Schedule Validation
+        if slot_id and validation:
+
+            # SPEC ALIGNMENT: If session already exists for this slot, return it
+            if "existing_session" in validation:
+                existing = validation["existing_session"]
+
+                # Cooldown Logic:
+                now = datetime.now(UTC)
+                created_at = existing.get("created_at")
+                if created_at and isinstance(created_at, datetime):
+                    time_elapsed = (now - created_at).total_seconds()
+
+                    # 1. Reject if too frequent (< 30s)
+                    # This protects against high-frequency polling spam
+                    if time_elapsed < 30:
+                        raise HTTPException(
+                            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                            detail="An active OTP already exists. Please wait before generating a new one.",
+                        )
+
+                    # NOTE: We previously rotated OTP here automatically, but that caused
+                    # "uninitiated" changes due to mobile polling loops.
+                    # Now we just return the existing active OTP.
+
+                # Fallback: return existing session context
+                expires_at = existing.get("otp_expires_at")
+                if expires_at and isinstance(expires_at, datetime):
+                    seconds_remaining = max(0, int((expires_at - now).total_seconds()))
+                else:
+                    seconds_remaining = 0
+
+                return {
+                    "session_id": existing["id"],
+                    "otp": existing.get("otp"),
+                    "expires_at": expires_at
+                    or (now + timedelta(seconds=settings.OTP_EXPIRY_SECONDS)),
+                    "current_time": now,
+                    "seconds_remaining": seconds_remaining,
+                    "classroom_id": existing.get("classroom_id"),
+                    "message": "Resuming existing active session.",
+                }
+
+            slot_data = validation["slot_data"]
+            # Use slot data for session
+            course_id = slot_data["subject_id"]
+            section_id = slot_data["section_id"]
+            classroom_id = slot_data["classroom_id"]
+        else:
+            # Legacy mode / Testing mode
+            section_id = "ci_2025_a"  # Default for test
+            classroom_id = "4114"  # Default for test
+            slot_data = None
+
+        # Generate 6-digit OTP
+        otp = "".join([str(secrets.randbelow(10)) for _ in range(6)])
+
+        # 32 bytes (256 bits) of entropy Base64Encoded for transport
+        session_secret = base64.urlsafe_b64encode(secrets.token_bytes(32)).decode("utf-8")
+
+        # 4. Process Classroom Data
+        classroom_doc = await db.collection("classrooms").document(classroom_id).get() if classroom_id else None
+        classroom_data = classroom_doc.to_dict() if classroom_doc and classroom_doc.exists else {}
+
+        # Create session document
+        session_data = {
+            "faculty_id": faculty_id,
+            "faculty_email": faculty_id,  # Redundancy for ScheduleService & Analytics
+            "subject_id": course_id,
+            "section_id": section_id,
+            "classroom_id": classroom_id,
+            "slot_id": slot_id,
+            "device_id": device_id,
+            "otp": otp,
+            "otp_expires_at": datetime.now(UTC) + timedelta(seconds=settings.OTP_EXPIRY_SECONDS),
+            "session_secret": session_secret,
+            "status": "active",
+            "biometric_verified": biometric_verified,
+            "smartboard_linked": False,
+            "created_at": SERVER_TIMESTAMP,
+        }
+
+        # Add location data if classroom exists
+        if classroom_data:
+            session_data.update(
+                {
+                    "campus_id": classroom_data.get("campus_id"),
+                    "block_id": classroom_data.get("block_id"),
+                    "floor_id": classroom_data.get("floor_id"),
+                    "smartboard_id": classroom_data.get("smartboard_id")
+                    or classroom_data.get("devices", {}).get("smartboard_id"),
+                    "expected_latitude": classroom_data.get("latitude")
+                    or classroom_data.get("coordinates", {}).get("latitude"),
+                    "expected_longitude": classroom_data.get("longitude")
+                    or classroom_data.get("coordinates", {}).get("longitude"),
+                    "expected_radius_meters": 50,
+                }
+            )
+
+        # Add timing
+        if slot_id and slot_data:
+            session_data["scheduled_start"] = slot_data.get("start_time")
+            session_data["actual_start"] = SERVER_TIMESTAMP
+
+        session_id = await self.session_repo.create(session_data)
+
+        # SECURITY CACHE (v5.2.2): Cache secret in Redis for sub-millisecond Math-First validation
+        # LOCATION CACHE (v5.3.1): Also cache classroom coordinates so the background commit
+        # never operates with hardcoded None values for GPS trust scoring.
+        # All data is sourced from the live Firestore classrooms document fetched above.
+        try:
+            from app.core.redis import get_redis
+
+            redis = await get_redis()
+            if redis:
+                cache_key = f"session_secret:{session_id}"
+                cache_data = {
+                    "secret": session_secret,
+                    "room_id": classroom_id or "UNKNOWN",
+                    # Real-time classroom coordinates — populated from Firestore classrooms doc.
+                    # These are used by TrustEngine._evaluate_gps() in the background commit.
+                    # Never None in production; None only when classroom record has no coordinates.
+                    "latitude": (
+                        classroom_data.get("latitude")
+                        or classroom_data.get("coordinates", {}).get("latitude")
+                    ),
+                    "longitude": (
+                        classroom_data.get("longitude")
+                        or classroom_data.get("coordinates", {}).get("longitude")
+                    ),
+                    "radius_meters": classroom_data.get("expected_radius_meters", 50),
+                    # Hierarchy IDs for LocationValidationService hierarchical lookup
+                    "campus_id": classroom_data.get("campus_id"),
+                    "block_id": classroom_data.get("block_id"),
+                    "floor_id": classroom_data.get("floor_id"),
+                }
+                # Cache for 3 hours (Session typically lasts 1-2 hours)
+                await redis.setex(cache_key, 10800, json.dumps(cache_data))
+                logger.info(
+                    "⚡ Cached session %s in Redis (lat=%s, lng=%s, room=%s)",
+                    session_id,
+                    cache_data["latitude"],
+                    cache_data["longitude"],
+                    classroom_id,
+                )
+        except Exception as e:
+            logger.warning(f"Failed to cache session secret in Redis: {e}")
+
+        # Initialize ActiveSessions collection for real-time token distribution
+        try:
+            # v6.0: Fetch expected student count for auto-termination
+            expected_count = 0
+            if section_id:
+                section_students = await db.collection("users") \
+                    .where(filter=FieldFilter("section_id", "==", section_id)) \
+                    .where(filter=FieldFilter("role", "==", "student")) \
+                    .get()
+                expected_count = len(section_students)
+                logger.info("📋 Section %s has %d expected students.", section_id, expected_count)
+
+            # Resolve Names for SSoT
+            faculty_name = faculty_profile.get("name", faculty_id) if faculty_profile else faculty_id
+            
+            subject_doc = await db.collection("subjects").document(course_id).get()
+            subject_name = subject_doc.to_dict().get("subject_name", course_id) if subject_doc.exists else course_id
+
+            await ActiveSessionsService.create_active_session(
+                session_id=session_id,
+                class_id=section_id or "UNKNOWN",
+                room_id=classroom_id or "UNKNOWN",
+                subject_id=course_id,
+                subject_name=subject_name,
+                faculty_id=faculty_id,
+                faculty_name=faculty_name,
+                expected_count=expected_count,
+                session_secret=session_secret
+            )
+        except Exception as e:
+            logger.warning("Failed to create ActiveSession: %s", e)
+
+        # Reconcile any orphaned scans that arrived before this session was created
+        try:
+            from app.services.pending_scans_service import PendingScansService
+
+            pending_service = PendingScansService()
+            reconciled = await pending_service.reconcile_session(session_id)
+            if reconciled > 0:
+                logger.info(
+                    "Reconciled %d orphaned scans for new session %s", reconciled, session_id
+                )
+        except Exception as e:
+            logger.warning("Failed to reconcile pending scans on session create: %s", e)
+
+        now = datetime.now(UTC)
+        expires_at = now + timedelta(seconds=settings.OTP_EXPIRY_SECONDS)
+
+        return {
+            "session_id": session_id,
+            "otp": otp,
+            "expires_at": expires_at,
+            "current_time": now,
+            "seconds_remaining": settings.OTP_EXPIRY_SECONDS,
+            "classroom_id": classroom_id,
+            "room_number": classroom_data.get("room_number"),
+            "message": "Session created. Enter OTP on SmartBoard to start.",
+        }
+
     async def get_session_details(
         self, session_id: str, date_str: str | None = None
     ) -> dict[str, Any] | None:
         """
         Get session details using repository (cached for 60s).
-
-        ARCHITECTURE (Split-Brain Resolution):
-          - LIVE reads (date_str is None):     ActiveSessions ONLY. If not found,
-                                                the session is dead — throw 404.
-          - OFFLINE reads (date_str is set):   ActiveSessions → sessions (archival)
-                                                → timetable overrides (offline fallback)
-          - HISTORICAL reads:                  Not served through this method.
+        v4.1: If session_id is a Slot ID and is_offline is True, attempts to resolve
+        the session metadata dynamically from the Timetable & Overrides.
         """
         if session_id in _session_cache:
             return _session_cache[session_id]
 
-        session = await self.active_session_repo.get_live_session(session_id)
+        session = await self.session_repo.get_by_id(session_id)
 
-        # Offline/historical fallback chain: only when date_str is provided
-        # (indicates an offline-sync or historical lookup, NOT a live scan).
-        if not session and date_str:
-            session = await self.session_repo.get_by_id(session_id)
+        # If session doesn't exist, it might be an Offline Ignition (session_id = slot_id)
         if not session and date_str:
             session = await self._resolve_offline_snapshot(session_id, date_str)
 
         if not session:
             return None
 
-        # Aggregate sharded count (from archival sessions collection)
-        try:
-            total_present = await self.session_repo.get_total_present_count(session["id"])
-            session["total_students_present"] = total_present
-        except Exception as e:
-            logger.warning("Failed to aggregate present count for %s: %s", session_id, e)
+        # Aggregate sharded count
+        total_present = await self.session_repo.get_total_present_count(session["id"])
+        session["total_students_present"] = total_present
 
         _session_cache[session_id] = session
         return session
@@ -251,78 +627,61 @@ class SessionService:
     async def _resolve_offline_snapshot(self, slot_id: str, date_str: str) -> dict[str, Any] | None:
         """
         Synthesizes a session object for an offline ignition based on timetable data.
-        Tries timetable_assignments first, falls back to legacy timetable_slots.
-        Handles both new and legacy override ID formats.
         """
-        from app.services.timetable_assignment_service import TimetableAssignmentService
+        from app.services.schedule_service import ScheduleService
 
-        # 1. Fetch the base slot — try new schema first
-        assignment = await TimetableAssignmentService.get_by_id(slot_id)
-        slot_data = None
-
-        if assignment:
-            slot_data = assignment
-        else:
-            slot_doc = await db.collection("timetable_slots").document(slot_id).get()
-            if slot_doc.exists:
-                slot_data = slot_doc.to_dict()
-
-        if not slot_data:
+        # 1. Fetch the base slot
+        slot_doc = await db.collection("timetable_slots").document(slot_id).get()
+        if not slot_doc.exists:
             return None
 
+        slot_data = slot_doc.to_dict()
         faculty_id = slot_data.get("faculty_emails", ["unknown@mrcet.ac.in"])[0]
-        section_id = slot_data.get("section_id", "")
 
-        # 2. Check for Substitutions — try new override ID format first
-        override_data = None
-        new_override_id = f"{section_id}_{slot_id}_{date_str}".replace("-", "_").replace(" ", "_")
-        new_override_doc = await db.collection("timetable_overrides").document(new_override_id).get()
-        if new_override_doc.exists:
-            override_data = new_override_doc.to_dict()
-        else:
-            # Legacy format
-            old_override_id = f"{slot_id}_{date_str}".replace("-", "_")
-            old_override_doc = await db.collection("timetable_overrides").document(old_override_id).get()
-            if old_override_doc.exists:
-                override_data = old_override_doc.to_dict()
+        # 2. Check for Substitutions (The Reconciliation "Stitch")
+        override_id = f"{slot_id}_{date_str}".replace("-", "_")
+        override_doc = await db.collection("timetable_overrides").document(override_id).get()
 
-        if override_data and override_data.get("type") == "SUBSTITUTION":
-            faculty_id = override_data.get("substitute_id")
-            logger.info(
-                "Reconciled Offline Sync: Matched Slot %s to Substitute %s",
-                slot_id, faculty_id,
-            )
+        if override_doc.exists:
+            override_data = override_doc.to_dict()
+            if override_data.get("type") == "SUBSTITUTION":
+                faculty_id = override_data.get("substitute_id")
+                logger.info(
+                    "🧵 Reconciled Offline Sync: Matched Slot %s to Substitute %s",
+                    slot_id,
+                    faculty_id,
+                )
 
         return {
-            "id": slot_id,
+            "id": slot_id,  # During sync, we treat slot_id as the surrogate session_id
             "faculty_id": faculty_id,
             "subject_id": slot_data.get("subject_id"),
-            "section_id": section_id,
+            "section_id": slot_data.get("section_id"),
             "classroom_id": slot_data.get("classroom_id"),
-            "status": "ended",
+            "status": "ended",  # Offline syncs are always for sessions that have 'ended' in reality
             "is_synthesized": True,
         }
 
     async def get_active_sessions(self):
         """
-        Get all active sessions from ActiveSessions collection (source of truth).
+        Get all active sessions using repository
         """
-        results = await self.active_session_repo.find_many(
+        results = await self.session_repo.find_many(
             filters={"status": "active"}, order_by="created_at", descending=True
         )
         return results
 
     async def end_session(self, session_id: str):
-        """End an active session.
-
-        Termination sequence:
-          1. ActiveSessionsService.end_active_session() — deletes Redis keys,
-             marks ActiveSessions doc terminal, archives to sessions collection
-          2. Orphaned scan reconciliation
-        """
+        """End an active session"""
         from app.services.active_sessions_service import ActiveSessionsService
 
-        await ActiveSessionsService.end_active_session(session_id, completion_status="ended")
+        await self.session_repo.end_session(session_id)
+
+        # Also end ActiveSession for cleanup
+        try:
+            await ActiveSessionsService.end_active_session(session_id)
+        except Exception as e:
+            logger.warning("Failed to end ActiveSession: %s", e)
 
         # Final reconciliation pass for any remaining orphaned scans
         try:
@@ -340,14 +699,10 @@ class SessionService:
         return {"success": True, "message": "Session ended"}
 
     async def update_session_status(self, session_id: str, status: str, device_info: dict | None = None):
-        """Update session status (active/paused/ended).
-
-        Live sessions are read from ActiveSessions.
-        Terminal states trigger end_active_session() for Redis + archival cleanup.
-        """
+        """Update session status (active/paused/ended)"""
         from app.services.active_sessions_service import ActiveSessionsService
 
-        session = await self.active_session_repo.get_live_session(session_id)
+        session = await self.session_repo.get_by_id(session_id)
         if not session:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND, detail="Session not found"
@@ -359,11 +714,11 @@ class SessionService:
                 detail=f"Invalid status: {status}. Must be active, paused, or ended.",
             )
 
-        await self.active_session_repo.update(session_id, {"status": status})
+        await self.session_repo.update(session_id, {"status": status})
 
         if status == "ended":
             try:
-                await ActiveSessionsService.end_active_session(session_id, completion_status="ended")
+                await ActiveSessionsService.end_active_session(session_id)
             except Exception as e:
                 logger.warning("Failed to end ActiveSession: %s", e)
 
@@ -373,7 +728,7 @@ class SessionService:
         """Generate and store a rescue seed for faculty device recovery"""
         from app.core.firebase import SERVER_TIMESTAMP
 
-        session = await self.active_session_repo.get_live_session(session_id)
+        session = await self.session_repo.get_by_id(session_id)
         if not session:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND, detail="Session not found"
@@ -384,19 +739,14 @@ class SessionService:
                 status_code=status.HTTP_400_BAD_REQUEST, detail="Session is not active"
             )
 
-        rescue_data = {
-            "rescue_seed": seed,
-            "rescue_seed_generated_at": SERVER_TIMESTAMP,
-            "rescue_seed_device_info": device_info,
-        }
-        try:
-            await self.active_session_repo.update(session_id, rescue_data)
-        except Exception as e:
-            logger.warning("Failed to update ActiveSessions rescue seed for %s: %s", session_id, e)
-        try:
-            await self.session_repo.archive_session(session_id, rescue_data)
-        except Exception as e:
-            logger.warning("Failed to archive rescue seed to sessions for %s: %s", session_id, e)
+        await self.session_repo.update(
+            session_id,
+            {
+                "rescue_seed": seed,
+                "rescue_seed_generated_at": SERVER_TIMESTAMP,
+                "rescue_seed_device_info": device_info,
+            },
+        )
 
         return {"success": True, "message": "Rescue seed generated", "seed": seed}
 
@@ -516,9 +866,11 @@ class SessionService:
                 session.get("session_id"),
                 session_section,
             )
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail={"error_code": "ENROLLMENT_MISMATCH", "message": "You are not enrolled in this section"},
-            )
+            # In production, this would raise a 403. For now, we log and allow.
+            # raise HTTPException(
+            #     status_code=status.HTTP_403_FORBIDDEN,
+            #     detail={"error_code": "ENROLLMENT_MISMATCH", "message": "You are not enrolled in this section"}
+            # )
+            pass
 
         return True

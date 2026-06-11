@@ -21,7 +21,7 @@ async def check_active_sessions():
         print(f"📄 {doc.id}: {doc.to_dict()}")
 
     print("\n🔍 Checking 'active_sessions' collection (if exists):")
-    query = db.collection("ActiveSessions")
+    query = db.collection("active_sessions")
     docs = await query.get()
     for doc in docs:
         print(f"📄 {doc.id}: {doc.to_dict()}")

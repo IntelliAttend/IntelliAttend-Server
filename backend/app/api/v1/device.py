@@ -10,7 +10,7 @@ from app.schemas.device_schema import (
     DeviceRegisterCompleteRequest,
     DeviceHeartbeatRequest,
 )
-from app.services.accountable_device_service import AccountableDeviceService
+from app.services.admin.accountable_device_service import AccountableDeviceService
 
 router = APIRouter()
 logger = logging.getLogger(__name__)

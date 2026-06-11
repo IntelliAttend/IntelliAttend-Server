@@ -6,7 +6,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from app.services.warming_service import WarmingService
+from app.services.monitoring.warming_service import WarmingService
 
 
 @pytest.fixture
@@ -26,13 +26,13 @@ def mock_slot_defs():
             {"id": "B1", "start": "10:00", "end": "10:15", "label": "Break", "isBreak": True},
         ]
     }
-    with patch("app.services.slot_definition_service.SlotDefinitionService.get_definitions",
+    with patch("app.services.academic.slot_definition_service.SlotDefinitionService.get_definitions",
                new_callable=AsyncMock, return_value=definitions), \
-         patch("app.services.slot_definition_service.SlotDefinitionService.resolve_slot",
+         patch("app.services.academic.slot_definition_service.SlotDefinitionService.resolve_slot",
                side_effect=lambda sid, defs: next(
                    (s for s in defs["slots"] if s["id"] == sid), None
                )), \
-         patch("app.services.slot_definition_service.SlotDefinitionService._to_minutes",
+         patch("app.services.academic.slot_definition_service.SlotDefinitionService._to_minutes",
                side_effect=lambda t: int(t.split(":")[0]) * 60 + int(t.split(":")[1])):
         yield
 
@@ -61,7 +61,7 @@ class TestGetCachedTimeRangeAssignments:
     async def test_no_definitions_returns_none(self, mock_redis):
         mock_redis.get.return_value = json.dumps([{"slot_id": "S1"}])
         with patch(
-            "app.services.slot_definition_service.SlotDefinitionService.get_definitions",
+            "app.services.academic.slot_definition_service.SlotDefinitionService.get_definitions",
             new_callable=AsyncMock, return_value=None,
         ):
             result = await WarmingService._get_cached_time_range_assignments(
@@ -181,7 +181,7 @@ class TestAutoTerminateExpiredSessions:
         with patch("app.core.session_id.generate_deterministic_session_id",
                    return_value="session_s1") as mock_gen, \
              patch("app.core.firebase.db") as mock_db, \
-             patch("app.services.active_sessions_service.ActiveSessionsService."
+             patch("app.services.auth.active_sessions_service.ActiveSessionsService."
                    "end_active_session", new_callable=AsyncMock) as mock_end:
 
             mock_db.collection.return_value.document.return_value.get = AsyncMock(
@@ -202,7 +202,7 @@ class TestAutoTerminateExpiredSessions:
         ]
         mock_redis.get.return_value = json.dumps(cached)
 
-        with patch("app.services.active_sessions_service.ActiveSessionsService."
+        with patch("app.services.auth.active_sessions_service.ActiveSessionsService."
                    "end_active_session", new_callable=AsyncMock) as mock_end:
             await WarmingService._auto_terminate_expired_sessions(mock_now)
             mock_end.assert_not_called()
@@ -215,7 +215,7 @@ class TestAutoTerminateExpiredSessions:
         ]
         mock_redis.get.return_value = json.dumps(cached)
 
-        with patch("app.services.active_sessions_service.ActiveSessionsService."
+        with patch("app.services.auth.active_sessions_service.ActiveSessionsService."
                    "end_active_session", new_callable=AsyncMock) as mock_end:
             await WarmingService._auto_terminate_expired_sessions(mock_now)
             mock_end.assert_not_called()
@@ -229,7 +229,7 @@ class TestAutoTerminateExpiredSessions:
         mock_redis.get.return_value = json.dumps(cached)
 
         with patch("app.core.firebase.db") as mock_db, \
-             patch("app.services.active_sessions_service.ActiveSessionsService."
+             patch("app.services.auth.active_sessions_service.ActiveSessionsService."
                    "end_active_session", new_callable=AsyncMock) as mock_end:
 
             mock_db.collection.return_value.document.return_value.get = AsyncMock(
@@ -248,13 +248,13 @@ class TestAutoTerminateExpiredSessions:
         ]
 
         with patch(
-            "app.services.timetable_assignment_service.TimetableAssignmentService.get_by_time_range",
+            "app.services.academic.timetable_assignment_service.TimetableAssignmentService.get_by_time_range",
             new_callable=AsyncMock, return_value=fallback_assignments,
         ) as mock_fallback, \
              patch("app.core.session_id.generate_deterministic_session_id",
                    return_value="session_fb"), \
              patch("app.core.firebase.db") as mock_db, \
-             patch("app.services.active_sessions_service.ActiveSessionsService."
+             patch("app.services.auth.active_sessions_service.ActiveSessionsService."
                    "end_active_session", new_callable=AsyncMock) as mock_end:
 
             mock_db.collection.return_value.document.return_value.get = AsyncMock(
@@ -271,12 +271,12 @@ class TestAutoTerminateExpiredSessions:
         mock_redis.get.return_value = None
 
         with patch(
-            "app.services.timetable_assignment_service.TimetableAssignmentService.get_by_time_range",
+            "app.services.academic.timetable_assignment_service.TimetableAssignmentService.get_by_time_range",
             new_callable=AsyncMock, return_value=[],
         ), patch("app.core.firebase.db") as mock_db:
             mock_db.collection.return_value.where.return_value.stream.__aiter__.return_value = iter([])
 
-            with patch("app.services.active_sessions_service.ActiveSessionsService."
+            with patch("app.services.auth.active_sessions_service.ActiveSessionsService."
                        "end_active_session", new_callable=AsyncMock) as mock_end:
                 await WarmingService._auto_terminate_expired_sessions(mock_now)
                 mock_end.assert_not_called()
@@ -285,7 +285,7 @@ class TestAutoTerminateExpiredSessions:
     async def test_no_redis_uses_fallback(self, mock_slot_defs, mock_now):
         with patch("app.core.redis.redis_client", None), \
              patch(
-                 "app.services.timetable_assignment_service.TimetableAssignmentService.get_by_time_range",
+                 "app.services.academic.timetable_assignment_service.TimetableAssignmentService.get_by_time_range",
                  new_callable=AsyncMock, return_value=[],
              ) as mock_fallback, \
              patch("app.core.firebase.db") as mock_db:

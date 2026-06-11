@@ -1,42 +1,49 @@
 """
-OTP Service - Generates and verifies 6-digit PINs using Redis-only storage.
-Zero Firestore cost. Auto-expires via TTL.
+OTP Service - Handles generation and verification of 6-digit PINs using Firestore.
 """
 
-import json
 import logging
 import secrets
 import string
+from datetime import UTC, datetime, timedelta
 
-from app.core import redis as redis_module
+from app.core.firebase import db
+
+logger = logging.getLogger(__name__)
 from app.utils.email_utils import send_otp_email
 
 logger = logging.getLogger(__name__)
 
 
 class OTPService:
-    REDIS_PREFIX = "otp:auth:"
-    OTP_TTL_SECONDS = 30
-    MAX_ATTEMPTS = 3
-
-    @staticmethod
-    def _get_client():
-        """Lazy-access redis_client to always pick up the live reference."""
-        client = redis_module.redis_client
-        if client is None:
-            raise RuntimeError("Redis client is not initialized")
-        return client
+    COLLECTION_OTPS = "otps"
 
     @staticmethod
     async def generate_otp(user_id: str, email: str, purpose: str = "password_reset") -> str:
+        """
+        Generate a 6-digit numeric PIN and store it in Firestore.
+        """
+        # Generate 6-digit numeric PIN
         otp = "".join(secrets.choice(string.digits) for _ in range(6))
 
-        redis_key = f"{OTPService.REDIS_PREFIX}{purpose}:{user_id}"
-        payload = json.dumps({"otp": otp, "attempts": 0})
+        # Set expiry (10 minutes)
+        expiry = datetime.now(UTC) + timedelta(minutes=10)
 
-        client = OTPService._get_client()
-        await client.setex(redis_key, OTPService.OTP_TTL_SECONDS, payload)
+        otp_data = {
+            "user_id": user_id,
+            "email": email,
+            "otp": otp,
+            "purpose": purpose,
+            "expiry": expiry,
+            "used": False,
+            "created_at": datetime.now(UTC),
+        }
 
+        # Use a deterministic ID to ensure only one active OTP per user/purpose
+        doc_id = f"{user_id}_{purpose}".lower()
+        await db.collection(OTPService.COLLECTION_OTPS).document(doc_id).set(otp_data)
+
+        # Map purpose to a friendly subject
         subject_map = {
             "password_reset": "IntelliAttend - Password Reset PIN",
             "registration": "IntelliAttend - Device Registration PIN",
@@ -45,31 +52,38 @@ class OTPService:
         }
         subject = subject_map.get(purpose, "IntelliAttend - Security PIN")
 
+        # Send Email (async background)
         import asyncio
+
         asyncio.create_task(send_otp_email(email, otp, subject))
 
-        logger.info("OTP generated for %s (%s, purpose=%s)", user_id, email, purpose)
+        # Log for debugging (until Email Service is wired)
+        logger.info(f"OTP_LOG: PIN [{otp}] generated for {user_id} ({email})")
+
         return otp
 
     @staticmethod
     async def verify_otp(user_id: str, otp: str, purpose: str = "password_reset") -> bool:
-        redis_key = f"{OTPService.REDIS_PREFIX}{purpose}:{user_id}"
-        client = OTPService._get_client()
-        raw = await client.get(redis_key)
+        """
+        Verify the 6-digit PIN and mark it as used.
+        """
+        doc_id = f"{user_id}_{purpose}".lower()
+        otp_ref = db.collection(OTPService.COLLECTION_OTPS).document(doc_id)
+        doc = await otp_ref.get()
 
-        if not raw:
+        if not doc.exists:
             return False
 
-        data = json.loads(raw)
+        data = doc.to_dict()
 
-        if data.get("attempts", 0) >= OTPService.MAX_ATTEMPTS:
-            await client.delete(redis_key)
+        if data.get("used") or data.get("otp") != otp:
             return False
 
-        if data["otp"] == otp:
-            await client.delete(redis_key)
-            return True
+        # Check expiry
+        expiry = data.get("expiry")
+        if expiry < datetime.now(UTC):
+            return False
 
-        data["attempts"] += 1
-        await client.set(redis_key, json.dumps(data), keepttl=True)
-        return False
+        # Success: Mark as used
+        await otp_ref.update({"used": True})
+        return True

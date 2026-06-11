@@ -16,9 +16,21 @@ import hashlib
 import hmac as _hmac
 import json
 import logging
+import os
+import struct
+import sys
 import time
 from collections import Counter
 from unittest.mock import AsyncMock, MagicMock, PropertyMock, patch
+
+sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
+
+from app.services.auth.token_validator import (
+    V7_SID_HASH_LEN,
+    V7_HMAC_LEN,
+)
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import ec
 
 import pytest
 from fastapi import Request
@@ -163,14 +175,18 @@ def mock_redis():
 
 @pytest.fixture
 def mock_firestore():
-    """Mock Firestore db for student_attendance writes."""
-    with patch("app.api.v2.attendance.db") as mock_db:
+    """Mock Firestore db for student_attendance writes and v7 session resolution."""
+    with (
+        patch("app.api.v2.attendance.db") as mock_db,
+        patch("app.core.firebase.db") as mock_core_db,
+    ):
         mock_collection = MagicMock()
         mock_doc = MagicMock()
         mock_doc.set = AsyncMock()
         mock_collection.document.return_value = mock_doc
         mock_db.collection.return_value = mock_collection
-        yield mock_db
+        mock_core_db.collection.return_value = mock_collection
+        yield mock_db, mock_core_db
 
 
 class MockRequest:
@@ -261,6 +277,7 @@ class TestV2ScanEndpoint:
 
     async def test_v2_scan_end_to_end(self, mock_redis, mock_firestore):
         """Full flow: state setup → QR gen → mobile scan → validation → record."""
+        mock_db, _mock_core_db = mock_firestore
 
         # ── Act 1: Setup Redis state ─────────────────────────────────
         logger.info("=" * 60)
@@ -293,13 +310,18 @@ class TestV2ScanEndpoint:
 
         from app.api.v2.attendance import v2_attendance_scan
 
+        mock_raw_request = MagicMock(spec=Request)
+        mock_raw_request.state.ingress_time = time.time()
+        mock_raw_request.headers = {}
+
         with (
             patch("app.api.v2.attendance.redis_client", mock_redis),
-            patch("app.services.student_scan_service.redis_client", mock_redis),
+            patch("app.core.redis.redis_client", mock_redis),
             patch("app.core.redis.redis_client", mock_redis),
         ):
             result = await v2_attendance_scan(
                 request=mobile_req,
+                raw_request=mock_raw_request,
                 idempotency_key=mobile_req.client_request_id,
                 x_device_id=None,
             )
@@ -323,9 +345,9 @@ class TestV2ScanEndpoint:
         assert result["trust_score"] >= 0
 
         # ── Verify Firestore write ─────────────────────────────────────
-        firestore_doc = mock_firestore.collection.return_value.document.return_value
-        firestore_doc.set.assert_called_once()
-        written_data = firestore_doc.set.call_args[0][0]
+        firestore_doc = mock_db.collection.return_value.document.return_value
+        assert firestore_doc.set.call_count == 2
+        written_data = firestore_doc.set.call_args_list[1][0][0]
         assert written_data["student_id"] == STUDENT_ID, "Firestore record has wrong student_id"
         assert written_data["device_fingerprint"] == f"fp_{STUDENT_ID}"
         assert written_data["client_request_id"] == mobile_req.client_request_id
@@ -333,8 +355,6 @@ class TestV2ScanEndpoint:
         assert written_data["shadow_trail"] is not None, "Shadow trail not written"
         assert written_data["biometric_verified"] is True, "Biometric flag not written"
         assert written_data["keystore_public_key"] is None, "Keystore key not present"
-        logger.info("  ✓ Firestore attendance record written with all evidence fields")
-        logger.info("")
 
         # ── Verify Redis state ─────────────────────────────────────────
         present_set = await mock_redis.smembers(f"present_students:{SESSION_ID}")
@@ -362,13 +382,18 @@ class TestV2ScanEndpoint:
 
         from app.api.v2.attendance import v2_attendance_scan
 
+        mock_raw_request = MagicMock(spec=Request)
+        mock_raw_request.state.ingress_time = time.time()
+        mock_raw_request.headers = {}
+
         with (
             patch("app.api.v2.attendance.redis_client", mock_redis),
-            patch("app.services.student_scan_service.redis_client", mock_redis),
+            patch("app.core.redis.redis_client", mock_redis),
             patch("app.core.redis.redis_client", mock_redis),
         ):
             result = await v2_attendance_scan(
                 request=mobile_req,
+                raw_request=mock_raw_request,
                 idempotency_key=mobile_req.client_request_id,
                 x_device_id=None,
             )
@@ -386,6 +411,7 @@ class TestV2ScanEndpoint:
         The HMAC is computed over the base64 string, NOT the decoded content.
         This test verifies the V2 endpoint's inline HMAC verification path.
         """
+        mock_db, _mock_core_db = mock_firestore
         await self.setup_session_state(mock_redis)
 
         # Build a real IATT QR like SmartBoard does
@@ -433,13 +459,18 @@ class TestV2ScanEndpoint:
 
         from app.api.v2.attendance import v2_attendance_scan
 
+        mock_raw_request = MagicMock(spec=Request)
+        mock_raw_request.state.ingress_time = time.time()
+        mock_raw_request.headers = {}
+
         with (
             patch("app.api.v2.attendance.redis_client", mock_redis),
-            patch("app.services.student_scan_service.redis_client", mock_redis),
+            patch("app.core.redis.redis_client", mock_redis),
             patch("app.core.redis.redis_client", mock_redis),
         ):
             result = await v2_attendance_scan(
                 request=mobile_req,
+                raw_request=mock_raw_request,
                 idempotency_key=mobile_req.client_request_id,
                 x_device_id=None,
             )
@@ -449,10 +480,113 @@ class TestV2ScanEndpoint:
         assert result.get("student_id") == STUDENT_ID
         assert result["trust_score"] >= 0
 
-        firestore_doc = mock_firestore.collection.return_value.document.return_value
-        firestore_doc.set.assert_called_once()
-        written_data = firestore_doc.set.call_args[0][0]
+        firestore_doc = mock_db.collection.return_value.document.return_value
+        assert firestore_doc.set.call_count == 2
+        written_data = firestore_doc.set.call_args_list[1][0][0]
         assert written_data["student_id"] == STUDENT_ID
         assert written_data["qr_payload"] == payload_b64
         assert written_data["qr_signature"] == qr_hmac
         logger.info("  ✓ IATT QR format successfully verified through V2 endpoint")
+
+    async def test_v2_scan_with_crypto_signature_no_enrolled_key(self, mock_redis, mock_firestore):
+        """Scan with crypto_signature + signed_payload_string but NO enrolled keystore key.
+
+        Uses v6.x IATT format (which Gate 1 understands) so the test proves
+        Gate 0 skipping specifically, not v7 format issues.
+
+        Before fix: Gate 0 FAILED because signature_provided=True triggered
+        Firestore keystore lookup → no key found → rejected.
+
+        After fix: Gate 0 SKIPPED (client_version=None, not required),
+        proceeds to Gate 1 (HMAC TOTP) → Gate 2 (device) → Gate 3 (GPS) → present.
+        """
+        mock_db, _mock_core_db = mock_firestore
+
+        # Generate ECDSA key pair for crypto_signature
+        private_key = ec.generate_private_key(ec.SECP256R1())
+        public_key = private_key.public_key()
+        pub_key_bytes = public_key.public_bytes(
+            encoding=serialization.Encoding.DER,
+            format=serialization.PublicFormat.SubjectPublicKeyInfo,
+        )
+        keystore_pubkey_b64 = base64.b64encode(pub_key_bytes).decode("utf-8")
+
+        await self.setup_session_state(mock_redis)
+
+        # Build IATT QR like test_v2_scan_iatt_format (v6.x format — Gate 1 compatible)
+        timestamp_s = int(time.time())
+        timestamp_ms = timestamp_s * 1000
+        nonce = "test_nonce_789"
+        raw_payload = f"{SESSION_ID}|{timestamp_ms}|{nonce}"
+        payload_b64 = base64.urlsafe_b64encode(raw_payload.encode("utf-8")).decode("utf-8")
+        qr_hmac = _hmac.new(
+            FULL_SECRET.encode("utf-8"),
+            payload_b64.encode("utf-8"),
+            hashlib.sha256,
+        ).hexdigest()
+
+        # signed_payload_string for inline ECDSA
+        signed_payload_string = f"{SESSION_ID}|{STUDENT_ID}|{nonce}|17.3851|78.4868|{timestamp_ms}|android"
+        crypto_sig = base64.b64encode(
+            private_key.sign(signed_payload_string.encode("utf-8"), ec.ECDSA(hashes.SHA256()))
+        ).decode("utf-8")
+
+        mobile_req = ScanV2MobileRequest(
+            student_id=STUDENT_ID,
+            student_name=STUDENT_NAME,
+            session_id=SESSION_ID,
+            qr_payload=payload_b64,
+            qr_signature=qr_hmac,
+            gps_latitude=17.3851,
+            gps_longitude=78.4868,
+            gps_accuracy=4.5,
+            device_fingerprint=f"fp_{STUDENT_ID}",
+            timestamp=timestamp_ms,
+            is_offline=False,
+            monotonic_timestamp=timestamp_ms,
+            crypto_signature=crypto_sig,
+            keystore_public_key=keystore_pubkey_b64,
+            nonce=nonce,
+            biometric_verified=True,
+            client_request_id=f"scan_sig_no_key_{timestamp_ms}",
+            signed_payload_string=signed_payload_string,
+            is_v7=False,
+            t3_lat=17.3850,
+            t3_lng=78.4867,
+            t3_acc=3.0,
+            anchor_step_count=4500,
+            pedometer_delta=8,
+            t3_timestamp_ms=timestamp_ms - 180000,
+            shadow_trail=[
+                ShadowTrailPoint(lat=17.3852, lng=78.4869, accuracy=5.0, timestamp_ms=timestamp_ms - 120000),
+            ],
+        )
+
+        from app.api.v2.attendance import v2_attendance_scan
+
+        mock_raw_request = MagicMock(spec=Request)
+        mock_raw_request.state.ingress_time = time.time()
+        mock_raw_request.headers = {}
+
+        with (
+            patch("app.api.v2.attendance.redis_client", mock_redis),
+            patch("app.core.redis.redis_client", mock_redis),
+            patch("app.core.redis.redis_client", mock_redis),
+        ):
+            result = await v2_attendance_scan(
+                request=mobile_req,
+                raw_request=mock_raw_request,
+                idempotency_key=mobile_req.client_request_id,
+                x_device_id=None,
+            )
+
+        # Should NOT be rejected — Gate 0 should be skipped, Gate 1-3.5 pass
+        assert result.get("status") != "rejected", \
+            f"Scan was rejected: {result.get('message')} (flags={result.get('flags')})"
+        assert result.get("status") in ("present", "pending_audit"), \
+            f"Expected present/pending_audit, got {result.get('status')}"
+        assert result.get("student_id") == STUDENT_ID
+        assert result["trust_score"] >= 70, \
+            f"Trust score too low: {result.get('trust_score')}"
+        logger.info("  ✅ Scan with crypto_sig + no enrolled key PASSED: status=%s trust=%d flags=%s",
+                     result.get("status"), result.get("trust_score", 0), result.get("flags", []))

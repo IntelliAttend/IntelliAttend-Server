@@ -49,46 +49,27 @@ class GPSCoords(BaseModel):
     acc: float
 
 
-class ShadowTrailPoint(BaseModel):
-    lat: float
-    lng: float
-    accuracy: float
-    timestamp_ms: int
-
 class AttendanceSubmissionRequest(BaseModel):
-    """Attendance submission from mobile app (v7.0) - Aligned with Golden Contract"""
+    """Attendance submission from mobile app (v1.2.1) - Aligned with Golden Contract"""
 
     student_id: str
-    student_name: str | None = None
-    session_id: str | None = None
+    session_id: str
     qr_payload: str
-    qr_signature: str | None = None
-    gps_latitude: float | None = None
-    gps_longitude: float | None = None
-    gps_accuracy: float | None = 5.0
+    qr_signature: str
+    gps_latitude: float
+    gps_longitude: float
+    gps_accuracy: float | None = 1.0
     device_fingerprint: str
     timestamp: int  # Unix milliseconds
+    integrity_token: str | None = None
+    integrity_nonce: str | None = None
     is_offline: bool | None = False
-    is_v7: bool | None = True
-    monotonic_timestamp: int | None = None
-    crypto_signature: str | None = None
-    keystore_public_key: str | None = None
-    nonce: str | None = None
-    signed_payload_string: str | None = None
     biometric_verified: bool | None = False
-    
-    # T-3 & Pedometer signals
-    t3_lat: float | None = None
-    t3_lng: float | None = None
-    t3_acc: float | None = None
-    anchor_step_count: int | None = None
-    pedometer_delta: int | None = None
-    t3_timestamp_ms: int | None = None
-    shadow_trail: list[ShadowTrailPoint] | None = []
 
     @validator("student_id")
     def validate_student_id(cls, v):
-        # We allow email addresses now as they are primary keys in Firebase for this project
+        if "@" in v:
+            raise ValueError("student_id must be a UID or Roll Number, not an email address.")
         return v
 
 

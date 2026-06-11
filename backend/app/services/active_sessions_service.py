@@ -1,109 +1,114 @@
 """
-ActiveSessions Service — Firestore source of truth for session metadata.
-
-Redis keys owned by this service (NOT split-brain):
-  - session_secret:{id}    TOTP crypto key for validation path
-  - active_sessions:ids    SET of active session IDs for fast enumeration
-  - present_count:{id}     Atomic INCR counter (legacy v1 path)
-
-The canonical session data key is session:{id}, written exclusively by
-ignition_service._hydrate_thundering_bird().  ActiveSessions does NOT
-write to the legacy active_session:{id} key — that split-brain has been
-eliminated.
+ActiveSessions Service - Manages Firestore real-time token synchronization
+Handles token rotation, storage, and cleanup for active attendance sessions
 """
 
-import hashlib
-import json
 import logging
 from datetime import UTC, datetime
 
-from fastapi import HTTPException, status
 from google.cloud.firestore import FieldFilter
 
+from app.utils.token_generator import TokenGenerator
+
 logger = logging.getLogger(__name__)
+
+
+import json
 
 from app.core import redis as redis_core
 
 
 class ActiveSessionsService:
+    """
+    Manages the ActiveSessions collection for real-time QR token distribution.
+    Optimized with Redis for <5ms token validation.
+    """
 
-    COLLECTION_NAME = "sessions"
-    ACTIVE_SESSIONS_SET = "active_sessions:ids"
+    COLLECTION_NAME = "ActiveSessions"
+    REDIS_PREFIX = "active_session:"
 
     @staticmethod
-    async def activate_session(session_id: str, full_secret: str) -> None:
+    async def create_active_session(
+        session_id: str,
+        class_id: str = "UNKNOWN",
+        room_id: str = "UNKNOWN",
+        subject_id: str = "UNKNOWN",
+        subject_name: str = "UNKNOWN",
+        faculty_id: str = "UNKNOWN",
+        faculty_name: str = "UNKNOWN",
+        expected_count: int = 0,
+        session_secret: str | None = None,
+    ) -> dict:
         """
-        Activate a pending session.
-
-        Writes session_secret to Redis (session_secret:{id}) and marks
-        status=active in Firestore.  The canonical session data key
-        (session:{id}) is hydrated by ignition_service; this method does
-        NOT write to it — no split-brain.
+        Initialize ActiveSessions document for a new session in both Firestore and Redis.
+        SSOT: This document is the SINGLE SOURCE OF TRUTH for live metadata.
         """
         from app.core.firebase import SERVER_TIMESTAMP, db
 
-        existing = await ActiveSessionsService.get_active_session(session_id)
-        if not existing:
-            logger.error("activate_session failed: session %s not found", session_id)
-            raise HTTPException(
-                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                detail={"error_code": "SESSION_NOT_FOUND", "message": "ActiveSession record not found."},
-            )
+        # ... cleanup logic omitted for brevity in instruction ...
+        
+        # Generate initial token
+        token_data = TokenGenerator.generate_token(
+            session_id=session_id,
+            session_secret=session_secret,
+            class_id=class_id,
+            room_id=room_id,
+            subject_id=subject_id,
+            sequence=1,
+        )
 
-        updates = {"status": "active"}
+        doc_data = {
+            "session_id": session_id,
+            "session_secret": session_secret,
+            "current_token": token_data["token"],
+            "previous_token": None,
+            "current_token_generated_at": token_data["timestamp"],
+            "previous_token_generated_at": None,
+            "current_token_expires_at": token_data["expiry"],
+            "previous_token_expires_at": None,
+            "rotation_sequence": 1,
+            "status": "active",
+            "section_id": class_id, # UNIFIED: section_id and class_id are synonymous in SSOT
+            "class_id": class_id,
+            "room_id": room_id,
+            "subject_id": subject_id,
+            "subject_name": subject_name,
+            "faculty_id": faculty_id,
+            "faculty_name": faculty_name,
+            "present_count": 0,
+            "expected_count": expected_count,
+            "created_at": datetime.now(UTC).isoformat(),
+        }
 
-        try:
-            active_session_ref = db.collection(ActiveSessionsService.COLLECTION_NAME).document(session_id)
-            await active_session_ref.update({**updates, "server_time": SERVER_TIMESTAMP})
-        except Exception as e:
-            logger.error("Firestore update failed for session %s: %s", session_id, e)
-            raise HTTPException(
-                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                detail={"error_code": "ACTIVATION_FAILED", "message": "Session activation failed. Please retry."},
-            )
-
-        try:
-            from app.core.redis import get_redis
-
-            redis = await get_redis()
-            if redis:
-                cache_key = f"session_secret:{session_id}"
-                cache_data = {
-                    "secret": full_secret,
-                    "room_id": existing.get("room_id", "UNKNOWN"),
-                    "latitude": None,
-                    "longitude": None,
-                    "radius_meters": 200,
-                    "campus_id": None,
-                    "block_id": None,
-                    "floor_id": None,
-                }
-                await redis.setex(cache_key, 7200, json.dumps(cache_data))
-        except Exception as e:
-            logger.warning("Failed to cache session_secret in Redis: %s", e)
-
+        # 1. Write to Redis (Fast Path)
         if redis_core.redis_client:
             try:
-                await redis_core.redis_client.sadd(ActiveSessionsService.ACTIVE_SESSIONS_SET, session_id)
-                # Optimization (P3): Add a 4-hour safety TTL to the SET (refreshed on every activation)
-                await redis_core.redis_client.expire(ActiveSessionsService.ACTIVE_SESSIONS_SET, 14400)
-                logger.debug("Session %s added to active sessions SET with 4h TTL", session_id)
+                await redis_core.redis_client.set(
+                    f"{ActiveSessionsService.REDIS_PREFIX}{session_id}",
+                    json.dumps(doc_data),
+                    ex=7200,  # 2 hour expiry for Redis cache
+                )
+                logger.info("✅ ActiveSession cached in Redis: %s", session_id)
             except Exception as e:
-                logger.warning("Failed to add session %s to Redis SET: %s", session_id, e)
+                logger.error("Failed to cache ActiveSession in Redis: %s", e)
 
-        logger.info("Session %s activated — status=active, secret in Redis (not Firestore)", session_id)
+        # 2. Write to Firestore (Persistence)
+        active_session_ref = db.collection(ActiveSessionsService.COLLECTION_NAME).document(
+            session_id
+        )
+        # Add server timestamp for Firestore
+        firestore_data = doc_data.copy()
+        firestore_data["server_time"] = SERVER_TIMESTAMP
+        firestore_data["last_rotation_at"] = SERVER_TIMESTAMP
+        await active_session_ref.set(firestore_data)
+
+        return token_data
 
     @staticmethod
     async def get_all_active_sessions() -> list[str]:
-        """Fetch all active session IDs from Redis SET (Firestore fallback)."""
-        if redis_core.redis_client:
-            try:
-                members = await redis_core.redis_client.smembers(ActiveSessionsService.ACTIVE_SESSIONS_SET)
-                if members:
-                    return list(members)
-            except Exception as e:
-                logger.warning("Redis SMEMBERS failed for active sessions: %s", e)
-
+        """
+        Fetch all session IDs currently marked as active in Firestore.
+        """
         from app.core.firebase import db
 
         active_sessions = (
@@ -111,170 +116,142 @@ class ActiveSessionsService:
             .where(filter=FieldFilter("status", "==", "active"))
             .stream()
         )
-        ids = [doc.id async for doc in active_sessions]
-
-        if ids and redis_core.redis_client:
-            try:
-                await redis_core.redis_client.sadd(ActiveSessionsService.ACTIVE_SESSIONS_SET, *ids)
-                logger.debug("Repopulated active sessions Redis SET with %d ids", len(ids))
-            except Exception as e:
-                logger.warning("Failed to repopulate Redis SET: %s", e)
-
-        return ids
+        return [doc.id async for doc in active_sessions]
 
     @staticmethod
     async def rotate_token(session_id: str, sync_to_firestore: bool = True) -> dict | None:
-        """DEPRECATED — TOTP eliminates server-side rotation. Returns Firestore session data."""
-        import warnings
-        warnings.warn(
-            "rotate_token is deprecated under TOTP. Use get_active_session() instead.",
-            DeprecationWarning,
-            stacklevel=2,
+        """
+        Rotate token for a session.
+        
+        Cost Optimization (v6.0):
+        - When sync_to_firestore=False: Only updates Redis (0 Firestore ops, <1ms)
+        - When sync_to_firestore=True: Updates both Redis AND Firestore (2 ops)
+        
+        The scheduler calls this every 5s but only syncs to Firestore every 6th
+        rotation (30s), reducing writes by ~83%.
+        """
+        from app.core.firebase import SERVER_TIMESTAMP, db
+
+        # 1. Try to get from Redis first (Fast Path)
+        active_data = None
+        if redis_core.redis_client:
+            cached = await redis_core.redis_client.get(f"{ActiveSessionsService.REDIS_PREFIX}{session_id}")
+            if cached:
+                active_data = json.loads(cached)
+
+        # 2. Fallback to Firestore
+        if not active_data:
+            active_session_ref = db.collection(ActiveSessionsService.COLLECTION_NAME).document(
+                session_id
+            )
+            doc = await active_session_ref.get()
+            if not doc.exists:
+                return None
+            active_data = doc.to_dict()
+
+        if active_data.get("status") != "active":
+            return None
+
+        # Generate new token
+        next_sequence = active_data.get("rotation_sequence", 0) + 1
+        new_token_data = TokenGenerator.generate_token(
+            session_id=session_id,
+            session_secret=active_data.get("session_secret"),
+            class_id=active_data.get("class_id", "UNKNOWN"),
+            room_id=active_data.get("room_id", "UNKNOWN"),
+            subject_id=active_data.get("subject_id", "UNKNOWN"),
+            sequence=next_sequence,
         )
-        return await ActiveSessionsService.get_active_session(session_id)
+
+        # Updated data
+        active_data.update(
+            {
+                "previous_token": active_data.get("current_token"),
+                "previous_token_generated_at": active_data.get("current_token_generated_at"),
+                "previous_token_expires_at": active_data.get("current_token_expires_at"),
+                "current_token": new_token_data["token"],
+                "current_token_generated_at": new_token_data["timestamp"],
+                "current_token_expires_at": new_token_data["expiry"],
+                "rotation_sequence": next_sequence,
+            }
+        )
+
+        # 3. Always update Redis (fast path for QR validation)
+        if redis_core.redis_client:
+            redis_key = f"{ActiveSessionsService.REDIS_PREFIX}{session_id}"
+            # Serialization fix: Convert DatetimeWithNanoseconds to ISO strings
+            serializable_data = {}
+            for k, v in active_data.items():
+                if hasattr(v, "isoformat"):
+                    serializable_data[k] = v.isoformat()
+                else:
+                    serializable_data[k] = v
+
+            await redis_core.redis_client.set(
+                redis_key,
+                json.dumps(serializable_data),
+                ex=7200,
+            )
+            logger.info("🚀 Redis Update: %s (Seq: %d)", redis_key, next_sequence)
+
+        # 4. Conditionally update Firestore (cost optimization)
+        if sync_to_firestore:
+            firestore_update = active_data.copy()
+            firestore_update["server_time"] = SERVER_TIMESTAMP
+            firestore_update["last_rotation_at"] = SERVER_TIMESTAMP
+            await db.collection(ActiveSessionsService.COLLECTION_NAME).document(session_id).update(
+                firestore_update
+            )
+
+        return new_token_data
 
     @staticmethod
     async def get_active_session(session_id: str) -> dict | None:
-        """Read session metadata from Firestore (source of truth).
+        if redis_core.redis_client:
+            cached = await redis_core.redis_client.get(f"{ActiveSessionsService.REDIS_PREFIX}{session_id}")
+            if cached:
+                return json.loads(cached)
 
-        NOTE: This does NOT return session_secret — it lives in Redis
-        (session_secret:{id} or session:{id}).  Use the v2 fast path
-        (student_scan_service) for TOTP validation.
-        """
         from app.core.firebase import db
 
         doc = await db.collection(ActiveSessionsService.COLLECTION_NAME).document(session_id).get()
         return doc.to_dict() if doc.exists else None
 
     @staticmethod
-    async def end_active_session(session_id: str, completion_status: str = "expired") -> bool:
+    async def end_active_session(session_id: str) -> bool:
         """
-        End a session — wipe all Redis keys and update both Firestore collections.
-
-        Redis invalidation (Guardrail 2):
-          Explicitly deletes session:{id}, devices:{id}, roster:{id},
-          present_students:{id}, present_count:{id}, session_secret:{id},
-          and active_session:{id} keys.  This is the single point of truth
-          for cache invalidation on ALL terminal states:
-            - "ended"     (faculty/board initiated)
-            - "expired"   (admin sweep / time-based)
-            - "completed" (auto-completion at 100% attendance)
-          Uses safe DELETE (ignores missing keys / auto-expired TTLs).
-
-        Firestore archival:
-          - ActiveSessions doc → terminal status (set for reactive listeners)
-          - sessions doc      → archival write via set(merge=True), so it
-                                creates the doc if it never existed there
-                                (safe for v2-only sessions)
+        End a session and perform clean up across Redis and all Firestore collections.
         """
-        from app.core.firebase import SERVER_TIMESTAMP, db
-        from app.core.session_cache import invalidate_session
-
-        # ── Guard: skip if already terminal (prevents race between auto-complete,
-        # sweeper, and manual end all firing at the same second).
-        try:
-            current_doc = await db.collection(ActiveSessionsService.COLLECTION_NAME).document(session_id).get()
-            if current_doc.exists:
-                current_status = current_doc.to_dict().get("status")
-                if current_status in ("ended", "completed", "expired"):
-                    logger.info(
-                        "Session %s already %s — skipping redundant end (caller wanted %s)",
-                        session_id, current_status, completion_status,
-                    )
-                    return True
-        except Exception:
-            pass  # Proceed on read failure — better to do redundant cleanup than miss
-
-        invalidate_session(session_id)
-
+        # 1. Clear Redis (The Fast Path)
         if redis_core.redis_client:
             try:
-                await redis_core.redis_client.publish(
-                    "session:events",
-                    json.dumps({"event": "ended", "session_id": session_id}),
-                )
-                await redis_core.redis_client.publish(
-                    "student:events",
-                    json.dumps({
-                        "event": "session_ended",
-                        "session_id": session_id,
-                        "status": completion_status,
-                        "timestamp": datetime.now(UTC).isoformat(),
-                    }),
-                )
-            except Exception:
-                pass
-            try:
-                sid_hash = hashlib.sha256(session_id.encode("utf-8")).digest()[:6]
-                sid_hash_hex = sid_hash.hex()
-
-                # Heavy data — delete immediately to free Redis memory
-                heavy_keys = [
-                    f"active_session:{session_id}",
-                    f"roster:{session_id}",
-                    f"devices:{session_id}",
-                    f"present_students:{session_id}",
-                    f"present_count:{session_id}",
-                    f"precreated:{session_id}",
-                ]
-
-                # Crypto keys — extend TTL to EOD so offline scans can still validate
-                _now = datetime.now(UTC)
-                eod = datetime(_now.year, _now.month, _now.day, 23, 59, 59, tzinfo=UTC)
-                eod_ttl = int((eod - _now).total_seconds())
-                crypto_keys = [
-                    f"session:{session_id}",
-                    f"session_secret:{session_id}",
-                    f"v7:sid_hash:{sid_hash_hex}",
-                ]
-
-                pipe = redis_core.redis_client.pipeline()
-                if heavy_keys:
-                    pipe.delete(*heavy_keys)
-                for key in crypto_keys:
-                    pipe.expire(key, max(eod_ttl, 3600))
-                pipe.srem(ActiveSessionsService.ACTIVE_SESSIONS_SET, session_id)
-                await pipe.execute()
-
-                logger.info(
-                    "Redis: Session %s — %d heavy keys deleted, %d crypto keys "
-                    "extended to EOD (TTL=%ds)", session_id, len(heavy_keys),
-                    len(crypto_keys), max(eod_ttl, 3600),
-                )
+                await redis_core.redis_client.delete(f"{ActiveSessionsService.REDIS_PREFIX}{session_id}")
+                logger.info("🗑️ Redis: Session %s evicted from cache", session_id)
             except Exception as e:
-                logger.error("Redis eviction failed for %s: %s", session_id, e)
+                logger.error("Redis eviction failed: %s", e)
+
+        # 2. Update Firestore (The Source of Truth)
+        from app.core.firebase import SERVER_TIMESTAMP, db
 
         batch = db.batch()
 
-        session_ref = db.collection(ActiveSessionsService.COLLECTION_NAME).document(session_id)
-        batch.update(session_ref, {
-            "status": completion_status,
-            "endedAt": SERVER_TIMESTAMP,
-            "ended_at": SERVER_TIMESTAMP
-        })
+        # A. Update ActiveSessions (Legacy/QR distribution)
+        as_ref = db.collection(ActiveSessionsService.COLLECTION_NAME).document(session_id)
+        batch.update(as_ref, {"status": "expired", "endedAt": SERVER_TIMESTAMP})
+
+        # B. Update ActiveSessions (New Reactive Bus)
+        reactive_ref = db.collection("ActiveSessions").document(session_id)
+        batch.update(reactive_ref, {"status": "ended", "ended_at": SERVER_TIMESTAMP})
+
+        # C. Update sessions (Audit/Permanent record)
+        audit_ref = db.collection("sessions").document(session_id)
+        batch.update(audit_ref, {"status": "ended", "ended_at": SERVER_TIMESTAMP})
 
         try:
             await batch.commit()
-            logger.info("Firestore: Session %s marked as %s", session_id, completion_status)
-
-            # Blind SmartBoard notification (Issue 5):
-            # Push real-time session_ended event to any WebSocket clients connected
-            # to this session's room (e.g. SmartBoard, Faculty app).
-            # The SmartBoard listens for this message to immediately kill QR display.
-            try:
-                from app.services.websocket_manager import manager
-                await manager.broadcast_to_room(
-                    room_id=f"session_{session_id}",
-                    message={
-                        "type": "session_ended",
-                        "session_id": session_id,
-                        "status": completion_status,
-                        "timestamp": datetime.now(UTC).isoformat(),
-                    },
-                )
-            except Exception as ws_err:
-                logger.warning("WebSocket broadcast failed for session %s: %s", session_id, ws_err)
-
+            logger.info(
+                "📀 Firestore: Session %s marked as ended across all collections", session_id
+            )
             return True
         except Exception as e:
             logger.error("Failed to commit session end batch for %s: %s", session_id, e)
@@ -282,79 +259,91 @@ class ActiveSessionsService:
 
     @staticmethod
     async def validate_token_against_session(
-        token: str,
-        session_id: str,
-        current_timestamp_ms: int | None = None,
+        token: str, session_id: str
     ) -> tuple[bool, str | None, dict | None]:
-        """
-        Validate a TOTP token against the canonical session:{id} HSET.
+        # Get ActiveSession data (Redis Fast Path)
+        # We fetch this early to get the session_secret for legacy fallback
+        active_session_data = await ActiveSessionsService.get_active_session(session_id)
+        if not active_session_data or active_session_data.get("status") != "active":
+            return False, "Session is not active", None
 
-        Reconstructs the full secret from the split-knowledge pieces
-        (session_secret_half1 + hardware_id) at validation time — the full
-        secret never persists anywhere.
+        # 1. Try Modern Protocol (Rich IATT Tokens)
+        if token.startswith(TokenGenerator.QR_TOKEN_PREFIX):
+            # First validate token structure and signature using session_secret
+            session_secret = active_session_data.get("session_secret")
+            
+            is_valid, payload, error_msg = TokenGenerator.validate_token(token, session_secret)
+            if not is_valid:
+                return False, error_msg, active_session_data
 
-        Reads all fields with one HGETALL (no json.loads overhead).
-        The HSET is hydrated by ignition_service._hydrate_thundering_bird
-        with only validation-critical fields: session_secret_half1, hardware_id,
-        lat, lng, radius.
+            # Session ID check
+            if payload.get("session_id") != session_id:
+                return False, "Token session mismatch", active_session_data
 
-        Key exists = session is active (end_active_session deletes the key).
-        """
-        from app.core.session_cache import get_session_hset
+            # GOLDEN CONTRACT: If the math passes with session_secret and timestamp is valid,
+            # we accept it. The string match is just an optimization.
+            return True, None, active_session_data
 
-        session_data = await get_session_hset(session_id, redis_core.redis_client)
-        if not session_data:
-            return False, "Session not found in Redis cache", None
+        # 2. Fallback to Legacy Protocol (v3.0 Simple TOTP)
+        # If token is a 64-char hex string, treat as raw TOTP digest
+        if len(token) == 64 and all(c in "0123456789abcdefABCDEF" for c in token):
+            from app.utils.totp_validator import TOTPValidator
+            
+            session_secret = active_session_data.get("session_secret")
+            if not session_secret:
+                return False, "Session secret missing for legacy validation", active_session_data
+                
+            is_valid = TOTPValidator.validate_token(session_secret, token)
+            if is_valid:
+                return True, None, active_session_data
+            
+            return False, "Legacy TOTP validation failed", active_session_data
 
-        half1 = session_data.get("session_secret_half1")
-        hw_id = session_data.get("hardware_id")
-        if not half1 or not hw_id:
-            return False, "Session crypto data missing", session_data
-
-        from app.utils.totp_validator import TOTPValidator
-
-        full_secret = TOTPValidator.derive_full_secret(half1, hw_id)
-        is_valid = TOTPValidator.validate_token(
-            full_secret, token,
-            current_timestamp_ms=current_timestamp_ms,
-        )
-        if is_valid:
-            return True, None, session_data
-
-        return False, "TOTP validation failed", session_data
-
+        return False, "Invalid token protocol", active_session_data
     @staticmethod
     async def increment_attendance_and_check_completion(session_id: str) -> bool:
         """
         Atomically increment present_count and end session if full.
-
-        Reads expected_count from the canonical session:{id} key
-        (v2 fast path) instead of the legacy active_session:{id} key.
+        Returns True if the session was ended (full class).
         """
-        present_count = 1
-        expected_count = 0
+        from google.cloud.firestore import Increment
+        from app.core.firebase import db
 
-        if redis_core.redis_client:
-            try:
-                present_count = await redis_core.redis_client.incr(f"present_count:{session_id}")
-                # Safety TTL (P3): prevents key leak if session crashes without cleanup
-                await redis_core.redis_client.expire(f"present_count:{session_id}", 14400)
+        as_ref = db.collection(ActiveSessionsService.COLLECTION_NAME).document(session_id)
 
-                expected_raw = await redis_core.redis_client.hget(
-                    f"session:{session_id}", "expected_count",
-                )
-                if expected_raw:
-                    expected_count = int(expected_raw)
-            except Exception as e:
-                logger.error("Redis INCR failed for session %s: %s", session_id, e)
+        try:
+            # 1. Update present_count
+            await as_ref.update({"present_count": Increment(1)})
+
+            # 2. Re-read to check if we hit the limit
+            # NOTE: There is a tiny race condition here between reading and marking as ended,
+            # but it's acceptable for this use case as the session will eventually end.
+            updated_doc = await as_ref.get()
+            if not updated_doc.exists:
                 return False
-        else:
-            logger.warning("Redis unavailable, skipping present_count tracking for %s", session_id)
+
+            data = updated_doc.to_dict()
+            present_count = data.get("present_count", 0)
+            expected_count = data.get("expected_count", 0)
+
+            if expected_count > 0 and present_count >= expected_count:
+                logger.info("🎯 Session %s is FULL (%d/%d). Ending session.", session_id, present_count, expected_count)
+                await ActiveSessionsService.end_active_session(session_id)
+                return True
+
+            # 3. Update Redis cache with the new count (Optional but helpful for sync)
+            if redis_core.redis_client:
+                cached = await redis_core.redis_client.get(f"{ActiveSessionsService.REDIS_PREFIX}{session_id}")
+                if cached:
+                    cached_data = json.loads(cached)
+                    cached_data["present_count"] = present_count
+                    await redis_core.redis_client.set(
+                        f"{ActiveSessionsService.REDIS_PREFIX}{session_id}",
+                        json.dumps(cached_data),
+                        ex=7200
+                    )
+
             return False
-
-        if expected_count > 0 and present_count >= expected_count:
-            logger.info("Session %s is FULL (%d/%d). Ending session.", session_id, present_count, expected_count)
-            await ActiveSessionsService.end_active_session(session_id, completion_status="completed")
-            return True
-
-        return False
+        except Exception as e:
+            logger.error("Error incrementing attendance for session %s: %s", session_id, e)
+            return False

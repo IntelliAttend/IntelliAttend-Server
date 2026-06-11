@@ -23,7 +23,7 @@ async def get_fac_otp():
         return
 
     # 2. Check faculty document (alternative storage)
-    fac_doc = await db.collection("faculties").document(fac_id).get()
+    fac_doc = await db.collection("faculty").document(fac_id).get()
     if fac_doc.exists:
         data = fac_doc.to_dict()
         otp = data.get("registration_otp")

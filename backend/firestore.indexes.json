@@ -1,211 +1,59 @@
 {
   "indexes": [
     {
-      "collectionGroup": "ActiveSessions",
+      "collectionGroup": "timetable_assignments",
       "queryScope": "COLLECTION",
       "fields": [
-        { "fieldPath": "smart_board_id", "order": "ASCENDING" },
-        { "fieldPath": "status", "order": "ASCENDING" }
+        {
+          "fieldPath": "section_id",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "day_of_week",
+          "order": "ASCENDING"
+        }
       ]
     },
     {
-      "collectionGroup": "ActiveSessions",
+      "collectionGroup": "timetable_assignments",
       "queryScope": "COLLECTION",
       "fields": [
-        { "fieldPath": "section_id", "order": "ASCENDING" },
-        { "fieldPath": "status", "order": "ASCENDING" }
+        {
+          "fieldPath": "classroom_id",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "day_of_week",
+          "order": "ASCENDING"
+        }
       ]
     },
     {
-      "collectionGroup": "ActiveSessions",
+      "collectionGroup": "timetable_assignments",
       "queryScope": "COLLECTION",
       "fields": [
-        { "fieldPath": "slot_id", "order": "ASCENDING" },
-        { "fieldPath": "status", "order": "ASCENDING" }
+        {
+          "fieldPath": "faculty_id",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "day_of_week",
+          "order": "ASCENDING"
+        }
       ]
     },
     {
-      "collectionGroup": "audit_logs",
+      "collectionGroup": "timetable_assignments",
       "queryScope": "COLLECTION",
       "fields": [
-        { "fieldPath": "actor_id", "order": "ASCENDING" },
-        { "fieldPath": "timestamp", "order": "DESCENDING" }
-      ]
-    },
-    {
-      "collectionGroup": "audit_logs",
-      "queryScope": "COLLECTION",
-      "fields": [
-        { "fieldPath": "entity_type", "order": "ASCENDING" },
-        { "fieldPath": "entity_id", "order": "ASCENDING" }
-      ]
-    },
-    {
-      "collectionGroup": "board_auth_tokens",
-      "queryScope": "COLLECTION",
-      "fields": [
-        { "fieldPath": "board_id", "order": "ASCENDING" },
-        { "fieldPath": "is_revoked", "order": "ASCENDING" }
-      ]
-    },
-    {
-      "collectionGroup": "device_change_requests",
-      "queryScope": "COLLECTION",
-      "fields": [
-        { "fieldPath": "student_id", "order": "ASCENDING" },
-        { "fieldPath": "status", "order": "ASCENDING" }
-      ]
-    },
-    {
-      "collectionGroup": "faculty_attendance",
-      "queryScope": "COLLECTION",
-      "fields": [
-        { "fieldPath": "faculty_id", "order": "ASCENDING" },
-        { "fieldPath": "timestamp", "order": "DESCENDING" }
-      ]
-    },
-    {
-      "collectionGroup": "sessions",
-      "queryScope": "COLLECTION",
-      "fields": [
-        { "fieldPath": "faculty_id", "order": "ASCENDING" },
-        { "fieldPath": "created_at", "order": "DESCENDING" }
-      ]
-    },
-    {
-      "collectionGroup": "sessions",
-      "queryScope": "COLLECTION",
-      "fields": [
-        { "fieldPath": "section_id", "order": "ASCENDING" },
-        { "fieldPath": "created_at", "order": "DESCENDING" }
-      ]
-    },
-    {
-      "collectionGroup": "sessions",
-      "queryScope": "COLLECTION",
-      "fields": [
-        { "fieldPath": "subject_id", "order": "ASCENDING" },
-        { "fieldPath": "created_at", "order": "DESCENDING" }
-      ]
-    },
-    {
-      "collectionGroup": "sessions",
-      "queryScope": "COLLECTION",
-      "fields": [
-        { "fieldPath": "slot_id", "order": "ASCENDING" },
-        { "fieldPath": "status", "order": "ASCENDING" }
-      ]
-    },
-    {
-      "collectionGroup": "student_attendance",
-      "queryScope": "COLLECTION",
-      "fields": [
-        { "fieldPath": "student_id", "order": "ASCENDING" },
-        { "fieldPath": "timestamp", "order": "DESCENDING" }
-      ]
-    },
-    {
-      "collectionGroup": "student_attendance",
-      "queryScope": "COLLECTION",
-      "fields": [
-        { "fieldPath": "session_id", "order": "ASCENDING" },
-        { "fieldPath": "status", "order": "ASCENDING" }
-      ]
-    },
-    {
-      "collectionGroup": "student_attendance",
-      "queryScope": "COLLECTION",
-      "fields": [
-        { "fieldPath": "status", "order": "ASCENDING" },
-        { "fieldPath": "marked_at", "order": "DESCENDING" }
-      ]
-    },
-    {
-      "collectionGroup": "student_attendance",
-      "queryScope": "COLLECTION",
-      "fields": [
-        { "fieldPath": "student_id", "order": "ASCENDING" },
-        { "fieldPath": "status", "order": "ASCENDING" }
-      ]
-    },
-    {
-      "collectionGroup": "timetable_overrides",
-      "queryScope": "COLLECTION",
-      "fields": [
-        { "fieldPath": "date", "order": "ASCENDING" },
-        { "fieldPath": "substitute_id", "order": "ASCENDING" }
-      ]
-    },
-    {
-      "collectionGroup": "timetable_slots",
-      "queryScope": "COLLECTION",
-      "fields": [
-        { "fieldPath": "day_of_week", "order": "ASCENDING" },
-        { "fieldPath": "start_time", "order": "ASCENDING" }
-      ]
-    },
-    {
-      "collectionGroup": "timetable_slots",
-      "queryScope": "COLLECTION",
-      "fields": [
-        { "fieldPath": "day_of_week", "order": "ASCENDING" },
-        { "fieldPath": "end_time", "order": "ASCENDING" }
-      ]
-    },
-    {
-      "collectionGroup": "timetable_slots",
-      "queryScope": "COLLECTION",
-      "fields": [
-        { "fieldPath": "faculty_emails", "order": "ASCENDING" },
-        { "fieldPath": "day_of_week", "order": "ASCENDING" }
-      ]
-    },
-    {
-      "collectionGroup": "timetable_slots",
-      "queryScope": "COLLECTION",
-      "fields": [
-        { "fieldPath": "faculty_id", "order": "ASCENDING" },
-        { "fieldPath": "day_of_week", "order": "ASCENDING" }
-      ]
-    },
-    {
-      "collectionGroup": "timetable_slots",
-      "queryScope": "COLLECTION",
-      "fields": [
-        { "fieldPath": "classroom_id", "order": "ASCENDING" },
-        { "fieldPath": "day_of_week", "order": "ASCENDING" }
-      ]
-    },
-    {
-      "collectionGroup": "timetable_slots",
-      "queryScope": "COLLECTION",
-      "fields": [
-        { "fieldPath": "section_id", "order": "ASCENDING" },
-        { "fieldPath": "day_of_week", "order": "ASCENDING" }
-      ]
-    },
-    {
-      "collectionGroup": "timetable_slots",
-      "queryScope": "COLLECTION",
-      "fields": [
-        { "fieldPath": "smart_board_id", "order": "ASCENDING" },
-        { "fieldPath": "day_of_week", "order": "ASCENDING" }
-      ]
-    },
-    {
-      "collectionGroup": "users",
-      "queryScope": "COLLECTION",
-      "fields": [
-        { "fieldPath": "email", "order": "ASCENDING" },
-        { "fieldPath": "role", "order": "ASCENDING" }
-      ]
-    },
-    {
-      "collectionGroup": "users",
-      "queryScope": "COLLECTION",
-      "fields": [
-        { "fieldPath": "section_id", "order": "ASCENDING" },
-        { "fieldPath": "role", "order": "ASCENDING" }
+        {
+          "fieldPath": "faculty_emails",
+          "arrayConfig": "CONTAINS"
+        },
+        {
+          "fieldPath": "day_of_week",
+          "order": "ASCENDING"
+        }
       ]
     }
   ],

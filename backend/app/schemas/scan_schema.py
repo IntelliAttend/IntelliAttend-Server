@@ -103,6 +103,14 @@ class ScanV2Request(BaseModel):
     # Shadow trail (breadcrumb GPS when student moved)
     shadow_trail: list[ShadowTrailPoint] | None = Field(None, description="Breadcrumb GPS trail")
 
+    # Track 2 — Server-Side Play Integrity Nonce
+    integrity_token: str | None = Field(
+        None, description="Google Play Integrity JWT token (base64)"
+    )
+    integrity_nonce: str | None = Field(
+        None, description="Server-issued nonce used in the Play Integrity request"
+    )
+
 
 class ScanV2MobileRequest(BaseModel):
     """
@@ -125,6 +133,8 @@ class ScanV2MobileRequest(BaseModel):
     timestamp: int = 0
     is_offline: bool = False
     monotonic_timestamp: int | None = None
+    reboot_seq: int | None = None
+    platform: str | None = None
     crypto_signature: str | None = Field(None, description="ECDSA signature (base64 or hex)")
     keystore_public_key: str | None = Field(None, description="Public key DER base64")
     nonce: str = ""
@@ -132,6 +142,9 @@ class ScanV2MobileRequest(BaseModel):
     client_request_id: str = ""
     signed_payload_string: str | None = None
     is_v7: bool = False
+    is_rooted: bool = Field(False, description="True if device reports rooted/jailbroken status")
+    is_mocked: bool = Field(False, description="True if GPS mocking is detected on device")
+    client_version: str | None = Field(None, description="Mobile app version (e.g. '2.0.0'). Enables ECDSA Gate 0 when >= 2.0.0.")
     t3_lat: float = 0.0
     t3_lng: float = 0.0
     t3_acc: float = 0.0
@@ -139,6 +152,8 @@ class ScanV2MobileRequest(BaseModel):
     pedometer_delta: int | None = None
     t3_timestamp_ms: int | None = None
     shadow_trail: list[ShadowTrailPoint] | None = None
+    integrity_token: str | None = Field(None, description="Google Play Integrity JWT token (base64)")
+    integrity_nonce: str | None = Field(None, description="Server-issued nonce used in the Play Integrity request")
 
     def to_scan_v2(self) -> "ScanV2Request":
         """
@@ -161,13 +176,13 @@ class ScanV2MobileRequest(BaseModel):
             signature=self.crypto_signature,
             signed_payload_string=self.signed_payload_string,
             nonce=self.nonce or None,
-            platform=None,
+            platform=self.platform,
             qr_token=qr_token,
             device_fingerprint=self.device_fingerprint,
-            is_mocked=False,
-            is_rooted=False,
+            is_mocked=self.is_mocked,
+            is_rooted=self.is_rooted,
             monotonic_timestamp_ms=self.monotonic_timestamp,
-            reboot_seq=None,
+            reboot_seq=self.reboot_seq,
             gps_lat=self.gps_latitude,
             gps_lng=self.gps_longitude,
             gps_accuracy=self.gps_accuracy,
@@ -181,6 +196,8 @@ class ScanV2MobileRequest(BaseModel):
             pedometer_delta=self.pedometer_delta,
             t3_timestamp_ms=self.t3_timestamp_ms,
             shadow_trail=self.shadow_trail,
+            integrity_token=self.integrity_token,
+            integrity_nonce=self.integrity_nonce,
         )
 
 

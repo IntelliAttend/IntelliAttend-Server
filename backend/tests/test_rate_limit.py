@@ -15,7 +15,9 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
-from app.services.student_scan_service import StudentScanService
+from app.services.attendance.student_scan_service import StudentScanService
+import app.services.attendance.student_scan_service
+app.services.attendance.student_scan_service.RATE_LIMIT_MAX_SCANS = 3
 from app.utils.totp_validator import TOTPValidator
 
 HALF1 = "testhalf1key"
@@ -76,17 +78,25 @@ def _make_mock_redis() -> AsyncMock:
     mock_redis.scard = AsyncMock(return_value=1)
     mock_redis.lpush = AsyncMock(return_value=1)
     mock_redis.hget = AsyncMock(return_value=DEVICE_FP)
+    mock_redis.get = AsyncMock(return_value=None)
+    mock_redis.setex = AsyncMock(return_value=True)
+    mock_redis.smembers = AsyncMock(return_value=[])
     return mock_redis
 
 
 @pytest.mark.asyncio
 class TestRateLimit:
 
+    @pytest.fixture(autouse=True)
+    def clean_l1_cache(self):
+        from app.core.session_cache import clear_all
+        clear_all()
+
     async def test_first_three_accepted_fourth_rate_limited(self):
         """Scans 1-3 pass, scan 4 returns RATE_LIMITED."""
         mock_redis = _make_mock_redis()
 
-        with patch("app.services.student_scan_service.redis_client", mock_redis):
+        with patch("app.core.redis.redis_client", mock_redis):
             for i in range(1, 4):
                 result = await StudentScanService.process_scan(**_make_request())
                 assert result["status"] == "present", f"Scan {i} should be accepted"
@@ -99,7 +109,7 @@ class TestRateLimit:
         """Two students can each get 3 scans without interfering."""
         mock_redis = _make_mock_redis()
 
-        with patch("app.services.student_scan_service.redis_client", mock_redis):
+        with patch("app.core.redis.redis_client", mock_redis):
             for i in range(3):
                 r = await StudentScanService.process_scan(**_make_request())
                 assert r.get("error_code") is None
@@ -145,7 +155,7 @@ class TestRateLimit:
         mock_redis.sadd = AsyncMock(side_effect=AssertionError("sadd called after rate limit"))
         mock_redis.setnx = AsyncMock(side_effect=AssertionError("setnx called after rate limit"))
 
-        with patch("app.services.student_scan_service.redis_client", mock_redis):
+        with patch("app.core.redis.redis_client", mock_redis):
             result = await StudentScanService.process_scan(**_make_request())
             assert result.get("error_code") == "RATE_LIMITED"
 
@@ -158,7 +168,7 @@ class TestRateLimit:
         legacy_token = TOTPValidator.generate_token(FULL_SECRET, int(time.time() * 1000))
         mock_redis = _make_mock_redis()
 
-        with patch("app.services.student_scan_service.redis_client", mock_redis):
+        with patch("app.core.redis.redis_client", mock_redis):
             result = await StudentScanService.process_scan(
                 **(_make_request(qr_token=legacy_token))
             )
@@ -170,7 +180,7 @@ class TestRateLimit:
         expired_token = TOTPValidator.generate_signed_token(FULL_SECRET, old_timestamp)
         mock_redis = _make_mock_redis()
 
-        with patch("app.services.student_scan_service.redis_client", mock_redis):
+        with patch("app.core.redis.redis_client", mock_redis):
             result = await StudentScanService.process_scan(
                 **(_make_request(qr_token=expired_token))
             )

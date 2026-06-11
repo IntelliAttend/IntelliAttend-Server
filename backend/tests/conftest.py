@@ -1,6 +1,14 @@
 import os
 import sys
 from unittest.mock import MagicMock
+import logging
+
+# Monkey-patch Logger to support event logging
+def logger_event(self, event_name: str, **kwargs):
+    msg = f"EVENT: {event_name} | " + " ".join(f"{k}={v}" for k, v in kwargs.items())
+    self.info(msg, extra={"extra_info": kwargs})
+
+logging.Logger.event = logger_event
 
 # Mock Environment Variables for all tests
 os.environ["JWT_SECRET"] = "test_secret_key_for_unit_tests"
@@ -33,7 +41,7 @@ def create_firestore_mock():
     mock.limit.return_value = mock
 
     # Support for async for in stream
-    async def mock_stream_iterator():
+    async def mock_stream_iterator(*args, **kwargs):
         if False:
             yield  # Generator
 
@@ -56,7 +64,6 @@ sys.modules["firebase_admin.firestore"] = MagicMock()
 import pytest
 
 from app.core.observability import shutdown_observability
-from app.core.session_cache import clear_all as clear_l1_cache
 
 
 @pytest.fixture(scope="session", autouse=True)
@@ -64,10 +71,3 @@ def cleanup_observability():
     """Ensure observability is shut down after the test session"""
     yield
     shutdown_observability()
-
-
-@pytest.fixture(autouse=True)
-def clear_l1_cache_before_each():
-    """Clear in-process session cache so tests don't leak state."""
-    clear_l1_cache()
-    yield

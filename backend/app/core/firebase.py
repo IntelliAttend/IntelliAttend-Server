@@ -9,13 +9,6 @@ from app.core.config import settings
 
 logger = logging.getLogger(__name__)
 
-# gRPC connection pool tuning — prevents connection queuing under burst traffic.
-# Default gRPC pool size is 4; we increase it for concurrent Firestore operations.
-os.environ.setdefault("GRPC_ARG_MAX_CONCURRENT_STREAMS", "100")
-os.environ.setdefault("GRPC_ARG_KEEPALIVE_TIME_MS", "30000")
-os.environ.setdefault("GRPC_ARG_KEEPALIVE_TIMEOUT_MS", "10000")
-os.environ.setdefault("GRPC_ARG_KEEPALIVE_PERMIT_WITHOUT_CALLS", "1")
-
 
 def initialize_firebase():
     """Initialize Firebase Admin SDK"""
@@ -26,27 +19,49 @@ def initialize_firebase():
             google_creds_path = (
                 settings.GOOGLE_APPLICATION_CREDENTIALS
                 or os.getenv("GOOGLE_APPLICATION_CREDENTIALS")
+                or "serviceAccountKey.json"
             )
 
-            # If no creds path provided, try to find a local default or use ADC
-            if not google_creds_path:
-                potential_key = "serviceAccountKey.json"
-                # Search in priority: CWD, Backend Root, etc.
-                if os.path.exists(potential_key):
-                    google_creds_path = potential_key
-                elif os.path.exists(os.path.join("backend", potential_key)):
-                    google_creds_path = os.path.join("backend", potential_key)
+            # Absolute path check
+            if not os.path.isabs(google_creds_path):
+                # Search in priority:
+                # 1. Current Working Directory
+                # 2. Relative to this file's location (app/core/firebase.py)
+                #    ../../../../config/ (project-level config)
 
-            if google_creds_path and os.path.exists(google_creds_path):
+                cwd = os.getcwd()
+                file_dir = os.path.dirname(os.path.abspath(__file__))
+
+                # Candidate 1: CWD
+                candidate_1 = os.path.join(cwd, google_creds_path)
+                # Candidate 2: Project Root Config (relative to this file: ../../../config/)
+                candidate_2 = os.path.abspath(
+                    os.path.join(file_dir, "..", "..", "..", "config", google_creds_path)
+                )
+                # Candidate 3: Backend Root (relative to this file: ../../)
+                candidate_3 = os.path.abspath(os.path.join(file_dir, "..", "..", google_creds_path))
+
+                if os.path.exists(candidate_1):
+                    google_creds_path = candidate_1
+                elif os.path.exists(candidate_2):
+                    google_creds_path = candidate_2
+                elif os.path.exists(candidate_3):
+                    google_creds_path = candidate_3
+                else:
+                    # Fallback to CWD path for the warning message
+                    google_creds_path = candidate_1
+
+            if os.path.exists(google_creds_path):
                 logger.info(f"Using service account from: {google_creds_path}")
                 cred = credentials.Certificate(google_creds_path)
                 firebase_admin.initialize_app(cred)
             else:
-                # TITAN CORE: Default to IAM Service Account Identity (Zero-Key Deployment)
-                logger.info("Using Cloud Run Default Service Account (ADC) for Firebase Auth")
+                logger.warning(
+                    f"Warning: {google_creds_path} not found. Using Application Default."
+                )
                 firebase_admin.initialize_app()
 
-            logger.info("✅ Firebase Admin SDK initialized successfully")
+            logger.info("Firebase Admin SDK initialized successfully")
 
     except Exception as e:
         logger.error("Failed to initialize Firebase: %s", str(e))
@@ -63,19 +78,31 @@ try:
     google_creds_path = (
         settings.GOOGLE_APPLICATION_CREDENTIALS
         or os.getenv("GOOGLE_APPLICATION_CREDENTIALS")
+        or "serviceAccountKey.json"
     )
 
-    if not google_creds_path:
-        potential_key = "serviceAccountKey.json"
-        if os.path.exists(potential_key):
-            google_creds_path = potential_key
-        elif os.path.exists(os.path.join("backend", potential_key)):
-            google_creds_path = os.path.join("backend", potential_key)
+    if not os.path.isabs(google_creds_path):
+        cwd = os.getcwd()
+        file_dir = os.path.dirname(os.path.abspath(__file__))
 
-    if google_creds_path and os.path.exists(google_creds_path):
+        candidate_1 = os.path.join(cwd, google_creds_path)
+        candidate_2 = os.path.abspath(
+            os.path.join(file_dir, "..", "..", "..", "config", google_creds_path)
+        )
+        candidate_3 = os.path.abspath(os.path.join(file_dir, "..", "..", google_creds_path))
+
+        if os.path.exists(candidate_1):
+            google_creds_path = candidate_1
+        elif os.path.exists(candidate_2):
+            google_creds_path = candidate_2
+        elif os.path.exists(candidate_3):
+            google_creds_path = candidate_3
+        else:
+            google_creds_path = candidate_1
+
+    if os.path.exists(google_creds_path):
         db = AsyncClient.from_service_account_json(google_creds_path)
     else:
-        # Cloud Run IAM Role fallback
         db = AsyncClient()
 except Exception as e:
     logger.error("Failed to initialize Firestore AsyncClient: %s", str(e))

@@ -73,7 +73,7 @@ async def assign_classes_today():
             )
 
         # 2. Ensure Course exists
-        course_ref = db.collection("subjects").document(course_id)
+        course_ref = db.collection("courses").document(course_id)
         course_doc = await course_ref.get()
         if not course_doc.exists:
             print(f"✨ Creating course {course_id}...")

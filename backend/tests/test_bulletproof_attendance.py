@@ -110,7 +110,75 @@ class TestCommitQueueService:
 
 
 # ============================================================================
-# TOCTOU & Hardened Workflow Tests
+# 2. Coordinate Enrichment Tests
+# ============================================================================
+
+
+class TestCoordinateEnrichment:
+    @pytest.mark.asyncio
+    async def test_session_creation_caches_coordinates(self):
+        """Session creation should cache lat/lng in Redis."""
+        from app.services.session_service import SessionService
+
+        mock_redis = AsyncMock()
+        # Mock Firestore response for classroom
+        classroom_data = {
+            "latitude": 10.5,
+            "longitude": 20.5,
+            "expected_radius_meters": 30,
+            "campus_id": "CAMP1",
+        }
+
+        # Mock db.collection().document().get()
+        doc = _make_doc(True, classroom_data)
+        db = MagicMock()
+        db.collection.return_value.document.return_value.get = AsyncMock(return_value=doc)
+
+        # Mock ScheduleService.validate_session_start to return slot data
+        mock_slot_data = {
+            "slot_data": {
+                "id": "SLOT1",
+                "subject_id": "C1",
+                "section_id": "S1",
+                "classroom_id": "R1",
+                "start_time": "09:00",
+                "end_time": "10:00",
+            }
+        }
+
+        svc = SessionService()
+        with (
+            patch("app.core.firebase.db", db),
+            patch("app.core.redis.get_redis", return_value=mock_redis),
+            patch(
+                "app.repositories.session_repository.SessionRepository.create", return_value="SESS1"
+            ),
+            patch(
+                "app.services.schedule_service.ScheduleService.validate_session_start",
+                return_value=mock_slot_data,
+            ),
+            patch(
+                "app.services.active_sessions_service.ActiveSessionsService.create_active_session"
+            ),
+            patch("app.services.pending_scans_service.PendingScansService.reconcile_session"),
+        ):
+
+            await svc.create_session(
+                faculty_id="F1", course_id="C1", slot_id="SLOT1", device_id="D1"
+            )
+
+            # Check Redis setex call
+            mock_redis.setex.assert_called_once()
+            args = mock_redis.setex.call_args[0]
+            assert "session_secret:SESS1" in args[0]
+            data = json.loads(args[2])
+            assert data["latitude"] == 10.5
+            assert data["longitude"] == 20.5
+            assert data["campus_id"] == "CAMP1"
+
+
+# ============================================================================
+# 3. TOCTOU & Hardened Workflow Tests
 # ============================================================================
 
 

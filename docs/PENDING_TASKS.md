@@ -16,12 +16,13 @@ This document identifies the features that are currently in progress or awaiting
 ## ⚠️ Partially Completed Tasks
 *These features have a foundational implementation or documentation but require final logic refinement or "wiring."*
 
-### 1. Role-Based Device Reset Enforcement
-- **Current Status**: Documented in `DEVICE_RESET_POLICIES.md` and basic reset methods exist in `DeviceService`.
-- **Remaining Work**:
-    - [ ] Update `DeviceService.request_device_reset` to explicitly check the `ActorRole`.
-    - [ ] Strictly restrict `student` ID resets to `admin` or `super_admin` roles only.
-    - [ ] Enable `faculty` self-service reset via email verification link.
+### 1. Role-Based Device Reset Enforcement ✅
+- **Current Status**: Fully implemented.
+- **Changes**:
+    - `request_device_reset_with_role()` in `DeviceService` — enforces student→admin-only, faculty→self-service-or-admin.
+    - `POST /api/v1/admin-devices/device/reset` — admin/super_admin one-click reset for any user.
+    - `POST /api/v1/student/device/reset/request` + `/confirm` — two-step self-service for faculty.
+    - **Pending**: SMTP email integration for faculty self-service magic link.
 
 ### 2. Static Attendance Percentages
 - **Current Status**: Mathematical logic exists in `AnalyticsService` for on-demand calculation.

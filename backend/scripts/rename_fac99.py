@@ -31,7 +31,7 @@ async def rename_faculty():
         print(f"✅ Updated 'faculties' collection for {email}")
     else:
         # Check 'faculty' (singular) as some parts of the system use it
-        alt_ref = db.collection("faculties").document(email)
+        alt_ref = db.collection("faculty").document(email)
         alt_doc = await alt_ref.get()
         if alt_doc.exists:
             await alt_ref.update({"name": new_name})
@@ -40,7 +40,7 @@ async def rename_faculty():
             print(f"⚠️ Faculty document for {email} not found in 'faculties' or 'faculty'.")
 
     # 3. Update 'timetable_views' (Cache) if it exists
-    view_ref = db.collection("timetable_slots").document(email)
+    view_ref = db.collection("timetable_views").document(email)
     view_doc = await view_ref.get()
     if view_doc.exists:
         await view_ref.update({"name": new_name})

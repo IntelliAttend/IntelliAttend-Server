@@ -158,16 +158,11 @@ class PendingScansService:
                 # Validate QR token
                 from app.utils.totp_validator import TOTPValidator
 
-                half1 = session.get("session_secret_half1")
-                hw_id = session.get("hardware_id")
-                full_secret = None
-                if half1 and hw_id:
-                    full_secret = TOTPValidator.derive_full_secret(half1, hw_id)
-
+                session_secret = session.get("session_secret")
                 qr_valid = False
-                if full_secret:
+                if session_secret:
                     qr_valid = TOTPValidator.validate_token(
-                        secret=full_secret,
+                        secret=session_secret,
                         token=payload.get("qr_token", ""),
                         current_timestamp_ms=payload.get("timestamp", 0),
                     )
@@ -193,14 +188,13 @@ class PendingScansService:
                 # Evaluate trust
                 from app.services.trust_engine import TrustEngine
 
-                geo = session.get("geofence") or {}
                 trust_result = await TrustEngine.evaluate_trust(
                     qr_valid=qr_valid,
                     proximity_data=proximity_data,
                     expected_context={
                         "room_id": session.get("classroom_id") or session.get("room_id"),
-                        "latitude": geo.get("lat") or session.get("expected_latitude") or session.get("latitude"),
-                        "longitude": geo.get("lng") or session.get("expected_longitude") or session.get("longitude"),
+                        "latitude": session.get("expected_latitude") or session.get("latitude"),
+                        "longitude": session.get("expected_longitude") or session.get("longitude"),
                     },
                 )
 

@@ -18,7 +18,7 @@ async def add_big_data_class():
 
     # 1. Ensure Course exists
     course_id = "COURSE_BIGDATA_fac99"
-    course_ref = db.collection("subjects").document(course_id)
+    course_ref = db.collection("courses").document(course_id)
     course_doc = await course_ref.get()
 
     if not course_doc.exists:

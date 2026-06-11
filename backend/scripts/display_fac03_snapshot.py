@@ -39,7 +39,7 @@ async def display_all_data():
     # 3. TIMETABLE
     print("\n[3] TIMETABLE (Collection: timetables)")
     t_query = (
-        db.collection("timetable_slots").where(filter=FieldFilter("faculty_id", "==", fac_id)).stream()
+        db.collection("timetables").where(filter=FieldFilter("faculty_id", "==", fac_id)).stream()
     )
     count = 0
     async for doc in t_query:
@@ -66,7 +66,7 @@ async def display_all_data():
     # 5. COURSES
     print("\n[5] COURSES (Collection: courses)")
     c_query = (
-        db.collection("subjects")
+        db.collection("courses")
         .where(filter=FieldFilter("faculty_email", "==", fac_email))
         .stream()
     )
@@ -83,7 +83,7 @@ async def display_all_data():
     # 6. ACTIVE SESSIONS
     print("\n[6] ACTIVE SESSIONS (Collection: active_sessions)")
     as_query = (
-        db.collection("ActiveSessions")
+        db.collection("active_sessions")
         .where(filter=FieldFilter("faculty_email", "==", fac_email))
         .stream()
     )
@@ -94,7 +94,7 @@ async def display_all_data():
         )
         # Peek at attendees
         att_query = (
-            db.collection("ActiveSessions")
+            db.collection("active_sessions")
             .document(doc.id)
             .collection("attendees")
             .limit(3)

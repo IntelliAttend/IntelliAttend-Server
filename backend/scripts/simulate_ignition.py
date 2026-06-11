@@ -3,77 +3,57 @@ import os
 import sys
 from datetime import UTC, datetime
 
+# Add project root to path
 sys.path.append(os.getcwd())
 
 from app.core.firebase import db
+from app.core.security import create_access_token
+from app.services.session_service import SessionService
 
 
 async def run_simulation():
-    # Init Redis BEFORE importing IgnitionService (it captures redis_client at import time)
-    from app.core.redis import get_redis
-    await get_redis()
-
-    from app.services.ignition_service import IgnitionService
-
     email = "fac99@mrcet.ac.in"
     uid = "NWSIyS4tIKRmAC3NWm8UecjnJaY2"
     slot_id = "slot_bigdata_sunday_afternoon_FAC99"
 
-    print(f"STARTING SIMULATION for {email}...")
-    print(f"Current Time: {datetime.now(UTC).strftime('%H:%M:%S')}")
+    print(f"🚀 STARTING SIMULATION for {email}...")
+    print(f"🕒 Current Time: {datetime.now().strftime('%H:%M:%S')}")
 
-    slot_doc = await db.collection("timetable_slots").document(slot_id).get()
-    if not slot_doc.exists:
-        print(f"Slot {slot_id} not found in Firestore")
-        return
-    slot = slot_doc.to_dict()
+    # 1. Simulate the result of a successful Google Token Exchange
+    # This creates the JWT that the mobile app would send in the header
+    token_data = {"sub": email, "role": "faculty", "email": email, "id": email}
+    access_token = create_access_token(token_data)
+    print(f"🔑 Generated Backend JWT: {access_token[:20]}...")
 
-    classroom_id = slot.get("classroom_id")
-    section_id = slot.get("section_id")
-    subject_id = slot.get("subject_id")
-
-    classroom_doc = await db.collection("classrooms").document(classroom_id).get()
-    classroom = classroom_doc.to_dict() or {}
-    smartboard_id = (
-        classroom.get("smartboard_id")
-        or (classroom.get("devices") or {}).get("smartboard_id")
-        or slot.get("smart_board_id")
-    )
-
-    if not smartboard_id:
-        print(f"No SmartBoard bound to classroom {classroom_id}")
-        return
-
-    print(f"Board: {smartboard_id} | Room: {classroom_id} | Section: {section_id} | Subject: {subject_id}")
+    # 2. Call the Session Creation Logic (as the API would)
+    print(f"📡 Requesting OTP for slot: {slot_id}...")
 
     try:
-        result = await IgnitionService.request_ignition(
-            smartboard_id=smartboard_id,
+        session_service = SessionService()
+        # We pass faculty_id as the email since our v4.0 architecture uses email as Doc ID
+        result = await session_service.create_session(
             faculty_id=email,
-            classroom_id=classroom_id,
-            section_id=section_id,
-            subject_id=subject_id,
+            course_id="BDA",  # Fallback if slot fails
             slot_id=slot_id,
+            device_id="df4d6b584916c82b",  # Sharabha Reddy's registered device
         )
 
-        print("\n--- SIMULATION RESULT ---")
-        print(f"Status: {result.get('message')}")
-        print(f"OTP: {result.get('otp')}")
-        print(f"Session ID: {result.get('session_id')}")
-        print(f"Expires At: {result.get('expires_at')}")
-        print("-------------------------\n")
+        print("\n🎯 --- SIMULATION RESULT ---")
+        print(f"✅ Success: {result.get('message')}")
+        print(f"🔢 Generated OTP: {result.get('otp')}")
+        print(f"🆔 Session ID: {result.get('session_id')}")
+        print(f"⏳ Seconds Remaining: {result.get('seconds_remaining')}")
+        print(f"📍 Room: {result.get('room_number')}")
+        print("----------------------------\n")
 
+        # 3. Verify it exists in Firestore
         session_id = result.get("session_id")
-
-        doc = await db.collection("ActiveSessions").document(session_id).get()
+        doc = await db.collection("sessions").document(session_id).get()
         if doc.exists:
-            data = doc.to_dict() or {}
-            print(f"ActiveSessions doc exists: status={data.get('status')}")
-        else:
-            print("ActiveSessions doc does not exist yet (created on activation)")
+            print(f"🗄️ Firestore Verification: Session {session_id} is LIVE in the database.")
 
     except Exception as e:
-        print(f"Simulation Failed: {str(e)}")
+        print(f"❌ Simulation Failed: {str(e)}")
 
 
 if __name__ == "__main__":

@@ -27,9 +27,35 @@ Step-by-step procedures for responding to Prometheus alerts.
 2.  **Analyze Error Code:** Filter logs for `status_code=500` and look for trace IDs.
 3.  **Check Firestore Quota:** Ensure we haven't hit Firestore read/write limits.
 4.  **Rollback:** If a recent deployment caused the spike, rollback immediately:
+
+    ### Option A: Rollback to the tagged `stable` revision (recommended)
     ```bash
-    gcloud run services update-traffic intelliattend-backend --to-revisions [PREVIOUS_REVISION]=100
+    gcloud run services update-traffic intelliattend-backend \
+      --region asia-south1 \
+      --to-revisions=intelliattend-backend-stable=100
     ```
+
+    ### Option B: Rollback to a specific previous revision
+    ```bash
+    # List recent revisions to find the one to rollback to
+    gcloud run revisions list --service intelliattend-backend --region asia-south1
+
+    # Rollback to a specific revision
+    gcloud run services update-traffic intelliattend-backend \
+      --region asia-south1 \
+      --to-revisions=intelliattend-backend-REVISION_ID=100
+    ```
+
+    ### Option C: Rollback via Cloud Build
+    ```bash
+    # Re-deploy the previous known-good image
+    gcloud run deploy intelliattend-backend \
+      --image=asia-south1-docker.pkg.dev/$PROJECT_ID/intelliattend-repo/intelliattend-api:PREVIOUS_GOOD_SHA \
+      --region asia-south1
+    ```
+
+5.  **Verify rollback succeeded:** Check that error rates return to baseline (monitor Prometheus for 2-3 minutes).
+6.  **Post-mortem:** After the incident is resolved, identify the root cause and add a regression test before re-deploying.
 
 ---
 

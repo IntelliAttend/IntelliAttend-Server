@@ -24,7 +24,7 @@ logging.basicConfig(
 )
 logger = logging.getLogger("thundering_herd")
 
-from app.services.student_scan_service import StudentScanService
+from app.services.attendance.student_scan_service import StudentScanService
 from app.utils.totp_validator import TOTPValidator
 
 HALF1 = "loadtest_half1_key_abc123"
@@ -96,7 +96,7 @@ async def main():
     student_ids = [f"student_{i:03d}" for i in range(CONCURRENT_SCANS)]
     requests = [_make_scan(sid) for sid in student_ids]
 
-    with patch("app.services.student_scan_service.redis_client", mock_redis):
+    with patch("app.services.attendance.student_scan_service.redis_client", mock_redis):
         start = time.monotonic()
 
         results = await asyncio.gather(*[

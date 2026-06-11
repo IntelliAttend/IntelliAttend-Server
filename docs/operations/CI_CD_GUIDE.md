@@ -64,7 +64,26 @@ This links your GitHub repository to the Google Cloud Service Account.
 *   **Logs**: If a build fails, click on the specific run to see the error (e.g., a failed test or a linting error).
 *   **Live App**: Once "Deploy to Cloud Run" is green, your backend is updated!
 
+## 🚦 Staged Rollout (Blue-Green Deployments)
+
+The pipeline implements a staged rollout (blue-green pattern) to catch issues before they reach production traffic:
+
+1. **Tag current revision**: The live revision is tagged `stable` for quick rollback reference.
+2. **Deploy with `--no-traffic`**: The new revision is deployed but receives 0% of live traffic.
+3. **Health check verification**: The pipeline hits the new revision's `/api/v1/health` endpoint (via the `canary` tag URL) and waits for a `200` response. If the health check fails after 60 seconds, the pipeline aborts — no traffic is migrated.
+4. **Traffic migration**: After a successful health check, 100% of traffic is shifted to the latest revision.
+
+## 🔙 Rollback
+
+If a deployment causes issues:
+
+- **Quick rollback**: `gcloud run services update-traffic titan-service --region asia-south1 --to-revisions=titan-service-stable=100`
+- This restores the previously tagged `stable` revision instantly — no rebuild, no waiting.
+- See `docs/INCIDENT_RUNBOOKS.md` for detailed rollback procedures.
+
 ## 💡 Benefits
 *   **Zero-Downtime**: Cloud Run handles the switch between the old and new versions automatically.
+*   **Staged Rollout**: New revisions are verified on a `canary` tag before receiving traffic.
+*   **Fast Rollback**: The previous revision is tagged `stable` for instant traffic revert.
 *   **Confidence**: No code goes live unless it passes all tests.
 *   **Speed**: Deployments happen in roughly 2-3 minutes.

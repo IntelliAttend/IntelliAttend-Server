@@ -26,7 +26,7 @@ async def main():
     print("📀 Starting Global Timetable View Rebuild...")
 
     # 1. Fetch all faculty IDs from 'faculty' collection
-    faculty_docs = db.collection("faculties").stream()
+    faculty_docs = db.collection("faculty").stream()
     faculty_ids = []
     async for doc in faculty_docs:
         faculty_ids.append(doc.id)

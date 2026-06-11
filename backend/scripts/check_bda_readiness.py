@@ -44,7 +44,7 @@ async def check_session_readiness():
     # 2. Check active_sessions collection
     print("\n--- Active Sessions (Live) ---")
     active_query = (
-        db.collection("ActiveSessions")
+        db.collection("active_sessions")
         .where(filter=FieldFilter("faculty_email", "==", faculty_email))
         .where(filter=FieldFilter("status", "==", "active"))
         .stream()

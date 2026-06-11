@@ -104,7 +104,7 @@ async def run():
         for f_name in faculty_names:
             if f_name != "H&S":
                 f_id = f"faculty_{slugify(f_name)}"
-                await db.collection("faculties").document(f_id).set(
+                await db.collection("faculty").document(f_id).set(
                     {
                         "faculty_id": f_id,
                         "name": f_name,

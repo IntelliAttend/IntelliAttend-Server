@@ -11,7 +11,7 @@ logger = logging.getLogger(__name__)
 
 
 class FacultyRepository(BaseRepository):
-    collection_name = "faculties"
+    collection_name = "faculty_profiles"
 
     async def get_faculty_by_email(self, email: str) -> dict[str, Any] | None:
         """

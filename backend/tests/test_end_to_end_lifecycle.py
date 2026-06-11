@@ -31,7 +31,7 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
-from app.services.student_scan_service import StudentScanService
+from app.services.attendance.student_scan_service import StudentScanService
 from app.utils.totp_validator import TOTPValidator
 
 logger = logging.getLogger(__name__)
@@ -250,6 +250,8 @@ class TestFullSessionLifecycle:
         Result: 1 Redis HGETALL instead of 60. 98.3% reduction.
         """
         # Use mock from Act 1 or create fresh
+        from app.core.session_cache import clear_all
+        clear_all()
         mock_redis = mock_redis_from_act1 or await self.test_act1_activation()
 
         logger.info("=" * 70)
@@ -263,7 +265,7 @@ class TestFullSessionLifecycle:
 
         # The key patch: replace redis_client on student_scan_service with our
         # smart mock. Every HGETALL, HGET, INCR, SADD goes through our counter.
-        with patch("app.services.student_scan_service.redis_client", mock_redis):
+        with patch("app.core.redis.redis_client", mock_redis):
             start = time.monotonic()
             results = await asyncio.gather(*[
                 StudentScanService.process_scan(**req)
@@ -374,7 +376,7 @@ class TestFullSessionLifecycle:
         # ── Step 2: Ghost scan attempt ────────────────────────────────────
         logger.info("  Step 2: Attacker tries ghost scan 2s after session end...")
 
-        with patch("app.services.student_scan_service.redis_client", mock_redis):
+        with patch("app.core.redis.redis_client", mock_redis):
             ghost_result = await StudentScanService.process_scan(
                 **_make_scan("student_999"),
             )

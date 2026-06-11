@@ -109,7 +109,7 @@ async def simulate():
     mock_redis = SmartRedisMock()
     mock_redis._store[f"session:{SESSION_ID}"] = SESSION_RULES
 
-    from app.services.student_scan_service import StudentScanService
+    from app.services.attendance.student_scan_service import StudentScanService
     from app.utils.token_generator import TokenGenerator
 
     # Generate a real QR token
@@ -133,7 +133,7 @@ async def simulate():
     print()
 
     results = []
-    with patch("app.services.student_scan_service.redis_client", mock_redis):
+    with patch("app.services.attendance.student_scan_service.redis_client", mock_redis):
         for i in range(10):
             result = await StudentScanService.process_scan(**REQUEST)
             results.append(result)

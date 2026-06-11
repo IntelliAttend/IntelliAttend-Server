@@ -2,63 +2,18 @@
 Analytics Service - Generate attendance reports and statistics
 """
 
-import json
-import logging
 from collections import defaultdict
 from datetime import datetime, timedelta
 
 import firebase_admin
 import numpy as np
 from firebase_admin import firestore
-from google.cloud.firestore_v1.base_query import FieldFilter
 
 from app.core import firebase
-
-logger = logging.getLogger(__name__)
 
 
 class AnalyticsService:
     """Handle analytics and reporting"""
-
-    @staticmethod
-    def _json_default(obj):
-        """Serialize datetime, numpy types for Redis caching."""
-        if isinstance(obj, datetime):
-            return obj.isoformat()
-        if isinstance(obj, np.integer):
-            return int(obj)
-        if isinstance(obj, np.floating):
-            return float(obj)
-        if isinstance(obj, np.ndarray):
-            return obj.tolist()
-        raise TypeError(f"Type {type(obj)} not serializable")
-
-    @staticmethod
-    async def _cache_get(cache_key: str) -> dict | None:
-        """Fetch cached analytics result from Redis."""
-        try:
-            from app.core.redis import redis_client
-            if redis_client:
-                cached = await redis_client.get(cache_key)
-                if cached:
-                    return json.loads(cached)
-        except Exception as e:
-            logger.debug("Analytics cache GET failed for %s: %s", cache_key, e)
-        return None
-
-    @staticmethod
-    async def _cache_set(cache_key: str, data: dict, ttl: int) -> None:
-        """Store analytics result in Redis with TTL."""
-        try:
-            from app.core.redis import redis_client
-            if redis_client:
-                await redis_client.set(
-                    cache_key,
-                    json.dumps(data, default=AnalyticsService._json_default),
-                    ex=ttl,
-                )
-        except Exception as e:
-            logger.debug("Analytics cache SET failed for %s: %s", cache_key, e)
 
     @staticmethod
     def _get_db():
@@ -71,21 +26,23 @@ class AnalyticsService:
     async def get_faculty_summary(faculty_id: str, days: int = 30):
         """
         Get faculty teaching summary
-        Cached in Redis for 300s.
-        """
-        cache_key = f"analytics:faculty_summary:{faculty_id}:{days}"
-        cached = await AnalyticsService._cache_get(cache_key)
-        if cached:
-            return cached
 
+        Args:
+            faculty_id: Faculty ID
+            days: Number of days to look back
+
+        Returns:
+            Summary statistics
+        """
         db = AnalyticsService._get_db()
 
+        # Get all sessions by this faculty
         cutoff_date = datetime.now() - timedelta(days=days)
 
         sessions = (
             db.collection("sessions")
-            .where(filter=FieldFilter("faculty_id", "==", faculty_id))
-            .where(filter=FieldFilter("created_at", ">=", cutoff_date))
+            .where("faculty_id", "==", faculty_id)
+            .where("created_at", ">=", cutoff_date)
             .stream()
         )
 
@@ -98,25 +55,27 @@ class AnalyticsService:
             session_data = session_doc.to_dict()
             subjects.add(session_data.get("subject_id"))
 
-            attendance_query = (
+            # Count attendance for this session
+            attendance_count = (
                 db.collection("student_attendance")
-                .where(filter=FieldFilter("session_id", "==", session_doc.id))
-                .where(filter=FieldFilter("status", "==", "present"))
-                .count()
+                .where("session_id", "==", session_doc.id)
+                .where("status", "==", "present")
+                .stream()
             )
-            count_res = await attendance_query.get()
-            total_students_present += count_res[0].value
 
-        faculty_attendance_query = (
+            total_students_present += sum(1 for _ in attendance_count)
+
+        # Get faculty attendance
+        faculty_attendance = (
             db.collection("faculty_attendance")
-            .where(filter=FieldFilter("faculty_id", "==", faculty_id))
-            .where(filter=FieldFilter("timestamp", ">=", cutoff_date))
-            .count()
+            .where("faculty_id", "==", faculty_id)
+            .where("timestamp", ">=", cutoff_date)
+            .stream()
         )
-        fac_count_res = await faculty_attendance_query.get()
-        faculty_present_count = fac_count_res[0].value
 
-        result = {
+        faculty_present_count = sum(1 for _ in faculty_attendance)
+
+        return {
             "faculty_id": faculty_id,
             "period_days": days,
             "total_sessions": total_sessions,
@@ -129,8 +88,6 @@ class AnalyticsService:
                 round(total_students_present / total_sessions, 2) if total_sessions > 0 else 0
             ),
         }
-        await AnalyticsService._cache_set(cache_key, result, ttl=300)
-        return result
 
     @staticmethod
     async def get_session_report(session_id: str):
@@ -156,7 +113,7 @@ class AnalyticsService:
 
         # Get all attendance records
         attendance_records = (
-            db.collection("student_attendance").where(filter=FieldFilter("session_id", "==", session_id)).stream()
+            db.collection("student_attendance").where("session_id", "==", session_id).stream()
         )
 
         present_count = 0
@@ -214,25 +171,28 @@ class AnalyticsService:
     async def get_subject_attendance(subject_id: str, section_id: str = None, days: int = 30):
         """
         Get attendance trends for a subject
-        Cached in Redis for 300s.
-        """
-        cache_key = f"analytics:subject_attendance:{subject_id}:{section_id or 'all'}:{days}"
-        cached = await AnalyticsService._cache_get(cache_key)
-        if cached:
-            return cached
 
+        Args:
+            subject_id: Subject ID
+            section_id: Optional section filter
+            days: Number of days to look back
+
+        Returns:
+            Attendance trends
+        """
         db = AnalyticsService._get_db()
 
         cutoff_date = datetime.now() - timedelta(days=days)
 
+        # Get all sessions for this subject
         query = (
             db.collection("sessions")
-            .where(filter=FieldFilter("subject_id", "==", subject_id))
-            .where(filter=FieldFilter("created_at", ">=", cutoff_date))
+            .where("subject_id", "==", subject_id)
+            .where("created_at", ">=", cutoff_date)
         )
 
         if section_id:
-            query = query.where(filter=FieldFilter("section_id", "==", section_id))
+            query = query.where("section_id", "==", section_id)
 
         sessions = query.stream()
 
@@ -243,15 +203,17 @@ class AnalyticsService:
         for session_doc in sessions:
             session_data = session_doc.to_dict()
 
-            present_query = (
+            # Count attendance
+            present = (
                 db.collection("student_attendance")
-                .where(filter=FieldFilter("session_id", "==", session_doc.id))
-                .where(filter=FieldFilter("status", "==", "present"))
-                .count()
+                .where("session_id", "==", session_doc.id)
+                .where("status", "==", "present")
+                .stream()
             )
-            present_res = await present_query.get()
-            present_count = present_res[0].value
 
+            present_count = sum(1 for _ in present)
+
+            # Get expected count
             expected = 0
             if session_data.get("section_id"):
                 section_ref = db.collection("sections").document(session_data["section_id"])
@@ -276,7 +238,7 @@ class AnalyticsService:
             (total_present / total_expected * 100) if total_expected > 0 else 0, 2
         )
 
-        result = {
+        return {
             "subject_id": subject_id,
             "section_id": section_id,
             "period_days": days,
@@ -284,24 +246,24 @@ class AnalyticsService:
             "overall_attendance": overall_percentage,
             "sessions": session_stats,
         }
-        await AnalyticsService._cache_set(cache_key, result, ttl=300)
-        return result
 
     @staticmethod
     async def get_section_trends(section_id: str, days: int = 30):
         """
         Get attendance trends for a section
-        Cached in Redis for 300s.
-        """
-        cache_key = f"analytics:section_trends:{section_id}:{days}"
-        cached = await AnalyticsService._cache_get(cache_key)
-        if cached:
-            return cached
 
+        Args:
+            section_id: Section ID
+            days: Number of days to look back
+
+        Returns:
+            Section attendance trends
+        """
         db = AnalyticsService._get_db()
 
         cutoff_date = datetime.now() - timedelta(days=days)
 
+        # Get section details
         section_ref = db.collection("sections").document(section_id)
         section_doc = await section_ref.get()
 
@@ -311,10 +273,11 @@ class AnalyticsService:
         section_data = section_doc.to_dict()
         total_students = section_data.get("total_students", 0)
 
+        # Get all sessions for this section
         sessions = (
             db.collection("sessions")
-            .where(filter=FieldFilter("section_id", "==", section_id))
-            .where(filter=FieldFilter("created_at", ">=", cutoff_date))
+            .where("section_id", "==", section_id)
+            .where("created_at", ">=", cutoff_date)
             .stream()
         )
 
@@ -325,14 +288,15 @@ class AnalyticsService:
             session_data = session_doc.to_dict()
             subject_id = session_data.get("subject_id")
 
-            present_query = (
+            # Count attendance
+            present = (
                 db.collection("student_attendance")
-                .where(filter=FieldFilter("session_id", "==", session_doc.id))
-                .where(filter=FieldFilter("status", "==", "present"))
-                .count()
+                .where("session_id", "==", session_doc.id)
+                .where("status", "==", "present")
+                .stream()
             )
-            present_res = await present_query.get()
-            present_count = present_res[0].value
+
+            present_count = sum(1 for _ in present)
 
             subject_wise[subject_id]["sessions"] += 1
             subject_wise[subject_id]["total_present"] += present_count
@@ -348,6 +312,7 @@ class AnalyticsService:
                 }
             )
 
+        # Calculate subject-wise percentages
         subject_stats = []
         for subject_id, stats in subject_wise.items():
             expected_total = stats["sessions"] * total_students
@@ -363,34 +328,33 @@ class AnalyticsService:
                 }
             )
 
-        result = {
+        return {
             "section_id": section_id,
             "total_students": total_students,
             "period_days": days,
             "subject_wise": subject_stats,
             "daily_trends": sorted(daily_attendance, key=lambda x: x["date"], reverse=True),
         }
-        await AnalyticsService._cache_set(cache_key, result, ttl=300)
-        return result
 
     @staticmethod
     async def get_suspicious_activity(days: int = 7, limit: int = 50):
         """
         Get recent suspicious attendance activity
-        Cached in Redis for 300s.
-        """
-        cache_key = f"analytics:suspicious_activity:{days}:{limit}"
-        cached = await AnalyticsService._cache_get(cache_key)
-        if cached:
-            return cached
 
+        Returns:
+            Suspicious activity report
+        """
         db = AnalyticsService._get_db()
         cutoff_date = datetime.now() - timedelta(days=days)
 
+        # Query suspicious records or records with flags
+        # Firestore doesn't support "not empty" array queries easily,
+        # so we primarily rely on the 'status' being 'suspicious'
+        # and then filter others if needed.
         query = (
             db.collection("student_attendance")
-            .where(filter=FieldFilter("status", "==", "suspicious"))
-            .where(filter=FieldFilter("marked_at", ">=", cutoff_date))
+            .where("status", "==", "suspicious")
+            .where("marked_at", ">=", cutoff_date)
             .order_by("marked_at", direction="DESCENDING")
             .limit(limit)
         )
@@ -415,20 +379,19 @@ class AnalyticsService:
                 }
             )
 
+        # Summary of frequent offenders
         top_offenders = sorted(
             [{"student_id": k, "count": v} for k, v in offender_counts.items()],
             key=lambda x: x["count"],
             reverse=True,
         )[:10]
 
-        result = {
+        return {
             "period_days": days,
             "total_suspicious": len(suspicious_records),
             "top_offenders": top_offenders,
             "records": suspicious_records,
         }
-        await AnalyticsService._cache_set(cache_key, result, ttl=300)
-        return result
 
     @staticmethod
     async def get_student_consistency_score(student_id: str):
@@ -441,38 +404,27 @@ class AnalyticsService:
         # Get last 30 attendance records
         records = (
             db.collection("student_attendance")
-            .where(filter=FieldFilter("student_id", "==", student_id))
-            .where(filter=FieldFilter("status", "==", "present"))
+            .where("student_id", "==", student_id)
+            .where("status", "==", "present")
             .order_by("marked_at", direction="DESCENDING")
             .limit(30)
             .stream()
         )
 
-        # Collect all attendance records to batch-fetch sessions (P1 — eliminates N+1)
-        attendance_records: list[dict[str, Any]] = []
-        async for doc in records:
-            data = doc.to_dict()
-            attendance_records.append(data)
-
-        # Batch-fetch all referenced sessions in a single query
-        session_ids = list({r.get("session_id") for r in attendance_records if r.get("session_id")})
-        session_start_times: dict[str, Any] = {}
-        if session_ids:
-            from google.cloud.firestore import FieldFilter
-            sessions_query = db.collection("sessions").where(
-                filter=FieldFilter("__name__", "in", session_ids)
-            )
-            async for doc in sessions_query.stream():
-                session_start_times[doc.id] = doc.to_dict().get("scheduled_at")
-
         timedeltas = []
-        for data in attendance_records:
+        for doc in records:
+            data = doc.to_dict()
             session_id = data.get("session_id")
             marked_at = data.get("marked_at")
-            session_start = session_start_times.get(session_id)
-            if session_start and marked_at:
-                diff = abs((marked_at - session_start).total_seconds() / 60.0)
-                timedeltas.append(diff)
+
+            # Get session start time
+            session_doc = await db.collection("sessions").document(session_id).get()
+            if session_doc.exists:
+                session_start = session_doc.to_dict().get("scheduled_at")
+                if session_start and marked_at:
+                    # Difference in minutes
+                    diff = abs((marked_at - session_start).total_seconds() / 60.0)
+                    timedeltas.append(diff)
 
         if not timedeltas or len(timedeltas) < 3:
             return {"student_id": student_id, "consistency_score": 1.0, "insufficient_data": True}
@@ -496,17 +448,11 @@ class AnalyticsService:
     async def get_attendance_heatmap(department_id: str = None, days: int = 7):
         """
         Generate Attendance Submission Rate Matrix (Heatmap)
-        Cached in Redis for 300s. Heatmap data changes slowly.
         """
-        cache_key = f"analytics:heatmap:{department_id or 'all'}:{days}"
-        cached = await AnalyticsService._cache_get(cache_key)
-        if cached:
-            return cached
-
         db = AnalyticsService._get_db()
         cutoff_date = datetime.now() - timedelta(days=days)
 
-        query = db.collection("student_attendance").where(filter=FieldFilter("marked_at", ">=", cutoff_date))
+        query = db.collection("student_attendance").where("marked_at", ">=", cutoff_date)
         records = query.stream()
 
         # Matrix: Day (0-6) x Hour (0-23)
@@ -526,9 +472,7 @@ class AnalyticsService:
         for i, day_name in enumerate(days_labels):
             result[day_name] = matrix[i].tolist()
 
-        result_data = {"period_days": days, "heatmap": result, "total_samples": int(np.sum(matrix))}
-        await AnalyticsService._cache_set(cache_key, result_data, ttl=300)
-        return result_data
+        return {"period_days": days, "heatmap": result, "total_samples": int(np.sum(matrix))}
 
     @staticmethod
     async def get_classroom_efficiency(classroom_id: str):
@@ -546,7 +490,7 @@ class AnalyticsService:
         # Get last 10 sessions in this room
         sessions = (
             db.collection("sessions")
-            .where(filter=FieldFilter("classroom_id", "==", classroom_id))
+            .where("classroom_id", "==", classroom_id)
             .order_by("created_at", direction="DESCENDING")
             .limit(10)
             .stream()
@@ -559,7 +503,7 @@ class AnalyticsService:
             # Count attendance
             attendance_count = (
                 await db.collection("student_attendance")
-                .where(filter=FieldFilter("session_id", "==", sess_doc.id))
+                .where("session_id", "==", sess_doc.id)
                 .count()
                 .get()
             )
@@ -586,24 +530,18 @@ class AnalyticsService:
     async def get_pulse_metrics():
         """
         Layer 1 Operational Pulse - Actual live metrics
-        Cached in Redis for 60s to avoid repeated collection scans.
         """
-        cache_key = "analytics:pulse_metrics"
-        cached = await AnalyticsService._cache_get(cache_key)
-        if cached:
-            return cached
-
         db = AnalyticsService._get_db()
         cutoff_1h = datetime.now() - timedelta(hours=1)
 
         # 1. Active Sessions
         active_sessions_count = 0
-        active_query = db.collection("ActiveSessions").where(filter=FieldFilter("status", "==", "active")).count().get()
+        active_query = db.collection("ActiveSessions").where("status", "==", "active").count().get()
         active_sessions_count = active_query[0][0].value
 
         # 2. RPS (proxy using last hour attendance)
         attendance_1h = (
-            db.collection("student_attendance").where(filter=FieldFilter("marked_at", ">=", cutoff_1h)).count().get()
+            db.collection("student_attendance").where("marked_at", ">=", cutoff_1h).count().get()
         )
         requests_1h = attendance_1h[0][0].value
         rps = requests_1h / 3600.0
@@ -619,12 +557,12 @@ class AnalyticsService:
         async for doc in recent_trust:
             trust_scores.append(doc.to_dict().get("trust_score", 0.0))
 
-        avg_trust = float(np.mean(trust_scores)) if trust_scores else 0.0
+        avg_trust = np.mean(trust_scores) if trust_scores else 0.0
 
         # 4. Error Rate (Last 100 validation failures)
         failures_count = 0
         failures_query = (
-            db.collection("ValidationFailures").where(filter=FieldFilter("logged_at", ">=", cutoff_1h)).count().get()
+            db.collection("ValidationFailures").where("logged_at", ">=", cutoff_1h).count().get()
         )
         failures_count = failures_query[0][0].value
 
@@ -632,27 +570,20 @@ class AnalyticsService:
         total_interactions = requests_1h + failures_count
         error_rate = (failures_count / total_interactions * 100) if total_interactions > 0 else 0.0
 
-        result = {
+        return {
             "active_sessions": int(active_sessions_count),
             "requests_per_second": round(float(rps), 4),
             "avg_trust_score": round(float(avg_trust), 2),
             "error_rate_percentage": round(float(error_rate), 2),
-            "timestamp": datetime.now().isoformat(),
+            "timestamp": datetime.now(),
         }
-        await AnalyticsService._cache_set(cache_key, result, ttl=60)
-        return result
 
     @staticmethod
     async def get_intelligence_report(days: int = 7):
         """
         Unified Intelligence Feed for the Admin Portal
-        Cached in Redis for 300s. Results are bucketed hourly and change slowly.
+        Completely strictly wired to live data.
         """
-        cache_key = f"analytics:intelligence_report:{days}"
-        cached = await AnalyticsService._cache_get(cache_key)
-        if cached:
-            return cached
-
         db = AnalyticsService._get_db()
 
         # 1. Pulse (Real-time)
@@ -663,7 +594,7 @@ class AnalyticsService:
         cutoff = datetime.now() - timedelta(days=1)
         attendance_stream = (
             db.collection("student_attendance")
-            .where(filter=FieldFilter("marked_at", ">=", cutoff))
+            .where("marked_at", ">=", cutoff)
             .order_by("marked_at")
             .stream()
         )
@@ -682,7 +613,7 @@ class AnalyticsService:
         suspicious_records = []
         suspicious_stream = (
             db.collection("student_attendance")
-            .where(filter=FieldFilter("trust_score", "<", 0.7))
+            .where("trust_score", "<", 0.7)
             .order_by("marked_at", direction="DESCENDING")
             .limit(10)
             .stream()
@@ -713,7 +644,7 @@ class AnalyticsService:
         # 4. Heatmap (Layer 2)
         heatmap_res = await AnalyticsService.get_attendance_heatmap(days=days)
 
-        result = {
+        return {
             "summary": pulse,
             "trends": {
                 "labels": [f"{h:02d}:00" for h in range(24)],
@@ -722,27 +653,21 @@ class AnalyticsService:
             },
             "anomalies": suspicious_records,
             "heatmap": heatmap_res.get("heatmap", {}),
-            "generated_at": datetime.now().isoformat(),
+            "generated_at": datetime.now(),
         }
-        await AnalyticsService._cache_set(cache_key, result, ttl=300)
-        return result
 
     @staticmethod
     async def get_course_performance(course_id: str):
         """
         Get all student performances for a specific course.
         Queries the 'course_performance' collection.
-        Cached in Redis for 300s.
+        This powers the Eligibility and Defaulters lists in the mobile app.
         """
-        cache_key = f"analytics:course_performance:{course_id}"
-        cached = await AnalyticsService._cache_get(cache_key)
-        if cached:
-            return cached
-
         db = AnalyticsService._get_db()
 
+        # Query all performance records for this course
         records_stream = (
-            db.collection("course_performance").where(filter=FieldFilter("course_id", "==", course_id)).stream()
+            db.collection("course_performance").where("course_id", "==", course_id).stream()
         )
 
         students = []
@@ -758,17 +683,16 @@ class AnalyticsService:
                 }
             )
 
+        # Calculate some summary stats for convenience
         total_students = len(students)
-        avg_percentage = float(np.mean([s["percentage"] for s in students])) * 100 if students else 0.0
+        avg_percentage = np.mean([s["percentage"] for s in students]) * 100 if students else 0.0
 
-        result = {
+        return {
             "course_id": course_id,
             "total_students": total_students,
-            "average_percentage": round(avg_percentage, 2),
+            "average_percentage": round(float(avg_percentage), 2),
             "students": students,
         }
-        await AnalyticsService._cache_set(cache_key, result, ttl=300)
-        return result
 
     @staticmethod
     async def get_faculty_stats(faculty_email: str):

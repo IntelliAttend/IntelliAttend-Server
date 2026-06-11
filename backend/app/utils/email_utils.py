@@ -1,76 +1,67 @@
 import logging
-
-import mailtrap as mt
+import smtplib
+from datetime import datetime
+from email.mime.multipart import MIMEMultipart
+from email.mime.text import MIMEText
 
 from app.core.config import settings
 
 logger = logging.getLogger(__name__)
 
 
-DEV_OVERRIDE_EMAIL = "b.b.s.r.anji@gmail.com"
-
-
 async def send_otp_email(
     recipient_email: str, otp: str, subject: str = "IntelliAttend - Verification PIN"
 ):
     """
-    Sends an OTP email using Mailtrap API.
-    In development mode, redirects all emails to the developer's email.
-    Free tier: ~500 emails/day.
+    Sends an OTP email using SMTP configuration from settings.
     """
-    if not settings.MAILTRAP_API_TOKEN:
+    if not settings.SMTP_USER or not settings.SMTP_PASSWORD:
         logger.warning(
-            "MAILTRAP_API_TOKEN not configured. OTP %s for %s logged but not sent.",
+            "SMTP credentials not configured. OTP %s for %s logged but not sent.",
             otp,
             recipient_email,
         )
         return False
 
-    actual_recipient = recipient_email
-    if settings.ENVIRONMENT == "development" and recipient_email != DEV_OVERRIDE_EMAIL:
-        recipient_email = DEV_OVERRIDE_EMAIL
-        logger.info(
-            "DEV MODE: OTP email for %s redirected to %s",
-            actual_recipient, recipient_email,
-        )
+    message = MIMEMultipart("alternative")
+    message["Subject"] = subject
+    message["From"] = f"IntelliAttend <{settings.SMTP_USER}>"
+    message["To"] = recipient_email
 
-    mail = mt.Mail(
-        sender=mt.Address(
-            email=settings.MAILTRAP_SENDER_EMAIL,
-            name=settings.MAILTRAP_SENDER_NAME,
-        ),
-        to=[mt.Address(email=recipient_email)],
-        subject=subject,
-        html=f"""
-        <html>
-          <body style="font-family: 'Segoe UI', Arial, sans-serif; color: #333; line-height: 1.6;">
-            <div style="max-width: 500px; margin: 40px auto; padding: 30px; border: 1px solid #e1e4e8; border-radius: 12px; box-shadow: 0 4px 6px rgba(0,0,0,0.05);">
-              <div style="text-align: center; margin-bottom: 25px;">
-                 <h2 style="color: #1a73e8; margin: 0; font-size: 24px;">IntelliAttend</h2>
-                 <p style="color: #5f6368; font-size: 14px; margin-top: 5px;">Security Verification</p>
-              </div>
-              <p>Hello,</p>
-              <p>Use the following 6-digit PIN to complete your verification:</p>
-              <div style="text-align: center; padding: 20px; margin: 25px 0; background-color: #f1f3f4; border-radius: 8px; border: 1px dashed #dadce0;">
-                <span style="font-size: 36px; font-weight: 700; letter-spacing: 8px; color: #1a73e8;">{otp}</span>
-              </div>
-              <p style="font-size: 13px; color: #70757a;">This PIN is valid for 10 minutes. If you didn't request this, ignore this email.</p>
-              <hr style="border: 0; border-top: 1px solid #eee; margin: 25px 0;">
-              <p style="font-size: 11px; color: #9aa0a6; text-align: center;">&copy; 2026 IntelliAttend Management System</p>
-            </div>
-          </body>
-        </html>
-        """,
-        category="SmartBoard OTP",
-    )
+    # Professional HTML email content
+    html = f"""
+    <html>
+      <body style="font-family: 'Segoe UI', Arial, sans-serif; color: #333; line-height: 1.6;">
+        <div style="max-width: 500px; margin: 40px auto; padding: 30px; border: 1px solid #e1e4e8; border-radius: 12px; box-shadow: 0 4px 6px rgba(0,0,0,0.05);">
+          <div style="text-align: center; margin-bottom: 25px;">
+             <h2 style="color: #1a73e8; margin: 0; font-size: 24px;">IntelliAttend</h2>
+             <p style="color: #5f6368; font-size: 14px; margin-top: 5px;">Security Verification</p>
+          </div>
+          <p>Hello,</p>
+          <p>Use the following 6-digit PIN to complete your <b>{subject.split(' - ')[-1]}</b>:</p>
+          <div style="text-align: center; padding: 20px; margin: 25px 0; background-color: #f1f3f4; border-radius: 8px; border: 1px dashed #dadce0;">
+            <span style="font-size: 36px; font-weight: 700; letter-spacing: 8px; color: #1a73e8;">{otp}</span>
+          </div>
+          <p style="font-size: 13px; color: #70757a;">This PIN is valid for 10 minutes and should not be shared with anyone. If you didn't request this, you can safely ignore this email.</p>
+          <hr style="border: 0; border-top: 1px solid #eee; margin: 25px 0;">
+          <p style="font-size: 11px; color: #9aa0a6; text-align: center;">&copy; 2026 IntelliAttend Management System</p>
+        </div>
+      </body>
+    </html>
+    """
+    message.attach(MIMEText(html, "html"))
 
-    client = mt.MailtrapClient(token=settings.MAILTRAP_API_TOKEN)
     try:
-        response = client.send(mail)
-        logger.info("OTP email sent to %s (Mailtrap status: %s)", recipient_email, response)
+        # Connect to the server
+        with smtplib.SMTP(settings.SMTP_HOST, settings.SMTP_PORT) as server:
+            server.starttls()  # Secure the connection
+            server.login(settings.SMTP_USER, settings.SMTP_PASSWORD)
+            server.sendmail(settings.SMTP_USER, recipient_email, message.as_string())
+
+        logger.info("Successfully sent OTP email to %s", recipient_email)
         return True
     except Exception as e:
-        logger.error("Failed to send OTP email via Mailtrap to %s: %s", recipient_email, e)
+        logger.error("Failed to send OTP email to %s: %s", recipient_email, e)
         return False
 
 
@@ -78,69 +69,70 @@ async def send_security_alert_email(
     recipient_email: str, event_type: str, user_id: str, device_info: dict, to_admin: bool = False
 ):
     """
-    Sends a security alert email using Mailtrap API.
+    Sends a security alert email on unauthorized device access.
     """
-    if not settings.MAILTRAP_API_TOKEN:
+    if not settings.SMTP_USER or not settings.SMTP_PASSWORD:
         return False
+
+    message = MIMEMultipart("alternative")
+    subject = (
+        "⚠️ Security Alert: Device Binding Violation"
+        if not to_admin
+        else f"🛑 Unauthorized Access: {user_id}"
+    )
+    message["Subject"] = subject
+    message["From"] = f"IntelliAttend Security <{settings.SMTP_USER}>"
+    message["To"] = recipient_email
 
     brand = device_info.get("brand") or device_info.get("device_brand", "Unknown")
     model = device_info.get("model") or device_info.get("device_model", "Unknown")
+    timestamp = datetime.utcnow().strftime("%Y-%m-%d %H:%M:%S UTC")
 
-    title = "Administrator Security Alert" if to_admin else "Recent Security Activity"
-    subject = (
-        "Security Alert: Device Binding Violation"
-        if not to_admin
-        else f"Unauthorized Access: {user_id}"
-    )
-
-    alert_body = ""
+    # Dynamic notification content
     if to_admin:
+        title = "Administrator Security Alert"
         alert_body = f"""
         An unauthorized device interaction has been detected for user <b>{user_id}</b>.
         <br><br>
         <b>Event:</b> {event_type.replace('_', ' ')}<br>
         <b>Device:</b> {brand} {model}<br>
+        <b>Time:</b> {timestamp}
         <br><br>
-        <i>This user is currently blocked until a manual reset in the Admin Dashboard.</i>
+        <i>This user is currently blocked from further activity until a manual reset is performed in the Admin Dashboard.</i>
         """
     else:
+        title = "Recent Security Activity"
         alert_body = f"""
-        A security event occurred on your account: <b>{event_type.replace('_', ' ')}</b>.
+        A security event occurred on your IntelliAttend account: <b>{event_type.replace('_', ' ')}</b>.
         <br><br>
-        Device: <b>{brand} {model}</b><br>
+        A login attempt was made using an unauthorized device: <b>{brand} {model}</b> at <b>{timestamp}</b>.
         <br><br>
-        If this was not you, contact college administration immediately.
+        If this was not you, please contact the college administration immediately to secure your account.
         """
 
-    mail = mt.Mail(
-        sender=mt.Address(
-            email=settings.MAILTRAP_SENDER_EMAIL,
-            name=settings.MAILTRAP_SENDER_NAME,
-        ),
-        to=[mt.Address(email=recipient_email)],
-        subject=subject,
-        html=f"""
-        <html>
-          <body style="font-family: 'Segoe UI', Arial, sans-serif; color: #333; line-height: 1.6;">
-            <div style="max-width: 500px; margin: 40px auto; padding: 30px; border: 1px solid #ff4d4f; border-radius: 12px;">
-              <div style="text-align: center; margin-bottom: 25px;">
-                 <h2 style="color: #ff4d4f; margin: 0; font-size: 24px;">{title}</h2>
-              </div>
-              <p>Hello,</p>
-              {alert_body}
-              <hr style="border: 0; border-top: 1px solid #eee; margin: 25px 0;">
-              <p style="font-size: 11px; color: #9aa0a6; text-align: center;">&copy; 2026 IntelliAttend Management System</p>
-            </div>
-          </body>
-        </html>
-        """,
-        category="Security Alert",
-    )
+    html = f"""
+    <html>
+      <body style="font-family: 'Segoe UI', Arial, sans-serif; color: #333; line-height: 1.6;">
+        <div style="max-width: 500px; margin: 40px auto; padding: 30px; border: 1px solid #ff4d4f; border-radius: 12px; box-shadow: 0 4px 10px rgba(255, 77, 79, 0.1);">
+          <div style="text-align: center; margin-bottom: 25px;">
+             <h2 style="color: #ff4d4f; margin: 0; font-size: 24px;">{title}</h2>
+          </div>
+          <p>Hello,</p>
+          {alert_body}
+          <hr style="border: 0; border-top: 1px solid #eee; margin: 25px 0;">
+          <p style="font-size: 11px; color: #9aa0a6; text-align: center;">&copy; 2026 IntelliAttend Management System | Secure Campus Infrastructure</p>
+        </div>
+      </body>
+    </html>
+    """
+    message.attach(MIMEText(html, "html"))
 
-    client = mt.MailtrapClient(token=settings.MAILTRAP_API_TOKEN)
     try:
-        client.send(mail)
+        with smtplib.SMTP(settings.SMTP_HOST, settings.SMTP_PORT) as server:
+            server.starttls()
+            server.login(settings.SMTP_USER, settings.SMTP_PASSWORD)
+            server.sendmail(settings.SMTP_USER, recipient_email, message.as_string())
         return True
     except Exception as e:
-        logger.error("Failed to send security email via Mailtrap: %s", e)
+        logger.error("Failed to send security email: %s", e)
         return False

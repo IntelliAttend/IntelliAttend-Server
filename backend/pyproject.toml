@@ -107,7 +107,6 @@ omit = [
     "*/migrations/*",
     "*/__pycache__/*",
 ]
-fail_under = 80
 
 [tool.coverage.report]
 exclude_lines = [

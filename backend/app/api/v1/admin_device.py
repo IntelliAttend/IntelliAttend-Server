@@ -5,13 +5,11 @@ Endpoints for administrators to manage device change requests
 
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, HTTPException
 from google.cloud.firestore import FieldFilter
 from pydantic import BaseModel, Field
 
 from app.core.firebase import db
-from app.core.security import role_checker
-from app.schemas.auth_schema import UserProfile
 from app.services.device_service import DeviceService
 from app.services.security_audit_service import SecurityAuditService
 
@@ -21,13 +19,13 @@ router = APIRouter()
 class DeviceChangeApproval(BaseModel):
     """Request model for approving device change"""
 
-    admin_id: str = Field(default="", description="Deprecated: ignored, uses authenticated user ID")
+    admin_id: str = Field(..., description="ID of the approving administrator")
 
 
 class DeviceChangeRejection(BaseModel):
     """Request model for rejecting device change"""
 
-    admin_id: str = Field(default="", description="Deprecated: ignored, uses authenticated user ID")
+    admin_id: str = Field(..., description="ID of the rejecting administrator")
     rejection_reason: str = Field(..., description="Reason for rejection")
 
 
@@ -46,10 +44,7 @@ class DeviceChangeRequestItem(BaseModel):
 
 @router.get("/device-change-requests")
 async def list_device_change_requests(
-    request_status: str | None = "pending",
-    risk_level: str | None = None,
-    limit: int = 50,
-    current_user: UserProfile = Depends(role_checker(["admin", "super_admin"])),
+    status: str | None = "pending", risk_level: str | None = None, limit: int = 50
 ):
     """
     List device change requests
@@ -62,15 +57,15 @@ async def list_device_change_requests(
     try:
         query = db.collection("device_change_requests")
 
-        if request_status:
-            query = query.where(filter=FieldFilter("status", "==", request_status))
+        if status:
+            query = query.where(filter=FieldFilter("status", "==", status))
 
         query = query.order_by("requested_at", direction="DESCENDING").limit(limit)
 
         docs = query.stream()
         requests = []
 
-        async for doc in docs:
+        for doc in docs:
             data = doc.to_dict()
 
             # Filter by risk level if specified
@@ -98,26 +93,22 @@ async def list_device_change_requests(
 
 
 @router.post("/device-change-requests/{request_id}/approve")
-async def approve_device_change_request(
-    request_id: str,
-    approval: DeviceChangeApproval,
-    current_user: UserProfile = Depends(role_checker(["admin", "super_admin"])),
-):
-    """Approve a device change request (uses authenticated user identity)"""
+async def approve_device_change_request(request_id: str, approval: DeviceChangeApproval):
+    """Approve a device change request"""
     try:
         success = await DeviceService.approve_device_change(
-            request_id=request_id, admin_id=current_user.id
+            request_id=request_id, admin_id=approval.admin_id
         )
 
         # Get request details for logging
-        request_doc = await db.collection("device_change_requests").document(request_id).get()
+        request_doc = db.collection("device_change_requests").document(request_id).get()
         if request_doc.exists:
             request_data = request_doc.to_dict()
 
             await SecurityAuditService.log_event(
                 event_type=SecurityAuditService.DEVICE_CHANGE_APPROVED,
                 student_id=request_data.get("student_id"),
-                metadata={"request_id": request_id, "approved_by": current_user.id},
+                metadata={"request_id": request_id, "approved_by": approval.admin_id},
                 severity="INFO",
             )
 
@@ -134,21 +125,17 @@ async def approve_device_change_request(
 
 
 @router.post("/device-change-requests/{request_id}/reject")
-async def reject_device_change_request(
-    request_id: str,
-    rejection: DeviceChangeRejection,
-    current_user: UserProfile = Depends(role_checker(["admin", "super_admin"])),
-):
-    """Reject a device change request (uses authenticated user identity)"""
+async def reject_device_change_request(request_id: str, rejection: DeviceChangeRejection):
+    """Reject a device change request"""
     try:
         success = await DeviceService.reject_device_change(
             request_id=request_id,
-            admin_id=current_user.id,
+            admin_id=rejection.admin_id,
             rejection_reason=rejection.rejection_reason,
         )
 
         # Get request details for logging
-        request_doc = await db.collection("device_change_requests").document(request_id).get()
+        request_doc = db.collection("device_change_requests").document(request_id).get()
         if request_doc.exists:
             request_data = request_doc.to_dict()
 
@@ -157,7 +144,7 @@ async def reject_device_change_request(
                 student_id=request_data.get("student_id"),
                 metadata={
                     "request_id": request_id,
-                    "rejected_by": current_user.id,
+                    "rejected_by": rejection.admin_id,
                     "reason": rejection.rejection_reason,
                 },
                 severity="INFO",
@@ -172,10 +159,7 @@ async def reject_device_change_request(
 
 
 @router.get("/students/{student_id}/device-history")
-async def get_student_device_history(
-    student_id: str,
-    current_user: UserProfile = Depends(role_checker(["admin", "super_admin"])),
-):
+async def get_student_device_history(student_id: str):
     """View device audit trail for a specific student"""
     try:
         history = await DeviceService.get_device_history(student_id)
@@ -187,28 +171,42 @@ async def get_student_device_history(
 
 
 @router.get("/device-change-requests/stats")
-async def get_device_change_stats(
-    current_user: UserProfile = Depends(role_checker(["admin", "super_admin"])),
-):
+async def get_device_change_stats():
     """Dashboard metrics for device change requests"""
     try:
         # Get counts for each status
-        pending_count = 0
-        approved_count = 0
-        rejected_count = 0
-        auto_approved_count = 0
+        pending_count = len(
+            list(
+                db.collection("device_change_requests")
+                .where(filter=FieldFilter("status", "==", "pending"))
+                .stream()
+            )
+        )
 
-        async for doc in db.collection("device_change_requests").where(filter=FieldFilter("status", "==", "pending")).stream():
-            pending_count += 1
+        approved_count = len(
+            list(
+                db.collection("device_change_requests")
+                .where(filter=FieldFilter("status", "==", "approved"))
+                .stream()
+            )
+        )
 
-        async for doc in db.collection("device_change_requests").where(filter=FieldFilter("status", "==", "approved")).stream():
-            approved_count += 1
+        rejected_count = len(
+            list(
+                db.collection("device_change_requests")
+                .where(filter=FieldFilter("status", "==", "rejected"))
+                .stream()
+            )
+        )
 
-        async for doc in db.collection("device_change_requests").where(filter=FieldFilter("status", "==", "rejected")).stream():
-            rejected_count += 1
-
-        async for doc in db.collection("device_change_requests").where(filter=FieldFilter("status", "==", "approved")).where(filter=FieldFilter("resolved_by", "==", "SYSTEM_AUTO_APPROVE")).stream():
-            auto_approved_count += 1
+        # Get auto-approved count (resolved_by = "SYSTEM_AUTO_APPROVE")
+        auto_approved_docs = (
+            db.collection("device_change_requests")
+            .where(filter=FieldFilter("status", "==", "approved"))
+            .where(filter=FieldFilter("resolved_by", "==", "SYSTEM_AUTO_APPROVE"))
+            .stream()
+        )
+        auto_approved_count = len(list(auto_approved_docs))
 
         manual_approved_count = approved_count - auto_approved_count
 

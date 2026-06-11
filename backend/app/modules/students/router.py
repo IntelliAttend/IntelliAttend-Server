@@ -1,0 +1,57 @@
+from fastapi import APIRouter, Depends, HTTPException, Query, status
+
+from app.core.rbac.clearance import ClearanceContext, verify_clearance_axis
+from app.modules.students import schemas
+from app.modules.students.service import StudentService
+
+router = APIRouter(prefix="/v2/admin/students", tags=["Admin: Students"])
+
+
+@router.get("", response_model=list[schemas.StudentResponse])
+async def list_students(
+    limit: int = Query(100, ge=1, le=500),
+    offset: int = Query(0, ge=0),
+    department: str | None = Query(None),
+    section: str | None = Query(None),
+    ctx: ClearanceContext = Depends(verify_clearance_axis(
+        required_axis=["academic", "infra"],
+        required_scopes=["students:read"],
+        min_clearance=1,
+    )),
+):
+    return await StudentService.list_students(
+        limit=limit, offset=offset, department=department, section=section,
+    )
+
+
+@router.post("/{student_id}/reset-device", response_model=schemas.ResetDeviceResponse)
+async def reset_student_device(
+    student_id: str,
+    ctx: ClearanceContext = Depends(verify_clearance_axis(
+        required_axis=["academic", "infra"],
+        required_scopes=["attendance:approve"],
+        min_clearance=2,
+    )),
+):
+    try:
+        await StudentService.reset_device(student_id, ctx.uid)
+        return schemas.ResetDeviceResponse(student_id=student_id)
+    except ValueError as e:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e))
+
+
+@router.post("/{user_id}/toggle-status", response_model=schemas.ToggleStatusResponse)
+async def toggle_student_status(
+    user_id: str,
+    body: schemas.ToggleStatusRequest,
+    ctx: ClearanceContext = Depends(verify_clearance_axis(
+        required_axis=["academic", "infra"],
+        required_scopes=["attendance:approve"],
+        min_clearance=2,
+    )),
+):
+    try:
+        new_status = await StudentService.toggle_status(user_id, body.current_status, ctx.uid)
+        return schemas.ToggleStatusResponse(user_id=user_id, new_status=new_status)
+    except ValueError as e:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e))

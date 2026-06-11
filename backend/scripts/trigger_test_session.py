@@ -6,7 +6,7 @@ import sys
 # Add project root to path
 sys.path.append(os.getcwd())
 
-from app.services.session_service import SessionService
+from app.services.auth.session_service import SessionService
 
 async def trigger_session():
     service = SessionService()

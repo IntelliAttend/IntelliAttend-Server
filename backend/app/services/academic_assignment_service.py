@@ -116,24 +116,15 @@ class AcademicAssignmentService:
         Creates a date-specific override for a timetable slot.
         Now generates a deterministic alphanumeric ignition code (v4.1).
         """
-        # 1. Fetch the Slot Context — try new schema first
-        from app.services.timetable_assignment_service import TimetableAssignmentService
         from app.utils.handshake_engine import HandshakeEngine
 
-        assignment = await TimetableAssignmentService.get_by_id(slot_id)
-        slot_data = None
-
-        if assignment:
-            slot_data = assignment
-        else:
-            slot_doc = await db.collection("timetable_slots").document(slot_id).get()
-            if slot_doc.exists:
-                slot_data = slot_doc.to_dict()
-
-        if not slot_data:
+        # 1. Fetch the Slot Context
+        slot_doc = await db.collection("timetable_slots").document(slot_id).get()
+        if not slot_doc.exists:
             logger.error("Substitution Failed: Slot %s not found.", slot_id)
             return None
 
+        slot_data = slot_doc.to_dict()
         room_id = slot_data.get("classroom_id")
 
         # 2. Fetch the Room Secret
@@ -151,17 +142,13 @@ class AcademicAssignmentService:
         handshake_code = HandshakeEngine.generate_ignition_code(room_secret, date_str, slot_id)
 
         # 4. Create Override Record
-        # Include section_id in the override ID to prevent collisions when
-        # slot_id is a shared definition ID (e.g. "S1" for Period 1 across sections)
-        section_id = slot_data.get("section_id", "")
-        override_id = f"{section_id}_{slot_id}_{date_str}".replace("-", "_").replace(" ", "_")
+        override_id = f"{slot_id}_{date_str}".replace("-", "_")
         override_data = {
             "slot_id": slot_id,
-            "section_id": section_id,
             "date": date_str,
             "type": "SUBSTITUTION",
             "substitute_id": substitute_id,
-            "handshake_code": handshake_code,
+            "handshake_code": handshake_code,  # Store for audit/reference
             "message": f"Substitute: Prof. {substitute_id.split('@')[0]} taking the session ({reason})",
             "status": "APPROVED",
             "created_at": SERVER_TIMESTAMP,
@@ -197,27 +184,14 @@ class AcademicAssignmentService:
 
     @staticmethod
     async def mark_class_cancelled(
-        slot_id: str, date_str: str, reason: str = "Class Cancelled",
-        section_id: str | None = None,
+        slot_id: str, date_str: str, reason: str = "Class Cancelled"
     ) -> bool:
         """
         Cancels a specific session for a chosen date.
         """
-        if not section_id:
-            # Try to resolve section_id from timetable_assignments or legacy
-            from app.services.timetable_assignment_service import TimetableAssignmentService
-            assignment = await TimetableAssignmentService.get_by_id(slot_id)
-            if assignment:
-                section_id = assignment.get("section_id", "")
-            else:
-                slot_doc = await db.collection("timetable_slots").document(slot_id).get()
-                if slot_doc.exists:
-                    section_id = slot_doc.to_dict().get("section_id", "")
-
-        override_id = f"{section_id}_{slot_id}_{date_str}".replace("-", "_").replace(" ", "_") if section_id else f"{slot_id}_{date_str}".replace("-", "_")
+        override_id = f"{slot_id}_{date_str}".replace("-", "_")
         override_data = {
             "slot_id": slot_id,
-            "section_id": section_id or "",
             "date": date_str,
             "type": "CANCELLATION",
             "message": f"IMPORTANT: Class has been CANCELLED ({reason})",
@@ -240,7 +214,7 @@ class AcademicAssignmentService:
         """
         # Find active session referencing this slot
         query = (
-            db.collection("sessions")
+            db.collection("ActiveSessions")
             .where(filter=FieldFilter("slot_id", "==", slot_id))
             .where(filter=FieldFilter("status", "==", "active"))
             .limit(1)

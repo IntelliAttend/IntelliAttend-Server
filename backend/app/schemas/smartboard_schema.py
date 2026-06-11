@@ -12,24 +12,6 @@ class SmartBoardHardwareInfo(BaseModel):
     ram_gb: int
     disk_serial: Optional[str] = None
 
-    brand: Optional[str] = None
-    model: Optional[str] = None
-    storage_total_gb: Optional[float] = None
-    storage_free_gb: Optional[float] = None
-    ram_total_gb: Optional[float] = None
-    ram_free_gb: Optional[float] = None
-    cpu_model: Optional[str] = None
-    cpu_cores: Optional[int] = None
-    cpu_arch: Optional[str] = None
-    screen_size_inch: Optional[float] = None
-    screen_resolution: Optional[str] = None
-    touch_capable: Optional[bool] = None
-    firmware_version: Optional[str] = None
-    app_version: Optional[str] = None
-    storage_type: Optional[str] = None
-    network_wifi_mac: Optional[str] = None
-    network_ip: Optional[str] = None
-
 
 class SmartBoardRegistrationRequest(BaseModel):
     room_id: str
@@ -39,7 +21,7 @@ class SmartBoardRegistrationRequest(BaseModel):
 
 class SmartBoardVerificationRequest(BaseModel):
     room_id: str
-    board_id: str  # The SmartBoard identifier (e.g. IASB-4208)
+    device_hash: str  # The computed hardware signature
 
 
 class SmartBoardStatusUpdate(BaseModel):
@@ -48,7 +30,7 @@ class SmartBoardStatusUpdate(BaseModel):
 
 
 class SmartBoardTelemetry(BaseModel):
-    board_id: str
+    device_hash: str
     cpu_usage_pct: float
     ram_available_mb: int
     uptime_seconds: int
@@ -67,4 +49,4 @@ class SmartBoardLiveScanRequest(BaseModel):
     room_id: str
     entry_type: str = "RFID"  # RFID, MANUAL, NFC, BIOMETRIC
     timestamp_ms: int  # SmartBoard local clock (sync with server/time)
-    board_id: str  # The SmartBoard identifier (e.g. IASB-4208)
+    device_hash: str  # The hardware fingerprint for zero-trust verification

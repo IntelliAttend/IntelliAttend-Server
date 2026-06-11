@@ -26,7 +26,8 @@ This document outlines the procedures for recovering the IntelliAttend Server fr
     *   **Dead Letter Queue (DLQ):** If Redis list `attendance_failed_commits` is lost, check server logs for `🚨 DLQ WRITE FAILED` to identify lost payloads.
 3.  **Warm up Cache:**
     *   The cache will re-populate naturally as users log in.
-    *   No manual warming is required, but monitor Firestore load during the first 10 minutes of recovery.
+    *   **Manual hydration available:** Run `WarmingService.execute_golden_hour_hydration()` to pre-populate Redis with timetable data. This runs automatically via APScheduler cron at 8:30 AM IST daily.
+    *   Monitor Firestore load during the first 10 minutes of recovery if automatic hydration hasn't triggered yet.
 
 ## 4. Full-Stack Restore Procedure
 

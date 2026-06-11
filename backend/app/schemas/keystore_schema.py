@@ -1,4 +1,4 @@
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 
 class KeystoreEnrollRequest(BaseModel):
@@ -20,8 +20,25 @@ class KeystoreEnrollRequest(BaseModel):
     )
     monotonic_anchor_ms: int = Field(
         ...,
-        description="Current value of the device's monotonic clock (SystemClock.elapsedRealtime() on Android, mach_absolute_time() on iOS) at enrollment time, in milliseconds",
+        description="[Legacy] Single monotonic clock reading. Ignored if monotonic_anchor_samples is provided.",
     )
+    monotonic_anchor_samples: list[int] | None = Field(
+        default=None, min_length=3, max_length=5,
+        description="3-5 monotonic clock readings taken ~1s apart. Server takes the median for a robust anchor. Preferred over monotonic_anchor_ms.",
+    )
+
+    @field_validator("monotonic_anchor_samples")
+    @classmethod
+    def _validate_samples_strictly_increasing(cls, v: list[int] | None) -> list[int] | None:
+        if v is None:
+            return v
+        for i in range(1, len(v)):
+            if v[i] <= v[i - 1]:
+                raise ValueError(
+                    f"monotonic_anchor_samples must be strictly increasing — "
+                    f"sample[{i}] ({v[i]}) <= sample[{i - 1}] ({v[i - 1]})"
+                )
+        return v
 
 
 class KeystoreEnrollResponse(BaseModel):

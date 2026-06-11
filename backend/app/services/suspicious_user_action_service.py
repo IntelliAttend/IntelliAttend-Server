@@ -199,12 +199,9 @@ class SuspiciousUserActionService:
             user_doc = await user_ref.get()
 
             if user_doc.exists:
-                from app.core.constants import AccountStatus
-
                 await user_ref.update(
                     {
-                        "account_status": AccountStatus.BLOCKED,
-                        "status": AccountStatus.BLOCKED,  # legacy — dual-write during migration
+                        "status": "BLOCKED",
                         "blocked_at": SERVER_TIMESTAMP,
                         "blocked_reason": f"Auto-suspended by security engine: {', '.join(flags)}",
                         "blocked_by": "SYSTEM",

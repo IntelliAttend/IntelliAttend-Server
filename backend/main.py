@@ -22,8 +22,13 @@ from app.core.limiter import limiter
 from app.core.logging import request_trace_id, setup_logging
 from app.core.metrics_middleware import MetricsMiddleware
 from app.core.redis import close_redis, init_redis
-from app.core.security_headers import SecurityHeadersMiddleware
 
+# Configure structured logging
+logging.basicConfig(
+    level=logging.INFO if not settings.DEBUG else logging.DEBUG,
+    format="%(asctime)s - %(name)s - %(levelname)s - %(message)s",
+    handlers=[logging.StreamHandler(sys.stdout)],
+)
 setup_logging()
 
 logger = logging.getLogger(__name__)
@@ -38,24 +43,13 @@ async def lifespan(app: FastAPI):
     logger.info("Starting IntelliAttend API Server")
     logger.info("Database: Cloud Firestore (Project: %s)", settings.FIREBASE_PROJECT_ID)
 
-    # Security: warn if QR_SECRET_KEY or RESET_TOKEN_SECRET is still the placeholder
-    if settings.QR_SECRET_KEY == "your_qr_secret_here":
-        if settings.ENVIRONMENT == "production":
-            logger.critical("🚨 QR_SECRET_KEY is still the default placeholder! QR tokens are forgeable. Set QR_SECRET_KEY in environment.")
-        else:
-            logger.warning("QR_SECRET_KEY is the default placeholder. Override in production via environment variable.")
-    if settings.RESET_TOKEN_SECRET == "your_reset_secret_here":
-        if settings.ENVIRONMENT == "production":
-            logger.critical("🚨 RESET_TOKEN_SECRET is still the default placeholder! Password reset tokens are forgeable.")
-        else:
-            logger.warning("RESET_TOKEN_SECRET is the default placeholder. Override in production via environment variable.")
-
     # Initialize Redis
     await init_redis()
 
-    # Token rotation is now TOTP-based — the SmartBoard generates QR codes
-    # locally using HMAC-SHA256(session_secret, floor(time/5s)). No server-side
-    # scheduler needed. Validation happens in student_scan_service.py.
+    # Start token rotation scheduler
+    from app.services.token_rotation_scheduler import start_token_rotation
+
+    start_token_rotation()
 
     # Get WebSocket manager and start heartbeat
     from app.services.websocket_manager import manager
@@ -88,45 +82,6 @@ async def lifespan(app: FastAPI):
     commit_queue_task = asyncio.create_task(CommitQueueService.run_worker_loop())
     logger.info("✅ CommitQueueService worker registered")
 
-    # Start the v2 Audit Worker (durable queue for fast-path scan audit)
-    from app.services.audit_worker import AuditWorker
-
-    audit_worker_task = asyncio.create_task(AuditWorker.run_worker_loop())
-    logger.info("✅ AuditWorker registered")
-
-    # Start Config Watcher (live-reload trust engine params from Firestore)
-    from app.services.config_watcher import start_config_watcher
-
-    await start_config_watcher()
-
-    # Start Board Attendance Worker (deferred Firestore writer for SmartBoard scans)
-    from app.services.board_attendance_worker import BoardAttendanceWorker
-
-    board_worker_task = asyncio.create_task(BoardAttendanceWorker.run_worker_loop())
-    logger.info("✅ BoardAttendanceWorker registered")
-
-    # Start L1 cache invalidator (Pub/Sub listener for instant cache purge)
-    from app.core.session_cache import start_cache_invalidator
-
-    start_cache_invalidator()
-    logger.info("✅ Cache invalidator registered")
-
-    # Start Redis WebSocket backplane listener (cross-instance real-time broadcast)
-    await manager.start_backplane_listener()
-    logger.info("✅ WS backplane listener registered")
-
-    # Start Predictive Warming Service (timetable-aware cache pre-heating)
-    from app.services.warming_service import WarmingService
-
-    await WarmingService.start()
-    logger.info("✅ WarmingService registered")
-
-    # Start Session Sweeper (lifecycle management for zombie/stale sessions)
-    from app.services.session_sweeper import SessionSweeper
-
-    sweeper_task = asyncio.create_task(SessionSweeper.run_forever())
-    logger.info("✅ SessionSweeper registered")
-
     yield
 
     # Shutdown
@@ -143,52 +98,16 @@ async def lifespan(app: FastAPI):
     except asyncio.CancelledError:
         pass
 
-    # Stop the Audit Worker
-    audit_worker_task.cancel()
-    try:
-        await audit_worker_task
-    except asyncio.CancelledError:
-        pass
-
-    # Stop the Board Attendance Worker
-    board_worker_task.cancel()
-    try:
-        await board_worker_task
-    except asyncio.CancelledError:
-        pass
-
-    # Stop the Session Sweeper
-    sweeper_task.cancel()
-    try:
-        await sweeper_task
-    except asyncio.CancelledError:
-        pass
-
     # Cancel background tasks
     heartbeat_task.cancel()
     metrics_task.cancel()
 
-    # Stop L1 cache invalidator before closing Redis
-    from app.core.session_cache import stop_cache_invalidator
-
-    await stop_cache_invalidator()
-
-    # Stop Redis WebSocket backplane listener before closing Redis
-    await manager.stop_backplane_listener()
-
     await close_redis()
 
-    # TOTP-based token rotation has no server-side scheduler — nothing to stop.
+    # Stop token rotation scheduler
+    from app.services.token_rotation_scheduler import stop_token_rotation
 
-    # Stop the Warming Service
-    from app.services.warming_service import WarmingService
-
-    await WarmingService.stop()
-
-    # Stop Config Watcher
-    from app.services.config_watcher import stop_config_watcher
-
-    await stop_config_watcher()
+    stop_token_rotation()
 
     # Shutdown observability
     from app.core.observability import shutdown_observability
@@ -208,24 +127,8 @@ app = FastAPI(
 # Global Exception Handler
 @app.exception_handler(Exception)
 async def global_exception_handler(request: Request, exc: Exception):
-    """Catch-all for unhandled exceptions to prevent silent failures.
-
-    NB: We log the exception class + path + trace_id, **not** the formatted
-    exception text or `repr(exc)`, because the exception args can carry
-    user-supplied data, query parameters, or internal IDs that we don't want
-    landing in production log aggregators / SIEM. The full traceback still
-    goes to the structured logger via `exc_info=True` for SREs to pull from
-    a privileged log store.
-    """
-    logger.error(
-        "Unhandled exception",
-        extra={
-            "exc_class": exc.__class__.__name__,
-            "path": request.url.path,
-            "method": request.method,
-        },
-        exc_info=True,
-    )
+    """Catch-all for unhandled exceptions to prevent silent failures"""
+    logger.exception(f"Unhandled exception: {exc}")
     return JSONResponse(
         status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
         content={
@@ -251,14 +154,6 @@ setup_observability(
 app.state.limiter = limiter
 app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
 app.add_middleware(MetricsMiddleware)
-
-# Security Headers (CSP, HSTS, XFO, etc.)
-app.add_middleware(SecurityHeadersMiddleware)
-
-# Phase 7.2: HTTPS Enforcement (Strict Production)
-if settings.ENVIRONMENT == "production":
-    from fastapi.middleware.httpsredirect import HTTPSRedirectMiddleware
-    app.add_middleware(HTTPSRedirectMiddleware)
 
 from app.core.logging import log_request_middleware
 
@@ -307,11 +202,10 @@ from app.api.v1 import (
     attendance_controller,
     auth,
     board,
-    device,
+    board_websocket,
     faculty,
     health,
     infrastructure_provisioning,
-    notifications,
     schedule,
     session,
     student,
@@ -320,8 +214,6 @@ from app.api.v1 import (
     validation_log,
     websocket,
 )
-
-# from app.api.v2 import attendance as v2_attendance
 from app.modules.attendance.resolution.api import router as sync_router
 from app.modules.gatepass.router import router as gatepass_router
 
@@ -349,7 +241,7 @@ app.include_router(schedule.router, prefix="/api/v1/schedule", tags=["Schedule"]
 app.include_router(websocket.router, prefix="/api/v1/websocket", tags=["WebSocket"])
 app.include_router(analytics.router, prefix="/api/v1/analytics", tags=["Analytics"])
 app.include_router(board.router, prefix="/api/v1/board", tags=["SmartBoard"])
-app.include_router(device.router, prefix="/api/v1/device", tags=["Accountable Devices"])
+app.include_router(board_websocket.router, prefix="/ws", tags=["SmartBoard WebSocket"])
 app.include_router(attendance_controller.router, prefix="/api/v1/attendance", tags=["Attendance"])
 app.include_router(sync_router, prefix="/api/v1/sync", tags=["Offline Sync Engine"])
 app.include_router(validation_log.router, prefix="/api/v1/attendance", tags=["Validation"])
@@ -365,11 +257,6 @@ app.include_router(
 )
 app.include_router(faculty.router, prefix="/api/v1/faculty", tags=["Faculty"])
 app.include_router(gatepass_router, prefix="/api/v1", tags=["Gate Pass & Perimeter"])
-app.include_router(notifications.router, prefix="/api/v1/admin", tags=["Board Notifications"])
-
-# V2 API Routes — Consolidated, cryptographically enforced
-from app.api.v2 import attendance as v2_attendance
-app.include_router(v2_attendance.router, prefix="/api/v2/attendance", tags=["V2 Attendance"])
 
 
 @app.get("/api/v1/time", tags=["SmartBoard Sync"])
@@ -390,4 +277,4 @@ async def root():
 if __name__ == "__main__":
     import uvicorn
 
-    uvicorn.run("main:app", host=settings.HOST, port=settings.PORT, reload=settings.DEBUG, access_log=False)
+    uvicorn.run("main:app", host=settings.HOST, port=settings.PORT, reload=settings.DEBUG)

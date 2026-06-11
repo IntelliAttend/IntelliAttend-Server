@@ -7,7 +7,6 @@ import secrets
 from datetime import datetime, timedelta
 from typing import Any
 
-from firebase_admin import auth
 from google.cloud import firestore
 from google.cloud.firestore import FieldFilter
 
@@ -141,9 +140,6 @@ class AdminManagementService:
     async def complete_password_reset(token: str, new_password: str) -> bool:
         """
         Complete password reset using a valid token.
-
-        If the user has been migrated to Firebase Auth, the password is updated
-        there directly and the Firestore hash is deleted.
         """
         reset_ref = db.collection("password_resets").document(token)
         doc = await reset_ref.get()
@@ -157,33 +153,14 @@ class AdminManagementService:
 
         admin_id = reset_data["admin_id"]
 
-        # Check if user has been migrated to Firebase Auth
+        # Update user password
         user_ref = db.collection(AdminManagementService.COLLECTION_USERS).document(admin_id)
-        user_doc = await user_ref.get()
-        user_data = user_doc.to_dict() if user_doc.exists else {}
-        firebase_uid = user_data.get("firebase_uid")
-
-        if firebase_uid:
-            # Firebase Auth is the source of truth
-            try:
-                auth.update_user(firebase_uid, password=new_password)
-                await user_ref.update(
-                    {
-                        "password_hash": firestore.DELETE_FIELD,
-                        "updated_at": firestore.SERVER_TIMESTAMP,
-                    }
-                )
-            except Exception as e:
-                logger.error(f"Firebase password update failed for {admin_id}: {e}")
-                return False
-        else:
-            # Legacy path — update Firestore hash
-            await user_ref.update(
-                {
-                    "password_hash": get_password_hash(new_password),
-                    "updated_at": firestore.SERVER_TIMESTAMP,
-                }
-            )
+        await user_ref.update(
+            {
+                "password_hash": get_password_hash(new_password),
+                "updated_at": firestore.SERVER_TIMESTAMP,
+            }
+        )
 
         # Mark token as used
         await reset_ref.update({"used": True})
@@ -194,8 +171,8 @@ class AdminManagementService:
             action_type="UPDATE",
             resource="USER",
             resource_id=admin_id,
-            details={"action": "password_reset", "firebase_uid": firebase_uid},
+            details={"action": "password_reset"},
         )
 
-        logger.info(f"PASSWORD_RESET_COMPLETED: User {admin_id} reset their password (firebase_uid={firebase_uid}).")
+        logger.info(f"PASSWORD_RESET_COMPLETED: User {admin_id} reset their password.")
         return True

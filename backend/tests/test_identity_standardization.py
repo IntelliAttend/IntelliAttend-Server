@@ -153,13 +153,13 @@ class TestIdempotency:
         )
 
         with (
-            patch("app.services.registration_service.db", db_mock),
+            patch("app.services.auth.registration_service.db", db_mock),
             patch(
-                "app.services.registration_service.RegistrationService.resolve_identifier",
+                "app.services.auth.registration_service.RegistrationService.resolve_identifier",
                 new=AsyncMock(return_value=FACULTY_EMAIL),
             ),
         ):
-            from app.services.registration_service import RegistrationService
+            from app.services.auth.registration_service import RegistrationService
 
             result = await RegistrationService.complete_registration(
                 email_input=FACULTY_EMAIL,
@@ -182,13 +182,13 @@ class TestIdempotency:
         )
 
         with (
-            patch("app.services.registration_service.db", db_mock),
+            patch("app.services.auth.registration_service.db", db_mock),
             patch(
-                "app.services.registration_service.RegistrationService.resolve_identifier",
+                "app.services.auth.registration_service.RegistrationService.resolve_identifier",
                 new=AsyncMock(return_value=FACULTY_EMAIL),
             ),
         ):
-            from app.services.registration_service import RegistrationService
+            from app.services.auth.registration_service import RegistrationService
 
             result = await RegistrationService.complete_registration(
                 email_input=FACULTY_EMAIL,
@@ -239,8 +239,8 @@ class TestFacultyFirebaseGate:
         auth_mock = self._make_auth_mock(email=FACULTY_EMAIL)
 
         with (
-            patch("app.services.registration_service.db", db_mock),
-            patch("app.services.registration_service.RegistrationService.resolve_identifier",
+            patch("app.services.auth.registration_service.db", db_mock),
+            patch("app.services.auth.registration_service.RegistrationService.resolve_identifier",
                   new=AsyncMock(return_value=FACULTY_EMAIL)),
             patch("app.core.security.get_password_hash_async",
                   new=AsyncMock(return_value="hashed")),
@@ -248,7 +248,7 @@ class TestFacultyFirebaseGate:
             patch("app.core.firebase.auth", auth_mock),
         ):
             from fastapi import HTTPException
-            from app.services.registration_service import RegistrationService
+            from app.services.auth.registration_service import RegistrationService
 
             result = await RegistrationService.complete_registration(
                 email_input=FACULTY_EMAIL,
@@ -273,12 +273,12 @@ class TestFacultyFirebaseGate:
         doc_ref.get = AsyncMock(return_value=_make_doc_snap(True, {"name": "Dr. Test"}))
 
         with (
-            patch("app.services.registration_service.db", db_mock),
-            patch("app.services.registration_service.RegistrationService.resolve_identifier",
+            patch("app.services.auth.registration_service.db", db_mock),
+            patch("app.services.auth.registration_service.RegistrationService.resolve_identifier",
                   new=AsyncMock(return_value=FACULTY_EMAIL)),
         ):
             from fastapi import HTTPException
-            from app.services.registration_service import RegistrationService
+            from app.services.auth.registration_service import RegistrationService
 
             with pytest.raises(HTTPException) as exc_info:
                 await RegistrationService.complete_registration(
@@ -304,13 +304,13 @@ class TestFacultyFirebaseGate:
         auth_mock.verify_id_token = MagicMock(side_effect=Exception("Token expired"))
 
         with (
-            patch("app.services.registration_service.db", db_mock),
-            patch("app.services.registration_service.RegistrationService.resolve_identifier",
+            patch("app.services.auth.registration_service.db", db_mock),
+            patch("app.services.auth.registration_service.RegistrationService.resolve_identifier",
                   new=AsyncMock(return_value=FACULTY_EMAIL)),
             patch("app.core.firebase.auth", auth_mock),
         ):
             from fastapi import HTTPException
-            from app.services.registration_service import RegistrationService
+            from app.services.auth.registration_service import RegistrationService
 
             with pytest.raises(HTTPException) as exc_info:
                 await RegistrationService.complete_registration(
@@ -337,13 +337,13 @@ class TestFacultyFirebaseGate:
         )
 
         with (
-            patch("app.services.registration_service.db", db_mock),
-            patch("app.services.registration_service.RegistrationService.resolve_identifier",
+            patch("app.services.auth.registration_service.db", db_mock),
+            patch("app.services.auth.registration_service.RegistrationService.resolve_identifier",
                   new=AsyncMock(return_value=FACULTY_EMAIL)),
             patch("app.core.firebase.auth", auth_mock),
         ):
             from fastapi import HTTPException
-            from app.services.registration_service import RegistrationService
+            from app.services.auth.registration_service import RegistrationService
 
             with pytest.raises(HTTPException) as exc_info:
                 await RegistrationService.complete_registration(
@@ -387,15 +387,15 @@ class TestWriteTarget:
         )
 
         with (
-            patch("app.services.registration_service.db", db_mock),
-            patch("app.services.registration_service.RegistrationService.resolve_identifier",
+            patch("app.services.auth.registration_service.db", db_mock),
+            patch("app.services.auth.registration_service.RegistrationService.resolve_identifier",
                   new=AsyncMock(return_value=FACULTY_EMAIL)),
             patch("app.core.security.get_password_hash_async",
                   new=AsyncMock(return_value="hashed")),
             patch("app.services.audit_service.AuditService.log_action", new=AsyncMock()),
             patch("app.core.firebase.auth", MagicMock()),
         ):
-            from app.services.registration_service import RegistrationService
+            from app.services.auth.registration_service import RegistrationService
 
             await RegistrationService.complete_registration(
                 email_input=FACULTY_EMAIL,
@@ -450,8 +450,8 @@ class TestStudentFirebaseGate:
         auth_mock = self._make_auth_mock(email=STUDENT_EMAIL)
 
         with (
-            patch("app.services.registration_service.db", db_mock),
-            patch("app.services.registration_service.RegistrationService.resolve_identifier",
+            patch("app.services.auth.registration_service.db", db_mock),
+            patch("app.services.auth.registration_service.RegistrationService.resolve_identifier",
                   new=AsyncMock(return_value=STUDENT_EMAIL)),
             patch("app.core.security.get_password_hash_async",
                   new=AsyncMock(return_value="hashed")),
@@ -459,7 +459,7 @@ class TestStudentFirebaseGate:
             patch("app.core.firebase.auth", auth_mock),
         ):
             from fastapi import HTTPException
-            from app.services.registration_service import RegistrationService
+            from app.services.auth.registration_service import RegistrationService
 
             result = await RegistrationService.complete_registration(
                 email_input=STUDENT_EMAIL,
@@ -482,12 +482,12 @@ class TestStudentFirebaseGate:
         doc_ref.get = AsyncMock(return_value=_make_doc_snap(True, {"name": "Test Student"}))
 
         with (
-            patch("app.services.registration_service.db", db_mock),
-            patch("app.services.registration_service.RegistrationService.resolve_identifier",
+            patch("app.services.auth.registration_service.db", db_mock),
+            patch("app.services.auth.registration_service.RegistrationService.resolve_identifier",
                   new=AsyncMock(return_value=STUDENT_EMAIL)),
         ):
             from fastapi import HTTPException
-            from app.services.registration_service import RegistrationService
+            from app.services.auth.registration_service import RegistrationService
 
             with pytest.raises(HTTPException) as exc_info:
                 await RegistrationService.complete_registration(
@@ -513,13 +513,13 @@ class TestStudentFirebaseGate:
         auth_mock.verify_id_token = MagicMock(side_effect=Exception("Token expired"))
 
         with (
-            patch("app.services.registration_service.db", db_mock),
-            patch("app.services.registration_service.RegistrationService.resolve_identifier",
+            patch("app.services.auth.registration_service.db", db_mock),
+            patch("app.services.auth.registration_service.RegistrationService.resolve_identifier",
                   new=AsyncMock(return_value=STUDENT_EMAIL)),
             patch("app.core.firebase.auth", auth_mock),
         ):
             from fastapi import HTTPException
-            from app.services.registration_service import RegistrationService
+            from app.services.auth.registration_service import RegistrationService
 
             with pytest.raises(HTTPException) as exc_info:
                 await RegistrationService.complete_registration(
@@ -546,13 +546,13 @@ class TestStudentFirebaseGate:
         )
 
         with (
-            patch("app.services.registration_service.db", db_mock),
-            patch("app.services.registration_service.RegistrationService.resolve_identifier",
+            patch("app.services.auth.registration_service.db", db_mock),
+            patch("app.services.auth.registration_service.RegistrationService.resolve_identifier",
                   new=AsyncMock(return_value=STUDENT_EMAIL)),
             patch("app.core.firebase.auth", auth_mock),
         ):
             from fastapi import HTTPException
-            from app.services.registration_service import RegistrationService
+            from app.services.auth.registration_service import RegistrationService
 
             with pytest.raises(HTTPException) as exc_info:
                 await RegistrationService.complete_registration(
@@ -587,12 +587,12 @@ class TestDuplicateDeviceBinding:
         )
 
         with (
-            patch("app.services.registration_service.db", db_mock),
-            patch("app.services.registration_service.RegistrationService.resolve_identifier",
+            patch("app.services.auth.registration_service.db", db_mock),
+            patch("app.services.auth.registration_service.RegistrationService.resolve_identifier",
                   new=AsyncMock(return_value=FAC02_EMAIL)),
         ):
             from fastapi import HTTPException
-            from app.services.registration_service import RegistrationService
+            from app.services.auth.registration_service import RegistrationService
 
             with pytest.raises(HTTPException) as exc_info:
                 await RegistrationService.complete_registration(
@@ -626,15 +626,15 @@ class TestDuplicateDeviceBinding:
         )
 
         with (
-            patch("app.services.registration_service.db", db_mock),
-            patch("app.services.registration_service.RegistrationService.resolve_identifier",
+            patch("app.services.auth.registration_service.db", db_mock),
+            patch("app.services.auth.registration_service.RegistrationService.resolve_identifier",
                   new=AsyncMock(return_value=FACULTY_EMAIL)),
             patch("app.core.security.get_password_hash_async",
                   new=AsyncMock(return_value="hashed")),
             patch("app.services.audit_service.AuditService.log_action", new=AsyncMock()),
             patch("app.core.firebase.auth", MagicMock()),
         ):
-            from app.services.registration_service import RegistrationService
+            from app.services.auth.registration_service import RegistrationService
 
             result = await RegistrationService.complete_registration(
                 email_input=FACULTY_EMAIL,

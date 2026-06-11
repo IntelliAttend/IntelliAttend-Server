@@ -256,7 +256,7 @@ sample_faculty = {
     "created_at": firestore.SERVER_TIMESTAMP,
 }
 
-db.collection("faculties").document("faculty_kannaiah").set(sample_faculty)
+db.collection("faculty").document("faculty_kannaiah").set(sample_faculty)
 print("✅ Faculty: Dr. Kannaiah")
 
 # ============================================================================

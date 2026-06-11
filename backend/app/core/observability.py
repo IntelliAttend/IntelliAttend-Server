@@ -9,9 +9,7 @@ from opentelemetry.instrumentation.fastapi import FastAPIInstrumentor
 from opentelemetry.sdk.metrics import MeterProvider
 from opentelemetry.sdk.resources import SERVICE_NAME, Resource
 from opentelemetry.sdk.trace import TracerProvider
-from opentelemetry.sdk.trace.export import BatchSpanProcessor, ConsoleSpanExporter, SimpleSpanProcessor
-
-from app.core.config import settings
+from opentelemetry.sdk.trace.export import BatchSpanProcessor, ConsoleSpanExporter
 
 logger = logging.getLogger(__name__)
 
@@ -42,10 +40,11 @@ def setup_observability(app: FastAPI, service_name: str, endpoint: str | None = 
             otlp_exporter = OTLPSpanExporter(endpoint=endpoint, insecure=True)
             provider.add_span_processor(BatchSpanProcessor(otlp_exporter))
             logger.info("Observability: OTLP Span Exporter initialized for %s", endpoint)
-        if settings.ENVIRONMENT == "production" or settings.DEBUG_TELEMETRY_STREAM:
+        else:
+            # Console Exporter for local debugging
             console_exporter = ConsoleSpanExporter()
-            provider.add_span_processor(SimpleSpanProcessor(console_exporter))
-            logger.info("Observability: Console Span Exporter initialized")
+            provider.add_span_processor(BatchSpanProcessor(console_exporter))
+            logger.info("Observability: Console Span Exporter initialized (Local Debugging)")
 
         # Set global tracer provider
         trace.set_tracer_provider(provider)

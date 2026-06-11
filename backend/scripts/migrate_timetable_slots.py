@@ -30,7 +30,10 @@ from datetime import datetime
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 # Configure firebase early
-os.environ.setdefault("FIRESTORE_EMULATOR_HOST", "localhost:8080")
+# Default to emulator for local dev; skip when --production flag is passed
+_PRODUCTION_MODE = "--production" in sys.argv
+if not _PRODUCTION_MODE:
+    os.environ.setdefault("FIRESTORE_EMULATOR_HOST", "localhost:8080")
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
 logger = logging.getLogger("migration")
@@ -223,6 +226,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Migrate timetable_slots to normalized schema")
     parser.add_argument("--institution", default="default", help="Institution ID")
     parser.add_argument("--dry-run", action="store_true", help="Scan only, don't write")
+    parser.add_argument("--production", action="store_true", help="Run against production Firestore (not emulator)")
     args = parser.parse_args()
 
     result = asyncio.run(migrate(institution_id=args.institution, dry_run=args.dry_run))

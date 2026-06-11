@@ -24,7 +24,7 @@ import time
 
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
 
-from app.services.token_validator import (
+from app.services.auth.token_validator import (
     TokenValidator,
     QRComponentsV7,
     V7_TOKEN_LENGTH,
@@ -695,48 +695,38 @@ run_test("v7.0 token not detected as v6.x", test_v7_token_not_detected_as_v6)
 run_test("v7 parser returns None for v6.x token", test_v7_parse_returns_none_for_v6)
 
 
-# ── Section 12: student.py _parse_qr_payload_v7 ───────────────────────
-print("\n📋 Section 12: student.py _parse_qr_payload_v7 Helper")
+# ── Section 12: TokenValidator.parse_qr_format_v7 (canonical parser) ──
+print("\n📋 Section 12: TokenValidator.parse_qr_format_v7")
 
 def test_parse_v7_payload_v7():
-    """Test the helper function from student.py."""
-    from app.api.v1.student import _parse_qr_payload_v7
+    from app.services.auth.token_validator import TokenValidator, QRComponentsV7
     token = generate_v7_token(TEST_SESSION_ID, TEST_SECRET, TEST_TIMESTAMP_SEC, TEST_NONCE)
-    result = _parse_qr_payload_v7(token)
+    result = TokenValidator.parse_qr_format_v7(token)
     assert result is not None
-    assert result["timestamp_sec"] == TEST_TIMESTAMP_SEC
-    assert result["t_start_ms"] == TEST_TIMESTAMP_SEC * 1000
-    assert result["t_end_ms"] == (TEST_TIMESTAMP_SEC + 4) * 1000
-    assert result["sid_hash_hex"] == hashlib.sha256(TEST_SESSION_ID.encode()).digest()[:6].hex()
+    assert isinstance(result, QRComponentsV7)
+    assert result.timestamp_sec == TEST_TIMESTAMP_SEC
+    assert result.session_id_hash == hashlib.sha256(TEST_SESSION_ID.encode()).digest()[:6]
 
 def test_parse_v7_payload_invalid():
-    from app.api.v1.student import _parse_qr_payload_v7
-    result = _parse_qr_payload_v7("INVALID_TOKEN")
+    from app.services.auth.token_validator import TokenValidator
+    result = TokenValidator.parse_qr_format_v7("INVALID_TOKEN")
     assert result is None
 
 def test_parse_v7_payload_no_prefix():
-    from app.api.v1.student import _parse_qr_payload_v7
-    result = _parse_qr_payload_v7("notIATT::yAyHFujnZgk8EqvN3_tq-3a8p4g")
+    from app.services.auth.token_validator import TokenValidator
+    result = TokenValidator.parse_qr_format_v7("notIATT::yAyHFujnZgk8EqvN3_tq-3a8p4g")
     assert result is None
 
-def test_parse_v7_payload_has_header():
-    from app.api.v1.student import _parse_qr_payload_v7
-    token = generate_v7_token(TEST_SESSION_ID, TEST_SECRET, TEST_TIMESTAMP_SEC, TEST_NONCE)
-    result = _parse_qr_payload_v7(token)
-    assert "header" in result
-    assert len(result["header"]) == 12
-
 def test_parse_v7_payload_has_raw_token():
-    from app.api.v1.student import _parse_qr_payload_v7
+    from app.services.auth.token_validator import TokenValidator
     token = generate_v7_token(TEST_SESSION_ID, TEST_SECRET, TEST_TIMESTAMP_SEC, TEST_NONCE)
-    result = _parse_qr_payload_v7(token)
-    assert result["raw_token"] == token
+    result = TokenValidator.parse_qr_format_v7(token)
+    assert result.raw_token == token
 
-run_test("_parse_qr_payload_v7 parses valid token", test_parse_v7_payload_v7)
-run_test("_parse_qr_payload_v7 rejects invalid", test_parse_v7_payload_invalid)
-run_test("_parse_qr_payload_v7 rejects no prefix", test_parse_v7_payload_no_prefix)
-run_test("_parse_qr_payload_v7 includes header bytes", test_parse_v7_payload_has_header)
-run_test("_parse_qr_payload_v7 preserves raw_token", test_parse_v7_payload_has_raw_token)
+run_test("TokenValidator.parse_qr_format_v7 parses valid token", test_parse_v7_payload_v7)
+run_test("TokenValidator.parse_qr_format_v7 rejects invalid", test_parse_v7_payload_invalid)
+run_test("TokenValidator.parse_qr_format_v7 rejects no prefix", test_parse_v7_payload_no_prefix)
+run_test("TokenValidator.parse_qr_format_v7 preserves raw_token", test_parse_v7_payload_has_raw_token)
 
 
 # ── Section 13: TOTPValidator.derive_full_secret ──────────────────────
@@ -768,12 +758,13 @@ run_test("derive_full_secret differs by hardware ID", test_derive_full_secret_di
 
 
 # ── Summary ───────────────────────────────────────────────────────────
-print("\n" + "=" * 70)
-print(f"📊 RESULTS: {passed}/{total} passed, {failed} failed")
-print("=" * 70)
+if __name__ == "__main__":
+    print("\n" + "=" * 70)
+    print(f"📊 RESULTS: {passed}/{total} passed, {failed} failed")
+    print("=" * 70)
 
-if failed > 0:
-    print(f"\n❌ {failed} TEST(S) FAILED")
-    sys.exit(1)
-else:
-    print("\n🎉 ALL V7.0 SERVER TESTS PASSED")
+    if failed > 0:
+        print(f"\n❌ {failed} TEST(S) FAILED")
+        sys.exit(1)
+    else:
+        print("\n🎉 ALL V7.0 SERVER TESTS PASSED")

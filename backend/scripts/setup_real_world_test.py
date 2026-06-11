@@ -42,7 +42,7 @@ async def setup_real_world_test():
         "created_at": datetime.now(),
         "status": "active"
     }
-    await db.collection("faculties").document(faculty_id).set(faculty_data, merge=True)
+    await db.collection("faculty").document(faculty_id).set(faculty_data, merge=True)
     print(f"   ✅ Faculty '{faculty_id}' created/updated")
     
     # === 2. CREATE STUDENT RECORD ===
@@ -179,7 +179,7 @@ async def setup_real_world_test():
         "status": "active",
         "last_seen": datetime.now()
     }
-    await db.collection("smart_boards").document(room_id).set(smartboard_data, merge=True)
+    await db.collection("smartboards").document(room_id).set(smartboard_data, merge=True)
     print(f"   ✅ SmartBoard registered to room '{room_id}'")
     
     # === SUMMARY ===

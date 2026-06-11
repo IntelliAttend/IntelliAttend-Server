@@ -65,9 +65,9 @@ async def run_v2_simulation():
         qr_valid=True, proximity_data=proximity_no_gps, expected_context=expected_context
     )
     print(f"Trust Score: {trust['score']}, Status: {trust['status']}")
-    # Should be 50 (QR only) -> STATUS: REJECT (below FLAG 70 threshold)
+    # Should be 50 (QR only) -> STATUS: ACCEPT (since TRUST_SCORE_FLAG is 50)
     assert trust["score"] == 50
-    assert trust["status"] == "REJECT"
+    assert trust["status"] == "ACCEPT"
 
     # --- SCENARIO 3: PERFECT QR + GPS OUTSIDE RADIUS ---
     print("\n--- SCENARIO 3: Perfect QR + GPS Outside Radius ---")

@@ -43,7 +43,7 @@ async def populate_mobile_requirements():
         course_id = sub_doc.id
 
         # Link to FAC03 for testing
-        await db.collection("subjects").document(course_id).set(
+        await db.collection("courses").document(course_id).set(
             {
                 "course_code": s_data.get("subject_code"),
                 "course_name": s_data.get("subject_name"),

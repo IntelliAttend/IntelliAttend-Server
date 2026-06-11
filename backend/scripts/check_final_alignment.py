@@ -14,7 +14,7 @@ async def check_fields():
         print(f"  Stats Doc: {doc.to_dict()}")
 
     print("\n🔬 Checking 'courses'...")
-    async for doc in db.collection("subjects").limit(1).stream():
+    async for doc in db.collection("courses").limit(1).stream():
         print(f"  Course Doc: {doc.to_dict()}")
 
     print("\n🔬 Checking 'faculties'...")

@@ -5,19 +5,15 @@ import time
 # Add backend directory to path
 sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
 
-from app.core.config import settings
 from app.services.token_validator import TokenValidator
 from app.utils.token_generator import TokenGenerator
-
-
-GLOBAL_SECRET = settings.QR_SECRET_KEY  # Must match TokenValidator.verify_signature default
 
 
 def test_token_logic():
     print("🧪 Starting Token Logic Verification (INT-QR-TIME-002)...")
 
     session_id = "test_session_123"
-    result = TokenGenerator.generate_token(session_id=session_id, session_secret=GLOBAL_SECRET)
+    result = TokenGenerator.generate_token(session_id=session_id)
     token = result["token"]
     issued_at = result["timestamp"]
 
@@ -45,7 +41,7 @@ def test_token_logic():
 
     now = int(time.time())
     # Create a fresh token for live testing
-    live_result = TokenGenerator.generate_token(session_id=session_id, session_secret=GLOBAL_SECRET)
+    live_result = TokenGenerator.generate_token(session_id=session_id)
     live_token = live_result["token"]
     live_issued_at = live_result["timestamp"]
 
@@ -62,7 +58,7 @@ def test_token_logic():
     # 2. Case: Valid Scan Time, but Slow Network (Fairness Test)
     print("\n2. Testing Slow Network Fairness...")
     # Token issued now
-    slow_result = TokenGenerator.generate_token(session_id=session_id, session_secret=GLOBAL_SECRET)
+    slow_result = TokenGenerator.generate_token(session_id=session_id)
     slow_token = slow_result["token"]
     slow_issued_at = slow_result["timestamp"]
 

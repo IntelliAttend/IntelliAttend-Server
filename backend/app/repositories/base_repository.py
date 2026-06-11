@@ -193,7 +193,7 @@ class BaseRepository(Generic[T]):
 
     async def exists(self, doc_id: str) -> bool:
         """
-        Check if document exists
+        Check if document exists without loading the full document content
 
         Args:
             doc_id: Document identifier
@@ -201,5 +201,10 @@ class BaseRepository(Generic[T]):
         Returns:
             True if exists, False otherwise
         """
-        doc = await self.get_by_id(doc_id)
-        return doc is not None
+        try:
+            doc_ref = self.db.collection(self.collection_name).document(doc_id)
+            doc = await doc_ref.get(field_paths=["__name__"])
+            return doc.exists
+        except Exception as e:
+            logger.error("Error checking existence of document %s in %s: %s", doc_id, self.collection_name, e)
+            raise

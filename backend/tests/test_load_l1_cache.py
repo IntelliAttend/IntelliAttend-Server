@@ -17,7 +17,7 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
-from app.services.student_scan_service import StudentScanService
+from app.services.attendance.student_scan_service import StudentScanService
 from app.utils.totp_validator import TOTPValidator
 
 logger = logging.getLogger(__name__)
@@ -79,6 +79,9 @@ def _make_mock_redis() -> AsyncMock:
     mock_redis.sadd = AsyncMock(return_value=1)
     mock_redis.scard = AsyncMock(return_value=0)
     mock_redis.lpush = AsyncMock(return_value=1)
+    mock_redis.get = AsyncMock(return_value=None)
+    mock_redis.setex = AsyncMock(return_value=True)
+    mock_redis.smembers = AsyncMock(return_value=[])
 
     return mock_redis
 
@@ -110,7 +113,7 @@ class TestL1CacheThunderingHerd:
         student_ids = [f"student_{i:03d}" for i in range(CONCURRENT_SCANS)]
         requests = [_scan_for_student(sid) for sid in student_ids]
 
-        with patch("app.services.student_scan_service.redis_client", mock_redis):
+        with patch("app.core.redis.redis_client", mock_redis):
             start = time.monotonic()
 
             results = await asyncio.gather(*[
@@ -159,10 +162,10 @@ class TestL1CacheThunderingHerd:
     async def test_l1_cache_eviction_and_reload(self):
         """After explicit L1 clear, second scan does a fresh HGETALL."""
         from app.core.session_cache import clear_all
-
+        clear_all()
         mock_redis = _make_mock_redis()
 
-        with patch("app.services.student_scan_service.redis_client", mock_redis):
+        with patch("app.core.redis.redis_client", mock_redis):
             result1 = await StudentScanService.process_scan(
                 **_scan_for_student("student_101")
             )

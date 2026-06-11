@@ -13,7 +13,7 @@ async def data_integrity_fix():
 
     # 1. Update 'timetables'
     print("📅 Updating 'timetables' with 'faculty_email'...")
-    async for doc in db.collection("timetable_slots").stream():
+    async for doc in db.collection("timetables").stream():
         d = doc.to_dict()
         faculty_id = d.get("faculty_id")
         if faculty_id:

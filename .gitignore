@@ -51,3 +51,12 @@ GoogleService-Info.plist
 *.json.bak
 *.rdb
 dump.rdb
+
+# Local development / agent environments
+.venv311/
+graphify-out/
+.opencode/
+implementation_plan.md
+implementation_jhplan.md
+archive/
+

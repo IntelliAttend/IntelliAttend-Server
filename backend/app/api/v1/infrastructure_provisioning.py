@@ -38,3 +38,5 @@ async def calculate_anchors(
     Does not save data, just returns suggested anchors.
     """
     return await InfrastructureService.calibrate_from_fingerprint(submission)
+
+    return await InfrastructureService.calibrate_from_fingerprint(submission)
