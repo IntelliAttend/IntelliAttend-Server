@@ -26,8 +26,10 @@ from fastapi import HTTPException, status
 from google.cloud.firestore_v1.base_query import FieldFilter
 
 from app.core import redis as redis_core
+from app.core.config import settings
 from app.core.constants import SessionStatus
 from app.core.geofence import fetch_room_geofence
+from app.core.security import create_access_token
 from app.core.session_id import generate_deterministic_session_id
 
 logger = logging.getLogger(__name__)
@@ -537,11 +539,26 @@ class IgnitionService:
             session_id, faculty_id, board_id,
         )
 
+        # Generate access_token for WebSocket auth
+        access_token = create_access_token(
+            data={
+                "sub": session_id,
+                "role": "smartboard",
+                "room_id": classroom_id,
+                "type": "smartboard_access",
+            },
+            expires_delta=timedelta(hours=settings.BOARD_TOKEN_EXPIRY_HOURS),
+        )
+        ws_url = f"{settings.WS_BASE_URL}/ws/session/{session_id}?token={access_token}"
+
         return {
             "status": "success",
             "data": {
                 "session_id": session_id,
                 "session_secret_half1": half1,
+                "access_token": access_token,
+                "websocket_url": ws_url,
+                "websocket_protocol": "v3.1",
                 "server_timestamp_ms": int(time.time() * 1000),
                 "course_name": course_name,
                 "faculty_name": faculty_name,

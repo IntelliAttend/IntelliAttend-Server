@@ -12,6 +12,7 @@ from datetime import UTC, datetime
 
 from fastapi import FastAPI, Request, status
 from fastapi.middleware.cors import CORSMiddleware
+
 # from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import JSONResponse
 from slowapi import _rate_limit_exceeded_handler
@@ -20,7 +21,11 @@ from slowapi.errors import RateLimitExceeded
 from app.core.config import settings
 from app.core.limiter import limiter
 from app.core.observability import setup_observability as init_observability
-from app.core.observability.log_config import log_request_middleware, request_trace_id, setup_logging
+from app.core.observability.log_config import (
+    log_request_middleware,
+    request_trace_id,
+    setup_logging,
+)
 from app.core.observability.metrics import (
     MetricsMiddleware,
     set_active_websockets,
@@ -212,6 +217,7 @@ from app.api.v1 import (
     infrastructure_provisioning,
     schedule,
     session,
+    session_websocket,
     student,
     student_device,
     super_admin,
@@ -245,7 +251,8 @@ app.include_router(schedule.router, prefix="/api/v1/schedule", tags=["Schedule"]
 app.include_router(websocket.router, prefix="/api/v1/websocket", tags=["WebSocket"])
 app.include_router(analytics.router, prefix="/api/v1/analytics", tags=["Analytics"])
 app.include_router(board.router, prefix="/api/v1/board", tags=["SmartBoard"])
-app.include_router(board_websocket.router, prefix="/ws", tags=["SmartBoard WebSocket"])
+app.include_router(board_websocket.router, prefix="/ws", tags=["SmartBoard WebSocket (legacy)"])
+app.include_router(session_websocket.router, tags=["Session WebSocket"])
 app.include_router(attendance_controller.router, prefix="/api/v1/attendance", tags=["Attendance"])
 app.include_router(sync_router, prefix="/api/v1/sync", tags=["Offline Sync Engine"])
 app.include_router(validation_log.router, prefix="/api/v1/attendance", tags=["Validation"])

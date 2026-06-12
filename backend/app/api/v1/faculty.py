@@ -160,8 +160,9 @@ async def get_faculty_cohorts(
         key = f"{sec_id}_{sub_id}"
 
         if key not in cohorts_map:
-            from app.core.doc_cache import get_cached_doc
             import asyncio
+
+            from app.core.doc_cache import get_cached_doc
 
             details_tasks = [
                 get_cached_doc("subjects", sub_id),
@@ -282,12 +283,27 @@ async def start_session(
     now = datetime.now(UTC)
     seconds_remaining = max(0, int((expires_at - now).total_seconds()))
 
+    # Generate WebSocket JWT for faculty real-time session room
+    from app.core.security import create_access_token
+
+    ws_token = create_access_token(
+        data={
+            "sub": current_user.id,
+            "email": current_user.email,
+            "role": "faculty",
+            "session_id": result["session_id"],
+            "type": "faculty_ws_access",
+        },
+        expires_delta=timedelta(hours=settings.BOARD_TOKEN_EXPIRY_HOURS),
+    )
+
     return OTPResponse(
         otp=result["otp"],
         expires_at=expires_at,
         current_time=now,
         seconds_remaining=seconds_remaining,
         session_id=result["session_id"],
+        ws_token=ws_token,
     )
 
 

@@ -63,6 +63,7 @@ class OTPResponse(BaseModel):
     current_time: datetime
     seconds_remaining: int
     session_id: str
+    ws_token: str | None = None
 
 
 class OTPRefreshRequest(BaseModel):

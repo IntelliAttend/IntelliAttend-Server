@@ -14,6 +14,7 @@ from pydantic import BaseModel
 
 from app.schemas.smartboard_schema import SmartBoardLiveScanRequest
 from app.services.attendance_service import AttendanceService
+from app.services.auth.ignition_service import IgnitionService
 from app.services.session_service import SessionService
 
 logger = logging.getLogger(__name__)
@@ -21,12 +22,13 @@ router = APIRouter()
 
 # --- New Schemas for Secure Auth ---
 from app.schemas.board_auth_schema import (
-    BoardRegisterRequest,
-    BoardRegisterResponse,
     BoardRefreshRequest,
     BoardRefreshResponse,
+    BoardRegisterRequest,
+    BoardRegisterResponse,
 )
 from app.services.board_auth_service import BoardAuthService
+
 
 # --- Legacy Schemas ---
 class InitiateRequest(BaseModel):
@@ -66,7 +68,6 @@ class TelemetryRequest(BaseModel):
 # --- Dependencies ---
 from app.core.firebase import db
 from app.core.security import get_current_board, get_current_board_optional
-
 
 
 async def verify_board_signature(
@@ -131,8 +132,8 @@ async def _get_board_context(board_data: dict):
     room_name = room_data.get("name") or room_data.get("room_number") or room_id
     room_secret = room_data.get("room_secret")
 
-    from app.services.academic.timetable_assignment_service import TimetableAssignmentService
     from app.core.config import settings
+    from app.services.academic.timetable_assignment_service import TimetableAssignmentService
 
     # Try new schema first
     try:
@@ -355,8 +356,9 @@ async def board_preflight(
     Returns session_id — NO session_secret (delivered at T+1 after OTP verify).
     """
     import time
-    from app.core.session_id import generate_deterministic_session_id
+
     from app.core.redis import redis_client
+    from app.core.session_id import generate_deterministic_session_id
 
     # 1. Resolve slot data
     from app.services.academic.timetable_assignment_service import TimetableAssignmentService
@@ -501,6 +503,7 @@ async def board_heartbeat(
     missed a WebSocket message.
     """
     import json
+
     from app.core.firebase import SERVER_TIMESTAMP
     from app.core.redis import redis_client
 
@@ -643,9 +646,17 @@ async def initiate_session(
             board_data = await verify_board_signature(x_board_mac=x_board_mac, x_device_id=x_device_id)
 
 
-        # Delegate to SessionService
-        handshake_data = await SessionService().verify_otp_and_mark_faculty(
-            otp=request.otp, board_mac=hardware_id
+        board_id = (
+            board_data.get("board_id")
+            or board_data.get("id")
+            or board_data.get("device_id")
+        ) if board_data else None
+
+        # Delegate to IgnitionService
+        handshake_data = await IgnitionService.activate_session(
+            otp=request.otp,
+            board_id=board_id,
+            hardware_id=hardware_id,
         )
 
 
@@ -659,7 +670,7 @@ async def initiate_session(
         return {
             "status": "success",
             "session_id": data_block.get("session_id"),
-            "session_secret": data_block.get("session_secret"),
+            "session_secret_half1": data_block.get("session_secret_half1"),
             "websocket_url": data_block.get("websocket_url"),
             "websocket_protocol": data_block.get("websocket_protocol"),
             "server_timestamp_ms": server_ts_ms,
