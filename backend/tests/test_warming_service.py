@@ -177,16 +177,13 @@ class TestAutoTerminateExpiredSessions:
              "end_time": slot_end_past_grace},
         ]
         mock_redis.get.return_value = json.dumps(cached)
+        mock_redis.hget = AsyncMock(return_value=b"active")
 
         with patch("app.core.session_id.generate_deterministic_session_id",
                    return_value="session_s1") as mock_gen, \
              patch("app.core.firebase.db") as mock_db, \
              patch("app.services.auth.active_sessions_service.ActiveSessionsService."
                    "end_active_session", new_callable=AsyncMock) as mock_end:
-
-            mock_db.collection.return_value.document.return_value.get = AsyncMock(
-                return_value=self._make_mock_session_doc(exists=True, status="active"),
-            )
 
             await WarmingService._auto_terminate_expired_sessions(mock_now)
 
@@ -240,31 +237,15 @@ class TestAutoTerminateExpiredSessions:
             mock_end.assert_not_called()
 
     @pytest.mark.asyncio
-    async def test_cache_miss_fallsback_to_service(self, mock_redis, mock_slot_defs, mock_now):
+    async def test_cache_miss_returns_early(self, mock_redis, mock_slot_defs, mock_now):
         mock_redis.get.return_value = None
-        fallback_assignments = [
-            {"slot_id": "S1", "section_id": "sec1", "id": "assign1",
-             "end_time": "09:00"},
-        ]
 
         with patch(
-            "app.services.academic.timetable_assignment_service.TimetableAssignmentService.get_by_time_range",
-            new_callable=AsyncMock, return_value=fallback_assignments,
-        ) as mock_fallback, \
-             patch("app.core.session_id.generate_deterministic_session_id",
-                   return_value="session_fb"), \
-             patch("app.core.firebase.db") as mock_db, \
-             patch("app.services.auth.active_sessions_service.ActiveSessionsService."
-                   "end_active_session", new_callable=AsyncMock) as mock_end:
-
-            mock_db.collection.return_value.document.return_value.get = AsyncMock(
-                return_value=self._make_mock_session_doc(exists=True, status="active"),
-            )
-
+            "app.services.auth.active_sessions_service.ActiveSessionsService."
+            "end_active_session", new_callable=AsyncMock,
+        ) as mock_end:
             await WarmingService._auto_terminate_expired_sessions(mock_now)
-
-            mock_fallback.assert_called_once()
-            mock_end.assert_called_once_with("session_fb")
+            mock_end.assert_not_called()
 
     @pytest.mark.asyncio
     async def test_no_assignments_skips(self, mock_redis, mock_slot_defs, mock_now):
@@ -282,15 +263,10 @@ class TestAutoTerminateExpiredSessions:
                 mock_end.assert_not_called()
 
     @pytest.mark.asyncio
-    async def test_no_redis_uses_fallback(self, mock_slot_defs, mock_now):
-        with patch("app.core.redis.redis_client", None), \
-             patch(
-                 "app.services.academic.timetable_assignment_service.TimetableAssignmentService.get_by_time_range",
-                 new_callable=AsyncMock, return_value=[],
-             ) as mock_fallback, \
-             patch("app.core.firebase.db") as mock_db:
+    async def test_no_redis_returns_early(self, mock_slot_defs, mock_now):
+        with patch("app.core.redis.redis_client", None):
 
-            mock_db.collection.return_value.where.return_value.stream.__aiter__.return_value = iter([])
-
-            await WarmingService._auto_terminate_expired_sessions(mock_now)
-            mock_fallback.assert_called_once()
+            with patch("app.services.auth.active_sessions_service.ActiveSessionsService."
+                       "end_active_session", new_callable=AsyncMock) as mock_end:
+                await WarmingService._auto_terminate_expired_sessions(mock_now)
+                mock_end.assert_not_called()
