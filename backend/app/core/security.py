@@ -292,7 +292,7 @@ async def get_current_user(
         # ----------------------------------------------------------------
         # 5. Account Status Enforcement — BLOCKED accounts are denied access
         # ----------------------------------------------------------------
-        account_status = user_data.get("status", "ACTIVE")
+        account_status = user_data.get("account_status") or user_data.get("status", "ACTIVE")
         if account_status == "BLOCKED":
             logger.warning(
                 "Blocked account attempted API access: user=%s uid=%s",

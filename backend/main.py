@@ -52,10 +52,11 @@ async def lifespan(app: FastAPI):
     # Initialize Redis
     await init_redis()
 
-    # Get WebSocket manager and start heartbeat
-    from app.services.websocket_manager import manager
+    # Get WebSocket manager and start heartbeat + backplane listener
+    from app.services.system.websocket_manager import manager
 
     heartbeat_task = asyncio.create_task(manager.heartbeat())
+    await manager.start_backplane_listener()
 
     # Start system metrics sampling
     async def sample_system_metrics():

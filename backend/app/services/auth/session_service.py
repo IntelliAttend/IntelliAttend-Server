@@ -197,11 +197,16 @@ class SessionService:
             expires_delta=timedelta(hours=settings.BOARD_TOKEN_EXPIRY_HOURS),
         )
 
+        from app.core.config import settings
+        ws_url = f"{settings.WS_BASE_URL}/ws/board?session_id={session_id}&token={access_token}"
+
         return {
             "status": "success",
             "message": "Session context recovered.",
             "session_id": session_id,
             "access_token": access_token,
+            "websocket_url": ws_url,
+            "websocket_protocol": "v3.1",
             "context_ids": {
                 "faculty_id": session_data.get("faculty_id"),
                 "subject_id": session_data.get("subject_id") or session_data.get("course_id"),

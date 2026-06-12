@@ -4,14 +4,56 @@ This document identifies the features that are currently in progress or awaiting
 
 ---
 
-## 🔴 CRITICAL PRIORITY (URGENT FIX)
-### 1. Orphaned Scans (The 404 Vulnerability)
+## ✅ COMPLETED
+
+### 1. Faculty Manual Mark → SmartBoard Real-Time Sync (WebSocket Gap)
+- **Problem**: When a faculty manually marks attendance, the endpoint used the old `AttendanceService` with **no WebSocket broadcast**. The SmartBoard's seat grid did NOT update in real-time.
+- **Completed Tasks**:
+    - [x] Refactored `POST /api/v1/faculty/manual-mark` to use `FacultyManualAttendanceService` — handles duplicate check, attendance record, audit trail, WebSocket broadcast (`marked_by="manual_faculty"`).
+    - [x] Endpoint signature changed from `request: dict` to `body: dict + raw_request: Request` for client IP extraction.
+    - [x] WebSocket broadcast fires on `session_{session_id}` room with `marked_by: "manual_faculty"`.
+    - [x] Verified all import chains compile and resolve cleanly.
+    - [ ] **Board team**: Handle `ATTENDANCE_MARKED` with `marked_by="manual_faculty"` in Flutter WS client (no QR trust icon, just green seat).
+
+### 2. full_state_sync on WebSocket Connect
+- **Problem**: When the SmartBoard connected via WebSocket, it had no way to know which students were already marked present.
+- **Completed Tasks**:
+    - [x] `board_websocket.py` now queries `AttendanceRepository.get_session_attendance_list()` on connect.
+    - [x] Sends `full_state_sync` payload with full list of present students and their emails.
+    - [x] Uses `build_full_state_sync_payload` from `broadcast_helper.py` for standardized format.
+
+### 3. WebSocket Manager Import Cleanup (Stale References)
+- **Problem**: 7 files imported from `app.services.websocket_manager` (old file without Redis backplane) instead of `app.services.system.websocket_manager` (with cross-instance Pub/Sub).
+- **Completed Tasks**:
+    - [x] Updated `board_websocket.py`, `websocket.py`, `main.py`, `telemetry_service.py`, `modules/shared/telemetry/api.py`, `modules/gatepass/service.py`.
+    - [x] Added `await manager.start_backplane_listener()` in `main.py` to start Redis Pub/Sub listener on boot.
+    - [x] Old `app/services/websocket_manager.py` remains but is no longer imported by any production code. Consider deleting in future cleanup.
+
+### 4. SmartBoard WebSocket Integration Documentation
+- [x] Created `docs/contracts/SMARTBOARD_WEBSOCKET_INTEGRATION.md` — covers OTP verify response schema, WS connection URL format, message types (`full_state_sync`, `ATTENDANCE_MARKED`, `ping`/`pong`), reconnection protocol, and test instructions.
+
+### 5. Orphaned Scans (The 404 Vulnerability)
 - **Problem**: If students' offline scans sync before the faculty's session seed arrives, the server returns a `404/400` error, causing the mobile app to discard the attendance data permanently.
 - **Impact**: Significant potential for false "Absent" marks when the faculty phone has slower connectivity than students.
+- **Completed Tasks**:
+    - [x] Created `pending_offline_scans` Firestore collection via `repositories/pending_scans_repository.py`.
+    - [x] Updated `api/v1/attendance_controller.py` to catch `SESSION_INACTIVE` / `SESSION_NOT_FOUND` errors and buffer the scan in `PendingScansService.buffer_scan()`, returning `202 Accepted`.
+    - [x] Updated `api/v2/attendance.py` — `StudentScanService.process_scan()` already buffers orphaned offline scans via `PendingScansService.buffer_scan()`.
+    - [x] Implemented reconciliation: `session_service.py` and `active_sessions_service.py` call `PendingScansService.reconcile_session()` on both session activation and session end.
+    - [x] Deleted stale duplicate `services/pending_scans_service.py` (superseded by `services/attendance/pending_scans_service.py`).
+
+## 🔴 HIGH PRIORITY
+### 1. SmartBoard Flutter Client — WebSocket Integration
 - **Required Tasks**:
-    - [ ] Create a `pending_offline_scans` Firestore collection.
-    - [ ] Update `attendance_controller.py` to catch `SESSION_INACTIVE` or `SESSION_NOT_FOUND` errors and store the scan in the pending collection for up to 24 hours.
-    - [ ] Implement a Firestore Trigger or Background Worker to reconcile pending scans when a session is created/ended.
+    - [ ] Implement WebSocket client in Flutter using `websocket_url` from OTP verify response.
+    - [ ] Handle `full_state_sync` on connect to initialize seat grid.
+    - [ ] Handle `ATTENDANCE_MARKED` events for real-time seat updates.
+    - [ ] Implement reconnection with exponential backoff (3s → 6s → 12s, cap 30s).
+    - [ ] Send `ping` every 15-30s, handle `pong` response.
+    - [ ] On auth failure (close code 1008), re-verify OTP to get new token.
+
+### 2. AttendanceService.marked_by Dynamic Fix
+- [ ] Update old `attendance_service.py` broadcast to dynamically set `marked_by` (currently hardcoded to `"qr_scan"`) so future paths don't repeat this bug.
 
 ## ⚠️ Partially Completed Tasks
 *These features have a foundational implementation or documentation but require final logic refinement or "wiring."*
@@ -63,5 +105,5 @@ This document identifies the features that are currently in progress or awaiting
 
 ---
 
-**Last Updated**: March 2026
+**Last Updated**: June 2026
 **Status**: Development Active

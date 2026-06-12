@@ -14,7 +14,7 @@ from app.modules.gatepass.repository import (
 from app.modules.gatepass.schemas import GatePassStatus, SyncType
 from app.services.notification_service import NotificationService
 from app.services.student_service import StudentService
-from app.services.websocket_manager import manager as websocket_manager
+from app.services.system.websocket_manager import manager as websocket_manager
 
 logger = logging.getLogger(__name__)
 

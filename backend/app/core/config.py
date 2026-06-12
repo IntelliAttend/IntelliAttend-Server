@@ -70,6 +70,13 @@ class Settings(BaseSettings):
     SMTP_PASSWORD: Optional[str] = None
     SMTP_PORT: int = 587
     
+    # WebSocket
+    WS_BASE_URL: str = "ws://localhost:8000"
+    WS_RECONNECT_DELAY_SECONDS: int = 3
+
+    # Board
+    BOARD_TOKEN_EXPIRY_HOURS: int = 4
+
     # Metrics
     METRICS_SYSTEM_INTERVAL_SECONDS: int = 60
 

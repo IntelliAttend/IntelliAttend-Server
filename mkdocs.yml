@@ -27,9 +27,10 @@ theme:
 nav:
   - Welcome: index.md
   - Architecture:
-    - Overview: technical/architecture.md
+    - Overview: architecture/ARCHITECTURE_OVERVIEW.md
     - Hybrid Architecture: architecture/HYBRID_ARCHITECTURE.md
     - Session Lifecycle: architecture/SESSION_LIFECYCLE.md
+    - System Communication: technical/SYSTEM_COMMUNICATION_FLOW.md
     - Store & Forward Engine: architecture/STORE_AND_FORWARD_ENGINE.md
     - HMAC Split Knowledge: architecture/HMAC_SPLIT_KNOWLEDGE.md
     - L1 Cache Architecture: architecture/L1_CACHE_ARCHITECTURE.md
@@ -99,6 +100,7 @@ nav:
     - Phased Operation: product/PHASED_OPERATION.md
   - Contracts:
     - Workflow TODO: contracts/WORKFLOW_CONTRACT_TODO.md
+    - SmartBoard WS Integration: contracts/SMARTBOARD_WEBSOCKET_INTEGRATION.md
   - Degradation: DEGRADATION.md
   - Incident Runbooks: INCIDENT_RUNBOOKS.md
   - Recovery Runbook: RECOVERY_RUNBOOK.md

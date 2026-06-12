@@ -8,7 +8,7 @@ import logging
 from datetime import UTC, datetime
 from typing import Dict
 
-from app.services.websocket_manager import manager
+from app.services.system.websocket_manager import manager
 
 logger = logging.getLogger(__name__)
 

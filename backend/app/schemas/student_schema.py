@@ -162,3 +162,29 @@ class AttendanceVerifyRequest(BaseModel):
     student_name: str = Field(..., description="Display name of the student")
     scanned_token: str = Field(..., description="The raw IATT::... token from the QR code")
     grid_index: int = Field(0, description="Optional seat/grid index")
+
+
+class NonceResponse(BaseModel):
+    nonce: str = Field(..., description="Cryptographically random, at least 32 bytes hex-encoded")
+
+
+class ChallengeResponse(BaseModel):
+    challenge: str = Field(..., description="Random hex string for KeyStore attestation challenge")
+
+
+class EnrollmentContractRequest(BaseModel):
+    public_key: str = Field(
+        ...,
+        description="Base64-encoded SEC 1 format EC public key",
+    )
+    attestation: str | None = Field(
+        None,
+        description="Optional. Android: comma-joined X.509 cert chain from KeyStore attestation. iOS: DCAppAttest assertion.",
+    )
+
+
+class EnrollmentContractResponse(BaseModel):
+    status: str
+    key_id: str
+    message: str = ""
+    enrolled_at: int

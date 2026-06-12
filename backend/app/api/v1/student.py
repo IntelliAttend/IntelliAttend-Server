@@ -2,23 +2,48 @@
 Student API routes - placeholders for Phase 4
 """
 
-from fastapi import APIRouter, Depends, HTTPException, status
+import asyncio
+import json
+import logging
+import secrets
+import time
 
+from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi.responses import StreamingResponse
+
+from app.core import redis as redis_core
 from app.core.security import get_current_user
 from app.schemas.auth_schema import UserProfile
+from app.schemas.keystore_schema import (
+    KeystoreEnrollRequest,
+    KeystoreEnrollResponse,
+    KeystoreStatusResponse,
+)
+from app.schemas.poison_pill_schema import (
+    PoisonPillRequest,
+    PoisonPillResponse,
+)
 from app.schemas.student_schema import (
     AttendanceSubmissionRequest,
     AttendanceVerifyRequest,
+    ChallengeResponse,
     DeviceRegistrationRequest,
+    EnrollmentContractRequest,
+    EnrollmentContractResponse,
+    NonceResponse,
     RegistrationCompleteRequest,
     RegistrationInitiateRequest,
     RegistrationVerifyRequest,
     TimetableResponse,
 )
 from app.services.device_service import DeviceService
+from app.services.keystore_service import KeystoreService
+from app.services.poison_pill_service import PoisonPillService
 from app.services.reactive_attendance_service import ReactiveAttendanceService
 from app.services.student_registration_service import StudentRegistrationService
 from app.services.student_service import StudentService
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter()
 
@@ -212,6 +237,217 @@ async def register_device(request: DeviceRegistrationRequest):
     return {"status": "error", "message": "Registration failed"}
 
 
+@router.post("/keystore/enroll", response_model=KeystoreEnrollResponse)
+async def keystore_enroll(
+    request: KeystoreEnrollRequest,
+    current_user: UserProfile = Depends(get_current_user),
+):
+    """
+    Enroll a hardware-backed public key for this student.
+
+    Accepts DER-encoded ECDSA P-256 public key plus platform attestation blob.
+    Android: X.509 certificate chain from KeyStore.setAttestationChallenge().
+    iOS: App Attest assertion from DCAppAttestService.attestKey().
+
+    Once enrolled, the key is locked to this student's roll number.
+    Re-enrollment requires admin approval.
+    """
+    if current_user.role != "student":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN, detail="Only students can enroll keys."
+        )
+
+    return await KeystoreService.enroll(
+        roll_number=current_user.id,
+        public_key_der_b64=request.public_key_der,
+        attestation_blob_b64=request.attestation_blob,
+        platform=request.platform,
+        device_id=request.device_id,
+        device_fingerprint=request.device_fingerprint,
+        monotonic_anchor_ms=request.monotonic_anchor_ms,
+    )
+
+
+@router.get("/keystore/status", response_model=KeystoreStatusResponse)
+async def keystore_status(
+    current_user: UserProfile = Depends(get_current_user),
+):
+    """Check whether the current student has a hardware key enrolled."""
+    return await KeystoreService.get_status(current_user.id)
+
+
+@router.post("/device/compromised", response_model=PoisonPillResponse)
+async def device_compromised(
+    request: PoisonPillRequest,
+):
+    """
+    Report a compromised device (Poison Pill).
+
+    This endpoint deliberately does NOT require a valid JWT because the
+    mobile app revokes its own token BEFORE queuing the pill. Authentication
+    is via the ECDSA signature against the enrolled public key.
+
+    The pill's canonical signed payload:
+      "roll_number|device_id|reason|monotonic_timestamp_ms|nonce_or_pill_id"
+
+    On valid pill:
+      - Account LOCKED
+      - Device flagged as compromised
+      - All Firebase tokens revoked
+      - Admin notified
+
+    Rate-limited: 1 accepted pill per device per 24 hours.
+    """
+    return await PoisonPillService.process_pill(
+        roll_number=request.roll_number,
+        device_id=request.device_id,
+        reason=request.reason,
+        monotonic_timestamp_ms=request.monotonic_timestamp_ms,
+        nonce_or_pill_id=request.nonce_or_pill_id,
+        signature_hex=request.signature,
+    )
+
+
+@router.get("/session/stream")
+async def student_session_stream(student_id: str = Query(...)):
+    """
+    SSE (Server-Sent Events) endpoint for real-time session state updates.
+
+    The student app connects to this endpoint to receive push notifications
+    when a session transitions through its lifecycle:
+      - session_activated (board verified OTP -> status=active)
+      - session_ended     (session terminated)
+
+    The endpoint subscribes to the Redis `student:events` pub/sub channel
+    and filters events for the requesting student's section.
+
+    If Redis is unavailable, falls back to polling Firestore every 3 seconds.
+    """
+    from fastapi.responses import StreamingResponse
+
+    section_id = None
+    if redis_core.redis_client:
+        section_id_raw = await redis_core.redis_client.get(f"student_section:{student_id}")
+        if section_id_raw:
+            section_id = section_id_raw.decode() if isinstance(section_id_raw, bytes) else section_id_raw
+
+    if not section_id:
+        try:
+            from app.core.firebase import db
+            student_doc = await db.collection("users").document(student_id).get()
+            if student_doc.exists:
+                section_id = student_doc.to_dict().get("section_id")
+        except Exception as e:
+            logger.warning("Failed to lookup section for student %s: %s", student_id, e)
+
+    if not section_id:
+        async def _empty_stream():
+            yield "data: {\"type\":\"error\",\"message\":\"Student section not found\"}\n\n"
+
+        return StreamingResponse(_empty_stream(), media_type="text/event-stream")
+
+    logger.info("SSE stream started for student=%s section=%s", student_id, section_id)
+
+    async def _event_generator():
+        last_session_state = {}
+        poll_count = 0
+
+        if redis_core.redis_client:
+            try:
+                pubsub = redis_core.redis_client.pubsub()
+                await pubsub.subscribe("student:events")
+                logger.debug("SSE: Subscribed to student:events for student=%s", student_id)
+
+                async for message in pubsub.listen():
+                    if message.get("type") != "message":
+                        continue
+                    try:
+                        data = json.loads(message.get("data", "{}"))
+                        if data.get("section_id") != section_id:
+                            continue
+
+                        event_type = data.get("event", "")
+                        event_data = {
+                            "session_id": data.get("session_id", ""),
+                            "subject_id": data.get("subject_id", ""),
+                            "subject_name": data.get("subject_name", ""),
+                            "faculty_name": data.get("faculty_name", ""),
+                            "section_id": section_id,
+                            "department": data.get("department", ""),
+                        }
+
+                        sse_type = event_type
+                        if sse_type:
+                            payload = json.dumps({
+                                "type": sse_type,
+                                "data": event_data,
+                            })
+                            yield f"data: {payload}\n\n"
+
+                            if sse_type == "session_ended":
+                                last_session_state.pop(data.get("session_id", ""), None)
+                            else:
+                                last_session_state[data.get("session_id", "")] = {
+                                    "type": sse_type,
+                                    "data": event_data,
+                                }
+                    except Exception:
+                        continue
+
+                await pubsub.unsubscribe("student:events")
+            except Exception as e:
+                logger.warning("SSE Redis subscription failed for %s: %s", student_id, e)
+
+        from google.cloud.firestore import FieldFilter
+        from app.core.firebase import db
+
+        while True:
+            try:
+                active_query = (
+                    db.collection("sessions")
+                    .where(filter=FieldFilter("section_id", "==", section_id))
+                    .where(filter=FieldFilter("status", "==", "active"))
+                    .limit(5)
+                )
+                current_sessions = {}
+                async for doc in active_query.stream():
+                    data = doc.to_dict()
+                    session_status = data.get("status", "")
+                    session_id = doc.id
+                    prev_state = last_session_state.get(session_id, {}).get("type")
+
+                    if session_status == "active" and prev_state != "session_activated":
+                        event_data = {
+                            "session_id": session_id,
+                            "subject_id": data.get("subject_id", ""),
+                            "subject_name": data.get("subject_name", ""),
+                            "faculty_name": data.get("faculty_name", ""),
+                            "section_id": section_id,
+                        }
+                        payload = json.dumps({"type": "session_activated", "data": event_data})
+                        yield f"data: {payload}\n\n"
+                        last_session_state[session_id] = {"type": "session_activated", "data": event_data}
+
+                    current_sessions[session_id] = True
+
+                for sid in list(last_session_state.keys()):
+                    if sid not in current_sessions:
+                        payload = json.dumps({"type": "session_ended", "data": {"session_id": sid}})
+                        yield f"data: {payload}\n\n"
+                        last_session_state.pop(sid, None)
+
+            except Exception as e:
+                logger.warning("SSE Firestore poll error for %s: %s", student_id, e)
+
+            poll_count += 1
+            if poll_count % 5 == 0:
+                yield ": keepalive\n\n"
+
+            await asyncio.sleep(3)
+
+    return StreamingResponse(_event_generator(), media_type="text/event-stream")
+
+
 @router.get("/{student_id}/full-profile")
 async def get_student_full_profile(student_id: str):
     """
@@ -219,6 +455,63 @@ async def get_student_full_profile(student_id: str):
     """
     profile = await StudentService.get_full_profile(student_id)
     return profile
+
+
+@router.get("/nonce", response_model=NonceResponse)
+async def get_nonce():
+    """
+    Issue a one-time anti-replay nonce for online scans.
+
+    Contract: GET /api/v1/student/nonce
+    """
+    nonce = secrets.token_hex(32)
+    return NonceResponse(nonce=nonce)
+
+
+@router.get("/enrollment/challenge", response_model=ChallengeResponse)
+async def get_enrollment_challenge():
+    """
+    Provide a nonce for KeyStore attestation.
+
+    Contract: GET /api/v1/student/enrollment/challenge
+    """
+    challenge = secrets.token_hex(32)
+    return ChallengeResponse(challenge=challenge)
+
+
+@router.post("/enrollment", response_model=EnrollmentContractResponse)
+async def enrollment_contract(
+    request: EnrollmentContractRequest,
+    current_user: UserProfile = Depends(get_current_user),
+):
+    """
+    Register the phone's hardware-backed ECDSA public key for identity binding.
+
+    Contract: POST /api/v1/student/enrollment
+
+    Wraps the internal /keystore/enroll endpoint with contract-aligned field names.
+    """
+    if current_user.role != "student":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN, detail="Only students can enroll keys."
+        )
+
+    result = await KeystoreService.enroll(
+        roll_number=current_user.id,
+        public_key_der_b64=request.public_key,
+        attestation_blob_b64=request.attestation or "",
+        platform="android",
+        device_id="",
+        device_fingerprint="",
+        monotonic_anchor_ms=int(time.time() * 1000),
+    )
+
+    return EnrollmentContractResponse(
+        status=result.get("status", "enrolled"),
+        key_id=result.get("key_id", ""),
+        message=result.get("message", ""),
+        enrolled_at=result.get("enrolled_at", int(time.time() * 1000)),
+    )
 
 
 @router.get("/timetable", response_model=TimetableResponse)

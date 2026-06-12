@@ -9,7 +9,7 @@ from google.cloud.firestore import FieldFilter
 
 from app.core.firebase import db
 from app.core.security import decode_token
-from app.services.websocket_manager import manager
+from app.services.system.websocket_manager import manager
 
 logger = logging.getLogger(__name__)
 

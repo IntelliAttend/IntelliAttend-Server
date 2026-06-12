@@ -36,6 +36,12 @@ FastAPI + Firestore backend for campus geospatial attendance with **Redis-first 
 
 ---
 
+### 🏛️ Architecture Reference
+
+Start with the **[Architecture Overview](architecture/ARCHITECTURE_OVERVIEW.md)** — C4 system/container/component diagrams, data flows, trust engine decision tree, session lifecycle, deployment topology, and WebSocket backplane in one comprehensive document (Mermaid diagrams included).
+
+---
+
 ## Documentation Map
 
 ### Security & Auth

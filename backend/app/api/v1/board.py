@@ -49,6 +49,20 @@ class TerminateSessionRequest(BaseModel):
     session_id: str
 
 
+class HeartbeatRequest(BaseModel):
+    screenState: str
+    uptimeSeconds: int
+    appVersion: str
+    timestamp: str | None = None
+
+
+class TelemetryRequest(BaseModel):
+    wifi_signal_dbm: int | None = None
+    available_storage_gb: float | None = None
+    app_version: str
+    timestamp_ms: int | None = None
+
+
 # --- Dependencies ---
 from app.core.firebase import db
 from app.core.security import get_current_board, get_current_board_optional
@@ -188,6 +202,7 @@ async def _get_board_context(board_data: dict):
                 "end_time": data.get("end_time", ""),
                 "course_name": subject_name,
                 "faculty_name": faculty_name,
+                "slot_id": data.get("id") or data.get("slot_id", ""),
             }
         )
 
@@ -200,6 +215,40 @@ async def _get_board_context(board_data: dict):
     server_ts_ms = int(time.time() * 1000)
     server_time_iso = datetime.now(UTC).isoformat().replace("+00:00", "Z")
 
+    # 4. Resolve the current/upcoming session (session_id, NO secret)
+    from app.core.session_id import generate_deterministic_session_id
+
+    now = datetime.now(UTC)
+    current_day_str = now.strftime("%A")
+    current_time_str = now.strftime("%H:%M")
+    day_key = days_map.get(current_day_str)
+
+    current_session = None
+    if day_key:
+        current_dt = datetime.strptime(current_time_str, "%H:%M")
+        buffer_minutes = 10
+        from datetime import timedelta
+        for slot in weekly_schedule.get(day_key, []):
+            start_dt = datetime.strptime(slot["start_time"], "%H:%M")
+            end_dt = datetime.strptime(slot["end_time"], "%H:%M")
+            if start_dt - timedelta(minutes=buffer_minutes) <= current_dt <= end_dt:
+                slot_id = slot.get("slot_id")
+                if slot_id:
+                    sid = generate_deterministic_session_id(slot_id=slot_id)
+                    session_doc = await db.collection("sessions").document(sid).get()
+                    if session_doc.exists:
+                        s_data = session_doc.to_dict()
+                        if s_data.get("status") in ("scheduled", "active"):
+                            current_session = {
+                                "session_id": sid,
+                                "section_id": s_data.get("section_id", ""),
+                                "start_time": slot["start_time"],
+                                "end_time": slot["end_time"],
+                                "course_name": slot["course_name"],
+                                "faculty_name": slot["faculty_name"],
+                            }
+                break
+
     return {
         "board_status": board_data.get("status", "active"),
         "reaching_status": "SUCCESS",
@@ -211,6 +260,7 @@ async def _get_board_context(board_data: dict):
             "room_secret": room_secret,
         },
         "schedule": weekly_schedule,
+        "current_session": current_session,
     }
 
 
@@ -292,6 +342,255 @@ async def refresh_token_alias(request: BoardRefreshRequest):
     return await refresh_token(request)
 
 
+@router.get("/preflight")
+async def board_preflight(
+    slot_id: str,
+    board_data: dict = Depends(get_current_board),
+):
+    """
+    T-3 Pre-flight Check: Resolves deterministic session_id for the upcoming class.
+
+    Auth: Bearer token required.
+    Cost: 0 Firestore reads in the common case (Redis fast path via precreated key).
+    Returns session_id — NO session_secret (delivered at T+1 after OTP verify).
+    """
+    import time
+    from app.core.session_id import generate_deterministic_session_id
+    from app.core.redis import redis_client
+
+    # 1. Resolve slot data
+    from app.services.academic.timetable_assignment_service import TimetableAssignmentService
+
+    assignment = await TimetableAssignmentService.get_by_id(slot_id)
+    slot_data = None
+
+    if assignment:
+        slot_data = assignment
+    else:
+        from app.core.config import settings
+        if settings.LEGACY_FALLBACK_ENABLED:
+            slot_doc = await db.collection("timetable_slots").document(slot_id).get()
+            if slot_doc.exists:
+                slot_data = slot_doc.to_dict()
+                slot_data["id"] = slot_doc.id
+
+    if not slot_data:
+        raise HTTPException(status_code=404, detail="Timetable slot not found")
+
+    # 2. Verify board owns this classroom
+    board_id = board_data.get("board_id") or board_data.get("id") or board_data.get("device_id")
+    slot_classroom = slot_data.get("classroom_id")
+    board_classroom = board_data.get("classroom_id") or board_data.get("room_id")
+
+    if slot_classroom and board_classroom and slot_classroom != board_classroom:
+        logger.warning("Board %s denied preflight for slot %s: classroom mismatch", board_id, slot_id)
+        raise HTTPException(
+            status_code=403,
+            detail="SLOT_OWNERSHIP_MISMATCH: This timetable slot does not belong to this board's classroom",
+        )
+
+    # 3. Generate deterministic session_id
+    session_id = generate_deterministic_session_id(slot_id=slot_id)
+
+    # 4. Fast path: Redis precreated key (0 Firestore reads)
+    if redis_client:
+        try:
+            precreated = await redis_client.get(f"precreated:{session_id}")
+            if precreated:
+                logger.debug("Preflight: session %s found in Redis (precreated)", session_id)
+                return {
+                    "status": "ready",
+                    "server_timestamp_ms": int(time.time() * 1000),
+                    "session_id": session_id,
+                }
+        except Exception as e:
+            logger.debug("Preflight: Redis precreated check failed: %s", e)
+
+    # 5. Check Firestore for existing session
+    existing_doc = await db.collection("sessions").document(session_id).get()
+    if existing_doc.exists:
+        existing_status = (existing_doc.to_dict() or {}).get("status")
+        if existing_status in ("scheduled", "pre-allocated", "igniting", "active"):
+            logger.debug("Preflight: session %s already %s — no-op", session_id, existing_status)
+            return {
+                "status": "ready",
+                "server_timestamp_ms": int(time.time() * 1000),
+                "session_id": session_id,
+            }
+
+    # 6. Pre-allocate session (edge case: WarmingService didn't fire)
+    from app.core.firebase import SERVER_TIMESTAMP
+    from app.core.geofence import fetch_room_geofence
+
+    session_doc = {
+        "session_id": session_id,
+        "status": "scheduled",
+        "smart_board_id": board_id,
+        "slot_id": slot_id,
+        "classroom_id": slot_data.get("classroom_id"),
+        "section_id": slot_data.get("section_id"),
+        "subject_id": slot_data.get("subject_id"),
+        "subject_name": slot_data.get("subject_name"),
+        "faculty_id": slot_data.get("faculty_id"),
+        "faculty_name": slot_data.get("faculty_name"),
+        "faculty_emails": slot_data.get("faculty_emails", []),
+        "preflighted_at": SERVER_TIMESTAMP,
+    }
+
+    try:
+        classroom_id = slot_data.get("classroom_id")
+        if classroom_id:
+            gf = await fetch_room_geofence(classroom_id)
+            if gf.get("lat") is not None and gf.get("lng") is not None:
+                session_doc["geofence"] = {
+                    "lat": gf["lat"],
+                    "lng": gf["lng"],
+                    "radius_meters": gf.get("radius", 40),
+                }
+    except Exception as e:
+        logger.debug("Preflight: geofence unavailable for %s: %s", session_id, e)
+
+    try:
+        await db.collection("sessions").document(session_id).set(session_doc, merge=True)
+        logger.info("Preflight: pre-allocated session %s for board %s slot %s", session_id, board_id, slot_id)
+    except Exception as e:
+        logger.error("Preflight: failed to create session %s: %s", session_id, e)
+        raise HTTPException(status_code=500, detail="Failed to pre-allocate session")
+
+    return {
+        "status": "ready",
+        "server_timestamp_ms": int(time.time() * 1000),
+        "session_id": session_id,
+    }
+
+
+@router.get("/ready")
+async def board_ready(
+    board_data: dict = Depends(get_current_board),
+):
+    """
+    Boot Canary — lightweight registration check (v5.8+).
+
+    Board calls on every boot:
+    - 200 + board_id → transitions to IdleScreen
+    - 403 BOARD_NOT_FOUND → stays on BootScreen
+    - 401 → refresh token and retry
+
+    Cost: 0 Firestore reads (JWT decode + in-memory board_data only).
+    """
+    return {
+        "status": "registered",
+        "board_id": board_data.get("board_id") or board_data.get("id") or board_data.get("device_id"),
+    }
+
+
+@router.post("/heartbeat")
+async def board_heartbeat(
+    body: HeartbeatRequest,
+    board_data: dict = Depends(get_current_board),
+):
+    """
+    Heartbeat — sent every 5 minutes from IdleScreen and AttendanceScreen.
+
+    200: status ok (includes authoritative session context)
+    Uses Redis for heartbeat storage (10-min TTL). Firestore write ONLY on
+    screen state change (rare) to save costs.
+
+    Returns authoritative session context from board:session:{board_id} Redis
+    key so the board always knows if its session is still active, even if it
+    missed a WebSocket message.
+    """
+    import json
+    from app.core.firebase import SERVER_TIMESTAMP
+    from app.core.redis import redis_client
+
+    board_id = board_data.get("board_id") or board_data.get("id") or board_data.get("device_id")
+    logger.debug("Heartbeat: board=%s state=%s uptime=%ds app=%s", board_id, body.screenState, body.uptimeSeconds, body.appVersion)
+
+    cache_key = f"board:heartbeat:{board_id}"
+    try:
+        if redis_client:
+            cached = await redis_client.get(cache_key)
+            prev_state = json.loads(cached).get("screen_state") if cached else None
+            await redis_client.set(
+                cache_key,
+                json.dumps({
+                    "screen_state": body.screenState,
+                    "uptime": body.uptimeSeconds,
+                    "app_version": body.appVersion,
+                    "last_seen": datetime.now(UTC).isoformat(),
+                }),
+                ex=600,
+            )
+            if prev_state != body.screenState or prev_state is None:
+                await db.collection("smart_boards").document(board_data["id"]).update({
+                    "last_seen_at": SERVER_TIMESTAMP,
+                    "telemetry.screen_state": body.screenState,
+                    "telemetry.uptime_seconds": body.uptimeSeconds,
+                    "telemetry.app_version": body.appVersion,
+                })
+        else:
+            await db.collection("smart_boards").document(board_data["id"]).update({
+                "last_seen_at": SERVER_TIMESTAMP,
+                "telemetry.screen_state": body.screenState,
+                "telemetry.uptime_seconds": body.uptimeSeconds,
+                "telemetry.app_version": body.appVersion,
+            })
+    except Exception as e:
+        logger.warning("Heartbeat: failed %s", e)
+
+    session_context = None
+    try:
+        if redis_client:
+            raw = await redis_client.get(f"board:session:{board_id}")
+            if raw:
+                session_context = json.loads(raw)
+    except Exception:
+        pass
+
+    return {
+        "status": "ok",
+        "server_time": datetime.now(UTC).isoformat(),
+        "session": session_context,
+    }
+
+
+@router.post("/telemetry")
+async def board_telemetry(
+    body: TelemetryRequest,
+    board_data: dict = Depends(get_current_board),
+):
+    """
+    Telemetry — sent on boot and periodically (v5.8+).
+
+    Reports hardware health: wifi signal strength, available storage, app version.
+    Cost: 1 Firestore write per board per boot (~3/day).
+    200: status ok
+    """
+    from app.core.firebase import SERVER_TIMESTAMP
+
+    board_id = board_data.get("board_id") or board_data.get("id") or board_data.get("device_id")
+    logger.debug("Telemetry: board=%s signal=%s storage=%s app=%s", board_id, body.wifi_signal_dbm, body.available_storage_gb, body.app_version)
+
+    try:
+        updates = {
+            "last_seen_at": SERVER_TIMESTAMP,
+            "telemetry.app_version": body.app_version,
+        }
+        if body.wifi_signal_dbm is not None:
+            updates["telemetry.wifi_signal_dbm"] = body.wifi_signal_dbm
+        if body.available_storage_gb is not None:
+            updates["telemetry.available_storage_gb"] = body.available_storage_gb
+        if body.timestamp_ms is not None:
+            updates["telemetry.reported_at_ms"] = body.timestamp_ms
+
+        await db.collection("smart_boards").document(board_data["id"]).update(updates)
+    except Exception as e:
+        logger.warning("Telemetry: failed to update smart_boards doc: %s", e)
+
+    return {"status": "ok"}
+
+
 # --- LEGACY ENDPOINTS (Updated for backward compatibility) ---
 
 @router.get("/sync-context")
@@ -361,6 +660,8 @@ async def initiate_session(
             "status": "success",
             "session_id": data_block.get("session_id"),
             "session_secret": data_block.get("session_secret"),
+            "websocket_url": data_block.get("websocket_url"),
+            "websocket_protocol": data_block.get("websocket_protocol"),
             "server_timestamp_ms": server_ts_ms,
             "course_name": data_block.get("course_name"),
             "faculty_name": data_block.get("faculty_name"),
@@ -373,55 +674,6 @@ async def initiate_session(
     except Exception as e:
         logger.error(f"Handshake failed: {e}")
         raise HTTPException(status_code=500, detail="Internal server error during handshake")
-
-
-@router.get("/session/resume/{room_id}")
-async def resume_session(
-    room_id: str,
-    board_data: dict | None = Depends(get_current_board_optional),
-    x_board_mac: str = Header(None, alias="X-Board-MAC"),
-    x_device_id: str = Header(None, alias="X-Device-ID"),
-):
-
-    """
-    Recovery Flow: Allows a SmartBoard to re-attach to an active session
-    in its assigned room without a new OTP.
-    UPDATED: Now uses JWT authentication via get_current_board.
-    """
-    try:
-        # For legacy support
-        if not board_data and (x_board_mac or x_device_id):
-            board_data = await verify_board_signature(x_board_mac=x_board_mac, x_device_id=x_device_id)
-
-
-        # Check if the board is actually assigned to this room
-        if board_data.get("classroom_id") != room_id and board_data.get("room_id") != room_id:
-            raise HTTPException(
-                status_code=403,
-                detail={
-                    "error_code": "ROOM_MISMATCH",
-                    "message": f"This hardware is registered to {board_data.get('room_id')}, not {room_id}",
-                },
-            )
-
-        # Delegate to SessionService
-        session_service = SessionService()
-        handshake_data = await session_service.get_active_session_by_room(room_id)
-
-        # Remove envelope fields from the service response for a flat 'data' block
-        handshake_data.pop("status", None)
-        handshake_data.pop("message", None)
-
-        return {
-            "status": "success", 
-            "message": "Session recovered", 
-            "data": handshake_data
-        }
-    except HTTPException as e:
-        raise e
-    except Exception as e:
-        logger.error(f"Session recovery failed for room {room_id}: {e}")
-        raise HTTPException(status_code=500, detail="Internal server error during session recovery")
 
 
 @router.get("/time")

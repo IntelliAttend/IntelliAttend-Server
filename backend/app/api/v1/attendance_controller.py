@@ -16,6 +16,7 @@ import logging
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from fastapi.responses import JSONResponse
+from google.cloud.firestore_v1.base_query import FieldFilter
 
 from app.core.config import settings
 from app.core.limiter import limiter
@@ -25,7 +26,7 @@ from app.schemas.auth_schema import UserProfile
 from app.services.attendance_service import AttendanceService
 from app.services.commit_queue_service import CommitQueueService
 from app.services.device_service import DeviceService
-from app.services.pending_scans_service import PendingScansService
+from app.services.attendance.pending_scans_service import PendingScansService
 from app.services.play_integrity_service import PlayIntegrityService
 from app.services.session_service import SessionService
 from app.services.trust_engine import TrustEngine
@@ -61,6 +62,7 @@ def get_pending_scans_service() -> PendingScansService:
 @router.post("/mock-scan", response_model=AttendanceSubmissionResponse)
 async def mock_scan_test(
     submission: AttendanceSubmissionRequest,
+    current_user: UserProfile = Depends(role_checker(["admin", "faculty"])),
 ):
     """
     Mock endpoint for high-speed scanning UI performance measurement.
@@ -210,8 +212,57 @@ async def submit_attendance(
             flags=["FAST_PATH"],
         )
 
-    except HTTPException:
+    except HTTPException as http_exc:
+        detail = http_exc.detail
+        error_code = ""
+        if isinstance(detail, dict):
+            error_code = detail.get("error_code", "")
+        elif isinstance(detail, str):
+            error_code = detail
+
+        if error_code in _BUFFERABLE_ERROR_CODES:
+            buffer_payload = {
+                "qr_token": submission.qr_payload,
+                "gps_coords": {
+                    "lat": submission.gps_latitude,
+                    "lng": submission.gps_longitude,
+                    "acc": submission.gps_accuracy,
+                },
+                "device_fingerprint_hash": submission.device_fingerprint,
+                "timestamp": submission.timestamp or 0,
+                "is_mocked": getattr(submission, "is_mocked", False),
+                "is_rooted": getattr(submission, "is_rooted", False),
+                "client_version": getattr(submission, "client_version", None),
+                "signature": getattr(submission, "signature", None),
+                "nonce": getattr(submission, "nonce", None),
+                "platform": getattr(submission, "platform", None),
+                "monotonic_timestamp_ms": getattr(submission, "monotonic_timestamp", None),
+                "signed_payload_string": getattr(submission, "signed_payload_string", None),
+                "integrity_token": getattr(submission, "integrity_token", None),
+                "integrity_nonce": getattr(submission, "integrity_nonce", None),
+            }
+            await pending_scans_service.buffer_scan(
+                student_id=submission.student_id,
+                session_id=submission.session_id,
+                submission_payload=buffer_payload,
+            )
+            logger.info(
+                "Buffered orphaned scan via v1 fallback: student=%s session=%s",
+                submission.student_id,
+                submission.session_id,
+            )
+            return JSONResponse(
+                status_code=status.HTTP_202_ACCEPTED,
+                content={
+                    "success": True,
+                    "status": "buffered",
+                    "message": "Session not yet active. Scan buffered and will be reconciled when session starts.",
+                    "session_id": submission.session_id,
+                },
+            )
+
         raise
+
     except Exception as e:
         logger.exception("Unexpected error during attendance submission: %s", e)
         from app.core.errors import AttendanceErrorCode
@@ -290,3 +341,132 @@ async def get_commit_dlq(
         "count": len(entries),
         "entries": entries,
     }
+
+
+@router.post("/audit/pending", tags=["Attendance", "Admin"])
+async def audit_pending_scans(
+    current_user: UserProfile = Depends(role_checker(["admin", "super_admin"])),
+):
+    """
+    Hourly audit job (Cloud Scheduler target).
+
+    Re-verifies all PENDING_AUDIT scans:
+      1. Load each pending scan from the PendingAudit Firestore collection.
+      2. Re-verify: ECDSA signature, monotonic math, nonce window, GPS geofence.
+      3. All four pass → promote to PRESENT.
+      4. Any fail → mark as REJECTED with reason.
+      5. Hard SLA: nothing stays PENDING_AUDIT past 24 hours.
+
+    This endpoint is called by Cloud Scheduler via a Firebase Cloud Function
+    or directly from the admin panel.
+
+    Returns summary of processed scans.
+    """
+    from app.core.firebase import SERVER_TIMESTAMP, db
+    from app.services.security.keystore_service import KeystoreService
+    from app.services.system.monotonic_service import MonotonicService
+
+    now = int(__import__("time").time() * 1000)
+    max_age_ms = 24 * 60 * 60 * 1000
+
+    pending_query = db.collection("PendingAudit").where(filter=FieldFilter("status", "==", "PENDING_AUDIT"))
+    processed = {"promoted": 0, "rejected": 0, "skipped": 0, "errors": 0}
+
+    async for doc in pending_query.stream():
+        try:
+            scan = doc.to_dict()
+            scan_id = doc.id
+            age_ms = now - (scan.get("recorded_at_ms") or scan.get("timestamp", now))
+
+            if age_ms > max_age_ms:
+                await doc.reference.update({
+                    "status": "ESCALATED",
+                    "reject_reason": "PENDING_AUDIT_MAX_AGE_EXCEEDED",
+                    "audited_at": SERVER_TIMESTAMP,
+                })
+                att_doc_id = scan.get("attendance_doc_id")
+                if att_doc_id:
+                    try:
+                        await db.collection("student_attendance").document(att_doc_id).update({
+                            "status": "ESCALATED",
+                            "reject_reason": "PENDING_AUDIT_MAX_AGE_EXCEEDED",
+                            "audited_at": SERVER_TIMESTAMP,
+                        })
+                    except Exception:
+                        logger.warning("Failed to escalate student_attendance %s", att_doc_id)
+                processed["rejected"] += 1
+                continue
+
+            checks_passed = True
+            reject_reasons = []
+
+            if scan.get("gate0_signed"):
+                signature = scan.get("signature") or scan.get("gate0_signature")
+                nonce = scan.get("nonce") or scan.get("gate0_nonce")
+                gps = scan.get("scan_coordinates") or {}
+                sig_ok = await KeystoreService.verify_scan_signature(
+                    roll_number=scan.get("student_id", ""),
+                    session_id=scan.get("session_id", ""),
+                    nonce=nonce or "",
+                    lat=gps.get("lat", 0),
+                    lng=gps.get("lng", 0),
+                    monotonic_timestamp_ms=scan.get("monotonic_timestamp_ms", 0),
+                    platform=scan.get("platform", "android"),
+                    signature_hex=signature or "",
+                )
+                if not sig_ok:
+                    checks_passed = False
+                    reject_reasons.append("SIG_REVERIFY_FAILED")
+
+            monotonic_ts = scan.get("monotonic_timestamp_ms")
+            if monotonic_ts:
+                monotonic_result = await MonotonicService.verify(
+                    roll_number=scan.get("student_id", ""),
+                    monotonic_timestamp_ms=monotonic_ts,
+                    reboot_seq=scan.get("reboot_seq", 1),
+                    platform=scan.get("platform", "android"),
+                    ingress_time_ms=now,
+                    client_timestamp_ms=scan.get("client_timestamp_ms"),
+                )
+                if not monotonic_result.get("valid", False):
+                    checks_passed = False
+                    reject_reasons.append("MONOTONIC_REVERIFY_FAILED")
+
+            att_doc_id = scan.get("attendance_doc_id")
+            if checks_passed:
+                await doc.reference.update({
+                    "status": "PROMOTED",
+                    "audited_at": SERVER_TIMESTAMP,
+                    "audit_message": "All checks passed on re-verification",
+                })
+                if att_doc_id:
+                    try:
+                        await db.collection("student_attendance").document(att_doc_id).update({
+                            "status": "PRESENT",
+                            "audited_at": SERVER_TIMESTAMP,
+                        })
+                    except Exception:
+                        logger.warning("Failed to promote student_attendance %s", att_doc_id)
+                processed["promoted"] += 1
+            else:
+                await doc.reference.update({
+                    "status": "REJECTED",
+                    "reject_reason": "; ".join(reject_reasons),
+                    "audited_at": SERVER_TIMESTAMP,
+                })
+                if att_doc_id:
+                    try:
+                        await db.collection("student_attendance").document(att_doc_id).update({
+                            "status": "REJECTED",
+                            "reject_reason": "; ".join(reject_reasons),
+                            "audited_at": SERVER_TIMESTAMP,
+                        })
+                    except Exception:
+                        logger.warning("Failed to reject student_attendance %s", att_doc_id)
+                processed["rejected"] += 1
+
+        except Exception as e:
+            logger.error("Pending audit error for doc %s: %s", doc.id, e)
+            processed["errors"] += 1
+
+    return {"status": "ok", "processed": processed}

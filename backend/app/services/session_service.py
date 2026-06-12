@@ -202,6 +202,10 @@ class SessionService:
         server_ts_ms = int(time.time() * 1000)
         server_time_iso = datetime.now(UTC).isoformat().replace("+00:00", "Z")
 
+        # WebSocket connection details for real-time attendance sync
+        from app.core.config import settings
+        ws_url = f"{settings.WS_BASE_URL}/ws/board?session_id={session_id}&token={access_token}"
+
         # RESOLUTION: Ensure we return the metadata from our SSoT (active_session_data)
         # to guarantee consistency between SmartBoard UI and App UIs.
         return {
@@ -216,6 +220,8 @@ class SessionService:
                 "faculty_name": active_session_data.get("faculty_name"),
                 "roster_count": active_session_data.get("expected_count", 0),
                 "access_token": access_token,
+                "websocket_url": ws_url,
+                "websocket_protocol": "v3.1",
                 "context_ids": {
                     "faculty_id": active_session_data.get("faculty_id"),
                     "subject_id": active_session_data.get("subject_id"),
@@ -572,7 +578,7 @@ class SessionService:
 
         # Reconcile any orphaned scans that arrived before this session was created
         try:
-            from app.services.pending_scans_service import PendingScansService
+            from app.services.attendance.pending_scans_service import PendingScansService
 
             pending_service = PendingScansService()
             reconciled = await pending_service.reconcile_session(session_id)
@@ -685,7 +691,7 @@ class SessionService:
 
         # Final reconciliation pass for any remaining orphaned scans
         try:
-            from app.services.pending_scans_service import PendingScansService
+            from app.services.attendance.pending_scans_service import PendingScansService
 
             pending_service = PendingScansService()
             reconciled = await pending_service.reconcile_session(session_id)
