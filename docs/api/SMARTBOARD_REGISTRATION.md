@@ -1,4 +1,7 @@
-# API Documentation: SmartBoard Hardware Registration (v3.2)
+# API Documentation: SmartBoard Hardware Registration (v3.2 — Legacy)
+
+> **⚠️ LEGACY DOCUMENT.** The current auth scheme uses **Firebase Bearer Tokens** (see `SMARTBOARD_AUTH_API.md`).  
+> The custom `board_access_token` + `X-Board-Fingerprint` flow below is still supported for backward compatibility but is no longer the recommended path.
 
 ## 1. Overview
 Every SmartBoard must be registered and bound to a specific classroom (`room_id`) using a Faculty-authorized OTP. This replaces simple MAC address tracking with a secure Hardware Fingerprinting model.

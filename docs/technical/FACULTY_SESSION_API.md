@@ -2,7 +2,7 @@
 
 ## Base URL
 ```
-https://api-dev.balaseetharamanjaneyulu.com/api/v1/faculty
+https://intelliattend.balaseetharamanjaneyulu.com/api/v1/faculty
 ```
 
 ## Authentication

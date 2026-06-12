@@ -1,31 +1,44 @@
-# 🐧 Linux Development Server Setup Guide
+# Linux Production Server Setup Guide
 
-This guide explains how to turn your Ubuntu Linux PC into a central development server for testing the **IntelliAttend** ecosystem (Mobile, SmartBoard, and Faculty apps).
-
----
-
-## 1. Prerequisites (What your Linux PC needs)
-*   **OS**: Ubuntu 22.04 LTS or 24.04 LTS (Recommended).
-*   **Network**: Connected to the **same WiFi/Router** as your Mobile and SmartBoard devices.
-*   **Access**: Sudo privileges (your user password).
+This document describes the **current** IntelliAttend production server setup running on the Linux PC.
 
 ---
 
-## 2. Initial PC Setup
-Open the terminal on your Ubuntu PC and run these commands to install the required tools:
+## Architecture Overview
 
-```bash
-# Update the system
-sudo apt update && sudo apt upgrade -y
+```
+Cloudflare Edge
+    │
+    ├── intelliattend.balaseetharamanjaneyulu.com  (Production)
+    │   └── Cloudflare Tunnel ───► localhost:8000
+    │
+    └── api-dev.balaseetharamanjaneyulu.com         (Development — Mac tunnel)
+        └── Cloudflare Tunnel ───► localhost:8000 (Mac)
 
-# Install Python, Venv, and Git
-sudo apt install -y python3-pip python3-venv git
+Linux Host (Docker Compose)
+    ├── spatial-auth-backend-prod  (FastAPI on :8000)
+    ├── redis-cache-prod          (Redis on :6379)
+    ├── glitchtip-prod            (Error tracking on :9000)
+    │   ├── glitchtip-postgres
+    │   └── glitchtip-redis
+    ├── loki-prod                 (Log aggregation on :3100)
+    ├── promtail-prod             (Log collector)
+    └── grafana-prod              (Dashboards on :3000)
 ```
 
 ---
 
-## 3. Clone the Repository
-On your Ubuntu PC, navigate to where you want the project (e.g., your Home folder) and clone the code:
+## Prerequisites
+
+- Ubuntu Linux PC (22.04 LTS or 24.04 LTS)
+- Docker & Docker Compose installed
+- Git
+- `cloudflared` installed and authenticated
+- Secrets: `.env` file + Firebase service account JSON
+
+---
+
+## 1. Clone the Repository
 
 ```bash
 git clone https://github.com/IntelliAttend/IntelliAttend-Server.git
@@ -34,98 +47,156 @@ cd IntelliAttend-Server
 
 ---
 
-## 4. Manual Transfer of Secrets 🔒
-**Stop!** Because we added `.env` and `intelliattend-*.json` to `.gitignore`, they are not on GitHub. You must manually move them from your Mac to your Linux PC.
+## 2. Transfer Secrets
 
-### Method A: Using a USB Drive
-1.  On your Mac, copy `.env` (from the `backend/` folder) and your `serviceAccountKey.json` to a USB drive.
-2.  Plug the USB into the Linux PC.
-3.  Copy them into the `IntelliAttend-Server/backend/` folder on the Linux PC.
+Copy these files from the Mac into `IntelliAttend-Server/backend/`:
 
-### Method B: Using Secure Copy (Terminal)
-If both PCs are on the same WiFi, run this from your **Mac terminal**:
+| File | Purpose |
+|------|---------|
+| `backend/.env` | Environment variables (CORS, JWT, Firebase config) |
+| `backend/firebase-credentials.json` | Firebase service account key |
+| `config/serviceAccountKey.json` | Legacy Firebase credentials (some scripts) |
+
+---
+
+## 3. Start the Stack
+
 ```bash
-# Replace 'user' and 'ip' with your Ubuntu username and IP
-# scp backend/.env user@ubuntu-ip:~/IntelliAttend-Server/backend/
-# scp backend/your-service-key.json user@ubuntu-ip:~/IntelliAttend-Server/backend/
+docker compose -f docker-compose.prod.yml up -d
+```
+
+This starts all services defined in `docker-compose.prod.yml`:
+- **redis-cache-prod** — Redis with append-only persistence (256 MB max)
+- **spatial-auth-backend-prod** — FastAPI backend (Uvicorn, port 8000)
+- **glitchtip-prod** — Self-hosted Sentry-compatible error tracking (port 9000)
+- **loki-prod** — Log aggregation (port 3100)
+- **promtail-prod** — Container log scraper
+- **grafana-prod** — Metrics & log dashboards (port 3000)
+
+### Rebuild a single service after code changes
+
+```bash
+docker compose -f docker-compose.prod.yml up -d --build spatial-auth-backend
+```
+
+### View logs
+
+```bash
+docker compose -f docker-compose.prod.yml logs -f spatial-auth-backend
 ```
 
 ---
 
-## 5. Backend Environment Setup
-On the Linux PC terminal:
+## 4. Cloudflare Tunnel
+
+The server is exposed via the **intelliattend** Cloudflare tunnel, which routes:
+
+| Domain | Tunnel | Service |
+|--------|--------|---------|
+| `intelliattend.balaseetharamanjaneyulu.com` | `intelliattend` | `http://localhost:8000` |
+| `api-dev.balaseetharamanjaneyulu.com` | `intelliattend` | `http://localhost:8000` |
+
+### Config file (`~/.cloudflared/config.yml`):
+
+```yaml
+tunnel: intelliattend
+credentials-file: /home/<user>/.cloudflared/<uuid>.json
+
+ingress:
+  - hostname: intelliattend.balaseetharamanjaneyulu.com
+    service: http://localhost:8000
+  - hostname: api-dev.balaseetharamanjaneyulu.com
+    service: http://localhost:8000
+  - service: http_status:404
+```
+
+### Tunnel commands
 
 ```bash
-cd backend
+# Restart
+cloudflared tunnel restart intelliattend
 
-# Create virtual environment
-python3 -m venv venv
+# Check status
+cloudflared tunnel info intelliattend
 
-# Activate it
-source venv/bin/activate
-
-# Install dependencies
-pip install -r requirements.txt
+# Verify endpoint
+curl -I https://intelliattend.balaseetharamanjaneyulu.com/api/v1/health
 ```
 
 ---
 
-## 6. Networking & Firewall 🌐
-For your Mobile and SmartBoard to talk to this server, you must allow traffic through the Ubuntu firewall.
+## 5. Environment Configuration
+
+The backend reads configuration from `backend/.env`. Key variables:
+
+| Variable | Value (Production) |
+|----------|-------------------|
+| `ENVIRONMENT` | `production` |
+| `DEBUG` | `False` |
+| `REDIS_URL` | `redis://redis-cache:6379/0` |
+| `GLITCHTIP_DSN` | `http://glitchtip-prod:8000/1` |
+| `CORS_ORIGINS` | Includes `https://intelliattend.balaseetharamanjaneyulu.com` |
+
+Note: Docker Compose overrides `ENVIRONMENT` and `REDIS_URL` via `environment` block in docker-compose.prod.yml. The `.env` file provides the rest.
+
+---
+
+## 6. Monitoring Stack
+
+### Grafana
+- URL: `http://<linux-ip>:3000`
+- Default login: `admin` / `admin`
+- Pre-configured dashboards:
+  - Server health (system CPU, memory, active connections, request latency)
+- Datasources: Loki (logs), Prometheus (metrics)
+- Alert rules configured for high latency, error rate, low disk
+
+### Loki + Promtail
+- Scrapes Docker container logs automatically
+- Each log line tagged with container name, service name
+
+### GlitchTip (Error Tracking)
+- URL: `http://<linux-ip>:9000`
+- Captures all unhandled exceptions with trace context
+- Backend sends errors via `GLITCHTIP_DSN` environment variable
+
+### Prometheus
+- Scrapes `/metrics` endpoint on the backend every 15s
+- Collects: request count, latency histograms, active websockets, system CPU/RAM
+
+---
+
+## 7. Common Operations
 
 ```bash
-# Allow port 8000
-sudo ufw allow 8000/tcp
+# Full stack restart
+docker compose -f docker-compose.prod.yml down
+docker compose -f docker-compose.prod.yml up -d
 
-# Find your Ubuntu Local IP Address
-hostname -I
+# Check container health
+docker ps --filter "name=prod"
+
+# View all logs
+docker compose -f docker-compose.prod.yml logs -f
+
+# Update code and rebuild
+git pull
+docker compose -f docker-compose.prod.yml up -d --build spatial-auth-backend
+
+# Access backend shell
+docker exec -it spatial-auth-backend-prod /bin/bash
 ```
-*Take note of the IP address (usually looks like `192.168.x.x`).*
 
 ---
 
-## 7. Start the Server
-Run the server tied to your local IP address so other devices can reach it:
+## 8. URLs Summary
 
-```bash
-uvicorn main:app --host 0.0.0.0 --port 8000
-```
-
----
-
-## 8. Connecting your Devices
-In your Mobile App or SmartBoard configuration:
-*   **Old**: `http://localhost:8000`
-*   **New**: `http://<YOUR_UBUNTU_IP>:8000` (e.g., `http://192.168.1.15:8000`)
-
----
-
-## 🚀 Pro Tip: Run in Background
-To keep the server running even if you close the terminal, use **Screen**:
-1. Run `screen -S backend`.
-2. Run the `uvicorn` command.
-3. Press `Ctrl+A` then `D` to detach.
-4. To go back, run `screen -r backend`.
-
----
-
-## 9. Secure Public Access (Optional but Recommended) 🌐
-To use a domain like `api.intelliattend.balaseetharamanjaneyulu.com` instead of a local IP, use a **Cloudflare Tunnel**. This eliminates the need for port forwarding.
-
-1.  **Install Cloudflared**:
-    ```bash
-    curl -L --output cloudflared.deb https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64.deb
-    sudo dpkg -i cloudflared.deb
-    ```
-2.  **Authenticate**:
-    ```bash
-    cloudflared tunnel login
-    ```
-3.  **Create & Run Tunnel**:
-    ```bash
-    cloudflared tunnel create intelliattend
-    # Route your domain (e.g., api.intelliattend.balaseetharamanjaneyulu.com)
-    # in your Cloudflare Dashboard to point to localhost:8000
-    cloudflared tunnel run intelliattend
-    ```
-4.  **Update Config**: Ensure `backend/.env` has `BASE_URL=https://api.intelliattend.balaseetharamanjaneyulu.com`.
+| Service | URL | Internal Port |
+|---------|-----|---------------|
+| API (Production) | `https://intelliattend.balaseetharamanjaneyulu.com` | 8000 |
+| API (Dev) | `https://api-dev.balaseetharamanjaneyulu.com` | 8000 |
+| Grafana | `http://<linux-ip>:3000` | 3000 |
+| GlitchTip | `http://<linux-ip>:9000` | 9000 |
+| Redis | `redis://redis-cache:6379` | 6379 |
+| Loki | `http://<linux-ip>:3100` | 3100 |
+| OpenAPI Docs | `https://intelliattend.balaseetharamanjaneyulu.com/docs` | 8000 |

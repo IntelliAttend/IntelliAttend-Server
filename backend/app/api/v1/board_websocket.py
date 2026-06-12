@@ -41,8 +41,9 @@ async def board_websocket_endpoint(websocket: WebSocket):
         await websocket.close(code=1008, reason=f"Auth failed: {str(e)}")
         return
 
-    # 2. Connect via global manager
-    await manager.connect(websocket, session_id)
+    # 2. Connect via global manager (room format: "session_{session_id}")
+    #    All WS broadcasters use f"session_{session_id}" as the room ID.
+    await manager.connect(websocket, f"session_{session_id}")
     logger.info(f"SmartBoard linked to session {session_id} via v3.1 WebSocket")
 
     try:

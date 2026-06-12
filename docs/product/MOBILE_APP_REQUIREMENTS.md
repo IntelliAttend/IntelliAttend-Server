@@ -87,7 +87,7 @@ The project **will not build** without the Firebase configuration file.
 ### 2. API Configuration
 The API URL is configured via `buildConfigField`.
 -   **Debug:** `https://api-dev.balaseetharamanjaneyulu.com`
--   **Release:** `https://api.intelliattend.app`
+-   **Release:** `https://intelliattend.balaseetharamanjaneyulu.com`
 -   *To change this locally, edit `mobile-app/app/build.gradle.kts` inside the `defaultConfig` or `buildTypes` block.*
 
 ### 3. Physical Device Recommended

@@ -477,4 +477,4 @@ service cloud.firestore {
 
 ## Contact
 
-For database questions: See `/docs/CONTRIBUTING.md`
+For database questions: See [CONTRIBUTING.md](../../CONTRIBUTING.md)

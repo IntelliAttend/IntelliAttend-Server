@@ -9,8 +9,8 @@ This feature ensures that whenever a student registers their device or logs into
 ## 2. Impacted Endpoints
 
 ### 2.1 Authentication & Registration (auth.py)
-*   **Endpoint**: `POST /api/v1/auth/device-registration/complete`
-*   **Description**: Final step of the Magic Link device binding flow.
+*   **Endpoint**: `POST /api/v1/auth/student/register/complete` (and `POST /api/v1/student/register/complete`)
+*   **Description**: Final step of the OTP-based device binding flow.
 *   **Addition**: Added a `profile` field containing the result of `StudentService.get_full_profile()`.
 
 ### 2.2 Student Registration (student.py)

@@ -207,6 +207,53 @@ service cloud.firestore {
 
 ---
 
+---
+
+## 📤 Offline Sync Resolution Engine
+
+Handles scans that arrive out of order — e.g. a student's offline scan syncs before the faculty's session seed reaches the server.
+
+### Flow
+
+```mermaid
+graph TD
+    A[Mobile Clients] -->|202 Accepted| B[Ingestion Layer]
+    B -->|Immediate Write| C[Sync Queue - Firestore]
+    C -->|Pull| D[Resolution Worker]
+    D -->|Match Seed| E[Master DB]
+    D -->|Validate Scan| E
+    D -->|Orphaned?| F[Pending Offline Scans]
+    D -->|Rooted Device?| G[Anomaly Service]
+```
+
+### Ingestion Endpoints
+
+| Endpoint | Payload | Purpose |
+|----------|---------|---------|
+| `POST /api/v1/sync/submit` | Batch of offline scans | 202 Accepted with `Accept-Token` |
+| `POST /api/v1/sync/{token}/status` | — | Poll resolution status |
+| `POST /api/v1/student/mark-attendance` | Single live scan | Normal live flow |
+
+### Key Implementation Details
+
+- **Queue**: `sync_ingestion_queue` Firestore collection — persistent, atomic
+- **Resolution**: `ResolutionService` accepts ended sessions if scan occurred while active (within max offline delay, default 1 hour)
+- **Pending Scans**: If no session exists yet, scan goes to `pending_offline_scans` collection with 24h TTL
+- **Reconciliation**: A background worker or Firestore trigger resolves pending scans when the session seed arrives
+- **Dead Letter Queue**: Malformed payloads routed to `resolution_audit_log` for forensic review
+
+### Source Files
+
+| File | Responsibility |
+|------|----------------|
+| `app/api/v1/sync.py` | Offline sync endpoints |
+| `app/services/resolution_service.py` | Resolution business logic |
+| `app/repositories/resolution_repository.py` | Queue management |
+| `app/services/pending_scans_service.py` | Orphaned scan handling |
+| `app/repositories/pending_scans_repository.py` | Pending scan persistence |
+
+---
+
 ## 📝 Version History
 
 | Version | Date | Changes |
@@ -214,6 +261,7 @@ service cloud.firestore {
 | v3.2 | 2024 | Initial hybrid architecture definition |
 | v4.0 | 2025 | Firebase Auth optimization, repository pattern |
 | v5.0 | 2026 | State vs Compute separation, lazy loading, token caching |
+| v5.1 | 2026 | Offline Sync Resolution Engine added |
 
 ---
 

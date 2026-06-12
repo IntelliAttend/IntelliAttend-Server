@@ -358,5 +358,4 @@ See `FIRESTORE_LISTENER_SPEC.md` Section 2 (Live Trust Ring) for the attendance 
 - `app/services/token_rotation_scheduler.py` — Background scheduler for every-5s token rotation
 - `app/api/v1/board.py` — SmartBoard endpoints (preflight, session initiate, context sync)
 - `app/api/v1/ignition.py` — Ignition endpoints (request, activate)
-- `docs/TOKEN_ROTATION_FIRESTORE_LISTENER.md` — SmartBoard token listener implementation
-- `docs/FIRESTORE_LISTENER_SPEC.md` — All Firestore listener specs (trust ring, ghost class, etc.)
+- `docs/technical/FIRESTORE_LISTENER_SPEC.md` — All Firestore listener specs (trust ring, ghost class, etc.)

@@ -1,340 +1,133 @@
-# 🧩 IntelliAttend — Complete Tech Stack File
+# IntelliAttend — Tech Stack
 
 ---
 
-## 1️⃣ OVERALL ARCHITECTURE STYLE
+## Architecture Style
 
-**Architecture Type:**
-👉 **Cloud-native, multi-tenant SaaS, event-driven**
+**Cloud-native, multi-tenant SaaS, event-driven**
 
-**Core Principles:**
-
-* Zero-trust security
-* Tenant isolation
-* Real-time systems
-* Mobile-first
-* Fail-safe design
+Core principles: zero-trust security, tenant isolation, mobile-first, fail-safe design.
 
 ---
 
-## 2️⃣ FRONTEND STACK
+## Frontend Stack
 
-### 📱 Student Mobile App
+### Student Mobile App
 
-**Platform**
+**Platform:** Android (Primary), iOS (Phase 2)  
+**Framework:** Flutter  
+**Key APIs:** Camera, GPS/Location, Biometric (local_auth), Google Play Integrity  
+**Security:** Device integrity check, biometric auth, root/emulator detection
 
-* Android (Primary)
-* iOS (Phase 2)
+### Faculty Mobile App
 
-**Tech**
+**Platform:** Android / iOS  
+**Framework:** Flutter  
+**Key features:** Session initiation, OTP generation, live attendance view
 
-* Flutter (recommended) **OR** React Native
-* Camera API
-* Bluetooth LE API
-* Wi-Fi Scanner API
-* GPS / Location Services
+### SmartBoard Web App
 
-**Security**
+**Platform:** Web (Chrome / Edge kiosk mode)  
+**Framework:** Vanilla JavaScript (ES6+) + HTML5 Canvas  
+**Communication:** WebSocket client (`/ws/board/{room_id}`)  
+**Purpose:** Display rotating QR (pushed every 5s via WebSocket), live seating grid
 
-* Device integrity check (Play Integrity)
-* Biometric auth
-* Root / emulator detection
+### Admin Dashboards
 
----
-
-### 📱 Faculty Mobile App
-
-**Platform**
-
-* Android / iOS
-
-**Tech**
-
-* Flutter / React Native
-* Secure session initiation
-* OTP generation UI
-* Live attendance view
+**Framework:** Vanilla JavaScript (ES6+) + HTML5 CSS3  
+**Roles:** Super Admin (full system control), College Admin (per-college management)
 
 ---
 
-### 🖥️ SmartBoard Web App
+## Backend Stack
 
-**Platform**
+### Core Backend
 
-* Web (Chrome / Edge kiosk mode)
+**Runtime:** Python 3.11+ (FastAPI)  
+**Server:** Uvicorn (production via Docker Compose, `--workers 4`)  
+**Patterns:** Layered Architecture with Repository Pattern, RBAC, Dependency Injection
 
-**Tech**
+**Key components:**
+| Service | Path | Responsibility |
+|---------|------|----------------|
+| Auth Service | `services/auth/` | Registration, login, OTP, device binding |
+| Attendance | `services/attendance/` | Trust scoring, scan validation, pending audit |
+| Academic | `services/academic/` | Timetable hydration, schedule lookup |
+| Monitoring | `services/monitoring/` | Redis warming cron, health checks |
 
-* React.js / Next.js
-* WebSocket client
-* QR rendering (Canvas / SVG)
-* Full-screen kiosk mode
+### Real-Time Engine
 
-**Purpose**
-
-* Display rotating QR
-* Live seating grid
-* Visual attendance feedback
-
----
-
-### 🧑💼 Admin Dashboards (Web)
-
-#### Super Admin Dashboard
-
-* React.js + TypeScript
-* Role-based routing
-* Feature flags
-* System analytics
-
-#### College Admin Dashboard
-
-* React.js
-* Reports & exports
-* Academic config UI
+| Tech | Purpose |
+|------|---------|
+| WebSockets (`/ws/`) | QR rotation push (every 5s), live broadcast to SmartBoards |
+| Redis Pub/Sub | WebSocket backplane for multi-worker broadcast |
+| Firestore listeners | Seating grid updates, session status changes (client-side) |
 
 ---
 
-## 3️⃣ BACKEND STACK (THE NEXUS 🧠)
+## Authentication & Identity
 
-### 🔥 Core Backend
+| Layer | Technology |
+|-------|------------|
+| Identity Provider | Firebase Authentication |
+| Session Auth | JWT (short-lived) + Firebase ID tokens |
+| Device Trust | Device fingerprint (SHA-256), Play Integrity (fail-open) |
+| RBAC | `role_checker` dependency on every protected route |
 
-**Runtime**
-
-* Python (FastAPI) **[ACTIVE]**
-* Node.js (Legacy / Transitioning)
-  *(or Firebase Cloud Functions for v1)*
-
-**Responsibilities**
-
-* Session orchestration
-* Token generation
-* Validation engine
-* RBAC enforcement
-* Fraud detection hooks
+**Roles:** Super Admin → College Admin → Faculty → Student
 
 ---
 
-### 🔄 Real-Time Engine
+## Database & Storage
 
-**Tech**
+| System | Purpose |
+|--------|---------|
+| Firestore | Primary database — sessions, attendance, users, profiles, audit logs |
+| Redis | Fast cache — session seeds, device rosters, TOTP validation, timetable cache |
+| Cloud Storage | Student photos, faculty images, reports (PDF/CSV) |
 
-* WebSockets
-* Firebase real-time listeners
-
-**Used For**
-
-* QR rotation sync
-* Live seating grid
-* Session heartbeat
+**Redis-first reads:** Timetable hydration at 8:30 AM IST daily via `WarmingService`. Firestore fallback on cache miss.
 
 ---
 
-## 4️⃣ AUTHENTICATION & IDENTITY
+## Deployment & Infrastructure
 
-### 🔐 Authentication
+### Production (Current)
 
-* Firebase Authentication
-* JWT (short-lived)
-* Refresh token strategy
+| Component | Technology |
+|-----------|------------|
+| Host | Linux PC (Ubuntu 24.04), Docker Compose |
+| Exposure | Cloudflare tunnel (`intelliattend` → `localhost:8000`) |
+| Backend container | Python FastAPI + Uvicorn (4 workers) |
+| Cache | Redis container (sidecar) |
+| Monitoring | Prometheus + Grafana + Loki + Promtail + GlitchTip (self-hosted Docker) |
+| Domain | `intelliattend.balaseetharamanjaneyulu.com` |
 
-**Users**
+### CI/CD
 
-* Super Admin
-* College Admin
-* Faculty
-* Student
-
----
-
-### 🔐 Device & App Trust
-
-* Google Play Integrity API
-* Hardware-backed attestation
-* App authenticity verification
+- **Current:** Manual `git pull` + `docker compose up -d --build` on Linux server
+- **Future:** GitHub Actions workflows exist (`deploy-backend.yml`, `deploy-presence.yml`) targeting GCP Cloud Run (blocked by missing secrets)
 
 ---
 
-## 5️⃣ DATABASE & STORAGE
+## Monitoring & Observability
 
-### 🗄️ Primary Database
-
-**Cloud Firestore**
-
-**Why**
-
-* Structured documents
-* Real-time updates
-* Horizontal scalability
-* Strong querying for sessions
-
-**Stores**
-
-* Tenants (colleges)
-* Users & roles
-* Sessions
-* Attendance records
-* Room metadata
-* Audit logs (metadata)
+| Tool | Role |
+|------|------|
+| Prometheus | Metrics collection (request count, latency, active WebSockets, CPU/RAM) |
+| Grafana | Dashboards (port 3000) |
+| Loki + Promtail | Docker log aggregation |
+| GlitchTip | Error tracking (Sentry-compatible, port 9000) |
+| Jaeger | Distributed tracing |
 
 ---
 
-### 📦 File Storage
+## Key Security Features
 
-**Cloud Storage**
-
-* Student photos
-* Faculty images
-* Reports (PDF/CSV)
-
----
-
-### 🧾 Logs & Audit Storage
-
-* Append-only collections
-* Versioned config snapshots
-* Immutable records
-
----
-
-## 6️⃣ LOCATION & PROXIMITY STACK
-
-### 📍 GPS
-
-* Native OS location services
-* Accuracy threshold enforcement
-* Cluster averaging
-
----
-
-### 📡 Wi-Fi
-
-* BSSID fingerprinting
-* Signal strength validation
-* Anti-hotspot detection
-
----
-
-### 📶 BLE
-
-* BLE beacons
-* UUID + RSSI range
-* Room-level proximity validation
-
----
-
-## 7️⃣ SECURITY & FRAUD PREVENTION
-
-### 🔒 Anti-Fraud Layers
-
-* Rotating QR (5s)
-* Token expiration
-* BLE + Wi-Fi + GPS triangulation
-* Device integrity checks
-* Multi-device detection
-
----
-
-### 🛡️ Platform Security
-
-* RBAC engine
-* MFA for admins
-* IP allow-listing (Super Admin)
-* Rate limiting
-* Feature locks
-
----
-
-## 8️⃣ NOTIFICATION & MESSAGING
-
-### 🔔 Push Notifications
-
-* Firebase Cloud Messaging (FCM)
-
-**Used For**
-
-* Session start alerts
-* Attendance confirmations
-* Admin alerts
-* Incident notifications
-
----
-
-## 9️⃣ ANALYTICS & MONITORING
-
-### 📊 Analytics
-
-* Firebase Analytics
-* Custom event tracking
-* Attendance success rate
-* Fraud indicators
-
----
-
-### 🩺 System Monitoring
-
-* Cloud Logging
-* Error reporting
-* Latency tracking
-* SmartBoard health
-
----
-
-## 🔁 10️⃣ DEVOPS & DEPLOYMENT
-
-### ☁️ Cloud Platform
-
-* Google Cloud Platform (GCP)
-
-### 🚀 Deployment
-
-* Firebase Hosting (web)
-* Cloud Functions / Cloud Run (backend)
-* CI/CD via GitHub Actions
-
----
-
-### 🔁 Environment Separation
-
-* Development
-* Staging
-* Production
-
----
-
-## 11️⃣ ROLE–TECH MAPPING (VERY IMPORTANT)
-
-| Role                | Tech Interaction                  |
-| ------------------- | --------------------------------- |
-| Super Admin         | Dashboard, Config Engine, Logs    |
-| Infrastructure Mode | Provisioning App, BLE, Wi-Fi, GPS |
-| College Admin       | Web Dashboard, Reports            |
-| Faculty             | Mobile App, SmartBoard            |
-| Student             | Mobile App, Sensors               |
-
----
-
-## 12️⃣ FUTURE TECH (ROADMAP)
-
-* AI-based fraud scoring
-* Edge QR rendering fallback
-* Offline attendance buffering
-* iOS Secure Enclave integration
-* Compliance certification tooling
-
----
-
-## 🧠 FINAL TECH TRUTH
-
-> **Your tech stack matches your architecture decisions.**
-> There is **no mismatch**, no shortcut, no hack.
-
-This stack:
-
-* Scales
-* Secures
-* Explains itself
-* Impresses reviewers
-* Survives real usage
-
----
+- Rotating QR (pushed every 5s via WebSocket, HMAC-SHA256)
+- TOTP with asymmetric window (client 3s, server 10s)
+- Device binding via SHA-256 fingerprint
+- GPS geofencing (default 50m radius)
+- Nonce-based replay protection
+- RBAC on every protected route
+- Audit logging for all sensitive operations

@@ -121,7 +121,8 @@ There are two distinct paths:
 
 | Item | Value |
 |---|---|
-| Base URL | `https://api-dev.balaseetharamanjaneyulu.com` |
+| Base URL (Production) | `https://intelliattend.balaseetharamanjaneyulu.com` |
+| Base URL (Development) | `https://api-dev.balaseetharamanjaneyulu.com` |
 | Domain Allowed | `@mrcet.ac.in` only |
 
 ### Common Headers

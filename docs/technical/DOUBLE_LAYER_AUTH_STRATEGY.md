@@ -26,18 +26,18 @@ We split security into two distinct layers to maximize performance and prevent "
 ### A. The "Device Binding" Handshake (First-Time Registration)
 Used to "marry" a physical phone to a specific university account.
 1.  **Login:** User logs in via Layer 1 (Firebase Auth).
-2.  **Challenge:** App calls Python `/api/v1/registration/initiate`.
+2.  **Challenge:** App calls Python `POST /api/v1/auth/student/register/initiate`.
 3.  **OTP:** Python sends a 6-digit PIN to the user's university email.
-4.  **Verification:** User enters the PIN. Python verifies it and **permanently locks** the phone's Hardware ID to that account in the `faculty` collection.
+4.  **Verification:** User enters the PIN. Python verifies it via `POST /api/v1/auth/student/register/verify` and **permanently locks** the phone's Hardware ID to that account in the `users` collection.
 5.  **Result:** The account is now "LOCKED" to that phone. Even if someone has the password, they cannot log in on a different device.
 
 ### B. The "SmartBoard" Handshake (Classroom Presence)
 Used at the start of every lecture to prove the professor is in the room.
 1.  **Request:** Professor hits "Start Class" on the mobile app.
 2.  **Validation:** Python checks GPS (Is the professor in Room 101?) and Device ID (Is this the registered phone?).
-3.  **OTP Generation:** Python generates a 4-digit TOTP and writes it to a hidden, backend-only Firestore doc.
+3.  **OTP Generation:** Python generates a 6-digit OTP and writes it to a hidden, backend-only Firestore doc.
 4.  **Entry:** Professor types the OTP into the SmartBoard UI.
-5.  **Verification:** SmartBoard calls Python `/api/v1/session/verify-otp`.
+5.  **Verification:** SmartBoard calls Python `POST /api/v1/board/session/initiate` with the OTP.
 6.  **The "Reactive" Result:** Python marks the session as `LIVE`. The SmartBoard UI **instantly reacts** via Firestore Stream and displays the QR Code.
 
 ---

@@ -71,20 +71,16 @@ FastAPI + Firestore backend for campus geospatial attendance with **Redis-first 
 | [Timetable Normalization](technical/timetable-normalization.md) | Normalized timetable schema (`timetable_assignments` + `slot_definitions`) |
 | [Firestore Rules](technical/firestore_security_rules.md) | Security rules for Firestore collections |
 | [Firestore Listener Spec](technical/FIRESTORE_LISTENER_SPEC.md) | Real-time Firestore listener design |
-| [Client Protocols](technical/CLIENT_COMMUNICATION_PROTOCOLS.md) | Board-to-server communication protocols |
 | [Zero Trust Device](technical/ZERO_TRUST_DEVICE_SECURITY.md) | Hardware binding, device fingerprinting |
 | [IDOR Authorization](technical/IDOR_SECURITY_AUTHORIZATION_LAYER.md) | Anti-IDOR security layer |
 | [Double Layer Auth](technical/DOUBLE_LAYER_AUTH_STRATEGY.md) | Two-factor auth strategy |
-| [SmartBoard Integration Contract](technical/SMARTBOARD_INTEGRATION_CONTRACT_v3.md) | Board-server API contract |
-| [SmartBoard Server Protocol](technical/SMARTBOARD_SERVER_PROTOCOL.md) | Server-side protocol handling |
+| [SmartBoard Integration Contract v3](technical/SMARTBOARD_INTEGRATION_CONTRACT_v3.md) | Board-server API contract |
 
 
 ### Database
 | Doc | Description |
 |-----|-------------|
 | [Overview](database/DATABASE.md) | Firestore collections and schemas |
-| [Architecture](database/DATABASE_ARCHITECTURE.md) | Data model design decisions |
-| [Migration Guide](database/DATABASE_MIGRATION.md) | Migration procedures |
 | [Firebase Setup](database/FIREBASE_SETUP.md) | Firebase project configuration |
 
 ### Admin

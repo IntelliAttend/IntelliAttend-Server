@@ -7,13 +7,13 @@ This document outlines the finalized approach for Student and Faculty identity m
 ## 1. Registration (REST + API-Driven)
 **Purpose**: To verify student identity via college email and permanently bind the account to a specific physical device (Zero-Trust).
 
-*   **Step 1: Initiation** (`POST /student/register/initiate`)
+*   **Step 1: Initiation** (`POST /api/v1/auth/student/register/initiate`)
     *   Student submits their Roll Number.
     *   Server generates a 6-digit PIN and sends it to the registered college email (`rollnumber@mrcet.ac.in`).
-*   **Step 2: Verification** (`POST /student/register/verify`)
+*   **Step 2: Verification** (`POST /api/v1/auth/student/register/verify`)
     *   Student submits the PIN.
     *   Server verifies the PIN and creates a temporary "Verified" gate in Firestore.
-*   **Step 3: Completion** (`POST /student/register/complete`)
+*   **Step 3: Completion** (`POST /api/v1/auth/student/register/complete`)
     *   Student sets their password and shares **Hardware Metadata** (Device ID, Brand, Model, OS, Play Integrity status).
     *   Server saves this hardware fingerprint to both the `users` and `students` (or `faculty`) collections.
     *   Account status is marked as `ACTIVE`.
@@ -61,8 +61,10 @@ This document outlines the finalized approach for Student and Faculty identity m
     2.  **Machine GUID** (Windows Install ID)
     3.  **Processor ID** (CPU Silicon ID)
 *   **Protocol**:
-    1.  **Registration** (`POST /board/register`): The installer binds the classroom (e.g., `4209`) to the SHA-256 fingerprint.
-    2.  **Handshake** (`POST /board/session/initiate`): Every request MUST include the `X-Board-MAC` header containing the fingerprint.
-    3.  **Verification**: The backend (FastAPI) uses a `verify_board_signature` dependency to lookup the fingerprint in the `smartboards` collection. If the device is not registered or is in the wrong room, the request is rejected with a **403 Forbidden**.
+    1.  **Registration** (`POST /api/v1/board/register`): The installer binds the classroom (e.g., `4209`) to the SHA-256 fingerprint.
+    2.  **Handshake** (`POST /api/v1/board/session/initiate`): The board authenticates via `Authorization: Bearer <Firebase ID Token>` (recommended) or legacy `X-Board-MAC` header with the fingerprint.
+    3.  **Verification**: The backend (FastAPI) uses a `verify_board_signature` dependency (legacy) or Firebase token verification (recommended) to lookup the fingerprint in the `smartboards` collection. If the device is not registered or is in the wrong room, the request is rejected with a **403 Forbidden**.
+
+> **Note:** The legacy `X-Board-MAC` header auth and the Firebase Bearer token auth coexist. New SmartBoard deployments should use Firebase auth exclusively (see `SMARTBOARD_AUTH_API.md`).
 
 ---

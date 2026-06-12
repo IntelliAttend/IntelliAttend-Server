@@ -14,40 +14,42 @@ sequenceDiagram
     participant S as Student (Mobile App)
 
     Note over SA, BE: 1. Setup Phase (REST)
-    SA->>BE: Register new College/Tenant
+    SA->>BE: Register College, config rules
     CA->>BE: Configure Depts, Faculty, Students
     CA->>BE: Provision Infrastructure (Wi-Fi, BLE)
 
-    Note over F, BE: 2. Session Initiation (REST + WebSocket)
-    F->>BE: Start Class Session (POST /faculty/start_session)
-    BE-->>BE: 1. Generate OTP & Secret
+    Note over F, BE: 2. Session Initiation (REST + Redis hydration)
+    F->>BE: Start Session (POST /api/v1/faculty/start_session)
+    BE-->>BE: 1. Generate OTP & session_secret
     BE-->>BE: 2. Set status: ACTIVE in Firestore
-    BE-->>BE: 3. Hydrate Redis (Secrets/Roster)
-    BE-->>F: Return OTP (Phase 1)
-    
-    Note over S, BE: 3. Instant Scanning (Parallel Flow)
-    S->>S: Firestore Listener detects status: ACTIVE
-    S->>S: Enable "Swipe to Scan" Slider
-    S->>SB: Scans QR Code (from SB standby or active)
-    
-    Note over F, SB: 4. Finalization Gate
-    F->>SB: Enter OTP on SmartBoard
-    SB->>BE: POST /session/activate (Phase 2)
-    BE-->>BE: 1. Audit Faculty Presence
-    BE-->>BE: 2. Bind hardware_id
-    BE-->>SB: Return Session Meta & Full Secret
+    BE-->>BE: 3. Hydrate Redis (session seed, device roster)
+    BE-->>F: Return OTP + session_id
 
-    Note over S, BE: 4. Verification Flow (REST)
-    S->>SB: Scans QR Code
-    S->>S: Collects GPS, Wi-Fi, BLE signals
-    S->>BE: Submit Attendance Packet (Scan + Sensors)
-    BE->>BE: Run Trust Engine (Score-based)
-    BE-->>S: Return Result (Accept/Reject)
+    Note over S, BE: 3. Background Ready
+    S->>S: Firestore listener catches session ACTIVE
+    S->>S: Enable "Swipe to Scan" slider
+    
+    Note over F, SB: 4. SmartBoard Binding
+    F->>SB: Enter OTP on SmartBoard UI
+    SB->>BE: POST /api/v1/board/session/initiate
+    BE-->>BE: 1. Verify OTP, bind room_hardware_id
+    BE-->>SB: Return session_secret + room metadata
+    
+    Note over SB: 5. QR Generation (local, WebSocket-pushed update every 5s)
+    SB->>SB: Generate HMAC-SHA256 TOTP from session_secret
+    SB-->>SB: Display rotating QR on projector
+    
+    Note over S, BE: 6. Scan & Verify (REST)
+    S->>SB: Scans QR code
+    S->>S: Collect GPS, Wi-Fi BSSID, device fingerprint
+    S->>BE: POST /api/v1/student/mark-attendance
+    BE->>BE: Run Trust Engine (TOTP valid + GPS proximity + device match)
+    BE-->>S: 200 OK / 4xx error
 
-    Note over BE, SB: 5. Real-Time Feedback (Firestore Sync)
-    BE->>BE: Update Firestore Seating Grid
-    BE-->>SB: Live Update (Student seat turns GREEN)
-    BE-->>F: Live Update Dashboard
+    Note over BE, SB: 7. Real-Time Feedback (Firestore + WebSocket)
+    BE->>BE: Update Firestore ActiveSessions/{id}/attendees
+    BE-->>SB: WebSocket broadcast: seat turns green
+    BE-->>F: Firestore listener: live dashboard counter ticks
 ```
 
 ## 🛠️ Communication Channels & Protocols
@@ -57,20 +59,31 @@ sequenceDiagram
 *   **Protocol:** HTTPS / JSON.
 *   **Example:** When a College Admin adds a student, or a Super Admin views platform logs.
 
-### 2. WebSockets (Live Data Stream)
+### 2. Redis Cache (Low-Latency Data)
+*   **Used By:** Backend internally.
+*   **Protocol:** Redis protocol over TCP.
+*   **Purpose:**
+    *   **Session Seeds:** Stored in Redis on session ignition, TTL = session duration.
+    *   **Device Rosters:** `devices:{session_id}` hash maps firebase_uid → device_fingerprint.
+    *   **TOTP Validation:** QR tokens validated against Redis-stored seed, no Firestore read needed.
+    *   **Daily Hydration:** `WarmingService` pre-loads timetable at 8:30 AM IST daily.
+
+### 3. WebSockets (Live QR Push)
 *   **Used By:** SmartBoard ↔ Backend.
-*   **Protocol:** WSS (Secure WebSockets).
+*   **Protocol:** WSS at `/ws/board/{room_id}`.
 *   **Purpose:**
-    *   **QR Rotation:** The backend "pushes" a new token every 5 seconds. This is more efficient than the SmartBoard "asking" for a token every 5 seconds.
-    *   **Low Latency:** Ensures the QR code on the screen never stays valid for more than the rotation window.
+    *   **QR Rotation:** Server pushes a new TOTP token every 5 seconds. SmartBoard renders it as QR.
+    *   **Attendance Broadcast:** Server broadcasts seat status updates to SmartBoard via Redis Pub/Sub backplane.
+    *   **Low Latency:** Sub-100ms push ensures QR never stays valid past its window.
 
-### 3. Firestore Real-Time Sync (Document Handlers)
-*   **Used By:** Faculty App, SmartBoard, and Student App.
+### 4. Firestore Real-Time Sync (State Distribution)
+*   **Used By:** Faculty App, SmartBoard, Student App.
 *   **Purpose:**
-    *   **Seating Grid:** As the Backend marks a student "Present," the Firestore document for that session updates. The SmartBoard and Faculty app are "listening" to this document and update the UI instantly (seat turning green).
-    *   **Status Updates:** Students see their history update without refreshing.
+    *   **Seating Grid:** Backend writes to `ActiveSessions/{id}/attendees`. Faculty app listens via `onSnapshot`.
+    *   **Session Status:** Students hear status changes (ACTIVE → ENDED) via Firestore listeners.
+    *   **Attendance History:** Appears in student app without manual refresh.
 
-### 4. Push Notifications (FCM)
+### 5. Push Notifications (FCM)
 *   **Used By:** Backend → Student/Faculty App.
 *   **Protocol:** Firebase Cloud Messaging.
 *   **Purpose:** Alerting students when a class session is about to start or notifying faculty of anomalies.

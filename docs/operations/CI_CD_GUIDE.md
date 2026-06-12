@@ -1,89 +1,81 @@
 # IntelliAttend CI/CD Guide
 
-This document explains the automated pipeline (CI/CD) set up for the IntelliAttend Backend.
+This document explains the deployment pipeline for the IntelliAttend Backend.
 
-## 🚀 How it Works
-The pipeline is powered by **GitHub Actions** and is split into two stages:
+## Deployment Architecture
 
-1.  **Continuous Integration (CI)**: Runs on every `push` or `Pull Request` to `main`.
-    *   **Linting**: Uses **Ruff** to check for code style, unused imports, and common bugs.
-    *   **Testing**: Runs **Pytest** to ensure no features are broken.
-2.  **Continuous Deployment (CD)**: Runs only on `push` to `main` *after* tests pass.
-    *   Builds a **Docker image**.
-    *   Pushes it to **Google Container Registry (GCR)**.
-    *   Deploys it to **Google Cloud Run**.
+**Production** runs on a Linux PC behind Cloudflare tunnel using Docker Compose.
 
----
-
-## 🛠️ Setup Instructions (One-time)
-
-To make the deployment work, you must add the following **Secrets** to your GitHub Repository (`Settings > Secrets and variables > Actions > New repository secret`).
-
-### 1. GitHub Secrets Checklist
-| Secret Name | Description |
-| :--- | :--- |
-| `GCP_PROJECT_ID` | Your Google Cloud Project ID (e.g., `intelliattend-a2564`). |
-| `GCP_SA_EMAIL` | Service Account email (e.g., `github-actions@...iam.gserviceaccount.com`). |
-| `GCP_WIF_PROVIDER` | Workload Identity Provider ID (Required for secure, keyless auth). |
-| `JWT_SECRET` | The secret key used for generating student/faculty login tokens. |
-
----
-
-## 🔐 Secure Authentication (GCP Workload Identity)
-We use **Workload Identity Federation** instead of static JSON keys for better security. Follow these steps in your Google Cloud Console:
-
-### Step A: Create Service Account
-```bash
-gcloud iam service-accounts create "github-actions-sa" --display-name "GitHub Actions Service Account"
+```
+GitHub (source) → git pull on Linux server → docker compose up -d --build
 ```
 
-### Step B: Assign Permissions
-Give the service account access to Cloud Run and Registry:
-```bash
-# Allow building and pushing images
-gcloud projects add-iam-policy-binding YOUR_PROJECT_ID --member="serviceAccount:github-actions-sa@YOUR_PROJECT_ID.iam.gserviceaccount.com" --role="roles/storage.admin"
-gcloud projects add-iam-policy-binding YOUR_PROJECT_ID --member="serviceAccount:github-actions-sa@YOUR_PROJECT_ID.iam.gserviceaccount.com" --role="roles/artifactregistry.admin"
-
-# Allow deploying to Cloud Run
-gcloud projects add-iam-policy-binding YOUR_PROJECT_ID --member="serviceAccount:github-actions-sa@YOUR_PROJECT_ID.iam.gserviceaccount.com" --role="roles/run.admin"
-gcloud projects add-iam-policy-binding YOUR_PROJECT_ID --member="serviceAccount:github-actions-sa@YOUR_PROJECT_ID.iam.gserviceaccount.com" --role="roles/iam.serviceAccountUser"
-```
-
-### Step C: Configure Workload Identity
-This links your GitHub repository to the Google Cloud Service Account.
-1. Go to **IAM & Admin > Workload Identity Federation**.
-2. Create a new pool named `github-pool`.
-3. Add a provider named `github-provider`.
-4. Issuer: `https://token.actions.githubusercontent.com`.
-5. Attribute mapping: `google.subject=assertion.sub`, `attribute.repository=assertion.repository`.
+There is no GCP Cloud Run, no GCR, no Workload Identity Federation.
 
 ---
 
-## 📈 Monitoring
-*   **Pipeline Status**: Go to the **Actions** tab in your GitHub repository.
-*   **Logs**: If a build fails, click on the specific run to see the error (e.g., a failed test or a linting error).
-*   **Live App**: Once "Deploy to Cloud Run" is green, your backend is updated!
+## Manual Deploy (Current Process)
 
-## 🚦 Staged Rollout (Blue-Green Deployments)
+### On the Linux server:
 
-The pipeline implements a staged rollout (blue-green pattern) to catch issues before they reach production traffic:
+```bash
+cd IntelliAttend-Server
+git pull origin main
+docker compose -f docker-compose.prod.yml up -d --build spatial-auth-backend
+```
 
-1. **Tag current revision**: The live revision is tagged `stable` for quick rollback reference.
-2. **Deploy with `--no-traffic`**: The new revision is deployed but receives 0% of live traffic.
-3. **Health check verification**: The pipeline hits the new revision's `/api/v1/health` endpoint (via the `canary` tag URL) and waits for a `200` response. If the health check fails after 60 seconds, the pipeline aborts — no traffic is migrated.
-4. **Traffic migration**: After a successful health check, 100% of traffic is shifted to the latest revision.
+### Check deployment:
 
-## 🔙 Rollback
+```bash
+docker compose -f docker-compose.prod.yml ps
+docker compose -f docker-compose.prod.yml logs -f spatial-auth-backend
+curl -I https://intelliattend.balaseetharamanjaneyulu.com/api/v1/health
+```
 
-If a deployment causes issues:
+---
 
-- **Quick rollback**: `gcloud run services update-traffic titan-service --region asia-south1 --to-revisions=titan-service-stable=100`
-- This restores the previously tagged `stable` revision instantly — no rebuild, no waiting.
-- See `docs/INCIDENT_RUNBOOKS.md` for detailed rollback procedures.
+## GitHub Actions (Automated CI)
 
-## 💡 Benefits
-*   **Zero-Downtime**: Cloud Run handles the switch between the old and new versions automatically.
-*   **Staged Rollout**: New revisions are verified on a `canary` tag before receiving traffic.
-*   **Fast Rollback**: The previous revision is tagged `stable` for instant traffic revert.
-*   **Confidence**: No code goes live unless it passes all tests.
-*   **Speed**: Deployments happen in roughly 2-3 minutes.
+Two workflows exist in `.github/workflows/`:
+
+### `deploy-backend.yml` — GCP Cloud Run (blocked)
+- Professional CI/CD pipeline targeting GCP Cloud Run
+- **BLOCKED** — requires GCP secrets (`GCP_SA_EMAIL`, `GCP_WIF_PROVIDER`) to be set in GitHub
+- Not used until infrastructure migrates from Docker Compose to Cloud Run
+
+### `deploy-presence.yml` — Presence Service CI/CD
+- Builds and deploys the Python presence service
+
+---
+
+## Rollback
+
+On the Linux server:
+
+```bash
+cd IntelliAttend-Server
+git log --oneline -5           # find the previous commit
+git checkout <previous-sha>
+docker compose -f docker-compose.prod.yml up -d --build spatial-auth-backend
+```
+
+---
+
+## Monitoring Deployments
+
+- **Grafana:** `http://<linux-ip>:3000` (CPU, memory, request latency, error rate)
+- **Logs:** `docker compose -f docker-compose.prod.yml logs -f spatial-auth-backend`
+- **Errors:** GlitchTip at `http://<linux-ip>:9000`
+- **Health check:** `curl https://intelliattend.balaseetharamanjaneyulu.com/api/v1/health`
+
+---
+
+## Environment Variables
+
+Set in `backend/.env` on the Linux server. Key variables:
+
+| Variable | Production Value |
+|----------|-----------------|
+| `ENVIRONMENT` | `production` |
+| `REDIS_URL` | `redis://redis-cache:6379/0` |
+| `CORS_ORIGINS` | Includes `https://intelliattend.balaseetharamanjaneyulu.com` |

@@ -11,10 +11,19 @@ Production-ready FastAPI backend with Repository Pattern, RBAC, and async Firest
 ```
 app/
 ├── api/v1/              # API Routes with RBAC
-├── core/                # Config, Firebase, Security (JWT + RBAC)
+├── api/v2/              # API v2 routes
+├── core/                # Config, Firebase, Security (JWT + RBAC + Firebase Auth)
 ├── repositories/        # Data Access Layer (Firestore)
 ├── services/            # Business Logic
+│   ├── auth/            # Auth services
+│   ├── attendance/      # Attendance services
+│   ├── board/           # SmartBoard services
+│   ├── admin/           # Admin services
+│   ├── academic/        # Academic services
+│   ├── monitoring/      # Monitoring/warming services
+│   └── security/        # Security audit services
 ├── schemas/             # Pydantic Models
+├── modules/             # Modular features (gatepass, etc.)
 └── utils/               # Helpers
 ```
 
@@ -22,6 +31,7 @@ app/
 - ✅ Repository Pattern (no direct Firestore in services)
 - ✅ Dependency Injection (FastAPI Depends)
 - ✅ RBAC (role_checker dependencies)
+- ✅ Firebase Auth + Custom JWT (dual auth paths)
 - ✅ Async/Await (non-blocking I/O)
 - ✅ Structured Logging (no print statements)
 
@@ -88,7 +98,7 @@ python scripts/create_firestore_indexes.py
 - `student_attendance`: `session_id` (ASC) + `marked_at` (DESC)
 - `sessions`: `faculty_id` (ASC) + `status` (ASC)
 
-See [DATABASE.md](../docs/DATABASE.md) for complete schemas.
+See [DATABASE.md](../docs/database/DATABASE.md) for complete schemas.
 
 ### 5. Run Development Server
 
@@ -158,6 +168,9 @@ async def approve_device(...):
     ...
 ```
 
+**Auth Verification:**
+The `get_current_user` dependency first verifies the **Firebase ID Token** (via Firebase Admin SDK), then falls back to **custom JWT** (HS256) for backward compatibility. Both paths return a `UserProfile` with the same schema.
+
 **Roles:**
 - `student` - Attendance submission
 - `faculty` - Session management
@@ -196,32 +209,45 @@ tests/
 ```
 backend/
 ├── app/
-│   ├── api/v1/              # API Routes
-│   │   ├── auth.py          # Authentication (JWT)
-│   │   ├── session.py       # Session management (Faculty)
-│   │   ├── attendance_controller.py  # Attendance (Student)
-│   │   └── admin_device.py  # Device approval (Admin)
+│   ├── api/v1/                 # API Routes (~20 route files)
+│   │   ├── auth.py             # Auth (login, firebase-login, register, etc.)
+│   │   ├── board.py            # SmartBoard endpoints
+│   │   ├── attendance_controller.py  # Attendance submit + status
+│   │   ├── student.py          # Student operations
+│   │   ├── session.py          # Faculty session management
+│   │   ├── websocket.py        # WebSocket for live attendance
+│   │   └── ...
+│   ├── api/v2/                 # API v2 routes
 │   ├── core/
-│   │   ├── config.py        # Settings
-│   │   ├── firebase.py      # Firestore AsyncClient
-│   │   └── security.py      # JWT + RBAC
-│   ├── repositories/        # Data Access Layer
+│   │   ├── config.py           # Settings (JWT, Firebase, Redis)
+│   │   ├── firebase.py         # Firestore + Firebase Auth Admin SDK
+│   │   └── security.py         # JWT + RBAC + Firebase token verification
+│   ├── repositories/           # Data Access Layer
 │   │   ├── base_repository.py
 │   │   ├── user_repository.py
 │   │   ├── session_repository.py
 │   │   └── attendance_repository.py
-│   ├── services/            # Business Logic
-│   │   ├── auth_service.py
+│   ├── services/               # Business Logic (organized by domain)
+│   │   ├── auth/               # Auth sub-package
+│   │   ├── attendance/         # Attendance sub-package
+│   │   ├── board/              # SmartBoard sub-package
+│   │   ├── admin/              # Admin sub-package
+│   │   ├── academic/           # Timetable, scheduling
+│   │   ├── monitoring/         # Warming, health
+│   │   ├── security/           # Audit, alerts
+│   │   ├── auth_service.py     # (legacy flat files)
 │   │   ├── session_service.py
 │   │   ├── device_service.py
 │   │   ├── attendance_service_refactored.py
-│   │   └── trust_engine.py  # Multi-factor trust scoring
-│   ├── schemas/             # Pydantic Models
-│   └── utils/               # Helpers
-├── tests/                   # Unit + Integration Tests
-├── scripts/                 # Utility Scripts
-├── main.py                  # FastAPI Entry Point
-└── requirements.txt         # Dependencies
+│   │   └── trust_engine.py     # Multi-factor trust scoring
+│   ├── schemas/                # Pydantic Models
+│   ├── modules/                # Modular features (gatepass)
+│   └── utils/                  # Helpers
+├── tests/                      # Unit + Integration Tests
+├── scripts/                    # Utility Scripts
+├── main.py                     # FastAPI Entry Point
+├── Dockerfile                  # Containerized deployment
+└── requirements.txt            # Dependencies
 ```
 
 ---
@@ -271,22 +297,30 @@ See `app/services/trust_engine.py` for implementation.
 | `JWT_SECRET` | Secret key for JWT signing | Min 32 characters |
 | `JWT_ALGORITHM` | JWT algorithm | `HS256` |
 | `JWT_EXPIRES_IN` | Token expiration (seconds) | `3600` |
+| `REDIS_URL` | Redis connection string | `redis://redis-cache:6379/0` |
+| `CORS_ORIGINS` | Allowed CORS origins | comma-separated URLs |
 | `DEBUG` | Debug mode | `true` / `false` |
 
 ---
 
 ## Production Deployment
 
-```bash
-# Install production dependencies only
-pip install -r requirements.txt --no-dev
+The production environment runs via **Docker Compose** on a Linux server.
 
-# Run with Gunicorn + Uvicorn workers
-gunicorn main:app \
-  --workers 4 \
-  --worker-class uvicorn.workers.UvicornWorker \
-  --bind 0.0.0.0:8000
+```bash
+# Build and start
+docker compose -f docker-compose.prod.yml up -d --build
+
+# View logs
+docker compose -f docker-compose.prod.yml logs -f spatial-auth-backend
+
+# Restart
+docker compose -f docker-compose.prod.yml restart spatial-auth-backend
 ```
+
+The server is exposed via **Cloudflare Tunnel** at `https://intelliattend.balaseetharamanjaneyulu.com`.
+
+See `docs/LINUX_DEV_SERVER_SETUP.md` for full setup instructions.
 
 ---
 
@@ -352,15 +386,15 @@ python -c "from app.core.firebase import db; print('✅ Connected' if db else '�
 
 ## Documentation
 
-- **Database Schemas:** [DATABASE.md](../docs/DATABASE.md)
-- **Architecture Review:** [CODE_ARCHITECTURE_REVIEW.md](../docs/CODE_ARCHITECTURE_REVIEW.md)
-- **Setup Guide:** [SETUP.md](../docs/SETUP.md)
+- **Architecture:** [docs/technical/architecture.md](../docs/technical/architecture.md)
+- **Hybrid Architecture:** [docs/architecture/HYBRID_ARCHITECTURE.md](../docs/architecture/HYBRID_ARCHITECTURE.md)
+- **API Docs (Swagger):** `http://localhost:8000/docs`
+- **Production Setup:** [docs/LINUX_DEV_SERVER_SETUP.md](../docs/LINUX_DEV_SERVER_SETUP.md)
 
 ---
 
 ## Support
 
 For issues:
-1. Check [DATABASE.md](../docs/DATABASE.md) for Firestore questions
-2. See [../docs/CONTRIBUTING.md](../docs/CONTRIBUTING.md)
-3. Open GitHub issue
+1. Check Swagger UI (`/docs`) for available endpoints
+2. Open an issue on GitHub

@@ -409,7 +409,7 @@ final data = {
 2. Wrong identifier causing retries
 
 **Solution:**
-1. **Test locally:** Use `http://localhost:8000` instead of `https://api-dev.balaseetharamanjulu.com`
+1. **Test locally:** Use `http://localhost:8000` instead of `https://api-dev.balaseetharamanjaneyulu.com`
 2. **Production:** Deploy to cloud server (AWS/GCP) without tunnel
 3. **Use correct email identifier** to avoid 403 → retry loop
 

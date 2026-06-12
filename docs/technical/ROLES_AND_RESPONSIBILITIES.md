@@ -1,260 +1,71 @@
+# IntelliAttend User Roles
 
-
-## Big Picture First (Mental Model)
-
-Think of **IntelliAttend** as a **multi-tenant SaaS platform**.
-
-* You are **not building for one college**
-* You are building **one system → used by many colleges**
-* So you **must separate powers**
-
-That’s where **Super Admin → College Admin → Faculty → Student** comes in.
+IntelliAttend is a multi-tenant SaaS platform with four roles: **Super Admin → College Admin → Faculty → Student**.
 
 ---
 
-# 1️⃣ SUPER ADMIN (YOU / COMPANY / CORE TEAM)
+# Super Admin (Platform Owner)
 
-💡 **Who is this?**
-The **owner of IntelliAttend platform** (startup / product company / core technical team).
+The core technical team that owns the IntelliAttend platform.
 
-### 🔑 Why Super Admin is CRITICAL (non-negotiable)
+**Platform Control:** Register/manage colleges, assign subscription plans, enable/disable tenants.
 
-* College admins are **non-technical**
-* Giving them DB access = **security + data corruption risk**
-* Someone must:
+**System Config:** Configure QR lifespan, attendance window, GPS radius, anti-proxy rules.
 
-  * Fix issues
-  * Roll out updates
-  * Handle failures
-  * Control the ecosystem
+**RBAC:** Define permissions per role — what each role can see and do.
 
-👉 In MNCs, **clients NEVER touch the core system**.
+**Governance:** Approve/revoke SmartBoards, bind boards to rooms.
+
+**Operations:** Database migrations, emergency fixes, monitoring, anomaly detection, data restore.
+
+**Endpoints:** `POST /api/v1/super-admin/*`
 
 ---
 
-## ✅ Super Admin Responsibilities (VERY IMPORTANT)
+# College Admin (Client Side)
 
-### 🏗️ Platform-Level Control
+Principal's office / IT coordinator per college.
 
-* Create & register **new colleges**
-* Assign:
+**Campus:** Manage departments, courses, academic years, classrooms, SmartBoards.
 
-  * College name
-  * College unique ID
-  * Subscription plan (Free / Paid / Trial)
-* Enable / disable a college
+**Faculty:** Add/remove faculty, assign subjects, map faculty → classrooms → schedules.
 
-### 🔐 Global RBAC Control
+**Students:** Import via CSV/ERP sync, assign to sections/subjects, deactivate graduated.
 
-* Define **roles and permissions**
+**Attendance:** View/download reports, handle manual correction requests (audit logged).
 
-  * What College Admin can see
-  * What Faculty can do
-  * What Students cannot do
-* Lock sensitive operations
+**Restricted from:** Database access, system config, QR algorithm control.
 
-### ⚙️ System Configuration
-
-* QR lifespan rules (5 sec, 10 sec, etc.)
-* Attendance time window (2 min, 5 min)
-* GPS radius threshold
-* Biometric enforcement toggle
-* Anti-proxy / spoof detection rules
-
-### 🧠 Smart Board Governance
-
-* Approve smart boards
-* Bind boards to campuses
-* Revoke compromised boards
-
-### 🛠️ Technical Operations (VERY MNC-LIKE)
-
-* Database migrations
-* Emergency fixes
-* Logs & error monitoring
-* Fraud detection
-* Attendance anomaly detection
-
-### 📊 Global Analytics
-
-* Usage per college
-* System health
-* Attendance abuse patterns
-* Peak usage times
-
-### 🧯 Disaster Handling
-
-* College data restore
-* Attendance rollback
-* QR sync failure recovery
-
-> 🔥 **In MNCs** → This role is often called:
-
-* Platform Admin
-* Global Admin
-* System Owner
+**Endpoints:** `POST /api/v1/admin/*`
 
 ---
 
-# 2️⃣ COLLEGE ADMIN (CLIENT SIDE)
+# Faculty (Instructor)
 
-💡 **Who is this?**
-Principal’s office / IT coordinator / Admin staff.
-
-### ❌ What they SHOULD NOT have
-
-* No database access
-* No system config
-* No QR algorithm control
-
-### ✅ What they SHOULD do
-
-### 🏫 Campus Management
-
-* Manage:
-
-  * Departments
-  * Courses
-  * Academic years
-* Assign classrooms & smart boards
-
-### 👩‍🏫 Faculty Management
-
-* Add/remove faculty
-* Assign subjects
-* Map faculty → classrooms → schedules
-
-### 👨‍🎓 Student Management
-
-* Import students (CSV / ERP sync)
-* Assign students to:
-
-  * Sections
-  * Subjects
-* Deactivate graduated students
-
-### 📄 Attendance Monitoring
-
-* View attendance
-* Download reports
-* Handle **manual correction requests** (with audit logs)
-
-### 🚨 Issue Reporting
-
-* Raise issues to Super Admin
-* View system status (read-only)
-
----
-
-# 3️⃣ FACULTY / INSTRUCTOR
-
-💡 **Who is this?**
 Teacher taking the class.
 
-### ✅ Responsibilities
+**Session Lifecycle:** Start session → get OTP → enter OTP on SmartBoard → end session.
 
-* Start attendance session
-* See live attendance count
-* Close session
-* Mark special cases (with reason)
-* View class-wise analytics
+**Live Dashboard:** View real-time attendance count, seated grid.
 
-### ❌ Restrictions
+**Special Cases:** Mark manual attendance with reason.
 
-* Cannot edit system rules
-* Cannot access other faculty data
-* Cannot manipulate QR logic
+**Restricted from:** System rules, other faculty's data, QR logic.
+
+**Endpoints:** `POST /api/v1/faculty/start_session`, `GET /api/v1/faculty/live_status/{session_id}`, `POST /api/v1/session/{session_id}/end`
 
 ---
 
-# 4️⃣ STUDENT (END USER)
+# Student (End User)
 
-💡 **Who is this?**
-Mobile app user.
+Mobile app user scanning QR to mark attendance.
 
-### ✅ What student does
+**Requirements:** Enable Bluetooth, Wi-Fi, GPS, biometric before scan.
 
-* Enable:
+**Flow:** Open app → scan QR from SmartBoard → sensors collected → attendance submitted.
 
-  * Bluetooth
-  * Wi-Fi
-  * GPS
-  * Biometric
-* Scan dynamic QR
-* Get attendance marked
-* View own attendance history
+**Can view:** Own attendance history.
 
-### ❌ What student CANNOT do
+**Cannot:** Re-scan, screenshot, proxy attendance, spoof location.
 
-* No re-scan
-* No screenshots
-* No proxy
-* No location spoofing
-
----
-
-# 🔁 END-TO-END FLOW (VERY IMPORTANT)
-
-### 1️⃣ Super Admin
-
-* Registers **ABC College**
-* Configures rules
-* Activates smart boards
-
-### 2️⃣ College Admin
-
-* Adds departments
-* Adds faculty
-* Uploads students
-* Maps classrooms
-
-### 3️⃣ Faculty
-
-* Starts class
-* Smart board shows **dynamic QR**
-* Attendance window opens
-
-### 4️⃣ Student
-
-* Opens app
-* Verifies sensors + biometric
-* Scans QR
-* Attendance recorded
-
-### 5️⃣ System
-
-* Logs everything
-* Flags suspicious patterns
-* Generates analytics
-
----
-
-# 🔥 What You Were “Missing” (HONEST ANSWER)
-
-You were missing:
-
-1. **Multi-tenant architecture mindset**
-2. **Platform owner role (Super Admin)**
-3. **Operational safety layer**
-4. **Scalability thinking**
-
-Now you’re thinking like:
-
-> ✅ SaaS Architect
-> ✅ Startup Founder
-> ✅ Enterprise System Designer
-
----
-
-# 🚀 Extra Suggestions (Next-Level)
-
-If you want IntelliAttend to look **industry-grade**:
-
-* Audit logs for every action
-* Immutable attendance records
-* AI-based fraud scoring
-* Emergency override (Super Admin only)
-* Subscription & billing hooks
-* API-first design
-
----
+**Endpoints:** `POST /api/v1/student/mark-attendance`, `GET /api/v1/student/active-session`
