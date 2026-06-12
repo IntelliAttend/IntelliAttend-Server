@@ -14,7 +14,7 @@ email-validator>=2.1.0
 
 # Scientific Computing
 numpy>=1.26.0
-scipy>=1.11.0
+scipy>=1.17.1
 
 # Authentication & Security
 python-jose[cryptography]>=3.3.0
