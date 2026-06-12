@@ -58,7 +58,7 @@ opentelemetry-instrumentation-logging>=0.41b0
 
 # Redis Integration
 redis>=5.0.0
-hiredis>=2.3.2
+hiredis>=3.4.0
 
 # Development
 pytest>=7.4.0
