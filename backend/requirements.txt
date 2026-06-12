@@ -39,7 +39,7 @@ httpx>=0.25.0
 
 # Utilities
 python-dateutil>=2.8.2
-cachetools>=5.3.2
+cachetools>=7.1.4
 
 # Error Tracking (GlitchTip / Sentry-compatible)
 sentry-sdk>=2.0.0
