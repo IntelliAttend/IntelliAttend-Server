@@ -134,9 +134,11 @@ class CommitQueueService:
             except asyncio.CancelledError:
                 logger.info("CommitQueueService worker cancelled — shutting down cleanly")
                 return
+            except (asyncio.TimeoutError, TimeoutError):
+                continue
             except Exception as e:
-                logger.error("Unexpected error in CommitQueueService worker: %s", e)
-                await asyncio.sleep(2)  # Brief pause before resuming
+                logger.debug("CommitQueueService worker transient error: %s", e)
+                await asyncio.sleep(2)
 
     # ─────────────────────────────────────────────────────────────────────────
     # Execution + Retry Logic

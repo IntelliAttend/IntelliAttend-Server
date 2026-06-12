@@ -48,6 +48,7 @@ server_stdout.log
 # Firebase / Google Services
 google-services.json
 GoogleService-Info.plist
+firebase-credentials.json
 *.json.bak
 *.rdb
 dump.rdb

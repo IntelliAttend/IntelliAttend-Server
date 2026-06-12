@@ -8,9 +8,9 @@ rule_files:
 scrape_configs:
   - job_name: "prometheus"
     static_configs:
-      - targets: ["prometheus:9090"]
+      - targets: ["localhost:9090"]
 
   - job_name: "intelliattend-backend"
-    metrics_path: "/metrics"
+    metrics_path: "/metrics/"
     static_configs:
-      - targets: ["host.docker.internal:8000"]
+      - targets: ["spatial-auth-backend-prod:8000"]

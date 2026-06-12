@@ -60,6 +60,7 @@ async def logout(current_user: UserProfile = Depends(get_current_user)):
 
 
 @router.post("/login", response_model=TokenResponse)
+@limiter.limit("10/minute", key_func=get_auth_key)
 async def login(request: Request, login_data: LoginRequest, role: str = "student"):
     """
     Standard Login (Email + Password)
@@ -69,6 +70,7 @@ async def login(request: Request, login_data: LoginRequest, role: str = "student
 
 
 @router.post("/firebase-login", response_model=TokenResponse)
+@limiter.limit("10/minute", key_func=get_auth_key)
 async def firebase_login(request: Request, login_data: FirebaseLoginRequest):
     """
     Firebase/Google Login (ID Token Exchange)

@@ -4,7 +4,7 @@ services:
   redis-cache:
     image: redis:7-alpine
     container_name: redis-cache-prod
-    command: redis-server --appendonly yes --appendfsync everysec
+    command: redis-server --appendonly yes --appendfsync everysec --maxmemory 256mb --maxmemory-policy allkeys-lru
     restart: always
     ports:
       - "6379:6379"
@@ -12,6 +12,11 @@ services:
       - redis_prod_data:/data
     networks:
       - intelliattend-prod-net
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
 
   spatial-auth-backend:
     build:
@@ -20,13 +25,14 @@ services:
     container_name: spatial-auth-backend-prod
     restart: always
     ports:
-      - "8000:8080" # Maps public port 8000 to the container's production port 8080
+      - "8000:8000"
     env_file:
       - ./backend/.env
     environment:
       - ENVIRONMENT=production
       - DEBUG=False
       - REDIS_URL=redis://redis-cache:6379/0
+      - GLITCHTIP_DSN=http://glitchtip-prod:8000/1
     volumes:
       - ./backend/logs:/app/logs
       - ./backend/firebase-credentials.json:/app/firebase-credentials.json
@@ -34,6 +40,128 @@ services:
       - redis-cache
     networks:
       - intelliattend-prod-net
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  # ── Error Tracking (GlitchTip — open-source Sentry alternative) ──────────
+  glitchtip-postgres:
+    image: postgres:15-alpine
+    container_name: glitchtip-postgres-prod
+    restart: always
+    environment:
+      POSTGRES_DB: glitchtip
+      POSTGRES_USER: glitchtip
+      POSTGRES_PASSWORD: glitchtip_secret
+    volumes:
+      - glitchtip_postgres_data:/var/lib/postgresql/data
+    networks:
+      - intelliattend-prod-net
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  glitchtip-redis:
+    image: redis:7-alpine
+    container_name: glitchtip-redis-prod
+    restart: always
+    networks:
+      - intelliattend-prod-net
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  glitchtip:
+    image: glitchtip/glitchtip:latest
+    container_name: glitchtip-prod
+    restart: always
+    ports:
+      - "9000:8000"
+    environment:
+      DATABASE_URL: postgres://glitchtip:glitchtip_secret@glitchtip-postgres:5432/glitchtip
+      REDIS_URL: redis://glitchtip-redis:6379
+      SECRET_KEY: change_me_glitchtip_secret_key_32chars
+      PORT: 8000
+      EMAIL_BACKEND: django.core.mail.backends.console.EmailBackend
+      DEFAULT_FROM_EMAIL: glitchtip@intelliattend.local
+      DJANGO_ALLOWED_HOSTS: "*"
+      CORS_ALLOWED_ORIGINS: "http://localhost:8000,http://localhost:9000"
+    depends_on:
+      - glitchtip-postgres
+      - glitchtip-redis
+    networks:
+      - intelliattend-prod-net
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  # ── Log Aggregation (Loki + Promtail + Grafana) ──────────────────────────
+  loki:
+    image: grafana/loki:3.0.0
+    container_name: loki-prod
+    restart: always
+    ports:
+      - "3100:3100"
+    command: -config.file=/etc/loki/local-config.yaml
+    volumes:
+      - loki_data:/loki
+    networks:
+      - intelliattend-prod-net
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  promtail:
+    image: grafana/promtail:3.0.0
+    container_name: promtail-prod
+    restart: always
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - ./promtail/config.yml:/etc/promtail/config.yml
+    command: -config.file=/etc/promtail/config.yml
+    depends_on:
+      - loki
+    networks:
+      - intelliattend-prod-net
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  grafana:
+    image: grafana/grafana:11.0.0
+    container_name: grafana-prod
+    restart: always
+    ports:
+      - "3000:3000"
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD: admin
+      GF_INSTALL_PLUGINS: ""
+    volumes:
+      - grafana_data:/var/lib/grafana
+      - ./grafana/datasources:/etc/grafana/provisioning/datasources
+      - ./grafana/dashboards:/etc/grafana/provisioning/dashboards
+    depends_on:
+      - loki
+    networks:
+      - intelliattend-prod-net
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
 
 networks:
   intelliattend-prod-net:
@@ -41,3 +169,6 @@ networks:
 
 volumes:
   redis_prod_data:
+  glitchtip_postgres_data:
+  loki_data:
+  grafana_data:

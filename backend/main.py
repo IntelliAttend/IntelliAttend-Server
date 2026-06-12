@@ -4,6 +4,7 @@ IntelliAttend - Main FastAPI Application Entry Point
 
 import asyncio
 import logging
+import os
 import sys
 import uuid
 from contextlib import asynccontextmanager
@@ -11,16 +12,21 @@ from datetime import UTC, datetime
 
 from fastapi import FastAPI, Request, status
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.middleware.gzip import GZipMiddleware
+# from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import JSONResponse
 from slowapi import _rate_limit_exceeded_handler
 from slowapi.errors import RateLimitExceeded
 
-from app.core import metrics as app_metrics
 from app.core.config import settings
 from app.core.limiter import limiter
-from app.core.logging import request_trace_id, setup_logging
-from app.core.metrics_middleware import MetricsMiddleware
+from app.core.observability import setup_observability as init_observability
+from app.core.observability.log_config import log_request_middleware, request_trace_id, setup_logging
+from app.core.observability.metrics import (
+    MetricsMiddleware,
+    set_active_websockets,
+    update_system_stats,
+)
+from app.core.observability.tracing import shutdown_observability
 from app.core.redis import close_redis, init_redis
 
 # Configure structured logging
@@ -46,11 +52,6 @@ async def lifespan(app: FastAPI):
     # Initialize Redis
     await init_redis()
 
-    # Start token rotation scheduler
-    from app.services.token_rotation_scheduler import start_token_rotation
-
-    start_token_rotation()
-
     # Get WebSocket manager and start heartbeat
     from app.services.websocket_manager import manager
 
@@ -60,8 +61,8 @@ async def lifespan(app: FastAPI):
     async def sample_system_metrics():
         while True:
             try:
-                app_metrics.update_system_stats()
-                app_metrics.set_active_websockets(len(manager.active_sockets))
+                update_system_stats()
+                set_active_websockets(len(manager.active_sockets))
             except Exception as e:
                 logger.error(f"Error in system metrics loop: {e}")
             await asyncio.sleep(settings.METRICS_SYSTEM_INTERVAL_SECONDS)
@@ -82,10 +83,19 @@ async def lifespan(app: FastAPI):
     commit_queue_task = asyncio.create_task(CommitQueueService.run_worker_loop())
     logger.info("✅ CommitQueueService worker registered")
 
+    # Start WarmingService for 8:30 AM daily hydration + session lifecycle
+    from app.services.monitoring.warming_service import WarmingService
+    warming_task = asyncio.create_task(WarmingService.start())
+    logger.info("✅ WarmingService started (8:30 AM daily hydration + lifecycle)")
+
     yield
 
     # Shutdown
     logger.info("Shutting down IntelliAttend API Server")
+
+    # Stop the WarmingService
+    await WarmingService.stop()
+    warming_task.cancel()
 
     # Stop the BatchWriter flush loop
     await batch_writer.stop_flush_loop()
@@ -103,14 +113,6 @@ async def lifespan(app: FastAPI):
     metrics_task.cancel()
 
     await close_redis()
-
-    # Stop token rotation scheduler
-    from app.services.token_rotation_scheduler import stop_token_rotation
-
-    stop_token_rotation()
-
-    # Shutdown observability
-    from app.core.observability import shutdown_observability
 
     shutdown_observability()
 
@@ -143,10 +145,8 @@ async def global_exception_handler(request: Request, exc: Exception):
 # Metrics & Observability
 from prometheus_client import make_asgi_app
 
-from app.core.observability import setup_observability
-
 app.mount("/metrics", make_asgi_app())
-setup_observability(
+init_observability(
     app, service_name="intelliattend-api", endpoint=getattr(settings, "OTLP_ENDPOINT", None)
 )
 
@@ -155,9 +155,12 @@ app.state.limiter = limiter
 app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
 app.add_middleware(MetricsMiddleware)
 
-from app.core.logging import log_request_middleware
-
 app.middleware("http")(log_request_middleware)
+
+# Security Headers
+from app.core.security_headers import SecurityHeadersMiddleware
+
+app.add_middleware(SecurityHeadersMiddleware)
 
 
 @app.middleware("http")
@@ -191,8 +194,8 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-# Phase 4.3: Payload Compression (Bypass bandwidth bottleneck)
-app.add_middleware(GZipMiddleware, minimum_size=500)
+# Phase 4.3: Payload Compression (Bypass bandwidth bottleneck) — skip /metrics/ for Prometheus scraping
+# GZip compression disabled — Prometheus handles its own
 
 # Routes
 from app.api.v1 import (

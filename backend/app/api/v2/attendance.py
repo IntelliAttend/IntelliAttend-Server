@@ -196,6 +196,34 @@ async def _write_attendance_record(
         logger.error("Failed to write attendance record for %s/%s: %s", session_id, student_id, e)
 
     try:
+        from app.core.observability.audit import AttendanceAuditService
+
+        await AttendanceAuditService.log_mutation(
+            student_id=student_id,
+            session_id=session_id,
+            action="attendance_marked" if result.get("status") == "present" else "attendance_rejected",
+            marked_by="qr_scan",
+            marked_by_role="student",
+            new_status=result.get("status", "unknown"),
+            device_id=mobile_req.device_fingerprint,
+            gate_results={
+                "trust_score": result.get("trust_score", 0),
+                "flags": result.get("flags", []),
+                "message": result.get("message", ""),
+            },
+            scan_evidence={
+                "gps_latitude": mobile_req.gps_latitude,
+                "gps_longitude": mobile_req.gps_longitude,
+                "gps_accuracy": mobile_req.gps_accuracy,
+                "is_offline": mobile_req.is_offline,
+                "is_rooted": mobile_req.is_rooted,
+                "client_request_id": mobile_req.client_request_id,
+            },
+        )
+    except Exception as e:
+        logger.error("Failed to write attendance audit log for %s/%s: %s", session_id, student_id, e)
+
+    try:
         from app.services.system.broadcast_helper import build_broadcast_payload, resolve_student_email
         from app.services.system.websocket_manager import manager
 

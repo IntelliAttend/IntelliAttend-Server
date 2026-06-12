@@ -203,6 +203,24 @@ class BatchWriter:
 
             await batch.commit()
 
+            for rec in records:
+                try:
+                    from app.core.observability.audit import AttendanceAuditService
+
+                    data = rec.get("data", {})
+                    await AttendanceAuditService.log_mutation(
+                        student_id=data.get("student_id", "?"),
+                        session_id=data.get("session_id", "?"),
+                        action="attendance_marked",
+                        marked_by=data.get("submitted_by"),
+                        marked_by_role="student",
+                        new_status="present",
+                        device_id=data.get("device_fid"),
+                        scan_evidence={"is_offline": data.get("is_offline", False)},
+                    )
+                except Exception as audit_err:
+                    logger.warning("BatchWriter audit log failed: %s", audit_err)
+
             elapsed = (time.monotonic() - t_start) * 1000
             logger.info(
                 "BatchWriter: ✅ Committed %d records in %.1fms (%.1f records/ms)",

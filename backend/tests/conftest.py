@@ -63,7 +63,7 @@ sys.modules["firebase_admin.firestore"] = MagicMock()
 
 import pytest
 
-from app.core.observability import shutdown_observability
+from app.core.observability.tracing import shutdown_observability
 
 
 @pytest.fixture(scope="session", autouse=True)

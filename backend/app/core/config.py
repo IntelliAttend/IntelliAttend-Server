@@ -76,6 +76,12 @@ class Settings(BaseSettings):
     # Cost & Quota Controls
     LEGACY_FALLBACK_ENABLED: bool = False
 
+    # Error Tracking (GlitchTip / Sentry-compatible)
+    GLITCHTIP_DSN: Optional[str] = None
+
+    # Distributed Tracing (OTLP-compatible backend e.g. Jaeger, SigNoz)
+    OTLP_ENDPOINT: Optional[str] = None
+
 
     class Config:
         env_file = ".env"

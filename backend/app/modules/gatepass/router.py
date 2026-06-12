@@ -48,8 +48,8 @@ async def get_public_key():
     # For HS256, we might return the secret (SECURITY RISK!) or use RS256.
     # The requirement says "Fetch Public Key", implying asymmetric.
     # If the system is HS256, we'll return a placeholder or the secret if explicitly requested.
-    # Let's assume RS256 is intended or provide the configured secret for now (in a real app, use RS256).
-    return {"public_key": settings.JWT_SECRET}  # Simplified for MVP
+    # Security: Never expose JWT_SECRET. Return a placeholder for HS256; use RS256 in production.
+    return {"public_key": "HS256 in use — asymmetric (RS256) public key not available"}  # Security fix
 
 
 @router.post(
