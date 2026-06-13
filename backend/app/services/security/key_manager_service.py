@@ -23,6 +23,7 @@ Architecture:
 import hashlib
 import hmac
 import json
+from app.core.json_serializer import safe_json_dumps
 import logging
 import secrets
 import time
@@ -70,7 +71,7 @@ class KeyManagerService:
         if not redis_client:
             return
         try:
-            await redis_client.setex(REDIS_CACHE_KEY, REDIS_CACHE_TTL, json.dumps(config))
+            await redis_client.setex(REDIS_CACHE_KEY, REDIS_CACHE_TTL, safe_json_dumps(config))
         except Exception as e:
             logger.debug("Failed to cache qr_key_manager to Redis: %s", e)
 

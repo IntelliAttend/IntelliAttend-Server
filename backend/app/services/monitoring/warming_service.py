@@ -25,12 +25,24 @@ import asyncio
 import json
 import logging
 from datetime import UTC, datetime, timedelta
+from typing import Any
 from zoneinfo import ZoneInfo
 
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 
 
 logger = logging.getLogger(__name__)
+
+
+def _safe_json_dumps(data: Any) -> str:
+    """Serialize to JSON, converting non-serializable types (e.g. Firestore timestamps) to strings."""
+    class SafeEncoder(json.JSONEncoder):
+        def default(self, obj):
+            try:
+                return super().default(obj)
+            except TypeError:
+                return str(obj)
+    return json.dumps(data, cls=SafeEncoder)
 
 _WARMING_INTERVAL_SECONDS = 900  # 15 minutes
 _LIFECYCLE_INTERVAL_SECONDS = 300  # 5 minutes — avoids Firestore quota exhaustion on Spark plan
@@ -164,7 +176,7 @@ class WarmingService:
         except Exception:
             pass
 
-        await redis_client.set(redis_key, json.dumps({
+        await redis_client.set(redis_key, _safe_json_dumps({
             "assignments": today_assignments,
             "definitions": definitions,
             "hydrated_at": now_ist.isoformat(),
@@ -464,7 +476,7 @@ class WarmingService:
 
         cache_key = f"warming:upcoming_slots:{day_of_week}:{current_time}"
         try:
-            await redis_client.set(cache_key, json.dumps(slots_list), ex=_CACHE_TTL_UPCOMING)
+            await redis_client.set(cache_key, _safe_json_dumps(slots_list), ex=_CACHE_TTL_UPCOMING)
         except Exception as e:
             logger.debug("WarmingService: Failed to cache upcoming slots: %s", e)
 
@@ -679,7 +691,7 @@ class WarmingService:
 
                 await redis_client.set(
                     f"precreated:{session_id}",
-                    json.dumps(precreated),
+                    _safe_json_dumps(precreated),
                     ex=7200,
                 )
 
@@ -839,7 +851,7 @@ class WarmingService:
         from app.core.geofence import fetch_room_geofence
         geofence = await fetch_room_geofence(classroom_id)
         if geofence:
-            await redis_client.set(geofence_key, json.dumps(geofence), ex=86400)
+            await redis_client.set(geofence_key, _safe_json_dumps(geofence), ex=86400)
             logger.info("WarmingService: Cached geofence for classroom %s", classroom_id)
 
     @staticmethod

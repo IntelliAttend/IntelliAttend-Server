@@ -22,6 +22,17 @@ REDIS_SLOT_DEF_KEY = "slot_definitions:{institution_id}"
 CACHE_TTL_SECONDS = 3600
 
 
+def _safe_json_dumps(data: Any) -> str:
+    """Serialize to JSON, converting non-serializable types (e.g. Firestore timestamps) to strings."""
+    class SafeEncoder(json.JSONEncoder):
+        def default(self, obj):
+            try:
+                return super().default(obj)
+            except TypeError:
+                return str(obj)
+    return json.dumps(data, cls=SafeEncoder)
+
+
 class SlotDefinitionService:
 
     COLLECTION = "slot_definitions"
@@ -75,7 +86,7 @@ class SlotDefinitionService:
                 # Populate Redis cache
                 if redis_client:
                     try:
-                        await redis_client.set(cache_key, json.dumps(data), ex=CACHE_TTL_SECONDS)
+                        await redis_client.set(cache_key, _safe_json_dumps(data), ex=CACHE_TTL_SECONDS)
                         logger.debug("Slot definitions cache SET for %s", inst)
                     except Exception as e:
                         logger.warning("Redis cache set failed for %s: %s", inst, e)

@@ -85,67 +85,83 @@ def decode_token(token: str) -> dict:
 
 async def get_current_board(board_token: HTTPAuthorizationCredentials = Depends(security)) -> dict:
     """
-    Dependency to get current authenticated SmartBoard from JWT.
-    Replaces X-Board-MAC header validation with cryptographic trust.
-    """
-    token = board_token.credentials
+    Dependency to get current authenticated SmartBoard from Firebase ID Token.
     
+    Just like get_current_user for mobile apps, the SmartBoard authenticates
+    via Firebase Auth (email/password) and sends the Firebase ID Token as
+    `Authorization: Bearer <token>`. The server validates it the same way —
+    via firebase_admin.auth.verify_id_token() — then looks up the board in
+    the smart_boards collection using the email from the decoded token.
+    
+    This ensures the SmartBoard uses the SAME auth mechanism as mobile apps:
+    no custom JWT, no X-Board-MAC, no refresh token management.
+    """
+    id_token = board_token.credentials
+
     try:
-        # Decode and verify JWT
-        payload = decode_token(token)
-        
-        # Verify this is a board access token
-        if payload.get("type") != "board_access":
+        # 1. Verify the Firebase ID Token (same as get_current_user)
+        decoded_token = firebase_auth.verify_id_token(id_token)
+        email = decoded_token.get("email")
+        uid = decoded_token.get("uid")
+
+        if not email:
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
-                detail={"error_code": "INVALID_TOKEN_TYPE", "message": "Not a board access token"}
+                detail={"error_code": "MISSING_EMAIL", "message": "Email not found in Firebase token"}
             )
-        
-        board_id = payload.get("board_id")
-        if not board_id:
-            raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                detail={"error_code": "MISSING_BOARD_ID", "message": "Board ID not in token"}
+
+        # 2. Look up board by email in smart_boards collection
+        # Board email format: {board_id}@smartboard.intelliattend.com
+        from app.services.board.smartboard_service import SmartBoardService
+
+        board_query = (
+            db.collection(SmartBoardService.COLLECTION_NAME)
+            .where(filter=FieldFilter("email", "==", email))
+            .limit(1)
+            .stream()
+        )
+        board_data = None
+        board_doc_id = None
+        async for doc in board_query:
+            board_data = doc.to_dict()
+            board_doc_id = doc.id
+            break
+
+        if not board_data:
+            # Fallback: try looking up by firebase_uid
+            uid_query = (
+                db.collection(SmartBoardService.COLLECTION_NAME)
+                .where(filter=FieldFilter("firebase_uid", "==", uid))
+                .limit(1)
+                .stream()
             )
-        
-        # Check token blacklist
-        jti = payload.get("jti")
-        if jti:
-            from app.services.token_blacklist_service import TokenBlacklistService
-            if await TokenBlacklistService.is_token_blacklisted(jti):
-                raise HTTPException(
-                    status_code=status.HTTP_401_UNAUTHORIZED,
-                    detail={"message": "Session has been revoked. Please log in again."}
-                )
-        
-        # Fetch board data from database
-        from app.core.firebase import db
-        from app.services.smartboard_service import SmartBoardService
-        
-        board_ref = db.collection(SmartBoardService.COLLECTION_NAME).document(board_id)
-        board_doc = await board_ref.get()
-        
-        if not board_doc.exists:
+            async for doc in uid_query:
+                board_data = doc.to_dict()
+                board_doc_id = doc.id
+                break
+
+        if not board_data:
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
-                detail={"error_code": "BOARD_NOT_FOUND", "message": "Board registration not found"}
+                detail={"error_code": "BOARD_NOT_FOUND",
+                        "message": "Board not found. Please register the SmartBoard first."}
             )
-        
-        board_data = board_doc.to_dict()
-        
-        # Verify board is active
+
+        # 3. Verify board is active
         if board_data.get("status") != "ACTIVE":
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail={"error_code": "BOARD_INACTIVE", "message": "Board is not active"}
             )
-        
+
+        # 4. Attach the document ID for write operations
+        board_data["id"] = board_doc_id
         return board_data
-        
+
     except HTTPException:
         raise
     except Exception as e:
-        logger.error(f"Board authentication failed: {e}")
+        logger.error(f"Board Firebase auth failed: {e}")
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail={"error_code": "AUTH_FAILED", "message": "Board authentication failed"}
@@ -157,12 +173,13 @@ async def get_current_board_optional(
 ) -> dict | None:
     """
     Optional version of get_current_board.
-    Returns None if no token is provided or if the token is invalid,
-    allowing endpoints to fall back to hardware-based authentication.
+    Returns None if no token is provided. This allows boards to fall back
+    to Firebase Auth login — if they don't have a token yet, they can call
+    the login endpoint first.
     """
     if not board_token or not board_token.credentials:
         return None
-    
+
     try:
         return await get_current_board(board_token)
     except HTTPException:

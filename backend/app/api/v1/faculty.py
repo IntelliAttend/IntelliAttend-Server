@@ -15,6 +15,8 @@ from app.repositories.faculty_repository import FacultyRepository
 from app.schemas.auth_schema import UserProfile
 from app.schemas.faculty_schema import (
     AdhocAssignmentRequest,
+    CorrectionRequest,
+    CorrectionResponse,
     DeviceRegisterRequest,
     DeviceRegisterResponse,
     FacultyCohort,
@@ -394,12 +396,12 @@ async def manual_mark_attendance(
     current_user: UserProfile = Depends(role_checker(["faculty", "admin"])),
 ):
     """
-    Faculty Manual Override.
-    Allows faculty to mark a student as present manually.
-    Bypasses QR and GPS trust checks but logs the action.
+    [DEPRECATED] Use POST /attendance/correction for exceptional cases.
 
-    Broadcasts ATTENDANCE_MARKED via WebSocket so the SmartBoard
-    seat grid updates in real-time (sub-100ms).
+    Faculty Manual Override — live real-time tap during active class.
+    Prefer the WebSocket mark_attendance message for live tapping.
+
+    This endpoint remains for backward compatibility and offline queue sync.
     """
     student_id = body.get("student_id")
     session_id = body.get("session_id")
@@ -435,6 +437,50 @@ async def manual_mark_attendance(
     )
 
     return {"success": True, "message": f"Student {student_id} marked as present", "data": result}
+
+
+@router.post("/attendance/correction", response_model=CorrectionResponse)
+async def correction_attendance(
+    correction: CorrectionRequest,
+    current_user: UserProfile = Depends(role_checker(["faculty", "admin"])),
+):
+    """
+    Retrospective attendance correction for exceptional cases.
+
+    This is NOT a real-time operation. Use it when:
+      - Student arrived late and missed the QR window
+      - System/network error prevented a scan during class
+      - Past session fix (yesterday's or earlier class where faculty
+        has 100% certainty the student attended)
+      - Any other exceptional scenario where real-time WS marking
+        is not possible
+
+    Security:
+      - Faculty must own the session (or be admin)
+      - Prevents duplicate marking (409 if already present)
+      - Full audit trail in faculty_correction_audit collection
+      - Reason field is required for audit accountability
+      - trust_score=90 (lower than real-time QR=100 or live tap=100)
+    """
+    from app.services.attendance.faculty_manual_service import FacultyManualAttendanceService
+
+    service = FacultyManualAttendanceService()
+    result = await service.mark_correction(
+        session_id=correction.session_id,
+        student_id=correction.student_id,
+        faculty_id=current_user.id,
+        faculty_email=current_user.email,
+        reason=correction.reason.value,
+        notes=correction.notes,
+    )
+
+    return CorrectionResponse(
+        success=True,
+        attendance_id=result["id"],
+        student_id=correction.student_id,
+        session_id=correction.session_id,
+        reason=correction.reason,
+    )
 
 
 @router.get("/sync", response_model=FacultySyncResponse)

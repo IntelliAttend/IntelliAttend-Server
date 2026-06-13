@@ -13,6 +13,7 @@ Usage:
 """
 
 import json
+from app.core.json_serializer import safe_json_dumps
 import logging
 
 logger = logging.getLogger(__name__)
@@ -55,7 +56,7 @@ async def get_cached_doc(collection: str, doc_id: str, ttl: int = DEFAULT_CACHE_
         # Write to Redis cache
         try:
             if redis_client:
-                await redis_client.setex(cache_key, ttl, json.dumps(data))
+                await redis_client.setex(cache_key, ttl, safe_json_dumps(data))
         except Exception as e:
             logger.debug("Failed to cache doc %s/%s: %s", collection, doc_id, e)
 

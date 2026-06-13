@@ -129,7 +129,7 @@ class MonotonicService:
         key = f"{MONOTONIC_CACHE_PREFIX}{roll_number}"
         if redis_core.redis_client:
             try:
-                import json
+                from app.core.json_serializer import safe_json_dumps
                 cached = await redis_core.redis_client.get(key)
                 if cached:
                     return json.loads(cached)
@@ -147,8 +147,8 @@ class MonotonicService:
 
         if redis_core.redis_client:
             try:
-                import json
-                await redis_core.redis_client.set(key, json.dumps(anchor), ex=86400)
+                from app.core.json_serializer import safe_json_dumps
+                await redis_core.redis_client.set(key, safe_json_dumps(anchor), ex=86400)
             except Exception:
                 pass
 
@@ -161,10 +161,10 @@ class MonotonicService:
         )
         if redis_core.redis_client:
             try:
-                import json
+                from app.core.json_serializer import safe_json_dumps
                 await redis_core.redis_client.set(
                     f"{MONOTONIC_CACHE_PREFIX}{roll_number}",
-                    json.dumps(anchor),
+                    safe_json_dumps(anchor),
                     ex=86400,
                 )
             except Exception:

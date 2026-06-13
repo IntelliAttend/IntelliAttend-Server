@@ -17,6 +17,7 @@ saving ~200-800ms per call.
 """
 
 import json
+from app.core.json_serializer import safe_json_dumps
 import logging
 
 logger = logging.getLogger(__name__)
@@ -85,7 +86,7 @@ async def fetch_room_geofence(classroom_id: str) -> dict:
     try:
         redis_client = redis_core.redis_client
         if redis_client:
-            await redis_client.setex(cache_key, _GEOFENCE_CACHE_TTL, json.dumps(result))
+            await redis_client.setex(cache_key, _GEOFENCE_CACHE_TTL, safe_json_dumps(result))
     except Exception as e:
         logger.debug("Failed to cache geofence for %s: %s", classroom_id, e)
 

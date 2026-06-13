@@ -2,9 +2,17 @@
 Pydantic schemas for faculty endpoints
 """
 
+import enum
 from datetime import datetime
 
 from pydantic import BaseModel
+
+
+class CorrectionReason(str, enum.Enum):
+    late_arrival = "late_arrival"
+    missed_scan = "missed_scan"
+    system_error = "system_error"
+    other = "other"
 
 
 class SessionCreateRequest(BaseModel):
@@ -176,3 +184,19 @@ class DeviceRegisterResponse(BaseModel):
     message: str
     device_id: str
     registered_at: datetime
+
+
+class CorrectionRequest(BaseModel):
+    session_id: str
+    student_id: str
+    reason: CorrectionReason
+    notes: str | None = None
+
+
+class CorrectionResponse(BaseModel):
+    success: bool
+    attendance_id: str
+    student_id: str
+    session_id: str
+    reason: CorrectionReason
+    marked_by: str = "faculty_correction"

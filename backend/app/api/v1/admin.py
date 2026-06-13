@@ -36,7 +36,7 @@ from app.schemas.security_schema import (
 )
 from app.services.admin_service import AdminService
 from app.services.auth_service import AuthService  # For role checking if needed
-from app.services.key_manager_service import KeyManagerService
+from app.services.security.key_manager_service import KeyManagerService
 
 logger = logging.getLogger(__name__)
 
@@ -213,11 +213,14 @@ async def assign_faculty(
 ):
     """Bind a faculty member to a specific subject and section"""
     from app.services.academic_assignment_service import AcademicAssignmentService
+    from app.services.academic.faculty_service import FacultyService
 
     success = await AcademicAssignmentService.assign_faculty_to_subject(
         data.faculty_id, data.subject_id, data.section_id, data.is_primary
     )
     if success:
+        import asyncio
+        asyncio.create_task(FacultyService.invalidate_cache(data.faculty_id))
         return {"success": True, "message": "Faculty assigned successfully."}
     raise HTTPException(status_code=400, detail="Assignment failed. Verify IDs.")
 
@@ -227,12 +230,186 @@ async def create_timetable_slot(
     data: dict,
     current_user: UserProfile = Depends(role_checker(["admin", "super_admin"])),
 ):
-    """Create a validated timetable slot with conflict detection"""
+    """Create a validated timetable slot with conflict detection.
+    Writes to both timetable_slots (legacy) and timetable_assignments (manifest builder)."""
     try:
         slot_id = await AdminService.create_timetable_slot(data)
+        
+        import asyncio
+        from app.core.firebase import db, SERVER_TIMESTAMP
+        from app.services.academic.faculty_service import FacultyService
+        
+        # Also write to timetable_assignments for the manifest builder
+        slot_definition_id = data.get("slot_definition_id")
+        if slot_definition_id:
+            assignment_data = {
+                "section_id": data.get("section_id", ""),
+                "day_of_week": data.get("day_of_week", ""),
+                "slot_id": slot_definition_id,
+                "subject_id": data.get("subject_id", ""),
+                "classroom_id": data.get("classroom_id", ""),
+                "faculty_emails": data.get("faculty_emails", []),
+                "created_at": SERVER_TIMESTAMP,
+            }
+            await db.collection("timetable_assignments").document(slot_id).set(assignment_data)
+        
+        faculty_emails = data.get("faculty_emails", [])
+        for email in faculty_emails:
+            asyncio.create_task(FacultyService.invalidate_cache(email))
+        
         return {"success": True, "slot_id": slot_id}
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.get("/timetable/slots")
+async def list_timetable_slots(
+    current_user: UserProfile = Depends(role_checker(["admin", "super_admin", "infrastructure_admin"])),
+):
+    """List all timetable slots for the admin timetable management grid"""
+    try:
+        from app.core.firebase import db
+        
+        slots = []
+        async for doc in db.collection("timetable_slots").stream():
+            data = doc.to_dict()
+            data["slot_id"] = doc.id
+            slots.append(data)
+        
+        return slots
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.get("/slot-definitions")
+async def get_slot_definitions(
+    institution_id: str = "default",
+    current_user: UserProfile = Depends(role_checker(["admin", "super_admin", "infrastructure_admin"])),
+):
+    """Get the institution's time grid slot definitions"""
+    try:
+        from app.services.academic.slot_definition_service import SlotDefinitionService
+        
+        definitions = await SlotDefinitionService.get_definitions(institution_id)
+        if definitions is None:
+            return {"institution_id": institution_id, "slots": []}
+        return definitions
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.put("/slot-definitions")
+async def update_slot_definitions(
+    data: dict,
+    institution_id: str = "default",
+    current_user: UserProfile = Depends(role_checker(["admin", "super_admin"])),
+):
+    """Update the institution's time grid slot definitions"""
+    try:
+        from app.core.firebase import db, SERVER_TIMESTAMP
+        from app.services.academic.slot_definition_service import SlotDefinitionService
+        
+        data["updated_at"] = SERVER_TIMESTAMP
+        await db.collection("slot_definitions").document(institution_id).set(data)
+        
+        SlotDefinitionService.invalidate_cache(institution_id)
+        
+        return {"success": True, "institution_id": institution_id, "slots_count": len(data.get("slots", []))}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.put("/timetable/slot/{slot_id}")
+async def update_timetable_slot(
+    slot_id: str,
+    data: dict,
+    current_user: UserProfile = Depends(role_checker(["admin", "super_admin"])),
+):
+    """Update an existing timetable slot and notify affected faculty.
+    Also syncs to timetable_assignments if slot_definition_id is present."""
+    try:
+        from app.core.firebase import db, SERVER_TIMESTAMP
+        from app.services.academic.faculty_service import FacultyService
+        import asyncio
+        
+        slot_ref = db.collection("timetable_slots").document(slot_id)
+        slot_doc = await slot_ref.get()
+        
+        if not slot_doc.exists:
+            raise HTTPException(status_code=404, detail="Slot not found")
+        
+        old_data = slot_doc.to_dict()
+        old_faculty_emails = old_data.get("faculty_emails", [])
+        
+        import datetime
+        data["updated_at"] = SERVER_TIMESTAMP
+        await slot_ref.update(data)
+        
+        # Also sync to timetable_assignments for the manifest builder
+        slot_definition_id = data.get("slot_definition_id")
+        if slot_definition_id:
+            assignment_data = {
+                "section_id": data.get("section_id", old_data.get("section_id", "")),
+                "day_of_week": data.get("day_of_week", old_data.get("day_of_week", "")),
+                "slot_id": slot_definition_id,
+                "subject_id": data.get("subject_id", old_data.get("subject_id", "")),
+                "classroom_id": data.get("classroom_id", old_data.get("classroom_id", "")),
+                "faculty_emails": data.get("faculty_emails", old_data.get("faculty_emails", [])),
+                "updated_at": SERVER_TIMESTAMP,
+            }
+            await db.collection("timetable_assignments").document(slot_id).set(
+                assignment_data, merge=True
+            )
+        
+        new_faculty_emails = data.get("faculty_emails", old_faculty_emails)
+        affected_emails = set(old_faculty_emails) | set(new_faculty_emails)
+        
+        for email in affected_emails:
+            asyncio.create_task(FacultyService.invalidate_cache(email))
+        
+        return {"success": True, "slot_id": slot_id, "message": "Slot updated"}
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.delete("/timetable/slot/{slot_id}")
+async def delete_timetable_slot(
+    slot_id: str,
+    current_user: UserProfile = Depends(role_checker(["admin", "super_admin"])),
+):
+    """Delete a timetable slot and notify affected faculty"""
+    try:
+        from app.core.firebase import db
+        from app.services.academic.faculty_service import FacultyService
+        import asyncio
+        
+        slot_ref = db.collection("timetable_slots").document(slot_id)
+        slot_doc = await slot_ref.get()
+        
+        if not slot_doc.exists:
+            raise HTTPException(status_code=404, detail="Slot not found")
+        
+        old_data = slot_doc.to_dict()
+        faculty_emails = old_data.get("faculty_emails", [])
+        
+        await slot_ref.delete()
+        
+        # Also clean up from timetable_assignments
+        try:
+            await db.collection("timetable_assignments").document(slot_id).delete()
+        except Exception:
+            pass
+        
+        for email in faculty_emails:
+            asyncio.create_task(FacultyService.invalidate_cache(email))
+        
+        return {"success": True, "slot_id": slot_id, "message": "Slot deleted"}
+    except HTTPException:
+        raise
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
