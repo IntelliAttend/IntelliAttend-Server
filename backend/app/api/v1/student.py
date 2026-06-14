@@ -221,13 +221,25 @@ async def complete_registration(request: RegistrationCompleteRequest):
 
 
 @router.post("/register-device")
-async def register_device(request: DeviceRegistrationRequest):
+async def register_device(
+    request: DeviceRegistrationRequest,
+    current_user: UserProfile = Depends(get_current_user),
+):
     """
     Registers the student's device ID for GPay-style binding.
     """
+    if current_user.role != "student":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Only students can register devices.",
+        )
+    if current_user.id.upper() != request.student_id.upper():
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="You can only register a device for your own account.",
+        )
     success = await DeviceService.register_device(request.student_id, request.device_id)
     if success:
-        # Fetch full profile for local storage on mobile device
         profile = await StudentService.get_full_profile(request.student_id)
         return {
             "status": "success",
@@ -306,155 +318,6 @@ async def device_compromised(
         nonce_or_pill_id=request.nonce_or_pill_id,
         signature_hex=request.signature,
     )
-
-
-@router.get("/session/stream")
-async def student_session_stream(student_id: str = Query(...)):
-    """
-    SSE (Server-Sent Events) endpoint for real-time session state updates.
-
-    The student app connects to this endpoint to receive push notifications
-    when a session transitions through its lifecycle:
-      - session_activated (board verified OTP -> status=active)
-      - session_ended     (session terminated)
-
-    The endpoint subscribes to the Redis `student:events` pub/sub channel
-    and filters events for the requesting student's section.
-
-    If Redis is unavailable, falls back to polling Firestore every 3 seconds.
-    """
-    from fastapi.responses import StreamingResponse
-
-    section_id = None
-    if redis_core.redis_client:
-        section_id_raw = await redis_core.redis_client.get(f"student_section:{student_id}")
-        if section_id_raw:
-            section_id = section_id_raw.decode() if isinstance(section_id_raw, bytes) else section_id_raw
-
-    if not section_id:
-        try:
-            from app.core.firebase import db
-            student_doc = await db.collection("users").document(student_id).get()
-            if student_doc.exists:
-                section_id = student_doc.to_dict().get("section_id")
-        except Exception as e:
-            logger.warning("Failed to lookup section for student %s: %s", student_id, e)
-
-    if not section_id:
-        async def _empty_stream():
-            yield "data: {\"type\":\"error\",\"message\":\"Student section not found\"}\n\n"
-
-        return StreamingResponse(_empty_stream(), media_type="text/event-stream")
-
-    logger.info("SSE stream started for student=%s section=%s", student_id, section_id)
-
-    async def _event_generator():
-        last_session_state = {}
-        poll_count = 0
-
-        if redis_core.redis_client:
-            try:
-                pubsub = redis_core.redis_client.pubsub()
-                await pubsub.subscribe("student:events")
-                logger.debug("SSE: Subscribed to student:events for student=%s", student_id)
-
-                async for message in pubsub.listen():
-                    if message.get("type") != "message":
-                        continue
-                    try:
-                        data = json.loads(message.get("data", "{}"))
-                        if data.get("section_id") != section_id:
-                            continue
-
-                        event_type = data.get("event", "")
-                        event_data = {
-                            "session_id": data.get("session_id", ""),
-                            "subject_id": data.get("subject_id", ""),
-                            "subject_name": data.get("subject_name", ""),
-                            "faculty_name": data.get("faculty_name", ""),
-                            "section_id": section_id,
-                            "department": data.get("department", ""),
-                        }
-
-                        sse_type = event_type
-                        if sse_type:
-                            payload = json.dumps({
-                                "type": sse_type,
-                                "data": event_data,
-                            })
-                            yield f"data: {payload}\n\n"
-
-                            if sse_type == "session_ended":
-                                last_session_state.pop(data.get("session_id", ""), None)
-                            else:
-                                last_session_state[data.get("session_id", "")] = {
-                                    "type": sse_type,
-                                    "data": event_data,
-                                }
-                    except Exception:
-                        continue
-
-                await pubsub.unsubscribe("student:events")
-            except Exception as e:
-                logger.warning("SSE Redis subscription failed for %s: %s", student_id, e)
-
-        from google.cloud.firestore import FieldFilter
-        from app.core.firebase import db
-
-        while True:
-            try:
-                active_query = (
-                    db.collection("sessions")
-                    .where(filter=FieldFilter("section_id", "==", section_id))
-                    .where(filter=FieldFilter("status", "==", "active"))
-                    .limit(5)
-                )
-                current_sessions = {}
-                async for doc in active_query.stream():
-                    data = doc.to_dict()
-                    session_status = data.get("status", "")
-                    session_id = doc.id
-                    prev_state = last_session_state.get(session_id, {}).get("type")
-
-                    if session_status == "active" and prev_state != "session_activated":
-                        event_data = {
-                            "session_id": session_id,
-                            "subject_id": data.get("subject_id", ""),
-                            "subject_name": data.get("subject_name", ""),
-                            "faculty_name": data.get("faculty_name", ""),
-                            "section_id": section_id,
-                        }
-                        payload = json.dumps({"type": "session_activated", "data": event_data})
-                        yield f"data: {payload}\n\n"
-                        last_session_state[session_id] = {"type": "session_activated", "data": event_data}
-
-                    current_sessions[session_id] = True
-
-                for sid in list(last_session_state.keys()):
-                    if sid not in current_sessions:
-                        payload = json.dumps({"type": "session_ended", "data": {"session_id": sid}})
-                        yield f"data: {payload}\n\n"
-                        last_session_state.pop(sid, None)
-
-            except Exception as e:
-                logger.warning("SSE Firestore poll error for %s: %s", student_id, e)
-
-            poll_count += 1
-            if poll_count % 5 == 0:
-                yield ": keepalive\n\n"
-
-            await asyncio.sleep(3)
-
-    return StreamingResponse(_event_generator(), media_type="text/event-stream")
-
-
-@router.get("/{student_id}/full-profile")
-async def get_student_full_profile(student_id: str):
-    """
-    Get comprehensive student profile including timetable and section details.
-    """
-    profile = await StudentService.get_full_profile(student_id)
-    return profile
 
 
 @router.get("/nonce", response_model=NonceResponse)

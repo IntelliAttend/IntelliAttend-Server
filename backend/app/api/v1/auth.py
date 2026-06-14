@@ -188,64 +188,95 @@ async def complete_device_registration(request: RegistrationCompleteRequest):
     )
 
 
-@router.post("/device-registration/complete-legacy")
+@router.post("/device-registration/complete-legacy", deprecated=True)
 async def complete_device_registration_legacy(
     oob_code: str, device_fingerprint: str, roll_number: str
 ):
+    raise HTTPException(
+        status_code=410,
+        detail="This endpoint has been permanently removed for security reasons.",
+    )
+
+
+@router.get("/sessions")
+async def list_active_sessions(
+    current_user: UserProfile = Depends(get_current_user),
+):
     """
-    Step 8 & 9: Complete device binding after magic link verification.
+    List all active sessions for the authenticated user.
+    Returns session metadata including device info, last active time, and JTI.
     """
-    try:
-        from firebase_admin import auth
+    from app.core.firebase import db
+    from google.cloud.firestore import FieldFilter
 
-        normalized_roll = roll_number.strip().lower()
-        email = f"{normalized_roll}@mrcet.ac.in"
+    user_id = current_user.id
+    sessions_ref = db.collection("active_sessions")
+    query = (
+        sessions_ref.where(filter=FieldFilter("user_id", "==", user_id))
+        .order_by("created_at", direction="DESCENDING")
+        .limit(20)
+    )
 
-        try:
-            fb_user = auth.get_user_by_email(email)
-        except auth.UserNotFoundError:
-            fb_user = auth.create_user(email=email, display_name=roll_number)
+    sessions = []
+    async for doc in query.stream():
+        data = doc.to_dict()
+        sessions.append({
+            "session_id": doc.id,
+            "jti": data.get("jti", ""),
+            "device_id": data.get("device_id", ""),
+            "device_model": data.get("device_model", ""),
+            "device_fingerprint": data.get("device_fingerprint", ""),
+            "os_version": data.get("os_version", ""),
+            "app_version": data.get("app_version", ""),
+            "ip_address": data.get("ip_address", ""),
+            "created_at": data.get("created_at"),
+            "last_active_at": data.get("last_active_at"),
+            "is_current": data.get("is_current", False),
+        })
 
-        from app.repositories.user_repository import StudentRepository, UserRepository
+    return {"sessions": sessions, "count": len(sessions)}
 
-        student_repo = StudentRepository()
-        user_repo = UserRepository()
-        from app.core.firebase import SERVER_TIMESTAMP
 
-        student_ref = student_repo.db.collection(student_repo.collection_name).document(
-            normalized_roll
+@router.delete("/sessions/{session_jti}")
+async def revoke_session(
+    session_jti: str,
+    current_user: UserProfile = Depends(get_current_user),
+):
+    """
+    Revoke a specific session by its JTI (JWT ID).
+    The user can only revoke their own sessions.
+    """
+    from app.core.firebase import db
+
+    session_doc = await db.collection("active_sessions").document(session_jti).get()
+    if not session_doc.exists:
+        raise HTTPException(status_code=404, detail="Session not found")
+
+    session_data = session_doc.to_dict()
+    if session_data.get("user_id") != current_user.id:
+        raise HTTPException(
+            status_code=403,
+            detail="You can only revoke your own sessions.",
         )
-        await student_ref.set(
-            {
-                "registered_device_fingerprint": device_fingerprint,
-                "is_registered": True,
-                "last_registration_at": SERVER_TIMESTAMP,
-                "firebase_uid": fb_user.uid,
-                "email": email,
-                "roll_number": normalized_roll,
-            },
-            merge=True,
+
+    if session_data.get("is_current"):
+        raise HTTPException(
+            status_code=400,
+            detail="Cannot revoke the current active session. Use logout instead.",
         )
 
-        user_ref = user_repo.db.collection(user_repo.collection_name).document(normalized_roll)
-        await user_ref.set(
-            {
-                "email": email,
-                "role": "student",
-                "firebase_uid": fb_user.uid,
-                "roll_number": normalized_roll,
-                "updated_at": SERVER_TIMESTAMP,
-            },
-            merge=True,
-        )
+    await TokenBlacklistService.blacklist_token(session_jti)
+    await db.collection("active_sessions").document(session_jti).delete()
 
-        profile = await StudentService.get_full_profile(normalized_roll)
-        return {
-            "success": True,
-            "message": "Device successfully bound to your account.",
-            "uid": fb_user.uid,
-            "roll_number": normalized_roll,
-            "profile": profile,
-        }
-    except Exception as e:
-        return {"success": False, "message": str(e)}
+    await AuditService.log_action(
+        actor_id=current_user.id,
+        action_type="SESSION_REVOKED",
+        resource="AUTH",
+        resource_id=session_jti,
+        details={
+            "revoked_device_id": session_data.get("device_id", ""),
+            "revoked_by": current_user.id,
+        },
+    )
+
+    return {"success": True, "message": "Session revoked successfully"}

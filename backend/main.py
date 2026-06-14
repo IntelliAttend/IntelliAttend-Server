@@ -150,7 +150,70 @@ async def global_exception_handler(request: Request, exc: Exception):
 
 # Metrics & Observability
 from prometheus_client import make_asgi_app
+from starlette.middleware.base import BaseHTTPMiddleware
+import secrets
 
+
+class MetricsAuthMiddleware(BaseHTTPMiddleware):
+    """
+    Protects the /metrics endpoint with basic auth or IP whitelist.
+    In production, only allow Prometheus scraper (configured via METRICS_ALLOWED_IPS).
+    """
+
+    async def dispatch(self, request: Request, call_next):
+        if request.url.path.startswith("/metrics"):
+            allowed_ips = getattr(settings, "METRICS_ALLOWED_IPS", "").split(",")
+            allowed_ips = [ip.strip() for ip in allowed_ips if ip.strip()]
+
+            if allowed_ips:
+                client_ip = request.client.host if request.client else ""
+                if client_ip not in allowed_ips:
+                    return JSONResponse(
+                        status_code=status.HTTP_403_FORBIDDEN,
+                        content={"detail": "Metrics endpoint access denied"},
+                    )
+            else:
+                metrics_token = getattr(settings, "METRICS_AUTH_TOKEN", "")
+                if metrics_token:
+                    auth_header = request.headers.get("Authorization", "")
+                    expected = f"Bearer {metrics_token}"
+                    if not secrets.compare_digest(auth_header, expected):
+                        return JSONResponse(
+                            status_code=status.HTTP_401_UNAUTHORIZED,
+                            content={"detail": "Metrics authentication required"},
+                        )
+
+        return await call_next(request)
+
+
+app.add_middleware(MetricsAuthMiddleware)
+
+
+class RequestSizeLimitMiddleware(BaseHTTPMiddleware):
+    """
+    Rejects requests with body size exceeding the configured limit.
+    Prevents DoS via large payload attacks.
+    """
+
+    def __init__(self, app, max_size: int = 10 * 1024 * 1024):
+        super().__init__(app)
+        self.max_size = max_size
+
+    async def dispatch(self, request: Request, call_next):
+        content_length = request.headers.get("content-length")
+        if content_length:
+            try:
+                if int(content_length) > self.max_size:
+                    return JSONResponse(
+                        status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+                        content={"detail": "Request body exceeds maximum allowed size"},
+                    )
+            except ValueError:
+                pass
+        return await call_next(request)
+
+
+app.add_middleware(RequestSizeLimitMiddleware, max_size=10 * 1024 * 1024)
 app.mount("/metrics", make_asgi_app())
 init_observability(
     app, service_name="intelliattend-api", endpoint=getattr(settings, "OTLP_ENDPOINT", None)
@@ -196,8 +259,8 @@ app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.CORS_ORIGINS,
     allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+    allow_headers=["Authorization", "Content-Type", "X-Device-ID", "X-Device-Fingerprint", "X-Device-Model", "X-App-Version", "X-Trace-ID"],
 )
 
 # Phase 4.3: Payload Compression (Bypass bandwidth bottleneck) — skip /metrics/ for Prometheus scraping
@@ -224,7 +287,6 @@ from app.api.v1 import (
     validation_log,
     websocket,
 )
-from app.modules.attendance.resolution.api import router as sync_router
 from app.modules.gatepass.router import router as gatepass_router
 
 
@@ -254,7 +316,6 @@ app.include_router(board.router, prefix="/api/v1/board", tags=["SmartBoard"])
 app.include_router(board_websocket.router, prefix="/ws", tags=["SmartBoard WebSocket (legacy)"])
 app.include_router(session_websocket.router, tags=["Session WebSocket"])
 app.include_router(attendance_controller.router, prefix="/api/v1/attendance", tags=["Attendance"])
-app.include_router(sync_router, prefix="/api/v1/sync", tags=["Offline Sync Engine"])
 app.include_router(validation_log.router, prefix="/api/v1/attendance", tags=["Validation"])
 app.include_router(student.router, prefix="/api/v1/student", tags=["Student"])
 app.include_router(

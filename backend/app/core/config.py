@@ -79,6 +79,8 @@ class Settings(BaseSettings):
 
     # Metrics
     METRICS_SYSTEM_INTERVAL_SECONDS: int = 60
+    METRICS_AUTH_TOKEN: Optional[str] = None
+    METRICS_ALLOWED_IPS: Optional[str] = None
 
     # Cost & Quota Controls
     LEGACY_FALLBACK_ENABLED: bool = False
