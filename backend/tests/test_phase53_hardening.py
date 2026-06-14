@@ -279,7 +279,7 @@ class TestReconcileSessionDeletedCase:
     @pytest.mark.asyncio
     async def test_no_pending_scans_returns_zero(self):
         """Reconcile with no pending scans → 0, no Firestore calls."""
-        from app.services.pending_scans_service import PendingScansService
+        from app.services.attendance.pending_scans_service import PendingScansService
 
         mock_repo = MagicMock()
         mock_repo.get_pending_scans_for_session = AsyncMock(return_value=[])
@@ -296,7 +296,7 @@ class TestReconcileSessionDeletedCase:
         """
         Session document missing → all pending scans closed with SESSION_DELETED.
         """
-        from app.services.pending_scans_service import PendingScansService
+        from app.services.attendance.pending_scans_service import PendingScansService
 
         pending_scans = [
             {"id": "scan_001", "student_id": "STU001", "payload": {}},
@@ -329,7 +329,7 @@ class TestReconcileSessionDeletedCase:
         If mark_failed raises for one scan, the loop must continue and
         attempt to close all remaining scans.
         """
-        from app.services.pending_scans_service import PendingScansService
+        from app.services.attendance.pending_scans_service import PendingScansService
 
         pending_scans = [
             {"id": "scan_001", "student_id": "STU001", "payload": {}},
@@ -358,7 +358,7 @@ class TestReconcileSessionDeletedCase:
         Session document EXISTS → pre-flight passes, mark_failed is NOT called.
         Inner SESSION_INACTIVE exception leaves scans pending for retry.
         """
-        from app.services.pending_scans_service import PendingScansService
+        from app.services.attendance.pending_scans_service import PendingScansService
 
         pending_scans = [
             {
@@ -397,7 +397,7 @@ class TestReconcileSessionDeletedCase:
     @pytest.mark.asyncio
     async def test_invalid_qr_marks_failed_not_reconciled(self):
         """QR invalid during reconcile → mark_failed('QR_INVALID'), NOT mark_reconciled."""
-        from app.services.pending_scans_service import PendingScansService
+        from app.services.attendance.pending_scans_service import PendingScansService
 
         pending_scans = [
             {

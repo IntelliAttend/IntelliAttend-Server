@@ -71,10 +71,10 @@ async def websocket_session_endpoint(websocket: WebSocket, session_id: str):
 
     try:
         payload = decode_token(token)
-        # For Faculty, ensure they belong to this session or are admin
         if payload.get("sub") != session_id and payload.get("role") != "admin":
-            # For SmartBoard, sub is session_id. For Faculty, we might need a different check
-            pass
+            await websocket.accept()
+            await websocket.close(code=4003, reason="Unauthorized: Not a participant of this session")
+            return
     except Exception as e:
         await websocket.accept()
         await websocket.close(code=1008, reason=f"Token verification failed: {str(e)}")

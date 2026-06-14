@@ -13,6 +13,12 @@ from app.core.firebase import db
 from app.core.security import role_checker
 from app.repositories.faculty_repository import FacultyRepository
 from app.schemas.auth_schema import UserProfile
+from app.schemas.faculty_manual_schema import (
+    FacultyManualMarkRequest,
+    FacultyManualMarkResponse,
+    OfflineSyncRequest,
+    OfflineSyncResponse,
+)
 from app.schemas.faculty_schema import (
     AdhocAssignmentRequest,
     CorrectionRequest,
@@ -389,9 +395,9 @@ async def get_live_status(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Session not found")
 
 
-@router.post("/manual-mark")
+@router.post("/manual-mark", response_model=FacultyManualMarkResponse)
 async def manual_mark_attendance(
-    body: dict,
+    body: FacultyManualMarkRequest,
     raw_request: Request,
     current_user: UserProfile = Depends(role_checker(["faculty", "admin"])),
 ):
@@ -403,18 +409,14 @@ async def manual_mark_attendance(
 
     This endpoint remains for backward compatibility and offline queue sync.
     """
-    student_id = body.get("student_id")
-    session_id = body.get("session_id")
-
-    if not student_id or not session_id:
-        raise HTTPException(status_code=400, detail="student_id and session_id are required")
+    student_id = body.student_id
+    session_id = body.session_id
 
     from app.services.attendance.faculty_manual_service import FacultyManualAttendanceService
     from app.services.session_service import SessionService
 
     session_service = SessionService()
 
-    # 1. Verify session exists and belongs to this faculty (or is admin)
     session = await session_service.get_session_details(session_id)
     if not session:
         raise HTTPException(status_code=404, detail="Session not found")
@@ -422,21 +424,22 @@ async def manual_mark_attendance(
     if current_user.role != "admin" and session.get("faculty_id") != current_user.email:
         raise HTTPException(status_code=403, detail="You can only mark attendance for your own sessions")
 
-    # 2. Delegate to FacultyManualAttendanceService
-    #    Handles: duplicate check, attendance record, audit trail,
-    #             WebSocket broadcast (marked_by="manual_faculty")
     manual_service = FacultyManualAttendanceService()
     result = await manual_service.mark_manual(
         session_id=session_id,
         student_id=student_id,
         faculty_id=current_user.id,
         faculty_email=current_user.email,
-        notes=body.get("notes"),
+        notes=body.notes,
         ip_address=raw_request.client.host if raw_request.client else None,
-        device_info=body.get("device_info", {}).get("deviceFingerprint"),
+        device_info=body.device_info.get("deviceFingerprint") if body.device_info else None,
     )
 
-    return {"success": True, "message": f"Student {student_id} marked as present", "data": result}
+    return FacultyManualMarkResponse(
+        success=True,
+        message=f"Student {student_id} marked as present",
+        attendance_id=result.get("id"),
+    )
 
 
 @router.post("/attendance/correction", response_model=CorrectionResponse)
@@ -507,45 +510,76 @@ async def sync_faculty_data(
     return result
 
 
-@router.post("/attendance/offline-sync")
+@router.post("/attendance/offline-sync", response_model=OfflineSyncResponse)
 async def sync_offline_attendance(
-    request: dict,
+    request: OfflineSyncRequest,
     current_user: UserProfile = Depends(role_checker(["faculty", "admin", "super_admin"])),
 ):
     """
     Accept queued attendance records when faculty comes back online.
 
-    Body: { "records": [
-        { "student_id": "...", "session_id": "...", "status": "present|absent", "timestamp": "..." }
-    ]}
+    Body: {
+        "sync_batch_id": "unique_batch_identifier",  // Required for replay protection
+        "sync_timestamp": 1234567890,                 // Required, within 5 min tolerance
+        "records": [
+            { "student_id": "...", "session_id": "...", "status": "present|absent", "timestamp": "..." }
+        ]
+    }
 
     Each record is processed by looking up the session and creating a high-trust
     attendance entry (faculty manually marked it). Records are idempotent —
     re-submitting the same student_id + session_id overwrites the previous entry.
+
+    Security:
+        - sync_batch_id must be unique (replay protection via Redis)
+        - sync_timestamp must be within 5 minutes of server time
     """
     from app.services.attendance_service import AttendanceService
+    from app.core.redis import redis_client
 
-    records = request.get("records", [])
+    sync_batch_id = request.sync_batch_id
+    sync_timestamp = request.sync_timestamp
+    records = request.records
+
     if not records:
         raise HTTPException(status_code=400, detail="No attendance records provided")
+
+    # ── REPLAY PROTECTION: Validate batch ID uniqueness ──────────────────────
+    if redis_client:
+        batch_key = f"faculty_sync_batch:{sync_batch_id}"
+        existing = await redis_client.get(batch_key)
+        if existing:
+            raise HTTPException(
+                status_code=409,
+                detail={
+                    "error_code": "REPLAY_DETECTED",
+                    "message": "This sync batch has already been processed",
+                },
+            )
+
+    # ── TIMESTAMP VALIDATION: Within 5 minutes ───────────────────────────────
+    import time
+    server_time = int(time.time())
+    if abs(server_time - sync_timestamp) > 300:
+        raise HTTPException(
+            status_code=400,
+            detail={
+                "error_code": "SYNC_TIMESTAMP_EXPIRED",
+                "message": "Sync timestamp is too old or too far in the future (5 min tolerance)",
+            },
+        )
+
+    # ── Mark batch as processed (TTL: 24 hours) ──────────────────────────────
+    if redis_client:
+        await redis_client.set(batch_key, current_user.id, ex=86400)
 
     attendance_service = AttendanceService()
     results = []
     synced_count = 0
 
     for record in records:
-        student_id = record.get("student_id")
-        session_id = record.get("session_id")
-        status_val = record.get("status", "present")
-
-        if not student_id or not session_id:
-            results.append({
-                "student_id": student_id or "unknown",
-                "session_id": session_id or "unknown",
-                "success": False,
-                "error": "student_id and session_id are required"
-            })
-            continue
+        student_id = record.student_id
+        session_id = record.session_id
 
         try:
             session_doc = await db.collection("sessions").document(session_id).get()
@@ -602,13 +636,11 @@ async def sync_offline_attendance(
                 "error": str(e)
             })
 
-    return {
-        "success": True,
-        "synced": synced_count,
-        "total": len(records),
-        "failed": len(records) - synced_count,
-        "results": results
-    }
+    return OfflineSyncResponse(
+        success=True,
+        synced_count=synced_count,
+        results=results,
+    )
 
 
 @router.post("/sessions/{session_id}/reconcile")

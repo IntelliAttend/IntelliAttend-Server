@@ -5,27 +5,22 @@ Endpoints for administrators to manage device change requests
 
 from typing import Any
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
 from google.cloud.firestore import FieldFilter
 from pydantic import BaseModel, Field
 
 from app.core.firebase import db
+from app.core.security import get_current_user, role_checker
+from app.schemas.auth_schema import UserProfile
 from app.services.device_service import DeviceService
 from app.services.security_audit_service import SecurityAuditService
 
 router = APIRouter()
 
 
-class DeviceChangeApproval(BaseModel):
-    """Request model for approving device change"""
-
-    admin_id: str = Field(..., description="ID of the approving administrator")
-
-
 class DeviceChangeRejection(BaseModel):
     """Request model for rejecting device change"""
 
-    admin_id: str = Field(..., description="ID of the rejecting administrator")
     rejection_reason: str = Field(..., description="Reason for rejection")
 
 
@@ -42,7 +37,7 @@ class DeviceChangeRequestItem(BaseModel):
     new_device_metadata: dict
 
 
-@router.get("/device-change-requests")
+@router.get("/device-change-requests", dependencies=[Depends(role_checker(["admin", "super_admin"]))])
 async def list_device_change_requests(
     status: str | None = "pending", risk_level: str | None = None, limit: int = 50
 ):
@@ -93,14 +88,16 @@ async def list_device_change_requests(
 
 
 @router.post("/device-change-requests/{request_id}/approve")
-async def approve_device_change_request(request_id: str, approval: DeviceChangeApproval):
+async def approve_device_change_request(
+    request_id: str,
+    current_user: UserProfile = Depends(role_checker(["admin", "super_admin"])),
+):
     """Approve a device change request"""
     try:
         success = await DeviceService.approve_device_change(
-            request_id=request_id, admin_id=approval.admin_id
+            request_id=request_id, admin_id=current_user.id
         )
 
-        # Get request details for logging
         request_doc = db.collection("device_change_requests").document(request_id).get()
         if request_doc.exists:
             request_data = request_doc.to_dict()
@@ -108,7 +105,11 @@ async def approve_device_change_request(request_id: str, approval: DeviceChangeA
             await SecurityAuditService.log_event(
                 event_type=SecurityAuditService.DEVICE_CHANGE_APPROVED,
                 student_id=request_data.get("student_id"),
-                metadata={"request_id": request_id, "approved_by": approval.admin_id},
+                metadata={
+                    "request_id": request_id,
+                    "approved_by": current_user.id,
+                    "approved_by_email": current_user.email,
+                },
                 severity="INFO",
             )
 
@@ -125,16 +126,19 @@ async def approve_device_change_request(request_id: str, approval: DeviceChangeA
 
 
 @router.post("/device-change-requests/{request_id}/reject")
-async def reject_device_change_request(request_id: str, rejection: DeviceChangeRejection):
+async def reject_device_change_request(
+    request_id: str,
+    rejection: DeviceChangeRejection,
+    current_user: UserProfile = Depends(role_checker(["admin", "super_admin"])),
+):
     """Reject a device change request"""
     try:
         success = await DeviceService.reject_device_change(
             request_id=request_id,
-            admin_id=rejection.admin_id,
+            admin_id=current_user.id,
             rejection_reason=rejection.rejection_reason,
         )
 
-        # Get request details for logging
         request_doc = db.collection("device_change_requests").document(request_id).get()
         if request_doc.exists:
             request_data = request_doc.to_dict()
@@ -144,7 +148,8 @@ async def reject_device_change_request(request_id: str, rejection: DeviceChangeR
                 student_id=request_data.get("student_id"),
                 metadata={
                     "request_id": request_id,
-                    "rejected_by": rejection.admin_id,
+                    "rejected_by": current_user.id,
+                    "rejected_by_email": current_user.email,
                     "reason": rejection.rejection_reason,
                 },
                 severity="INFO",
@@ -159,7 +164,10 @@ async def reject_device_change_request(request_id: str, rejection: DeviceChangeR
 
 
 @router.get("/students/{student_id}/device-history")
-async def get_student_device_history(student_id: str):
+async def get_student_device_history(
+    student_id: str,
+    current_user: UserProfile = Depends(role_checker(["admin", "super_admin"])),
+):
     """View device audit trail for a specific student"""
     try:
         history = await DeviceService.get_device_history(student_id)
@@ -171,7 +179,9 @@ async def get_student_device_history(student_id: str):
 
 
 @router.get("/device-change-requests/stats")
-async def get_device_change_stats():
+async def get_device_change_stats(
+    current_user: UserProfile = Depends(role_checker(["admin", "super_admin"])),
+):
     """Dashboard metrics for device change requests"""
     try:
         # Get counts for each status

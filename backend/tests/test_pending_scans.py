@@ -11,7 +11,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 from fastapi import HTTPException
 
-from app.services.pending_scans_service import PendingScansService
+from app.services.attendance.pending_scans_service import PendingScansService
 
 
 class TestPendingScansService:
@@ -142,8 +142,6 @@ class TestControllerBuffering:
         Verify that when an offline scan arrives and the session doesn't exist,
         the controller calls buffer_scan and returns 202.
         """
-        from app.services.pending_scans_service import PendingScansService
-
         mock_pending_service = MagicMock(spec=PendingScansService)
         mock_pending_service.buffer_scan = AsyncMock(return_value="buffered_001")
 

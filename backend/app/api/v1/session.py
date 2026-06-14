@@ -2,9 +2,10 @@
 Session API routes
 """
 
-from fastapi import APIRouter, Depends, Header, HTTPException, status
+from fastapi import APIRouter, Depends, Header, HTTPException, Request, status
 from pydantic import BaseModel
 
+from app.core.limiter import limiter
 from app.core.security import get_current_user, role_checker
 from app.schemas.auth_schema import UserProfile
 from app.services.session_service import SessionService
@@ -156,8 +157,10 @@ async def _verify_session_ownership(session_id: str, current_user: UserProfile):
 
 
 @router.post("/verify-otp")
+@limiter.limit("5/minute")
 async def verify_otp(
-    request: OTPVerifyRequest, x_board_mac: str | None = Header(None, alias="X-Board-MAC")
+    request: Request,
+    otp_request: OTPVerifyRequest, x_board_mac: str | None = Header(None, alias="X-Board-MAC")
 ):
     """
     Verify OTP entered on SmartBoard
@@ -168,9 +171,9 @@ async def verify_otp(
     3. Authorizes SmartBoard to display QR code (Identity Pinning)
     """
     # Prefer header if present, otherwise use payload
-    board_mac = x_board_mac or request.board_mac
+    board_mac = x_board_mac or otp_request.board_mac
 
-    return await SessionService().verify_otp_and_mark_faculty(otp=request.otp, board_mac=board_mac)
+    return await SessionService().verify_otp_and_mark_faculty(otp=otp_request.otp, board_mac=board_mac)
 
 
 @router.post("/create", dependencies=[Depends(role_checker(["faculty", "admin"]))])
