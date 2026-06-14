@@ -2,55 +2,66 @@ rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
     
-    // ─── FACULTY MANIFEST (v5.0 local-first hydration) ───
-    // Faculty can ONLY read their own manifest (single document, pre-computed by server)
     match /faculty_manifests/{email} {
       allow read: if request.auth != null 
                    && request.auth.token.email == email;
-      allow write: if false;  // Server-only via Admin SDK
+      allow write: if false;
     }
     
-    // ─── LEGACY TIMETABLE VIEWS (backward compatibility) ───
     match /timetable_views/{email}/{document=**} {
       allow read: if request.auth != null 
                    && request.auth.token.email == email;
       allow write: if false;
     }
     
-    // ─── FACULTY PROFILE ───
-    match /faculties/{email} {
+    match /faculties/{docId} {
       allow read: if request.auth != null 
-                   && request.auth.token.email == email;
+                   && (request.auth.token.email == docId
+                       || get(/databases/$(database)/documents/users/$(request.auth.token.email)).data.email == docId
+                       || request.auth.token.role == 'admin'
+                       || request.auth.token.role == 'super_admin');
       allow write: if false;
     }
     
-    // ─── FACULTY STATS ───
-    match /faculty_stats/{email} {
+    match /faculty_stats/{docId} {
       allow read: if request.auth != null 
-                   && request.auth.token.email == email;
+                   && (request.auth.token.email == docId
+                       || get(/databases/$(database)/documents/users/$(request.auth.token.email)).data.email == docId
+                       || request.auth.token.role == 'admin'
+                       || request.auth.token.role == 'super_admin');
       allow write: if false;
     }
     
-    // ─── STUDENT DATA ───
     match /students/{docId} {
-      allow read: if request.auth != null;
+      allow read: if request.auth != null 
+                   && (get(/databases/$(database)/documents/users/$(request.auth.token.email)).data.roll_number == docId
+                       || (resource.data != null 
+                           && (resource.data.firebase_uid == request.auth.uid
+                               || resource.data.email == request.auth.token.email))
+                       || request.auth.token.role == 'faculty'
+                       || request.auth.token.role == 'admin'
+                       || request.auth.token.role == 'super_admin');
       allow write: if false;
     }
     
     match /student_stats/{docId} {
-      allow read: if request.auth != null;
+      allow read: if request.auth != null 
+                   && (get(/databases/$(database)/documents/users/$(request.auth.token.email)).data.roll_number == docId
+                       || (resource.data != null 
+                           && (resource.data.firebase_uid == request.auth.uid
+                               || resource.data.email == request.auth.token.email))
+                       || request.auth.token.role == 'faculty'
+                       || request.auth.token.role == 'admin'
+                       || request.auth.token.role == 'super_admin');
       allow write: if false;
     }
     
-    // ─── ATTENDANCE ───
     match /student_attendance/{docId} {
       allow read: if request.auth != null;
-      allow create: if request.auth != null 
-                     && request.auth.uid == request.resource.data.student_id;
+      allow create: if false;
       allow update, delete: if false;
     }
     
-    // ─── SESSIONS ───
     match /sessions/{docId} {
       allow read: if request.auth != null;
       allow write: if false;
@@ -61,14 +72,27 @@ service cloud.firestore {
       allow write: if false;
     }
     
-    // ─── USER ACCOUNTS ───
     match /users/{email} {
       allow read: if request.auth != null 
-                   && request.auth.token.email == email;
+                   && (request.auth.token.email == email
+                       || resource.data.firebase_uid == request.auth.uid);
+      allow create: if false;
+      allow update: if request.auth != null 
+                     && request.auth.token.email == email
+                     && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['device_fingerprint', 'device_id']);
+      allow delete: if false;
+    }
+    
+    match /timetables/{sectionCode} {
+      allow read: if request.auth != null 
+                   && (request.auth.token.role == 'faculty'
+                       || request.auth.token.role == 'admin'
+                       || request.auth.token.role == 'super_admin'
+                       || (request.auth.token.role == 'student' 
+                           && request.auth.token.section == sectionCode));
       allow write: if false;
     }
     
-    // ─── REFERENCE DATA (read-only) ───
     match /timetable_slots/{slotId} {
       allow read: if request.auth != null;
       allow write: if false;
@@ -80,7 +104,10 @@ service cloud.firestore {
     }
     
     match /slot_definitions/{docId} {
-      allow read: if request.auth != null;
+      allow read: if request.auth != null 
+                   && (request.auth.token.role == 'faculty'
+                       || request.auth.token.role == 'admin'
+                       || request.auth.token.role == 'super_admin');
       allow write: if false;
     }
     
@@ -98,8 +125,5 @@ service cloud.firestore {
       allow read: if request.auth != null;
       allow write: if false;
     }
-    
-    // ─── DENY ALL: No global fallback ───
-    // REMOVED: match /{document=**} { allow read, write: if request.auth != null; }
   }
 }

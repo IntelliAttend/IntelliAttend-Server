@@ -370,8 +370,8 @@ exports.onClassroomChange = functions.firestore
  *   firebase deploy --only functions:pendingAuditJob
  */
 exports.pendingAuditJob = functions.https.onRequest(async (req, res) => {
-  // CORS for admin panel
-  res.set("Access-Control-Allow-Origin", "*");
+  const ALLOWED_ORIGIN = process.env.ALLOWED_ORIGIN || "https://admin.intelliattend.com";
+  res.set("Access-Control-Allow-Origin", ALLOWED_ORIGIN);
   res.set("Access-Control-Allow-Methods", "POST, OPTIONS");
   res.set("Access-Control-Allow-Headers", "Content-Type, Authorization");
 
@@ -382,6 +382,26 @@ exports.pendingAuditJob = functions.https.onRequest(async (req, res) => {
 
   if (req.method !== "POST") {
     res.status(405).send("Method not allowed");
+    return;
+  }
+
+  const authHeader = req.headers.authorization || "";
+  if (!authHeader.startsWith("Bearer ")) {
+    res.status(401).json({ error: "Missing or invalid Authorization header" });
+    return;
+  }
+
+  try {
+    const idToken = authHeader.split("Bearer ")[1];
+    const decoded = await admin.auth().verifyIdToken(idToken);
+    const email = decoded.email || "";
+    if (!email.endsWith("@intelliattend.com") && decoded.email !== process.env.SCHEDULER_SA_EMAIL) {
+      res.status(403).json({ error: "Forbidden: not an authorized service account" });
+      return;
+    }
+  } catch (err) {
+    functions.logger.error("pendingAuditJob auth failed:", err);
+    res.status(401).json({ error: "Invalid or expired token" });
     return;
   }
 
@@ -422,8 +442,8 @@ exports.pendingAuditJob = functions.https.onRequest(async (req, res) => {
 });
 
 exports.bumpPointerManual = functions.https.onRequest(async (req, res) => {
-  // CORS headers for admin panel
-  res.set("Access-Control-Allow-Origin", "*");
+  const ALLOWED_ORIGIN = process.env.ALLOWED_ORIGIN || "https://admin.intelliattend.com";
+  res.set("Access-Control-Allow-Origin", ALLOWED_ORIGIN);
   res.set("Access-Control-Allow-Methods", "POST, OPTIONS");
   res.set("Access-Control-Allow-Headers", "Content-Type, Authorization");
 
@@ -434,6 +454,26 @@ exports.bumpPointerManual = functions.https.onRequest(async (req, res) => {
 
   if (req.method !== "POST") {
     res.status(405).send("Method not allowed");
+    return;
+  }
+
+  const authHeader = req.headers.authorization || "";
+  if (!authHeader.startsWith("Bearer ")) {
+    res.status(401).json({ error: "Missing or invalid Authorization header" });
+    return;
+  }
+
+  try {
+    const idToken = authHeader.split("Bearer ")[1];
+    const decoded = await admin.auth().verifyIdToken(idToken);
+    const role = decoded.role || decoded.admin || "";
+    if (role !== "admin" && role !== "super_admin") {
+      res.status(403).json({ error: "Forbidden: admin role required" });
+      return;
+    }
+  } catch (err) {
+    functions.logger.error("bumpPointerManual auth failed:", err);
+    res.status(401).json({ error: "Invalid or expired token" });
     return;
   }
 
