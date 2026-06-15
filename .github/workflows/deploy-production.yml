@@ -1,0 +1,33 @@
+name: Deploy Production
+
+on:
+  push:
+    branches: [ main ]
+    paths:
+      - 'backend/**'
+      - '.github/workflows/deploy-production.yml'
+      - 'docker-compose.prod.yml'
+
+jobs:
+  deploy-production:
+    runs-on: self-hosted
+    
+    steps:
+      - name: Pull latest production code
+        working-directory: /home/anji/IntelliAttend-Server-main
+        run: |
+          git fetch origin
+          git reset --hard origin/main
+
+      - name: Build Docker image
+        working-directory: /home/anji/IntelliAttend-Server-main
+        run: docker-compose -f docker-compose.prod.yml build
+
+      - name: Restart production containers
+        working-directory: /home/anji/IntelliAttend-Server-main
+        run: docker-compose -f docker-compose.prod.yml up -d
+
+      - name: Verify production API
+        run: |
+          sleep 3
+          curl -sf http://localhost:8000/api/v1/health && echo ' Production OK' || echo ' Production check failed'
