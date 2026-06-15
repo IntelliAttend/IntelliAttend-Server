@@ -3,8 +3,8 @@ version: "3.8"
 services:
   redis-cache:
     image: redis:7-alpine
-    container_name: redis-cache-prod
-    command: redis-server --appendonly yes --appendfsync everysec --maxmemory 256mb --maxmemory-policy allkeys-lru --requirepass ${REDIS_PASSWORD:-intelliattend_redis_secret} --bind 127.0.0.1
+    container_name: thundering-bird-prod
+    command: redis-server --appendonly yes --appendfsync everysec --maxmemory 256mb --maxmemory-policy allkeys-lru --requirepass ${REDIS_PASSWORD} --bind 0.0.0.0
     restart: always
     ports:
       - "127.0.0.1:6379:6379"
@@ -17,12 +17,17 @@ services:
       options:
         max-size: "10m"
         max-file: "3"
+    deploy:
+      resources:
+        limits:
+          cpus: '0.5'
+          memory: 256M
 
   spatial-auth-backend:
     build:
       context: ./backend
       dockerfile: Dockerfile
-    container_name: spatial-auth-backend-prod
+    container_name: intelliattend-titan-api-prod
     restart: always
     ports:
       - "8000:8000"
@@ -31,8 +36,10 @@ services:
     environment:
       - ENVIRONMENT=production
       - DEBUG=False
-      - REDIS_URL=redis://:${REDIS_PASSWORD:-intelliattend_redis_secret}@redis-cache:6379/0
-      - GLITCHTIP_DSN=http://glitchtip-prod:8000/1
+      - REDIS_URL=redis://:${REDIS_PASSWORD}@redis-cache:6379/0
+      - GLITCHTIP_DSN=http://glitchtip:8000/1
+      - METRICS_AUTH_TOKEN=${METRICS_AUTH_TOKEN}
+      - GOOGLE_APPLICATION_CREDENTIALS=/app/firebase-credentials.json
     volumes:
       - ./backend/logs:/app/logs
       - ./backend/firebase-credentials.json:/app/firebase-credentials.json
@@ -45,16 +52,21 @@ services:
       options:
         max-size: "10m"
         max-file: "3"
+    deploy:
+      resources:
+        limits:
+          cpus: '2'
+          memory: 1G
 
   # ── Error Tracking (GlitchTip — open-source Sentry alternative) ──────────
   glitchtip-postgres:
     image: postgres:15-alpine
-    container_name: glitchtip-postgres-prod
+    container_name: titan-glitchtip-postgres-prod
     restart: always
     environment:
       POSTGRES_DB: glitchtip
       POSTGRES_USER: glitchtip
-      POSTGRES_PASSWORD: glitchtip_secret
+      POSTGRES_PASSWORD: ${GLITCHTIP_DB_PASSWORD}
     volumes:
       - glitchtip_postgres_data:/var/lib/postgresql/data
     networks:
@@ -64,10 +76,15 @@ services:
       options:
         max-size: "10m"
         max-file: "3"
+    deploy:
+      resources:
+        limits:
+          cpus: '1'
+          memory: 512M
 
   glitchtip-redis:
     image: redis:7-alpine
-    container_name: glitchtip-redis-prod
+    container_name: titan-glitchtip-redis-prod
     restart: always
     networks:
       - intelliattend-prod-net
@@ -76,17 +93,22 @@ services:
       options:
         max-size: "10m"
         max-file: "3"
+    deploy:
+      resources:
+        limits:
+          cpus: '0.25'
+          memory: 128M
 
   glitchtip:
     image: glitchtip/glitchtip:latest
-    container_name: glitchtip-prod
+    container_name: titan-glitchtip-prod
     restart: always
     ports:
       - "9000:8000"
     environment:
-      DATABASE_URL: postgres://glitchtip:glitchtip_secret@glitchtip-postgres:5432/glitchtip
+      DATABASE_URL: postgres://glitchtip:${GLITCHTIP_DB_PASSWORD}@glitchtip-postgres:5432/glitchtip
       REDIS_URL: redis://glitchtip-redis:6379
-      SECRET_KEY: change_me_glitchtip_secret_key_32chars
+      SECRET_KEY: ${GLITCHTIP_SECRET_KEY}
       PORT: 8000
       EMAIL_BACKEND: django.core.mail.backends.console.EmailBackend
       DEFAULT_FROM_EMAIL: glitchtip@intelliattend.local
@@ -102,11 +124,16 @@ services:
       options:
         max-size: "10m"
         max-file: "3"
+    deploy:
+      resources:
+        limits:
+          cpus: '1'
+          memory: 512M
 
   # ── Log Aggregation (Loki + Promtail + Grafana) ──────────────────────────
   loki:
     image: grafana/loki:3.0.0
-    container_name: loki-prod
+    container_name: titan-loki-prod
     restart: always
     ports:
       - "3100:3100"
@@ -120,10 +147,15 @@ services:
       options:
         max-size: "10m"
         max-file: "3"
+    deploy:
+      resources:
+        limits:
+          cpus: '1'
+          memory: 512M
 
   promtail:
     image: grafana/promtail:3.0.0
-    container_name: promtail-prod
+    container_name: titan-promtail-prod
     restart: always
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
@@ -138,16 +170,21 @@ services:
       options:
         max-size: "10m"
         max-file: "3"
+    deploy:
+      resources:
+        limits:
+          cpus: '0.25'
+          memory: 128M
 
   grafana:
     image: grafana/grafana:11.0.0
-    container_name: grafana-prod
+    container_name: titan-grafana-prod
     restart: always
     ports:
       - "3000:3000"
     environment:
       GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USER:-admin}
-      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-change_me_in_production}
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD}
       GF_INSTALL_PLUGINS: ""
     volumes:
       - grafana_data:/var/lib/grafana
@@ -162,6 +199,61 @@ services:
       options:
         max-size: "10m"
         max-file: "3"
+    deploy:
+      resources:
+        limits:
+          cpus: '0.5'
+          memory: 256M
+
+  # ── Metrics (Prometheus) ─────────────────────────────────────────────────
+  prometheus:
+    image: prom/prometheus:latest
+    container_name: titan-prometheus-prod
+    restart: always
+    ports:
+      - "9090:9090"
+    volumes:
+      - ./monitoring/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./monitoring/prometheus/alert_rules.yml:/etc/prometheus/alert_rules.yml:ro
+      - prometheus_data:/prometheus
+    command:
+      - "--config.file=/etc/prometheus/prometheus.yml"
+      - "--storage.tsdb.path=/prometheus"
+    networks:
+      - intelliattend-prod-net
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+    deploy:
+      resources:
+        limits:
+          cpus: '0.5'
+          memory: 512M
+
+  # ── Distributed Tracing (Jaeger) ─────────────────────────────────────────
+  jaeger:
+    image: jaegertracing/all-in-one:latest
+    container_name: titan-jaeger-prod
+    restart: always
+    environment:
+      - COLLECTOR_OTLP_ENABLED=true
+    ports:
+      - "16686:16686"
+      - "4317:4317"
+    networks:
+      - intelliattend-prod-net
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+    deploy:
+      resources:
+        limits:
+          cpus: '0.5'
+          memory: 256M
 
 networks:
   intelliattend-prod-net:
@@ -172,3 +264,4 @@ volumes:
   glitchtip_postgres_data:
   loki_data:
   grafana_data:
+  prometheus_data:
