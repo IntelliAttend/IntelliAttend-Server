@@ -12,7 +12,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from fastapi.responses import StreamingResponse
 
 from app.core import redis as redis_core
-from app.core.security import get_current_user
+from app.core.security import get_current_user, validate_device
 from app.schemas.auth_schema import UserProfile
 from app.schemas.keystore_schema import (
     KeystoreEnrollRequest,
@@ -476,4 +476,55 @@ async def get_student_timetable(
         "day": day_name,
         "total_classes": len(slots),
         "slots": slots,
+    }
+
+
+@router.get("/hydrate")
+async def hydrate_student_device(
+    current_user: UserProfile = Depends(validate_device),
+):
+    """
+    Unified device hydration endpoint (PostgreSQL + Redis).
+
+    Returns the student's full timetable, slot definitions, and personal
+    metrics in a single call, orchestrated by StudentBootstrapService.
+    Client uses the manifest_hash as an ETag for cache-first behavior.
+    """
+    if current_user.role != "student":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Only students can hydrate."
+        )
+
+    section_id = current_user.section_id
+    if not section_id:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="No section assigned to your profile.",
+        )
+
+    from app.services.student_bootstrap_service import StudentBootstrapService
+    import hashlib
+    import json as json_module
+
+    service = StudentBootstrapService()
+    hydration_data = await service.get_hydration_data(current_user.id, section_id)
+
+    personal_metrics = hydration_data.get("personal_metrics", {})
+    timetable_data = hydration_data.get("timetable_slots", [])
+
+    # ── Compute manifest hash ─────────────────────────────────────
+    hash_input = json_module.dumps(hydration_data, sort_keys=True, default=str)
+    manifest_hash = hashlib.sha256(hash_input.encode()).hexdigest()[:32]
+
+    return {
+        "manifest_hash": manifest_hash,
+        "section_id": section_id,
+        "timetable_slots": timetable_data,
+        "slot_definitions": {},
+        "personal_metrics": personal_metrics,
+        "section_info": {
+            "section_id": section_id,
+            "total_timetable_slots": len(timetable_data),
+        },
     }

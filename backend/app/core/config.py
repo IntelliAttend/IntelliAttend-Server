@@ -57,6 +57,9 @@ class Settings(BaseSettings):
     POINTS_QR: int = 50
     POINTS_GPS: int = 40
     
+    # PostgreSQL
+    DATABASE_URL: str = "postgresql+asyncpg://intelliattend:intelliattend_dev@localhost:5432/intelliattend"
+
     # Redis
     REDIS_ENABLED: bool = False
     REDIS_URL: str = "redis://localhost:6379"

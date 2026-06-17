@@ -1,0 +1,41 @@
+from sqlalchemy import BigInteger, String, ForeignKey, UniqueConstraint, Time
+from sqlalchemy.orm import Mapped, mapped_column, relationship
+from datetime import datetime
+from app.models.base import Base
+
+
+class Enrollment(Base):
+    __tablename__ = "enrollments"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    student_id: Mapped[str] = mapped_column(String(128), ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    course_code: Mapped[str] = mapped_column(String(20), ForeignKey("courses.code", ondelete="RESTRICT"), nullable=False)
+    section_id: Mapped[str] = mapped_column(String(50), ForeignKey("sections.id", ondelete="RESTRICT"), nullable=False)
+    academic_year: Mapped[str] = mapped_column(String(9), nullable=False)
+    semester: Mapped[str] = mapped_column(String(20), nullable=False)
+    status: Mapped[str] = mapped_column(String(20), nullable=False, default="active")
+    enrolled_at: Mapped[datetime] = mapped_column(nullable=False, default=lambda: datetime.utcnow())
+    dropped_at: Mapped[datetime] = mapped_column(nullable=True)
+
+    __table_args__ = (
+        UniqueConstraint("student_id", "course_code", "section_id", "academic_year", "semester", name="uq_enrollments"),
+        UniqueConstraint("id"),
+    )
+
+    student = relationship("User", back_populates="enrollments")
+
+
+class TimetableSlot(Base):
+    __tablename__ = "timetable_slots"
+
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
+    course_code: Mapped[str] = mapped_column(String(20), ForeignKey("courses.code", ondelete="RESTRICT"), nullable=False)
+    faculty_id: Mapped[str] = mapped_column(String(128), ForeignKey("users.id", ondelete="RESTRICT"), nullable=False)
+    section_id: Mapped[str] = mapped_column(String(50), ForeignKey("sections.id", ondelete="CASCADE"), nullable=False)
+    room_id: Mapped[str] = mapped_column(String(50), ForeignKey("rooms.id", ondelete="SET NULL"), nullable=True)
+    slot_type: Mapped[str] = mapped_column(String(30), nullable=False, default="regular")
+    day_of_week: Mapped[int] = mapped_column(nullable=False)
+    start_time: Mapped[str] = mapped_column(Time, nullable=False)
+    end_time: Mapped[str] = mapped_column(Time, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(nullable=False, default=lambda: datetime.utcnow())
+    updated_at: Mapped[datetime] = mapped_column(nullable=False, default=lambda: datetime.utcnow())

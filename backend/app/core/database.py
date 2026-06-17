@@ -1,0 +1,84 @@
+"""
+PostgreSQL Database Engine — Async SQLAlchemy
+"""
+
+import logging
+from typing import AsyncGenerator
+
+from sqlalchemy import MetaData
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+
+from app.core.config import settings
+
+logger = logging.getLogger(__name__)
+
+# Naming convention for constraints (required by Alembic)
+convention = {
+    "ix": "ix_%(column_0_label)s",
+    "uq": "uq_%(table_name)s_%(column_0_name)s",
+    "ck": "ck_%(table_name)s_%(constraint_name)s",
+    "fk": "fk_%(table_name)s_%(column_0_name)s_%(referred_table_name)s",
+    "pk": "pk_%(table_name)s",
+}
+
+metadata = MetaData(naming_convention=convention)
+
+_engine = None
+_async_session_factory = None
+
+
+def get_engine():
+    """Lazy async engine initialization."""
+    global _engine
+    if _engine is None:
+        _engine = create_async_engine(
+            settings.DATABASE_URL,
+            echo=False,
+            pool_size=20,
+            max_overflow=40,
+            pool_pre_ping=True,
+        )
+    return _engine
+
+
+def get_session_factory():
+    """Lazy session factory initialization."""
+    global _async_session_factory
+    if _async_session_factory is None:
+        _async_session_factory = async_sessionmaker(
+            get_engine(),
+            class_=AsyncSession,
+            expire_on_commit=False,
+        )
+    return _async_session_factory
+
+
+async def get_session() -> AsyncGenerator[AsyncSession, None]:
+    """Dependency: get a database session."""
+    factory = get_session_factory()
+    async with factory() as session:
+        try:
+            yield session
+        finally:
+            await session.close()
+
+
+async def init_db() -> None:
+    """Initialize the database engine."""
+    engine = get_engine()
+    try:
+        async with engine.connect() as conn:
+            await conn.run_sync(lambda sync_conn: None)
+        logger.info("✅ PostgreSQL engine initialized: %s", settings.DATABASE_URL)
+    except Exception as e:
+        logger.error("❌ Failed to initialize PostgreSQL: %s", e)
+        raise
+
+
+async def close_db() -> None:
+    """Dispose of the database engine."""
+    global _engine
+    if _engine is not None:
+        await _engine.dispose()
+        _engine = None
+    logger.info("PostgreSQL engine disposed")

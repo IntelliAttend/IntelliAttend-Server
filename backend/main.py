@@ -10,7 +10,7 @@ import uuid
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 
-from fastapi import FastAPI, Request, status
+from fastapi import FastAPI, HTTPException, Request, status
 from fastapi.middleware.cors import CORSMiddleware
 
 # from fastapi.middleware.gzip import GZipMiddleware
@@ -33,6 +33,7 @@ from app.core.observability.metrics import (
 )
 from app.core.observability.tracing import shutdown_observability
 from app.core.redis import close_redis, init_redis
+from app.core.database import init_db, close_db
 
 # Configure structured logging
 logging.basicConfig(
@@ -52,7 +53,10 @@ async def lifespan(app: FastAPI):
     """
     # Startup
     logger.info("Starting IntelliAttend API Server")
-    logger.info("Database: Cloud Firestore (Project: %s)", settings.FIREBASE_PROJECT_ID)
+    logger.info("Database: PostgreSQL")
+
+    # Initialize PostgreSQL
+    await init_db()
 
     # Initialize Redis
     await init_redis()
@@ -118,6 +122,7 @@ async def lifespan(app: FastAPI):
     heartbeat_task.cancel()
     metrics_task.cancel()
 
+    await close_db()
     await close_redis()
 
     shutdown_observability()
@@ -148,10 +153,47 @@ async def global_exception_handler(request: Request, exc: Exception):
     )
 
 
+@app.exception_handler(HTTPException)
+async def http_exception_handler(request: Request, exc: HTTPException):
+    """Return JSON for all HTTP exceptions (prevents proxy HTML bleed-through)"""
+    return JSONResponse(
+        status_code=exc.status_code,
+        content={
+            "success": False,
+            "error_code": exc.detail if isinstance(exc.detail, str) else exc.detail.get("error_code", "ERROR"),
+            "message": exc.detail if isinstance(exc.detail, str) else exc.detail.get("message", str(exc.detail)),
+            "trace_id": request_trace_id.get(),
+        },
+    )
+
+
 # Metrics & Observability
 from prometheus_client import make_asgi_app
 from starlette.middleware.base import BaseHTTPMiddleware
 import secrets
+
+
+class ServiceUnavailableMiddleware(BaseHTTPMiddleware):
+    """Return 503 JSON when a critical dependency connection fails.
+
+    Catches connection-level errors (Redis, Firestore) that propagate past
+    route-level error handling. This ensures the response is always parseable
+    JSON — never an HTML proxy error page.
+    """
+
+    async def dispatch(self, request: Request, call_next):
+        try:
+            return await call_next(request)
+        except (ConnectionError, TimeoutError, asyncio.TimeoutError, OSError) as exc:
+            logger.error("Service unavailable — dependency error: %s", exc)
+            return JSONResponse(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                content={
+                    "error": "service_unavailable",
+                    "retry_after": 30,
+                    "trace_id": request_trace_id.get(),
+                },
+            )
 
 
 class MetricsAuthMiddleware(BaseHTTPMiddleware):
@@ -187,6 +229,7 @@ class MetricsAuthMiddleware(BaseHTTPMiddleware):
 
 
 app.add_middleware(MetricsAuthMiddleware)
+app.add_middleware(ServiceUnavailableMiddleware)
 
 
 class RequestSizeLimitMiddleware(BaseHTTPMiddleware):
@@ -275,10 +318,12 @@ from app.api.v1 import (
     auth,
     board,
     board_websocket,
+    device,
     faculty,
     health,
     infrastructure_provisioning,
     schedule,
+    section_websocket,
     session,
     session_websocket,
     student,
@@ -287,6 +332,7 @@ from app.api.v1 import (
     validation_log,
     websocket,
 )
+from app.api.v2.attendance import router as v2_attendance_router
 from app.modules.gatepass.router import router as gatepass_router
 
 
@@ -311,7 +357,9 @@ app.include_router(
 app.include_router(session.router, prefix="/api/v1/session", tags=["Sessions"])
 app.include_router(schedule.router, prefix="/api/v1/schedule", tags=["Schedule"])
 app.include_router(websocket.router, prefix="/api/v1/websocket", tags=["WebSocket"])
+app.include_router(section_websocket.router, prefix="/api/v1", tags=["Section WebSocket"])
 app.include_router(analytics.router, prefix="/api/v1/analytics", tags=["Analytics"])
+app.include_router(device.router, prefix="/api/v1/device", tags=["SmartBoard Registration"])
 app.include_router(board.router, prefix="/api/v1/board", tags=["SmartBoard"])
 app.include_router(board_websocket.router, prefix="/ws", tags=["SmartBoard WebSocket (legacy)"])
 app.include_router(session_websocket.router, tags=["Session WebSocket"])
@@ -329,6 +377,7 @@ app.include_router(
 )
 app.include_router(faculty.router, prefix="/api/v1/faculty", tags=["Faculty"])
 app.include_router(gatepass_router, prefix="/api/v1", tags=["Gate Pass & Perimeter"])
+app.include_router(v2_attendance_router, prefix="/api/v2/attendance", tags=["Attendance V2"])
 
 
 @app.get("/api/v1/time", tags=["SmartBoard Sync"])

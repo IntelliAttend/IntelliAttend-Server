@@ -1,0 +1,86 @@
+"""
+Attendance models — sessions, records, audit, summary
+"""
+from sqlalchemy import JSON, BigInteger, String, ForeignKey, UniqueConstraint, CheckConstraint, Text
+from sqlalchemy.orm import Mapped, mapped_column, relationship
+from datetime import datetime
+from app.models.base import Base
+
+
+class AttendanceSession(Base):
+    __tablename__ = "attendance_sessions"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    institution_id: Mapped[str] = mapped_column(String(20), ForeignKey("institutions.id", ondelete="CASCADE"), nullable=True)
+    course_code: Mapped[str] = mapped_column(String(20), ForeignKey("courses.code", ondelete="RESTRICT"), nullable=False)
+    section_id: Mapped[str] = mapped_column(String(50), ForeignKey("sections.id", ondelete="RESTRICT"), nullable=False)
+    faculty_id: Mapped[str] = mapped_column(String(128), ForeignKey("users.id", ondelete="RESTRICT"), nullable=False)
+    room_id: Mapped[str] = mapped_column(String(50), ForeignKey("rooms.id", ondelete="SET NULL"), nullable=True)
+    slot_id: Mapped[int] = mapped_column(nullable=True)
+    session_type: Mapped[str] = mapped_column(String(20), nullable=False, default="regular")
+    status: Mapped[str] = mapped_column(String(20), nullable=False, default="scheduled")
+    verification_policy: Mapped[dict] = mapped_column(JSON, nullable=True)
+    otp_hash: Mapped[str] = mapped_column(String(64), nullable=True)
+    qr_secret: Mapped[str] = mapped_column(String(128), nullable=True)
+    qr_expires_at: Mapped[datetime] = mapped_column(nullable=True)
+    started_at: Mapped[datetime] = mapped_column(nullable=True)
+    ended_at: Mapped[datetime] = mapped_column(nullable=True)
+    created_at: Mapped[datetime] = mapped_column(nullable=False, default=lambda: datetime.utcnow())
+    updated_at: Mapped[datetime] = mapped_column(nullable=False, default=lambda: datetime.utcnow())
+
+
+class AttendanceRecord(Base):
+    __tablename__ = "attendance_records"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    session_id: Mapped[str] = mapped_column(String(36), ForeignKey("attendance_sessions.id", ondelete="RESTRICT"), nullable=False)
+    student_id: Mapped[str] = mapped_column(String(128), ForeignKey("users.id", ondelete="RESTRICT"), nullable=False)
+    status: Mapped[str] = mapped_column(String(20), nullable=False, default="present")
+    confidence_score: Mapped[float] = mapped_column(nullable=True, default=1.0)
+    device_id: Mapped[str] = mapped_column(String(100), nullable=True)
+    ip_address: Mapped[str] = mapped_column(String(45), nullable=True)
+    user_agent: Mapped[str] = mapped_column(Text, nullable=True)
+    scanned_at: Mapped[datetime] = mapped_column(nullable=False, default=lambda: datetime.utcnow())
+    created_at: Mapped[datetime] = mapped_column(nullable=False, default=lambda: datetime.utcnow())
+
+    __table_args__ = (
+        UniqueConstraint("session_id", "student_id", name="uq_attendance_records_session_student"),
+    )
+
+    student = relationship("User", back_populates="attendance_records")
+
+
+class AttendanceAudit(Base):
+    __tablename__ = "attendance_audit"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    attendance_record_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("attendance_records.id", ondelete="CASCADE"), nullable=False)
+    event_type: Mapped[str] = mapped_column(String(30), nullable=False)
+    trust_score: Mapped[float] = mapped_column(nullable=True)
+    gps_latitude: Mapped[float] = mapped_column(nullable=True)
+    gps_longitude: Mapped[float] = mapped_column(nullable=True)
+    gps_accuracy: Mapped[float] = mapped_column(nullable=True)
+    device_fingerprint: Mapped[str] = mapped_column(String(255), nullable=True)
+    integrity_payload: Mapped[dict] = mapped_column(JSON, nullable=True)
+    is_offline: Mapped[bool] = mapped_column(nullable=False, default=False)
+    details: Mapped[str] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(nullable=False, default=lambda: datetime.utcnow())
+
+
+class AttendanceSummary(Base):
+    __tablename__ = "attendance_summary"
+
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
+    student_id: Mapped[str] = mapped_column(String(128), ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    course_code: Mapped[str] = mapped_column(String(20), ForeignKey("courses.code", ondelete="RESTRICT"), nullable=False)
+    section_id: Mapped[str] = mapped_column(String(50), ForeignKey("sections.id", ondelete="RESTRICT"), nullable=False)
+    total_sessions: Mapped[int] = mapped_column(nullable=False, default=0)
+    attended_sessions: Mapped[int] = mapped_column(nullable=False, default=0)
+    attendance_percentage: Mapped[float] = mapped_column(nullable=False, default=0.0)
+    academic_year: Mapped[str] = mapped_column(String(9), nullable=False)
+    semester: Mapped[str] = mapped_column(String(20), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(nullable=False, default=lambda: datetime.utcnow())
+
+    __table_args__ = (
+        UniqueConstraint("student_id", "course_code", "section_id", "academic_year", "semester", name="uq_attendance_summary"),
+    )
