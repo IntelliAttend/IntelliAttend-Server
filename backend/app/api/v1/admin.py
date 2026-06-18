@@ -591,3 +591,133 @@ async def rotate_qr_key(current_user: UserProfile = Depends(get_current_user)):
         "rotated_at": config.get("rotated_at"),
         "message": f"Key rotated. New active version: {config.get('active_version')}",
     }
+
+
+@router.post("/bulk-import")
+async def bulk_import(
+    request: Request,
+    current_user: UserProfile = Depends(role_checker(["admin", "super_admin"])),
+):
+    """Upload a CSV file to bulk import students, enrollments, or timetable slots."""
+    from app.core.database import get_session_factory
+    from app.models.user import User
+    from app.models.student_profile import StudentProfile
+    from app.models.enrollment import Enrollment, TimetableSlot
+    from app.models.department import Section, Course, Room
+    from sqlalchemy import select
+    from datetime import time
+    import csv, io
+
+    try:
+        form = await request.form()
+        file = form.get("file")
+        import_type = form.get("type", "students")
+
+        if not file or not file.filename:
+            raise HTTPException(status_code=400, detail="No file provided")
+
+        content = await file.read()
+        text = content.decode("utf-8-sig")
+        reader = csv.DictReader(io.StringIO(text))
+
+        factory = get_session_factory()
+        results = {"created": 0, "skipped": 0, "errors": []}
+
+        async with factory() as session:
+            if import_type == "students":
+                for row in reader:
+                    email = row.get("email", "").strip().lower()
+                    name = row.get("name", "").strip()
+                    roll = row.get("roll_number", row.get("roll", "")).strip().upper()
+                    section_id = row.get("section_id", "").strip()
+
+                    if not email or not name:
+                        results["errors"].append(f"Missing email or name in row")
+                        continue
+
+                    existing = await session.get(User, email)
+                    if existing:
+                        results["skipped"] += 1
+                        continue
+
+                    user = User(id=email, email=email, name=name, role="student",
+                                auth_status="pending", is_active=True)
+                    session.add(user)
+
+                    if roll:
+                        sp = StudentProfile(user_id=email, roll_number=roll,
+                                            section_id=section_id or None)
+                        session.add(sp)
+                    results["created"] += 1
+
+            elif import_type == "enrollments":
+                for row in reader:
+                    student_email = row.get("student_email", "").strip().lower()
+                    course_code = row.get("course_code", "").strip()
+                    section_id = row.get("section_id", "").strip()
+                    year = row.get("academic_year", "2025-2026")
+                    sem = row.get("semester", "Fall")
+
+                    if not student_email or not course_code:
+                        results["errors"].append(f"Missing student_email or course_code")
+                        continue
+
+                    existing = await session.execute(
+                        select(Enrollment).where(
+                            Enrollment.student_id == student_email,
+                            Enrollment.course_code == course_code,
+                            Enrollment.section_id == section_id,
+                        )
+                    )
+                    if existing.scalar_one_or_none():
+                        results["skipped"] += 1
+                        continue
+
+                    enrollment = Enrollment(
+                        student_id=student_email,
+                        course_code=course_code,
+                        section_id=section_id,
+                        academic_year=year,
+                        semester=sem,
+                    )
+                    session.add(enrollment)
+                    results["created"] += 1
+
+            elif import_type == "timetable":
+                day_map = {"monday": 1, "tuesday": 2, "wednesday": 3, "thursday": 4, "friday": 5, "saturday": 6, "sunday": 7}
+                for row in reader:
+                    course_code = row.get("course_code", "").strip()
+                    faculty_id = row.get("faculty_id", row.get("faculty_email", "")).strip().lower()
+                    section_id = row.get("section_id", "").strip()
+                    day_str = row.get("day", row.get("day_of_week", "")).strip().lower()
+                    start_str = row.get("start_time", "09:00").strip()
+                    end_str = row.get("end_time", "10:00").strip()
+                    room_id = row.get("room_id", "").strip()
+
+                    day = day_map.get(day_str, 1)
+                    sh, sm = map(int, start_str.split(":"))
+                    eh, em = map(int, end_str.split(":"))
+
+                    slot = TimetableSlot(
+                        course_code=course_code,
+                        faculty_id=faculty_id,
+                        section_id=section_id,
+                        day_of_week=day,
+                        start_time=time(sh, sm),
+                        end_time=time(eh, em),
+                        room_id=room_id or None,
+                    )
+                    session.add(slot)
+                    results["created"] += 1
+
+            await session.commit()
+
+        logger.info("Bulk import (%s): %d created, %d skipped from %s",
+                     import_type, results["created"], results["skipped"], file.filename)
+        return {"success": True, "type": import_type, **results}
+
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error("Bulk import failed: %s", str(e)[:200])
+        raise HTTPException(status_code=500, detail=f"Import failed: {str(e)[:100]}")
