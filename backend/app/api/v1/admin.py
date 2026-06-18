@@ -323,10 +323,8 @@ async def delete_timetable_slot(
 async def get_master_timetable(
     current_user: UserProfile = Depends(role_checker(["admin", "super_admin"])),
 ):
-    """Get the full institutional weekly schedule"""
-    from app.services.schedule_service import ScheduleService
-
-    return await ScheduleService.get_master_timetable()
+    """Get the full institutional weekly schedule from PostgreSQL"""
+    return await AdminService.get_master_timetable()
 
 
 @router.post("/timetable/substitute")
