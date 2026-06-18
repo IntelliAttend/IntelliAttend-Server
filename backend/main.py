@@ -131,7 +131,7 @@ async def lifespan(app: FastAPI):
 # Initialize FastAPI app
 app = FastAPI(
     title="IntelliAttend API",
-    description="Attendance Management System with Firestore",
+    description="IntelliAttend API — Attendance Management System",
     version="2.1.0",
     lifespan=lifespan,
 )
@@ -176,7 +176,7 @@ import secrets
 class ServiceUnavailableMiddleware(BaseHTTPMiddleware):
     """Return 503 JSON when a critical dependency connection fails.
 
-    Catches connection-level errors (Redis, Firestore) that propagate past
+    Catches connection-level errors (Redis, PostgreSQL) that propagate past
     route-level error handling. This ensures the response is always parseable
     JSON — never an HTML proxy error page.
     """
@@ -317,22 +317,27 @@ from app.api.v1 import (
     attendance_controller,
     auth,
     board,
-    board_websocket,
     device,
     faculty,
     health,
     infrastructure_provisioning,
     schedule,
-    section_websocket,
     session,
-    session_websocket,
     student,
     student_device,
     super_admin,
-    validation_log,
+    unified_ws,
     websocket,
 )
 from app.api.v2.attendance import router as v2_attendance_router
+from app.modules.dashboard.router import router as v2_dashboard_router
+from app.modules.faculties.router import router as v2_faculties_router
+from app.modules.rooms.router import router as v2_rooms_router
+from app.modules.sessions.router import router as v2_sessions_router
+from app.modules.settings.router import router as v2_settings_router
+from app.modules.students.router import router as v2_students_router
+from app.modules.subjects.router import router as v2_subjects_router
+from app.modules.timetable.router import router as v2_timetable_router
 from app.modules.gatepass.router import router as gatepass_router
 
 
@@ -349,22 +354,15 @@ async def health_check_v1():
 # Standard Health Router
 app.include_router(health.router, tags=["Health"])
 
-# V1 API Routes (Case-insensitive support for Mobile Apps)
+# V1 API Routes
 app.include_router(auth.router, prefix="/api/v1/auth", tags=["Authentication"])
-app.include_router(
-    auth.router, prefix="/api/v1/Auth", tags=["Authentication"], include_in_schema=False
-)
 app.include_router(session.router, prefix="/api/v1/session", tags=["Sessions"])
 app.include_router(schedule.router, prefix="/api/v1/schedule", tags=["Schedule"])
-app.include_router(websocket.router, prefix="/api/v1/websocket", tags=["WebSocket"])
-app.include_router(section_websocket.router, prefix="/api/v1", tags=["Section WebSocket"])
 app.include_router(analytics.router, prefix="/api/v1/analytics", tags=["Analytics"])
 app.include_router(device.router, prefix="/api/v1/device", tags=["SmartBoard Registration"])
 app.include_router(board.router, prefix="/api/v1/board", tags=["SmartBoard"])
-app.include_router(board_websocket.router, prefix="/ws", tags=["SmartBoard WebSocket (legacy)"])
-app.include_router(session_websocket.router, tags=["Session WebSocket"])
+app.include_router(unified_ws.router, tags=["WebSocket"])
 app.include_router(attendance_controller.router, prefix="/api/v1/attendance", tags=["Attendance"])
-app.include_router(validation_log.router, prefix="/api/v1/attendance", tags=["Validation"])
 app.include_router(student.router, prefix="/api/v1/student", tags=["Student"])
 app.include_router(
     student_device.router, prefix="/api/v1/student", tags=["Student Device Management"]
@@ -378,6 +376,16 @@ app.include_router(
 app.include_router(faculty.router, prefix="/api/v1/faculty", tags=["Faculty"])
 app.include_router(gatepass_router, prefix="/api/v1", tags=["Gate Pass & Perimeter"])
 app.include_router(v2_attendance_router, prefix="/api/v2/attendance", tags=["Attendance V2"])
+
+# V2 Admin Module Routers
+app.include_router(v2_dashboard_router, prefix="/api", tags=["V2 Admin: Dashboard"])
+app.include_router(v2_faculties_router, prefix="/api", tags=["V2 Admin: Faculties"])
+app.include_router(v2_rooms_router, prefix="/api", tags=["V2 Admin: Rooms"])
+app.include_router(v2_sessions_router, prefix="/api", tags=["V2 Admin: Sessions"])
+app.include_router(v2_settings_router, prefix="/api", tags=["V2 Admin: Settings"])
+app.include_router(v2_students_router, prefix="/api", tags=["V2 Admin: Students"])
+app.include_router(v2_subjects_router, prefix="/api", tags=["V2 Admin: Subjects"])
+app.include_router(v2_timetable_router, prefix="/api", tags=["V2 Admin: Timetable"])
 
 
 @app.get("/api/v1/time", tags=["SmartBoard Sync"])
