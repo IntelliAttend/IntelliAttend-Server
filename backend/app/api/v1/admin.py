@@ -260,10 +260,8 @@ async def create_timetable_slot(
 async def list_timetable_slots(
     current_user: UserProfile = Depends(role_checker(["admin", "super_admin", "infrastructure_admin"])),
 ):
-    raise HTTPException(
-        status_code=status.HTTP_501_NOT_IMPLEMENTED,
-        detail={"error": "not_implemented", "message": "This endpoint has not been migrated to PostgreSQL yet"},
-    )
+    """List all timetable slots from PostgreSQL."""
+    return await AdminService.get_master_timetable()
 
 
 @router.get("/slot-definitions")
@@ -290,10 +288,34 @@ async def update_slot_definitions(
     institution_id: str = "default",
     current_user: UserProfile = Depends(role_checker(["admin", "super_admin"])),
 ):
-    raise HTTPException(
-        status_code=status.HTTP_501_NOT_IMPLEMENTED,
-        detail={"error": "not_implemented", "message": "This endpoint has not been migrated to PostgreSQL yet"},
-    )
+    """Update the institution's slot definition time grid and propagate changes."""
+    from app.services.academic.slot_definition_service import SlotDefinitionService
+
+    try:
+        new_slots = data.get("slots", [])
+        changed_slots = await SlotDefinitionService.save_definitions(
+            institution_id=institution_id, new_slots=new_slots
+        )
+
+        import asyncio
+        from app.services.common.cache_invalidator import invalidate_all_hydration
+
+        asyncio.create_task(invalidate_all_hydration())
+
+        logger.info(
+            "Slot definitions updated for %s (%d slots, %d changed times) by %s",
+            institution_id, len(new_slots), len(changed_slots), current_user.id,
+        )
+
+        return {
+            "success": True,
+            "slots": len(new_slots),
+            "updated_timetable_rows": len(changed_slots),
+            "message": f"Slot definitions updated. {len(changed_slots)} timetable slots adjusted.",
+        }
+    except Exception as e:
+        logger.error("Failed to update slot definitions: %s", str(e)[:200])
+        raise HTTPException(status_code=500, detail="Failed to update slot definitions.")
 
 
 @router.put("/timetable/slot/{slot_id}")
@@ -302,10 +324,21 @@ async def update_timetable_slot(
     data: dict,
     current_user: UserProfile = Depends(role_checker(["admin", "super_admin"])),
 ):
-    raise HTTPException(
-        status_code=status.HTTP_501_NOT_IMPLEMENTED,
-        detail={"error": "not_implemented", "message": "This endpoint has not been migrated to PostgreSQL yet"},
-    )
+    """Update a timetable slot."""
+    try:
+        await AdminService.update_timetable_slot(slot_id, data)
+
+        import asyncio
+        from app.services.common.cache_invalidator import invalidate_timetable_slot
+
+        asyncio.create_task(invalidate_timetable_slot(int(slot_id)))
+
+        return {"success": True, "message": "Timetable slot updated."}
+    except ValueError as e:
+        raise HTTPException(status_code=404, detail=e.args[0] if e.args else "Slot not found.")
+    except Exception as e:
+        logger.error("Failed to update timetable slot %s: %s", slot_id, str(e)[:200])
+        raise HTTPException(status_code=500, detail="Failed to update timetable slot.")
 
 
 @router.delete("/timetable/slot/{slot_id}")
@@ -313,10 +346,21 @@ async def delete_timetable_slot(
     slot_id: str,
     current_user: UserProfile = Depends(role_checker(["admin", "super_admin"])),
 ):
-    raise HTTPException(
-        status_code=status.HTTP_501_NOT_IMPLEMENTED,
-        detail={"error": "not_implemented", "message": "This endpoint has not been migrated to PostgreSQL yet"},
-    )
+    """Delete a timetable slot."""
+    try:
+        await AdminService.delete_timetable_slot(slot_id)
+
+        import asyncio
+        from app.services.common.cache_invalidator import invalidate_timetable_slot
+
+        asyncio.create_task(invalidate_timetable_slot(int(slot_id)))
+
+        return {"success": True, "message": "Timetable slot deleted."}
+    except ValueError as e:
+        raise HTTPException(status_code=404, detail=e.args[0] if e.args else "Slot not found.")
+    except Exception as e:
+        logger.error("Failed to delete timetable slot %s: %s", slot_id, str(e)[:200])
+        raise HTTPException(status_code=500, detail="Failed to delete timetable slot.")
 
 
 @router.get("/timetable/master")

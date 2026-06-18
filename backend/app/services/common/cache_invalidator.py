@@ -91,3 +91,30 @@ async def invalidate_user(user_id: str) -> None:
     await invalidate_hydration_cache(role, user_id)
     await NotificationService.send_silent_sync_ping(user_id)
     logger.debug("Invalidated cache + FCM ping for user=%s", user_id)
+
+
+async def invalidate_all_hydration() -> None:
+    """Broadcast invalidation of ALL hydration caches.
+
+    Used for global changes like slot definition time updates that affect
+    every user's timetable. Devices will pick up fresh data on next poll.
+    """
+    from app.core.redis import redis_client as rc
+
+    if not rc:
+        logger.warning("Redis not available — skipping global cache invalidation")
+        return
+
+    try:
+        cursor = 0
+        deleted = 0
+        while True:
+            cursor, keys = await rc.scan(cursor=cursor, match="hydrate:*", count=100)
+            if keys:
+                await rc.delete(*keys)
+                deleted += len(keys)
+            if cursor == 0:
+                break
+        logger.info("Global cache invalidation: deleted %d hydrate:* keys", deleted)
+    except Exception as e:
+        logger.error("Global cache invalidation failed: %s", e)
