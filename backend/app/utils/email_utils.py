@@ -1,6 +1,6 @@
 import logging
 import smtplib
-from datetime import datetime
+from datetime import datetime, timezone
 from email.mime.multipart import MIMEMultipart
 from email.mime.text import MIMEText
 
@@ -86,7 +86,7 @@ async def send_security_alert_email(
 
     brand = device_info.get("brand") or device_info.get("device_brand", "Unknown")
     model = device_info.get("model") or device_info.get("device_model", "Unknown")
-    timestamp = datetime.utcnow().strftime("%Y-%m-%d %H:%M:%S UTC")
+    timestamp = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
 
     # Dynamic notification content
     if to_admin:

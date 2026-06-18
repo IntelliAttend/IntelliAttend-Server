@@ -26,7 +26,7 @@ async def get_cached(key: str) -> dict[str, Any] | None:
         data = await redis_client.get(f"{CACHE_PREFIX}{key}")
         return json.loads(data) if data else None
     except Exception as e:
-        logger.debug("Cache read error: %s", e)
+        logger.warning("Redis cache read error: %s", e)
         return None
 
 
@@ -36,7 +36,7 @@ async def set_cache(key: str, data: dict, ttl: int = HYDRATION_CACHE_TTL) -> Non
     try:
         await redis_client.setex(f"{CACHE_PREFIX}{key}", ttl, json.dumps(data, default=str))
     except Exception as e:
-        logger.debug("Cache write error: %s", e)
+        logger.warning("Redis cache write error: %s", e)
 
 
 async def invalidate_hydration_cache(role: str, user_id: str) -> None:
@@ -45,7 +45,7 @@ async def invalidate_hydration_cache(role: str, user_id: str) -> None:
         try:
             await redis_client.delete(key)
         except Exception as e:
-            logger.debug("Cache invalidation error: %s", e)
+            logger.warning("Redis cache invalidation error: %s", e)
 
 
 def get_session():

@@ -1,6 +1,6 @@
 from sqlalchemy import BigInteger, String, ForeignKey
 from sqlalchemy.orm import Mapped, mapped_column, relationship
-from datetime import datetime
+from datetime import datetime, timezone
 from app.models.base import Base
 
 
@@ -13,7 +13,7 @@ class FacultyProfile(Base):
     department_id: Mapped[str] = mapped_column(String(20), ForeignKey("departments.id", ondelete="SET NULL"), nullable=True)
     designation: Mapped[str] = mapped_column(String(100), nullable=True)
     deleted_at: Mapped[datetime] = mapped_column(nullable=True)
-    created_at: Mapped[datetime] = mapped_column(nullable=False, default=lambda: datetime.utcnow())
-    updated_at: Mapped[datetime] = mapped_column(nullable=False, default=lambda: datetime.utcnow())
+    created_at: Mapped[datetime] = mapped_column(nullable=False, default=lambda: datetime.now(timezone.utc).replace(tzinfo=None))
+    updated_at: Mapped[datetime] = mapped_column(nullable=False, default=lambda: datetime.now(timezone.utc).replace(tzinfo=None))
 
     user = relationship("User", back_populates="faculty_profile")

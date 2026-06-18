@@ -3,7 +3,7 @@ Attendance models — sessions, records, audit, summary
 """
 from sqlalchemy import JSON, BigInteger, String, ForeignKey, UniqueConstraint, CheckConstraint, Text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
-from datetime import datetime
+from datetime import datetime, timezone
 from app.models.base import Base
 
 
@@ -25,8 +25,8 @@ class AttendanceSession(Base):
     qr_expires_at: Mapped[datetime] = mapped_column(nullable=True)
     started_at: Mapped[datetime] = mapped_column(nullable=True)
     ended_at: Mapped[datetime] = mapped_column(nullable=True)
-    created_at: Mapped[datetime] = mapped_column(nullable=False, default=lambda: datetime.utcnow())
-    updated_at: Mapped[datetime] = mapped_column(nullable=False, default=lambda: datetime.utcnow())
+    created_at: Mapped[datetime] = mapped_column(nullable=False, default=lambda: datetime.now(timezone.utc).replace(tzinfo=None))
+    updated_at: Mapped[datetime] = mapped_column(nullable=False, default=lambda: datetime.now(timezone.utc).replace(tzinfo=None))
 
 
 class AttendanceRecord(Base):
@@ -40,8 +40,8 @@ class AttendanceRecord(Base):
     device_id: Mapped[str] = mapped_column(String(100), nullable=True)
     ip_address: Mapped[str] = mapped_column(String(45), nullable=True)
     user_agent: Mapped[str] = mapped_column(Text, nullable=True)
-    scanned_at: Mapped[datetime] = mapped_column(nullable=False, default=lambda: datetime.utcnow())
-    created_at: Mapped[datetime] = mapped_column(nullable=False, default=lambda: datetime.utcnow())
+    scanned_at: Mapped[datetime] = mapped_column(nullable=False, default=lambda: datetime.now(timezone.utc).replace(tzinfo=None))
+    created_at: Mapped[datetime] = mapped_column(nullable=False, default=lambda: datetime.now(timezone.utc).replace(tzinfo=None))
 
     __table_args__ = (
         UniqueConstraint("session_id", "student_id", name="uq_attendance_records_session_student"),
@@ -64,7 +64,7 @@ class AttendanceAudit(Base):
     integrity_payload: Mapped[dict] = mapped_column(JSON, nullable=True)
     is_offline: Mapped[bool] = mapped_column(nullable=False, default=False)
     details: Mapped[str] = mapped_column(Text, nullable=True)
-    created_at: Mapped[datetime] = mapped_column(nullable=False, default=lambda: datetime.utcnow())
+    created_at: Mapped[datetime] = mapped_column(nullable=False, default=lambda: datetime.now(timezone.utc).replace(tzinfo=None))
 
 
 class AttendanceSummary(Base):
@@ -79,7 +79,7 @@ class AttendanceSummary(Base):
     attendance_percentage: Mapped[float] = mapped_column(nullable=False, default=0.0)
     academic_year: Mapped[str] = mapped_column(String(9), nullable=False)
     semester: Mapped[str] = mapped_column(String(20), nullable=False)
-    updated_at: Mapped[datetime] = mapped_column(nullable=False, default=lambda: datetime.utcnow())
+    updated_at: Mapped[datetime] = mapped_column(nullable=False, default=lambda: datetime.now(timezone.utc).replace(tzinfo=None))
 
     __table_args__ = (
         UniqueConstraint("student_id", "course_code", "section_id", "academic_year", "semester", name="uq_attendance_summary"),

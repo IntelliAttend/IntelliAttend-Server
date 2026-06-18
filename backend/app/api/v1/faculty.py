@@ -3,19 +3,15 @@ Faculty API routes - complete implementation for Phase 2
 """
 
 import logging
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
-from google.cloud.firestore import FieldFilter
 
 from app.core.config import settings
-from app.core.firebase import db
 from app.core.security import role_checker
 from app.repositories.faculty_repository import FacultyRepository
 from app.schemas.auth_schema import UserProfile
 from app.schemas.faculty_manual_schema import (
-    FacultyManualMarkRequest,
-    FacultyManualMarkResponse,
     OfflineSyncRequest,
     OfflineSyncResponse,
 )
@@ -27,6 +23,7 @@ from app.schemas.faculty_schema import (
     DeviceRegisterResponse,
     FacultyCohort,
     FacultyCohortsResponse,
+    FacultyHydrateResponse,
     FacultyScheduleResponse,
     FacultySyncResponse,
     LiveStatusResponse,
@@ -36,6 +33,7 @@ from app.schemas.faculty_schema import (
     QRTokenResponse,
     SessionCreateRequest,
 )
+from app.services.academic.faculty_hydration_service import FacultyHydrationService
 from app.services.active_sessions_service import ActiveSessionsService
 from app.services.faculty_service import FacultyService
 from app.services.schedule_service import ScheduleService
@@ -51,57 +49,82 @@ async def register_faculty_device(
     current_user: UserProfile = Depends(role_checker(["faculty", "admin", "super_admin"])),
 ):
     """
-    First-time Hardware Handshake.
-    Binds a physical device ID to the faculty's account.
-    Only the Backend Admin SDK can perform this write.
+    Bind a physical device to the faculty's account.
+    Uses the same devices table as the student pipeline.
+    Strict one-device policy: if a different device is already bound, reject.
     """
     faculty_id = current_user.id
-    repo = FacultyRepository()
+    from app.core.database import get_session_factory
+    from app.models.department import Device as DeviceModel
+    from app.repositories.device_repository import DeviceRepository
 
-    # 1. Check if faculty exists in the 'faculty' collection
-    faculty_profile = await repo.get_by_id(faculty_id)
-    if not faculty_profile:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND, detail="Faculty profile not found in database."
+    device_repo = DeviceRepository()
+
+    # 1. Check PostgreSQL devices table (source of truth)
+    existing_device = await device_repo.get_by_user_id(faculty_id)
+    if existing_device:
+        if existing_device.device_fingerprint != device_data.fingerprint:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail={
+                    "error_code": "DEVICE_ALREADY_BOUND",
+                    "message": "This account is already bound to another device. Contact IT for a reset.",
+                },
+            )
+        # Same device — update metadata
+        if device_data.device_model or device_data.device_brand:
+            existing_device.device_info = {
+                "device_id": device_data.device_id,
+                "device_model": device_data.device_model,
+                "device_brand": device_data.device_brand,
+                "os_version": device_data.os_version,
+            }
+        factory = get_session_factory()
+        async with factory() as session:
+            session.add(existing_device)
+            await session.commit()
+
+        return DeviceRegisterResponse(
+            success=True,
+            message="Device already registered. Metadata updated.",
+            device_id=device_data.device_id,
+            registered_at=datetime.now(timezone.utc),
         )
 
-    # 2. Check if device is already registered
-    existing_device_id = faculty_profile.get("device_id")
-    if existing_device_id and existing_device_id != device_data.device_id:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail={
-                "error_code": "DEVICE_ALREADY_BOUND",
-                "message": "This account is already bound to another device. Please contact IT for a reset.",
-            },
-        )
-
-    # 3. Perform the binding (Stateless Handshake)
-    update_data = {
+    # 2. First-time registration: create device record in PostgreSQL
+    device_info = {
         "device_id": device_data.device_id,
         "device_model": device_data.device_model,
         "device_brand": device_data.device_brand,
         "os_version": device_data.os_version,
-        "device_fingerprint": device_data.fingerprint,
-        "is_registered": True,
-        "account_status": "ACTIVE",
     }
+    factory = get_session_factory()
+    async with factory() as session:
+        device = DeviceModel(
+            user_id=faculty_id,
+            device_fingerprint=device_data.fingerprint or device_data.device_id,
+            device_info=device_info,
+            platform=device_data.os_version or "unknown",
+            is_trusted=True,
+            status="active",
+        )
+        session.add(device)
+        await session.commit()
 
-    await repo.update_faculty(faculty_id, update_data)
-
-    # 4. Optional: Sync to 'users' collection for Auth consistency
-    from app.repositories.user_repository import UserRepository
-
-    user_repo = UserRepository()
-    await user_repo.update_user(
-        faculty_id, {"device_id": device_data.device_id, "account_status": "ACTIVE"}
+    from app.services.audit_service import AuditService
+    await AuditService.log_action(
+        actor_id=faculty_id,
+        action_type="DEVICE_REGISTERED",
+        resource="DEVICE",
+        resource_id=faculty_id,
+        details={"device_id": device_data.device_id, "device_model": device_data.device_model},
     )
 
     return DeviceRegisterResponse(
         success=True,
         message="Device successfully bound to account.",
         device_id=device_data.device_id,
-        registered_at=datetime.utcnow(),
+        registered_at=datetime.now(timezone.utc),
     )
 
 
@@ -135,27 +158,7 @@ async def get_faculty_cohorts(
         logging.getLogger(__name__).debug("New schema cohorts query failed: %s", e)
         new_assignments = []
         
-    all_slots = []
-    if new_assignments:
-        all_slots = new_assignments
-    elif settings.LEGACY_FALLBACK_ENABLED:
-        # Legacy fallback
-        slots_query1 = db.collection("timetable_slots").where(
-            filter=FieldFilter("faculty_emails", "array_contains", faculty_id)
-        )
-        slots_query2 = db.collection("timetable_slots").where(
-            filter=FieldFilter("faculty_id", "==", faculty_id)
-        )
-        
-        seen_ids = set()
-        async for doc in slots_query1.stream():
-            if doc.id not in seen_ids:
-                all_slots.append(doc.to_dict())
-                seen_ids.add(doc.id)
-        async for doc in slots_query2.stream():
-            if doc.id not in seen_ids:
-                all_slots.append(doc.to_dict())
-                seen_ids.add(doc.id)
+    all_slots = new_assignments or []
 
     cohorts_map = {}
 
@@ -291,19 +294,7 @@ async def start_session(
     now = datetime.now(UTC)
     seconds_remaining = max(0, int((expires_at - now).total_seconds()))
 
-    # Generate WebSocket JWT for faculty real-time session room
-    from app.core.security import create_access_token
-
-    ws_token = create_access_token(
-        data={
-            "sub": current_user.id,
-            "email": current_user.email,
-            "role": "faculty",
-            "session_id": result["session_id"],
-            "type": "faculty_ws_access",
-        },
-        expires_delta=timedelta(hours=settings.BOARD_TOKEN_EXPIRY_HOURS),
-    )
+    ws_url = f"{settings.WS_BASE_URL}/ws?session_id={result['session_id']}"
 
     return OTPResponse(
         otp=result["otp"],
@@ -311,7 +302,7 @@ async def start_session(
         current_time=now,
         seconds_remaining=seconds_remaining,
         session_id=result["session_id"],
-        ws_token=ws_token,
+        websocket_url=ws_url,
     )
 
 
@@ -395,53 +386,6 @@ async def get_live_status(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Session not found")
 
 
-@router.post("/manual-mark", response_model=FacultyManualMarkResponse)
-async def manual_mark_attendance(
-    body: FacultyManualMarkRequest,
-    raw_request: Request,
-    current_user: UserProfile = Depends(role_checker(["faculty", "admin"])),
-):
-    """
-    [DEPRECATED] Use POST /attendance/correction for exceptional cases.
-
-    Faculty Manual Override — live real-time tap during active class.
-    Prefer the WebSocket mark_attendance message for live tapping.
-
-    This endpoint remains for backward compatibility and offline queue sync.
-    """
-    student_id = body.student_id
-    session_id = body.session_id
-
-    from app.services.attendance.faculty_manual_service import FacultyManualAttendanceService
-    from app.services.session_service import SessionService
-
-    session_service = SessionService()
-
-    session = await session_service.get_session_details(session_id)
-    if not session:
-        raise HTTPException(status_code=404, detail="Session not found")
-
-    if current_user.role != "admin" and session.get("faculty_id") != current_user.email:
-        raise HTTPException(status_code=403, detail="You can only mark attendance for your own sessions")
-
-    manual_service = FacultyManualAttendanceService()
-    result = await manual_service.mark_manual(
-        session_id=session_id,
-        student_id=student_id,
-        faculty_id=current_user.id,
-        faculty_email=current_user.email,
-        notes=body.notes,
-        ip_address=raw_request.client.host if raw_request.client else None,
-        device_info=body.device_info.get("deviceFingerprint") if body.device_info else None,
-    )
-
-    return FacultyManualMarkResponse(
-        success=True,
-        message=f"Student {student_id} marked as present",
-        attendance_id=result.get("id"),
-    )
-
-
 @router.post("/attendance/correction", response_model=CorrectionResponse)
 async def correction_attendance(
     correction: CorrectionRequest,
@@ -486,28 +430,23 @@ async def correction_attendance(
     )
 
 
-@router.get("/sync", response_model=FacultySyncResponse)
+@router.get("/sync", response_model=FacultyHydrateResponse)
 async def sync_faculty_data(
-    since: str | None = Query(None, description="Last sync timestamp (ISO format). Returns 304 if no changes."),
     current_user: UserProfile = Depends(role_checker(["faculty", "admin", "super_admin"])),
 ):
     """
-    Unified synchronization endpoint for faculty mobile app.
+    Faculty device hydration endpoint (PostgreSQL + Redis).
 
-    First sync: call without `since` → returns full data blob.
-    Subsequent syncs: call with `since=<last_updated>` → returns 304 if unchanged,
-    or updated data if timetable_views.last_updated is newer.
+    Returns profile, cohorts, weekly schedule grouped by day, and student
+    rosters per cohort. Client uses manifest_hash for cache-first behavior.
+
+    First call (fresh install / reinstall): always returns full payload.
+    Subsequent calls: compare manifest_hash client-side; if unchanged skip persist.
     """
-    if since:
-        result = await FacultyService.get_incremental_sync(current_user.id, since)
-        if result.get("unchanged"):
-            raise HTTPException(status_code=status.HTTP_304_NOT_MODIFIED, detail="No changes since last sync")
-    else:
-        result = await FacultyService.get_sync_data(current_user.id)
-
-    if "error" in result:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=result["error"])
-    return result
+    data = await FacultyHydrationService.get_hydration_data(current_user.id)
+    if "error" in data:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=data["error"])
+    return data
 
 
 @router.post("/attendance/offline-sync", response_model=OfflineSyncResponse)
@@ -515,131 +454,9 @@ async def sync_offline_attendance(
     request: OfflineSyncRequest,
     current_user: UserProfile = Depends(role_checker(["faculty", "admin", "super_admin"])),
 ):
-    """
-    Accept queued attendance records when faculty comes back online.
-
-    Body: {
-        "sync_batch_id": "unique_batch_identifier",  // Required for replay protection
-        "sync_timestamp": 1234567890,                 // Required, within 5 min tolerance
-        "records": [
-            { "student_id": "...", "session_id": "...", "status": "present|absent", "timestamp": "..." }
-        ]
-    }
-
-    Each record is processed by looking up the session and creating a high-trust
-    attendance entry (faculty manually marked it). Records are idempotent —
-    re-submitting the same student_id + session_id overwrites the previous entry.
-
-    Security:
-        - sync_batch_id must be unique (replay protection via Redis)
-        - sync_timestamp must be within 5 minutes of server time
-    """
-    from app.services.attendance_service import AttendanceService
-    from app.core.redis import redis_client
-
-    sync_batch_id = request.sync_batch_id
-    sync_timestamp = request.sync_timestamp
-    records = request.records
-
-    if not records:
-        raise HTTPException(status_code=400, detail="No attendance records provided")
-
-    # ── REPLAY PROTECTION: Validate batch ID uniqueness ──────────────────────
-    if redis_client:
-        batch_key = f"faculty_sync_batch:{sync_batch_id}"
-        existing = await redis_client.get(batch_key)
-        if existing:
-            raise HTTPException(
-                status_code=409,
-                detail={
-                    "error_code": "REPLAY_DETECTED",
-                    "message": "This sync batch has already been processed",
-                },
-            )
-
-    # ── TIMESTAMP VALIDATION: Within 5 minutes ───────────────────────────────
-    import time
-    server_time = int(time.time())
-    if abs(server_time - sync_timestamp) > 300:
-        raise HTTPException(
-            status_code=400,
-            detail={
-                "error_code": "SYNC_TIMESTAMP_EXPIRED",
-                "message": "Sync timestamp is too old or too far in the future (5 min tolerance)",
-            },
-        )
-
-    # ── Mark batch as processed (TTL: 24 hours) ──────────────────────────────
-    if redis_client:
-        await redis_client.set(batch_key, current_user.id, ex=86400)
-
-    attendance_service = AttendanceService()
-    results = []
-    synced_count = 0
-
-    for record in records:
-        student_id = record.student_id
-        session_id = record.session_id
-
-        try:
-            session_doc = await db.collection("sessions").document(session_id).get()
-            if not session_doc.exists:
-                results.append({
-                    "student_id": student_id,
-                    "session_id": session_id,
-                    "success": False,
-                    "error": "Session not found"
-                })
-                continue
-
-            session_data = session_doc.to_dict() or {}
-            session_data["id"] = session_id
-
-            if current_user.role != "admin" and session_data.get("faculty_id") != current_user.email:
-                results.append({
-                    "student_id": student_id,
-                    "session_id": session_id,
-                    "success": False,
-                    "error": "Not your session"
-                })
-                continue
-
-            trust_result = {
-                "status": "ACCEPT",
-                "score": 100.0,
-                "flags": ["MANUAL_OVERRIDE", "OFFLINE_SYNC", f"BY_{current_user.id}"],
-                "trust_qr_score": 100.0,
-                "location_validation_valid": True,
-            }
-
-            result = await attendance_service.record_attendance(
-                student_id=student_id,
-                session=session_data,
-                trust_result=trust_result,
-                device_fid="FACULTY_OFFLINE_SYNC",
-                is_offline=True,
-            )
-
-            results.append({
-                "student_id": student_id,
-                "session_id": session_id,
-                "success": True,
-                "attendance_id": result.get("id"),
-            })
-            synced_count += 1
-        except Exception as e:
-            logger.error(f"Failed to sync attendance for {student_id}/{session_id}: {e}")
-            results.append({
-                "student_id": student_id,
-                "session_id": session_id,
-                "success": False,
-                "error": str(e)
-            })
-
-    return OfflineSyncResponse(
-        success=True,
-        synced_count=synced_count,
-        results=results,
+    raise HTTPException(
+        status_code=status.HTTP_501_NOT_IMPLEMENTED,
+        detail={"error": "not_implemented", "message": "This endpoint has not been migrated to PostgreSQL yet"},
     )
 
 
@@ -648,49 +465,10 @@ async def reconcile_session_count(
     session_id: str,
     current_user: UserProfile = Depends(role_checker(["faculty", "admin", "super_admin"])),
 ):
-    """
-    Self-healing counter: Re-count actual PRESENT records from the attendance
-    sub-collection and correct present_count in ActiveSessions if it drifted.
-
-    This is idempotent and safe to call multiple times. It does NOT change
-    individual attendance records — only the aggregate counter.
-    """
-    session_doc = await db.collection("sessions").document(session_id).get()
-    if not session_doc.exists:
-        raise HTTPException(status_code=404, detail="Session not found")
-
-    session_data = session_doc.to_dict() or {}
-    if current_user.role != "admin" and session_data.get("faculty_id") != current_user.email:
-        raise HTTPException(status_code=403, detail="Not your session")
-
-    attendance_query = (
-        db.collection("student_attendance")
-        .where(filter=FieldFilter("session_id", "==", session_id))
-        .where(filter=FieldFilter("status", "==", "present"))
-        .count()
+    raise HTTPException(
+        status_code=status.HTTP_501_NOT_IMPLEMENTED,
+        detail={"error": "not_implemented", "message": "This endpoint has not been migrated to PostgreSQL yet"},
     )
-    count_res = await attendance_query.get()
-    actual_count = count_res[0].value
-
-    stored_count = session_data.get("present_count", 0)
-
-    if actual_count != stored_count:
-        await db.collection("sessions").document(session_id).update({
-            "present_count": actual_count,
-            "present_count_reconciled_at": datetime.now(UTC),
-        })
-        logger.info(
-            "Reconciled session %s: present_count %d -> %d",
-            session_id, stored_count, actual_count,
-        )
-
-    return {
-        "success": True,
-        "session_id": session_id,
-        "stored_count": stored_count,
-        "actual_count": actual_count,
-        "corrected": actual_count != stored_count,
-    }
 
 
 @router.post("/sessions/{session_id}/unlock-device")
@@ -699,43 +477,10 @@ async def unlock_student_device(
     student_id: str,
     current_user: UserProfile = Depends(role_checker(["faculty", "admin", "super_admin"])),
 ):
-    """
-    Clear Redis device locks for a specific student + session pair.
-
-    Use case: genuine phone swap or app reinstall where the device fingerprint
-    changed mid-session. Faculty can unlock the student so they can re-scan.
-
-    This does NOT remove attendance records — only the anti-proxy Redis locks.
-    """
-    session_doc = await db.collection("sessions").document(session_id).get()
-    if not session_doc.exists:
-        raise HTTPException(status_code=404, detail="Session not found")
-
-    session_data = session_doc.to_dict() or {}
-    if current_user.role != "admin" and session_data.get("faculty_id") != current_user.email:
-        raise HTTPException(status_code=403, detail="Not your session")
-
-    from app.core import redis as redis_core
-
-    if redis_core.redis_client:
-        student_lock = f"attendance:student_lock:{session_id}:{student_id}"
-        device_fingerprint = await redis_core.redis_client.get(student_lock)
-
-        await redis_core.redis_client.delete(student_lock)
-
-        if device_fingerprint:
-            device_lock = f"attendance:device_lock:{session_id}:{device_fingerprint}"
-            await redis_core.redis_client.delete(device_lock)
-
-        logger.info(
-            "Device unlock: student=%s session=%s (was bound to %s)",
-            student_id, session_id, device_fingerprint or "unknown",
-        )
-
-    return {
-        "success": True,
-        "message": f"Device lock cleared for {student_id}",
-    }
+    raise HTTPException(
+        status_code=status.HTTP_501_NOT_IMPLEMENTED,
+        detail={"error": "not_implemented", "message": "This endpoint has not been migrated to PostgreSQL yet"},
+    )
 
 
 @router.post("/adhoc/assign", status_code=status.HTTP_201_CREATED)
@@ -743,43 +488,7 @@ async def assign_adhoc_class(
     assignment: AdhocAssignmentRequest,
     current_user: UserProfile = Depends(role_checker(["admin", "super_admin"])),
 ):
-    """
-    Admin endpoint to assign an 'unexpected' or ad-hoc class to a faculty.
-    """
-    try:
-        from app.repositories.adhoc_session_repository import AdhocSessionRepository
-
-        repo = AdhocSessionRepository()
-
-        # Verify faculty exists
-        faculty_ref = db.collection("faculty").document(assignment.faculty_id)
-        if not (await faculty_ref.get()).exists:
-            # Fallback check in users
-            user_ref = db.collection("users").document(assignment.faculty_id)
-            if not (await user_ref.get()).exists:
-                raise HTTPException(status_code=404, detail="Faculty not found")
-
-        # Create adhoc assignment
-        data = assignment.model_dump()
-        doc_id = await repo.create(data)
-
-        # Trigger real-time synchronization (Silent Sync)
-        try:
-            from app.services.faculty_service import FacultyService
-
-            await FacultyService.invalidate_cache(assignment.faculty_id)
-        except Exception as e:
-            logging.warning(f"Failed to trigger silent sync for {assignment.faculty_id}: {e}")
-
-        return {
-            "success": True,
-            "assignment_id": doc_id,
-            "message": "Ad-hoc class assigned successfully and sync triggered",
-        }
-    except HTTPException:
-        raise
-    except Exception as e:
-        import logging
-
-        logging.error(f"Error assigning ad-hoc class: {e}")
-        raise HTTPException(status_code=500, detail=str(e))
+    raise HTTPException(
+        status_code=status.HTTP_501_NOT_IMPLEMENTED,
+        detail={"error": "not_implemented", "message": "This endpoint has not been migrated to PostgreSQL yet"},
+    )

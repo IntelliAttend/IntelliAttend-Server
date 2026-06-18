@@ -88,7 +88,6 @@ class AttendanceService:
         Raises:
             HTTPException: 403 ACCOUNT_BLOCKED if the account is blocked.
         """
-        from app.core.firebase import db
 
         user_doc = await db.collection("users").document(student_id).get()
 
@@ -246,8 +245,6 @@ class AttendanceService:
 
             # 2. REACTIVE MAGIC SYNC (v3.1)
             # Update the ActiveSessions collection to trigger real-time UI updates on SmartBoard/Mobile
-            from app.core.firebase import SERVER_TIMESTAMP as FS_TIMESTAMP
-            from app.core.firebase import db as firestore_db
 
             session_id = session["id"]
             reactive_ref = (
@@ -519,7 +516,7 @@ class AttendanceService:
         # 1. Verify Session & Room Alignment (Zero-Trust)
         # We allow a slightly wider grace period for SmartBoard clocks
         session = await self.session_service.get_and_verify_session_for_attendance(
-            session_id, timestamp_ms or int(datetime.utcnow().timestamp() * 1000), False
+            session_id, timestamp_ms or int(datetime.now(timezone.utc).timestamp() * 1000), False
         )
 
         if session.get("classroom_id") != room_id:

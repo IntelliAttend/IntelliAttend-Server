@@ -8,7 +8,7 @@ Keys:
 """
 
 import logging
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timezone
 
 from fastapi import HTTPException, Request, status
 from firebase_admin import auth
@@ -130,7 +130,7 @@ class AuthService:
             "firebase_uid": uid,
         })
 
-        registered_device.last_seen_at = datetime.utcnow()
+        registered_device.last_seen_at = datetime.now(timezone.utc)
         async with device_repo.session_factory() as session:
             session.add(registered_device)
             await session.commit()

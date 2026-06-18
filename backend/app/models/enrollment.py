@@ -1,6 +1,6 @@
 from sqlalchemy import BigInteger, String, ForeignKey, UniqueConstraint, Time
 from sqlalchemy.orm import Mapped, mapped_column, relationship
-from datetime import datetime
+from datetime import datetime, timezone
 from app.models.base import Base
 
 
@@ -14,7 +14,7 @@ class Enrollment(Base):
     academic_year: Mapped[str] = mapped_column(String(9), nullable=False)
     semester: Mapped[str] = mapped_column(String(20), nullable=False)
     status: Mapped[str] = mapped_column(String(20), nullable=False, default="active")
-    enrolled_at: Mapped[datetime] = mapped_column(nullable=False, default=lambda: datetime.utcnow())
+    enrolled_at: Mapped[datetime] = mapped_column(nullable=False, default=lambda: datetime.now(timezone.utc).replace(tzinfo=None))
     dropped_at: Mapped[datetime] = mapped_column(nullable=True)
 
     __table_args__ = (
@@ -37,5 +37,5 @@ class TimetableSlot(Base):
     day_of_week: Mapped[int] = mapped_column(nullable=False)
     start_time: Mapped[str] = mapped_column(Time, nullable=False)
     end_time: Mapped[str] = mapped_column(Time, nullable=False)
-    created_at: Mapped[datetime] = mapped_column(nullable=False, default=lambda: datetime.utcnow())
-    updated_at: Mapped[datetime] = mapped_column(nullable=False, default=lambda: datetime.utcnow())
+    created_at: Mapped[datetime] = mapped_column(nullable=False, default=lambda: datetime.now(timezone.utc).replace(tzinfo=None))
+    updated_at: Mapped[datetime] = mapped_column(nullable=False, default=lambda: datetime.now(timezone.utc).replace(tzinfo=None))

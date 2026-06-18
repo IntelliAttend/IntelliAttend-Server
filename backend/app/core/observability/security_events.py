@@ -1,16 +1,10 @@
 import logging
-from datetime import datetime
-
-from google.cloud.firestore import FieldFilter
-
-from app.core.firebase import db
+from datetime import datetime, timezone
 
 logger = logging.getLogger(__name__)
 
 
 class SecurityEventService:
-    COLLECTION = "security_logs"
-
     RATE_LIMIT_EXCEEDED = "RATE_LIMIT_EXCEEDED"
     BRUTE_FORCE_ATTEMPT = "BRUTE_FORCE_ATTEMPT"
     INVALID_JWT = "INVALID_JWT"
@@ -38,8 +32,6 @@ class SecurityEventService:
         rule_triggered: str | None = None,
         metadata: dict | None = None,
     ):
-        from google.cloud import firestore
-
         log_data = {
             "event_type": event_type,
             "user_id": user_id,
@@ -51,19 +43,14 @@ class SecurityEventService:
             "blocked": blocked,
             "rule_triggered": rule_triggered,
             "metadata": metadata or {},
-            "timestamp": firestore.SERVER_TIMESTAMP,
-            "timestamp_utc": datetime.utcnow().isoformat(),
+            "timestamp_utc": datetime.now(timezone.utc).isoformat(),
         }
 
-        try:
-            db.collection(SecurityEventService.COLLECTION).add(log_data)
-            log_fn = logger.warning if severity in ("WARNING", "ERROR", "CRITICAL") else logger.info
-            log_fn(
-                "SECURITY_EVENT: %s | user=%s ip=%s severity=%s blocked=%s rule=%s",
-                event_type, user_id or "?", ip_address or "?", severity, blocked, rule_triggered or "?",
-            )
-        except Exception as e:
-            logger.error("Failed to write security event: %s", e)
+        log_fn = logger.warning if severity in ("WARNING", "ERROR", "CRITICAL") else logger.info
+        log_fn(
+            "SECURITY_EVENT: %s | user=%s ip=%s severity=%s blocked=%s rule=%s",
+            event_type, user_id or "?", ip_address or "?", severity, blocked, rule_triggered or "?",
+        )
 
     @staticmethod
     async def log_rate_limit_hit(
@@ -102,24 +89,3 @@ class SecurityEventService:
             blocked=True,
             metadata={"token_prefix": token_prefix, "error": error_detail},
         )
-
-    @staticmethod
-    async def get_events(
-        event_type: str | None = None,
-        severity: str | None = None,
-        user_id: str | None = None,
-        limit: int = 100,
-    ) -> list:
-        query = db.collection(SecurityEventService.COLLECTION)
-
-        if event_type:
-            query = query.where(filter=FieldFilter("event_type", "==", event_type))
-        if severity:
-            query = query.where(filter=FieldFilter("severity", "==", severity))
-        if user_id:
-            query = query.where(filter=FieldFilter("user_id", "==", user_id))
-
-        query = query.order_by("timestamp", direction="DESCENDING").limit(limit)
-
-        docs = query.stream()
-        return [{"id": doc.id, **doc.to_dict()} for doc in docs]

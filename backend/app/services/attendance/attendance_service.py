@@ -11,7 +11,6 @@ from fastapi import HTTPException, status
 from opentelemetry import trace
 
 from app.core.config import settings
-from app.core.firebase import SERVER_TIMESTAMP
 from app.repositories.attendance_repository import AttendanceRepository
 from app.services.security.anomaly_detection_service import AnomalyDetectionService
 
@@ -89,7 +88,6 @@ class AttendanceService:
         Raises:
             HTTPException: 403 ACCOUNT_BLOCKED if the account is blocked.
         """
-        from app.core.firebase import db
 
         user_doc = await db.collection("users").document(student_id).get()
 
@@ -240,26 +238,29 @@ class AttendanceService:
 
             # WebSocket broadcast
             session_id = session["id"]
+            section_id = session.get("section_id", "")
             try:
                 from app.services.system.broadcast_helper import (
-                    build_broadcast_payload,
-                    resolve_student_email,
+                    build_student_verified_payload,
+                    build_count_update_payload,
+                    build_attendance_success_payload,
                 )
                 from app.services.system.websocket_manager import manager
 
-                email = student_email or await resolve_student_email(student_id)
-                payload = build_broadcast_payload(
+                verified_payload = build_student_verified_payload(
                     student_id=student_id,
-                    student_email=email,
-                    student_name=student_name,
-                    status=attendance_status,
-                    trust_score=trust_result["score"],
-                    marked_by="qr_scan",
+                    student_name=student_name or "",
+                    source="qr",
                 )
-                await manager.broadcast_to_room(
-                    room_id=f"session_{session_id}",
-                    message=payload,
+                await manager.broadcast_to_attendance(session_id, verified_payload)
+
+                count_payload = build_count_update_payload(
+                    present=0, absent=0, pending=0,
                 )
+                await manager.broadcast_to_attendance(session_id, count_payload)
+
+                success_payload = build_attendance_success_payload()
+                await manager.broadcast_to_user(student_id, success_payload)
             except Exception as e:
                 logger.warning("WebSocket broadcast failed for scan %s: %s", student_id, e)
 
@@ -505,7 +506,7 @@ class AttendanceService:
         # 1. Verify Session & Room Alignment (Zero-Trust)
         # We allow a slightly wider grace period for SmartBoard clocks
         session = await self.session_service.get_and_verify_session_for_attendance(
-            session_id, timestamp_ms or int(datetime.utcnow().timestamp() * 1000), False
+            session_id, timestamp_ms or int(datetime.now(timezone.utc).timestamp() * 1000), False
         )
 
         if session.get("classroom_id") != room_id:

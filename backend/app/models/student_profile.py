@@ -1,6 +1,6 @@
 from sqlalchemy import BigInteger, String, ForeignKey, SmallInteger, CheckConstraint
 from sqlalchemy.orm import Mapped, mapped_column, relationship
-from datetime import datetime
+from datetime import datetime, timezone
 from app.models.base import Base
 
 
@@ -16,8 +16,8 @@ class StudentProfile(Base):
     year: Mapped[int] = mapped_column(SmallInteger, nullable=True)
     enrollment_year: Mapped[int] = mapped_column(SmallInteger, nullable=True)
     deleted_at: Mapped[datetime] = mapped_column(nullable=True)
-    created_at: Mapped[datetime] = mapped_column(nullable=False, default=lambda: datetime.utcnow())
-    updated_at: Mapped[datetime] = mapped_column(nullable=False, default=lambda: datetime.utcnow())
+    created_at: Mapped[datetime] = mapped_column(nullable=False, default=lambda: datetime.now(timezone.utc).replace(tzinfo=None))
+    updated_at: Mapped[datetime] = mapped_column(nullable=False, default=lambda: datetime.now(timezone.utc).replace(tzinfo=None))
 
     __table_args__ = (
         CheckConstraint("year BETWEEN 1 AND 5", name="ck_student_profiles_year"),
