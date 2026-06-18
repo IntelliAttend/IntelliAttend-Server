@@ -331,6 +331,7 @@ from app.api.v1 import (
 )
 from app.api.v2.attendance import router as v2_attendance_router
 from app.modules.dashboard.router import router as v2_dashboard_router
+from app.modules.enrollments.router import router as v2_enrollments_router
 from app.modules.faculties.router import router as v2_faculties_router
 from app.modules.rooms.router import router as v2_rooms_router
 from app.modules.sessions.router import router as v2_sessions_router
@@ -379,6 +380,7 @@ app.include_router(v2_attendance_router, prefix="/api/v2/attendance", tags=["Att
 
 # V2 Admin Module Routers
 app.include_router(v2_dashboard_router, prefix="/api", tags=["V2 Admin: Dashboard"])
+app.include_router(v2_enrollments_router, prefix="/api", tags=["V2 Admin: Enrollments"])
 app.include_router(v2_faculties_router, prefix="/api", tags=["V2 Admin: Faculties"])
 app.include_router(v2_rooms_router, prefix="/api", tags=["V2 Admin: Rooms"])
 app.include_router(v2_sessions_router, prefix="/api", tags=["V2 Admin: Sessions"])
