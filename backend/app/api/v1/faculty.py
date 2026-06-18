@@ -492,3 +492,30 @@ async def assign_adhoc_class(
         status_code=status.HTTP_501_NOT_IMPLEMENTED,
         detail={"error": "not_implemented", "message": "This endpoint has not been migrated to PostgreSQL yet"},
     )
+
+
+@router.post("/attendance/notify-students")
+async def notify_students_after_attendance(
+    request: Request,
+    current_user: UserProfile = Depends(get_current_user),
+):
+    """Call after marking attendance to push updated percentages to students."""
+    from app.services.common.cache_invalidator import invalidate_attendance_students
+
+    try:
+        body = await request.json()
+        course_code = body.get("course_code") or body.get("subject_code")
+        section_id = body.get("section_id")
+
+        if not course_code or not section_id:
+            raise HTTPException(status_code=400, detail="course_code and section_id required")
+
+        import asyncio
+        asyncio.create_task(invalidate_attendance_students(course_code, section_id))
+
+        return {"success": True, "message": "Attendance cache invalidation triggered."}
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error("Failed to trigger attendance invalidation: %s", str(e)[:200])
+        raise HTTPException(status_code=500, detail="Failed to trigger invalidation.")

@@ -85,6 +85,46 @@ async def _invalidate_for_section_course(
     )
 
 
+async def invalidate_attendance_students(course_code: str, section_id: str) -> None:
+    """Invalidate hydration caches for all students enrolled in a course section.
+
+    Call this after attendance is marked so students see updated percentages.
+    """
+    from app.core.database import get_session_factory
+    from app.models.enrollment import Enrollment
+    from sqlalchemy import select
+
+    factory = get_session_factory()
+    async with factory() as session:
+        stmt = (
+            select(Enrollment.student_id)
+            .where(
+                Enrollment.course_code == course_code,
+                Enrollment.section_id == section_id,
+                Enrollment.status == "active",
+            )
+        )
+        result = await session.execute(stmt)
+        student_ids = [row.student_id for row in result.all()]
+
+    if not student_ids:
+        logger.debug("No active students found for %s/%s", course_code, section_id)
+        return
+
+    for uid in student_ids:
+        await invalidate_hydration_cache("student", uid)
+
+    await NotificationService.broadcast_invalidation(
+        user_ids=student_ids,
+        action="INVALIDATE_LOCAL_DB",
+        target="attendance",
+    )
+    logger.info(
+        "Invalidated attendance cache for %d students (%s/%s)",
+        len(student_ids), course_code, section_id,
+    )
+
+
 async def invalidate_user(user_id: str) -> None:
     """Invalidate a single user's hydration cache + send FCM ping."""
     role = "student" if not user_id.startswith("fac") else "faculty"
