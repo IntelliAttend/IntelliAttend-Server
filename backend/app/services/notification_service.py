@@ -1,96 +1,115 @@
 """
-Notification Service - Handles FCM silent pings and sync invalidation
+Notification Service — FCM silent pings and cache invalidation.
 """
 
+import asyncio
+import json
 import logging
+from functools import partial
 
 from firebase_admin import messaging
 
+from app.core.database import get_session_factory
+from app.core.redis import redis_client
+from app.models.department import Device
+from app.services.common.hydration_base import invalidate_hydration_cache
+
 logger = logging.getLogger(__name__)
+
+INVALIDATION_CHANNEL = "cache:invalidate"
 
 
 class NotificationService:
     @staticmethod
     async def send_silent_sync_ping(
-        user_id: str, action: str = "INVALIDATE_LOCAL_DB", target: str = "timetable"
-    ):
-        """
-        Send a silent FCM data message to a user's device(s).
-        """
-        from app.core.firebase import db
-
-        # 1. Fetch user's device tokens from unified 'users' collection
-        user_doc = await db.collection("users").document(user_id).get()
-        if not user_doc.exists:
-            logger.warning("FCM: User %s not found for silent ping", user_id)
-            return False
-
-        data = user_doc.to_dict()
-        tokens = data.get("fcm_tokens", [])
-        if not tokens:
-            logger.info("FCM: No device tokens found for user %s", user_id)
-            return False
-
-        # 2. Build the message
-        data_payload = {
-            "action": action,
-            "target": target,
-            "message": "Dynamic schedule update received.",
-        }
-
-        # 3. Send message to all registered devices
-        success_count = 0
-        for token in tokens:
-            try:
-                message = messaging.Message(data=data_payload, token=token)
-                messaging.send(message)
-                success_count += 1
-            except Exception as e:
-                logger.error("FCM: Failed to send ping to token %s...: %s", token[:10], e)
-
-        logger.info(
-            "FCM: Sent silent sync ping to %d device(s) for user %s", success_count, user_id
+        user_id: str,
+        action: str = "INVALIDATE_LOCAL_DB",
+        target: str = "timetable",
+    ) -> None:
+        """Send a silent FCM data message + Redis pub/sub invalidation."""
+        await asyncio.gather(
+            NotificationService._publish_redis_invalidation(user_id, action, target),
+            NotificationService._send_fcm_ping(user_id, action, target),
+            return_exceptions=True,
         )
-        return success_count > 0
+
+    @staticmethod
+    async def _send_fcm_ping(user_id: str, action: str, target: str) -> None:
+        """Query device FCM token and send silent data message."""
+        try:
+            factory = get_session_factory()
+            async with factory() as session:
+                from sqlalchemy import select
+                stmt = select(Device).where(
+                    Device.user_id == user_id,
+                    Device.fcm_token.isnot(None),
+                    Device.status == "active",
+                )
+                result = await session.execute(stmt)
+                devices = list(result.scalars().all())
+
+            if not devices:
+                logger.debug("No FCM-registered device for user=%s", user_id)
+                return
+
+            loop = asyncio.get_running_loop()
+            for device in devices:
+                message = messaging.Message(
+                    data={
+                        "action": action,
+                        "target": target,
+                        "user_id": user_id,
+                        "type": "SILENT_SYNC_PING",
+                    },
+                    token=device.fcm_token,
+                )
+                await loop.run_in_executor(None, partial(messaging.send, message))
+
+            logger.info("FCM silent ping sent to %d device(s) for user=%s", len(devices), user_id)
+
+        except Exception as e:
+            logger.warning("FCM silent ping failed for user=%s: %s", user_id, e)
+
+    @staticmethod
+    async def _publish_redis_invalidation(user_id: str, action: str, target: str) -> None:
+        """Publish cache invalidation event to Redis pub/sub."""
+        if not redis_client:
+            return
+        try:
+            payload = json.dumps({
+                "user_id": user_id,
+                "action": action,
+                "target": target,
+                "type": "INVALIDATE_HYDRATION_CACHE",
+            })
+            await redis_client.publish(INVALIDATION_CHANNEL, payload)
+            await invalidate_hydration_cache(
+                "faculty" if "@" in user_id and user_id.split("@")[0].startswith("fac") else "student",
+                user_id,
+            )
+        except Exception as e:
+            logger.warning("Redis invalidation publish failed: %s", e)
+
+    @staticmethod
+    async def broadcast_invalidation(
+        user_ids: list[str],
+        action: str = "INVALIDATE_LOCAL_DB",
+        target: str = "timetable",
+    ) -> None:
+        """Send silent sync pings to multiple users concurrently."""
+        tasks = [
+            NotificationService.send_silent_sync_ping(uid, action, target)
+            for uid in user_ids
+        ]
+        await asyncio.gather(*tasks, return_exceptions=True)
 
     @staticmethod
     async def send_substitution_notification(
         faculty_id: str, slot_id: str, date_str: str, code: str
-    ):
-        """
-        Broadcasts the alphanumeric substitution code to the faculty's mobile app.
-        """
-        from app.core.firebase import db
-
-        user_doc = await db.collection("users").document(faculty_id).get()
-        if not user_doc.exists:
-            return False
-
-        tokens = user_doc.to_dict().get("fcm_tokens", [])
-        if not tokens:
-            return False
-
-        data_payload = {
-            "action": "SUBSTITUTION_ASSIGNED",
-            "slot_id": slot_id,
-            "date": date_str,
-            "handshake_code": code,
-            "priority": "HIGH",
-        }
-
-        # Send to all devices
-        for token in tokens:
-            try:
-                message = messaging.Message(
-                    data=data_payload,
-                    notification=messaging.Notification(
-                        title="New Substitution Assigned",
-                        body=f"You have a substitution class today. Ignition Code: {code}",
-                    ),
-                    token=token,
-                )
-                messaging.send(message)
-            except Exception as e:
-                logger.error("FCM: Substitution Notify Failed for %s: %s", faculty_id, e)
-
-        return True
+    ) -> None:
+        """Notify a faculty member about a substitution."""
+        await NotificationService.send_silent_sync_ping(
+            user_id=faculty_id,
+            action="SUBSTITUTION",
+            target="timetable",
+        )

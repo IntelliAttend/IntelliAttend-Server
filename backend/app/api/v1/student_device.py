@@ -114,3 +114,38 @@ async def get_device_history(current_user: UserProfile = Depends(role_checker(["
     except Exception as e:
         logger.error("get_device_history failed: %s", str(e)[:200])
         raise HTTPException(status_code=500, detail="Failed to retrieve device history.")
+
+
+class FcmTokenUpdate(BaseModel):
+    fcm_token: str = Field(..., description="Firebase Cloud Messaging token")
+
+
+@router.post("/device/fcm-token")
+async def update_fcm_token(
+    body: FcmTokenUpdate,
+    current_user: UserProfile = Depends(role_checker(["student", "faculty"])),
+):
+    """Update the device FCM token for push notifications."""
+    from app.core.database import get_session_factory
+    from app.models.department import Device
+    from sqlalchemy import select
+
+    factory = get_session_factory()
+    async with factory() as session:
+        stmt = (
+            select(Device)
+            .where(Device.user_id == current_user.id, Device.status == "active")
+            .order_by(Device.last_seen_at.desc().nullslast())
+            .limit(1)
+        )
+        result = await session.execute(stmt)
+        device = result.scalar_one_or_none()
+
+        if device:
+            device.fcm_token = body.fcm_token
+            await session.commit()
+            logger.info("FCM token updated for device %s (user=%s)", device.id, current_user.id)
+            return {"success": True, "message": "FCM token updated."}
+
+        logger.warning("No active device found for user=%s", current_user.id)
+        return {"success": False, "message": "No active device found. Register your device first."}

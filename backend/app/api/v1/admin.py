@@ -222,14 +222,14 @@ async def assign_faculty(
 ):
     """Bind a faculty member to a specific subject and section"""
     from app.services.academic_assignment_service import AcademicAssignmentService
-    from app.services.academic.faculty_service import FacultyService
+    from app.services.common.cache_invalidator import invalidate_section_course
 
     success = await AcademicAssignmentService.assign_faculty_to_subject(
         data.faculty_id, data.subject_id, data.section_id, data.is_primary
     )
     if success:
         import asyncio
-        asyncio.create_task(FacultyService.invalidate_cache(data.faculty_id))
+        asyncio.create_task(invalidate_section_course(data.section_id, data.subject_id))
         return {"success": True, "message": "Faculty assigned successfully."}
     raise HTTPException(status_code=400, detail="Assignment failed. Verify IDs.")
 
@@ -244,11 +244,9 @@ async def create_timetable_slot(
         slot_id = await AdminService.create_timetable_slot(data)
         
         import asyncio
-        from app.services.academic.faculty_service import FacultyService
+        from app.services.common.cache_invalidator import invalidate_timetable_slot
         
-        faculty_emails = data.get("faculty_emails", [])
-        for email in faculty_emails:
-            asyncio.create_task(FacultyService.invalidate_cache(email))
+        asyncio.create_task(invalidate_timetable_slot(int(slot_id)))
         
         return {"success": True, "slot_id": slot_id}
     except ValueError as e:
@@ -338,11 +336,14 @@ async def request_substitution(
 ):
     """Assign a substitute faculty for a specific date/slot"""
     from app.services.academic_assignment_service import AcademicAssignmentService
+    from app.services.common.cache_invalidator import invalidate_timetable_slot
 
     result = await AcademicAssignmentService.request_substitution(
         data.slot_id, data.date, data.substitute_id, data.reason
     )
     if result:
+        import asyncio
+        asyncio.create_task(invalidate_timetable_slot(data.slot_id))
         return result
     raise HTTPException(status_code=400, detail="Substitution failed.")
 
@@ -354,11 +355,14 @@ async def cancel_class(
 ):
     """Cancel a class session for a specific date/slot"""
     from app.services.academic_assignment_service import AcademicAssignmentService
+    from app.services.common.cache_invalidator import invalidate_timetable_slot
 
     success = await AcademicAssignmentService.mark_class_cancelled(
         data.slot_id, data.date, data.reason
     )
     if success:
+        import asyncio
+        asyncio.create_task(invalidate_timetable_slot(data.slot_id))
         return {"success": True, "message": "Class marked as cancelled and SmartBoard updated."}
 
 
