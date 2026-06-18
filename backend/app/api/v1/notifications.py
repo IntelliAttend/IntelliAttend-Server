@@ -24,8 +24,6 @@ async def send_notification(
     current_user: Any = Depends(get_current_user),
 ):
     """Send a notification to a specific SmartBoard.
-
-    The board's Firestore .snapshots() listener picks it up within seconds.
     """
     if current_user.role not in ["admin", "super_admin"]:
         raise HTTPException(status_code=403, detail="Admin privileges required.")
@@ -34,7 +32,8 @@ async def send_notification(
         notif_id = await BoardNotificationService.send_notification(data)
         return {"success": "True", "notification_id": notif_id}
     except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+        logger.error("send_notification failed: %s", str(e)[:200])
+        raise HTTPException(status_code=500, detail="Failed to send notification.")
 
 
 @router.post("/notifications/batch", response_model=dict[str, list[str]])
@@ -50,4 +49,5 @@ async def send_batch_notifications(
         ids = await BoardNotificationService.send_bulk_notifications(data.notifications)
         return {"success": "True", "notification_ids": ids}
     except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+        logger.error("send_batch_notifications failed: %s", str(e)[:200])
+        raise HTTPException(status_code=500, detail="Failed to send batch notifications.")

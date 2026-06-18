@@ -1,6 +1,9 @@
 from pydantic_settings import BaseSettings
 from typing import List, Optional
 
+from pydantic import field_validator
+
+
 class Settings(BaseSettings):
     # Core
     ENVIRONMENT: str = "development"
@@ -11,28 +14,28 @@ class Settings(BaseSettings):
     PORT: int = 8000
     
     # Security
-    JWT_SECRET: str = "your_jwt_secret_here"
+    JWT_SECRET: str = ""
     JWT_ALGORITHM: str = "HS256"
     JWT_EXPIRES_IN: int = 7200
     JWT_REFRESH_EXPIRES_IN: int = 604800
     
     # Firebase
     GOOGLE_APPLICATION_CREDENTIALS: Optional[str] = "serviceAccountKey.json"
-    FIREBASE_PROJECT_ID: str = "your-project-id"
+    FIREBASE_PROJECT_ID: str = ""
     
     # Logging & Observability
     LOG_LEVEL: str = "INFO"
     OTEL_ENABLED: bool = False
     
     # CORS
-    CORS_ORIGINS: List[str] = ["http://localhost:5173", "http://localhost:3000", "*"]
+    CORS_ORIGINS: List[str] = ["http://localhost:5173", "http://localhost:3000"]
     
     # OTP & Registration
     OTP_LENGTH: int = 6
     OTP_EXPIRY_SECONDS: int = 300
     
     # Attendance & QR (Handshake Engine)
-    QR_SECRET_KEY: str = "your_qr_secret_here"
+    QR_SECRET_KEY: str = ""
     QR_TOKEN_EXPIRY_SECONDS: int = 30
     QR_CLOCK_SKEW_TOLERANCE_SECONDS: int = 5
     QR_MAX_NETWORK_DELAY_SECONDS: int = 15
@@ -58,7 +61,7 @@ class Settings(BaseSettings):
     POINTS_GPS: int = 40
     
     # PostgreSQL
-    DATABASE_URL: str = "postgresql+asyncpg://intelliattend:intelliattend_dev@localhost:5432/intelliattend"
+    DATABASE_URL: str = ""
 
     # Redis
     REDIS_ENABLED: bool = False
@@ -94,6 +97,35 @@ class Settings(BaseSettings):
     # Distributed Tracing (OTLP-compatible backend e.g. Jaeger, SigNoz)
     OTLP_ENDPOINT: Optional[str] = None
 
+    @field_validator("JWT_SECRET", "QR_SECRET_KEY")
+    @classmethod
+    def reject_empty_secrets(cls, v: str, info) -> str:
+        if not v or v.strip() == "":
+            raise ValueError(
+                f"{info.field_name} is not set. "
+                "Provide a strong secret via .env or environment variable."
+            )
+        return v
+
+    @field_validator("DATABASE_URL")
+    @classmethod
+    def reject_empty_db_url(cls, v: str) -> str:
+        if not v or v.strip() == "":
+            raise ValueError(
+                "DATABASE_URL is not set. "
+                "Provide a valid PostgreSQL connection string via .env."
+            )
+        return v
+
+    @field_validator("FIREBASE_PROJECT_ID")
+    @classmethod
+    def reject_empty_firebase_project(cls, v: str) -> str:
+        if not v or v.strip() == "":
+            raise ValueError(
+                "FIREBASE_PROJECT_ID is not set. "
+                "Provide your Firebase project ID via .env."
+            )
+        return v
 
     class Config:
         env_file = ".env"

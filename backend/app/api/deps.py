@@ -1,0 +1,124 @@
+"""
+Authentication dependency tiers — 100% Firebase-only user auth.
+
+Tier 1 — get_authenticated_user:
+  Firebase token valid + user exists in PostgreSQL.
+  No auth_status check — allows pending/otp_verified/active through.
+  Use for: /register/*, /auth/* (onboarding paths).
+
+Tier 2 — get_active_user:
+  Inherits Tier 1 + auth_status must be "active".
+  Use for: /attendance/*, /student/*, /faculty/*, /ws (application paths).
+"""
+
+import logging
+
+from cachetools import TTLCache
+from fastapi import Depends, HTTPException, Request, status
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from firebase_admin import auth as firebase_auth
+
+from app.repositories.user_repository import UserRepository
+from app.schemas.auth_schema import UserProfile
+
+logger = logging.getLogger(__name__)
+
+security_scheme = HTTPBearer()
+auth_cache = TTLCache(maxsize=1000, ttl=300)
+
+
+async def get_authenticated_user(
+    request: Request,
+    credentials: HTTPAuthorizationCredentials = Depends(security_scheme),
+) -> UserProfile:
+    """Level 1: Firebase token valid + user exists in PostgreSQL.
+    No auth_status check — pending/otp_verified/active all pass.
+    """
+    id_token = credentials.credentials
+
+    cached = auth_cache.get(id_token)
+    if cached:
+        return cached
+
+    try:
+        decoded = firebase_auth.verify_id_token(id_token)
+        uid = decoded.get("uid")
+        email = decoded.get("email")
+
+        if not uid:
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail={"message": "Invalid Firebase token: UID missing"},
+            )
+
+        repo = UserRepository()
+        user = await repo.get_user_by_firebase_uid(uid)
+
+        if not user and email:
+            user = await repo.get_user_by_email(email)
+
+        if not user and email and "@" in email.lower():
+            roll = email.split("@")[0].upper()
+            user = await repo.get_user_by_roll_number(roll)
+
+        if not user:
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail={"message": "User profile not found. Please complete registration."},
+            )
+
+        if not user.firebase_uid and uid:
+            await repo.backfill_firebase_uid(user.id, uid)
+
+        user_profile = UserProfile(
+            id=user.id,
+            user_id=user.id,
+            name=user.name,
+            email=user.email,
+            role=user.role,
+            auth_status=user.auth_status or "pending",
+            section_id=None,
+        )
+
+        if user.role == "student":
+            from app.models.student_profile import StudentProfile
+            from app.core.database import get_session_factory
+            from sqlalchemy import select
+
+            factory = get_session_factory()
+            async with factory() as session:
+                result = await session.execute(
+                    select(StudentProfile).where(StudentProfile.user_id == user.id)
+                )
+                sp = result.scalar_one_or_none()
+                if sp and sp.section_id:
+                    user_profile.section_id = sp.section_id
+
+        auth_cache[id_token] = user_profile
+        request.state.user_id = email or uid
+        return user_profile
+
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error("Firebase Auth Error: %s", e)
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail={"message": "Could not validate credentials. Invalid or expired token."},
+        )
+
+
+async def get_active_user(
+    current_user: UserProfile = Depends(get_authenticated_user),
+) -> UserProfile:
+    """Level 2: Inherits Level 1 + auth_status must be 'active'."""
+    if current_user.auth_status != "active":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail={
+                "error_code": "ACCOUNT_INACTIVE",
+                "message": f"Account is not active (status: {current_user.auth_status}). "
+                           "Please complete registration.",
+            },
+        )
+    return current_user

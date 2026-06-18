@@ -87,12 +87,23 @@ class UserRepository(BaseRepository[User]):
                 await session.commit()
                 logger.info("Backfilled firebase_uid=%s for user=%s", firebase_uid, user_id)
 
+    ALLOWED_UPDATE_FIELDS = frozenset({
+        "name", "phone", "email", "firebase_uid", "auth_status",
+        "first_login_completed", "is_test_account", "is_active",
+    })
+
     async def update_user(self, user_id: str, updates: dict[str, Any]) -> None:
-        """Update user fields."""
+        """Update user fields. Only whitelisted fields are accepted."""
         async with self.session_factory() as session:
             user = await session.get(User, user_id)
             if user:
                 for key, value in updates.items():
+                    if key not in self.ALLOWED_UPDATE_FIELDS:
+                        logger.warning(
+                            "Blocked attempt to update unpermitted field '%s' on user=%s",
+                            key, user_id,
+                        )
+                        continue
                     setattr(user, key, value)
                 await session.commit()
 

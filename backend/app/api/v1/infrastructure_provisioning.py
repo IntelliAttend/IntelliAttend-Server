@@ -1,9 +1,13 @@
+import logging
+
 from fastapi import APIRouter, Depends, HTTPException, status
 
 from app.core.rbac.dependencies import require_infra_mode
 from app.schemas.auth_schema import UserProfile
 from app.schemas.infrastructure_schema import FingerprintSubmission, RoomCreate
 from app.services.infrastructure_service import InfrastructureService
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter()
 
@@ -24,9 +28,10 @@ async def provision_room_infra(
         )
         return {"success": True, "room_id": room_id, "message": "Room provisioned and LOCKED."}
     except ValueError as e:
-        raise HTTPException(status_code=409, detail=str(e))
+        raise HTTPException(status_code=409, detail=e.args[0] if e.args else "Conflict.")
     except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+        logger.error("provision_room_infra failed: %s", str(e)[:200])
+        raise HTTPException(status_code=500, detail="Failed to provision room.")
 
 
 @router.post("/calibration/calculate")
@@ -37,6 +42,4 @@ async def calculate_anchors(
     [INFRA MODE] specific helper to calculate averages from a 'Walk' inside a room.
     Does not save data, just returns suggested anchors.
     """
-    return await InfrastructureService.calibrate_from_fingerprint(submission)
-
     return await InfrastructureService.calibrate_from_fingerprint(submission)

@@ -8,20 +8,27 @@ load during class-change thundering herds.
 
 import json
 import logging
+from datetime import datetime, timezone
 
 from sqlalchemy import select
 
 from app.core.database import get_session_factory
 from app.core.redis import redis_client
-from app.models.user import User
-from app.models.student_profile import StudentProfile
-from app.models.department import Section, Course, Room, Department, Program
-from app.models.enrollment import TimetableSlot
 from app.models.attendance_session import AttendanceSummary
+from app.models.department import Course, Department, Program, Room, Section
+from app.models.enrollment import TimetableSlot
+from app.models.student_profile import StudentProfile
+from app.models.user import User
+from app.services.common.hydration_base import (
+    CACHE_PREFIX,
+    compute_manifest_hash,
+    invalidate_hydration_cache as _invalidate_hydration_cache,
+)
 
 logger = logging.getLogger(__name__)
 
 BOOTSTRAP_CACHE_TTL = 300  # 5 minutes
+CACHE_ROLE = "student"
 
 
 class StudentBootstrapService:
@@ -33,17 +40,18 @@ class StudentBootstrapService:
     async def get_hydration_data(
         self, user_id: str, section_id: str | None
     ) -> dict:
-        """Return the consolidated hydration payload.
+        """Return the consolidated hydration payload with manifest hash.
 
         Cache hierarchy:
-            1. Redis key ``bootstrap:{user_id}`` (fast hit, 300s TTL)
+            1. Redis key ``hydrate:student:{user_id}`` (fast hit, 300s TTL)
             2. PostgreSQL queries (cache miss / first load)
         """
+        cache_key = f"{CACHE_ROLE}:{user_id}"
+        full_key = f"{CACHE_PREFIX}{cache_key}"
         # ── 1. Redis fast path ────────────────────────────────────────────
-        cache_key = f"bootstrap:{user_id}"
         if redis_client:
             try:
-                cached = await redis_client.get(cache_key)
+                cached = await redis_client.get(full_key)
                 if cached:
                     logger.debug("Bootstrap cache HIT for user=%s", user_id)
                     return json.loads(cached)
@@ -57,16 +65,20 @@ class StudentBootstrapService:
         timetable = await self._get_timetable(section_id) if section_id else []
         attendance = await self._get_attendance_summary(user_id)
 
-        payload = {
+        payload: dict = {
             "personal_metrics": profile,
             "timetable_slots": timetable,
             "attendance_summary": attendance,
+            "current_server_time": datetime.now(timezone.utc).isoformat(),
+            "timezone": "Asia/Kolkata",
         }
+
+        payload["manifest_hash"] = compute_manifest_hash(payload)
 
         # ── 3. Write to Redis cache ───────────────────────────────────────
         if redis_client:
             try:
-                await redis_client.setex(cache_key, BOOTSTRAP_CACHE_TTL, json.dumps(payload))
+                await redis_client.setex(full_key, BOOTSTRAP_CACHE_TTL, json.dumps(payload, default=str))
             except Exception:
                 logger.debug("Bootstrap cache write error", exc_info=True)
 
@@ -87,12 +99,19 @@ class StudentBootstrapService:
                 result = await session.execute(stmt)
                 sp = result.scalar_one_or_none()
 
+            # Resolve department name
+            department_name = None
+            if sp and sp.department_id:
+                dept = await session.get(Department, sp.department_id)
+                department_name = dept.name if dept else None
+
             # Build profile dict
             profile = {
                 "user_id": user.id,
                 "name": user.name,
                 "email": user.email,
                 "role": user.role,
+                "department": department_name,
                 "roll_number": sp.roll_number if sp else None,
                 "section_id": sp.section_id if sp else None,
             }
@@ -131,6 +150,10 @@ class StudentBootstrapService:
 
     async def _get_timetable(self, section_id: str) -> list[dict]:
         """Build the timetable_slots block."""
+        DAY_NAMES_MAP = {
+            1: "Monday", 2: "Tuesday", 3: "Wednesday",
+            4: "Thursday", 5: "Friday", 6: "Saturday", 7: "Sunday",
+        }
         async with self.session_factory() as session:
             stmt = (
                 select(TimetableSlot)
@@ -157,15 +180,20 @@ class StudentBootstrapService:
 
                 timetable.append({
                     "slot_id": str(slot.id),
+                    "id": str(slot.id),
                     "course_code": slot.course_code,
                     "course_name": course_name,
+                    "subject_name": course_name,
+                    "subject_code": slot.course_code,
                     "section_id": slot.section_id,
                     "faculty_id": slot.faculty_id,
+                    "faculty_emails": [slot.faculty_id] if slot.faculty_id else [],
                     "room_number": room_number,
-                    "day_of_week": slot.day_of_week,
+                    "day_of_week": DAY_NAMES_MAP.get(slot.day_of_week, "Monday"),
                     "start_time": str(slot.start_time) if slot.start_time else "",
                     "end_time": str(slot.end_time) if slot.end_time else "",
                     "slot_type": slot.slot_type,
+                    "class_type": "Lecture",
                 })
 
             return timetable
@@ -198,8 +226,4 @@ class StudentBootstrapService:
 
     async def invalidate_cache(self, user_id: str) -> None:
         """Force cache invalidation (call after profile update)."""
-        if redis_client:
-            try:
-                await redis_client.delete(f"bootstrap:{user_id}")
-            except Exception:
-                pass
+        await _invalidate_hydration_cache(CACHE_ROLE, user_id)
