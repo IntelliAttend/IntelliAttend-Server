@@ -24,6 +24,40 @@ async def list_students(
     )
 
 
+@router.get("/{student_id}")
+async def get_student(
+    student_id: str,
+    ctx: ClearanceContext = Depends(verify_clearance_axis(
+        required_axis=["academic", "infra"],
+        required_scopes=["students:read"],
+        min_clearance=1,
+    )),
+):
+    result = await StudentService.get_student(student_id)
+    if not result:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Student not found")
+    return result
+
+
+@router.put("/{student_id}")
+async def update_student(
+    student_id: str,
+    body: dict,
+    ctx: ClearanceContext = Depends(verify_clearance_axis(
+        required_axis=["academic", "infra"],
+        required_scopes=["students:write"],
+        min_clearance=2,
+    )),
+):
+    try:
+        await StudentService.update_student(student_id, body)
+        return {"success": True, "message": "Student updated."}
+    except ValueError as e:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e))
+    except Exception as e:
+        raise HTTPException(status_code=500, detail="Failed to update student.")
+
+
 @router.post("/{student_id}/reset-device", response_model=schemas.ResetDeviceResponse)
 async def reset_student_device(
     student_id: str,

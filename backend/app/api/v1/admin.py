@@ -6,7 +6,7 @@ from typing import Any
 
 import logging
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 
 from app.core.security import get_current_user, role_checker
 from app.schemas.auth_schema import UserProfile
