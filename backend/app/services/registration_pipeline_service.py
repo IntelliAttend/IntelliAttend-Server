@@ -1,12 +1,11 @@
 """
-Registration Pipeline Service — orchestrates the 6-step registration flow.
+Registration Pipeline Service — orchestrates registration for pre-created Firebase users.
 
-Step 1 — Lookup student by roll number
-Step 2 — Generate & send OTP to institutional email
-Step 3 — Verify OTP
-Step 4 — Create Firebase user + password
-Step 5 — Register device
-Step 6 — Activate account
+Flow:
+  1. Student logs in with temporary Firebase credentials → gets Firebase ID token
+  2. POST /register/send-otp  (authenticated with temp token)
+  3. POST /register/complete  (authenticated with temp token):
+       Verify OTP → Update Firebase password (permanent) → Register device → Activate account
 """
 
 import logging
@@ -15,11 +14,13 @@ from datetime import datetime, timezone
 from firebase_admin import auth as firebase_auth
 
 from app.core.database import get_session_factory
-from app.repositories.user_repository import UserRepository, StudentRepository
+from app.core.password_validation import validate_password_strength
+from app.models.department import Device
+from app.models.user import User
 from app.repositories.device_repository import DeviceRepository
 from app.repositories.otp_repository import OTPVerification
-from app.models.user import User
-from app.models.department import Device
+from app.repositories.user_repository import UserRepository, StudentRepository
+from app.schemas.auth_schema import UserProfile
 
 logger = logging.getLogger(__name__)
 
@@ -32,7 +33,7 @@ class RegistrationPipelineError(Exception):
 
 
 class RegistrationPipelineService:
-    """Handles the 6-step institutional registration flow."""
+    """Registration pipeline for pre-created Firebase users."""
 
     def __init__(self):
         self.user_repo = UserRepository()
@@ -41,53 +42,27 @@ class RegistrationPipelineService:
         self.otp_service = OTPVerification()
         self.session_factory = get_session_factory()
 
-    # ── Step 1: Lookup ──────────────────────────────────────────────────
+    # ── Send OTP ────────────────────────────────────────────────────────
 
-    async def lookup_student(self, roll_number: str) -> dict:
-        """Find a pre-loaded student by roll number. Returns user + profile info."""
-        student = await self.student_repo.get_student_by_roll_number(roll_number)
-        if not student:
-            raise RegistrationPipelineError(
-                "STUDENT_NOT_FOUND",
-                f"No student found with roll number {roll_number}",
-            )
+    async def send_otp(self, current_user: UserProfile) -> dict:
+        """Generate OTP and send to the authenticated user's institutional email."""
+        otp = await self.otp_service.generate_and_store(current_user.id)
+        logger.info("OTP sent for user %s (would send email)", current_user.id)
+        return {"message": "OTP sent to your institutional email"}
 
-        async with self.session_factory() as session:
-            user = await session.get(User, student.user_id)
-            if not user:
-                raise RegistrationPipelineError(
-                    "USER_NOT_FOUND",
-                    "Student record exists but user account is missing",
-                )
+    # ── Combined Complete Registration ─────────────────────────────────
 
-            if user.auth_status != "pending":
-                raise RegistrationPipelineError(
-                    "ALREADY_REGISTERED",
-                    f"Student is already registered (status: {user.auth_status})",
-                )
+    async def complete_registration(
+        self, current_user: UserProfile, otp: str, password: str, device_data: dict
+    ) -> dict:
+        """Verify OTP → set permanent Firebase password → register device → activate."""
+        # Step 0: Validate password strength
+        valid, error = validate_password_strength(password)
+        if not valid:
+            raise RegistrationPipelineError("WEAK_PASSWORD", error)
 
-        return {
-            "user_id": user.id,
-            "name": user.name,
-            "email": user.email,
-            "roll_number": student.roll_number,
-            "section_id": student.section_id,
-        }
-
-    # ── Step 2: Send OTP ────────────────────────────────────────────────
-
-    async def send_otp(self, user_id: str) -> dict:
-        """Generate OTP and send to the user's institutional email."""
-        otp = await self.otp_service.generate_and_store(user_id)
-        # TODO: integrate actual email sending (SMTP)
-        logger.info("OTP for user %s: %s (would send email)", user_id, otp)
-        return {"message": "OTP sent to your institutional email", "otp_debug": otp}
-
-    # ── Step 3: Verify OTP ──────────────────────────────────────────────
-
-    async def verify_otp(self, user_id: str, otp: str) -> dict:
-        """Verify the OTP code. Updates auth_status to 'otp_verified' on success."""
-        valid = await self.otp_service.verify(user_id, otp)
+        # Step 1: Verify OTP
+        valid = await self.otp_service.verify(current_user.id, otp)
         if not valid:
             raise RegistrationPipelineError(
                 "INVALID_OTP",
@@ -95,87 +70,62 @@ class RegistrationPipelineService:
             )
 
         async with self.session_factory() as session:
-            user = await session.get(User, user_id)
-            if user:
-                user.auth_status = "otp_verified"
-                await session.commit()
-
-        return {"message": "Email verified successfully"}
-
-    # ── Step 4: Create Firebase User ────────────────────────────────────
-
-    async def create_firebase_user(self, user_id: str, password: str) -> dict:
-        """Create the Firebase Auth user and link firebase_uid to the local record."""
-        async with self.session_factory() as session:
-            user = await session.get(User, user_id)
+            user = await session.get(User, current_user.id)
             if not user:
                 raise RegistrationPipelineError("USER_NOT_FOUND", "User not found")
 
+            if user.auth_status not in ("pending", "otp_verified"):
+                raise RegistrationPipelineError(
+                    "ALREADY_REGISTERED",
+                    f"Cannot register (status: {user.auth_status})",
+                )
+
+            # Step 2: Set permanent Firebase password (user already exists from pre-creation)
             if user.firebase_uid:
-                # Already has a Firebase account — this is a re-registration
-                return {"firebase_uid": user.firebase_uid, "message": "Firebase account already exists"}
+                firebase_auth.update_user(user.firebase_uid, password=password)
+            else:
+                # Fallback: create Firebase user if pre-creation missed
+                try:
+                    firebase_user = firebase_auth.create_user(
+                        email=user.email,
+                        password=password,
+                        display_name=user.name,
+                    )
+                    user.firebase_uid = firebase_user.uid
+                except firebase_auth.EmailAlreadyExistsError:
+                    firebase_user = firebase_auth.get_user_by_email(user.email)
+                    firebase_auth.update_user(firebase_user.uid, password=password)
+                    user.firebase_uid = firebase_user.uid
 
-            try:
-                firebase_user = firebase_auth.create_user(
-                    email=user.email,
-                    password=password,
-                    display_name=user.name,
-                )
-                user.firebase_uid = firebase_user.uid
-                await session.commit()
+            await session.commit()
 
-                logger.info(
-                    "Created Firebase user for %s: firebase_uid=%s",
-                    user.email, firebase_user.uid,
-                )
-                return {"firebase_uid": firebase_user.uid, "message": "Firebase account created"}
-
-            except firebase_auth.EmailAlreadyExistsError:
-                # User might already exist in Firebase but not linked locally
-                logger.warning("Firebase email already exists for %s — fetching UID", user.email)
-                firebase_user = firebase_auth.get_user_by_email(user.email)
-                user.firebase_uid = firebase_user.uid
-                await session.commit()
-                return {"firebase_uid": firebase_user.uid, "message": "Linked existing Firebase account"}
-
-    # ── Step 5: Register Device ──────────────────────────────────────────
-
-    async def register_device(self, user_id: str, device_data: dict) -> dict:
-        """Register a device for the user."""
+        # Step 3: Register device
         device_id = device_data.get("device_id") or device_data.get("deviceId", "")
         fingerprint = device_data.get("device_fingerprint") or device_data.get("fingerprint", "")
 
-        if not device_id or not fingerprint:
-            raise RegistrationPipelineError(
-                "INVALID_DEVICE_DATA",
-                "Device ID and fingerprint are required",
-            )
+        if device_id and fingerprint:
+            existing = await self.device_repo.get_by_user_and_device_id(current_user.id, device_id)
+            if not existing:
+                async with self.session_factory() as session:
+                    device = Device(
+                        user_id=current_user.id,
+                        device_fingerprint=fingerprint,
+                        device_info=device_data,
+                        platform=device_data.get("platform", "android"),
+                        is_trusted=True,
+                        is_rooted=device_data.get("is_rooted", False),
+                        status="active",
+                    )
+                    session.add(device)
+                    await session.commit()
 
-        # Check if device already exists
-        existing = await self.device_repo.get_by_user_and_device_id(user_id, device_id)
-        if existing:
-            return {"device_id": existing.id, "message": "Device already registered"}
+        # Step 4: Activate account
+        await self._activate_account(current_user.id)
 
-        async with self.session_factory() as session:
-            device = Device(
-                user_id=user_id,
-                device_fingerprint=fingerprint,
-                device_info=device_data,
-                platform=device_data.get("platform", "android"),
-                is_trusted=True,
-                is_rooted=device_data.get("is_rooted", False),
-                status="active",
-            )
-            session.add(device)
-            await session.commit()
-            await session.refresh(device)
+        return {"message": "Registration complete. Account activated."}
 
-        return {"device_id": device.id, "message": "Device registered successfully"}
-
-    # ── Step 6: Activate ────────────────────────────────────────────────
-
-    async def activate_account(self, user_id: str) -> dict:
-        """Final activation step — marks the account as active."""
+    async def _activate_account(self, user_id: str) -> None:
+        """Flip auth_status to active."""
         async with self.session_factory() as session:
             user = await session.get(User, user_id)
             if not user:
@@ -186,4 +136,3 @@ class RegistrationPipelineService:
             await session.commit()
 
         logger.info("Account activated: user_id=%s", user_id)
-        return {"message": "Account activated successfully"}

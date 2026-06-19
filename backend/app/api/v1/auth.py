@@ -52,7 +52,11 @@ async def auth_verify_session(request: Request, body: VerifySessionRequest):
 
 
 @router.post("/register/send-otp")
-async def register_send_otp(current_user: UserProfile = Depends(get_authenticated_user)):
+@limiter.limit("5/minute", key_func=get_auth_key)
+async def register_send_otp(
+    request: Request,
+    current_user: UserProfile = Depends(get_authenticated_user),
+):
     """Generate and send OTP to the authenticated user's institutional email."""
     from app.services.registration_pipeline_service import RegistrationPipelineService
 
@@ -61,6 +65,7 @@ async def register_send_otp(current_user: UserProfile = Depends(get_authenticate
 
 
 @router.post("/register/complete")
+@limiter.limit("10/minute", key_func=get_auth_key)
 async def register_complete(
     request: Request,
     body: RegisterCompleteRequest,
@@ -78,7 +83,7 @@ async def register_complete(
         current_user=current_user,
         otp=body.otp,
         password=body.password,
-        device_data=body.device_info,
+        device_data=body.device_info.model_dump(),
     )
     return {"status": "success", "message": result["message"]}
 

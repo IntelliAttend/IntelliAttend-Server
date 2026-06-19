@@ -2,18 +2,35 @@
 Pydantic schemas for authentication endpoints
 """
 
-from pydantic import BaseModel, EmailStr
+from pydantic import BaseModel
 
-from app.schemas.student_schema import DeviceInfo, SecurityMetadata
+from app.schemas.student_schema import DeviceInfo
 
 
-class LoginRequest(BaseModel):
-    """Login credentials"""
+class VerifySessionRequest(BaseModel):
+    """Firebase ID token + optional device fingerprint for session verification."""
 
-    email: str  # Strictly Email ID as per v3.2
-    password: str
-    user_id: str | None = None  # Optional/Legacy
-    device_id: str | None = None
+    token: str
+    role: str | None = "student"
+    device_info: DeviceInfo | None = None
+
+
+class VerifySessionResponse(BaseModel):
+    """
+    Session verification result — no tokens issued (Firebase-only auth).
+
+    Status values:
+      authenticated         — Login successful
+      registration_required — Account pending activation
+      device_mismatch       — Wrong device (fingerprint does not match)
+      device_missing        — Active account but no registered device
+      suspended             — Admin disabled account
+    """
+
+    status: str
+    auth_status: str | None = None
+    error_code: str | None = None
+    message: str | None = None  # "not_found" | "pending" | "otp_verified"
 
 
 class ForgotPasswordRequest(BaseModel):
@@ -44,24 +61,6 @@ class OTPVerifyRequest(BaseModel):
     user_id: str | None = None
 
 
-class FirebaseLoginRequest(BaseModel):
-    """Firebase Login request with Device verification"""
-
-    token: str
-    role: str | None = "student"
-    device_info: DeviceInfo | None = None
-
-
-class FirebaseIdentityRegistration(BaseModel):
-    """Seamless Firebase Identity onboarding with hardware binding"""
-
-    token: str  # Firebase ID Token
-    role: str  # 'student' or 'faculty'
-    password: str | None = None  # Optional password for dual-auth
-    device_info: DeviceInfo
-    security_metadata: SecurityMetadata | None = None
-
-
 class TokenResponse(BaseModel):
     """JWT token response"""
 
@@ -79,13 +78,14 @@ class TokenRefreshRequest(BaseModel):
 
 
 class UserProfile(BaseModel):
-    """Basic user profile"""
+    """Basic user profile returned by authentication dependencies."""
 
-    id: str  # Changed from int to str for Firestore IDs
-    user_id: str  # student_id or faculty_id
+    id: str
+    user_id: str
     name: str
     email: str
     role: str
+    auth_status: str = "pending"
     biometrics_enabled: bool = False
     section_id: str | None = None
     board_id: str | None = None
@@ -93,6 +93,31 @@ class UserProfile(BaseModel):
     classroom_id: str | None = None
 
     model_config = {"from_attributes": True}
+
+
+class AuthStatusRequest(BaseModel):
+    """Firebase ID token to check registration status — no device binding."""
+
+    token: str
+
+
+class AuthStatusResponse(BaseModel):
+    """Registration status result — lightweight, no tokens issued."""
+
+    auth_status: str
+    name: str | None = None
+    role: str | None = None
+    section_id: str | None = None
+    user_id: str | None = None
+
+
+class RegisterCompleteRequest(BaseModel):
+    """Combined registration: verify OTP, set password, bind device, activate."""
+
+    user_id: str
+    otp: str
+    password: str
+    device_info: DeviceInfo
 
 
 class CheckAccountRequest(BaseModel):
