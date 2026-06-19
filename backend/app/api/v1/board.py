@@ -9,28 +9,30 @@ Auth flow:
   2. Gets a Firebase ID Token (same as mobile apps)
   3. Sends it as `Authorization: Bearer <token>` on every request
   4. Server validates via firebase_admin.auth.verify_id_token() (same as mobile)
-  5. Looks up board in smart_boards collection by email
+  5. Looks up user in `users` collection with role "board" (same as faculty/student)
 
-This eliminates custom JWT management, refresh tokens, OTP registration,
-and X-Board-MAC legacy auth — all replaced by Firebase's battle-tested
-client SDK which handles token refresh automatically.
+This eliminates the previous `get_current_board()` duplicate auth path.
+Board uses `get_current_user()` + `role_checker(["board"])` — identical to
+faculty's `role_checker(["faculty"])` and student's `role_checker(["student"])`.
 
-See: docs/smartboard/FIREBASE_AUTH_MIGRATION.md
+See: docs/SMARTBOARD-AUTH-UNIFICATION.md
 """
 
+import asyncio
 import json
 import logging
 import time
 from datetime import UTC, datetime
-from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel
 
-from app.core.firebase import SERVER_TIMESTAMP, db
-from app.core.json_serializer import safe_json_dumps
 from app.core.redis import redis_client
-from app.core.security import get_current_board
+from app.core.json_serializer import safe_json_dumps
+from app.core.security import role_checker
+from app.schemas.auth_schema import UserProfile
+from app.schemas.board_hydration_schema import BoardHydrateResponse
+from app.services.board.board_hydration_service import BoardHydrationService
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -40,11 +42,19 @@ router = APIRouter()
 # SCHEMAS
 # =========================================================================
 
+class HeartbeatSystemMetrics(BaseModel):
+    cpu_load_percent: float | None = None
+    memory_usage_mb: int | None = None
+    network_latency_ms: int | None = None
+
+
 class HeartbeatRequest(BaseModel):
     screenState: str
     uptimeSeconds: int
     appVersion: str
     timestamp: str | None = None
+    board_timestamp_ms: int | None = None
+    system_metrics: HeartbeatSystemMetrics | None = None
 
 
 class TelemetryRequest(BaseModel):
@@ -52,6 +62,13 @@ class TelemetryRequest(BaseModel):
     available_storage_gb: float | None = None
     app_version: str
     timestamp_ms: int | None = None
+    screen_state: str | None = None
+    uptime_seconds: int | None = None
+    cpu_load_percent: float | None = None
+    memory_usage_mb: int | None = None
+    storage_free_gb: float | None = None
+    ram_free_gb: float | None = None
+    network_latency_ms: int | None = None
 
 
 class TerminateSessionRequest(BaseModel):
@@ -63,116 +80,95 @@ class VaultSyncRequest(BaseModel):
     queued_scans: list[dict]
 
 
+class TimeSyncRequest(BaseModel):
+    client_timestamp_ms: int | None = None
+
+
 # =========================================================================
 # INTERNAL HELPERS
 # =========================================================================
 
-async def _get_board_context(board_data: dict) -> dict[str, Any]:
-    """Fetch the FULL weekly schedule context for a SmartBoard."""
-    room_id = board_data.get("room_id") or board_data.get("classroom_id")
-    if not room_id:
-        raise HTTPException(status_code=400, detail="Board not bound to a room")
 
-    room_doc = await db.collection("classrooms").document(room_id).get()
-    if not room_doc.exists:
-        room_doc = await db.collection("rooms").document(room_id).get()
-    room_data = room_doc.to_dict() if room_doc.exists else {}
-    room_name = room_data.get("name") or room_data.get("room_number") or room_id
-    room_secret = room_data.get("room_secret")
+async def _log_heartbeat_to_db(
+    board_id: str,
+    screen_state: str,
+    uptime_seconds: int,
+    app_version: str,
+    system_metrics: HeartbeatSystemMetrics | None = None,
+) -> None:
+    """Fire-and-forget: persist heartbeat to board_heartbeats + update BoardProfile."""
+    from app.core.database import get_session_factory
+    from app.models.board_heartbeat import BoardHeartbeat
+    from app.models.board_profile import BoardProfile
+    from sqlalchemy import select
+    from datetime import timezone
 
-    from app.core.config import settings
-    from app.services.academic.timetable_assignment_service import TimetableAssignmentService
-
+    factory = get_session_factory()
     try:
-        new_assignments = await TimetableAssignmentService.get_all_by_classroom(room_id)
-    except Exception:
-        new_assignments = []
+        async with factory() as session:
+            hb = BoardHeartbeat(
+                board_id=board_id,
+                screen_state=screen_state,
+                uptime_seconds=uptime_seconds,
+                app_version=app_version,
+                last_heartbeat_at=datetime.now(timezone.utc),
+            )
+            session.add(hb)
 
-    all_slots = []
-    if new_assignments:
-        all_slots = new_assignments
-    elif settings.LEGACY_FALLBACK_ENABLED:
-        slots_query = db.collection("timetable_slots").where("classroom_id", "==", room_id)
-        all_slots = [doc.to_dict() async for doc in slots_query.stream()]
+            stmt = select(BoardProfile).where(BoardProfile.user_id == board_id)
+            bp = (await session.execute(stmt)).scalar_one_or_none()
+            if bp:
+                bp.last_heartbeat_at = datetime.now(timezone.utc)
+                bp.app_version = app_version
+                bp.screen_state = screen_state
+                if system_metrics:
+                    if system_metrics.cpu_load_percent is not None:
+                        bp.cpu_load_percent = system_metrics.cpu_load_percent
+                    if system_metrics.memory_usage_mb is not None:
+                        bp.memory_usage_mb = system_metrics.memory_usage_mb
+                    if system_metrics.network_latency_ms is not None:
+                        bp.network_latency_ms = system_metrics.network_latency_ms
 
-    days_map = {"Monday": "monday", "Tuesday": "tuesday", "Wednesday": "wednesday",
-                "Thursday": "thursday", "Friday": "friday", "Saturday": "saturday", "Sunday": "sunday"}
-    weekly_schedule = {day: [] for day in days_map.values()}
+            await session.commit()
+    except Exception as e:
+        logger.warning("Heartbeat DB: board=%s error=%s", board_id, str(e)[:150])
 
-    from app.core.doc_cache import get_cached_doc
-    for data in all_slots:
-        day_key = days_map.get(data.get("day_of_week"))
-        if not day_key:
-            continue
-        subject_id = data.get("subject_id")
-        subject_data = await get_cached_doc("subjects", subject_id) if subject_id else None
-        subject_name = (subject_data.get("subject_name") or subject_data.get("name") or subject_id
-                        if subject_data else subject_id or "Unknown")
-        faculty_name = "Unknown"
-        f_ids = data.get("faculty_ids") or data.get("faculty_emails") or (
-            [data.get("faculty_id")] if data.get("faculty_id") else [])
-        if f_ids:
-            f_id = f_ids[0]
-            f_data = await get_cached_doc("faculty_profiles", f_id)
-            if not f_data:
-                f_data = await get_cached_doc("faculties", f_id)
-            if not f_data:
-                f_data = await get_cached_doc("faculty", f_id)
-            if f_data:
-                faculty_name = f_data.get("name", f_id)
-        weekly_schedule[day_key].append({
-            "start_time": data.get("start_time", ""),
-            "end_time": data.get("end_time", ""),
-            "course_name": subject_name,
-            "faculty_name": faculty_name,
-            "slot_id": data.get("id") or data.get("slot_id", ""),
-        })
 
-    for day in weekly_schedule:
-        weekly_schedule[day].sort(key=lambda x: x["start_time"])
+async def _log_drift_to_db(
+    board_id: str,
+    room_id: str | None,
+    server_received_at_ms: int,
+    board_timestamp_ms: int,
+    drift_ms: int,
+    uptime_seconds: int,
+    app_version: str,
+    screen_state: str,
+    drift_detected: bool,
+) -> None:
+    """Fire-and-forget: persist drift reading to PostgreSQL."""
+    from app.core.database import get_session_factory
+    from app.models.board_drift_log import BoardDriftLog
+    from datetime import timezone
 
-    server_ts_ms = int(time.time() * 1000)
-    server_time_iso = datetime.now(UTC).isoformat().replace("+00:00", "Z")
-
-    from app.core.session_id import generate_deterministic_session_id
-    now = datetime.now(UTC)
-    current_day_str = now.strftime("%A")
-    current_time_str = now.strftime("%H:%M")
-    day_key = days_map.get(current_day_str)
-    current_session = None
-    if day_key:
-        current_dt = datetime.strptime(current_time_str, "%H:%M")
-        from datetime import timedelta
-        for slot in weekly_schedule.get(day_key, []):
-            start_dt = datetime.strptime(slot["start_time"], "%H:%M")
-            end_dt = datetime.strptime(slot["end_time"], "%H:%M")
-            if start_dt - timedelta(minutes=10) <= current_dt <= end_dt:
-                slot_id = slot.get("slot_id")
-                if slot_id:
-                    sid = generate_deterministic_session_id(slot_id=slot_id)
-                    session_doc = await db.collection("sessions").document(sid).get()
-                    if session_doc.exists:
-                        s_data = session_doc.to_dict()
-                        if s_data.get("status") in ("scheduled", "active"):
-                            current_session = {
-                                "session_id": sid,
-                                "section_id": s_data.get("section_id", ""),
-                                "start_time": slot["start_time"],
-                                "end_time": slot["end_time"],
-                                "course_name": slot["course_name"],
-                                "faculty_name": slot["faculty_name"],
-                            }
-                break
-
-    return {
-        "board_status": board_data.get("status", "active"),
-        "reaching_status": "SUCCESS",
-        "server_time": server_time_iso,
-        "server_timestamp_ms": server_ts_ms,
-        "location": {"room_id": room_id, "room_name": f"Room {room_name}", "room_secret": room_secret},
-        "schedule": weekly_schedule,
-        "current_session": current_session,
-    }
+    factory = get_session_factory()
+    try:
+        async with factory() as session:
+            log = BoardDriftLog(
+                board_id=board_id,
+                room_id=room_id,
+                server_received_at_ms=server_received_at_ms,
+                board_timestamp_ms=board_timestamp_ms,
+                drift_ms=drift_ms,
+                uptime_seconds=uptime_seconds,
+                app_version=app_version,
+                screen_state=screen_state,
+                drift_detected=drift_detected,
+                recorded_at=datetime.now(timezone.utc),
+            )
+            session.add(log)
+            await session.commit()
+    except Exception as e:
+        logger.warning("Drift log DB: board=%s error=%s", board_id, str(e)[:150])
 
 
 # =========================================================================
@@ -205,17 +201,43 @@ async def _get_board_context(board_data: dict) -> dict[str, Any]:
 # ENDPOINTS
 # =========================================================================
 
-@router.get("/time")
-async def get_high_precision_time():
-    """UTC Milliseconds source for SmartBoard clock synchronization."""
+@router.post("/time")
+async def sync_board_time(
+    body: TimeSyncRequest,
+    raw_request: Request,
+    current_user: UserProfile = Depends(role_checker(["board"])),
+):
+    """
+    NTP-style clock synchronization with RTT compensation.
+
+    Board usage:
+      1. Record local time t0
+      2. POST /board/time with {"client_timestamp_ms": t0}
+      3. Record local time t1 when response arrives
+      4. RTT = t1 - t0
+      5. Estimated server time at ingress = server_received_at_ms
+      6. Clock offset = server_received_at_ms - (t0 + RTT / 2)
+      7. Compensated server time now = t1 + offset
+    """
+    ingress_raw = getattr(raw_request.state, "ingress_time", None)
+    if ingress_raw is not None:
+        server_received_at_ms = int(ingress_raw * 1000)
+    else:
+        server_received_at_ms = int(datetime.now(UTC).timestamp() * 1000)
+
+    server_timestamp_ms = int(datetime.now(UTC).timestamp() * 1000)
+
     return {
-        "status": "success",
-        "data": {"server_timestamp_ms": int(datetime.now(UTC).timestamp() * 1000)},
+        "server_timestamp_ms": server_timestamp_ms,
+        "server_received_at_ms": server_received_at_ms,
+        "client_timestamp_ms": body.client_timestamp_ms,
+        "processing_duration_ms": server_timestamp_ms - server_received_at_ms,
+        "realm": "UTC",
     }
 
 
 @router.get("/ready")
-async def board_ready(board_data: dict = Depends(get_current_board)):
+async def board_ready(current_user: UserProfile = Depends(role_checker(["board"]))):
     """
     Boot Canary — lightweight registration check.
     Board calls on every boot to verify it's registered and active.
@@ -223,40 +245,26 @@ async def board_ready(board_data: dict = Depends(get_current_board)):
     """
     return {
         "status": "registered",
-        "board_id": board_data.get("board_id") or board_data.get("id") or board_data.get("device_id"),
+        "board_id": current_user.board_id or current_user.id,
     }
 
 
 @router.get("/preflight")
 async def board_preflight(
     slot_id: str,
-    board_data: dict = Depends(get_current_board),
+    current_user: UserProfile = Depends(role_checker(["board"])),
 ):
-    """
-    T-3 Pre-flight Check: Resolves deterministic session_id for upcoming class.
-    Auth: Firebase ID Token (Bearer token). Same as mobile apps.
-    """
     from app.core.session_id import generate_deterministic_session_id
     from app.services.academic.timetable_assignment_service import TimetableAssignmentService
 
     assignment = await TimetableAssignmentService.get_by_id(slot_id)
-    slot_data = None
-    if assignment:
-        slot_data = assignment
-    else:
-        from app.core.config import settings
-        if settings.LEGACY_FALLBACK_ENABLED:
-            slot_doc = await db.collection("timetable_slots").document(slot_id).get()
-            if slot_doc.exists:
-                slot_data = slot_doc.to_dict()
-                slot_data["id"] = slot_doc.id
-
-    if not slot_data:
+    if not assignment:
         raise HTTPException(status_code=404, detail="Timetable slot not found")
 
-    board_id = board_data.get("board_id") or board_data.get("id") or board_data.get("device_id")
+    slot_data = assignment
+    board_id = current_user.board_id or current_user.id
     slot_classroom = slot_data.get("classroom_id")
-    board_classroom = board_data.get("classroom_id") or board_data.get("room_id")
+    board_classroom = current_user.classroom_id or current_user.room_id
     if slot_classroom and board_classroom and slot_classroom != board_classroom:
         raise HTTPException(status_code=403, detail="SLOT_OWNERSHIP_MISMATCH")
 
@@ -270,70 +278,91 @@ async def board_preflight(
         except Exception:
             pass
 
-    existing_doc = await db.collection("sessions").document(session_id).get()
-    if existing_doc.exists:
-        existing_status = (existing_doc.to_dict() or {}).get("status")
-        if existing_status in ("scheduled", "pre-allocated", "igniting", "active"):
-            return {"status": "ready", "server_timestamp_ms": int(time.time() * 1000), "session_id": session_id}
-
-    from app.core.geofence import fetch_room_geofence
-    session_doc = {
-        "session_id": session_id,
-        "status": "scheduled",
-        "smart_board_id": board_id,
-        "slot_id": slot_id,
-        "classroom_id": slot_data.get("classroom_id"),
-        "section_id": slot_data.get("section_id"),
-        "subject_id": slot_data.get("subject_id"),
-        "subject_name": slot_data.get("subject_name"),
-        "faculty_id": slot_data.get("faculty_id"),
-        "faculty_name": slot_data.get("faculty_name"),
-        "faculty_emails": slot_data.get("faculty_emails", []),
-        "preflighted_at": SERVER_TIMESTAMP,
-    }
-    classroom_id = slot_data.get("classroom_id")
-    if classroom_id:
-        gf = await fetch_room_geofence(classroom_id)
-        if gf.get("lat") is not None and gf.get("lng") is not None:
-            session_doc["geofence"] = {"lat": gf["lat"], "lng": gf["lng"], "radius_meters": gf.get("radius", 40)}
-
-    await db.collection("sessions").document(session_id).set(session_doc, merge=True)
     return {"status": "ready", "server_timestamp_ms": int(time.time() * 1000), "session_id": session_id}
 
 
 @router.post("/heartbeat")
 async def board_heartbeat(
     body: HeartbeatRequest,
-    board_data: dict = Depends(get_current_board),
+    raw_request: Request,
+    current_user: UserProfile = Depends(role_checker(["board"])),
 ):
     """
-    Heartbeat — sent every 5 minutes from IdleScreen and AttendanceScreen.
+    Heartbeat — sent every 30 minutes from IdleScreen and AttendanceScreen.
     Auth: Firebase ID Token (Bearer token). Same as mobile apps.
+
+    Clock drift monitoring:
+      When board_timestamp_ms is provided (the board's compensated server time),
+      the server computes clock offset and logs warnings if drift exceeds 3s.
+
+      Board firmware should:
+        1. Call POST /board/time to compute clockOffset
+        2. Include clockOffset compensated time as board_timestamp_ms in heartbeat
+        3. Monitor clock_drift_ms in the response; if > 3s, re-sync via /board/time
     """
-    board_id = board_data.get("board_id") or board_data.get("id") or board_data.get("device_id")
-    board_doc_id = board_data.get("id") or board_data.get("device_id") or board_data.get("board_id")
+    DRIFT_WARN_THRESHOLD_MS = 3000
+
+    board_id = current_user.board_id or current_user.id
     cache_key = f"board:heartbeat:{board_id}"
+
+    drift_ms = None
+    if body.board_timestamp_ms is not None:
+        ingress_raw = getattr(raw_request.state, "ingress_time", None)
+        server_now_ms = int(datetime.now(UTC).timestamp() * 1000)
+        server_received_at_ms = int(ingress_raw * 1000) if ingress_raw is not None else server_now_ms
+        drift_ms = server_received_at_ms - body.board_timestamp_ms
+        if abs(drift_ms) > DRIFT_WARN_THRESHOLD_MS:
+            logger.warning(
+                "Clock drift board=%s drift=%dms threshold=%dms",
+                board_id, drift_ms, DRIFT_WARN_THRESHOLD_MS,
+            )
+
+        asyncio.create_task(
+            _log_drift_to_db(
+                board_id=board_id,
+                room_id=current_user.room_id or current_user.classroom_id,
+                server_received_at_ms=server_received_at_ms,
+                board_timestamp_ms=body.board_timestamp_ms,
+                drift_ms=drift_ms,
+                uptime_seconds=body.uptimeSeconds,
+                app_version=body.appVersion,
+                screen_state=body.screenState,
+                drift_detected=abs(drift_ms) > DRIFT_WARN_THRESHOLD_MS,
+            )
+        )
+
+    asyncio.create_task(
+        _log_heartbeat_to_db(
+            board_id=board_id,
+            screen_state=body.screenState,
+            uptime_seconds=body.uptimeSeconds,
+            app_version=body.appVersion,
+            system_metrics=body.system_metrics,
+        )
+    )
 
     try:
         if redis_client:
-            cached = await redis_client.get(cache_key)
-            prev_state = json.loads(cached).get("screen_state") if cached else None
-            await redis_client.set(cache_key, safe_json_dumps({
-                "screen_state": body.screenState, "uptime": body.uptimeSeconds,
-                "app_version": body.appVersion, "last_seen": datetime.now(UTC).isoformat(),
-            }), ex=600)
-            if prev_state != body.screenState or prev_state is None:
-                await db.collection("smart_boards").document(board_doc_id).update({
-                    "last_seen_at": SERVER_TIMESTAMP, "telemetry.screen_state": body.screenState,
-                    "telemetry.uptime_seconds": body.uptimeSeconds, "telemetry.app_version": body.appVersion,
-                })
-        else:
-            await db.collection("smart_boards").document(board_doc_id).update({
-                "last_seen_at": SERVER_TIMESTAMP, "telemetry.screen_state": body.screenState,
-                "telemetry.uptime_seconds": body.uptimeSeconds, "telemetry.app_version": body.appVersion,
-            })
+            heartbeat_data = {
+                "screen_state": body.screenState,
+                "uptime": body.uptimeSeconds,
+                "app_version": body.appVersion,
+                "last_seen": datetime.now(UTC).isoformat(),
+            }
+            if drift_ms is not None:
+                heartbeat_data["clock_drift_ms"] = drift_ms
+                drift_history_key = f"board:drift:{board_id}:history"
+                now_iso = datetime.now(UTC).isoformat()
+                await redis_client.zadd(
+                    drift_history_key,
+                    {f"{now_iso}|{drift_ms}": server_now_ms},
+                )
+                await redis_client.zremrangebyrank(drift_history_key, 0, -101)
+                await redis_client.expire(drift_history_key, 86400)
+
+            await redis_client.set(cache_key, safe_json_dumps(heartbeat_data), ex=1800)
     except Exception as e:
-        logger.warning("Heartbeat: failed %s", e)
+        logger.warning("Heartbeat Redis: %s", e)
 
     session_context = None
     try:
@@ -344,49 +373,132 @@ async def board_heartbeat(
     except Exception:
         pass
 
-    return {"status": "ok", "server_time": datetime.now(UTC).isoformat(), "session": session_context}
+    response = {
+        "status": "ok",
+        "server_time": datetime.now(UTC).isoformat(),
+        "session": session_context,
+    }
+    if drift_ms is not None:
+        response["clock_drift_ms"] = drift_ms
+        if abs(drift_ms) > DRIFT_WARN_THRESHOLD_MS:
+            response["clock_drift_warning"] = (
+                "Board clock drift exceeds 3s. Call POST /board/time to re-sync."
+            )
+
+    return response
 
 
 @router.post("/telemetry")
 async def board_telemetry(
     body: TelemetryRequest,
-    board_data: dict = Depends(get_current_board),
+    current_user: UserProfile = Depends(role_checker(["board"])),
 ):
     """
     Telemetry — sent on boot and periodically.
     Auth: Firebase ID Token (Bearer token). Same as mobile apps.
     """
-    board_id = board_data.get("board_id") or board_data.get("id") or board_data.get("device_id")
-    board_doc_id = board_data.get("id") or board_data.get("device_id") or board_data.get("board_id")
+    board_id = current_user.board_id or current_user.id
 
     try:
-        updates = {"last_seen_at": SERVER_TIMESTAMP, "telemetry.app_version": body.app_version}
-        if body.wifi_signal_dbm is not None:
-            updates["telemetry.wifi_signal_dbm"] = body.wifi_signal_dbm
-        if body.available_storage_gb is not None:
-            updates["telemetry.available_storage_gb"] = body.available_storage_gb
-        if body.timestamp_ms is not None:
-            updates["telemetry.reported_at_ms"] = body.timestamp_ms
-        await db.collection("smart_boards").document(board_doc_id).update(updates)
+        if redis_client:
+            updates = {"app_version": body.app_version}
+            if body.wifi_signal_dbm is not None:
+                updates["wifi_signal_dbm"] = body.wifi_signal_dbm
+            if body.available_storage_gb is not None:
+                updates["available_storage_gb"] = body.available_storage_gb
+            if body.screen_state is not None:
+                updates["screen_state"] = body.screen_state
+            if body.uptime_seconds is not None:
+                updates["uptime_seconds"] = str(body.uptime_seconds)
+            await redis_client.hset(f"board:telemetry:{board_id}", mapping=updates)
+            await redis_client.expire(f"board:telemetry:{board_id}", 86400)
     except Exception as e:
         logger.warning("Telemetry: failed %s", e)
 
-    return {"status": "ok"}
+    asyncio.create_task(
+        _log_telemetry_to_db(
+            board_id=board_id,
+            app_version=body.app_version,
+            wifi_signal_dbm=body.wifi_signal_dbm,
+            available_storage_gb=body.available_storage_gb,
+            cpu_load_percent=body.cpu_load_percent,
+            memory_usage_mb=body.memory_usage_mb,
+            storage_free_gb=body.storage_free_gb,
+            ram_free_gb=body.ram_free_gb,
+            network_latency_ms=body.network_latency_ms,
+        )
+    )
+
+    return {"status": "success"}
 
 
-@router.get("/sync-context")
-async def sync_board_context(board_data: dict = Depends(get_current_board)):
+async def _log_telemetry_to_db(
+    board_id: str,
+    app_version: str,
+    wifi_signal_dbm: int | None,
+    available_storage_gb: float | None,
+    cpu_load_percent: float | None = None,
+    memory_usage_mb: int | None = None,
+    storage_free_gb: float | None = None,
+    ram_free_gb: float | None = None,
+    network_latency_ms: int | None = None,
+) -> None:
+    """Fire-and-forget: persist telemetry data to BoardProfile."""
+    from app.core.database import get_session_factory
+    from app.models.board_profile import BoardProfile
+    from sqlalchemy import select
+    from datetime import timezone
+
+    factory = get_session_factory()
+    try:
+        async with factory() as session:
+            stmt = select(BoardProfile).where(BoardProfile.user_id == board_id)
+            bp = (await session.execute(stmt)).scalar_one_or_none()
+            if bp:
+                bp.last_telemetry_at = datetime.now(timezone.utc)
+                bp.app_version = app_version
+                if cpu_load_percent is not None:
+                    bp.cpu_load_percent = cpu_load_percent
+                if memory_usage_mb is not None:
+                    bp.memory_usage_mb = memory_usage_mb
+                if storage_free_gb is not None:
+                    bp.storage_free_gb = storage_free_gb
+                if ram_free_gb is not None:
+                    bp.ram_free_gb = ram_free_gb
+                if network_latency_ms is not None:
+                    bp.network_latency_ms = network_latency_ms
+            await session.commit()
+    except Exception as e:
+        logger.warning("Telemetry DB: board=%s error=%s", board_id, str(e)[:150])
+
+
+@router.get("/hydrate", response_model=BoardHydrateResponse)
+async def hydrate_board(current_user: UserProfile = Depends(role_checker(["board"]))):
     """
-    Daily context sync — returns weekly schedule + room info + server time.
+    Board hydration endpoint — canonical source of truth for board context.
+
+    Returns board profile, full weekly schedule (grouped by day + flat list),
+    student rosters per section+course, and slot definitions.
+    Client uses manifest_hash for cache-first behavior (same as mobile apps).
+
+    First call (fresh install / reinstall): always returns full payload.
+    Subsequent calls: compare manifest_hash client-side; if unchanged skip persist.
+
     Auth: Firebase ID Token (Bearer token). Same as mobile apps.
     """
-    return await _get_board_context(board_data)
+    room_id = current_user.room_id or current_user.classroom_id
+    if not room_id:
+        raise HTTPException(status_code=400, detail="Board not bound to a room")
+    return await BoardHydrationService.get_hydration_data(
+        board_user_id=current_user.id,
+        room_id=room_id,
+    )
 
 
 @router.post("/session/initiate")
 async def initiate_session(
     request: dict,
-    board_data: dict = Depends(get_current_board),
+    current_user: UserProfile = Depends(role_checker(["board"])),
 ):
     """
     Session OTP verification and ignition.
@@ -396,7 +508,7 @@ async def initiate_session(
     """
     from app.services.auth.ignition_service import IgnitionService
 
-    board_id = board_data.get("board_id") or board_data.get("id") or board_data.get("device_id")
+    board_id = current_user.board_id or current_user.id
 
     try:
         handshake_data = await IgnitionService.activate_session(
@@ -404,19 +516,11 @@ async def initiate_session(
             board_id=board_id,
             hardware_id=board_id,
         )
-        data_block = handshake_data.get("data", {})
+        response_data = handshake_data.get("data", {})
+        response_data["server_timestamp_ms"] = int(time.time() * 1000)
         return {
             "status": "success",
-            "session_id": data_block.get("session_id"),
-            "session_secret_half1": data_block.get("session_secret_half1"),
-            "websocket_url": data_block.get("websocket_url"),
-            "websocket_protocol": data_block.get("websocket_protocol"),
-            "server_timestamp_ms": int(time.time() * 1000),
-            "course_name": data_block.get("course_name"),
-            "faculty_name": data_block.get("faculty_name"),
-            "roster_count": data_block.get("roster_count"),
-            "access_token": data_block.get("access_token"),
-            "context_ids": data_block.get("context_ids"),
+            "data": response_data,
         }
     except HTTPException:
         raise
@@ -428,7 +532,7 @@ async def initiate_session(
 @router.post("/sync/vault")
 async def sync_vault(
     request: VaultSyncRequest,
-    board_data: dict = Depends(get_current_board),
+    current_user: UserProfile = Depends(role_checker(["board"])),
 ):
     """
     Offline batch sync — processes queued scans from the board's local vault.
@@ -463,37 +567,10 @@ async def sync_vault(
     return {"status": "success", "processed_count": len(request.queued_scans), "results": all_results}
 
 
-@router.post("/session/attendance/record-live")
-async def record_live_attendance(
-    request: dict,
-    board_data: dict = Depends(get_current_board),
-):
-    """
-    Real-time attendance scan from SmartBoard.
-    Auth: Firebase ID Token (Bearer token). Same as mobile apps.
-    """
-    from app.services.attendance_service import AttendanceService
-
-    try:
-        service = AttendanceService()
-        result = await service.record_board_attendance(
-            student_id=request.get("student_id", ""),
-            session_id=request.get("session_id", ""),
-            room_id=request.get("room_id", ""),
-            entry_type=request.get("entry_type", "qr"),
-            timestamp_ms=request.get("timestamp_ms"),
-        )
-        return {"status": "success", "message": "Registration recorded.", "attendance_id": result.get("id")}
-    except HTTPException:
-        raise
-    except Exception as e:
-        raise HTTPException(status_code=500, detail={"error_code": "LIVE_SCAN_FAILED", "message": str(e)})
-
-
 @router.post("/session/terminate")
 async def terminate_session(
     request: TerminateSessionRequest,
-    board_data: dict = Depends(get_current_board),
+    current_user: UserProfile = Depends(role_checker(["board"])),
 ):
     """
     End an active session from the SmartBoard.
