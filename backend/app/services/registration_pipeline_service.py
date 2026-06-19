@@ -8,11 +8,13 @@ Flow:
        Verify OTP → Update Firebase password (permanent) → Register device → Activate account
 """
 
+import asyncio
 import logging
 from datetime import datetime, timezone
 
 from firebase_admin import auth as firebase_auth
 
+from app.core.config import settings
 from app.core.database import get_session_factory
 from app.core.password_validation import validate_password_strength
 from app.models.department import Device
@@ -21,6 +23,7 @@ from app.repositories.device_repository import DeviceRepository
 from app.repositories.otp_repository import OTPVerification
 from app.repositories.user_repository import UserRepository, StudentRepository
 from app.schemas.auth_schema import UserProfile
+from app.utils.email_utils import send_otp_email
 
 logger = logging.getLogger(__name__)
 
@@ -47,7 +50,14 @@ class RegistrationPipelineService:
     async def send_otp(self, current_user: UserProfile) -> dict:
         """Generate OTP and send to the authenticated user's institutional email."""
         otp = await self.otp_service.generate_and_store(current_user.id)
-        logger.info("OTP sent for user %s (would send email)", current_user.id)
+        if settings.EMAIL_ENABLED:
+            asyncio.create_task(
+                send_otp_email(current_user.email, otp, "IntelliAttend - Registration Verification")
+            )
+        logger.info(
+            "OTP sent for user %s email=%s email_enabled=%s",
+            current_user.id, current_user.email, settings.EMAIL_ENABLED,
+        )
         return {"message": "OTP sent to your institutional email"}
 
     # ── Combined Complete Registration ─────────────────────────────────
@@ -55,7 +65,12 @@ class RegistrationPipelineService:
     async def complete_registration(
         self, current_user: UserProfile, otp: str, password: str, device_data: dict
     ) -> dict:
-        """Verify OTP → set permanent Firebase password → register device → activate."""
+        """Verify OTP → set permanent Firebase password → register device → activate.
+
+        Safety: Firebase password update happens AFTER DB commit, not before.
+        This prevents an inconsistent state where Firebase has the new password
+        but the DB rolled back to 'pending' status.
+        """
         # Step 0: Validate password strength
         valid, error = validate_password_strength(password)
         if not valid:
@@ -80,24 +95,33 @@ class RegistrationPipelineService:
                     f"Cannot register (status: {user.auth_status})",
                 )
 
-            # Step 2: Set permanent Firebase password (user already exists from pre-creation)
-            if user.firebase_uid:
-                firebase_auth.update_user(user.firebase_uid, password=password)
-            else:
-                # Fallback: create Firebase user if pre-creation missed
-                try:
-                    firebase_user = firebase_auth.create_user(
-                        email=user.email,
-                        password=password,
-                        display_name=user.name,
-                    )
-                    user.firebase_uid = firebase_user.uid
-                except firebase_auth.EmailAlreadyExistsError:
-                    firebase_user = firebase_auth.get_user_by_email(user.email)
-                    firebase_auth.update_user(firebase_user.uid, password=password)
-                    user.firebase_uid = firebase_user.uid
-
+            # Step 2: Persist DB state FIRST — then call Firebase
+            # This avoids Firebase being updated but DB rolling back.
             await session.commit()
+
+        # Step 3: Set permanent Firebase password (safe — DB commit already succeeded)
+        if user.firebase_uid:
+            firebase_auth.update_user(user.firebase_uid, password=password)
+        else:
+            try:
+                firebase_user = firebase_auth.create_user(
+                    email=user.email,
+                    password=password,
+                    display_name=user.name,
+                )
+                async with self.session_factory() as session:
+                    db_user = await session.get(User, current_user.id)
+                    if db_user:
+                        db_user.firebase_uid = firebase_user.uid
+                        await session.commit()
+            except firebase_auth.EmailAlreadyExistsError:
+                firebase_user = firebase_auth.get_user_by_email(user.email)
+                firebase_auth.update_user(firebase_user.uid, password=password)
+                async with self.session_factory() as session:
+                    db_user = await session.get(User, current_user.id)
+                    if db_user:
+                        db_user.firebase_uid = firebase_user.uid
+                        await session.commit()
 
         # Step 3: Register device
         device_id = device_data.get("device_id") or device_data.get("deviceId", "")

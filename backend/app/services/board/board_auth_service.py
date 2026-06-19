@@ -7,16 +7,29 @@ import logging
 import secrets
 from datetime import datetime, timedelta, timezone
 
+import firebase_admin
 from fastapi import HTTPException, status
+from firebase_admin import firestore
 
 from app.core.config import settings
-from app.core.firebase import SERVER_TIMESTAMP, db
-from google.cloud.firestore_v1.base_query import FieldFilter
 from app.core.security import create_access_token, decode_token
 from app.services.auth.otp_service import OTPService
+from app.services.board.board_hydration_service import BoardHydrationService
 from app.services.board.smartboard_service import SmartBoardService
 
 logger = logging.getLogger(__name__)
+
+# Lazy Firestore client — initialized on first use
+_db: firestore.AsyncClient | None = None
+
+def _get_firestore() -> firestore.AsyncClient:
+    global _db
+    if _db is None:
+        _db = firestore.client()
+    return _db
+
+SERVER_TIMESTAMP = firestore.SERVER_TIMESTAMP
+FieldFilter = firestore.FieldFilter
 
 BOARD_AUTH_COLLECTION = "board_auth_tokens"
 
@@ -57,7 +70,7 @@ class BoardAuthService:
         board_id = smartboard_id or f"BOARD_{secrets.token_hex(8)}"
 
         # 2. Resolve room metadata from classrooms collection
-        classroom_ref = db.collection("classrooms").document(classroom_id)
+        classroom_ref = _get_firestore().collection("classrooms").document(classroom_id)
         classroom_doc = await classroom_ref.get()
         room_metadata = {}
         if classroom_doc.exists:
@@ -82,14 +95,14 @@ class BoardAuthService:
             "metadata": metadata or {},
             **room_metadata,
         }
-        await db.collection(SmartBoardService.COLLECTION_NAME).document(fingerprint).set(registration_data)
+        await _get_firestore().collection(SmartBoardService.COLLECTION_NAME).document(fingerprint).set(registration_data)
 
         # Create alias document keyed by smartboard_id for fast resolution
         try:
-            await db.collection(SmartBoardService.COLLECTION_NAME).document(board_id).set(registration_data)
+            await _get_firestore().collection(SmartBoardService.COLLECTION_NAME).document(board_id).set(registration_data)
         except Exception:
             logger.error("Failed to create alias doc for board %s — rolling back primary registration", board_id)
-            await db.collection(SmartBoardService.COLLECTION_NAME).document(fingerprint).delete()
+            await _get_firestore().collection(SmartBoardService.COLLECTION_NAME).document(fingerprint).delete()
             raise HTTPException(
                 status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
                 detail={"error_code": "REGISTRATION_FAILED", "message": "Registration failed due to storage error. Please retry."},
@@ -99,7 +112,7 @@ class BoardAuthService:
         refresh_token = secrets.token_urlsafe(32)
         refresh_token_hash = secrets.token_hex(32)
 
-        await db.collection(BOARD_AUTH_COLLECTION).document(refresh_token).set({
+        await _get_firestore().collection(BOARD_AUTH_COLLECTION).document(refresh_token).set({
             "board_id": board_id,
             "refresh_token_hash": refresh_token_hash,
             "created_at": datetime.now(timezone.utc),
@@ -118,6 +131,18 @@ class BoardAuthService:
 
         logger.info("Board registered: board_id=%s room=%s", board_id, classroom_id)
 
+        try:
+            await BoardHydrationService.get_hydration_data(
+                board_user_id=board_id,
+                room_id=classroom_id,
+            )
+        except Exception:
+            logger.warning(
+                "Failed to warm hydration cache for board %s — "
+                "cache will be populated on first /board/hydrate call",
+                board_id,
+            )
+
         return {
             "status": "success",
             "board_id": board_id,
@@ -133,7 +158,7 @@ class BoardAuthService:
         Exchange refresh token for new access token (JWT).
         Optionally rotates the refresh token.
         """
-        token_doc = await db.collection(BOARD_AUTH_COLLECTION).document(refresh_token).get()
+        token_doc = await _get_firestore().collection(BOARD_AUTH_COLLECTION).document(refresh_token).get()
 
         if not token_doc.exists:
             raise HTTPException(
@@ -165,7 +190,7 @@ class BoardAuthService:
 
         # Verify board is still active
         board_query = (
-            db.collection(SmartBoardService.COLLECTION_NAME)
+            _get_firestore().collection(SmartBoardService.COLLECTION_NAME)
             .where(filter=FieldFilter("board_id", "==", board_id))
             .limit(1)
         )
@@ -195,11 +220,11 @@ class BoardAuthService:
 
         new_refresh_token = None
         if settings.JWT_REFRESH_ROTATION_ENABLED:
-            await db.collection(BOARD_AUTH_COLLECTION).document(refresh_token).update({
+            await _get_firestore().collection(BOARD_AUTH_COLLECTION).document(refresh_token).update({
                 "is_revoked": True,
             })
             new_refresh_token = secrets.token_urlsafe(32)
-            await db.collection(BOARD_AUTH_COLLECTION).document(new_refresh_token).set({
+            await _get_firestore().collection(BOARD_AUTH_COLLECTION).document(new_refresh_token).set({
                 "board_id": board_id,
                 "refresh_token_hash": secrets.token_hex(32),
                 "created_at": datetime.now(timezone.utc),
@@ -217,14 +242,7 @@ class BoardAuthService:
     @staticmethod
     async def _revoke_all_tokens(board_id: str) -> None:
         """Revoke all refresh tokens for a board (Force Re-bind / Security incident)."""
-        tokens_query = (
-            db.collection(BOARD_AUTH_COLLECTION)
-            .where(filter=FieldFilter("board_id", "==", board_id))
-            .where(filter=FieldFilter("is_revoked", "==", False))
-        )
-        async for doc in tokens_query.stream():
-            await doc.reference.update({"is_revoked": True})
-        logger.info("Revoked all tokens for board %s", board_id)
+        raise NotImplementedError("PostgreSQL migration pending")
 
     @staticmethod
     async def get_board_from_token(token: str) -> dict:

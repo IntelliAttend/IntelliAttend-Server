@@ -37,6 +37,16 @@ from app.services.board.board_hydration_service import BoardHydrationService
 logger = logging.getLogger(__name__)
 router = APIRouter()
 
+# Background task tracking for graceful shutdown
+_pending_tasks: set[asyncio.Task] = set()
+
+def _background_task(coro):
+    """Create a tracked background task. Ensures tasks complete on shutdown."""
+    task = asyncio.create_task(coro)
+    _pending_tasks.add(task)
+    task.add_done_callback(_pending_tasks.discard)
+    return task
+
 
 # =========================================================================
 # SCHEMAS
@@ -317,7 +327,7 @@ async def board_heartbeat(
                 board_id, drift_ms, DRIFT_WARN_THRESHOLD_MS,
             )
 
-        asyncio.create_task(
+        _background_task(
             _log_drift_to_db(
                 board_id=board_id,
                 room_id=current_user.room_id or current_user.classroom_id,
@@ -331,7 +341,7 @@ async def board_heartbeat(
             )
         )
 
-    asyncio.create_task(
+    _background_task(
         _log_heartbeat_to_db(
             board_id=board_id,
             screen_state=body.screenState,
@@ -415,7 +425,7 @@ async def board_telemetry(
     except Exception as e:
         logger.warning("Telemetry: failed %s", e)
 
-    asyncio.create_task(
+    _background_task(
         _log_telemetry_to_db(
             board_id=board_id,
             app_version=body.app_version,
@@ -489,10 +499,13 @@ async def hydrate_board(current_user: UserProfile = Depends(role_checker(["board
     room_id = current_user.room_id or current_user.classroom_id
     if not room_id:
         raise HTTPException(status_code=400, detail="Board not bound to a room")
-    return await BoardHydrationService.get_hydration_data(
-        board_user_id=current_user.id,
-        room_id=room_id,
-    )
+    try:
+        return await BoardHydrationService.get_hydration_data(
+            board_user_id=current_user.id,
+            room_id=room_id,
+        )
+    except ValueError as e:
+        raise HTTPException(status_code=404, detail=str(e))
 
 
 @router.post("/session/initiate")

@@ -71,7 +71,11 @@ class Settings(BaseSettings):
     # Administrative
     ADMIN_NOTIFICATION_EMAIL: str = "admin@mrcet.ac.in"
     
+    # Email
+    EMAIL_ENABLED: bool = False
+
     # SMTP
+    SMTP_HOST: str = ""
     SMTP_USER: Optional[str] = None
     SMTP_PASSWORD: Optional[str] = None
     SMTP_PORT: int = 587

@@ -3,11 +3,23 @@ import logging
 from datetime import datetime
 from typing import Any, Optional
 
-from app.core.firebase import SERVER_TIMESTAMP, db
+import firebase_admin
+from firebase_admin import firestore
+
 from app.schemas.smartboard_schema import SmartBoardHardwareInfo
-from google.cloud.firestore_v1.base_query import FieldFilter
 
 logger = logging.getLogger(__name__)
+
+# Lazy Firestore client — initialized on first use
+_db: firestore.AsyncClient | None = None
+
+def _get_firestore() -> firestore.AsyncClient:
+    global _db
+    if _db is None:
+        _db = firestore.client()
+    return _db
+
+SERVER_TIMESTAMP = firestore.SERVER_TIMESTAMP
 
 
 class SmartBoardService:
@@ -35,49 +47,7 @@ class SmartBoardService:
         Step 1: Check if room already has a registered board.
         Step 2: Generate fingerprint and store hardware metadata.
         """
-        device_id = SmartBoardService._generate_fingerprint(hardware)
-
-        # 1. Check for existing board in this room
-        existing_query = (
-            db.collection(SmartBoardService.COLLECTION_NAME)
-            .where(filter=FieldFilter("room_id", "==", room_id))
-            .limit(1)
-        )
-        existing_docs = [doc async for doc in existing_query.stream()]
-
-        if existing_docs:
-            existing_data = existing_docs[0].to_dict()
-            if existing_data["device_id"] != device_id:
-                logger.warning(
-                    "🚨 SmartBoard Replace Attempt: Room %s already has a different board registered.",
-                    room_id,
-                )
-                # We store as PENDING for admin review
-                status = "PENDING_REPLACEMENT"
-            else:
-                status = "ACTIVE"
-        else:
-            status = "ACTIVE"
-
-        # 2. Store Registration
-        registration_data = {
-            "device_id": device_id,
-            "room_id": room_id,
-            "institution_id": institution_id,
-            "hardware_details": hardware.model_dump(),
-            "status": status,
-            "registered_at": SERVER_TIMESTAMP,
-            "last_seen_at": SERVER_TIMESTAMP,
-        }
-
-        await db.collection(SmartBoardService.COLLECTION_NAME).document(device_id).set(
-            registration_data
-        )
-        logger.info(
-            "📐 SmartBoard Registered: %s for Room %s (Status: %s)", device_id[:8], room_id, status
-        )
-
-        return {"device_id": device_id, "status": status, "room_id": room_id}
+        raise NotImplementedError("PostgreSQL migration pending")
 
     @staticmethod
     async def verify_device_binding(room_id: str, device_id: str) -> bool:
@@ -88,7 +58,7 @@ class SmartBoardService:
         from app.schemas.security_schema import SecurityEventCreate
         from app.services.security.security_alert_service import SecurityAlertService
 
-        doc_ref = db.collection(SmartBoardService.COLLECTION_NAME).document(device_id)
+        doc_ref = _get_firestore().collection(SmartBoardService.COLLECTION_NAME).document(device_id)
         doc = await doc_ref.get()
 
         if not doc.exists:
@@ -149,27 +119,11 @@ class SmartBoardService:
         """
         List all hardware assigned to a specific college/campus.
         """
-        query = db.collection(SmartBoardService.COLLECTION_NAME).where(
-            filter=FieldFilter("institution_id", "==", institution_id)
-        )
-        docs = query.stream()
-        return [{"id": d.id, **d.to_dict()} async for d in docs]
+        raise NotImplementedError("PostgreSQL migration pending")
 
     @staticmethod
     async def record_telemetry(device_id: str, telemetry_data: dict) -> bool:
         """
         Update hardware health metrics (CPU, RAM, Uptime) for the Admin Dashboard.
         """
-        doc_ref = db.collection(SmartBoardService.COLLECTION_NAME).document(device_id)
-        doc = await doc_ref.get()
-
-        if not doc.exists:
-            return False
-
-        await doc_ref.update(
-            {
-                "telemetry": {**telemetry_data, "updated_at": SERVER_TIMESTAMP},
-                "last_seen_at": SERVER_TIMESTAMP,
-            }
-        )
-        return True
+        raise NotImplementedError("PostgreSQL migration pending")
