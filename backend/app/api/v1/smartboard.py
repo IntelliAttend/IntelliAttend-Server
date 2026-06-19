@@ -1,4 +1,5 @@
 import logging
+from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, status
 
@@ -63,4 +64,4 @@ async def smartboard_heartbeat(telemetry: SmartBoardTelemetry):
     )
     if not success:
         raise HTTPException(status_code=404, detail="SmartBoard not found.")
-    return {"status": "ok", "timestamp": datetime.utcnow()}
+    return {"status": "ok", "timestamp": datetime.now(timezone.utc)}

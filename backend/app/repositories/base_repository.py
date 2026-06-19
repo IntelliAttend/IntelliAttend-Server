@@ -1,14 +1,26 @@
 """
-Base Repository - Abstract base class for all repositories
-Provides common CRUD operations and query utilities
+Base Repository — SQLAlchemy async CRUD for PostgreSQL.
+
+All concrete repositories inherit from this class.
+
+Usage:
+    class UserRepository(BaseRepository[User]):
+        model_class = User
+
+        async def get_by_email(self, email: str) -> User | None:
+            async with self.session_factory() as session:
+                return await session.execute(
+                    select(User).where(User.email == email)
+                ).scalar_one_or_none()
 """
 
 import logging
 from typing import Any, Generic, TypeVar
 
-from google.cloud.firestore import AsyncClient, FieldFilter
+from sqlalchemy import select, delete as sa_delete
+from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core import firebase
+from app.core.database import get_session_factory
 
 logger = logging.getLogger(__name__)
 
@@ -16,195 +28,78 @@ T = TypeVar("T")
 
 
 class BaseRepository(Generic[T]):
-    """
-    Abstract base repository providing common database operations
+    """PostgreSQL-backed async repository with common CRUD operations.
 
-    All concrete repositories should inherit from this class and specify:
-    - collection_name: Firestore collection name
-    - model_class: Pydantic model for data validation (optional)
+    Subclasses must set:
+        model_class: SQLAlchemy ORM model class
     """
 
-    collection_name: str = None
+    model_class: type[T] = None  # type: ignore
 
-    def __init__(self, db: AsyncClient = None):
-        """
-        Initialize repository with Firestore client
+    def __init__(self):
+        self.session_factory = get_session_factory()
 
-        Args:
-            db: AsyncClient instance (defaults to global firebase.db)
-        """
-        self.db = db or firebase.db
-        if not self.collection_name:
-            raise ValueError(f"{self.__class__.__name__} must define collection_name")
+    async def _session(self) -> AsyncSession:
+        """Convenience: yield an async session (use with ``async with``)."""
+        async with self.session_factory() as session:
+            yield session
 
-    async def get_by_id(self, doc_id: str) -> dict[str, Any] | None:
-        """
-        Get document by ID
+    # ── Read ──────────────────────────────────────────────────────────────
 
-        Args:
-            doc_id: Document identifier
+    async def get_by_id(self, id: Any) -> T | None:
+        """Fetch a single row by primary key."""
+        async with self.session_factory() as session:
+            return await session.get(self.model_class, id)
 
-        Returns:
-            Document data as dict or None if not found
-        """
-        try:
-            doc_ref = self.db.collection(self.collection_name).document(doc_id)
-            doc = await doc_ref.get()
-
-            if doc.exists:
-                data = doc.to_dict()
-                data["id"] = doc.id
-                return data
-            return None
-        except Exception as e:
-            logger.error("Error fetching document %s from %s: %s", doc_id, self.collection_name, e)
-            raise
-
-    async def create(self, data: dict[str, Any], doc_id: str | None = None) -> str:
-        """
-        Create new document
-
-        Args:
-            data: Document data
-            doc_id: Optional document ID (auto-generated if not provided)
-
-        Returns:
-            Created document ID
-        """
-        try:
-            if doc_id:
-                doc_ref = self.db.collection(self.collection_name).document(doc_id)
-                await doc_ref.set(data)
-                return doc_id
-            else:
-                doc_ref = await self.db.collection(self.collection_name).add(data)
-                return doc_ref[1].id
-        except Exception as e:
-            logger.error("Error creating document in %s: %s", self.collection_name, e)
-            raise
-
-    async def update(self, doc_id: str, data: dict[str, Any]) -> None:
-        """
-        Update existing document
-
-        Args:
-            doc_id: Document identifier
-            data: Fields to update
-        """
-        try:
-            doc_ref = self.db.collection(self.collection_name).document(doc_id)
-            await doc_ref.update(data)
-        except Exception as e:
-            logger.error("Error updating document %s in %s: %s", doc_id, self.collection_name, e)
-            raise
-
-    async def delete(self, doc_id: str) -> None:
-        """
-        Delete document
-
-        Args:
-            doc_id: Document identifier
-        """
-        try:
-            doc_ref = self.db.collection(self.collection_name).document(doc_id)
-            await doc_ref.delete()
-        except Exception as e:
-            logger.error("Error deleting document %s from %s: %s", doc_id, self.collection_name, e)
-            raise
-
-    async def find_one(self, filters: dict[str, Any]) -> dict[str, Any] | None:
-        """
-        Find single document matching filters
-
-        Args:
-            filters: Field equality filters (e.g., {"email": "user@example.com"})
-
-        Returns:
-            First matching document or None
-        """
-        try:
-            query = self.db.collection(self.collection_name)
-
-            for field, value in filters.items():
-                query = query.where(filter=FieldFilter(field, "==", value))
-
-            query = query.limit(1)
-            docs = query.stream()
-
-            async for doc in docs:
-                data = doc.to_dict()
-                data["id"] = doc.id
-                return data
-
-            return None
-        except Exception as e:
-            logger.error(
-                "Error finding document in %s with filters %s: %s", self.collection_name, filters, e
-            )
-            raise
+    async def find_one(self, **filters: Any) -> T | None:
+        """Fetch first row matching all keyword filters."""
+        async with self.session_factory() as session:
+            stmt = select(self.model_class).filter_by(**filters).limit(1)
+            result = await session.execute(stmt)
+            return result.scalar_one_or_none()
 
     async def find_many(
         self,
-        filters: dict[str, Any] | None = None,
-        limit: int | None = None,
-        order_by: str | None = None,
-        descending: bool = False,
-    ) -> list[dict[str, Any]]:
-        """
-        Find multiple documents matching filters
+        **filters: Any,
+    ) -> list[T]:
+        """Fetch all rows matching keyword filters."""
+        async with self.session_factory() as session:
+            stmt = select(self.model_class).filter_by(**filters)
+            result = await session.execute(stmt)
+            return list(result.scalars().all())
 
-        Args:
-            filters: Field equality filters
-            limit: Maximum number of results
-            order_by: Field to order by
-            descending: Sort descending if True
+    async def exists(self, **filters: Any) -> bool:
+        """Check if at least one row matches filters."""
+        async with self.session_factory() as session:
+            stmt = select(self.model_class).filter_by(**filters).limit(1)
+            result = await session.execute(stmt)
+            return result.scalar_one_or_none() is not None
 
-        Returns:
-            List of matching documents
-        """
-        try:
-            query = self.db.collection(self.collection_name)
+    # ── Write ─────────────────────────────────────────────────────────────
 
-            if filters:
-                for field, value in filters.items():
-                    query = query.where(filter=FieldFilter(field, "==", value))
+    async def create(self, data: dict[str, Any]) -> T:
+        """Insert a new row from a dict."""
+        async with self.session_factory() as session:
+            instance = self.model_class(**data)
+            session.add(instance)
+            await session.commit()
+            await session.refresh(instance)
+            return instance
 
-            if order_by:
-                from google.cloud.firestore import Query
+    async def update(self, instance: T) -> T:
+        """Persist changes made to an ORM instance."""
+        async with self.session_factory() as session:
+            session.add(instance)
+            await session.commit()
+            await session.refresh(instance)
+            return instance
 
-                direction = Query.DESCENDING if descending else Query.ASCENDING
-                query = query.order_by(order_by, direction=direction)
-
-            if limit:
-                query = query.limit(limit)
-
-            results = []
-            docs = query.stream()
-
-            async for doc in docs:
-                data = doc.to_dict()
-                data["id"] = doc.id
-                results.append(data)
-
-            return results
-        except Exception as e:
-            logger.error("Error finding documents in %s: %s", self.collection_name, e)
-            raise
-
-    async def exists(self, doc_id: str) -> bool:
-        """
-        Check if document exists without loading the full document content
-
-        Args:
-            doc_id: Document identifier
-
-        Returns:
-            True if exists, False otherwise
-        """
-        try:
-            doc_ref = self.db.collection(self.collection_name).document(doc_id)
-            doc = await doc_ref.get(field_paths=["__name__"])
-            return doc.exists
-        except Exception as e:
-            logger.error("Error checking existence of document %s in %s: %s", doc_id, self.collection_name, e)
-            raise
+    async def delete(self, id: Any) -> bool:
+        """Delete a row by primary key. Returns True if a row was deleted."""
+        async with self.session_factory() as session:
+            stmt = sa_delete(self.model_class).where(
+                self.model_class.id == id  # type: ignore
+            )
+            result = await session.execute(stmt)
+            await session.commit()
+            return result.rowcount > 0

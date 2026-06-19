@@ -11,13 +11,11 @@ Strategy:
 """
 
 import logging
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Optional
 
-from google.cloud.firestore import FieldFilter
 
 from app.core.config import settings
-from app.core.firebase import db
 
 logger = logging.getLogger(__name__)
 
@@ -50,7 +48,7 @@ class TokenBlacklistService:
         # 1. Redis fast path — set with TTL so it self-cleans
         if redis_client:
             try:
-                ttl_seconds = max(0, int((expires_at - datetime.utcnow()).total_seconds()))
+                ttl_seconds = max(0, int((expires_at - datetime.now(timezone.utc)).total_seconds()))
                 if ttl_seconds > 0:
                     await redis_client.set(
                         f"{_REDIS_JTI_PREFIX}{jti}",
@@ -66,7 +64,7 @@ class TokenBlacklistService:
             await db.collection(TokenBlacklistService.COLLECTION_NAME).document(jti).set(
                 {
                     "jti": jti,
-                    "blacklisted_at": datetime.utcnow(),
+                    "blacklisted_at": datetime.now(timezone.utc),
                     "expires_at": expires_at,
                 }
             )
@@ -199,13 +197,4 @@ class TokenBlacklistService:
 
         Note: Redis entries self-clean via TTL — only Firestore needs this.
         """
-        try:
-            now = datetime.utcnow()
-            expired_query = db.collection(TokenBlacklistService.COLLECTION_NAME).where(
-                filter=FieldFilter("expires_at", "<", now)
-            )
-            async for doc in expired_query.stream():
-                await doc.reference.delete()
-            logger.info("✅ Cleaned up expired JTI records from Firestore blacklist")
-        except Exception as e:
-            logger.error("Error cleaning up expired blacklisted tokens: %s", e)
+        raise NotImplementedError("PostgreSQL migration pending")

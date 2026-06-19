@@ -88,5 +88,23 @@ class UserProfile(BaseModel):
     role: str
     biometrics_enabled: bool = False
     section_id: str | None = None
+    board_id: str | None = None
+    room_id: str | None = None
+    classroom_id: str | None = None
 
     model_config = {"from_attributes": True}
+
+
+class CheckAccountRequest(BaseModel):
+    """Lightweight check after Firebase sign-in — determines if registration is needed."""
+
+    email: str
+
+
+class CheckAccountResponse(BaseModel):
+    """Result of checking account registration status."""
+
+    registered: bool
+    auth_status: str
+    name: str | None = None
+    section_id: str | None = None

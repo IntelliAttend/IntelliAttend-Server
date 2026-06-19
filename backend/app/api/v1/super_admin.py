@@ -40,9 +40,10 @@ async def create_tenant(data: TenantCreate, user: UserProfile = Depends(verify_s
         tenant_id = await TenantService.onboard_tenant(data.dict(), actor_id=user.user_id)
         return {"success": "True", "tenant_id": tenant_id}
     except ValueError as e:
-        raise HTTPException(status_code=400, detail=str(e))
+        raise HTTPException(status_code=400, detail=e.args[0] if e.args else "Validation error.")
     except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+        logger.error("create_tenant failed: %s", str(e)[:200])
+        raise HTTPException(status_code=500, detail="An internal error occurred.")
 
 
 @router.get("/tenants", response_model=list[TenantResponse])
@@ -64,7 +65,7 @@ async def update_tenant(
         try:
             await TenantService.update_tenant_status(tenant_id, data.status, actor_id=user.user_id)
         except ValueError as e:
-            raise HTTPException(status_code=404, detail=str(e))
+            raise HTTPException(status_code=404, detail=e.args[0] if e.args else "Not found.")
     return {"success": "True", "message": "Tenant updated"}
 
 
@@ -109,9 +110,10 @@ async def create_admin(data: AdminUserCreate, user: UserProfile = Depends(verify
         admin_id = await AdminManagementService.create_admin_user(data, actor_id=user.user_id)
         return {"success": "True", "admin_id": admin_id}
     except ValueError as e:
-        raise HTTPException(status_code=400, detail=str(e))
+        raise HTTPException(status_code=400, detail=e.args[0] if e.args else "Validation error.")
     except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+        logger.error("create_admin failed: %s", str(e)[:200])
+        raise HTTPException(status_code=500, detail="An internal error occurred.")
 
 
 @router.get("/admins", response_model=list[dict[str, Any]])

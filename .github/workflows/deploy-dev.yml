@@ -1,0 +1,33 @@
+name: Deploy Dev
+
+on:
+  push:
+    branches: [ dev ]
+    paths:
+      - 'backend/**'
+      - '.github/workflows/deploy-dev.yml'
+      - 'docker-compose.dev.yml'
+
+jobs:
+  deploy-dev:
+    runs-on: self-hosted
+    
+    steps:
+      - name: Pull latest dev code
+        working-directory: /home/anji/Dev/IntelliAttend-Server
+        run: |
+          git fetch origin
+          git reset --hard origin/dev
+
+      - name: Build Docker image
+        working-directory: /home/anji/Dev/IntelliAttend-Server
+        run: docker-compose -f docker-compose.dev.yml build
+
+      - name: Restart dev containers
+        working-directory: /home/anji/Dev/IntelliAttend-Server
+        run: docker-compose -f docker-compose.dev.yml up -d
+
+      - name: Verify dev API
+        run: |
+          sleep 3
+          curl -sf http://localhost:8001/api/v1/health && echo ' Dev OK' || echo ' Dev check failed'

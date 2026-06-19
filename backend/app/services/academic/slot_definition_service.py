@@ -61,7 +61,6 @@ class SlotDefinitionService:
 
         Returns the full document dict with 'slots' array.
         """
-        from app.core.firebase import db
         from app.core.redis import redis_client
 
         inst = institution_id or SlotDefinitionService.DEFAULT_INSTITUTION
@@ -78,7 +77,6 @@ class SlotDefinitionService:
             except Exception as e:
                 logger.warning("Redis read failed for slot_definitions %s: %s", inst, e)
 
-        # Fetch from Firestore
         try:
             doc = await db.collection(SlotDefinitionService.COLLECTION).document(inst).get()
             if doc.exists:
@@ -95,6 +93,115 @@ class SlotDefinitionService:
             logger.error("Failed to fetch slot_definitions for %s: %s", inst, e)
 
         return None
+
+    @staticmethod
+    async def save_definitions(institution_id: str, new_slots: list[dict]) -> list[int]:
+        """Save slot definitions and update matching timetable_slots rows.
+
+        Returns a list of timetable_slot IDs that were updated.
+        """
+        old_data = await SlotDefinitionService.get_definitions(institution_id)
+        old_slots = old_data.get("slots", []) if old_data else []
+
+        changed_slot_ids = SlotDefinitionService._detect_time_changes(old_slots, new_slots)
+
+        updated_ids: list[int] = []
+        if changed_slot_ids:
+            updated_ids = await SlotDefinitionService._update_matching_timetable_slots(
+                changed_slot_ids, new_slots
+            )
+
+        try:
+            doc = await db.collection(SlotDefinitionService.COLLECTION).document(institution_id)
+            await doc.set({"slots": new_slots})
+            logger.info("Slot definitions saved for %s (%d slots)", institution_id, len(new_slots))
+        except Exception as e:
+            logger.error("Failed to save slot definitions to Firestore: %s", e)
+            raise
+
+        await SlotDefinitionService.invalidate_cache(institution_id)
+
+        return updated_ids
+
+    @staticmethod
+    def _detect_time_changes(old_slots: list[dict], new_slots: list[dict]) -> set[int]:
+        """Detect which slot indices have changed start/end times."""
+        old_by_idx: dict[int, dict] = {}
+        new_by_idx: dict[int, dict] = {}
+        for i, s in enumerate(old_slots):
+            old_by_idx[i] = s
+        for i, s in enumerate(new_slots):
+            new_by_idx[i] = s
+
+        changed: set[int] = set()
+        for idx in range(max(len(old_slots), len(new_slots))):
+            old = old_by_idx.get(idx)
+            new = new_by_idx.get(idx)
+            if old is None or new is None:
+                continue
+            old_start = old.get("start", "")
+            old_end = old.get("end", "")
+            new_start = new.get("start", "")
+            new_end = new.get("end", "")
+            if old_start != new_start or old_end != new_end:
+                changed.add(idx)
+        return changed
+
+    @staticmethod
+    async def _update_matching_timetable_slots(
+        changed_slot_ids: set[int], new_slots: list[dict],
+    ) -> list[int]:
+        """Update timetable_slots rows that match the old times to new times.
+
+        Matches by position: slot_idx 0 = first slot of the day, etc.
+        """
+        from app.core.database import get_session_factory
+        from app.models.enrollment import TimetableSlot
+        from sqlalchemy import select
+
+        factory = get_session_factory()
+        updated_ids: list[int] = []
+
+        async with factory() as session:
+            stmt = select(TimetableSlot).order_by(
+                TimetableSlot.day_of_week, TimetableSlot.start_time
+            )
+            result = await session.execute(stmt)
+            all_slots = list(result.scalars().all())
+
+            day_groups: dict[int, list[list]] = {}
+            for slot in all_slots:
+                day_groups.setdefault(slot.day_of_week, []).append(slot)
+
+            for day, day_slots in day_groups.items():
+                day_slots.sort(key=lambda s: str(s.start_time) if s.start_time else "")
+
+                for slot_idx_in_day in changed_slot_ids:
+                    if slot_idx_in_day < len(day_slots):
+                        slot = day_slots[slot_idx_in_day]
+                        new_def = new_slots[slot_idx_in_day] if slot_idx_in_day < len(new_slots) else None
+                        if new_def:
+                            new_start = new_def.get("start", "")
+                            new_end = new_def.get("end", "")
+                            old_start_str = str(slot.start_time) if slot.start_time else ""
+                            old_end_str = str(slot.end_time) if slot.end_time else ""
+                            if old_start_str != new_start or old_end_str != new_end:
+                                from datetime import time
+                                try:
+                                    sh, sm = map(int, new_start.split(":"))
+                                    eh, em = map(int, new_end.split(":"))
+                                    slot.start_time = time(sh, sm)
+                                    slot.end_time = time(eh, em)
+                                    updated_ids.append(slot.id)
+                                except (ValueError, TypeError):
+                                    logger.warning("Invalid time format for slot %d: %s-%s",
+                                                   slot.id, new_start, new_end)
+            if updated_ids:
+                await session.commit()
+                logger.info("Updated %d timetable_slots rows to match new slot definitions",
+                            len(updated_ids))
+
+        return updated_ids
 
     @staticmethod
     async def invalidate_cache(institution_id: str | None = None) -> None:

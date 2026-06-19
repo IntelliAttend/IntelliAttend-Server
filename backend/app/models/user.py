@@ -1,0 +1,34 @@
+from sqlalchemy import String, Boolean, ForeignKey, CheckConstraint
+from sqlalchemy.orm import Mapped, mapped_column, relationship
+from datetime import datetime, timezone
+from app.models.base import Base
+
+
+class User(Base):
+    __tablename__ = "users"
+
+    id: Mapped[str] = mapped_column(String(128), primary_key=True)
+    institution_id: Mapped[str] = mapped_column(String(20), ForeignKey("institutions.id", ondelete="RESTRICT"), nullable=True)
+    email: Mapped[str] = mapped_column(String(255), unique=True, nullable=False)
+    role: Mapped[str] = mapped_column(String(20), nullable=False)
+    name: Mapped[str] = mapped_column(String(150), nullable=False)
+    phone: Mapped[str] = mapped_column(String(20), nullable=True)
+    firebase_uid: Mapped[str] = mapped_column(String(128), nullable=True)
+    auth_status: Mapped[str] = mapped_column(String(20), nullable=True, default="pending")
+    first_login_completed: Mapped[bool] = mapped_column(Boolean, nullable=True, default=False)
+    is_test_account: Mapped[bool] = mapped_column(Boolean, nullable=True, default=False)
+    is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    deleted_at: Mapped[datetime] = mapped_column(nullable=True)
+    created_at: Mapped[datetime] = mapped_column(nullable=False, default=lambda: datetime.now(timezone.utc).replace(tzinfo=None))
+    updated_at: Mapped[datetime] = mapped_column(nullable=False, default=lambda: datetime.now(timezone.utc).replace(tzinfo=None))
+
+    __table_args__ = (
+        CheckConstraint("role IN ('student', 'faculty', 'admin', 'super_admin')", name="ck_users_role"),
+    )
+
+    institution = relationship("Institution", back_populates="users")
+    student_profile = relationship("StudentProfile", back_populates="user", uselist=False)
+    faculty_profile = relationship("FacultyProfile", back_populates="user", uselist=False)
+    devices = relationship("Device", back_populates="user")
+    enrollments = relationship("Enrollment", back_populates="student")
+    attendance_records = relationship("AttendanceRecord", back_populates="student")

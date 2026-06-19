@@ -5,8 +5,7 @@ Endpoints for students to manage their device binding
 
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException
-from google.cloud.firestore import FieldFilter
+from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, Field
 
 from app.core.security import role_checker
@@ -83,80 +82,24 @@ async def request_device_change(
         return DeviceChangeResponse(**result)
 
     except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+        logger.error("request_device_change failed: %s", str(e)[:200])
+        raise HTTPException(status_code=500, detail="Failed to process device change request.")
 
 
 @router.get("/device/status", response_model=DeviceStatusResponse)
 async def get_device_status(current_user: UserProfile = Depends(role_checker(["student"]))):
-    """View current registered device information"""
-    student_id = current_user.id
-
-    try:
-        # Get student document
-        from app.core.firebase import db
-
-        student_doc = await db.collection("students").document(student_id).get()
-
-        if not student_doc.exists:
-            return DeviceStatusResponse(
-                registered_device_hash=None,
-                device_metadata=None,
-                change_count_6mo=0,
-                rooted_warnings=0,
-                last_verified=None,
-            )
-
-        student_data = student_doc.to_dict()
-        metadata = student_data.get("device_metadata", {})
-
-        return DeviceStatusResponse(
-            registered_device_hash=student_data.get("registered_device_fingerprint"),
-            device_metadata=metadata,
-            change_count_6mo=metadata.get("change_count_6mo", 0),
-            rooted_warnings=student_data.get("rooted_device_warnings", 0),
-            last_verified=metadata.get("last_verified"),
-        )
-
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+    raise HTTPException(
+        status_code=status.HTTP_501_NOT_IMPLEMENTED,
+        detail={"error": "not_implemented", "message": "This endpoint has not been migrated to PostgreSQL yet"},
+    )
 
 
 @router.get("/device/change-status")
 async def get_device_change_status(current_user: UserProfile = Depends(role_checker(["student"]))):
-    """Check status of pending device change request"""
-    student_id = current_user.id
-
-    try:
-        from app.core.firebase import db
-
-        # Get most recent pending request
-        requests_query = (
-            db.collection("device_change_requests")
-            .where(filter=FieldFilter("student_id", "==", student_id))
-            .where(filter=FieldFilter("status", "==", "pending"))
-            .order_by("requested_at", direction="DESCENDING")
-            .limit(1)
-        )
-
-        docs = []
-        async for doc in requests_query.stream():
-            docs.append(doc)
-
-        if not docs:
-            return {"has_pending": False, "message": "No pending device change requests"}
-
-        request_data = docs[0].to_dict()
-        return {
-            "has_pending": True,
-            "request_id": docs[0].id,
-            "status": request_data["status"],
-            "reason": request_data["reason"],
-            "requested_at": request_data["requested_at"],
-            "risk_assessment": request_data["risk_assessment"],
-        }
-
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+    raise HTTPException(
+        status_code=status.HTTP_501_NOT_IMPLEMENTED,
+        detail={"error": "not_implemented", "message": "This endpoint has not been migrated to PostgreSQL yet"},
+    )
 
 
 @router.get("/device/history", response_model=DeviceHistoryResponse)
@@ -169,4 +112,40 @@ async def get_device_history(current_user: UserProfile = Depends(role_checker(["
         return DeviceHistoryResponse(history=history)
 
     except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+        logger.error("get_device_history failed: %s", str(e)[:200])
+        raise HTTPException(status_code=500, detail="Failed to retrieve device history.")
+
+
+class FcmTokenUpdate(BaseModel):
+    fcm_token: str = Field(..., description="Firebase Cloud Messaging token")
+
+
+@router.post("/device/fcm-token")
+async def update_fcm_token(
+    body: FcmTokenUpdate,
+    current_user: UserProfile = Depends(role_checker(["student", "faculty"])),
+):
+    """Update the device FCM token for push notifications."""
+    from app.core.database import get_session_factory
+    from app.models.department import Device
+    from sqlalchemy import select
+
+    factory = get_session_factory()
+    async with factory() as session:
+        stmt = (
+            select(Device)
+            .where(Device.user_id == current_user.id, Device.status == "active")
+            .order_by(Device.last_seen_at.desc().nullslast())
+            .limit(1)
+        )
+        result = await session.execute(stmt)
+        device = result.scalar_one_or_none()
+
+        if device:
+            device.fcm_token = body.fcm_token
+            await session.commit()
+            logger.info("FCM token updated for device %s (user=%s)", device.id, current_user.id)
+            return {"success": True, "message": "FCM token updated."}
+
+        logger.warning("No active device found for user=%s", current_user.id)
+        return {"success": False, "message": "No active device found. Register your device first."}

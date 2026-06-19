@@ -68,3 +68,10 @@ black>=23.10.0
 ruff>=0.1.0
 google-api-python-client>=2.111.0
 google-auth>=2.25.2
+
+# PostgreSQL
+asyncpg>=0.29.0
+sqlalchemy>=2.0
+alembic>=1.13.0
+greenlet>=3.0
+psycopg2-binary>=2.9
