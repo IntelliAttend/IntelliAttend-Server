@@ -1,8 +1,60 @@
-# Database Documentation - Firestore
+# Database Documentation
 
-## Overview
+## PostgreSQL (Primary - IntelliAttend Server)
 
-IntelliAttend uses **Google Cloud Firestore** (NoSQL) as its primary database. This document covers all collections, schemas, indexes, and data access patterns.
+> **🔴 CRITICAL CONFIG:** If you're reading this because auth/login/OTP requests are failing with 401s or "relation does not exist" errors, skip to [Troubleshooting](#postgresql-troubleshooting) below.
+
+### Architecture
+
+The server connects to PostgreSQL via a `DATABASE_URL` in `backend/.env`. There are **two PostgreSQL instances** in the development environment:
+
+| Instance | Port | Tables | When to use |
+|----------|------|--------|-------------|
+| **Local** (runs natively on Mac) | `5432` | ~17 (basic) | Schema work, offline dev, alembic migrations |
+| **Remote** (developer server `192.168.0.11`) | `15433` via SSH tunnel | 30 (full) | Testing smart board, mobile apps, real data |
+
+### Connection Details
+
+- **User:** `intelliattend`
+- **Password:** `intelliattend_dev`
+- **Database:** `intelliattend`
+- **SSH Tunnel Command:**
+  ```bash
+  ssh -L 15433:localhost:5432 anji@192.168.0.11
+  ```
+
+### Which Database Has What
+
+**Local DB (`:5432`) is missing these tables:**
+- `board_profiles` — no smart board registrations
+- `board_heartbeats` — no board telemetry
+- `board_drift_logs` — no drift history
+- `otp_verifications` — no OTP flow
+- `audit_logs` — no audit trail
+- `security_events` — no security events
+- Various other supporting tables
+
+**Remote DB (`:15433`) has all 30 tables** with real user data, board profiles, device registrations, and attendance records.
+
+### Choosing the Right Port
+
+If you change the port in `.env`, **restart the server** (`pkill -f gunicorn && ./start.sh`).
+
+### PostgreSQL Troubleshooting
+
+| Symptom | Cause | Fix |
+|---------|-------|-----|
+| `POST /device/register/login` → **401** | Server on local DB (`:5432`) — board profile doesn't exist | Switch to `:15433`, restart |
+| `relation "otp_verifications" does not exist` | Same — local DB missing OTP table | Switch to `:15433`, restart |
+| `POST /faculty/sync` → **401** | User `auth_status` not `active`, or DB port wrong | Check port + run `UPDATE users SET auth_status='active' WHERE ...` |
+| `GET /student/hydrate` → **400** | `section_id` missing in student profile | Check `student_profiles.section_id` for that user |
+| Everything was working then stopped | Server restarted with wrong port | Check `.env` `DATABASE_URL`, restart |
+
+---
+
+## Firestore (Legacy)
+
+IntelliAttend previously used **Google Cloud Firestore** (NoSQL). Migration to PostgreSQL is in progress. The Firestore docs below are kept for reference but most active development targets PostgreSQL.
 
 ---
 
