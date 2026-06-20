@@ -1,0 +1,35 @@
+name: Deploy to Test Server
+
+on:
+  push:
+    branches: [dev]
+
+jobs:
+  deploy:
+    runs-on: self-hosted
+    environment: test
+
+    defaults:
+      run:
+        shell: bash
+        working-directory: /home/anji/projects/IntelliAttend-Server
+
+    steps:
+      - name: Pull latest code
+        run: |
+          git fetch origin dev
+          git reset --hard origin/dev
+
+      - name: Install Python dependencies
+        run: |
+          source backend/venv/bin/activate
+          pip install -r backend/requirements.txt --quiet
+
+      - name: Run database migrations
+        run: |
+          source backend/venv/bin/activate
+          cd backend
+          alembic upgrade head
+
+      - name: Restart backend service
+        run: pm2 restart spatial-auth
