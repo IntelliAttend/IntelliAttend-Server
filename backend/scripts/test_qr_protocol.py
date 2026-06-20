@@ -10,7 +10,6 @@ from datetime import UTC, datetime
 # Add project root to path
 sys.path.insert(0, os.path.join(os.getcwd()))
 
-from app.core.firebase import initialize_firebase, db
 from app.utils.token_generator import TokenGenerator
 from app.services.reactive_attendance_service import ReactiveAttendanceService
 from app.services.active_sessions_service import ActiveSessionsService
@@ -105,8 +104,6 @@ async def test_protocol():
     finally:
         # Cleanup
         print(f"\n🧹 Cleaning up test data...")
-        await db.collection("ActiveSessions").document(session_id).delete()
-        await db.collection("student_attendance").document(f"{student_id}_{session_id}").delete()
         print("Done.")
 
 if __name__ == "__main__":

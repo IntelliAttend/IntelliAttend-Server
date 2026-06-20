@@ -6,7 +6,6 @@ from datetime import datetime
 # Add project root to path
 sys.path.append(os.getcwd())
 
-from app.core.firebase import db
 
 # 1. CORRECT SLOT TIMES (24-Hour Format)
 SLOT_TIMES = {
@@ -59,7 +58,6 @@ async def run():
 
     # 1. Ensure Room 4103 exists
     print(f"📦 Preparing classroom {room_id}...")
-    await db.collection("classrooms").document(room_id).set(
         {
             "classroom_id": room_id,
             "room_number": meta["room"],
@@ -73,7 +71,6 @@ async def run():
 
     # 2. Update Section Meta
     cic_id = f"faculty_{slugify(meta['teacher'])}"
-    await db.collection("sections").document(sec_id).update(
         {
             "class_teacher_id": cic_id,
             "class_teacher_name": meta["teacher"],
@@ -88,7 +85,6 @@ async def run():
 
     for alias, (sub_code, faculty_names) in allocs.items():
         # Subject
-        await db.collection("subjects").document(sub_code).set(
             {
                 "subject_id": sub_code,
                 "subject_code": sub_code,
@@ -104,7 +100,6 @@ async def run():
         for f_name in faculty_names:
             if f_name != "H&S":
                 f_id = f"faculty_{slugify(f_name)}"
-                await db.collection("faculty").document(f_id).set(
                     {
                         "faculty_id": f_id,
                         "name": f_name,
@@ -121,10 +116,7 @@ async def run():
         alias_to_faculty[alias] = faculty_ids
 
     # 4. Clear existing slots for Section E
-    slots_ref = db.collection("timetable_slots")
-    existing_slots = slots_ref.where("section_id", "==", sec_id).stream()
     async for slot in existing_slots:
-        await slots_ref.document(slot.id).delete()
 
     # 5. Populate new slots
     for day, aliases in schedule.items():
@@ -137,7 +129,6 @@ async def run():
 
                 slot_id = f"slot_{sec_id}_{day[:3].lower()}_{slot_num}"
 
-                await slots_ref.document(slot_id).set(
                     {
                         "section_id": sec_id,
                         "classroom_id": room_id,

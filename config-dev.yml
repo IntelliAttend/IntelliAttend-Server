@@ -1,0 +1,7 @@
+tunnel: intelliattend-dev
+credentials-file: /home/anji/.cloudflared/6c2143de-cbe0-490e-9276-f9e80e6fc984.json
+
+ingress:
+  - hostname: api-dev.balaseetharamanjaneyulu.com
+    service: http://localhost:8000
+  - service: http_status:404

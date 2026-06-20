@@ -37,7 +37,6 @@ def seed_demo_data():
             wifi_bssid="00:11:22:33:44:55",
             ble_beacons=["UUID-BEACON-1", "UUID-BEACON-2"],
         )
-        db.add(room)
         db.flush()
 
         # Create demo class
@@ -50,7 +49,6 @@ def seed_demo_data():
             start_time=time(9, 0),
             end_time=time(10, 30),
         )
-        db.add(demo_class)
         db.flush()
 
         # Create demo faculty
@@ -61,7 +59,6 @@ def seed_demo_data():
             password_hash=get_password_hash("demo123"[:72]),
             department="Computer Science",
         )
-        db.add(faculty)
 
         # Create demo students
         students = [
@@ -92,7 +89,6 @@ def seed_demo_data():
         ]
 
         for student in students:
-            db.add(student)
 
         db.commit()
         print("✅ Demo data seeded successfully!")

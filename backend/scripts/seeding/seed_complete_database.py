@@ -11,19 +11,16 @@ sys.path.append(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(
 import firebase_admin
 from firebase_admin import firestore
 
-from app.core.firebase import initialize_firebase
 
 if not firebase_admin._apps:
     initialize_firebase()
 
-db = firestore.client()
 
 print("🌱 Seeding Complete IntelliAttend Database...")
 print("=" * 60)
 
 # 1. INSTITUTION
 print("\n📚 Creating Institution...")
-db.collection("institutions").document("mrcet_001").set(
     {
         "institution_id": "mrcet_001",
         "name": "Malla Reddy College of Engineering & Technology",
@@ -31,13 +28,11 @@ db.collection("institutions").document("mrcet_001").set(
         "approvals": ["AICTE", "NBA", "NAAC-A-Grade", "ISO 9001:2008"],
         "headquarters_campus_id": "mrcet_main",
         "total_campuses": 1,
-        "created_at": firestore.SERVER_TIMESTAMP,
     }
 )
 
 # 2. CAMPUS
 print("🏫 Creating Campus...")
-db.collection("campuses").document("mrcet_main").set(
     {
         "campus_id": "mrcet_main",
         "institution_id": "mrcet_001",
@@ -45,13 +40,11 @@ db.collection("campuses").document("mrcet_main").set(
         "address": "Maisammaguda, Dhulapally Post, Secunderabad–500100",
         "coordinates": {"latitude": 17.5562, "longitude": 78.5615},
         "total_blocks": 5,
-        "created_at": firestore.SERVER_TIMESTAMP,
     }
 )
 
 # 3. BLOCK
 print("🏢 Creating Block 4...")
-db.collection("blocks").document("block_4").set(
     {
         "block_id": "block_4",
         "campus_id": "mrcet_main",
@@ -59,26 +52,22 @@ db.collection("blocks").document("block_4").set(
         "description": "CSE Department Block",
         "total_floors": 3,
         "coordinates": {"latitude": 17.5563, "longitude": 78.5616},
-        "created_at": firestore.SERVER_TIMESTAMP,
     }
 )
 
 # 4. FLOOR
 print("🔢 Creating Floor 2...")
-db.collection("floors").document("block4_floor2").set(
     {
         "floor_id": "block4_floor2",
         "block_id": "block_4",
         "floor_number": 2,
         "name": "Second Floor",
         "total_classrooms": 15,
-        "created_at": firestore.SERVER_TIMESTAMP,
     }
 )
 
 # 5. CLASSROOM
 print("🚪 Creating Classroom 4208...")
-db.collection("classrooms").document("room_4208").set(
     {
         "classroom_id": "room_4208",
         "floor_id": "block4_floor2",
@@ -97,7 +86,6 @@ db.collection("classrooms").document("room_4208").set(
         "wifi_bssid": "AA:BB:CC:DD:EE:01",
         "coordinates": {"latitude": 17.5563, "longitude": 78.5616, "floor_level": 2},
         "facilities": ["projector", "smartboard", "ac", "wifi", "cctv"],
-        "created_at": firestore.SERVER_TIMESTAMP,
     }
 )
 
@@ -105,7 +93,6 @@ db.collection("classrooms").document("room_4208").set(
 print("📱 Creating Devices...")
 
 # SmartBoard
-db.collection("smartboards").document("sb_4208").set(
     {
         "smartboard_id": "sb_4208",
         "device_id": "device_sb_4208",
@@ -124,12 +111,10 @@ db.collection("smartboards").document("sb_4208").set(
         "touch_enabled": True,
         "status": "active",
         "current_session_id": None,
-        "created_at": firestore.SERVER_TIMESTAMP,
     }
 )
 
 # WiFi Router
-db.collection("wifi_routers").document("wifi_block4_floor2_001").set(
     {
         "router_id": "wifi_block4_floor2_001",
         "device_id": "device_wifi_4208",
@@ -144,12 +129,10 @@ db.collection("wifi_routers").document("wifi_block4_floor2_001").set(
         "campus_id": "mrcet_main",
         "ip_address": "192.168.4.1",
         "status": "active",
-        "created_at": firestore.SERVER_TIMESTAMP,
     }
 )
 
 # Bluetooth Beacon
-db.collection("bluetooth_beacons").document("beacon_4208").set(
     {
         "beacon_id": "beacon_4208",
         "device_id": "device_ble_4208",
@@ -164,13 +147,11 @@ db.collection("bluetooth_beacons").document("beacon_4208").set(
         "coordinates": {"latitude": 17.5563, "longitude": 78.5616},
         "battery_level": 85,
         "status": "active",
-        "created_at": firestore.SERVER_TIMESTAMP,
     }
 )
 
 # 7. DEPARTMENT
 print("🏛️ Creating Department...")
-db.collection("departments").document("dept_ci_001").set(
     {
         "department_id": "dept_ci_001",
         "institution_id": "mrcet_001",
@@ -179,7 +160,6 @@ db.collection("departments").document("dept_ci_001").set(
         "school": "School of Computer Science and Engineering-1",
         "head_of_department_id": "faculty_radha",
         "primary_block_id": "block_4",
-        "created_at": firestore.SERVER_TIMESTAMP,
     }
 )
 
@@ -199,7 +179,6 @@ faculty_list = [
 ]
 
 for faculty in faculty_list:
-    db.collection("faculty").document(faculty["id"]).set(
         {
             "faculty_id": faculty["id"],
             "name": faculty["name"],
@@ -209,7 +188,6 @@ for faculty in faculty_list:
             "office_classroom_id": faculty["office"],
             "email": f"{faculty['id']}@mrcet.ac.in",
             "role": "faculty",
-            "created_at": firestore.SERVER_TIMESTAMP,
         }
     )
 
@@ -224,7 +202,6 @@ subjects = [
 ]
 
 for subject in subjects:
-    db.collection("subjects").document(subject["code"]).set(
         {
             "subject_id": subject["code"],
             "code": subject["code"],
@@ -232,13 +209,11 @@ for subject in subjects:
             "short_name": subject["short"],
             "department_id": "dept_ci_001",
             "type": "theory",
-            "created_at": firestore.SERVER_TIMESTAMP,
         }
     )
 
 # 10. SECTION
 print("🎓 Creating Section A...")
-db.collection("sections").document("ci_2025_a").set(
     {
         "section_id": "ci_2025_a",
         "department_id": "dept_ci_001",
@@ -249,7 +224,6 @@ db.collection("sections").document("ci_2025_a").set(
         "default_classroom_id": "room_4208",
         "class_incharge_id": "faculty_kanniaah",
         "total_students": 60,
-        "created_at": firestore.SERVER_TIMESTAMP,
     }
 )
 
@@ -283,7 +257,6 @@ slots = [
 ]
 
 for slot in slots:
-    db.collection("timetable_slots").add(
         {
             "section_id": "ci_2025_a",
             "subject_id": slot["subject"],
@@ -295,7 +268,6 @@ for slot in slots:
             "end_time": slot["end"],
             "is_break": False,
             "is_lab": False,
-            "created_at": firestore.SERVER_TIMESTAMP,
         }
     )
 

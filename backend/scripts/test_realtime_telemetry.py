@@ -114,7 +114,6 @@ async def heartbeat_once(self):
         try:
             await socket.send_json({"type": "heartbeat"})
         except Exception:
-            dead_sockets.add(socket)
     for socket in dead_sockets:
         self.disconnect(socket)
 

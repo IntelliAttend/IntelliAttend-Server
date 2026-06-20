@@ -4,7 +4,6 @@ import sys
 
 sys.path.append(os.getcwd())
 
-from app.core.firebase import auth, db
 
 async def setup_test_users():
     test_users = [
@@ -34,7 +33,6 @@ async def setup_test_users():
         auth.set_custom_user_claims(u["uid"], {"role": u["role"], "id": u["uid"]})
         
         # Keep them unregistered to test the full flow if needed, or register them
-        await db.collection("users").document(u["uid"]).set(
             {
                 "firebase_uid": u["uid"],
                 "role": u["role"],

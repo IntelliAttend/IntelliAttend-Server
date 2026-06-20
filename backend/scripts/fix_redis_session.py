@@ -18,7 +18,6 @@ async def fix_redis():
         print("❌ Redis not available")
         return
         
-    cached = await redis.get(redis_key)
     if not cached:
         print(f"❌ Session {session_id} not found in Redis")
         return
@@ -29,12 +28,9 @@ async def fix_redis():
     data['section_id'] = 'SEC_REALTIME_TEST'
     data['class_id'] = 'SEC_REALTIME_TEST'
     
-    await redis.set(redis_key, json.dumps(data), ex=7200)
     print("✅ Redis Updated!")
     
     # Also update Firestore one last time
-    from app.core.firebase import db
-    await db.collection('ActiveSessions').document(session_id).update({
         'section_id': 'SEC_REALTIME_TEST',
         'class_id': 'SEC_REALTIME_TEST'
     })

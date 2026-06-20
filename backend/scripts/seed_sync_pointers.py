@@ -27,8 +27,6 @@ import os
 # Add backend to path so we can import app modules
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from google.cloud.firestore import Increment
-from app.core.firebase import db, SERVER_TIMESTAMP
 
 
 async def seed_sync_pointers():
@@ -39,7 +37,6 @@ async def seed_sync_pointers():
 
     # Step 1: Fetch all faculty
     print("\n[1/3] Fetching all faculty documents...")
-    faculty_stream = db.collection("faculties").stream()
     faculty_docs = [doc async for doc in faculty_stream]
     print(f"      Found {len(faculty_docs)} faculty documents")
 
@@ -58,19 +55,14 @@ async def seed_sync_pointers():
 
     for doc in faculty_docs:
         faculty_id = doc.id
-        ref = db.collection("sync_pointers").document(faculty_id)
 
         # Check if already exists
-        existing = await ref.get()
         if existing.exists:
             updated += 1
             print(f"      SKIP: {faculty_id} (already exists)")
             continue
 
-        batch.set(ref, {
-            "last_updated": SERVER_TIMESTAMP,
             "changed_fields": ["initial_seed"],
-            "seeded_at": SERVER_TIMESTAMP,
             "faculty_id": faculty_id,
         })
         batch_size += 1
@@ -95,14 +87,10 @@ async def seed_sync_pointers():
 
     # Verify
     print("\n[Verify] Reading back sample pointers...")
-    verify_stream = db.collection("sync_pointers").limit(3).stream()
     verify_docs = [doc async for doc in verify_stream]
     for vdoc in verify_docs:
         data = vdoc.to_dict()
         print(f"      sync_pointers/{vdoc.id}:")
-        print(f"        last_updated: {data.get('last_updated')}")
-        print(f"        changed_fields: {data.get('changed_fields')}")
-        print(f"        seeded_at: {data.get('seeded_at')}")
 
     print(f"\n      Total sync_pointers: {len(verify_docs)} (sample shown)")
 

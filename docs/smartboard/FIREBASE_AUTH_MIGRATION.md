@@ -116,7 +116,7 @@ Then store the email in the board's `smart_boards` Firestore document:
    │     Header: Authorization: Bearer <token>
    │     Response: { "status": "registered", "board_id": "IASB-4208" }
    │     ↓
-   ├── GET /api/v1/board/sync-context
+    ├── GET /api/v1/board/hydrate
    │     Header: Authorization: Bearer <token>
    │     Response: { "schedule": {...}, "location": {...}, "server_time": "..." }
    │     ↓

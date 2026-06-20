@@ -45,7 +45,6 @@ async def _get_redis():
 
 
 async def _get_firestore():
-    from app.core.firebase import db
 
     return db
 
@@ -69,7 +68,6 @@ async def reconcile_session(
     missing = []
     for sid in student_ids:
         audit_id = f"{session_id}_{sid}"
-        doc = await db.collection("student_attendance").document(audit_id).get()
         if doc.exists:
             in_firestore += 1
         else:
@@ -79,8 +77,6 @@ async def reconcile_session(
     if missing and apply:
         batch = db.batch()
         for sid in missing:
-            master_ref = db.collection("student_attendance").document(f"{session_id}_{sid}")
-            batch.set(master_ref, {
                 "session_id": session_id,
                 "student_id": sid,
                 "scanned_at": "RECONCILED",
@@ -89,10 +85,7 @@ async def reconcile_session(
             })
 
             sentinel_ref = (
-                db.collection("ActiveSessions").document(session_id)
-                .collection("attendees").document(sid)
             )
-            batch.set(sentinel_ref, {
                 "status": "PRESENT",
                 "scanned_at": "RECONCILED",
                 "trust_score": "N/A",

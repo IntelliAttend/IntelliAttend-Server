@@ -135,7 +135,7 @@ session_secret = half1 + HMAC-SHA256(board_id, half1)
 | Method | Endpoint | Purpose |
 |--------|----------|---------|
 | `POST` | `/api/v1/board/session/initiate` | Activate session with OTP |
-| `POST` | `/api/v1/board/session/attendance/record-live` | Record a student scan (optional auth) |
+| ~~`POST`~~ | ~~`/api/v1/board/session/attendance/record-live`~~ | ~~Record a student scan (optional auth)~~ |
 | `POST` | `/api/v1/board/session/terminate` | End session |
 | `GET` | `/api/v1/board/timetable` | Get today's schedule (no auth) |
 

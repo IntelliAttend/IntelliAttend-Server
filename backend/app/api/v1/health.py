@@ -21,11 +21,7 @@ async def health_check():
     """
     Full health check with system metrics and dependency status.
     """
-    # 1. Check Firestore (Lazy Check via config)
-    # In a real app, we'd do a ping, but for now we report config state
-    db_status = "configured" if settings.FIREBASE_PROJECT_ID else "not_configured"
-
-    # 2. System Resource Stats
+    # 1. System Resource Stats
     process = psutil.Process(os.getpid())
 
     return {
@@ -35,7 +31,7 @@ async def health_check():
         "env": settings.ENVIRONMENT,
         "uptime_seconds": int(time.time() - START_TIME),
         "timestamp": datetime.now(UTC).isoformat(),
-        "dependencies": {"firestore": db_status, "otel_enabled": settings.OTEL_ENABLED},
+        "dependencies": {"otel_enabled": settings.OTEL_ENABLED},
         "system": {
             "cpu_percent": psutil.cpu_percent(),
             "memory": {
@@ -60,21 +56,9 @@ async def readiness_check(response: Response):
     Readiness check to ensure dependencies are fully operational.
     Checks Firestore and Redis connectivity.
     """
-    status_db = "down"
     status_redis = "down"
 
-    # 1. Check Firestore Connectivity
-    try:
-        from app.core.firebase import db
-
-        # Simple light-weight query to verify connection
-        # We check for a known collection or just a generic 'health' document
-        await db.collection("internal").document("health").get()
-        status_db = "ready"
-    except Exception as e:
-        logger.error(f"Readiness Check: Firestore Down - {e}")
-
-    # 2. Check Redis Connectivity
+    # 1. Check Redis Connectivity
     try:
         from app.core.redis import get_redis
 
@@ -85,13 +69,13 @@ async def readiness_check(response: Response):
         logger.error(f"Readiness Check: Redis Down - {e}")
 
     # Determine overall status
-    is_ready = status_db == "ready" and status_redis == "ready"
+    is_ready = status_redis == "ready"
     if not is_ready:
         response.status_code = status.HTTP_503_SERVICE_UNAVAILABLE
 
     return {
         "status": "ready" if is_ready else "not_ready",
-        "dependencies": {"firestore": status_db, "redis": status_redis},
+        "dependencies": {"redis": status_redis},
         "timestamp": datetime.now(UTC).isoformat(),
     }
 

@@ -100,10 +100,8 @@ class PendingScansService:
         # --- Pre-flight: check if the session document actually exists ---
         # A session can be in two "gone" states:
         #   • "ended"  — document exists, status="ended". Valid for offline sync.
-        #   • "deleted"— document has been hard-deleted from Firestore.
         # For deleted sessions we must permanently close ALL pending scans now,
         # otherwise they will loop forever in the retry queue.
-        from app.core.firebase import db as _firestore_db
 
         session_doc = await _firestore_db.collection("sessions").document(session_id).get()
         if not session_doc.exists:

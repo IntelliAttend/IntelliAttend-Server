@@ -9,10 +9,8 @@ from typing import Any
 
 from cachetools import TTLCache
 from fastapi import HTTPException, status
-from google.cloud.firestore import FieldFilter
 
 from app.core.config import settings
-from app.core.firebase import SERVER_TIMESTAMP, db
 from app.core.security import create_access_token
 from app.repositories.session_repository import ActiveSessionRepository, SessionRepository
 from app.schemas.auth_schema import UserProfile
@@ -50,43 +48,12 @@ class SessionService:
         Register a physical SmartBoard with its classroom.
         Binds the hardware fingerprint to the RoomID.
         """
-        from app.services.board.smartboard_service import SmartBoardService
-
-        # 1. Verify classroom exists
-        classroom_ref = db.collection("classrooms").document(classroom_id)
-        classroom_doc = await classroom_ref.get()
-        if not classroom_doc.exists:
-            raise Exception(f"Classroom {classroom_id} not found in database.")
-
-        # 2. Save hardware fingerprint to smart_boards vault
-        board_ref = db.collection(SmartBoardService.COLLECTION_NAME).document(fingerprint)
-        await board_ref.set(
-            {
-                "device_id": fingerprint,
-                "room_id": classroom_id,
-                "device_name": device_name or f"SmartBoard-{classroom_id}",
-                "os": os_version or "Windows",
-                "status": "ACTIVE",
-                "registered_at": SERVER_TIMESTAMP,
-                "last_seen_at": SERVER_TIMESTAMP,
-                "roster_count": roster_count,
-            },
-            merge=True,
-        )
-
-        # 3. Update classroom to link this board ID
-        await classroom_ref.update({"smartboard_id": fingerprint})
-
-        logger.info(
-            f"✅ Hardware Bound: SmartBoard {fingerprint[:8]} linked to Room {classroom_id}"
-        )
-        return True
+        raise NotImplementedError("PostgreSQL migration pending")
 
     async def refresh_otp(self, session_id: str):
         """
         Rotate OTP for an active session (30-second lifetime)
         """
-        from app.core.firebase import SERVER_TIMESTAMP
 
         # 1. Fetch current session — ActiveSessions only (source of truth for live sessions)
         session = await self.active_session_repo.get_live_session(session_id)
@@ -102,7 +69,6 @@ class SessionService:
         otp_updated_at = session.get("otp_updated_at")
 
         if otp_updated_at:
-            # Firestore SERVER_TIMESTAMP returns as a datetime on read
             if isinstance(otp_updated_at, datetime):
                 time_since_update = (now - otp_updated_at).total_seconds()
                 # 30s Cooldown + 2s clock skew grace period
@@ -128,7 +94,6 @@ class SessionService:
         # 4. Calculate new expiration
         expires_at = now + timedelta(seconds=settings.OTP_EXPIRY_SECONDS)
 
-        # 5. Update Firestore — write to ActiveSessions (live source of truth)
         # and also persist to sessions collection (archival copy with merge)
         otp_update = {"otp": otp, "otp_expires_at": expires_at, "otp_updated_at": SERVER_TIMESTAMP}
         try:
@@ -259,57 +224,7 @@ class SessionService:
         Tries timetable_assignments first, falls back to legacy timetable_slots.
         Handles both new and legacy override ID formats.
         """
-        from app.services.academic.timetable_assignment_service import TimetableAssignmentService
-
-        # 1. Fetch the base slot — try new schema first
-        assignment = await TimetableAssignmentService.get_by_id(slot_id)
-        slot_data = None
-
-        if assignment:
-            slot_data = assignment
-        else:
-            if not settings.LEGACY_FALLBACK_ENABLED:
-                slot_data = None
-            else:
-                slot_doc = await db.collection("timetable_slots").document(slot_id).get()
-                if slot_doc.exists:
-                    slot_data = slot_doc.to_dict()
-
-        if not slot_data:
-            return None
-
-        faculty_id = slot_data.get("faculty_emails", ["unknown@mrcet.ac.in"])[0]
-        section_id = slot_data.get("section_id", "")
-
-        # 2. Check for Substitutions — try new override ID format first
-        override_data = None
-        new_override_id = f"{section_id}_{slot_id}_{date_str}".replace("-", "_").replace(" ", "_")
-        new_override_doc = await db.collection("timetable_overrides").document(new_override_id).get()
-        if new_override_doc.exists:
-            override_data = new_override_doc.to_dict()
-        else:
-            # Legacy format
-            old_override_id = f"{slot_id}_{date_str}".replace("-", "_")
-            old_override_doc = await db.collection("timetable_overrides").document(old_override_id).get()
-            if old_override_doc.exists:
-                override_data = old_override_doc.to_dict()
-
-        if override_data and override_data.get("type") == "SUBSTITUTION":
-            faculty_id = override_data.get("substitute_id")
-            logger.info(
-                "Reconciled Offline Sync: Matched Slot %s to Substitute %s",
-                slot_id, faculty_id,
-            )
-
-        return {
-            "id": slot_id,
-            "faculty_id": faculty_id,
-            "subject_id": slot_data.get("subject_id"),
-            "section_id": section_id,
-            "classroom_id": slot_data.get("classroom_id"),
-            "status": "ended",
-            "is_synthesized": True,
-        }
+        raise NotImplementedError("PostgreSQL migration pending")
 
     async def get_active_sessions(self):
         """
@@ -379,7 +294,6 @@ class SessionService:
 
     async def generate_rescue_seed(self, session_id: str, seed: str, device_info: dict | None = None):
         """Generate and store a rescue seed for faculty device recovery"""
-        from app.core.firebase import SERVER_TIMESTAMP
 
         session = await self.active_session_repo.get_live_session(session_id)
         if not session:

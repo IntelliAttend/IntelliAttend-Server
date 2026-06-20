@@ -5,6 +5,7 @@ Zero Firestore cost. Auto-expires via TTL.
 
 import json
 import logging
+from datetime import datetime
 import secrets
 import string
 
@@ -16,7 +17,7 @@ logger = logging.getLogger(__name__)
 
 class OTPService:
     REDIS_PREFIX = "otp:auth:"
-    OTP_TTL_SECONDS = 30
+    OTP_TTL_SECONDS = 300
     MAX_ATTEMPTS = 3
 
     @staticmethod
@@ -52,7 +53,8 @@ class OTPService:
         return otp
 
     @staticmethod
-    async def verify_otp(user_id: str, otp: str, purpose: str = "password_reset") -> bool:
+    async def verify_otp(user_id: str, otp: str, purpose: str = "password_reset",
+                         consume: bool = True) -> bool:
         redis_key = f"{OTPService.REDIS_PREFIX}{purpose}:{user_id}"
         client = OTPService._get_client()
         raw = await client.get(redis_key)
@@ -66,10 +68,22 @@ class OTPService:
             await client.delete(redis_key)
             return False
 
-        if data["otp"] == otp:
-            await client.delete(redis_key)
-            return True
+        if data["otp"] != otp:
+            data["attempts"] += 1
+            await client.set(redis_key, json.dumps(data), keepttl=True)
+            return False
 
-        data["attempts"] += 1
-        await client.set(redis_key, json.dumps(data), keepttl=True)
-        return False
+        if consume:
+            await client.delete(redis_key)
+        else:
+            data["verified"] = True
+            data["verified_at"] = datetime.utcnow().isoformat()
+            await client.set(redis_key, json.dumps(data), keepttl=True)
+        return True
+
+    @staticmethod
+    async def consume_otp(user_id: str, purpose: str = "board_registration") -> bool:
+        redis_key = f"{OTPService.REDIS_PREFIX}{purpose}:{user_id}"
+        client = OTPService._get_client()
+        deleted = await client.delete(redis_key)
+        return deleted > 0

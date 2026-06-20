@@ -7,7 +7,6 @@ from datetime import datetime
 from typing import Any
 
 import firebase_admin
-from firebase_admin import firestore
 
 from app.core import firebase
 
@@ -17,9 +16,7 @@ logger = logging.getLogger(__name__)
 class WarehouseService:
     @staticmethod
     def _get_db():
-        if not firebase_admin._apps:
-            firebase.initialize_firebase()
-        return firestore.client()
+        raise NotImplementedError("PostgreSQL migration pending")
 
     @staticmethod
     async def ingest_attendance_event(attendance_data: dict[str, Any]):
@@ -71,7 +68,6 @@ class WarehouseService:
             "is_exam_week": False,  # Future logic
         }
 
-        # 3. Store in Analytics Fact Table (Firestore collection)
         # In a real system, this would go to ClickHouse/BigQuery
         await db.collection("fact_attendance_events").document(attendance_data.get("id")).set(
             fact_record

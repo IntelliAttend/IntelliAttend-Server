@@ -18,7 +18,6 @@ async def map_faculty_sequentially():
 
     # 1. Gather all existing faculty records from 'faculty' collection
     # (These are the source of truth with the names)
-    faculty_docs = await db.collection("faculty").get()
 
     unique_faculty = []
     seen_ids = set()
@@ -34,10 +33,8 @@ async def map_faculty_sequentially():
             {
                 "original_id": doc.id,
                 "data": data,
-                "name": (data.get("name") or data.get("display_name") or doc.id).strip(),
             }
         )
-        seen_ids.add(doc.id)
 
     # 2. Sort by name or original ID for a stable sequence
     unique_faculty.sort(key=lambda x: (x["name"].lower(), x["original_id"]))
@@ -54,16 +51,13 @@ async def map_faculty_sequentially():
 
         # Sync BOTH collections
         # A. Update 'faculty' collection
-        await db.collection("faculty").document(new_fac_id).set(data, merge=True)
         if entry["original_id"] != new_fac_id:
-            await db.collection("faculty").document(entry["original_id"]).delete()
 
         # B. Sync 'users' collection (The Auth anchor)
         # First, try to find the corresponding user doc by email or name if old ID is missing
         user_doc_to_delete = entry["original_id"]
 
         # Create new user record
-        await db.collection("users").document(new_fac_id).set(data, merge=True)
 
         # Cleanup old user records (handle multiple variants if they exist)
         variants = [
@@ -72,13 +66,8 @@ async def map_faculty_sequentially():
             entry["original_id"] + "_USER",
         ]
         for v in variants:
-            await db.collection("users").document(v).delete()
 
     # 4. Final Cleanup: Delete the corrupted 'FACULTY' documents
-    await db.collection("users").document("FACULTY").delete()
-    await db.collection("faculty").document("FACULTY").delete()
-    await db.collection("users").document("faculty").delete()
-    await db.collection("faculty").document("faculty").delete()
 
     logger.info(f"✅ Re-mapped {len(unique_faculty)} faculty records to FACXX sequence.")
 

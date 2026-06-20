@@ -23,12 +23,13 @@ class User(Base):
     updated_at: Mapped[datetime] = mapped_column(nullable=False, default=lambda: datetime.now(timezone.utc).replace(tzinfo=None))
 
     __table_args__ = (
-        CheckConstraint("role IN ('student', 'faculty', 'admin', 'super_admin')", name="ck_users_role"),
+        CheckConstraint("role IN ('student', 'faculty', 'admin', 'super_admin', 'board')", name="ck_users_role"),
     )
 
     institution = relationship("Institution", back_populates="users")
     student_profile = relationship("StudentProfile", back_populates="user", uselist=False)
     faculty_profile = relationship("FacultyProfile", back_populates="user", uselist=False)
+    board_profile = relationship("BoardProfile", back_populates="user", uselist=False)
     devices = relationship("Device", back_populates="user")
     enrollments = relationship("Enrollment", back_populates="student")
     attendance_records = relationship("AttendanceRecord", back_populates="student")

@@ -32,7 +32,6 @@ from firebase_admin import credentials, firestore
 
 def _init_firebase() -> firestore.Client:
     if not firebase_admin._apps:
-        cred_path = os.environ.get("GOOGLE_APPLICATION_CREDENTIALS")
         if not cred_path or not os.path.exists(cred_path):
             print(
                 "❌ GOOGLE_APPLICATION_CREDENTIALS not set or file missing",
@@ -48,7 +47,6 @@ def _check_user(db: firestore.Client, doc_id: str, data: dict[str, Any]) -> list
     failures: list[str] = []
 
     # 1. firebase_uid populated
-    fb_uid = data.get("firebase_uid")
     if not fb_uid or not isinstance(fb_uid, str):
         failures.append(f"firebase_uid missing or not a string (got {fb_uid!r})")
 
@@ -57,7 +55,6 @@ def _check_user(db: firestore.Client, doc_id: str, data: dict[str, Any]) -> list
         failures.append("password_hash still present in Firestore")
 
     # 3. migrated flag set
-    if not data.get("migrated_to_firebase_auth"):
         failures.append("migrated_to_firebase_auth flag is not True")
 
     # 4 + 5. Firebase Auth side
@@ -71,7 +68,6 @@ def _check_user(db: firestore.Client, doc_id: str, data: dict[str, Any]) -> list
             failures.append(f"Firebase Auth lookup failed: {e}")
             return failures
 
-        firestore_email = (data.get("email") or "").lower().strip()
         firebase_email = (fb_user.email or "").lower().strip()
         if firestore_email and firebase_email and firestore_email != firebase_email:
             failures.append(
@@ -96,8 +92,6 @@ def main() -> int:
 
     # Pull only docs that the import script touched.
     print("📥 Fetching migrated users from Firestore...")
-    query = db.collection("users").where("migrated_to_firebase_auth", "==", True)
-    migrated = [doc for doc in query.stream()]
     print(f"   Found {len(migrated)} migrated users in Firestore")
 
     if not migrated:
@@ -113,12 +107,10 @@ def main() -> int:
     total_failures = 0
     for doc in sample:
         data = doc.to_dict() or {}
-        email = data.get("email", "<no email>")
         failures = _check_user(db, doc.id, data)
 
         if not failures:
             print(f"  ✅ {doc.id} ({email}) — OK")
-            print(f"      firebase_uid = {data.get('firebase_uid')}")
         else:
             total_failures += 1
             print(f"  ❌ {doc.id} ({email})")

@@ -6,7 +6,6 @@ from datetime import datetime
 # Add project root to path
 sys.path.append(os.getcwd())
 
-from app.core.firebase import db
 
 TIMETABLE_DATA = {
     "timetables": [
@@ -382,7 +381,6 @@ async def run():
 
             # Subject
             sub_id = alloc["subject_code"]
-            await db.collection("subjects").document(sub_id).set(
                 {
                     "subject_id": sub_id,
                     "subject_code": sub_id,
@@ -396,7 +394,6 @@ async def run():
 
             # Faculty
             if f_name != "H&S":
-                await db.collection("faculty").document(f_id).set(
                     {
                         "faculty_id": f_id,
                         "name": f_name,
@@ -426,13 +423,10 @@ async def run():
         if room_id:
             section_updates["default_classroom_id"] = room_id
 
-        await db.collection("sections").document(sec_id).update(section_updates)
 
         # 3. Clear and Populate Timetable Slots
         # We delete by section_id (caution: this is a simple way, in production we might batch)
-        existing_slots = db.collection("timetable_slots").where("section_id", "==", sec_id).stream()
         async for slot in existing_slots:
-            await db.collection("timetable_slots").document(slot.id).delete()
 
         for day, slots in weekly.items():
             for slot_num, alias in slots.items():
@@ -446,7 +440,6 @@ async def run():
                     start_t, end_t = SLOT_TIMES[slot_num]
 
                     slot_id = f"slot_{sec_id}_{day[:3].lower()}_{slot_num}"
-                    await db.collection("timetable_slots").document(slot_id).set(
                         {
                             "section_id": sec_id,
                             "subject_id": sub_id,

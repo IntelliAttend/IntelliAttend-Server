@@ -56,7 +56,6 @@ _REDIRECTS = {
     "app.services.floor_service": "app.services.infra.floor_service",
     "app.services.tenant_service": "app.services.infra.tenant_service",
     # monitoring/
-    "app.services.audit_service": "app.services.monitoring.audit_service",
     "app.services.analytics_service": "app.services.monitoring.analytics_service",
 }
 

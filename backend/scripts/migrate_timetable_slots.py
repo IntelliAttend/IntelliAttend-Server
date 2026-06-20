@@ -38,9 +38,7 @@ if not _PRODUCTION_MODE:
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
 logger = logging.getLogger("migration")
 
-from google.cloud.firestore import FieldFilter
 
-from app.core.firebase import db, SERVER_TIMESTAMP
 
 
 def _time_to_minutes(t: str) -> int:
@@ -57,7 +55,6 @@ async def migrate(institution_id: str = "default", dry_run: bool = False):
     # ── Step 1: Scan all existing timetable_slots ─────────────────────────
     logger.info("Step 1: Scanning existing timetable_slots...")
     old_docs = []
-    async for doc in db.collection("timetable_slots").stream():
         old_docs.append({"id": doc.id, **doc.to_dict()})
 
     logger.info("  Found %d existing timetable_slots documents.", len(old_docs))
@@ -73,9 +70,6 @@ async def migrate(institution_id: str = "default", dry_run: bool = False):
     doc_to_slot_key: dict[str, str] = {}
 
     for doc in old_docs:
-        start = doc.get("start_time", "")
-        end = doc.get("end_time", "")
-        is_lab = doc.get("is_lab", False)
         if not start or not end:
             logger.warning("  Skipping doc %s: missing start_time or end_time", doc["id"])
             continue
@@ -101,9 +95,7 @@ async def migrate(institution_id: str = "default", dry_run: bool = False):
     # ── Step 3: Create or update slot_definitions ─────────────────────────
     logger.info("Step 3: Creating/updating slot_definitions/%s...", institution_id)
 
-    existing_defs = await db.collection("slot_definitions").document(institution_id).get()
     if existing_defs.exists:
-        existing_slots = existing_defs.to_dict().get("slots", [])
         logger.info("  slot_definitions already exists with %d slots.", len(existing_slots))
         existing_map = {s["id"]: s for s in existing_slots}
         # Merge: keep existing, add any new slots not present
@@ -121,8 +113,6 @@ async def migrate(institution_id: str = "default", dry_run: bool = False):
                     "isBreak": False,
                     "isLab": is_lab,
                 })
-                new_ids.add(slot_id)
-        slots_data = {"slots": new_slots, "updated_at": SERVER_TIMESTAMP}
     else:
         new_slots = []
         for (start_min, end_min, is_lab), slot_id in time_blocks.items():
@@ -136,10 +126,8 @@ async def migrate(institution_id: str = "default", dry_run: bool = False):
                 "isBreak": False,
                 "isLab": is_lab,
             })
-        slots_data = {"slots": new_slots, "updated_at": SERVER_TIMESTAMP}
 
     if not dry_run:
-        await db.collection("slot_definitions").document(institution_id).set(
             slots_data, merge=True
         )
         logger.info("  slot_definitions written with %d slots.", len(slots_data["slots"]))
@@ -152,37 +140,22 @@ async def migrate(institution_id: str = "default", dry_run: bool = False):
 
     for doc in old_docs:
         doc_id = doc["id"]
-        slot_key = doc_to_slot_key.get(doc_id)
         if not slot_key:
             errors += 1
             continue
 
         # Check if assignment already exists
-        existing_assignment = await db.collection("timetable_assignments").document(doc_id).get()
         if existing_assignment.exists:
             skipped += 1
             continue
 
         assignment_data = {
-            "section_id": doc.get("section_id", ""),
-            "day_of_week": doc.get("day_of_week", doc.get("day", "")),
             "slot_id": slot_key,
-            "subject_id": doc.get("subject_id", ""),
-            "subject_name": doc.get("subject_name", ""),
-            "classroom_id": doc.get("classroom_id", ""),
-            "faculty_emails": doc.get("faculty_emails", []),
-            "faculty_id": doc.get("faculty_id", ""),
-            "faculty_name": doc.get("faculty_name", ""),
-            "class_type": "Lab" if doc.get("is_lab") else "Lecture",
-            "is_lab": bool(doc.get("is_lab", False)),
-            "created_at": SERVER_TIMESTAMP,
             "migrated_from": "timetable_slots",
-            "migrated_at": SERVER_TIMESTAMP,
         }
 
         if not dry_run:
             try:
-                await db.collection("timetable_assignments").document(doc_id).set(assignment_data)
                 created += 1
             except Exception as e:
                 logger.error("  Failed to create assignment %s: %s", doc_id, e)
@@ -230,5 +203,4 @@ if __name__ == "__main__":
     args = parser.parse_args()
 
     result = asyncio.run(migrate(institution_id=args.institution, dry_run=args.dry_run))
-    if result and result.get("dry_run"):
         print("\nRun without --dry-run to execute the migration.")

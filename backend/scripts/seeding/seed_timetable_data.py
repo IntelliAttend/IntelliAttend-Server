@@ -11,37 +11,31 @@ sys.path.append(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(
 import firebase_admin
 from firebase_admin import firestore
 
-from app.core.firebase import initialize_firebase
 
 if not firebase_admin._apps:
     initialize_firebase()
 
-db = firestore.client()
 
 print("🌱 Seeding IntelliAttend Database...")
 
 # 1. Create Institution
 print("\n📚 Creating Institution...")
-db.collection("institutions").document("mrcet_001").set(
     {
         "institution_id": "mrcet_001",
         "name": "Malla Reddy College of Engineering & Technology",
         "affiliation": "Permanently Affiliated to JNTUH",
         "approvals": ["AICTE", "NBA", "NAAC-A-Grade", "ISO 9001:2008"],
         "address": "Maisammaguda, Dhulapally Post, Secunderabad–500100",
-        "created_at": firestore.SERVER_TIMESTAMP,
     }
 )
 
 # 2. Create Department
 print("🏢 Creating Department...")
-db.collection("departments").document("dept_ci_001").set(
     {
         "department_id": "dept_ci_001",
         "institution_id": "mrcet_001",
         "name": "Department of Computational Intelligence",
         "school": "School of Computer Science and Engineering-1",
-        "created_at": firestore.SERVER_TIMESTAMP,
     }
 )
 
@@ -59,7 +53,6 @@ faculty_data = [
 ]
 
 for faculty in faculty_data:
-    db.collection("faculty").document(faculty["id"]).set(
         {
             "faculty_id": faculty["id"],
             "name": faculty["name"],
@@ -67,7 +60,6 @@ for faculty in faculty_data:
             "department_id": "dept_ci_001",
             "email": f"{faculty['id']}@mrcet.ac.in",
             "role": "faculty",
-            "created_at": firestore.SERVER_TIMESTAMP,
         }
     )
 
@@ -100,7 +92,6 @@ subjects_data = [
 ]
 
 for subject in subjects_data:
-    db.collection("subjects").document(subject["code"]).set(
         {
             "subject_id": subject["code"],
             "code": subject["code"],
@@ -108,13 +99,11 @@ for subject in subjects_data:
             "short_name": subject["short"],
             "department_id": "dept_ci_001",
             "type": subject["type"],
-            "created_at": firestore.SERVER_TIMESTAMP,
         }
     )
 
 # 5. Create Section A (Computational Intelligence 2025-26)
 print("🎓 Creating Section A...")
-db.collection("sections").document("ci_2025_a").set(
     {
         "section_id": "ci_2025_a",
         "department_id": "dept_ci_001",
@@ -124,7 +113,6 @@ db.collection("sections").document("ci_2025_a").set(
         "room_number": "4208",
         "class_incharge_id": "faculty_kanniaah",
         "total_students": 60,
-        "created_at": firestore.SERVER_TIMESTAMP,
     }
 )
 
@@ -209,7 +197,6 @@ timetable_a = [
 ]
 
 for slot_data in timetable_a:
-    db.collection("timetable_slots").add(
         {
             "section_id": "ci_2025_a",
             "day": slot_data["day"],
@@ -221,7 +208,6 @@ for slot_data in timetable_a:
             "room_number": "4208",
             "is_break": False,
             "is_lab": "LAB" in slot_data["subject"],
-            "created_at": firestore.SERVER_TIMESTAMP,
         }
     )
 
@@ -236,13 +222,11 @@ mappings = [
 ]
 
 for mapping in mappings:
-    db.collection("section_subjects").add(
         {
             "section_id": mapping["section"],
             "subject_id": mapping["subject"],
             "faculty_id": mapping["faculty"],
             "academic_year": "2025-26",
-            "created_at": firestore.SERVER_TIMESTAMP,
         }
     )
 

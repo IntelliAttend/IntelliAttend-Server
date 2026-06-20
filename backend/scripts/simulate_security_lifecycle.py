@@ -6,7 +6,6 @@ import sys
 # Add project root to path
 sys.path.append(os.getcwd())
 
-from app.core.firebase import db
 from app.services.device_service import DeviceService
 
 
@@ -15,10 +14,8 @@ async def run_simulation():
 
     # 1. Setup Test Student
     student_id = "test_security_student"
-    student_ref = db.collection("students").document(student_id)
 
     # Clean state
-    await student_ref.set(
         {
             "student_id": student_id,
             "roll_number": "TEST_SEC_001",
@@ -37,9 +34,6 @@ async def run_simulation():
     print(f"Registering original device: {original_fingerprint[:10]}...")
     await device_service.verify_student_device(student_id, original_fingerprint)
 
-    doc = await student_ref.get()
-    current_status = doc.to_dict().get("account_status")
-    bound_fp = doc.to_dict().get("device_fingerprint")
     print(f"Status: {current_status}, Bound Fingerprint: {bound_fp[:10]}...")
 
     # --- PHASE 2: SECURITY VIOLATION (Mismatch) ---
@@ -52,8 +46,6 @@ async def run_simulation():
     except Exception as e:
         print(f"❌ Rejected as expected: {str(e)}")
 
-    doc = await student_ref.get()
-    new_status = doc.to_dict().get("account_status")
     print(f"Account State after violation: {new_status} (LOCKED)")
 
     # --- PHASE 3: LOCKED GATE ---
@@ -69,8 +61,6 @@ async def run_simulation():
     print("Initiating reset via email...")
     reset_token = await device_service.request_device_reset(student_id)
 
-    doc = await student_ref.get()
-    print(f"Status after reset request: {doc.to_dict().get('account_status')} (PENDING_RESET)")
 
     print(f"Confirming reset with token: {reset_token[:10]}...")
     success = await device_service.confirm_device_reset(student_id, reset_token)
@@ -84,13 +74,9 @@ async def run_simulation():
     print(f"Binding new device: {new_phone_fingerprint[:10]}...")
     await device_service.verify_student_device(student_id, new_phone_fingerprint)
 
-    doc = await student_ref.get()
-    final_status = doc.to_dict().get("account_status")
-    final_fp = doc.to_dict().get("device_fingerprint")
     print(f"Final Status: {final_status}, New Bound Fingerprint: {final_fp[:10]}...")
 
     # Cleanup
-    await student_ref.delete()
     print("\n✨ Simulation Complete! All mechanisms verified.")
 
 

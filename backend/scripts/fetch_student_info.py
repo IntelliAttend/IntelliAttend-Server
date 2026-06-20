@@ -22,24 +22,14 @@ async def fetch_student(roll_number: str):
             return
 
         # Display Section Details
-        section = profile.get("section_details", {})
-        print(f"👤 Name: {profile.get('name', 'N/A')}")
-        print(f"📧 Email: {profile.get('college_email') or profile.get('email', 'N/A')}")
-        print(f"🎓 Branch: {profile.get('branch', 'N/A')}")
         print(
-            f"📅 Year/Sem: {profile.get('year_of_study', 'N/A')} / {profile.get('semester', 'N/A')}"
         )
         print(
-            f"🏫 Section: {section.get('section_name', 'N/A')} (ID: {profile.get('section_id', 'N/A')})"
         )
-        print(f"📍 Primary Classroom: {profile.get('primary_classroom', 'N/A')}")
 
         print("\n👨‍👩‍👦 Emergency/Guardian Info:")
-        print(f"   Name: {profile.get('guardian_name') or profile.get('parent_name', 'N/A')}")
-        print(f"   Phone: {profile.get('guardian_phone') or profile.get('parent_phone', 'N/A')}")
 
         # Display Schedule
-        schedule = profile.get("today_schedule", [])
         print(f"\n📅 Today's Schedule ({len(schedule)} sessions):")
         if not schedule:
             print("   No classes scheduled for today.")
@@ -49,7 +39,6 @@ async def fetch_student(roll_number: str):
             )
 
         # Ongoing Class
-        ongoing = profile.get("ongoing_class")
         if ongoing:
             print(f"\n📡 Status: Currently in {ongoing['subject']} at {ongoing['room']}")
         else:

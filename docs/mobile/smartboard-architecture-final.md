@@ -176,7 +176,7 @@ The board now has `classroom_id: "room_4208"` and sets up listeners:
 | `POST /board/register/request-otp` | Request registration OTP | Board app (one-time) |
 | `POST /board/register` | Complete registration | Board app (one-time) |
 | `POST /board/refresh` | Refresh JWT token | Board app (periodic) |
-| `GET /board/sync-context` | Legacy schedule sync (REST) | Admin dashboard only |
+| ~~`GET /board/sync-context`~~ | ~~Legacy schedule sync (REST)~~ | ~~Admin dashboard only~~ |
 | `GET /board/time` | High-precision server time | Board app (clock sync) |
 | `POST /board/session/initiate` | Faculty OTP verification (legacy) | Board app (legacy flow) |
 | `GET /board/session/resume/{room}` | Resume active session | Board app (legacy flow) |

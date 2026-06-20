@@ -2,7 +2,6 @@ import asyncio
 import os
 import sys
 from datetime import datetime, timezone
-from app.core.firebase import db
 
 # Add project root to path
 sys.path.append(os.getcwd())
@@ -17,8 +16,6 @@ async def assign_unified_schedule():
     print(f"🚀 Starting unified assignment for Faculty {faculty_id} and Students 23, 3186645...")
 
     # 1. Ensure Faculty exists
-    faculty_ref = db.collection("faculty").document(faculty_id)
-    await faculty_ref.set({
         "faculty_id": faculty_id,
         "name": "Prof. Faculty Three",
         "email": faculty_email,
@@ -29,8 +26,6 @@ async def assign_unified_schedule():
     print(f"✅ Faculty {faculty_id} ready.")
 
     # 2. Ensure Section exists
-    section_ref = db.collection("sections").document(section_id)
-    await section_ref.set({
         "id": section_id,
         "name": "Real-time Test Section",
         "department": "CSE",
@@ -44,8 +39,6 @@ async def assign_unified_schedule():
         {"id": "23n31a6645@gmail.com", "roll": "23N31A6645", "name": "Student 6645"}
     ]
     for s in students:
-        student_ref = db.collection("students").document(s["id"])
-        await student_ref.set({
             "student_id": s["roll"],
             "roll_number": s["roll"],
             "name": s["name"],
@@ -70,14 +63,12 @@ async def assign_unified_schedule():
         course_id = f"COURSE_{subject_id}_{faculty_id}"
 
         # Ensure Subject exists
-        await db.collection("subjects").document(subject_id).set({
             "code": cls["code"],
             "name": cls["name"],
             "department": "CSE"
         }, merge=True)
 
         # Ensure Course exists
-        await db.collection("courses").document(course_id).set({
             "id": course_id,
             "name": cls["name"],
             "subject_id": subject_id,
@@ -90,7 +81,6 @@ async def assign_unified_schedule():
 
         # Add Timetable Slot
         slot_id = f"slot_{subject_id.lower()}_{day_of_week.lower()}_{section_id.lower()}"
-        await db.collection("timetable_slots").document(slot_id).set({
             "slot_number": cls["slot"],
             "start_time": cls["start"],
             "end_time": cls["end"],

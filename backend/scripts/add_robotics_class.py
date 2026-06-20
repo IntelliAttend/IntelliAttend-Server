@@ -6,7 +6,6 @@ from datetime import datetime, timezone
 # Add project root to path
 sys.path.append(os.getcwd())
 
-from app.core.firebase import db
 
 
 async def add_robotics_class():
@@ -17,12 +16,9 @@ async def add_robotics_class():
 
     # 1. Ensure Course exists
     course_id = "COURSE_ROBOTICS_fac99"
-    course_ref = db.collection("courses").document(course_id)
-    course_doc = await course_ref.get()
 
     if not course_doc.exists:
         print(f"✨ Creating course {course_id}...")
-        await course_ref.set(
             {
                 "id": course_id,
                 "name": "Robotics",
@@ -39,7 +35,6 @@ async def add_robotics_class():
 
     # 2. Add Timetable Slot
     slot_id = "slot_robotics_sunday_evening_FAC99"
-    slot_ref = db.collection("timetable_slots").document(slot_id)
 
     slot_data = {
         "slot_number": 8,  # Next slot
@@ -56,15 +51,11 @@ async def add_robotics_class():
         "updated_at": datetime.now(timezone.utc),
     }
 
-    await slot_ref.set(slot_data)
     print(f"✅ Added timetable slot: {slot_id}")
 
     # 3. Create a subject doc if needed
-    subject_ref = db.collection("subjects").document("ROBOTICS")
-    subject_doc = await subject_ref.get()
     if not subject_doc.exists:
         print("✨ Creating subject 'ROBOTICS'...")
-        await subject_ref.set({"code": "ROBOTICS", "name": "Robotics", "department": "CSE"})
 
     print("🏁 Done!")
 

@@ -7,10 +7,8 @@ sys.path.append(os.getcwd())
 
 
 async def check_student():
-    from app.core.firebase import db
 
     student_id = "23N31A6645"
-    doc = await db.collection("students").document(student_id).get()
     if doc.exists:
         print("STUDENT_DATA_FOUND")
         print(doc.to_dict())

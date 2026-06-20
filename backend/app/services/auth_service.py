@@ -130,7 +130,7 @@ class AuthService:
             "firebase_uid": uid,
         })
 
-        registered_device.last_seen_at = datetime.now(timezone.utc)
+        registered_device.last_seen_at = datetime.now(timezone.utc).replace(tzinfo=None)
         async with device_repo.session_factory() as session:
             session.add(registered_device)
             await session.commit()

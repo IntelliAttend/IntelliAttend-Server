@@ -14,22 +14,16 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 async def main():
     # Initialize Firebase/Firestore
-    from app.core.firebase import db
     from app.core.security import create_access_token
     from app.services.board.smartboard_service import SmartBoardService
 
     device_fingerprint = "24b7fc146fc07bb785558998dbc2848b26b6e93629f3cc05299ac4223fb209df"
 
     # 1. Find the board in Firestore by fingerprint
-    board_doc = await db.collection(SmartBoardService.COLLECTION_NAME).document(device_fingerprint).get()
     
     if not board_doc.exists:
         print(f"❌ Board not found for fingerprint: {device_fingerprint}")
         # Try searching by fingerprint field
-        from google.cloud.firestore_v1.base_query import FieldFilter
-        docs = [d async for d in db.collection(SmartBoardService.COLLECTION_NAME).where(
-            filter=FieldFilter("fingerprint", "==", device_fingerprint)
-        ).limit(1).stream()]
         if docs:
             board_doc = docs[0]
         else:
@@ -37,17 +31,10 @@ async def main():
             sys.exit(1)
 
     board_data = board_doc.to_dict()
-    board_id = board_data.get("board_id", board_doc.id)
     
     print(f"✅ Board found:")
     print(f"   Board ID: {board_id}")
-    print(f"   Classroom: {board_data.get('classroom_id')}")
-    print(f"   Status: {board_data.get('status')}")
-    print(f"   Device Name: {board_data.get('device_name')}")
 
-    if board_data.get("status") != "ACTIVE":
-        print(f"❌ Board status is '{board_data.get('status')}' — not ACTIVE. Activating...")
-        await board_doc.reference.update({"status": "ACTIVE"})
         print("✅ Board activated.")
 
     # 2. Generate fresh access token
@@ -55,7 +42,6 @@ async def main():
         data={
             "board_id": board_id,
             "fingerprint": device_fingerprint,
-            "room_id": board_data.get("classroom_id"),
             "type": "board_access",
         }
     )

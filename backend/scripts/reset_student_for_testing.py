@@ -12,7 +12,6 @@ from datetime import datetime
 
 sys.path.append(os.getcwd())
 
-from app.core.firebase import db
 
 # Firebase Admin SDK for auth user deletion
 from firebase_admin import auth as firebase_admin_auth
@@ -29,15 +28,9 @@ async def inspect_user():
 
     collections = ["users", "students", "student_profiles"]
     for coll in collections:
-        doc = await db.collection(coll).document(STUDENT_EMAIL).get()
         if doc.exists:
             data = doc.to_dict()
             print(f"\n📄 '{coll}/{STUDENT_EMAIL}':")
-            print(f"   is_registered: {data.get('is_registered')}")
-            print(f"   firebase_uid: {data.get('firebase_uid')}")
-            print(f"   device_id: {data.get('device_id')}")
-            print(f"   account_status: {data.get('account_status')}")
-            print(f"   has password_hash: {'Yes' if data.get('password_hash') else 'No'}")
         else:
             print(f"\n❌ '{coll}/{STUDENT_EMAIL}': NOT FOUND")
 
@@ -95,10 +88,7 @@ async def reset_firestore():
 
     collections = ["users", "students", "student_profiles"]
     for coll in collections:
-        ref = db.collection(coll).document(STUDENT_EMAIL)
-        doc = await ref.get()
         if doc.exists:
-            await ref.update(reset_payload)
             print(f"   ✅ '{coll}/{STUDENT_EMAIL}' reset")
         else:
             print(f"   ⚠️  '{coll}/{STUDENT_EMAIL}' not found — creating minimal doc")
@@ -111,7 +101,6 @@ async def reset_firestore():
                 "created_at": datetime.utcnow(),
                 "updated_at": datetime.utcnow(),
             }
-            await ref.set(min_payload)
             print(f"   ✅ '{coll}/{STUDENT_EMAIL}' created")
 
 
@@ -120,16 +109,11 @@ async def cleanup_otps():
     doc_id = f"{ROLL_NUMBER}_registration"
     doc_id_email = f"{STUDENT_EMAIL}_registration".lower()
     for oid in [doc_id, doc_id_email]:
-        ref = db.collection("otps").document(oid)
-        if (await ref.get()).exists:
-            await ref.delete()
             print(f"   🗑️  OTP '{oid}' deleted")
 
     # Also scan for any other OTPs with this user's email
-    otp_query = db.collection("otps").where("email", "==", STUDENT_EMAIL).stream()
     count = 0
     async for doc in otp_query:
-        await doc.reference.delete()
         count += 1
     if count:
         print(f"   🗑️  Deleted {count} additional OTP records")

@@ -49,7 +49,6 @@ class SmartRedisMock:
         self._present = set()
 
     async def incr(self, key):
-        self._counters[key] = self._counters.get(key, 0) + 1
         val = self._counters[key]
         call_log.append(("INCR", key, val))
         return val
@@ -59,7 +58,6 @@ class SmartRedisMock:
         return True
 
     async def get(self, key):
-        val = self._store.get(key)
         call_log.append(("GET", key, val))
         return val
 
@@ -85,7 +83,6 @@ class SmartRedisMock:
         return "device-fp-abc123"
 
     async def sadd(self, key, member):
-        self._present.add(member)
         call_log.append(("SADD", key, member))
         return 1
 
@@ -138,7 +135,6 @@ async def simulate():
             result = await StudentScanService.process_scan(**REQUEST)
             results.append(result)
             status = result["status"]
-            ec = result.get("error_code") or ""
             trust = result["trust_score"]
             if ec:
                 # Show descriptive message
@@ -149,7 +145,6 @@ async def simulate():
                     "TEMPORAL": "bad timestamp",
                     "INTEGRITY": "tampered token",
                     "ALREADY_PRESENT": "duplicate scan",
-                }.get(ec, ec)
                 label = f"REJECTED ({desc})"
             else:
                 label = f"PRESENT (trust={trust}) ✅"
@@ -167,8 +162,6 @@ async def simulate():
 
     print()
     print("=" * 68)
-    errorless = sum(1 for r in results if not r.get("error_code"))
-    blocked = sum(1 for r in results if r.get("error_code") == "RATE_LIMITED")
     print(f"  VERDICT:  {errorless} accepted (no error)  |  {blocked} RATE_LIMITED")
     if errorless == 3 and blocked == 7:
         print("  ✅ PASS — Rate limiting works: 3 accepted, 7 blocked")

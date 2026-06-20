@@ -12,5 +12,7 @@ scrape_configs:
 
   - job_name: "intelliattend-backend"
     metrics_path: "/metrics/"
+    authorization:
+      credentials: "e20bf38603343b2a34f21ab677ba9a9475fe8f0122318897e616fd22b0232675"
     static_configs:
-      - targets: ["spatial-auth-backend-prod:8000"]
+      - targets: ["intelliattend-titan-api-prod:8000"]

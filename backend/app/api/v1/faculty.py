@@ -258,18 +258,26 @@ async def start_session(
             },
         )
 
-    classroom = await get_cached_doc("classrooms", classroom_id)
-    if not classroom:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail={"error_code": "CLASSROOM_NOT_FOUND", "message": f"Classroom {classroom_id} not found."},
-        )
+    from app.core.database import get_session_factory
+    from app.models.department import Room
+    from app.models.board_profile import BoardProfile
+    from sqlalchemy import select
 
-    smartboard_id = (
-        classroom.get("smartboard_id")
-        or (classroom.get("devices") or {}).get("smartboard_id")
-        or slot.get("smart_board_id")
-    )
+    factory = get_session_factory()
+    async with factory() as session:
+        room = await session.get(Room, classroom_id)
+        if not room:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail={"error_code": "CLASSROOM_NOT_FOUND", "message": f"Classroom {classroom_id} not found."},
+            )
+
+        bp_result = await session.execute(
+            select(BoardProfile).where(BoardProfile.room_id == classroom_id).limit(1)
+        )
+        board_profile = bp_result.scalar_one_or_none()
+        smartboard_id = board_profile.user_id if board_profile else None
+
     if not smartboard_id:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,

@@ -1,5 +1,4 @@
 import asyncio
-from app.core.firebase import db
 from app.core.security import get_password_hash_async
 
 from firebase_admin import auth as firebase_auth
@@ -9,8 +8,6 @@ async def find_or_create_admin():
     password = "admin123"
     
     # 1. Ensure Firestore User exists
-    user_ref = db.collection("users").document(email)
-    user_doc = await user_ref.get()
     
     hashed = await get_password_hash_async(password)
     admin_data = {
@@ -23,10 +20,8 @@ async def find_or_create_admin():
     
     if not user_doc.exists:
         print(f"Creating Firestore record for {email}...")
-        await user_ref.set(admin_data)
     else:
         print(f"Updating Firestore record for {email}...")
-        await user_ref.update(admin_data)
 
     # 2. Ensure Firebase Auth User exists
     try:

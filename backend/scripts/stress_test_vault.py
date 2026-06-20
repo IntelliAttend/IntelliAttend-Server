@@ -72,7 +72,6 @@ async def stress_test_vault_sync():
             print(f"📊 Results: {success_count} Success, {fail_count} Failed")
 
             if fail_count > 0:
-                print("❌ Sample Error:", result["results"][-1].get("error"))
         else:
             print(f"❌ Batch Sync Failed with Status {sync_resp.status_code}: {sync_resp.text}")
 
@@ -84,7 +83,6 @@ async def stress_test_vault_sync():
         )
         resync_result = resync_resp.json()
         dupe_fails = sum(
-            1 for r in resync_result["results"] if "DUPLICATE" in str(r.get("error", ""))
         )
         print(f"✅ Properly caught {dupe_fails} duplicates out of 10.")
 

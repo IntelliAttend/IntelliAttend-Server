@@ -14,6 +14,7 @@ htmlcov/
 *.log
 .env
 .env.local
+firebase-credentials.json
 .DS_Store
 node_modules/
 dist/

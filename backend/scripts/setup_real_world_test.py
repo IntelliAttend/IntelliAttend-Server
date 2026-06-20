@@ -6,7 +6,6 @@ from datetime import datetime, timedelta
 # Add project root to path
 sys.path.append(os.getcwd())
 
-from app.core.firebase import db
 
 async def setup_real_world_test():
     print("🚀 SETTING UP REAL-WORLD TEST SCENARIO")
@@ -42,7 +41,6 @@ async def setup_real_world_test():
         "created_at": datetime.now(),
         "status": "active"
     }
-    await db.collection("faculty").document(faculty_id).set(faculty_data, merge=True)
     print(f"   ✅ Faculty '{faculty_id}' created/updated")
     
     # === 2. CREATE STUDENT RECORD ===
@@ -57,7 +55,6 @@ async def setup_real_world_test():
         "status": "active",
         "created_at": datetime.now()
     }
-    await db.collection("students").document(student_roll).set(student_data, merge=True)
     print(f"   ✅ Student '{student_roll}' created/updated")
     
     # === 3. CREATE SECTION ===
@@ -71,7 +68,6 @@ async def setup_real_world_test():
         "batch": "2025",
         "created_at": datetime.now()
     }
-    await db.collection("sections").document(section_id).set(section_data, merge=True)
     print(f"   ✅ Section '{section_id}' created/updated")
     
     # === 4. CREATE SUBJECT ===
@@ -83,7 +79,6 @@ async def setup_real_world_test():
         "department": "CSE",
         "created_at": datetime.now()
     }
-    await db.collection("subjects").document(subject_id).set(subject_data, merge=True)
     print(f"   ✅ Subject '{subject_id}' created/updated")
     
     # === 5. CREATE CLASSROOM ===
@@ -105,7 +100,6 @@ async def setup_real_world_test():
         },
         "status": "active"
     }
-    await db.collection("classrooms").document(classroom_id).set(classroom_data, merge=True)
     print(f"   ✅ Classroom '{classroom_id}' created/updated")
     
     # === 6. CREATE TIMETABLE SLOT FOR TODAY ===
@@ -128,7 +122,6 @@ async def setup_real_world_test():
         "room_number": "CSE-LH-01",
         "created_at": datetime.now()
     }
-    await db.collection("timetable_slots").document(slot_id).set(timetable_data, merge=True)
     print(f"   ✅ Timetable slot '{slot_id}' created")
     print(f"      Faculty: {faculty_email}")
     print(f"      Subject: Machine Learning (CS501)")
@@ -139,7 +132,6 @@ async def setup_real_world_test():
     print("\n7️⃣ Updating User Records...")
     
     # Faculty user
-    await db.collection("users").document(faculty_email).set({
         "id": faculty_email,
         "email": faculty_email,
         "role": "faculty",
@@ -151,7 +143,6 @@ async def setup_real_world_test():
     print(f"   ✅ Faculty user updated")
     
     # Student user  
-    await db.collection("users").document(student_email).set({
         "id": student_email,
         "email": student_email,
         "role": "student",
@@ -179,7 +170,6 @@ async def setup_real_world_test():
         "status": "active",
         "last_seen": datetime.now()
     }
-    await db.collection("smartboards").document(room_id).set(smartboard_data, merge=True)
     print(f"   ✅ SmartBoard registered to room '{room_id}'")
     
     # === SUMMARY ===

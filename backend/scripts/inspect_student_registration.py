@@ -5,7 +5,6 @@ import sys
 from datetime import datetime
 
 sys.path.append(os.getcwd())
-from app.core.firebase import db
 
 
 async def inspect_registration(user_id):
@@ -14,8 +13,6 @@ async def inspect_registration(user_id):
 
     collections = ["users", "students"]
     for coll in collections:
-        doc_ref = db.collection(coll).document(user_id)
-        doc = await doc_ref.get()
 
         if doc.exists:
             data = doc.to_dict()

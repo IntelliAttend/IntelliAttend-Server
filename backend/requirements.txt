@@ -3,9 +3,8 @@ fastapi>=0.104.0
 uvicorn[standard]>=0.24.0
 python-multipart>=0.0.6
 
-# Database (Firestore)
+# Firebase Admin SDK (Auth only — Firestore is not used)
 firebase-admin>=6.2.0
-google-cloud-firestore>=2.25.0
 
 # Data Validation
 pydantic>=2.4.0

@@ -44,7 +44,7 @@ class GatePassService:
 
         token_id = str(uuid.uuid4())
 
-        expires_at = datetime.now(timezone.utc) + timedelta(minutes=ttl_minutes)
+        expires_at = datetime.now(timezone.utc).replace(tzinfo=None) + timedelta(minutes=ttl_minutes)
         token_payload = {
             "sub": student_id,
             "roll_number": student_roll_number,

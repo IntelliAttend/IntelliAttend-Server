@@ -17,7 +17,6 @@ async def strict_mapping():
     logger.info("🚀 Starting STRICT Faculty ID standardization...")
 
     # 1. Source all faculty records (identity ground truth)
-    faculty_docs = await db.collection("faculty").get()
 
     source_records = []
     for doc in faculty_docs:
@@ -31,7 +30,6 @@ async def strict_mapping():
             {
                 "old_id": doc.id,
                 "data": data,
-                "name": (data.get("name") or data.get("display_name") or doc.id).strip(),
             }
         )
 
@@ -50,30 +48,22 @@ async def strict_mapping():
         data["role"] = "faculty"
 
         # Write to BOTH collections (Strictly Uppercase)
-        await db.collection("faculty").document(target_id).set(data, merge=True)
-        await db.collection("users").document(target_id).set(data, merge=True)
 
         # Delete the source
-        await db.collection("faculty").document(rec["old_id"]).delete()
-        await db.collection("users").document(rec["old_id"]).delete()
 
     # 2. Aggressive Junk Scrubbing
     junk_list = ["FACULTY", "faculty", "fac", "FAC", "FAC999", "fac999"]
     # Also scrub any lowercase 'facXX' docs
-    extra_docs = await db.collection("faculty").get()
     for d in extra_docs:
         if d.id.startswith("fac") and d.id != d.id.upper():
             junk_list.append(d.id)
 
-    user_extra = await db.collection("users").where("role", "==", "faculty").get()
     for d in user_extra:
         if d.id.startswith("fac") and d.id != d.id.upper():
             junk_list.append(d.id)
 
     for junk in set(junk_list):
         logger.info(f"🧹 Scrubbing junk: {junk}")
-        await db.collection("faculty").document(junk).delete()
-        await db.collection("users").document(junk).delete()
 
     logger.info("🏁 STRICT MIGRATION AND SCRUB COMPLETE.")
 

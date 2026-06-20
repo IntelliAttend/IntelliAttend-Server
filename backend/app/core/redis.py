@@ -22,7 +22,15 @@ async def init_redis():
         return None
 
     try:
-        redis_client = redis.from_url(settings.REDIS_URL, encoding="utf-8", decode_responses=True)
+        redis_client = redis.from_url(
+            settings.REDIS_URL,
+            encoding="utf-8",
+            decode_responses=True,
+            max_connections=500,
+            socket_keepalive=True,
+            socket_timeout=None,
+            health_check_interval=30,
+        )
         # Test connection
         await redis_client.ping()
         logger.info("✅ Redis connected successfully at %s", settings.REDIS_URL)

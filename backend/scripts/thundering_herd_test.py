@@ -106,8 +106,6 @@ async def main():
 
         elapsed = time.monotonic() - start
 
-    success = sum(1 for r in results if isinstance(r, dict) and r.get("status") == "present")
-    rejected = sum(1 for r in results if isinstance(r, dict) and r.get("status") != "present")
     errors = sum(1 for r in results if isinstance(r, Exception))
     hgetall_calls = mock_redis.hgetall.call_count
 

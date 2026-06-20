@@ -7,7 +7,6 @@ from datetime import datetime, timedelta
 
 import firebase_admin
 import numpy as np
-from firebase_admin import firestore
 
 from app.core import firebase
 
@@ -18,9 +17,7 @@ class AnalyticsService:
     @staticmethod
     def _get_db():
         """Get Firestore client"""
-        if not firebase_admin._apps:
-            firebase.initialize_firebase()
-        return firestore.client()
+        raise NotImplementedError("PostgreSQL migration pending")
 
     @staticmethod
     async def get_faculty_summary(faculty_id: str, days: int = 30):
@@ -34,60 +31,7 @@ class AnalyticsService:
         Returns:
             Summary statistics
         """
-        db = AnalyticsService._get_db()
-
-        # Get all sessions by this faculty
-        cutoff_date = datetime.now() - timedelta(days=days)
-
-        sessions = (
-            db.collection("sessions")
-            .where("faculty_id", "==", faculty_id)
-            .where("created_at", ">=", cutoff_date)
-            .stream()
-        )
-
-        total_sessions = 0
-        total_students_present = 0
-        subjects = set()
-
-        for session_doc in sessions:
-            total_sessions += 1
-            session_data = session_doc.to_dict()
-            subjects.add(session_data.get("subject_id"))
-
-            # Count attendance for this session
-            attendance_count = (
-                db.collection("student_attendance")
-                .where("session_id", "==", session_doc.id)
-                .where("status", "==", "present")
-                .stream()
-            )
-
-            total_students_present += sum(1 for _ in attendance_count)
-
-        # Get faculty attendance
-        faculty_attendance = (
-            db.collection("faculty_attendance")
-            .where("faculty_id", "==", faculty_id)
-            .where("timestamp", ">=", cutoff_date)
-            .stream()
-        )
-
-        faculty_present_count = sum(1 for _ in faculty_attendance)
-
-        return {
-            "faculty_id": faculty_id,
-            "period_days": days,
-            "total_sessions": total_sessions,
-            "total_students_taught": total_students_present,
-            "unique_subjects": len(subjects),
-            "faculty_attendance_rate": round(
-                (faculty_present_count / total_sessions * 100) if total_sessions > 0 else 0, 2
-            ),
-            "avg_students_per_session": (
-                round(total_students_present / total_sessions, 2) if total_sessions > 0 else 0
-            ),
-        }
+        raise NotImplementedError("PostgreSQL migration pending")
 
     @staticmethod
     async def get_session_report(session_id: str):
@@ -180,72 +124,7 @@ class AnalyticsService:
         Returns:
             Attendance trends
         """
-        db = AnalyticsService._get_db()
-
-        cutoff_date = datetime.now() - timedelta(days=days)
-
-        # Get all sessions for this subject
-        query = (
-            db.collection("sessions")
-            .where("subject_id", "==", subject_id)
-            .where("created_at", ">=", cutoff_date)
-        )
-
-        if section_id:
-            query = query.where("section_id", "==", section_id)
-
-        sessions = query.stream()
-
-        session_stats = []
-        total_present = 0
-        total_expected = 0
-
-        for session_doc in sessions:
-            session_data = session_doc.to_dict()
-
-            # Count attendance
-            present = (
-                db.collection("student_attendance")
-                .where("session_id", "==", session_doc.id)
-                .where("status", "==", "present")
-                .stream()
-            )
-
-            present_count = sum(1 for _ in present)
-
-            # Get expected count
-            expected = 0
-            if session_data.get("section_id"):
-                section_ref = db.collection("sections").document(session_data["section_id"])
-                section_doc = await section_ref.get()
-                if section_doc.exists:
-                    expected = section_doc.to_dict().get("total_students", 0)
-
-            total_present += present_count
-            total_expected += expected
-
-            session_stats.append(
-                {
-                    "session_id": session_doc.id,
-                    "date": session_data.get("created_at"),
-                    "present": present_count,
-                    "expected": expected,
-                    "percentage": round((present_count / expected * 100) if expected > 0 else 0, 2),
-                }
-            )
-
-        overall_percentage = round(
-            (total_present / total_expected * 100) if total_expected > 0 else 0, 2
-        )
-
-        return {
-            "subject_id": subject_id,
-            "section_id": section_id,
-            "period_days": days,
-            "total_sessions": len(session_stats),
-            "overall_attendance": overall_percentage,
-            "sessions": session_stats,
-        }
+        raise NotImplementedError("PostgreSQL migration pending")
 
     @staticmethod
     async def get_section_trends(section_id: str, days: int = 30):
@@ -259,82 +138,7 @@ class AnalyticsService:
         Returns:
             Section attendance trends
         """
-        db = AnalyticsService._get_db()
-
-        cutoff_date = datetime.now() - timedelta(days=days)
-
-        # Get section details
-        section_ref = db.collection("sections").document(section_id)
-        section_doc = await section_ref.get()
-
-        if not section_doc.exists:
-            return {"error": "Section not found"}
-
-        section_data = section_doc.to_dict()
-        total_students = section_data.get("total_students", 0)
-
-        # Get all sessions for this section
-        sessions = (
-            db.collection("sessions")
-            .where("section_id", "==", section_id)
-            .where("created_at", ">=", cutoff_date)
-            .stream()
-        )
-
-        subject_wise = defaultdict(lambda: {"sessions": 0, "total_present": 0})
-        daily_attendance = []
-
-        for session_doc in sessions:
-            session_data = session_doc.to_dict()
-            subject_id = session_data.get("subject_id")
-
-            # Count attendance
-            present = (
-                db.collection("student_attendance")
-                .where("session_id", "==", session_doc.id)
-                .where("status", "==", "present")
-                .stream()
-            )
-
-            present_count = sum(1 for _ in present)
-
-            subject_wise[subject_id]["sessions"] += 1
-            subject_wise[subject_id]["total_present"] += present_count
-
-            daily_attendance.append(
-                {
-                    "date": session_data.get("created_at"),
-                    "subject_id": subject_id,
-                    "present": present_count,
-                    "percentage": round(
-                        (present_count / total_students * 100) if total_students > 0 else 0, 2
-                    ),
-                }
-            )
-
-        # Calculate subject-wise percentages
-        subject_stats = []
-        for subject_id, stats in subject_wise.items():
-            expected_total = stats["sessions"] * total_students
-            percentage = round(
-                (stats["total_present"] / expected_total * 100) if expected_total > 0 else 0, 2
-            )
-
-            subject_stats.append(
-                {
-                    "subject_id": subject_id,
-                    "sessions": stats["sessions"],
-                    "average_attendance": percentage,
-                }
-            )
-
-        return {
-            "section_id": section_id,
-            "total_students": total_students,
-            "period_days": days,
-            "subject_wise": subject_stats,
-            "daily_trends": sorted(daily_attendance, key=lambda x: x["date"], reverse=True),
-        }
+        raise NotImplementedError("PostgreSQL migration pending")
 
     @staticmethod
     async def get_suspicious_activity(days: int = 7, limit: int = 50):
@@ -344,54 +148,7 @@ class AnalyticsService:
         Returns:
             Suspicious activity report
         """
-        db = AnalyticsService._get_db()
-        cutoff_date = datetime.now() - timedelta(days=days)
-
-        # Query suspicious records or records with flags
-        # Firestore doesn't support "not empty" array queries easily,
-        # so we primarily rely on the 'status' being 'suspicious'
-        # and then filter others if needed.
-        query = (
-            db.collection("student_attendance")
-            .where("status", "==", "suspicious")
-            .where("marked_at", ">=", cutoff_date)
-            .order_by("marked_at", direction="DESCENDING")
-            .limit(limit)
-        )
-
-        suspicious_records = []
-        offender_counts = defaultdict(int)
-
-        async for doc in query.stream():
-            data = doc.to_dict()
-            student_id = data.get("student_id")
-            offender_counts[student_id] += 1
-
-            suspicious_records.append(
-                {
-                    "id": doc.id,
-                    "student_id": student_id,
-                    "session_id": data.get("session_id"),
-                    "status": data.get("status"),
-                    "trust_score": data.get("trust_score"),
-                    "flags": data.get("trust_flags", []),
-                    "marked_at": data.get("marked_at"),
-                }
-            )
-
-        # Summary of frequent offenders
-        top_offenders = sorted(
-            [{"student_id": k, "count": v} for k, v in offender_counts.items()],
-            key=lambda x: x["count"],
-            reverse=True,
-        )[:10]
-
-        return {
-            "period_days": days,
-            "total_suspicious": len(suspicious_records),
-            "top_offenders": top_offenders,
-            "records": suspicious_records,
-        }
+        raise NotImplementedError("PostgreSQL migration pending")
 
     @staticmethod
     async def get_student_consistency_score(student_id: str):
@@ -399,184 +156,28 @@ class AnalyticsService:
         Calculate Attendance Consistency Score:
         Consistency = 1 - (σ of daily attendance times / µ of class start times)
         """
-        db = AnalyticsService._get_db()
-
-        # Get last 30 attendance records
-        records = (
-            db.collection("student_attendance")
-            .where("student_id", "==", student_id)
-            .where("status", "==", "present")
-            .order_by("marked_at", direction="DESCENDING")
-            .limit(30)
-            .stream()
-        )
-
-        timedeltas = []
-        for doc in records:
-            data = doc.to_dict()
-            session_id = data.get("session_id")
-            marked_at = data.get("marked_at")
-
-            # Get session start time
-            session_doc = await db.collection("sessions").document(session_id).get()
-            if session_doc.exists:
-                session_start = session_doc.to_dict().get("scheduled_at")
-                if session_start and marked_at:
-                    # Difference in minutes
-                    diff = abs((marked_at - session_start).total_seconds() / 60.0)
-                    timedeltas.append(diff)
-
-        if not timedeltas or len(timedeltas) < 3:
-            return {"student_id": student_id, "consistency_score": 1.0, "insufficient_data": True}
-
-        mean_diff = float(np.mean(timedeltas))
-        std_dev = float(np.std(timedeltas))
-
-        # Normalized score (0 to 1)
-        # Higher variation = lower consistency
-        consistency = max(0.0, 1.0 - (std_dev / (mean_diff + 1e-6)))
-
-        return {
-            "student_id": student_id,
-            "consistency_score": round(float(consistency), 2),
-            "avg_delay_minutes": round(float(mean_diff), 2),
-            "std_dev_minutes": round(float(std_dev), 2),
-            "samples": len(timedeltas),
-        }
+        raise NotImplementedError("PostgreSQL migration pending")
 
     @staticmethod
     async def get_attendance_heatmap(department_id: str = None, days: int = 7):
         """
         Generate Attendance Submission Rate Matrix (Heatmap)
         """
-        db = AnalyticsService._get_db()
-        cutoff_date = datetime.now() - timedelta(days=days)
-
-        query = db.collection("student_attendance").where("marked_at", ">=", cutoff_date)
-        records = query.stream()
-
-        # Matrix: Day (0-6) x Hour (0-23)
-        matrix = np.zeros((7, 24))
-
-        for doc in records:
-            data = doc.to_dict()
-            dt = data.get("marked_at")
-            if dt:
-                day = dt.weekday()
-                hour = dt.hour
-                matrix[day][hour] = matrix[day][hour] + 1
-
-        days_labels = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
-        result = {}
-
-        for i, day_name in enumerate(days_labels):
-            result[day_name] = matrix[i].tolist()
-
-        return {"period_days": days, "heatmap": result, "total_samples": int(np.sum(matrix))}
+        raise NotImplementedError("PostgreSQL migration pending")
 
     @staticmethod
     async def get_classroom_efficiency(classroom_id: str):
         """
         Room Efficiency Score = (Actual_attendance / Room_capacity) * (Session_duration / Scheduled_duration)
         """
-        db = AnalyticsService._get_db()
-
-        room_doc = await db.collection("classrooms").document(classroom_id).get()
-        if not room_doc.exists:
-            return {"error": "Classroom not found"}
-
-        capacity = room_doc.to_dict().get("capacity", 1)
-
-        # Get last 10 sessions in this room
-        sessions = (
-            db.collection("sessions")
-            .where("classroom_id", "==", classroom_id)
-            .order_by("created_at", direction="DESCENDING")
-            .limit(10)
-            .stream()
-        )
-
-        efficiency_scores = []
-        for sess_doc in sessions:
-            sess_data = sess_doc.to_dict()
-
-            # Count attendance
-            attendance_count = (
-                await db.collection("student_attendance")
-                .where("session_id", "==", sess_doc.id)
-                .count()
-                .get()
-            )
-            present = attendance_count[0][0].value
-
-            utilization = present / capacity if capacity > 0 else 0
-
-            # Duration factor (assumed 1.0 for now unless we have actual vs scheduled)
-            duration_factor = 1.0
-
-            efficiency_scores.append(utilization * duration_factor)
-
-        avg_efficiency = float(np.mean(efficiency_scores)) if efficiency_scores else 0.0
-
-        return {
-            "classroom_id": classroom_id,
-            "room_name": room_doc.to_dict().get("name"),
-            "capacity": capacity,
-            "avg_efficiency_score": round(float(avg_efficiency), 2),
-            "recent_sessions": len(efficiency_scores),
-        }
+        raise NotImplementedError("PostgreSQL migration pending")
 
     @staticmethod
     async def get_pulse_metrics():
         """
         Layer 1 Operational Pulse - Actual live metrics
         """
-        db = AnalyticsService._get_db()
-        cutoff_1h = datetime.now() - timedelta(hours=1)
-
-        # 1. Active Sessions
-        active_sessions_count = 0
-        active_query = db.collection("ActiveSessions").where("status", "==", "active").count().get()
-        active_sessions_count = active_query[0][0].value
-
-        # 2. RPS (proxy using last hour attendance)
-        attendance_1h = (
-            db.collection("student_attendance").where("marked_at", ">=", cutoff_1h).count().get()
-        )
-        requests_1h = attendance_1h[0][0].value
-        rps = requests_1h / 3600.0
-
-        # 3. Avg Trust (rolling 100)
-        recent_trust = (
-            db.collection("student_attendance")
-            .order_by("marked_at", direction="DESCENDING")
-            .limit(100)
-            .stream()
-        )
-        trust_scores = []
-        async for doc in recent_trust:
-            trust_scores.append(doc.to_dict().get("trust_score", 0.0))
-
-        avg_trust = np.mean(trust_scores) if trust_scores else 0.0
-
-        # 4. Error Rate (Last 100 validation failures)
-        failures_count = 0
-        failures_query = (
-            db.collection("ValidationFailures").where("logged_at", ">=", cutoff_1h).count().get()
-        )
-        failures_count = failures_query[0][0].value
-
-        # Total interactions = successes + failures
-        total_interactions = requests_1h + failures_count
-        error_rate = (failures_count / total_interactions * 100) if total_interactions > 0 else 0.0
-
-        return {
-            "active_sessions": int(active_sessions_count),
-            "requests_per_second": round(float(rps), 4),
-            "avg_trust_score": round(float(avg_trust), 2),
-            "error_rate_percentage": round(float(error_rate), 2),
-            "timestamp": datetime.now(),
-        }
+        raise NotImplementedError("PostgreSQL migration pending")
 
     @staticmethod
     async def get_intelligence_report(days: int = 7):
@@ -584,77 +185,7 @@ class AnalyticsService:
         Unified Intelligence Feed for the Admin Portal
         Completely strictly wired to live data.
         """
-        db = AnalyticsService._get_db()
-
-        # 1. Pulse (Real-time)
-        pulse = await AnalyticsService.get_pulse_metrics()
-
-        # 2. Main Trend (Layer 2)
-        # Fetch last 24 hours of attendance buckets
-        cutoff = datetime.now() - timedelta(days=1)
-        attendance_stream = (
-            db.collection("student_attendance")
-            .where("marked_at", ">=", cutoff)
-            .order_by("marked_at")
-            .stream()
-        )
-
-        hourly_hits = [0] * 24
-        trust_hits = [0] * 24
-
-        async for doc in attendance_stream:
-            data = doc.to_dict()
-            hour = data["marked_at"].hour
-            hourly_hits[hour] += 1
-            if data.get("trust_score", 0) > 0.8:
-                trust_hits[hour] += 1
-
-        # 3. Enhanced Anomalies with "Faces" (identicons/avatars)
-        suspicious_records = []
-        suspicious_stream = (
-            db.collection("student_attendance")
-            .where("trust_score", "<", 0.7)
-            .order_by("marked_at", direction="DESCENDING")
-            .limit(10)
-            .stream()
-        )
-
-        async for doc in suspicious_stream:
-            data = doc.to_dict()
-            student_id = data.get("student_id")
-
-            # Hydrate student name/avatar
-            student_doc = await db.collection("students").document(student_id).get()
-            student_info = student_doc.to_dict() if student_doc.exists else {}
-
-            suspicious_records.append(
-                {
-                    "id": doc.id,
-                    "student_id": student_id,
-                    "name": student_info.get("full_name", f"Student {student_id[:4]}"),
-                    "avatar": student_info.get("profile_pic")
-                    or f"https://api.dicebear.com/7.x/identicon/svg?seed={student_id}",
-                    "trust_score": data.get("trust_score", 0.0),
-                    "flags": data.get("flags", []),
-                    "marked_at": data.get("marked_at"),
-                    "location": data.get("location_metadata", {}).get("room_name", "Unknown Area"),
-                }
-            )
-
-        # 4. Heatmap (Layer 2)
-        heatmap_res = await AnalyticsService.get_attendance_heatmap(days=days)
-
-        return {
-            "summary": pulse,
-            "trends": {
-                "labels": [f"{h:02d}:00" for h in range(24)],
-                "volume": hourly_hits,
-                "trust_passes": trust_hits,
-            },
-            "anomalies": suspicious_records,
-            "heatmap": heatmap_res.get("heatmap", {}),
-            "generated_at": datetime.now(),
-        }
+        raise NotImplementedError("PostgreSQL migration pending")
 
     @staticmethod
     async def get_course_performance(course_id: str):
@@ -663,36 +194,7 @@ class AnalyticsService:
         Queries the 'course_performance' collection.
         This powers the Eligibility and Defaulters lists in the mobile app.
         """
-        db = AnalyticsService._get_db()
-
-        # Query all performance records for this course
-        records_stream = (
-            db.collection("course_performance").where("course_id", "==", course_id).stream()
-        )
-
-        students = []
-        async for doc in records_stream:
-            data = doc.to_dict()
-            students.append(
-                {
-                    "student_id": data.get("student_id"),
-                    "student_name": data.get("student_name", "Unknown"),
-                    "attended_count": data.get("attended_count", 0),
-                    "total_classes": data.get("total_classes", 0),
-                    "percentage": data.get("percentage", 0.0),
-                }
-            )
-
-        # Calculate some summary stats for convenience
-        total_students = len(students)
-        avg_percentage = np.mean([s["percentage"] for s in students]) * 100 if students else 0.0
-
-        return {
-            "course_id": course_id,
-            "total_students": total_students,
-            "average_percentage": round(float(avg_percentage), 2),
-            "students": students,
-        }
+        raise NotImplementedError("PostgreSQL migration pending")
 
     @staticmethod
     async def get_faculty_stats(faculty_email: str):
@@ -701,21 +203,4 @@ class AnalyticsService:
         Queries the 'faculty_stats' pre-calculated collection.
         This powers the Analytics Hub in the mobile app.
         """
-        db = AnalyticsService._get_db()
-
-        doc_ref = db.collection("faculty_stats").document(faculty_email)
-        doc = await doc_ref.get()
-
-        if not doc.exists:
-            # Return empty/default structure if not found
-            return {
-                "faculty_email": faculty_email,
-                "department_average": 0.0,
-                "total_expected_strength": 0,
-                "live_present_count": 0,
-                "attendance_trend": [],
-                "section_performance": [],
-                "message": "Stats not yet calculated for this faculty",
-            }
-
-        return doc.to_dict()
+        raise NotImplementedError("PostgreSQL migration pending")

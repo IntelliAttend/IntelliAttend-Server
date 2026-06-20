@@ -42,10 +42,6 @@ def parse_token(token):
     except Exception:
         return None
     return {
-        "sid": data.get("sid"),
-        "ts": data.get("ts"),
-        "rid": data.get("rid"),
-        "v": data.get("v"),
         "payload_b64": parts[1],
         "signature": parts[2],
     }

@@ -6,7 +6,6 @@ from datetime import datetime
 # Add project root to path
 sys.path.append(os.getcwd())
 
-from app.core.firebase import db
 
 
 async def recover_student():
@@ -14,8 +13,6 @@ async def recover_student():
     print(f"🔧 Recovering broken registration state for: {student_id}")
 
     # 1. Ensure user document exists
-    user_ref = db.collection("users").document(student_id)
-    await user_ref.set(
         {
             "id": student_id,
             "email": f"{student_id}@mrcet.ac.in",

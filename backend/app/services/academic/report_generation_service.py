@@ -18,7 +18,6 @@ import logging
 import time
 from collections import defaultdict
 
-from app.core.firebase import db
 
 logger = logging.getLogger(__name__)
 
@@ -157,84 +156,12 @@ async def _resolve_student_subjects(student_id: str) -> tuple[str | None, dict]:
 
     Returns (section_id, {subject_id: {name, code, ...}}).
     """
-    section_id = None
-    subjects_map: dict = {}
-
-    try:
-        user_doc = await db.collection("users").document(student_id).get()
-        if user_doc.exists:
-            data = user_doc.to_dict() or {}
-            section_id = data.get("section_id")
-    except Exception as e:
-        logger.error("Failed to resolve student %s subjects: %s", student_id, e)
-        return None, {}
-
-    if not section_id:
-        return None, {}
-
-    # Fetch section's subjects via timetable_assignments or legacy timetable_slots
-    try:
-        from app.services.academic.timetable_assignment_service import TimetableAssignmentService
-        assignments = await TimetableAssignmentService.get_by_section(section_id)
-        for a in assignments:
-            subj_id = a.get("subject_id")
-            if subj_id and subj_id not in subjects_map:
-                subjects_map[subj_id] = {"name": "", "code": ""}
-    except Exception:
-        from app.core.config import settings
-        if settings.LEGACY_FALLBACK_ENABLED:
-            from google.cloud.firestore import FieldFilter
-            slot_query = (
-                db.collection("timetable_slots")
-                .where(filter=FieldFilter("section_id", "==", section_id))
-            )
-            async for doc in slot_query.stream():
-                slot_data = doc.to_dict() or {}
-                subj_id = slot_data.get("subject_id")
-                if subj_id and subj_id not in subjects_map:
-                    subjects_map[subj_id] = {"name": "", "code": ""}
-
-        # Hydrate subject names
-        for subj_id in list(subjects_map.keys()):
-            try:
-                subj_doc = await db.collection("subjects").document(subj_id).get()
-                if subj_doc.exists:
-                    sd = subj_doc.to_dict() or {}
-                    subjects_map[subj_id] = {
-                        "name": sd.get("subject_name", sd.get("name", "")),
-                        "code": sd.get("subject_code", sd.get("code", "")),
-                    }
-            except Exception as e:
-                logger.warning("Failed to hydrate subject %s: %s", subj_id, e)
-    except Exception as e:
-        logger.error("Failed to fetch timetable for section %s: %s", section_id, e)
-
-    return section_id, subjects_map
+    raise NotImplementedError("PostgreSQL migration pending")
 
 
 async def _fetch_section_sessions(section_id: str) -> list[dict]:
     """Fetch all sessions (past + present) for the given section."""
-    sessions = []
-    try:
-        from google.cloud.firestore import FieldFilter
-
-        query = (
-            db.collection("sessions")
-            .where(filter=FieldFilter("section_id", "==", section_id))
-        )
-        async for doc in query.stream():
-            data = doc.to_dict() or {}
-            sessions.append({
-                "session_id": doc.id,
-                "subject_id": data.get("subject_id", ""),
-                "status": data.get("status", ""),
-                "scheduled_at": data.get("scheduled_at"),
-                "created_at": data.get("created_at"),
-            })
-    except Exception as e:
-        logger.error("Failed to fetch sessions for section %s: %s", section_id, e)
-
-    return sessions
+    raise NotImplementedError("PostgreSQL migration pending")
 
 
 async def _fetch_student_attendance(
@@ -245,31 +172,7 @@ async def _fetch_student_attendance(
 
     Returns {session_id: {status, trust_score, recorded_at_ms, ...}}.
     """
-    attendance_map: dict[str, dict] = {}
-    if not session_ids:
-        return attendance_map
-
-    try:
-        from google.cloud.firestore import FieldFilter
-
-        query = (
-            db.collection("student_attendance")
-            .where(filter=FieldFilter("student_id", "==", student_id))
-        )
-        async for doc in query.stream():
-            data = doc.to_dict() or {}
-            sid = data.get("session_id", "")
-            if sid in session_ids:
-                attendance_map[sid] = {
-                    "status": data.get("status", "present"),
-                    "trust_score": data.get("trust_score", 0),
-                    "recorded_at_ms": data.get("recorded_at_ms", 0),
-                    "flags": data.get("flags", []),
-                }
-    except Exception as e:
-        logger.error("Failed to fetch attendance for student %s: %s", student_id, e)
-
-    return attendance_map
+    raise NotImplementedError("PostgreSQL migration pending")
 
 
 async def _build_absent_slot_clusters(

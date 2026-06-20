@@ -6,7 +6,6 @@ from datetime import UTC, datetime
 # Add project root to path
 sys.path.append(os.getcwd())
 
-from app.core.firebase import db
 from app.core.security import create_access_token
 from app.services.session_service import SessionService
 
@@ -39,16 +38,9 @@ async def run_simulation():
         )
 
         print("\n🎯 --- SIMULATION RESULT ---")
-        print(f"✅ Success: {result.get('message')}")
-        print(f"🔢 Generated OTP: {result.get('otp')}")
-        print(f"🆔 Session ID: {result.get('session_id')}")
-        print(f"⏳ Seconds Remaining: {result.get('seconds_remaining')}")
-        print(f"📍 Room: {result.get('room_number')}")
         print("----------------------------\n")
 
         # 3. Verify it exists in Firestore
-        session_id = result.get("session_id")
-        doc = await db.collection("sessions").document(session_id).get()
         if doc.exists:
             print(f"🗄️ Firestore Verification: Session {session_id} is LIVE in the database.")
 

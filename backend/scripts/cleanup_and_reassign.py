@@ -2,7 +2,6 @@ import asyncio
 import os
 import sys
 from datetime import datetime, timezone
-from app.core.firebase import db
 
 # Add project root to path
 sys.path.append(os.getcwd())
@@ -13,10 +12,8 @@ async def cleanup_and_reassign():
     print(f"🧹 Cleaning up all existing slots for {section_id}...")
     
     # 1. Delete all existing slots for this section
-    slots_query = await db.collection("timetable_slots").where("section_id", "==", section_id).get()
     batch = db.batch()
     for doc in slots_query:
-        batch.delete(doc.reference)
     await batch.commit()
     print(f"✅ Deleted {len(slots_query)} old slots.")
 
@@ -39,7 +36,6 @@ async def cleanup_and_reassign():
         course_id = f"COURSE_{subject_id}_{faculty_id}"
         slot_id = f"slot_{subject_id.lower()}_{day_of_week.lower()}_{section_id.lower()}"
         
-        await db.collection("timetable_slots").document(slot_id).set({
             "slot_number": cls["slot"],
             "start_time": cls["start"],
             "end_time": cls["end"],

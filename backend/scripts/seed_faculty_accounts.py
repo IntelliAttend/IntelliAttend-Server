@@ -4,7 +4,6 @@ from datetime import datetime, UTC
 
 sys.path.insert(0, "backend")
 
-from app.core.firebase import auth, db
 
 FACULTY = [
     {"email": "fac01@mrcet.ac.in", "name": "DR A SAI HANUMAN"},
@@ -65,7 +64,6 @@ async def seed():
             "created_at": datetime.now(UTC),
             "pin_verified_at": datetime.now(UTC),
         }
-        await db.collection("users").document(email).set(user_doc, merge=True)
         print(f"   ✅ users/{email} → firebase_uid={firebase_uid}")
 
         # 5. Write to Firestore: faculties/{email}
@@ -77,7 +75,6 @@ async def seed():
             "firebase_uid": firebase_uid,
             "updated_at": datetime.now(UTC),
         }
-        await db.collection("faculties").document(email).set(fac_doc, merge=True)
         print(f"   ✅ faculties/{email} → firebase_uid={firebase_uid}")
 
     print("\n" + "=" * 60)

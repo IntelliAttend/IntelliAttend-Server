@@ -38,7 +38,6 @@ async def test_flow_internal_async():
 
         # 3. Resume Flow
         logger.info("Step 3: Testing Resume Flow...")
-        resume_resp = await client.get("/api/v1/sessions/active/4114")
         assert resume_resp.status_code == 200
         logger.info("✅ Resume Flow Successful")
 

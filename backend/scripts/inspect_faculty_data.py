@@ -5,17 +5,13 @@ import sys
 # Add project root to path
 sys.path.append(os.getcwd())
 
-from app.core.firebase import db
 
 
 async def inspect_faculty():
     print("🔍 Inspecting Faculty User Records...")
 
     # Query for users with role 'faculty'
-    users_ref = db.collection("users")
-    query = users_ref.where("role", "==", "faculty").limit(5)
 
-    docs = query.stream()
     found = False
 
     async for doc in docs:

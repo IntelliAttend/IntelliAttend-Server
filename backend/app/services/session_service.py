@@ -8,9 +8,7 @@ from typing import Any
 from cachetools import TTLCache
 from fastapi import HTTPException, status
 
-from google.cloud.firestore import FieldFilter
 from app.core.config import settings
-from app.core.firebase import SERVER_TIMESTAMP, db
 from app.core.security import create_access_token
 from app.repositories.session_repository import SessionRepository
 from app.schemas.auth_schema import UserProfile
@@ -39,37 +37,7 @@ class SessionService:
         Register a physical SmartBoard with its classroom.
         Binds the hardware fingerprint to the RoomID.
         """
-        from app.services.smartboard_service import SmartBoardService
-
-        # 1. Verify classroom exists
-        classroom_ref = db.collection("classrooms").document(classroom_id)
-        classroom_doc = await classroom_ref.get()
-        if not classroom_doc.exists:
-            raise Exception(f"Classroom {classroom_id} not found in database.")
-
-        # 2. Save hardware fingerprint to smart_boards vault
-        board_ref = db.collection(SmartBoardService.COLLECTION_NAME).document(fingerprint)
-        await board_ref.set(
-            {
-                "device_id": fingerprint,
-                "room_id": classroom_id,
-                "device_name": device_name or f"SmartBoard-{classroom_id}",
-                "os": os_version or "Windows",
-                "status": "ACTIVE",
-                "registered_at": SERVER_TIMESTAMP,
-                "last_seen_at": SERVER_TIMESTAMP,
-                "roster_count": roster_count,
-            },
-            merge=True,
-        )
-
-        # 3. Update classroom to link this board ID
-        await classroom_ref.update({"smartboard_id": fingerprint})
-
-        logger.info(
-            f"✅ Hardware Bound: SmartBoard {fingerprint[:8]} linked to Room {classroom_id}"
-        )
-        return True
+        raise NotImplementedError("PostgreSQL migration pending")
 
     async def verify_otp_and_mark_faculty(self, otp: str, board_mac: str | None = None):
         """
@@ -130,7 +98,6 @@ class SessionService:
                 )
 
         # 3. State Change: Mark faculty as PRESENT (Audit Trail)
-        from app.core.firebase import SERVER_TIMESTAMP, db
 
         faculty_attendance_ref = db.collection("faculty_attendance").document()
         await faculty_attendance_ref.set(
@@ -235,7 +202,6 @@ class SessionService:
         """
         Rotate OTP for an active session (30-second lifetime)
         """
-        from app.core.firebase import SERVER_TIMESTAMP
 
         # 1. Fetch current session
         session = await self.session_repo.get_by_id(session_id)
@@ -251,7 +217,6 @@ class SessionService:
         otp_updated_at = session.get("otp_updated_at")
 
         if otp_updated_at:
-            # Firestore SERVER_TIMESTAMP returns as a datetime on read
             if isinstance(otp_updated_at, datetime):
                 time_since_update = (now - otp_updated_at).total_seconds()
                 # 30s Cooldown + 2s clock skew grace period
@@ -278,7 +243,6 @@ class SessionService:
         # 4. Calculate new expiration
         expires_at = now + timedelta(seconds=settings.OTP_EXPIRY_SECONDS)
 
-        # 5. Update Firestore
         await self.session_repo.update(
             session_id,
             {"otp": otp, "otp_expires_at": expires_at, "otp_updated_at": SERVER_TIMESTAMP},
@@ -297,7 +261,6 @@ class SessionService:
         REACTIVE Recovery Flow: Find an active session for a specific classroom.
         Verifies hardware binding if device_hash is provided (v5.0).
         """
-        from app.core.firebase import db
         from app.core.security import create_access_token
         from app.services.smartboard_service import SmartBoardService
 
@@ -359,14 +322,12 @@ class SessionService:
         """
         Create a new attendance session using repository
         """
-        from app.core.firebase import SERVER_TIMESTAMP, db
 
         # 1. Hardware Binding Enforcement (Zero-Trust)
         from app.repositories.faculty_repository import FacultyRepository
         from app.services.active_sessions_service import ActiveSessionsService
         from app.services.schedule_service import ScheduleService
 
-        # 1. Parallel Data Fetching (Optimization: Parallelize Firestore Reads)
         import asyncio
         faculty_repo = FacultyRepository()
         tasks = [
@@ -505,7 +466,6 @@ class SessionService:
         # SECURITY CACHE (v5.2.2): Cache secret in Redis for sub-millisecond Math-First validation
         # LOCATION CACHE (v5.3.1): Also cache classroom coordinates so the background commit
         # never operates with hardcoded None values for GPS trust scoring.
-        # All data is sourced from the live Firestore classrooms document fetched above.
         try:
             from app.core.redis import get_redis
 
@@ -515,7 +475,6 @@ class SessionService:
                 cache_data = {
                     "secret": session_secret,
                     "room_id": classroom_id or "UNKNOWN",
-                    # Real-time classroom coordinates — populated from Firestore classrooms doc.
                     # These are used by TrustEngine._evaluate_gps() in the background commit.
                     # Never None in production; None only when classroom record has no coordinates.
                     "latitude": (
@@ -592,6 +551,14 @@ class SessionService:
         now = datetime.now(UTC)
         expires_at = now + timedelta(seconds=settings.OTP_EXPIRY_SECONDS)
 
+        try:
+            from app.services.system.websocket_manager import manager
+            from app.services.system.broadcast_helper import build_section_event
+            section_payload = build_section_event("session_preparing")
+            await manager.broadcast_to_section(section_id, section_payload)
+        except Exception as e:
+            logger.warning("WebSocket broadcast failed for session prepare: %s", e)
+
         return {
             "session_id": session_id,
             "otp": otp,
@@ -634,39 +601,7 @@ class SessionService:
         """
         Synthesizes a session object for an offline ignition based on timetable data.
         """
-        from app.services.schedule_service import ScheduleService
-
-        # 1. Fetch the base slot
-        slot_doc = await db.collection("timetable_slots").document(slot_id).get()
-        if not slot_doc.exists:
-            return None
-
-        slot_data = slot_doc.to_dict()
-        faculty_id = slot_data.get("faculty_emails", ["unknown@mrcet.ac.in"])[0]
-
-        # 2. Check for Substitutions (The Reconciliation "Stitch")
-        override_id = f"{slot_id}_{date_str}".replace("-", "_")
-        override_doc = await db.collection("timetable_overrides").document(override_id).get()
-
-        if override_doc.exists:
-            override_data = override_doc.to_dict()
-            if override_data.get("type") == "SUBSTITUTION":
-                faculty_id = override_data.get("substitute_id")
-                logger.info(
-                    "🧵 Reconciled Offline Sync: Matched Slot %s to Substitute %s",
-                    slot_id,
-                    faculty_id,
-                )
-
-        return {
-            "id": slot_id,  # During sync, we treat slot_id as the surrogate session_id
-            "faculty_id": faculty_id,
-            "subject_id": slot_data.get("subject_id"),
-            "section_id": slot_data.get("section_id"),
-            "classroom_id": slot_data.get("classroom_id"),
-            "status": "ended",  # Offline syncs are always for sessions that have 'ended' in reality
-            "is_synthesized": True,
-        }
+        raise NotImplementedError("PostgreSQL migration pending")
 
     async def get_active_sessions(self):
         """
@@ -732,7 +667,6 @@ class SessionService:
 
     async def generate_rescue_seed(self, session_id: str, seed: str, device_info: dict | None = None):
         """Generate and store a rescue seed for faculty device recovery"""
-        from app.core.firebase import SERVER_TIMESTAMP
 
         session = await self.session_repo.get_by_id(session_id)
         if not session:

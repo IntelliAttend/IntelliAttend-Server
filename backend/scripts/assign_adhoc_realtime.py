@@ -6,7 +6,6 @@ from datetime import datetime
 # Add project root to path
 sys.path.append(os.getcwd())
 
-from app.core.firebase import db
 from app.services.faculty_service import FacultyService
 
 
@@ -26,7 +25,6 @@ async def run():
     }
 
     # 1. Store in Firestore (Ad-hoc sessions)
-    doc_ref = await db.collection("adhoc_sessions").add(
         {**assignment_data, "created_at": datetime.now()}
     )
     doc_id = doc_ref[1].id

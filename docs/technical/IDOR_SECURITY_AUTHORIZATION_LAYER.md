@@ -213,7 +213,7 @@ All endpoints use `role_checker` + session ownership checks where applicable. Pr
 | `POST /heartbeat` | `get_current_board` | |
 | `POST /telemetry` | `get_current_board` | |
 | `POST /session/initiate` | `get_current_board` | |
-| `POST /session/attendance/record-live` | `get_current_board` | |
+| ~~`POST /session/attendance/record-live`~~ | ~~`get_current_board`~~ | |
 | `POST /session/terminate` | `get_current_board` + classroom match | Board can only terminate own sessions |
 | `POST /sync/vault` | `get_current_board` + classroom match | Board can only sync own vault |
 

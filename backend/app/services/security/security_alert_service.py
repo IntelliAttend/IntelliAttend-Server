@@ -6,9 +6,7 @@ from email.mime.text import MIMEText
 from typing import Any, Dict, Optional
 
 from app.core.config import settings
-from app.core.firebase import SERVER_TIMESTAMP, db
 from app.schemas.security_schema import SecurityEventCreate
-from google.cloud.firestore_v1.base_query import FieldFilter
 
 logger = logging.getLogger(__name__)
 
@@ -116,12 +114,4 @@ class SecurityAlertService:
         """
         Fetches security events for the Admin Dashboard.
         """
-        query = db.collection(SecurityAlertService.COLLECTION_NAME).order_by(
-            "timestamp", direction="DESCENDING"
-        )
-
-        if unresolved_only:
-            query = query.where(filter=FieldFilter("is_resolved", "==", False))
-
-        docs = await query.limit(limit).get()
-        return [{"id": d.id, **d.to_dict()} for d in docs]
+        raise NotImplementedError("PostgreSQL migration pending")

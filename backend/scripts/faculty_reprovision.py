@@ -16,8 +16,6 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 os.environ["GRPC_ENABLE_FORK_SUPPORT"] = "1"
 
-from google.cloud.firestore import SERVER_TIMESTAMP
-from app.core.firebase import db
 
 
 async def reprovision_faculty(email: str, name: str):
@@ -64,23 +62,18 @@ async def reprovision_faculty(email: str, name: str):
         "account_status": "PENDING_REGISTRATION",
         "device_id": None,
         "device_fingerprint": None,
-        "updated_at": SERVER_TIMESTAMP,
     }
 
     # 5a. users collection (server-side canonical lookup)
     for doc_id in [email, email.split("@")[0].upper()]:
-        doc = await db.collection("users").document(doc_id).get()
         if doc.exists:
-            await db.collection("users").document(doc_id).set(payload, merge=True)
             print(f"  ✅ Reset users/{doc_id}")
         else:
             print(f"  ⚠️  Skipped users/{doc_id} — not found")
 
     # 5b. faculties collection (mobile app reads this for registration routing)
     faculties_payload = payload | {"id": email}
-    faculties_doc = await db.collection("faculties").document(email).get()
     if faculties_doc.exists:
-        await db.collection("faculties").document(email).set(faculties_payload, merge=True)
         print(f"  ✅ Reset faculties/{email}")
     else:
         print(f"  ⚠️  Skipped faculties/{email} — not found")
@@ -100,6 +93,4 @@ async def reprovision_faculty(email: str, name: str):
 
 
 if __name__ == "__main__":
-    email = os.environ.get("FACULTY_EMAIL", "fac03@mrcet.ac.in")
-    name = os.environ.get("FACULTY_NAME", "DR GURUNADHAM")
     asyncio.run(reprovision_faculty(email, name))

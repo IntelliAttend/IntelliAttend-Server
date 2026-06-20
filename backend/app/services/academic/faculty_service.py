@@ -19,11 +19,8 @@ import logging
 from datetime import datetime, timezone
 from typing import Any
 
-from google.cloud import firestore
-from google.cloud.firestore import FieldFilter
 
 from app.core.config import settings
-from app.core.firebase import db
 from app.services.academic.schedule_service import ScheduleService
 
 logger = logging.getLogger(__name__)
@@ -40,33 +37,7 @@ class FacultyService:
         If since >= last_updated, returns {"unchanged": True}.
         Now reads last_updated from the meta doc.
         """
-        try:
-            view_doc = (
-                await db.collection(FacultyService.COLLECTION_VIEWS).document(faculty_id).get()
-            )
-            if not view_doc.exists:
-                logger.info("No cached view for %s, triggering full rebuild", faculty_id)
-                return await FacultyService.rebuild_timetable_view(faculty_id, persist=True)
-
-            view_data = view_doc.to_dict()
-            server_updated = view_data.get("last_updated", "")
-
-            if since and since >= server_updated:
-                logger.info(
-                    "304 Not Modified: faculty %s since=%s >= server %s",
-                    faculty_id, since, server_updated
-                )
-                return {"unchanged": True, "last_updated": server_updated}
-
-            logger.info(
-                "Delta fetch: faculty %s since=%s < server %s, returning updated data",
-                faculty_id, since, server_updated
-            )
-            full = await FacultyService._assemble_full_view(faculty_id, view_data)
-            return full
-        except Exception as e:
-            logger.error("Incremental sync error for %s: %s", faculty_id, e)
-            return await FacultyService.rebuild_timetable_view(faculty_id, persist=True)
+        raise NotImplementedError("PostgreSQL migration pending")
 
     @staticmethod
     async def get_sync_data(faculty_id: str) -> dict[str, Any]:
@@ -126,52 +97,7 @@ class FacultyService:
     @staticmethod
     async def _assemble_full_view(faculty_id: str, meta_data: dict) -> dict[str, Any]:
         """Assemble the full sync payload from meta doc + subcollections."""
-        async def get_schedule():
-            days = []
-            sched_ref = db.collection(FacultyService.COLLECTION_VIEWS).document(faculty_id).collection("schedule")
-            async for doc in sched_ref.stream():
-                days.append(doc.to_dict())
-            days.sort(key=lambda d: ["Monday","Tuesday","Wednesday","Thursday","Friday","Saturday","Sunday"].index(d.get("day", "")) if d.get("day") in ["Monday","Tuesday","Wednesday","Thursday","Friday","Saturday","Sunday"] else 99)
-            return days
-
-        async def get_rosters():
-            rosters = {}
-            rost_ref = db.collection(FacultyService.COLLECTION_VIEWS).document(faculty_id).collection("rosters")
-            async for doc in rost_ref.stream():
-                data = doc.to_dict()
-                key = data.get("cohort_key") or doc.id
-                rosters[key] = data.get("students", [])
-            return rosters
-
-        async def get_adhoc():
-            sessions = []
-            adhoc_ref = db.collection(FacultyService.COLLECTION_VIEWS).document(faculty_id).collection("adhoc")
-            async for doc in adhoc_ref.stream():
-                sessions.append(doc.to_dict())
-            return sessions
-
-        schedule_task = get_schedule()
-        rosters_task = get_rosters()
-        adhoc_task = get_adhoc()
-
-        schedule, rosters, adhoc = await asyncio.gather(
-            schedule_task, rosters_task, adhoc_task
-        )
-
-        return {
-            "faculty_id": faculty_id,
-            "name": meta_data.get("name", "Unknown"),
-            "email": meta_data.get("email", ""),
-            "department_id": meta_data.get("department_id", ""),
-            "designation": meta_data.get("designation"),
-            "cohorts": meta_data.get("cohorts", []),
-            "student_rosters": rosters,
-            "weekly_schedule": schedule,
-            "adhoc_sessions": adhoc,
-            "current_server_time": datetime.now(timezone.utc).isoformat(),
-            "last_updated": meta_data.get("last_updated", ""),
-            "timezone": "UTC",
-        }
+        raise NotImplementedError("PostgreSQL migration pending")
 
     @staticmethod
     async def rebuild_timetable_view(faculty_id: str, persist: bool = True) -> dict[str, Any]:
@@ -529,23 +455,7 @@ class FacultyService:
 
         Call this once per faculty after verifying the new manifest is working.
         """
-        legacy_ref = db.collection(FacultyService.COLLECTION_VIEWS).document(faculty_email)
-
-        sched_docs = [d async for d in legacy_ref.collection("schedule").list_documents()]
-        for doc in sched_docs:
-            await doc.delete()
-
-        rost_docs = [d async for d in legacy_ref.collection("rosters").list_documents()]
-        for doc in rost_docs:
-            await doc.delete()
-
-        adhoc_docs = [d async for d in legacy_ref.collection("adhoc").list_documents()]
-        for doc in adhoc_docs:
-            await doc.delete()
-
-        await legacy_ref.delete()
-
-        logger.info("🧹 Legacy subcollections cleaned for %s under timetable_views", faculty_email)
+        raise NotImplementedError("PostgreSQL migration pending")
 
     @staticmethod
     async def _get_faculty_cohorts(
@@ -555,72 +465,7 @@ class FacultyService:
         Internal helper to fetch unique cohorts (Year + Section + Subject).
         Optimized to avoid N+1 queries.
         """
-        if prefetched_slots is None:
-            from app.core.config import settings
-            if not settings.LEGACY_FALLBACK_ENABLED:
-                return []
-            slots_query = db.collection("timetable_slots").where(
-                filter=FieldFilter("faculty_emails", "array_contains", faculty_id)
-            )
-            slots_stream = slots_query.stream()
-            all_slots = [doc.to_dict() async for doc in slots_stream]
-        else:
-            all_slots = [
-                doc.to_dict() if hasattr(doc, "to_dict") else doc for doc in prefetched_slots
-            ]
-
-        cohorts_map = {}
-        subject_ids = set()
-        section_ids = set()
-
-        # Phase 1: Collect unique cohorts and IDs
-        for data in all_slots:
-            sub_id = data.get("subject_id")
-            sec_id = data.get("section_id")
-            if not sub_id or not sec_id:
-                continue
-
-            key = f"{sec_id}_{sub_id}"
-            if key not in cohorts_map:
-                cohorts_map[key] = {"subject_id": sub_id, "section_id": sec_id}
-                subject_ids.add(sub_id)
-                section_ids.add(sec_id)
-
-        if not cohorts_map:
-            return []
-
-        # Phase 2: Batch fetch related data via cache
-        from app.core.doc_cache import get_cached_doc
-
-        subjects_task = [get_cached_doc("subjects", sid) for sid in subject_ids]
-        sections_task = [get_cached_doc("sections", sid) for sid in section_ids]
-
-        all_lookups = await asyncio.gather(*subjects_task, *sections_task)
-        lookup_map = {}
-        for sub_id, doc in zip(list(subject_ids) + list(section_ids), all_lookups):
-            if doc is not None:
-                lookup_map[sub_id] = doc
-
-        # Phase 3: Assemble results
-        final_cohorts = []
-        for key, ids in cohorts_map.items():
-            sub_id = ids["subject_id"]
-            sec_id = ids["section_id"]
-            sub_data = lookup_map.get(sub_id, {})
-            sec_data = lookup_map.get(sec_id, {})
-
-            final_cohorts.append(
-                {
-                    "year": sec_data.get("year", 0),
-                    "section_id": sec_id,
-                    "section_name": sec_data.get("section_name", "Unknown"),
-                    "subject_id": sub_id,
-                    "subject_name": sub_data.get("subject_name", "Unknown"),
-                    "subject_code": sub_data.get("subject_code", "Unknown"),
-                }
-            )
-
-        return final_cohorts
+        raise NotImplementedError("PostgreSQL migration pending")
 
     @staticmethod
     async def _get_student_rosters(cohorts: list[dict[str, Any]]) -> dict[str, list[dict[str, Any]]]:
@@ -628,42 +473,4 @@ class FacultyService:
         Fetch students enrolled in each cohort (section + subject combination).
         Returns a dict keyed by "{section_id}_{subject_id}" mapping to list of students.
         """
-        if not cohorts:
-            return {}
-
-        rosters: dict[str, list[dict[str, Any]]] = {}
-        unique_section_ids = list({c["section_id"] for c in cohorts})
-
-        # Batch fetch: one query per unique section_id instead of per cohort (P0)
-        section_students: dict[str, list[dict[str, Any]]] = {}
-        for section_id in unique_section_ids:
-            students_query = db.collection("students").where(
-                filter=FieldFilter("section_id", "==", section_id)
-            )
-            students_stream = students_query.stream()
-            section_students[section_id] = [doc async for doc in students_stream]
-
-        for cohort in cohorts:
-            cohort_key = f"{cohort['section_id']}_{cohort['subject_id']}"
-            section_id = cohort["section_id"]
-
-            students = []
-            for doc in section_students.get(section_id, []):
-                student = doc.to_dict()
-                students.append({
-                    "student_id": doc.id,
-                    "name": student.get("name", "Unknown"),
-                    "roll_number": student.get("roll_number", ""),
-                    "email": student.get("email", ""),
-                    "section_id": section_id,
-                    "subject_id": cohort["subject_id"],
-                })
-
-            rosters[cohort_key] = students
-
-        logger.info(
-            "Student rosters fetched: %d cohorts, %d total students",
-            len(rosters),
-            sum(len(s) for s in rosters.values())
-        )
-        return rosters
+        raise NotImplementedError("PostgreSQL migration pending")

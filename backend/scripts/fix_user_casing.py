@@ -15,7 +15,6 @@ os.environ["GOOGLE_APPLICATION_CREDENTIALS"] = (
 
 async def migrate_collection(db, collection_name):
     logger.info(f"🚀 Starting migration for collection: {collection_name}")
-    docs = db.collection(collection_name).stream()
 
     count = 0
     async for doc in docs:
@@ -23,8 +22,6 @@ async def migrate_collection(db, collection_name):
         data = doc.to_dict()
 
         # Determine if the record belongs to a student or faculty
-        is_student = data.get("role") == "student" or collection_name == "students"
-        is_faculty = data.get("role") == "faculty" or collection_name == "faculty"
 
         if is_student or is_faculty:
             # Strip common legacy suffixes and uppercase
@@ -41,17 +38,13 @@ async def migrate_collection(db, collection_name):
                     data["user_id"] = clean_id
 
                 # Create new doc (clean ID)
-                await db.collection(collection_name).document(clean_id).set(data, merge=True)
 
                 # Delete old doc
-                await db.collection(collection_name).document(doc_id).delete()
                 count += 1
             elif doc_id != doc_id.upper():
                 new_id = doc_id.upper()
                 logger.info(f"🔄 Uppercasing {doc_id} -> {new_id}")
                 data["id"] = new_id
-                await db.collection(collection_name).document(new_id).set(data, merge=True)
-                await db.collection(collection_name).document(doc_id).delete()
                 count += 1
 
     logger.info(f"✅ Migration complete for {collection_name}. Migrated {count} documents.")

@@ -62,7 +62,7 @@ Requires board auth token. Response format:
    });
    ```
 3. **Override banner UI**: Full-screen banner that appears for 10 seconds, then minimizes to a persistent bar. Include the `message` field from the override document.
-4. **Room 4102 behavior**: The board receiving a substitution for its room should auto-wake and load the incoming professor's timetable from `GET /api/v1/board/sync-context`.
+4. **Room 4102 behavior**: The board receiving a substitution for its room should auto-wake and load the incoming professor's timetable from `GET /api/v1/board/hydrate`.
 
 ### Firestore security (already deployed)
 ```javascript

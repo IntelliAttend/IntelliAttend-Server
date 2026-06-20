@@ -6,7 +6,6 @@ from datetime import datetime
 # Add project root to path
 sys.path.append(os.getcwd())
 
-from app.core.firebase import db
 
 
 async def seed_standard_faculty():
@@ -25,8 +24,6 @@ async def seed_standard_faculty():
         print(f"   Processing: {fac['id']} ({fac['name']})")
 
         # 1. Add to users collection
-        user_ref = db.collection("users").document(doc_id)
-        await user_ref.set(
             {
                 "id": doc_id,
                 "email": fac["email"],
@@ -40,8 +37,6 @@ async def seed_standard_faculty():
         )
 
         # 2. Add to faculty collection
-        fac_ref = db.collection("faculty").document(doc_id)
-        await fac_ref.set(
             {
                 "faculty_id": doc_id,
                 "name": fac["name"],

@@ -6,7 +6,6 @@ from datetime import datetime
 # Add project root to path
 sys.path.append(os.getcwd())
 
-from app.core.firebase import db
 
 DEVICE_REGISTRY_DATA = {
     "device_registry": [
@@ -40,12 +39,9 @@ async def run():
         room_id = device["allocation"]["room_id"]
 
         # 1. Ensure the Classroom exists for this board
-        classroom_ref = db.collection("classrooms").document(room_id)
-        classroom_doc = await classroom_ref.get()
 
         if not classroom_doc.exists:
             print(f"📦 Creating classroom document for {room_id}...")
-            await classroom_ref.set(
                 {
                     "classroom_id": room_id,
                     "room_number": room_id.replace("room_", ""),
@@ -58,12 +54,10 @@ async def run():
             )
         else:
             print(f"✅ Classroom {room_id} already exists. Linking smartboard_id.")
-            await classroom_ref.update({"smartboard_id": device["device_id"]})
 
         # 2. Register the Hardware Fingerprint
         # Using windows_device_id as the unique key for board registry
         registry_id = device["hardware_fingerprint"]["windows_device_id"]
-        await db.collection("device_registry").document(registry_id).set(
             {
                 "device_id": device["device_id"],
                 "type": "smartboard",

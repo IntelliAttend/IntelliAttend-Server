@@ -6,9 +6,7 @@ import logging
 from datetime import UTC, datetime
 from typing import Optional
 
-from google.cloud.firestore import SERVER_TIMESTAMP
 
-from app.core.firebase import db
 from app.schemas.board_notification_schema import BoardNotificationCreate
 from app.utils.sanitize import sanitize_text
 
@@ -20,20 +18,7 @@ class BoardNotificationService:
 
     @staticmethod
     async def send_notification(data: BoardNotificationCreate) -> str:
-        doc = {
-            "smart_board_id": data.smart_board_id,
-            "title": sanitize_text(data.title or "Notification"),
-            "body": sanitize_text(data.body or ""),
-            "type": data.type or "info",
-            "created_at": SERVER_TIMESTAMP,
-            "read": False,
-        }
-        doc_ref = await db.collection(BoardNotificationService.COLLECTION_NAME).add(doc)
-        logger.info(
-            "Notification sent to board %s (id=%s, type=%s)",
-            data.smart_board_id, doc_ref.id, doc["type"],
-        )
-        return doc_ref.id
+        raise NotImplementedError("PostgreSQL migration pending")
 
     @staticmethod
     async def send_bulk_notifications(notifications: list[BoardNotificationCreate]) -> list[str]:

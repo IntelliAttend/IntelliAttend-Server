@@ -439,7 +439,6 @@ class WarmingService:
         now = now or datetime.now(UTC)
         window_end = now + timedelta(minutes=_LOOKAHEAD_MINUTES)
 
-        from app.core.firebase import db
         from app.core.redis import redis_client
 
         if not redis_client:
@@ -522,7 +521,6 @@ class WarmingService:
              faculty ignition time, never pre-created)
           6. Store precreated:{id} flag for ignition check
         """
-        from app.core.firebase import SERVER_TIMESTAMP, db
         from app.core.redis import redis_client
         from app.core.session_id import generate_deterministic_session_id
 
@@ -624,7 +622,6 @@ class WarmingService:
                 except Exception:
                     pass
 
-                # ── Firestore: ActiveSessions doc with status=SCHEDULED ──
                 session_doc = {
                     "session_id": session_id,
                     "status": "scheduled",
@@ -723,7 +720,6 @@ class WarmingService:
         Uses timetable_assignments + slot_definitions for time resolution.
         Skips break slots.
         """
-        from app.core.firebase import db
         from app.core.redis import redis_client
         from app.core.session_id import generate_deterministic_session_id
         from app.services.auth.active_sessions_service import ActiveSessionsService
@@ -798,11 +794,27 @@ class WarmingService:
         except Exception:
             pass
 
-        from app.core.firebase import db
-        from google.cloud.firestore_v1.base_query import FieldFilter
         roster = set()
-        async for doc in db.collection("students").where(filter=FieldFilter("section_id", "==", section_id)).stream():
-            roster.add(doc.id)
+        try:
+            from app.core.database import get_session_factory
+            from app.models.user import User
+            from app.models.student_profile import StudentProfile
+            from sqlalchemy import select
+
+            factory = get_session_factory()
+            async with factory() as session:
+                stmt = (
+                    select(User.id)
+                    .join(StudentProfile, StudentProfile.user_id == User.id)
+                    .where(StudentProfile.section_id == section_id)
+                    .where(User.is_active == True)
+                )
+                result = await session.execute(stmt)
+                for row in result.all():
+                    roster.add(row[0])
+        except Exception as e:
+            logger.warning("WarmingService: PG roster fetch failed for section %s: %s", section_id, e)
+            return
 
         if roster:
             await redis_client.sadd(section_cache_key, *roster)
@@ -821,15 +833,31 @@ class WarmingService:
         except Exception:
             pass
 
-        from app.core.firebase import db
-        from google.cloud.firestore_v1.base_query import FieldFilter
         device_map = {}
-        async for doc in db.collection("users").where(filter=FieldFilter("section_id", "==", section_id)).stream():
-            data = doc.to_dict()
-            firebase_uid = data.get("firebase_uid")
-            device_fp = data.get("device_fingerprint")
-            if firebase_uid and device_fp:
-                device_map[firebase_uid] = device_fp
+        try:
+            from app.core.database import get_session_factory
+            from app.models.user import User
+            from app.models.student_profile import StudentProfile
+            from app.models.department import Device as DeviceModel
+            from sqlalchemy import select
+
+            factory = get_session_factory()
+            async with factory() as session:
+                stmt = (
+                    select(User.firebase_uid, DeviceModel.device_fingerprint)
+                    .join(StudentProfile, StudentProfile.user_id == User.id)
+                    .outerjoin(DeviceModel, DeviceModel.user_id == User.id)
+                    .where(StudentProfile.section_id == section_id)
+                    .where(User.is_active == True)
+                    .where(DeviceModel.device_fingerprint.isnot(None))
+                )
+                result = await session.execute(stmt)
+                for fb_uid, fp in result.all():
+                    if fb_uid and fp:
+                        device_map[fb_uid] = fp
+        except Exception as e:
+            logger.warning("WarmingService: PG device fetch failed for section %s: %s", section_id, e)
+            return
 
         if device_map:
             await redis_client.hset(device_cache_key, mapping=device_map)

@@ -7,22 +7,17 @@ sys.path.append(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(
 import firebase_admin
 from firebase_admin import firestore
 
-from app.core.firebase import initialize_firebase
 
 if not firebase_admin._apps:
     initialize_firebase()
 
-db = firestore.client()
 
 
 def delete_collection(collection_name, batch_size=20):
     print(f"🧹 Clearing collection: {collection_name}...")
-    coll_ref = db.collection(collection_name)
-    docs = coll_ref.limit(batch_size).stream()
     deleted = 0
 
     for doc in docs:
-        doc.reference.delete()
         deleted += 1
 
     if deleted >= batch_size:

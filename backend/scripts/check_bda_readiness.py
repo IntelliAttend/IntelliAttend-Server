@@ -6,9 +6,7 @@ from datetime import datetime
 # Add project root to path
 sys.path.append(os.getcwd())
 
-from google.cloud.firestore import FieldFilter
 
-from app.core.firebase import db
 from app.services.schedule_service import ScheduleService
 
 
@@ -21,17 +19,10 @@ async def check_session_readiness():
     # 1. Check timetable_slots for the specific BDA slot
     print("\n--- Timetable Slots (Sunday) ---")
     slots_query = (
-        db.collection("timetable_slots")
-        .where(filter=FieldFilter("faculty_emails", "array_contains", faculty_email))
-        .where(filter=FieldFilter("day_of_week", "==", "Sunday"))
-        .stream()
     )
 
     async for doc in slots_query:
         data = doc.to_dict()
-        start = data.get("start_time")
-        end = data.get("end_time")
-        subj = data.get("subject_name")
 
         # Calculate startability manually to show logic
         can_start = ScheduleService._can_start_session(start, current_time)
@@ -44,10 +35,6 @@ async def check_session_readiness():
     # 2. Check active_sessions collection
     print("\n--- Active Sessions (Live) ---")
     active_query = (
-        db.collection("active_sessions")
-        .where(filter=FieldFilter("faculty_email", "==", faculty_email))
-        .where(filter=FieldFilter("status", "==", "active"))
-        .stream()
     )
 
     found_active = False

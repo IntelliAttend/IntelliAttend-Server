@@ -20,7 +20,6 @@ import logging
 import time
 from datetime import UTC, datetime, timedelta
 
-from app.core.firebase import SERVER_TIMESTAMP, db
 from app.core.redis import redis_client
 
 logger = logging.getLogger(__name__)
@@ -104,110 +103,12 @@ class SessionSweeper:
           1. Sessions with timetable end_time → end_time + 10min grace
           2. Sessions without end_time (ad-hoc) → activated_at + 180min absolute timeout
         """
-        from google.cloud.firestore import FieldFilter
-
-        logger.debug("Sweeping expired active sessions...")
-        count = 0
-
-        try:
-            active_docs = db.collection("sessions").where(
-                filter=FieldFilter("status", "==", "active")
-            ).stream()
-
-            async for doc in active_docs:
-                try:
-                    data = doc.to_dict()
-                    session_id = doc.id
-                    end_time = data.get("end_time")
-
-                    if end_time:
-                        if isinstance(end_time, str):
-                            end_dt = datetime.fromisoformat(end_time)
-                        else:
-                            end_dt = end_time.replace(tzinfo=UTC) if end_time.tzinfo is None else end_time
-                        deadline = end_dt + timedelta(minutes=GRACE_AFTER_END_MINUTES)
-                    else:
-                        created_dt = await SessionSweeper._get_timestamp_field(data)
-                        if not created_dt:
-                            logger.warning(
-                                "Sweeper skipping active session %s — no end_time or timestamp field",
-                                session_id,
-                            )
-                            continue
-                        deadline = created_dt + timedelta(minutes=ACTIVE_SESSION_TIMEOUT_MINUTES)
-                        logger.debug(
-                            "Sweeper using absolute timeout for ad-hoc session %s (activated_at=%s, deadline=%s)",
-                            session_id, created_dt.isoformat(), deadline.isoformat(),
-                        )
-
-                    if now < deadline:
-                        continue
-
-                    logger.info(
-                        "Sweeper terminating expired session %s (ended at %s, grace ended %s)",
-                        session_id, end_dt.isoformat() if end_time else "N/A", deadline.isoformat(),
-                    )
-                    await SessionSweeper._end_session(session_id, "expired")
-                    count += 1
-
-                except Exception as e:
-                    logger.warning("Sweeper failed to process active session %s: %s", doc.id, e)
-
-        except Exception as e:
-            logger.error("Sweeper active session query failed: %s", e)
-
-        if count:
-            logger.info("SessionSweeper terminated %d expired active sessions", count)
+        raise NotImplementedError("PostgreSQL migration pending")
 
     @staticmethod
     async def _cleanup_stale_sessions(now: datetime, now_ms: int):
         """Clean up sessions stuck in PRE-ALLOCATED, SCHEDULED, or IGNITING."""
-        from google.cloud.firestore import FieldFilter
-
-        for stale_status, max_age_minutes, terminal_status in [
-            ("pre-allocated", SCHEDULED_STALE_MINUTES, "expired"),
-            ("scheduled", SCHEDULED_STALE_MINUTES, "expired"),
-            ("igniting", IGNITING_STALE_MINUTES, "expired"),
-        ]:
-            count = 0
-            try:
-                docs = db.collection("sessions").where(
-                    filter=FieldFilter("status", "==", stale_status)
-                ).stream()
-
-                async for doc in docs:
-                    try:
-                        data = doc.to_dict()
-                        session_id = doc.id
-                        created_dt = await SessionSweeper._get_timestamp_field(data)
-
-                        if not created_dt:
-                            logger.warning(
-                                "Sweeper skipping stale %s session %s — no timestamp field found",
-                                stale_status, session_id,
-                            )
-                            continue
-
-                        age_minutes = (now - created_dt).total_seconds() / 60
-
-                        if age_minutes < max_age_minutes:
-                            continue
-
-                        logger.info(
-                            "Sweeper cleaning stale %s session %s (age=%.1fmin, limit=%dmin)",
-                            stale_status, session_id, age_minutes, max_age_minutes,
-                        )
-                        await SessionSweeper._end_session(session_id, terminal_status)
-                        count += 1
-
-                    except Exception as e:
-                        logger.warning("Sweeper stale session error %s: %s", doc.id, e)
-
-            except Exception as e:
-                logger.error("Sweeper query for stale %s failed: %s", stale_status, e)
-
-            if count:
-                logger.info("SessionSweeper cleaned %d stale %s sessions", count, stale_status)
+        raise NotImplementedError("PostgreSQL migration pending")
 
     @staticmethod
     async def _end_session(session_id: str, status: str = "expired"):

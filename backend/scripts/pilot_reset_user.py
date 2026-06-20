@@ -26,7 +26,6 @@ from datetime import datetime
 sys.path.append(os.getcwd())
 
 from passlib.context import CryptContext
-from app.core.firebase import db
 from firebase_admin import auth as firebase_auth
 
 pwd_context = CryptContext(schemes=["pbkdf2_sha256"], deprecated="auto")
@@ -42,19 +41,11 @@ def normalize(identifier: str) -> tuple[str, str]:
 async def _print_user_state(label: str, email: str):
     print(f"\n  ── {label} ──")
     for coll in ("users", "students", "student_profiles"):
-        doc = await db.collection(coll).document(email).get()
         if not doc.exists:
             print(f"    {coll}/{email}: <not found>")
             continue
         d = doc.to_dict()
         print(f"    {coll}/{email}:")
-        print(f"      account_status:   {d.get('account_status')}")
-        print(f"      is_registered:    {d.get('is_registered')}")
-        print(f"      firebase_uid:     {d.get('firebase_uid')}")
-        print(f"      device_id:        {d.get('device_id')}")
-        print(f"      device_fingerprint: {d.get('device_fingerprint')}")
-        print(f"      pin_verified_at:  {d.get('pin_verified_at')}")
-        print(f"      has password_hash: {'Yes' if d.get('password_hash') else 'No'}")
     # Firebase Auth
     try:
         fb = firebase_auth.get_user_by_email(email)
@@ -107,10 +98,7 @@ async def reset_user(identifier: str, new_password: str) -> None:
 
     print(f"\n  ── Resetting Firestore docs ──")
     for coll in ("users", "students", "student_profiles"):
-        ref = db.collection(coll).document(email)
-        doc = await ref.get()
         if doc.exists:
-            await ref.update(reset)
             print(f"    ✅ {coll}/{email} updated")
         else:
             payload = {
@@ -119,7 +107,6 @@ async def reset_user(identifier: str, new_password: str) -> None:
                 "created_at": datetime.utcnow(),
                 **reset,
             }
-            await ref.set(payload)
             print(f"    ✅ {coll}/{email} created")
 
     # Phase 4: Clear Redis OTPs
@@ -130,7 +117,6 @@ async def reset_user(identifier: str, new_password: str) -> None:
         if redis_client:
             keys = await redis_client.keys(f"otp:auth:*:{email}")
             if keys:
-                await redis_client.delete(*keys)
                 print(f"    ✅ Cleared {len(keys)} OTP keys")
             else:
                 print(f"    ℹ️  No OTP keys found")

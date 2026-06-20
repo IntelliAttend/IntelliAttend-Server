@@ -14,9 +14,7 @@ import asyncio
 import logging
 from typing import Any
 
-from google.cloud.firestore import FieldFilter
 
-from app.core.firebase import db
 
 logger = logging.getLogger(__name__)
 
@@ -33,8 +31,56 @@ class TimetableAssignmentService:
 
     @staticmethod
     async def get_by_id(assignment_id: str) -> dict[str, Any] | None:
-        from app.core.doc_cache import get_cached_doc
-        return await get_cached_doc(TimetableAssignmentService.COLLECTION, assignment_id)
+        from app.core.database import get_session_factory
+        from app.models.enrollment import TimetableSlot
+        from app.models.department import Course
+        from app.models.user import User
+        from sqlalchemy import select
+
+        DAY_NAMES = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
+
+        factory = get_session_factory()
+        async with factory() as session:
+            stmt = (
+                select(
+                    TimetableSlot,
+                    Course.name.label("course_name"),
+                )
+                .outerjoin(Course, TimetableSlot.course_code == Course.code)
+                .where(TimetableSlot.id == int(assignment_id))
+            )
+            result = await session.execute(stmt)
+            row = result.one_or_none()
+            if not row:
+                return None
+
+            ts = row[0]
+            course_name = row[1] or ""
+
+            fname, femail = "", ""
+            if ts.faculty_id:
+                f_result = await session.execute(
+                    select(User.name, User.email).where(User.id == ts.faculty_id)
+                )
+                frow = f_result.one_or_none()
+                if frow:
+                    fname, femail = frow[0], frow[1]
+
+            return {
+                "id": str(ts.id),
+                "slot_id": str(ts.id),
+                "section_id": ts.section_id,
+                "faculty_id": ts.faculty_id or "",
+                "faculty_emails": [femail] if femail else [],
+                "faculty_name": fname,
+                "classroom_id": ts.room_id or "",
+                "subject_id": ts.course_code,
+                "subject_name": course_name,
+                "day_of_week": DAY_NAMES[ts.day_of_week] if 0 <= ts.day_of_week < 7 else str(ts.day_of_week),
+                "start_time": ts.start_time.strftime("%H:%M") if ts.start_time else "",
+                "end_time": ts.end_time.strftime("%H:%M") if ts.end_time else "",
+                "slot_type": ts.slot_type,
+            }
 
     @staticmethod
     async def find(
@@ -43,31 +89,106 @@ class TimetableAssignmentService:
         order_by: str | None = None,
         descending: bool = False,
     ) -> list[dict[str, Any]]:
-        """Generic query for timetable_assignments.
+        """Query timetable_slots (PG), returning assignment-like dicts.
 
         Args:
-            filters: dict of field:value pairs (AND logic via chained where clauses).
-            limit: max docs to return.
-            order_by: field to order by.
-            descending: whether to sort descending.
+            filters: supports day_of_week (str name or int 0-6), section_id,
+                     classroom_id/room_id, faculty_id.
+            limit: max rows to return.
+            order_by: TimetableSlot column to order by.
+            descending: sort descending.
 
         Returns:
-            List of assignment dicts (NOT enriched with times — caller should
-            use SlotDefinitionService.enrich_assignments_batch if needed).
+            List of assignment dicts with fields matching the old Firestore schema
+            (id, slot_id, section_id, faculty_id, faculty_emails, faculty_name,
+             classroom_id, subject_id, subject_name, day_of_week (str),
+             start_time, end_time, slot_type).
         """
-        query = db.collection(TimetableAssignmentService.COLLECTION)
-        if filters:
-            for field, value in filters.items():
-                query = query.where(filter=FieldFilter(field, "==", value))
-        if order_by:
-            query = query.order_by(order_by, direction="DESCENDING" if descending else "ASCENDING")
-        if limit:
-            query = query.limit(limit)
+        from app.core.database import get_session_factory
+        from app.models.enrollment import TimetableSlot
+        from app.models.user import User
+        from app.models.department import Course
+        from sqlalchemy import select
 
-        results = []
-        async for doc in query.stream():
-            results.append(TimetableAssignmentService._doc_to_dict(doc))
-        return results
+        DAY_NAMES = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
+        DAY_MAP = {name: i for i, name in enumerate(DAY_NAMES)}
+
+        factory = get_session_factory()
+        async with factory() as session:
+            stmt = (
+                select(
+                    TimetableSlot,
+                    Course.name.label("course_name"),
+                )
+                .outerjoin(Course, TimetableSlot.course_code == Course.code)
+            )
+
+            if filters:
+                day_val = filters.get("day_of_week")
+                if day_val is not None:
+                    if isinstance(day_val, str):
+                        day_val = DAY_MAP.get(day_val)
+                    if day_val is not None:
+                        stmt = stmt.where(TimetableSlot.day_of_week == day_val)
+
+                section_id = filters.get("section_id")
+                if section_id is not None:
+                    stmt = stmt.where(TimetableSlot.section_id == section_id)
+
+                room_id = filters.get("classroom_id") or filters.get("room_id")
+                if room_id is not None:
+                    stmt = stmt.where(TimetableSlot.room_id == room_id)
+
+                faculty_id = filters.get("faculty_id")
+                if faculty_id is not None:
+                    stmt = stmt.where(TimetableSlot.faculty_id == faculty_id)
+
+            if order_by:
+                col = getattr(TimetableSlot, order_by, None)
+                if col is not None:
+                    stmt = stmt.order_by(col.desc() if descending else col)
+            else:
+                stmt = stmt.order_by(TimetableSlot.day_of_week, TimetableSlot.start_time)
+
+            if limit:
+                stmt = stmt.limit(limit)
+
+            result = await session.execute(stmt)
+            rows = list(result.all())
+
+            faculty_ids = {r[0].faculty_id for r in rows if r[0].faculty_id}
+            faculty_map: dict[str, tuple[str, str]] = {}
+            if faculty_ids:
+                f_result = await session.execute(
+                    select(User.id, User.name, User.email).where(User.id.in_(faculty_ids))
+                )
+                for fid, fname, femail in f_result.all():
+                    faculty_map[fid] = (fname, femail)
+
+            assignments = []
+            for row in rows:
+                ts = row[0]
+                course_name = row[1] or ""
+                fname, femail = faculty_map.get(ts.faculty_id, ("", ""))
+
+                a = {
+                    "id": str(ts.id),
+                    "slot_id": str(ts.id),
+                    "section_id": ts.section_id,
+                    "faculty_id": ts.faculty_id or "",
+                    "faculty_emails": [femail] if femail else [],
+                    "faculty_name": fname,
+                    "classroom_id": ts.room_id or "",
+                    "subject_id": ts.course_code,
+                    "subject_name": course_name,
+                    "day_of_week": DAY_NAMES[ts.day_of_week] if 0 <= ts.day_of_week < 7 else str(ts.day_of_week),
+                    "start_time": ts.start_time.strftime("%H:%M") if ts.start_time else "",
+                    "end_time": ts.end_time.strftime("%H:%M") if ts.end_time else "",
+                    "slot_type": ts.slot_type,
+                }
+                assignments.append(a)
+
+            return assignments
 
     @staticmethod
     async def get_by_section_and_day(
@@ -90,35 +211,7 @@ class TimetableAssignmentService:
         Matches on both faculty_emails array and faculty_id string field.
         Deduplicates by document ID.
         """
-        from app.services.academic.slot_definition_service import SlotDefinitionService
-
-        seen_ids = set()
-        assignments = []
-
-        query1 = db.collection(TimetableAssignmentService.COLLECTION).where(
-            filter=FieldFilter("faculty_emails", "array_contains", faculty_id)
-        ).where(
-            filter=FieldFilter("day_of_week", "==", day_of_week)
-        )
-        async for doc in query1.stream():
-            aid = doc.id
-            if aid not in seen_ids:
-                assignments.append(TimetableAssignmentService._doc_to_dict(doc))
-                seen_ids.add(aid)
-
-        if not assignments:
-            query2 = db.collection(TimetableAssignmentService.COLLECTION).where(
-                filter=FieldFilter("faculty_id", "==", faculty_id)
-            ).where(
-                filter=FieldFilter("day_of_week", "==", day_of_week)
-            )
-            async for doc in query2.stream():
-                aid = doc.id
-                if aid not in seen_ids:
-                    assignments.append(TimetableAssignmentService._doc_to_dict(doc))
-                    seen_ids.add(aid)
-
-        return await SlotDefinitionService.enrich_assignments_batch(assignments, institution_id)
+        raise NotImplementedError("PostgreSQL migration pending")
 
     @staticmethod
     async def get_by_classroom_and_day(
@@ -144,31 +237,7 @@ class TimetableAssignmentService:
         faculty_id: str, institution_id: str | None = None
     ) -> list[dict[str, Any]]:
         """Get all assignments for a faculty across all days, enriched with times."""
-        from app.services.academic.slot_definition_service import SlotDefinitionService
-
-        seen_ids = set()
-        assignments = []
-
-        query1 = db.collection(TimetableAssignmentService.COLLECTION).where(
-            filter=FieldFilter("faculty_emails", "array_contains", faculty_id)
-        )
-        async for doc in query1.stream():
-            aid = doc.id
-            if aid not in seen_ids:
-                assignments.append(TimetableAssignmentService._doc_to_dict(doc))
-                seen_ids.add(aid)
-
-        if not assignments:
-            query2 = db.collection(TimetableAssignmentService.COLLECTION).where(
-                filter=FieldFilter("faculty_id", "==", faculty_id)
-            )
-            async for doc in query2.stream():
-                aid = doc.id
-                if aid not in seen_ids:
-                    assignments.append(TimetableAssignmentService._doc_to_dict(doc))
-                    seen_ids.add(aid)
-
-        return await SlotDefinitionService.enrich_assignments_batch(assignments, institution_id)
+        raise NotImplementedError("PostgreSQL migration pending")
 
     @staticmethod
     async def get_all_by_classroom(
@@ -185,10 +254,7 @@ class TimetableAssignmentService:
     @staticmethod
     async def get_all_raw() -> list[dict[str, Any]]:
         """Fetch ALL timetable_assignments without enrichment."""
-        results = []
-        async for doc in db.collection(TimetableAssignmentService.COLLECTION).stream():
-            results.append(TimetableAssignmentService._doc_to_dict(doc))
-        return results
+        raise NotImplementedError("PostgreSQL migration pending")
 
     @staticmethod
     async def get_by_time_range(

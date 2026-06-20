@@ -93,7 +93,6 @@ Note: `student_id` is resolved from the Firebase ID token, not sent by the clien
 | Endpoint | Used By | Purpose |
 |----------|---------|---------|
 | `POST /api/v1/student/attendance/verify` | Student app (alt) | Protocol v6.0 QR verification with 7-second time window |
-| `POST /api/v1/board/session/attendance/record-live` | SmartBoard | RFID/NFC-based live attendance recording |
 | `POST /api/v1/sync/submit` | Offline sync | Batch submission of offline-scanned records (202 Accepted) |
 | `GET /api/v1/attendance/status/{session_id}` | Student app | Check if attendance was already committed (for 429 recovery) |
 

@@ -8,6 +8,8 @@ import logging
 import secrets
 import time
 
+from app.services.keystore_service import KeystoreService
+from app.services.poison_pill_service import PoisonPillService
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from fastapi.responses import StreamingResponse
 
@@ -30,17 +32,10 @@ from app.schemas.student_schema import (
     DeviceRegistrationRequest,
     EnrollmentContractRequest,
     EnrollmentContractResponse,
-    NonceResponse,
-    RegistrationCompleteRequest,
-    RegistrationInitiateRequest,
-    RegistrationVerifyRequest,
     TimetableResponse,
 )
 from app.services.device_service import DeviceService
-from app.services.keystore_service import KeystoreService
-from app.services.poison_pill_service import PoisonPillService
 from app.services.reactive_attendance_service import ReactiveAttendanceService
-from app.services.student_registration_service import StudentRegistrationService
 from app.services.student_service import StudentService
 
 logger = logging.getLogger(__name__)
@@ -118,14 +113,6 @@ async def get_active_session_for_student(
 ):
     """
     Returns the currently active session for this student's section.
-
-    Cost Optimization (v6.0):
-    - Uses section_id from JWT (cached at login) → 0 Firestore reads for identity
-    - Single Firestore query on ActiveSessions (indexed) → 1 read
-    - Total cost: 1 Firestore read per call
-
-    Usage: Fallback for when Firestore snapshot listeners miss an update.
-    The mobile app should primarily use a Firestore snapshot listener (0 cost after init).
     """
     if current_user.role != "student":
         raise HTTPException(
@@ -136,88 +123,13 @@ async def get_active_session_for_student(
     if not section_id:
         return {"session": None, "message": "No section assigned to your profile."}
 
-    from google.cloud.firestore import FieldFilter
-    from app.core.firebase import db
-
-    # Single indexed query — 1 Firestore read
-    active_query = (
-        db.collection("ActiveSessions")
-        .where(filter=FieldFilter("section_id", "==", section_id))
-        .where(filter=FieldFilter("status", "==", "active"))
-        .limit(1)
+    raise HTTPException(
+        status_code=501,
+        detail="Active session lookup not yet migrated to PostgreSQL. Use WebSocket for real-time session status."
     )
 
-    docs = []
-    async for doc in active_query.stream():
-        docs.append({"session_id": doc.id, **doc.to_dict()})
-
-    if not docs:
-        return {"session": None, "message": "No active session for your section."}
-
-    session = docs[0]
-    # Strip sensitive fields before returning to client
-    safe_session = {
-        "session_id": session.get("session_id"),
-        "subject_id": session.get("subject_id"),
-        "section_id": session.get("section_id"),
-        "room_id": session.get("room_id"),
-        "faculty_id": session.get("faculty_id"),
-        "faculty_email": session.get("faculty_email"),
-        "status": session.get("status"),
-        "ignition_time": str(session.get("ignition_time", "")),
-    }
-
-    return {"session": safe_session, "message": "Active session found."}
 
 
-@router.post("/register/initiate")
-async def initiate_registration(request: RegistrationInitiateRequest):
-    """
-    Step 1: Initiate registration with roll number.
-    Sends OTP to student email (roll_number@mrcet.ac.in).
-    """
-    return await StudentRegistrationService.initiate_registration(request.roll_number)
-
-
-@router.post("/register/verify")
-async def verify_registration(request: RegistrationVerifyRequest):
-    """
-    Step 2: Verify the OTP sent to student email.
-    """
-    success = await StudentRegistrationService.verify_otp(request.roll_number, request.otp)
-    if success:
-        return {"status": "success", "message": "OTP verified successfully"}
-    return {"status": "error", "message": "Verification failed"}
-
-
-@router.post("/register/complete")
-async def complete_registration(request: RegistrationCompleteRequest):
-    """
-    Step 3: Set password and bind device ID.
-    """
-    success = await StudentRegistrationService.complete_registration(
-        request.roll_number,
-        request.password,
-        request.device_info.device_id,
-        request.device_info.device_fingerprint,
-    )
-    if success:
-        # Fetch full profile for local storage on mobile device
-        profile = await StudentService.get_full_profile(request.roll_number)
-
-        if not profile or "error" in profile:
-            return {
-                "status": "partial_success",
-                "message": "Registration complete, but profile enrichment failed. Please login normally.",
-                "profile": None,
-            }
-
-        return {
-            "status": "success",
-            "message": "Registration complete. Device bound.",
-            "profile": profile,
-        }
-    return {"status": "error", "message": "Registration logic failed. Check if OTP was verified."}
 
 
 @router.post("/register-device")
@@ -320,17 +232,6 @@ async def device_compromised(
     )
 
 
-@router.get("/nonce", response_model=NonceResponse)
-async def get_nonce():
-    """
-    Issue a one-time anti-replay nonce for online scans.
-
-    Contract: GET /api/v1/student/nonce
-    """
-    nonce = secrets.token_hex(32)
-    return NonceResponse(nonce=nonce)
-
-
 @router.get("/enrollment/challenge", response_model=ChallengeResponse)
 async def get_enrollment_challenge():
     """
@@ -393,15 +294,11 @@ async def get_student_timetable(
         )
 
     from datetime import datetime
-    from google.cloud.firestore import FieldFilter
-    from app.core.firebase import db
 
-    # Get student's section from JWT
     section_id = current_user.section_id
     if not section_id:
         return {"slots": [], "message": "No section assigned to your profile."}
 
-    # Parse date or use today
     if date:
         target_date = datetime.strptime(date, "%Y-%m-%d")
     else:
@@ -410,34 +307,16 @@ async def get_student_timetable(
     day_name = target_date.strftime("%A")
 
     from app.services.academic.timetable_assignment_service import TimetableAssignmentService
-    from app.core.config import settings
 
-    # Try new schema first
     try:
-        new_assignments = await TimetableAssignmentService.get_by_section_and_day(section_id, day_name)
+        all_slots = await TimetableAssignmentService.get_by_section_and_day(section_id, day_name)
     except Exception as e:
         import logging
-        logging.getLogger(__name__).debug("New schema student timetable query failed: %s", e)
-        new_assignments = []
-
-    all_slots = []
-    if new_assignments:
-        all_slots = new_assignments
-    elif settings.LEGACY_FALLBACK_ENABLED:
-        # Query slots for student's section and day (legacy fallback)
-        query = (
-            db.collection("timetable_slots")
-            .where(filter=FieldFilter("section_id", "==", section_id))
-            .where(filter=FieldFilter("day_of_week", "==", day_name))
-        )
-        async for doc in query.stream():
-            slot_data = doc.to_dict()
-            slot_data["id"] = doc.id
-            all_slots.append(slot_data)
+        logging.getLogger(__name__).debug("Timetable query failed: %s", e)
+        all_slots = []
 
     slots = []
     from app.core.doc_cache import get_cached_doc
-    import asyncio
 
     # Optimization: parallel fetch subject, classroom, section details
     for slot_data in all_slots:
@@ -481,7 +360,7 @@ async def get_student_timetable(
 
 @router.get("/hydrate")
 async def hydrate_student_device(
-    current_user: UserProfile = Depends(validate_device),
+    current_user: UserProfile = Depends(get_current_user),
 ):
     """
     Unified device hydration endpoint (PostgreSQL + Redis).
@@ -504,18 +383,13 @@ async def hydrate_student_device(
         )
 
     from app.services.student_bootstrap_service import StudentBootstrapService
-    import hashlib
-    import json as json_module
 
     service = StudentBootstrapService()
     hydration_data = await service.get_hydration_data(current_user.id, section_id)
 
     personal_metrics = hydration_data.get("personal_metrics", {})
     timetable_data = hydration_data.get("timetable_slots", [])
-
-    # ── Compute manifest hash ─────────────────────────────────────
-    hash_input = json_module.dumps(hydration_data, sort_keys=True, default=str)
-    manifest_hash = hashlib.sha256(hash_input.encode()).hexdigest()[:32]
+    manifest_hash = hydration_data.get("manifest_hash", "")
 
     return {
         "manifest_hash": manifest_hash,

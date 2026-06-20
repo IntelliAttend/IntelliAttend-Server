@@ -22,7 +22,7 @@ class NonceRepository(BaseRepository):
 
     async def mark_nonce_used(self, nonce: str, scope: str, expires_in_hours: int = 24):
         doc_id = f"{scope}_{nonce}"
-        expiry = datetime.now(timezone.utc) + timedelta(hours=expires_in_hours)
+        expiry = datetime.now(timezone.utc).replace(tzinfo=None) + timedelta(hours=expires_in_hours)
 
         await self.create(
             {"nonce": nonce, "scope": scope, "used_at": datetime.now(timezone.utc), "expires_at": expiry},
@@ -32,7 +32,7 @@ class NonceRepository(BaseRepository):
         logger.debug(f"Nonce marked as used: {doc_id}")
 
     async def cleanup_expired_nonces(self):
-        now = datetime.now(timezone.utc)
+        now = datetime.now(timezone.utc).replace(tzinfo=None)
         all_nonces = await self.find_many(filters={})
         deleted = 0
         for doc in all_nonces:

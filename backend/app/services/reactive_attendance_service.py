@@ -9,7 +9,6 @@ from typing import Any
 
 from fastapi import HTTPException, status
 
-from app.core.firebase import SERVER_TIMESTAMP, db
 from app.services.session_service import SessionService
 from app.services.trust_engine import TrustEngine
 from app.utils.totp_validator import TOTPValidator

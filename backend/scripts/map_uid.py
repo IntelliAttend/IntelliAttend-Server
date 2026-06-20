@@ -5,7 +5,6 @@ import sys
 # Add project root to path
 sys.path.append(os.getcwd())
 
-from app.core.firebase import db
 
 
 async def map_uid():
@@ -15,13 +14,9 @@ async def map_uid():
     print(f"🔗 Mapping UID {uid} to {email}...")
 
     # 1. Update 'users'
-    user_ref = db.collection("users").document(email)
-    await user_ref.update({"firebase_uid": uid})
     print("✅ Updated 'users' collection.")
 
     # 2. Update 'faculties'
-    faculty_ref = db.collection("faculties").document(email)
-    await faculty_ref.update({"firebase_uid": uid})
     print("✅ Updated 'faculties' collection.")
 
 

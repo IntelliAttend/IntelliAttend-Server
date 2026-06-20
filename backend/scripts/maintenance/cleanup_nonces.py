@@ -10,7 +10,6 @@ import sys
 # Add backend to path
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from app.core.firebase import initialize_firebase
 from app.repositories.nonce_repository import NonceRepository
 
 

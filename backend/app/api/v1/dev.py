@@ -24,21 +24,6 @@ def _dev_only():
 
 async def _fetch_user_state(email: str) -> dict:
     state = {"email": email}
-    for coll in ("users", "students", "student_profiles"):
-        doc = await _db().collection(coll).document(email).get()
-        if doc.exists:
-            d = doc.to_dict()
-            state[coll] = {
-                "account_status": d.get("account_status"),
-                "is_registered": d.get("is_registered"),
-                "firebase_uid": d.get("firebase_uid"),
-                "device_id": d.get("device_id"),
-                "device_fingerprint": d.get("device_fingerprint"),
-                "pin_verified_at": str(d.get("pin_verified_at", "")) if d.get("pin_verified_at") else None,
-                "has_password": bool(d.get("password_hash")),
-            }
-        else:
-            state[coll] = None
     try:
         from firebase_admin import auth as firebase_auth
         fb = firebase_auth.get_user_by_email(email)
@@ -46,11 +31,6 @@ async def _fetch_user_state(email: str) -> dict:
     except Exception:
         state["firebase_auth"] = {"exists": False}
     return state
-
-
-def _db():
-    from app.core.firebase import db
-    return db
 
 
 def _normalize(identifier: str) -> str:
@@ -74,61 +54,10 @@ async def dev_user_state(identifier: str):
 @router.post("/reset-user")
 async def dev_reset_user(identifier: str = Body(...), password: str = Body("1234567890")):
     _dev_only()
-    from app.core.firebase import db
-    from firebase_admin import auth as firebase_auth
-    from google.cloud.firestore import FieldFilter
-
-    email = _normalize(identifier)
-    before = await _fetch_user_state(email)
-
-    # Delete Firebase Auth user
-    try:
-        fb = firebase_auth.get_user_by_email(email)
-        firebase_auth.delete_user(fb.uid)
-    except firebase_auth.UserNotFoundError:
-        pass
-    except Exception as e:
-        logger.warning("Firebase delete failed: %s", e)
-
-    # Reset docs
-    password_hash = pwd_context.hash(password)
-    reset = {
-        "device_id": None,
-        "device_fingerprint": None,
-        "device_brand": None,
-        "device_model": None,
-        "device_manufacturer": None,
-        "os_version": None,
-        "is_rooted": False,
-        "biometrics_enabled": False,
-        "firebase_uid": None,
-        "pin_verified_at": None,
-        "last_device_registration_at": None,
-        "account_status": "PENDING_REGISTRATION",
-        "is_registered": False,
-        "password_hash": password_hash,
-        "updated_at": datetime.utcnow(),
-    }
-    for coll in ("users", "students", "student_profiles"):
-        ref = db.collection(coll).document(email)
-        doc = await ref.get()
-        if doc.exists:
-            await ref.update(reset)
-        else:
-            await ref.set({"email": email, "role": "student", "created_at": datetime.utcnow(), **reset})
-
-    # Clear Redis OTPs
-    try:
-        from app.core.redis import redis_client
-        if redis_client:
-            keys = await redis_client.keys(f"otp:auth:*:{email}")
-            if keys:
-                await redis_client.delete(*keys)
-    except Exception:
-        pass
-
-    after = await _fetch_user_state(email)
-    return {"success": True, "email": email, "password": password, "before": before, "after": after}
+    raise HTTPException(
+        status_code=status.HTTP_501_NOT_IMPLEMENTED,
+        detail={"error": "not_implemented", "message": "This endpoint has not been migrated to PostgreSQL yet"},
+    )
 
 
 @router.get("/otp/events")

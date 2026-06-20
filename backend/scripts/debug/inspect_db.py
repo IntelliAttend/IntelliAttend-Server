@@ -37,7 +37,6 @@ def inspect_database():
         logger.error(f"Failed to initialize Firebase: {e}")
         return
 
-    db = firestore.client()
 
     # Use list_collections to find EVERYTHING
     collections = db.collections()
@@ -50,13 +49,11 @@ def inspect_database():
     for coll in collections:
         found_any = True
         print(f"\n📂 Collection: {coll.id}")
-        docs = list(coll.limit(2).stream())  # Just get first 2 for structure review
 
         if not docs:
             print("   (Empty Collection)")
             continue
 
-        print(f"   Count: {len(list(coll.stream()))} documents (Total)")
         for doc in docs:
             print(f"   📄 Document ID: {doc.id}")
             data = doc.to_dict()

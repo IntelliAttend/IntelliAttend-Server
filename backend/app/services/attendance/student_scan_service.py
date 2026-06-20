@@ -197,7 +197,6 @@ class StudentScanService:
                 session_id,
             )
             try:
-                from app.core.firebase import db
 
                 session_doc = await db.collection("sessions").document(session_id).get()
                 if session_doc.exists:
@@ -315,8 +314,6 @@ class StudentScanService:
                 student_id,
             )
             try:
-                from app.core.firebase import db
-                from google.cloud.firestore import FieldFilter
 
                 query = (
                     db.collection("student_attendance")
@@ -365,7 +362,6 @@ class StudentScanService:
                 student_id,
             )
             try:
-                from app.core.firebase import db
 
                 user_doc = await db.collection("users").document(student_id).get()
                 if user_doc.exists:
@@ -449,7 +445,7 @@ class StudentScanService:
         integrity_valid = True
         play_integrity_required = trust_config.get("play_integrity_required", False)
 
-        if integrity_nonce and nonce:
+        if integrity_nonce:
             nonce_valid = await IntegrityNonceService.consume_nonce(integrity_nonce, student_id)
             if not nonce_valid:
                 logger.event("INTEGRITY_NONCE", result="REJECTED", student_id=student_id)
@@ -610,7 +606,6 @@ class StudentScanService:
                 student_id,
             )
             try:
-                from app.core.firebase import db
                 from google.cloud.exceptions import Conflict
 
                 lock_ref = db.collection("attendance_locks").document(
@@ -702,7 +697,6 @@ class StudentScanService:
 
         final_status = "pending_audit" if was_offline else "present"
 
-        from app.core.firebase import SERVER_TIMESTAMP, db
 
         evidence_id = f"{student_id}_{session_id}_{int(time.time() * 1000)}"
         evidence = {
@@ -766,7 +760,6 @@ class StudentScanService:
 
         if redis_down:
             try:
-                from app.core.firebase import SERVER_TIMESTAMP, db
 
                 audit_id = f"{student_id}_{session_id}_{int(time.time() * 1000)}"
                 audit_record = {
@@ -944,44 +937,7 @@ async def _check_proxy_broadcast(
 async def _trigger_proxy_suspension(
     student_id: str, session_id: str, device_fingerprint: str
 ) -> None:
-    try:
-        from app.core.firebase import SERVER_TIMESTAMP, db
-        from app.services.security.suspicious_user_action_service import (
-            SuspiciousUserActionService,
-        )
-
-        user_doc = await db.collection("users").document(student_id).get()
-        uid = user_doc.to_dict().get("firebase_uid") if user_doc.exists else student_id
-
-        await SuspiciousUserActionService.enforce(
-            student_id=student_id,
-            uid=uid,
-            flags=["PROXY_ATTEMPT"],
-            session_id=session_id,
-        )
-
-        forensic_id = (
-            f"proxy_{student_id}_{session_id}_{int(__import__('time').time())}"
-        )
-        await db.collection("security_logs").document(forensic_id).set(
-            {
-                "event_type": "PROXY_ATTEMPT",
-                "student_id": student_id,
-                "session_id": session_id,
-                "device_fingerprint": device_fingerprint,
-                "severity": "HIGH",
-                "recorded_at": SERVER_TIMESTAMP,
-                "auto_action": "ACCOUNT_SUSPENDED",
-                "details": f"QR token sharing detected across devices in session {session_id}",
-            }
-        )
-        logger.event("PROXY_SUSPENSION", result="ENFORCED", student_id=student_id, session_id=session_id)
-    except Exception as e:
-        logger.error(
-            "Proxy suspension failed for %s: %s",
-            student_id,
-            e,
-        )
+    raise NotImplementedError("PostgreSQL migration pending")
 
 
 async def _write_attendance_audit_direct(
@@ -998,59 +954,4 @@ async def _write_attendance_audit_direct(
     flags: list[str],
     is_mocked: bool,
 ) -> None:
-    try:
-        from app.core.firebase import SERVER_TIMESTAMP, db
-
-        audit_id = f"{student_id}_{session_id}"
-        record = {
-            "student_id": student_id,
-            "session_id": session_id,
-            "timestamp": SERVER_TIMESTAMP,
-            "device_id": device_fingerprint,
-            "scan_coordinates": {"lat": gps_lat, "lng": gps_lng},
-            "validation_method": "QR_TOTP",
-            "status": "present",
-            "qr_valid": qr_valid,
-            "gps_distance_meters": gps_distance,
-            "gps_valid": gps_valid,
-            "device_match": device_match,
-            "is_mocked": is_mocked,
-            "trust_score": trust_score,
-            "flags": flags,
-            "verified_by": "v2_fast_scan",
-            "recorded_at": SERVER_TIMESTAMP,
-        }
-
-        batch = db.batch()
-        batch.set(
-            db.collection("student_attendance").document(audit_id),
-            record,
-            merge=True,
-        )
-        await batch.commit()
-
-        from app.services.system.websocket_manager import manager
-
-        await manager.broadcast_to_room(
-            f"session_{session_id}",
-            {
-                "type": "ATTENDANCE_MARKED",
-                "student_id": student_id,
-                "status": "PRESENT",
-                "trust_score": trust_score,
-                "recorded_at": datetime.now(UTC).isoformat(),
-            },
-        )
-        logger.debug(
-            "Audit written: %s in session %s (trust=%d)",
-            student_id,
-            session_id,
-            trust_score,
-        )
-    except Exception as e:
-        logger.error(
-            "Failed to write audit for %s/%s: %s",
-            student_id,
-            session_id,
-            e,
-        )
+    raise NotImplementedError("PostgreSQL migration pending")

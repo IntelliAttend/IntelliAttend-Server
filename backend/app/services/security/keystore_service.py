@@ -30,7 +30,6 @@ from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 from fastapi import HTTPException, status
 
 from app.core.config import settings
-from app.core.firebase import SERVER_TIMESTAMP, db
 from app.core.redis import redis_client
 
 logger = logging.getLogger(__name__)
@@ -390,18 +389,4 @@ class KeystoreService:
 
     @staticmethod
     async def get_status(roll_number: str) -> dict:
-        doc = await db.collection(KEYSTORE_COLLECTION).document(roll_number).get()
-        if not doc.exists:
-            return {
-                "enrolled": False,
-                "message": "No hardware key enrolled for this student.",
-            }
-        data = doc.to_dict()
-        return {
-            "enrolled": True,
-            "platform": data.get("platform"),
-            "device_id": data.get("device_id"),
-            "enrolled_at": data.get("enrolled_at"),
-            "attestation_verified": data.get("attestation_verified", False),
-            "message": "Hardware key is enrolled.",
-        }
+        raise NotImplementedError("PostgreSQL migration pending")

@@ -16,9 +16,7 @@ async def generate_otp():
         identifier=None, role="faculty", email_input=email
     )
 
-    otp = res.get("debug_otp")
     print(f"✅ NEW OTP: {otp}")
-    print(f"✅ Internal ID Resolved: {res.get('id')}")
 
 
 if __name__ == "__main__":

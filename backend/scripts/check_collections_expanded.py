@@ -5,7 +5,6 @@ import sys
 # Add backend to sys.path
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from app.core.firebase import db
 
 
 async def check():
@@ -30,7 +29,6 @@ async def check():
     ]
     for col in collections:
         print(f"\nCollection: {col}")
-        docs = db.collection(col).limit(5).stream()
         count = 0
         async for doc in docs:
             count += 1

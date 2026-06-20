@@ -6,7 +6,6 @@ from datetime import datetime
 # Add the backend directory to sys.path
 sys.path.append(os.path.join(os.getcwd(), "backend"))
 
-from app.core.firebase import db
 from app.core.config import settings
 
 async def seed_timetable():
@@ -66,14 +65,11 @@ async def seed_timetable():
         },
     ]
 
-    collection = db.collection("timetable_slots")
     
     # Clear existing (optional, but good for clean seeding)
     # Note: For production we would be careful, but this is a seed script.
     
     for slot in slots:
-        doc_ref = collection.document()
-        await doc_ref.set(slot)
         print(f"  ✅ Created slot: {slot['subject_name']} ({slot['day_of_week']} {slot['start_time']})")
 
 async def seed_rooms():
@@ -115,11 +111,9 @@ async def seed_rooms():
         }
     ]
 
-    collection = db.collection("rooms")
     
     for room in rooms:
         doc_id = room.pop("id")
-        await collection.document(doc_id).set(room)
         print(f"  ✅ Created room: {doc_id} ({room['room_name']})")
 
 async def main():

@@ -6,7 +6,6 @@ from datetime import datetime
 # Add project root to path
 sys.path.append(os.getcwd())
 
-from app.core.firebase import db
 
 
 async def surgical_reset():
@@ -20,9 +19,6 @@ async def surgical_reset():
         print(f"\n⚡ Cleaning ID: {doc_id}")
 
         # 1. Delete from 'users' collection (Complete Auth Wipe)
-        user_ref = db.collection("users").document(doc_id)
-        if (await user_ref.get()).exists:
-            await user_ref.delete()
             print("   🗑️ Deleted Auth record from 'users'")
 
         # 2. Reset Profile Collections (Students/Faculty)
@@ -30,8 +26,6 @@ async def surgical_reset():
         # This allows them to re-register as if they were just imported.
         profile_collections = ["students", "faculty"]
         for coll_name in profile_collections:
-            profile_ref = db.collection(coll_name).document(doc_id)
-            profile_doc = await profile_ref.get()
 
             if profile_doc.exists:
                 # WIPE EVERY TRACE of previous registration/passwords
@@ -60,13 +54,9 @@ async def surgical_reset():
                 }
 
                 # Use update() to preserve academic/personal data
-                await profile_ref.update(wipe_payload)
                 print(f"   ✅ Profile Reset in '{coll_name}' (Password & Device purged)")
 
         # 3. Cleanup OTPs
-        otp_query = db.collection("otps").where("identifier", "==", doc_id)
-        async for doc in otp_query.stream():
-            await doc.reference.delete()
         print("   🗑️ OTP History Purged")
 
         # 4. Cleanup Blacklisted Tokens (optional but good)

@@ -3,7 +3,8 @@ import logging
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 
 from app.core.limiter import get_ip_key, limiter
-from app.core.security import get_current_board
+from app.core.security import role_checker
+from app.schemas.auth_schema import UserProfile
 from app.schemas.device_schema import (
     DeviceLoginResponse,
     DeviceVerifyOTPRequest,
@@ -17,7 +18,7 @@ logger = logging.getLogger(__name__)
 
 
 @router.post("/register/login", response_model=DeviceLoginResponse)
-async def ignition_login(board_data: dict = Depends(get_current_board)):
+async def ignition_login(current_user: UserProfile = Depends(role_checker(["board"]))):
     """
     Step 1: Ignition Login.
     SmartBoard authenticates with Firebase Auth directly (email + password),
@@ -25,6 +26,9 @@ async def ignition_login(board_data: dict = Depends(get_current_board)):
     Server verifies the token, checks registration status,
     and triggers OTP to IT Admin if not registered.
     """
+    board_id = current_user.board_id or current_user.id
+
+    board_data = {"board_id": board_id, "id": current_user.id}
     return await AccountableDeviceService.authenticate_board(board_data)
 
 
@@ -40,13 +44,13 @@ async def verify_board_otp(
 @router.post("/register/complete")
 async def complete_hardware_binding(
     request: DeviceRegisterCompleteRequest,
-    board_data: dict = Depends(get_current_board)
+    current_user: UserProfile = Depends(role_checker(["board"]))
 ):
     """
     Step 3: Hardware Binding with comprehensive device specs.
     Validates smart_board_id in body matches authenticated board from Firebase token.
     """
-    board_id = board_data.get("board_id") or board_data.get("id")
+    board_id = current_user.board_id or current_user.id
     if request.smart_board_id != board_id:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
@@ -62,10 +66,10 @@ async def complete_hardware_binding(
 @router.post("/heartbeat")
 async def device_heartbeat(
     request: DeviceHeartbeatRequest,
-    board_data: dict = Depends(get_current_board)
+    current_user: UserProfile = Depends(role_checker(["board"]))
 ):
     """Phase 4: Operational Maintenance (Heartbeats)."""
-    board_id = board_data.get("board_id") or board_data.get("id")
+    board_id = current_user.board_id or current_user.id
     return await AccountableDeviceService.record_heartbeat(
         board_id=board_id,
         heartbeat=request

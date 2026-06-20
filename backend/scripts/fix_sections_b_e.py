@@ -22,8 +22,6 @@ import sys
 import os
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from app.core.firebase import db
-from google.cloud.firestore import FieldFilter
 
 # ============================================================
 # Canonical subjects (9 subjects shared across all sections)
@@ -161,35 +159,26 @@ def make_slots(section_id, classroom, weekly_schedule, subject_to_faculty):
 
 async def upsert_faculty(faculty_list):
     for fac in faculty_list:
-        ref = db.collection("faculties").document(fac["id"])
-        doc = await ref.get()
         data = {
             "email": fac["email"],
             "name": fac["name"],
             "department": fac["department"],
             "designation": fac["designation"],
             "subjects_assigned": fac["subjects"],
-            "is_registered": doc.exists and doc.to_dict().get("is_registered", False),
             "account_status": "ACTIVE",
             "role": "faculty",
         }
-        if fac.get("contact"):
             data["contact"] = fac["contact"]
-        await ref.set(data, merge=True)
 
 
 async def fix_section(section_id, classroom, faculty_list, weekly, subject_to_faculty, label):
     print(f"\n--- Fixing {label} ({section_id}) ---")
     
     # Delete old slots
-    old = await db.collection("timetable_slots").where(
-        filter=FieldFilter("section_id", "==", section_id)
-    ).get()
     print(f"  Deleting {len(old)} old slots...")
     if old:
         batch = db.batch()
         for doc in old:
-            batch.delete(doc.reference)
         await batch.commit()
 
     # Upsert faculty
@@ -200,24 +189,13 @@ async def fix_section(section_id, classroom, faculty_list, weekly, subject_to_fa
     slots = make_slots(section_id, classroom, weekly, subject_to_faculty)
     batch = db.batch()
     for s in slots:
-        ref = db.collection("timetable_slots").document(s["slot_id"])
-        batch.set(ref, s)
     await batch.commit()
     print(f"  ✅ Created {len(slots)} new slots")
 
     # Verify
-    total = await db.collection("timetable_slots").where(
-        filter=FieldFilter("section_id", "==", section_id)
-    ).count().get()
     print(f"  Verified: {total[0][0].value} slots")
 
     for day in ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"]:
-        day_slots = await db.collection("timetable_slots").where(
-            filter=FieldFilter("section_id", "==", section_id)
-        ).where(
-            filter=FieldFilter("day_of_week", "==", day)
-        ).get()
-        day_slots.sort(key=lambda s: s.to_dict().get("period", 0))
         parts = []
         for s in day_slots:
             d = s.to_dict()
@@ -228,7 +206,6 @@ async def fix_section(section_id, classroom, faculty_list, weekly, subject_to_fa
 
 async def cleanup_non_canonical_subjects():
     print("\n--- Cleaning up non-canonical subjects ---")
-    all_docs = await db.collection("subjects").get()
     to_delete = []
     for doc in all_docs:
         if doc.id not in CANONICAL_CODES:
@@ -237,7 +214,6 @@ async def cleanup_non_canonical_subjects():
     if to_delete:
         batch = db.batch()
         for doc_id in to_delete:
-            batch.delete(db.collection("subjects").document(doc_id))
         await batch.commit()
         print(f"  Deleted {len(to_delete)} non-canonical subjects: {to_delete}")
     else:
@@ -253,8 +229,6 @@ async def main():
     print("\n[1] Ensuring canonical subjects exist...")
     batch = db.batch()
     for subj in CANONICAL_SUBJECTS:
-        ref = db.collection("subjects").document(subj["id"])
-        batch.set(ref, subj)
     await batch.commit()
     print(f"  ✅ {len(CANONICAL_SUBJECTS)} canonical subjects upserted")
 
@@ -278,12 +252,6 @@ async def main():
         ("CSE-AIML-D_2025", "D"),
         ("CSE-AIML-E_2025", "E"),
     ]:
-        total = await db.collection("timetable_slots").where(
-            filter=FieldFilter("section_id", "==", sec_id)
-        ).count().get()
-        docs = await db.collection("timetable_slots").where(
-            filter=FieldFilter("section_id", "==", sec_id)
-        ).get()
         codes = set(d.to_dict()["subject_id"] for d in docs)
         non_canonical = codes - CANONICAL_CODES
         status = "✅ CANONICAL" if not non_canonical else f"⚠️ NON-CANONICAL: {non_canonical}"

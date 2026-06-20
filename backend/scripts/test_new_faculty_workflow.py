@@ -6,7 +6,6 @@ from datetime import datetime
 # Add project root to path
 sys.path.append(os.getcwd())
 
-from app.core.firebase import db
 from app.services.registration_service import RegistrationService
 from app.services.session_service import SessionService
 
@@ -22,7 +21,6 @@ async def run_full_faculty_test():
         # STEP 0: PRE-REQUISITE - Create Faculty Profile in 'faculty' collection
         # (In real world, this is done by Admin via CSV/Portal)
         print(f"\n[Step 0] Pre-seeding faculty profile for {faculty_id}...")
-        await db.collection("faculty").document(faculty_id).set(
             {
                 "id": faculty_id,
                 "name": "Test Faculty 99",
@@ -37,7 +35,6 @@ async def run_full_faculty_test():
         # STEP 1: INITIATE REGISTRATION (Python Server)
         print(f"\n[Step 1] Mobile App: Initiating registration for {faculty_id}...")
         res1 = await RegistrationService.initiate_registration(faculty_id, role="faculty")
-        otp = res1.get("debug_otp")
         print(f"✅ OTP Generated: {otp}")
 
         # STEP 2: VERIFY PIN (Python Server)
@@ -85,12 +82,9 @@ async def run_full_faculty_test():
             faculty_id=faculty_id, course_id=course_id, device_id=device_info["device_id"]
         )
 
-        session_id = session_res.get("session_id")
-        board_otp = session_res.get("otp")
 
         print(f"✅ Session Created: {session_id}")
         print(f"🔥 SMARTBOARD OTP: {board_otp}")
-        print(f"⏳ Expires in: {session_res.get('seconds_remaining')} seconds")
 
         print("\n" + "=" * 60)
         print(f"🏆 WORKFLOW SUCCESSFUL: {faculty_id} registered and generated OTP!")

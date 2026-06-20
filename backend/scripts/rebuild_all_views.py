@@ -12,7 +12,6 @@ import sys
 # Setup path
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from app.core.firebase import db
 from app.core.redis import close_redis, init_redis
 from app.services.faculty_service import FacultyService
 
@@ -26,7 +25,6 @@ async def main():
     print("📀 Starting Global Timetable View Rebuild...")
 
     # 1. Fetch all faculty IDs from 'faculty' collection
-    faculty_docs = db.collection("faculty").stream()
     faculty_ids = []
     async for doc in faculty_docs:
         faculty_ids.append(doc.id)

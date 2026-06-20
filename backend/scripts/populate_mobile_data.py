@@ -7,7 +7,6 @@ from datetime import datetime, timedelta
 # Add project root to path
 sys.path.append(os.getcwd())
 
-from app.core.firebase import db
 
 
 async def populate_mobile_requirements():
@@ -23,7 +22,6 @@ async def populate_mobile_requirements():
             date = (datetime.now() - timedelta(days=i)).strftime("%Y-%m-%d")
             history.append({"date": date, "count": random.randint(30, 55)})
 
-        await db.collection("faculty_stats").document(fid).set(
             {
                 "faculty_id": fid,
                 "live_present_count": 0,
@@ -38,20 +36,15 @@ async def populate_mobile_requirements():
 
     # 2. COURSES (from subjects)
     print("📚 Populating 'courses' from 'subjects'...")
-    async for sub_doc in db.collection("subjects").stream():
         s_data = sub_doc.to_dict()
         course_id = sub_doc.id
 
         # Link to FAC03 for testing
-        await db.collection("courses").document(course_id).set(
             {
-                "course_code": s_data.get("subject_code"),
-                "course_name": s_data.get("subject_name"),
                 "faculty_email": "fac03@mrcet.ac.in",  # Link to our test faculty
                 "total_students": random.randint(50, 70),
                 "materials_count": random.randint(5, 15),
                 "syllabus_progress": 0.45,
-                "department_id": s_data.get("department_id"),
                 "updated_at": datetime.utcnow(),
             },
             merge=True,
@@ -66,12 +59,8 @@ async def populate_mobile_requirements():
 
     for sid in students_to_enroll:
         # Fetch student name
-        s_doc = await db.collection("students").document(sid).get()
-        s_name = s_doc.to_dict().get("name") if s_doc.exists else "Unknown"
 
-        await db.collection("course_enrollments").document(course_id).collection(
             "students"
-        ).document(sid).set(
             {
                 "student_name": s_name,
                 "roll_number": sid,

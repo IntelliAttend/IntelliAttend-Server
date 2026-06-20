@@ -6,7 +6,6 @@ from datetime import datetime, timezone
 # Add project root to path
 sys.path.append(os.getcwd())
 
-from app.core.firebase import db
 
 
 async def assign_classes_today():
@@ -60,11 +59,8 @@ async def assign_classes_today():
         course_id = f"COURSE_{subject_id}_{faculty_id}"
 
         # 1. Ensure Subject exists
-        subject_ref = db.collection("subjects").document(subject_id)
-        subject_doc = await subject_ref.get()
         if not subject_doc.exists:
             print(f"✨ Creating subject '{subject_id}'...")
-            await subject_ref.set(
                 {
                     "code": subject_id,
                     "name": cls["name"],
@@ -73,11 +69,8 @@ async def assign_classes_today():
             )
 
         # 2. Ensure Course exists
-        course_ref = db.collection("courses").document(course_id)
-        course_doc = await course_ref.get()
         if not course_doc.exists:
             print(f"✨ Creating course {course_id}...")
-            await course_ref.set(
                 {
                     "id": course_id,
                     "name": cls["name"],
@@ -93,7 +86,6 @@ async def assign_classes_today():
 
         # 3. Add Timetable Slot
         slot_id = f"slot_{subject_id.lower()}_{day_of_week.lower()}_{faculty_id}"
-        slot_ref = db.collection("timetable_slots").document(slot_id)
 
         slot_data = {
             "slot_number": cls["slot"],
@@ -110,7 +102,6 @@ async def assign_classes_today():
             "updated_at": datetime.now(timezone.utc),
         }
 
-        await slot_ref.set(slot_data)
         print(f"✅ Assigned {cls['name']} ({cls['start']} - {cls['end']})")
 
     print("\n🏁 All classes assigned successfully.")

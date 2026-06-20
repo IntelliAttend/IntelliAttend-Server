@@ -14,7 +14,6 @@ import requests
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from app.core.config import settings
-from app.core.firebase import db, initialize_firebase
 from app.core.security import get_password_hash
 
 API_BASE = "http://localhost:8000/api/v1"
@@ -36,8 +35,6 @@ async def setup_test_data():
 
     # 2. Create User record for login
     # For students, we ensure roll_number is present
-    user_ref = db.collection("users").document(student_email)
-    await user_ref.set(
         {
             "id": student_email,
             "email": student_email,
@@ -50,8 +47,6 @@ async def setup_test_data():
     print(f"✅ User record created for {student_email} with roll_number {student_id}")
 
     # 3. Create Student record (Indexed by roll number)
-    student_ref = db.collection("students").document(student_id)
-    await student_ref.set(
         {
             "student_id": student_id,
             "name": "Balaseetharamanjaneyulu",
@@ -66,8 +61,6 @@ async def setup_test_data():
 
     # 4. Create an active session
     session_id = "test_session_attendance"
-    session_ref = db.collection("sessions").document(session_id)
-    await session_ref.set(
         {
             "session_id": session_id,
             "section_id": "ci_2025_a",
@@ -121,12 +114,9 @@ async def run_test():
         import jose.jwt
 
         payload = jose.jwt.get_unverified_claims(token)
-        print(f"ℹ️ Token Subject (sub): {payload.get('sub')}")
-        if payload.get("sub") == student_id:
             print("✅ Token 'sub' correctly matches Roll Number")
         else:
             print(
-                f"❌ Token 'sub' ({payload.get('sub')}) does NOT match Roll Number ({student_id})"
             )
 
     except Exception as e:

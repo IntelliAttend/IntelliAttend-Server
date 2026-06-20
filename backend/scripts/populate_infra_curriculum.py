@@ -6,7 +6,6 @@ from datetime import datetime
 # Add project root to path
 sys.path.append(os.getcwd())
 
-from app.core.firebase import db
 
 ORG_DATA = {
     "infrastructure": {
@@ -86,7 +85,6 @@ async def run():
     # 1. Labs (Classrooms)
     for lab in ORG_DATA["infrastructure"]["laboratories"]:
         room_id = f"room_{lab['room_id']}"
-        await db.collection("classrooms").document(room_id).set(
             {
                 "classroom_id": room_id,
                 "room_number": lab["room_id"],
@@ -106,7 +104,6 @@ async def run():
 
     # 2. Subjects (Curriculum)
     for subject in ORG_DATA["curriculum"]:
-        await db.collection("subjects").document(subject["course_code"]).set(
             {
                 "subject_id": subject["course_code"],
                 "subject_code": subject["course_code"],
@@ -124,7 +121,6 @@ async def run():
     year_2_sections = ["A", "B"]
     for sec in year_2_sections:
         sec_id = f"ci_2026_{sec.lower()}"
-        await db.collection("sections").document(sec_id).set(
             {
                 "section_id": sec_id,
                 "section_name": f"CSE_AIML_{sec}_Y2",
@@ -164,7 +160,6 @@ async def run():
             "faculty_id": "faculty_tbd",
             "created_at": datetime.now(),
         }
-        await db.collection("timetable_slots").document(sch["schedule_id"]).set(slot_data)
         print(f"🗓️ Prepared Schedule: {sch['schedule_id']} for {internal_sec_id}")
 
 

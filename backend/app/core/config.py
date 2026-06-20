@@ -73,6 +73,12 @@ class Settings(BaseSettings):
     
     # Email
     EMAIL_ENABLED: bool = False
+    OTP_DEBUG_EMAIL: str = ""
+
+    # Version Check
+    MINIMUM_REQUIRED_VERSION: str = "1.0.0"
+    LATEST_VERSION: str = "1.0.0"
+    APK_DOWNLOAD_URL: str | None = None
 
     # SMTP
     SMTP_HOST: str = ""

@@ -90,7 +90,6 @@ class TokenValidator:
 
         # Fallback to Firestore (Slow Path)
         try:
-            from app.core.firebase import db
 
             session_ref = db.collection("sessions").document(session_id)
             doc = await session_ref.get()

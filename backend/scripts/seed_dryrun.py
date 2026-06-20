@@ -33,7 +33,6 @@ sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import firebase_admin
 from firebase_admin import firestore
 
-from app.core.firebase import initialize_firebase
 
 parser = argparse.ArgumentParser(description="Seed dry-run data for CI-301")
 parser.add_argument(
@@ -46,11 +45,8 @@ args = parser.parse_args()
 if not firebase_admin._apps:
     initialize_firebase()
 
-db = firestore.client()
-TS = firestore.SERVER_TIMESTAMP
 
 print("🌱 Seeding institutions/mrcet_001 ...")
-db.collection("institutions").document("mrcet_001").set(
     {
         "institution_id": "mrcet_001",
         "name": "Malla Reddy College of Engineering & Technology",
@@ -60,7 +56,6 @@ db.collection("institutions").document("mrcet_001").set(
 )
 
 print("🌱 Seeding departments/dept_cse_001 ...")
-db.collection("departments").document("dept_cse_001").set(
     {
         "department_id": "dept_cse_001",
         "institution_id": "mrcet_001",
@@ -70,7 +65,6 @@ db.collection("departments").document("dept_cse_001").set(
 )
 
 print("🌱 Seeding faculty/faculty_test_prof ...")
-db.collection("faculties").document("faculty_test_prof").set(
     {
         "faculty_id": "faculty_test_prof",
         "name": "Prof. Test Faculty",
@@ -83,7 +77,6 @@ db.collection("faculties").document("faculty_test_prof").set(
 )
 
 print("🌱 Seeding subjects/CS_ML_301 ...")
-db.collection("subjects").document("CS_ML_301").set(
     {
         "subject_id": "CS_ML_301",
         # Both pairs written because student.py:301 reads subject_name/subject_code
@@ -101,7 +94,6 @@ db.collection("subjects").document("CS_ML_301").set(
 )
 
 print("🌱 Seeding classrooms/CI_301 ...")
-db.collection("classrooms").document("CI_301").set(
     {
         "classroom_id": "CI_301",
         "room_id": "CI_301",
@@ -121,7 +113,6 @@ db.collection("classrooms").document("CI_301").set(
 )
 
 print("🌱 Seeding sections/CSE_A_2025 ...")
-db.collection("sections").document("CSE_A_2025").set(
     {
         "section_id": "CSE_A_2025",
         "department_id": "dept_cse_001",
@@ -142,7 +133,6 @@ students = [
     ("23N31A6603", "Test Student Three (No Biometrics)"),
 ]
 for roll, name in students:
-    db.collection("students").document(roll).set(
         {
             "student_id": roll,
             "roll_number": roll,
@@ -163,7 +153,6 @@ print("🌱 Seeding timetable_slots — Monday 10:00 ML in CI-301 ...")
 #   day_of_week  (NOT day)
 #   classroom_id (NOT room_number)
 #   start_time   in "HH:mm" 24-hour string
-db.collection("timetable_slots").add(
     {
         "section_id": "CSE_A_2025",
         "day_of_week": "Monday",

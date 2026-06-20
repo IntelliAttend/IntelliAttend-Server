@@ -49,7 +49,6 @@ async def test_flow():
 
         # 3. Resume Flow Test
         logger.info("Step 3: Testing Resume Flow...")
-        resume_resp = await client.get(f"{BASE_URL}/sessions/active/{room_id}")
         if resume_resp.status_code == 200:
             logger.info("✅ Resume Flow Successful")
         else:

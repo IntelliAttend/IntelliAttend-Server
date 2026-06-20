@@ -1,19 +1,19 @@
 """
-Broadcast Helper — standardized ATTENDANCE_MARKED WebSocket payload builder.
+Broadcast Helper — standardized WebSocket event payload builders.
 
-Every attendance source (QR scan, board RFID, faculty manual) converges
-on the same broadcast payload. This helper ensures:
+Every attendance source converges on the same event format.
+Events are categorised by destination room type:
 
-  1. student_email is always resolved (the board's seat-map key)
-  2. All field names are consistent (snake_case)
-  3. A single place to change the broadcast format
+  section:*     → lifecycle announcements (session_preparing, attendance_open, etc.)
+  attendance:*  → live monitoring (student_verified, count_update, attendance_updated)
+  user:*        → private student notifications (attendance_success, attendance_rejected)
+  faculty:*     → private faculty notifications (smartboard_disconnected, export_ready)
 """
 
 import logging
 from datetime import UTC, datetime
 from typing import Any
 
-from app.core.firebase import db
 
 logger = logging.getLogger(__name__)
 
@@ -21,38 +21,104 @@ _EMAIL_CACHE: dict[str, str | None] = {}
 
 
 async def resolve_student_email(student_id: str) -> str:
-    """Resolve any student identifier to a normalized email.
-
-    The SmartBoard's seat map is keyed by email (lowercased, trimmed).
-    If student_id is already an email, use it directly.
-    Otherwise look up the student's email from Firestore.
-
-    Results are cached briefly to avoid repeated Firestore reads
-    for the same student within a session.
+    """Resolve a student ID to email.
+    Falls back to student_id if lookup fails.
     """
-    lower_id = student_id.strip().lower()
-    if "@" in lower_id:
-        return lower_id
+    if student_id in _EMAIL_CACHE:
+        return _EMAIL_CACHE[student_id] or student_id
 
-    cached = _EMAIL_CACHE.get(lower_id)
-    if cached is not None:
-        return cached
-
-    email = student_id
     try:
-        user_doc = await db.collection("users").document(student_id).get()
-        if user_doc.exists:
-            email = user_doc.to_dict().get("email", student_id)
-        else:
-            stud_doc = await db.collection("students").document(student_id).get()
-            if stud_doc.exists:
-                email = stud_doc.to_dict().get("email", student_id)
-        _EMAIL_CACHE[lower_id] = email
-    except Exception as e:
-        logger.warning("Failed to resolve email for %s: %s", student_id, e)
+        from app.repositories.user_repository import UserRepository
+        repo = UserRepository()
+        user = await repo.get_by_id(student_id)
+        email = (user.get("email") or student_id) if user else student_id
+        _EMAIL_CACHE[student_id] = email
+        return email
+    except Exception:
+        _EMAIL_CACHE[student_id] = None
+        return student_id
 
-    return (email or student_id).strip().lower()
 
+def clear_email_cache():
+    _EMAIL_CACHE.clear()
+
+
+def build_student_verified_payload(
+    student_id: str,
+    student_name: str = "",
+    source: str = "qr",
+) -> dict[str, Any]:
+    return {
+        "event": "student_verified",
+        "roll": student_id,
+        "name": student_name,
+        "source": source,
+    }
+
+
+def build_attendance_updated_payload(
+    student_id: str,
+    student_name: str = "",
+    source: str = "manual",
+) -> dict[str, Any]:
+    return {
+        "event": "attendance_updated",
+        "roll": student_id,
+        "name": student_name,
+        "source": source,
+    }
+
+
+def build_count_update_payload(
+    present: int,
+    absent: int,
+    pending: int,
+) -> dict[str, Any]:
+    return {
+        "event": "count_update",
+        "present": present,
+        "absent": absent,
+        "pending": pending,
+    }
+
+
+def build_attendance_success_payload() -> dict[str, Any]:
+    return {"event": "attendance_success"}
+
+
+def build_attendance_rejected_payload(reason: str) -> dict[str, Any]:
+    return {"event": "attendance_rejected", "reason": reason}
+
+
+def build_section_event(event: str, **kwargs) -> dict[str, Any]:
+    payload = {"event": event}
+    payload.update(kwargs)
+    return payload
+
+
+def build_session_state_payload(
+    status: str,
+    smartboard: str = "offline",
+    session_id: str = "",
+) -> dict[str, Any]:
+    return {
+        "event": "session_state",
+        "status": status,
+        "smartboard": smartboard,
+        "session_id": session_id,
+        "timestamp": datetime.now(UTC).isoformat(),
+    }
+
+
+def build_smartboard_disconnected_payload() -> dict[str, Any]:
+    return {"event": "smartboard_disconnected"}
+
+
+def build_export_ready_payload(session_id: str) -> dict[str, Any]:
+    return {"event": "export_ready", "session_id": session_id}
+
+
+# ── Deprecated backward-compat aliases ────────────────────────────────
 
 def build_broadcast_payload(
     student_id: str,
@@ -62,11 +128,6 @@ def build_broadcast_payload(
     student_name: str | None = None,
     marked_by: str = "qr_scan",
 ) -> dict[str, Any]:
-    """Build a standardized ATTENDANCE_MARKED payload.
-
-    All fields are snake_case. The board should read student_email for
-    seat-map lookup and may fall back to student_id for backward compat.
-    """
     return {
         "type": "ATTENDANCE_MARKED",
         "student_id": student_id,
@@ -85,7 +146,6 @@ def build_full_state_sync_payload(
     total_students: int,
     present_students: list[dict[str, Any]],
 ) -> dict[str, Any]:
-    """Build a standardized full_state_sync payload."""
     return {
         "type": "full_state_sync",
         "session_id": session_id,

@@ -149,7 +149,6 @@ def initialize_firebase(env: str) -> None:
         logging.info("Firebase already initialized, skipping.")
         return
 
-    cred_path = os.environ.get("GOOGLE_APPLICATION_CREDENTIALS")
     if not cred_path:
         candidates = [
             PROJECT_ROOT.parent / "config" / "serviceAccountKey.json",
@@ -177,8 +176,6 @@ def initialize_firebase(env: str) -> None:
 
 def fetch_users_needing_import(db) -> list[dict]:
     """Fetch all users from Firestore that need migration."""
-    users_ref = db.collection("users")
-    docs = users_ref.stream()
 
     users = []
     for doc in docs:
@@ -204,9 +201,6 @@ def process_users(users: list[dict], dry_run: bool = False) -> ImportStats:
     for user in users:
         stats.total_scanned += 1
         doc_id = user["_doc_id"]
-        email = user.get("email", "")
-        password_hash = user.get("password_hash", "")
-        firebase_uid = user.get("firebase_uid")
 
         if not email:
             stats.skipped_no_email += 1
@@ -231,8 +225,6 @@ def process_users(users: list[dict], dry_run: bool = False) -> ImportStats:
         import_records.append({
             "doc_id": doc_id,
             "email": email,
-            "display_name": user.get("name", ""),
-            "role": user.get("role", "student"),
             "rounds": parsed["rounds"],
             "salt_bytes": parsed["salt_bytes"],
             "hash_bytes": parsed["hash_bytes"],
@@ -314,7 +306,6 @@ def import_batch(batch: list[dict]) -> list[dict]:
     # recorded, even though Firebase actually imported every user.
     error_indices: set[int] = set()
     for err in result.errors:
-        error_indices.add(err.index)
         try:
             email = records[err.index].email
         except (IndexError, AttributeError):
@@ -338,7 +329,6 @@ def backfill_firestore(records: list[dict]) -> int:
       - Set firebase_uid
       - Delete password_hash (Firebase Auth is now the source of truth)
     """
-    db = firestore.client()
     success_count = 0
 
     for rec in records:
@@ -346,11 +336,8 @@ def backfill_firestore(records: list[dict]) -> int:
         doc_id = rec["doc_id"]
 
         try:
-            db.collection("users").document(doc_id).update({
                 "firebase_uid": uid,
-                "password_hash": firestore.DELETE_FIELD,
                 "migrated_to_firebase_auth": True,
-                "migration_timestamp": firestore.SERVER_TIMESTAMP,
             })
             success_count += 1
         except Exception as e:
@@ -376,7 +363,6 @@ def main():
 
     initialize_firebase(args.env)
 
-    db = firestore.client()
     print(f"Fetching users from Firestore...")
     users = fetch_users_needing_import(db)
     print(f"Found {len(users)} user documents in Firestore.")

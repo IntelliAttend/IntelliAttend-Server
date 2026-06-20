@@ -33,10 +33,6 @@ async def main():
             continue
 
         # Count data returned
-        schedule = result.get("weekly_schedule", [])
-        total_classes = sum(len(d.get("classes", [])) for d in schedule)
-        cohorts = result.get("cohorts", [])
-        adhoc = result.get("adhoc_sessions", [])
 
         tag = "(cold start)" if i == 0 else ""
         print(

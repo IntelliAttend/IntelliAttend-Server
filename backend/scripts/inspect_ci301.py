@@ -5,12 +5,9 @@ import sys
 # Add backend to sys.path
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from app.core.firebase import db
 
 
 async def check():
-    doc = await db.collection("rooms").document("CI-301").get()
-    # Convert SERVER_TIMESTAMP or other non-serializable objects
     data = doc.to_dict()
     for k, v in data.items():
         if hasattr(v, "isoformat"):

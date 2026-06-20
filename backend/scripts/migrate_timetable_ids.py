@@ -18,22 +18,18 @@ async def migrate_timetable():
     logger.info("🚀 Starting Timetable ID migration...")
 
     # 1. Fetch current faculty mapping
-    fac_docs = await db.collection("faculty").get()
     fac_mapping = {}  # Name (normalized) -> FAC ID
     for doc in fac_docs:
         data = doc.to_dict()
-        name = data.get("name", "").lower().replace(".", "").replace(" ", "")
         fac_mapping[name] = doc.id
 
     logger.info(f"📋 Loaded {len(fac_mapping)} standardized faculty mappings.")
 
     # 2. Fetch all timetable slots
-    slots = await db.collection("timetable_slots").get()
     updated_count = 0
 
     for slot in slots:
         data = slot.to_dict()
-        old_ids = data.get("faculty_ids", [])
         new_ids = []
         changed = False
 
@@ -68,7 +64,6 @@ async def migrate_timetable():
             if "faculty_id" in data:
                 update_data["faculty_id"] = new_ids[0] if new_ids else data["faculty_id"]
 
-            await db.collection("timetable_slots").document(slot.id).update(update_data)
             updated_count += 1
 
     logger.info(f"🏁 TIMETABLE MIGRATION COMPLETE. Updated {updated_count} slots.")

@@ -440,7 +440,7 @@ Faculty Tap: marked_by: "manual_faculty"  → seat turns GREEN
 
 | v2 Reference | Actual Server Endpoint |
 |---|---|
-| `POST /session/attendance/record-live` | `POST /api/v2/attendance/scan` |
+| ~~`POST /session/attendance/record-live`~~ | ~~`POST /api/v2/attendance/scan`~~ |
 | `GET /students?section_id=...` | `GET /api/v1/student/section/{sectionId}` |
 | `POST /sync/vault` | `POST /api/v1/session/sync/vault` |
 

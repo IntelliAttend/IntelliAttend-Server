@@ -75,7 +75,6 @@ class AuditWorker:
         student_id = payload.get("student_id", "UNKNOWN")
 
         try:
-            from app.core.firebase import SERVER_TIMESTAMP, db
 
             audit_id = f"{student_id}_{session_id}"
             record = {
@@ -106,7 +105,6 @@ class AuditWorker:
                 merge=True,
             )
 
-            # 2. Sentinel live UI subcollection — wakes up the Firestore listener
             # REMOVED for cost optimization (P0). Using WebSocket broadcast instead.
             # batch.set(...)
 
@@ -118,16 +116,13 @@ class AuditWorker:
             # Real-time UI notification via WebSocket (Zero-Cost)
             try:
                 from app.services.system.websocket_manager import manager
-                await manager.broadcast_to_room(
-                    room_id=f"session_{session_id}",
-                    message={
-                        "type": "ATTENDANCE_MARKED",
-                        "student_id": student_id,
-                        "status": "PRESENT",
-                        "trust_score": payload.get("trust_score", 0),
-                        "recorded_at": datetime.now(UTC).isoformat(),
-                    }
+                from app.services.system.broadcast_helper import build_student_verified_payload
+                verified_payload = build_student_verified_payload(
+                    student_id=student_id,
+                    student_name=payload.get("student_name", ""),
+                    source="qr",
                 )
+                await manager.broadcast_to_attendance(session_id, verified_payload)
             except Exception as e:
                 logger.warning("WebSocket broadcast failed in worker for %s: %s", student_id, e)
 

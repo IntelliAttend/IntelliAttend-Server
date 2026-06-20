@@ -5,7 +5,6 @@ import sys
 # Add project root to path
 sys.path.append(os.getcwd())
 
-from app.core.firebase import auth
 
 
 def check_by_email():

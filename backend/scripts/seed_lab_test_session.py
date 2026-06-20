@@ -15,7 +15,6 @@ import time
 # Add backend to path
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "backend")))
 
-from app.core.firebase import db
 from app.core.redis import get_redis
 
 async def seed_lab_session():
@@ -59,7 +58,6 @@ async def seed_lab_session():
             "radius_meters": 5000, # Large radius for remote testing
         }
     }
-    await db.collection("sessions").document(session_id).set(session_data)
     print("✅ Firestore session record created.")
 
     # 2. Redis Injection
@@ -74,7 +72,6 @@ async def seed_lab_session():
     })
     
     # v7 Reverse Index
-    await redis.set(f"v7:sid_hash:{sid_hash_hex}", session_id, ex=86400)
     print("✅ Redis keys injected (TTL 24h).")
     
     print("\n🚀 Ready for Lab Hardware Test.")

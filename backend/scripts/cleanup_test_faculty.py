@@ -5,9 +5,7 @@ import sys
 # Add project root to path
 sys.path.append(os.getcwd())
 
-from google.cloud.firestore import FieldFilter
 
-from app.core.firebase import db
 
 
 async def cleanup_test_faculty():
@@ -17,23 +15,15 @@ async def cleanup_test_faculty():
 
     try:
         # Delete from 'users' collection
-        user_ref = db.collection("users").document(faculty_id)
-        await user_ref.delete()
         print("✅ Deleted from 'users' collection.")
 
         # Delete from 'faculty' collection
-        faculty_ref = db.collection("faculty").document(faculty_id)
-        await faculty_ref.delete()
         print("✅ Deleted from 'faculty' collection.")
 
         # Delete from 'faculty_attendance' if any
         attendance_query = (
-            db.collection("faculty_attendance")
-            .where(filter=FieldFilter("faculty_id", "==", faculty_id))
-            .stream()
         )
         async for doc in attendance_query:
-            await doc.reference.delete()
         print("✅ Deleted any existing attendance records.")
 
         print("\n✨ Database is now clean for a fresh registration.")

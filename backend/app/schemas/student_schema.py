@@ -85,21 +85,6 @@ class DeviceRegistrationRequest(BaseModel):
     device_id: str
 
 
-class RegistrationInitiateRequest(BaseModel):
-    """Step 1: Initiation with email ONLY (v3.2)"""
-
-    email: EmailStr
-    user_id: str | None = None  # Deprecated in v3.2
-
-
-class RegistrationVerifyRequest(BaseModel):
-    """Step 2: Verification with OTP and email (v3.2)"""
-
-    email: EmailStr
-    otp: str
-    user_id: str | None = None  # Deprecated in v3.2
-
-
 class DeviceInfo(BaseModel):
     device_id: str
     device_fingerprint: str
@@ -114,21 +99,6 @@ class DeviceInfo(BaseModel):
     is_rooted: bool | None = False
     app_version: str | None = None
     firebase_fid: str | None = None
-
-
-class SecurityMetadata(BaseModel):
-    integrity_nonce: str | None = None
-    integrity_token: str | None = None
-
-
-class RegistrationCompleteRequest(BaseModel):
-    """Step 3: Completion with email and device info (v3.2)"""
-
-    email: EmailStr
-    password: str
-    device_info: DeviceInfo
-    user_id: str | None = None  # Deprecated in v3.2
-    security_metadata: SecurityMetadata | None = None
 
 
 class GPSData(BaseModel):
@@ -162,10 +132,6 @@ class AttendanceVerifyRequest(BaseModel):
     student_name: str = Field(..., description="Display name of the student")
     scanned_token: str = Field(..., description="The raw IATT::... token from the QR code")
     grid_index: int = Field(0, description="Optional seat/grid index")
-
-
-class NonceResponse(BaseModel):
-    nonce: str = Field(..., description="Cryptographically random, at least 32 bytes hex-encoded")
 
 
 class ChallengeResponse(BaseModel):

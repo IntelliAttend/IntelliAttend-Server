@@ -32,11 +32,26 @@ class AccountStatus:
     PENDING_REGISTRATION = "PENDING_REGISTRATION"
 
 
-# Session status
 class SessionStatus:
-    ACTIVE = "active"
-    EXPIRED = "expired"
-    COMPLETED = "completed"
+    PREPARING = "PREPARING"
+    READY = "READY"
+    ACTIVE = "ACTIVE"
+    CLOSING = "CLOSING"
+    CLOSED = "CLOSED"
+    ARCHIVED = "ARCHIVED"
+
+    VALID_TRANSITIONS = {
+        PREPARING: [READY],
+        READY: [ACTIVE],
+        ACTIVE: [CLOSING],
+        CLOSING: [CLOSED],
+        CLOSED: [ARCHIVED],
+        ARCHIVED: [],
+    }
+
+    @classmethod
+    def can_transition(cls, current: str, target: str) -> bool:
+        return target in cls.VALID_TRANSITIONS.get(current, [])
 
 
 # QR token configuration

@@ -5,7 +5,6 @@ import sys
 # Add project root to path
 sys.path.append(os.getcwd())
 
-from app.core.firebase import db
 
 # 1. CORRECT SLOT TIMES (24-Hour Format)
 SLOT_TIMES = {
@@ -131,10 +130,7 @@ def slugify(text):
 async def run():
     print("🧹 Cleaning up old timetable slots...")
     # Delete all documents in timetable_slots
-    slots_ref = db.collection("timetable_slots")
-    docs = slots_ref.stream()
     async for doc in docs:
-        await slots_ref.document(doc.id).delete()
     print("✅ Database cleared.")
 
     print("🚀 Populating normalized timetable slots...")
@@ -174,7 +170,6 @@ async def run():
                         "is_lab": False,  # Theory slots
                     }
 
-                    await slots_ref.document(slot_id).set(doc_data)
 
     print("\n📊 Final Summary:")
     print("   Collection: timetable_slots")

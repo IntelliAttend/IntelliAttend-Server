@@ -38,7 +38,6 @@ import time
 from typing import Any
 
 from app.core.config import settings
-from app.core.firebase import db
 from app.core import redis as redis_core
 
 logger = logging.getLogger(__name__)

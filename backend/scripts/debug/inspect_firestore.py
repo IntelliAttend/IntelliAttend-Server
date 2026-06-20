@@ -8,13 +8,11 @@ def inspect_firestore():
     try:
         cred = credentials.Certificate("backend/serviceAccountKey.json")
         firebase_admin.initialize_app(cred)
-        db = firestore.client()
 
         collections = ["ActiveSessions", "classrooms", "students", "student_attendance"]
         schema = {}
 
         for coll_name in collections:
-            docs = list(db.collection(coll_name).limit(1).stream())
             if docs:
                 schema[coll_name] = docs[0].to_dict()
             else:

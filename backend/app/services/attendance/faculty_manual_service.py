@@ -17,7 +17,6 @@ from typing import Any
 
 from fastapi import HTTPException, status
 
-from app.core.firebase import SERVER_TIMESTAMP, db
 from app.repositories.attendance_repository import AttendanceRepository
 
 logger = logging.getLogger(__name__)
@@ -101,24 +100,26 @@ class FacultyManualAttendanceService:
 
         try:
             from app.services.system.broadcast_helper import (
-                build_broadcast_payload,
-                resolve_student_email,
+                build_attendance_updated_payload,
+                build_attendance_success_payload,
+                build_count_update_payload,
             )
             from app.services.system.websocket_manager import manager
 
-            email = await resolve_student_email(student_id)
-            payload = build_broadcast_payload(
+            att_payload = build_attendance_updated_payload(
                 student_id=student_id,
-                student_email=email,
-                student_name=None,
-                status="PRESENT",
-                trust_score=100,
-                marked_by=self.MARKED_BY,
+                student_name="",
+                source=self.MARKED_BY,
             )
-            await manager.broadcast_to_room(
-                room_id=f"session_{session_id}",
-                message=payload,
+            await manager.broadcast_to_attendance(session_id, att_payload)
+
+            success_payload = build_attendance_success_payload()
+            await manager.broadcast_to_user(student_id, success_payload)
+
+            count_payload = build_count_update_payload(
+                present=0, absent=0, pending=0,
             )
+            await manager.broadcast_to_attendance(session_id, count_payload)
         except Exception as e:
             logger.warning("WebSocket broadcast failed for manual mark %s: %s", student_id, e)
 
@@ -229,24 +230,20 @@ class FacultyManualAttendanceService:
 
         try:
             from app.services.system.broadcast_helper import (
-                build_broadcast_payload,
-                resolve_student_email,
+                build_attendance_updated_payload,
+                build_attendance_success_payload,
             )
             from app.services.system.websocket_manager import manager
 
-            email = await resolve_student_email(student_id)
-            payload = build_broadcast_payload(
+            att_payload = build_attendance_updated_payload(
                 student_id=student_id,
-                student_email=email,
-                student_name=None,
-                status="PRESENT",
-                trust_score=90,
-                marked_by=self.CORRECTION_BY,
+                student_name="",
+                source=self.CORRECTION_BY,
             )
-            await manager.broadcast_to_room(
-                room_id=f"session_{session_id}",
-                message=payload,
-            )
+            await manager.broadcast_to_attendance(session_id, att_payload)
+
+            success_payload = build_attendance_success_payload()
+            await manager.broadcast_to_user(student_id, success_payload)
         except Exception as e:
             logger.debug("WS broadcast skipped for correction %s (session may be inactive): %s", student_id, e)
 
@@ -281,32 +278,8 @@ class FacultyManualAttendanceService:
 
     @staticmethod
     async def get_audit_log(session_id: str) -> list[dict[str, Any]]:
-        from google.cloud.firestore_v1.base_query import FieldFilter
-
-        entries = []
-        query = (
-            db.collection("manual_faculty_audit")
-            .where(filter=FieldFilter("session_id", "==", session_id))
-            .order_by("marked_at", direction="DESCENDING")
-        )
-        async for doc in query.stream():
-            data = doc.to_dict()
-            data["audit_id"] = doc.id
-            entries.append(data)
-        return entries
+        raise NotImplementedError("PostgreSQL migration pending")
 
     @staticmethod
     async def get_correction_audit_log(session_id: str) -> list[dict[str, Any]]:
-        from google.cloud.firestore_v1.base_query import FieldFilter
-
-        entries = []
-        query = (
-            db.collection("faculty_correction_audit")
-            .where(filter=FieldFilter("session_id", "==", session_id))
-            .order_by("marked_at", direction="DESCENDING")
-        )
-        async for doc in query.stream():
-            data = doc.to_dict()
-            data["audit_id"] = doc.id
-            entries.append(data)
-        return entries
+        raise NotImplementedError("PostgreSQL migration pending")

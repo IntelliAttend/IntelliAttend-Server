@@ -15,12 +15,10 @@ from datetime import datetime
 import firebase_admin
 from firebase_admin import firestore
 
-from app.core.firebase import initialize_firebase
 
 if not firebase_admin._apps:
     initialize_firebase()
 
-db = firestore.client()
 
 print("🌱 Seeding MRCET Data...")
 print("=" * 80)
@@ -45,10 +43,8 @@ campus_data = {
         "geo_fence_type": "circle",
         "radius_meters": 800,  # Approx for 30 acres
     },
-    "created_at": firestore.SERVER_TIMESTAMP,
 }
 
-db.collection("campuses").document("mrcet_main").set(campus_data)
 print("✅ Campus created: MRCET")
 
 # ============================================================================
@@ -81,9 +77,7 @@ for dept in departments:
         "name": dept["name"],
         "code": dept["code"],
         "campus_id": "mrcet_main",
-        "created_at": firestore.SERVER_TIMESTAMP,
     }
-    db.collection("departments").document(dept["id"]).set(dept_data)
     print(f"✅ Department: {dept['code']} - {dept['name']}")
 
 # ============================================================================
@@ -138,13 +132,11 @@ for room in ground_floor_rooms:
                 "latitude": 17.5563,  # Placeholder - update with actual
                 "longitude": 78.5616,  # Placeholder - update with actual
             },
-            "created_at": firestore.SERVER_TIMESTAMP,
         }
 
         if "lab_name" in room:
             classroom_data["lab_name"] = room["lab_name"]
 
-        db.collection("classrooms").document(room_id).set(classroom_data)
         print(f"✅ Room {room['number']}: {room['type']}")
 
 # Create First Floor rooms
@@ -168,7 +160,6 @@ for room in first_floor_rooms:
                 "wifi_router_id": f"WIFI_{room['number']}",
                 "bluetooth_beacon_id": f"BLE_{room['number']}",
             },
-            "created_at": firestore.SERVER_TIMESTAMP,
         }
 
         if "lab_name" in room:
@@ -176,8 +167,6 @@ for room in first_floor_rooms:
         if "section" in room:
             classroom_data["assigned_section"] = room["section"]
 
-        db.collection("classrooms").document(room_id).set(classroom_data)
-        print(f"✅ Room {room['number']}: {room.get('section', room['type'])}")
 
 # ============================================================================
 # 5. PLACEHOLDER: SECTIONS
@@ -195,11 +184,8 @@ section_data = {
     "year": 3,
     "default_classroom_id": "room_4114",
     "enrollment_count_cached": 60,  # PLACEHOLDER - update with actual
-    "last_count_update": firestore.SERVER_TIMESTAMP,
-    "created_at": firestore.SERVER_TIMESTAMP,
 }
 
-db.collection("sections").document("ci_2025_a").set(section_data)
 print("✅ Section: Year 3 CSE-AIML Section A (room 4114)")
 print("   ⚠️  Update enrollment_count_cached with actual student count")
 
@@ -234,9 +220,7 @@ for subject in sample_subjects:
         "department_id": "dept_ci_001",
         "credits": subject["credits"],
         "type": subject["type"],
-        "created_at": firestore.SERVER_TIMESTAMP,
     }
-    db.collection("subjects").document(subject["id"]).set(subject_data)
     print(f"✅ Subject: {subject['code']} - {subject['name']}")
 
 # ============================================================================
@@ -253,10 +237,8 @@ sample_faculty = {
     "designation": "Professor",
     "biometric_registered": False,  # Update after registration
     "status": "active",
-    "created_at": firestore.SERVER_TIMESTAMP,
 }
 
-db.collection("faculty").document("faculty_kannaiah").set(sample_faculty)
 print("✅ Faculty: Dr. Kannaiah")
 
 # ============================================================================
@@ -280,10 +262,8 @@ your_student_data = {
     "status": "active",
     "total_attendance_count": 0,
     "enrollment_date": datetime(2023, 8, 15),
-    "created_at": firestore.SERVER_TIMESTAMP,
 }
 
-db.collection("students").document("23N31A6645").set(your_student_data)
 print(f"✅ Student: {your_student_data['name']} ({your_student_data['roll_number']})")
 
 
@@ -297,10 +277,8 @@ user_data = {
     "email": "23n31a6645@mrcet.ac.in",
     "role": "student",
     "student_id": "23N31A6645",
-    "created_at": firestore.SERVER_TIMESTAMP,
 }
 
-db.collection("users").document("23N31A6645_user").set(user_data)
 print("✅ User account created")
 
 # ============================================================================

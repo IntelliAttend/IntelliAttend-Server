@@ -7,7 +7,6 @@ from datetime import datetime
 # Add project root to path
 sys.path.append(os.getcwd())
 
-from app.core.firebase import db
 
 async def assign_schedule():
     print("🚀 Assigning 5:45 PM Class for Faculty and Student...")
@@ -21,7 +20,6 @@ async def assign_schedule():
     
     # 1. Ensure Section exists
     print(f"📦 Ensuring section '{section_id}' exists...")
-    await db.collection("sections").document(section_id).set({
         "section_name": "A",
         "department": "CSE",
         "year": 3,
@@ -30,7 +28,6 @@ async def assign_schedule():
     
     # 2. Ensure Subject exists
     print(f"📚 Ensuring subject '{subject_id}' exists...")
-    await db.collection("subjects").document(subject_id).set({
         "name": "Artificial Intelligence",
         "code": "CS401",
         "department": "CSE"
@@ -38,7 +35,6 @@ async def assign_schedule():
     
     # 3. Ensure Classroom exists
     print(f"🏫 Ensuring classroom '{classroom_id}' exists...")
-    await db.collection("classrooms").document(classroom_id).set({
         "room_number": "304",
         "building": "Main Block",
         "floor": 3
@@ -46,7 +42,6 @@ async def assign_schedule():
     
     # 4. Link Student to Section
     print(f"🔗 Linking student '{student_email}' to section '{section_id}'...")
-    await db.collection("students").document(student_email).set({
         "section_id": section_id,
         "department": "CSE",
         "is_registered": True
@@ -55,7 +50,6 @@ async def assign_schedule():
     # 5. Create Timetable Slot
     slot_id = f"SLOT_{fac_email.split('@')[0]}_{day_name}_1745"
     print(f"📅 Creating timetable slot '{slot_id}'...")
-    await db.collection("timetable_slots").document(slot_id).set({
         "faculty_id": fac_email,
         "section_id": section_id,
         "subject_id": subject_id,

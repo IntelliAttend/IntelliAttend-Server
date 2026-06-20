@@ -6,9 +6,7 @@ import sys
 # Add project root to path
 sys.path.append(os.getcwd())
 
-from google.cloud.firestore import FieldFilter
 
-from app.core.firebase import db
 
 
 async def seed_analytics_data():
@@ -39,15 +37,10 @@ async def seed_analytics_data():
             {"section": "IT-A", "percentage": 89},
         ],
     }
-    await db.collection("faculty_stats").document(faculty_email).set(stats_data)
 
     # 2. Fetch REAL students from a specific section
     print("🔍 Fetching real students from section 'ci_2025_a'...")
     students_query = (
-        db.collection("students")
-        .where(filter=FieldFilter("section_id", "==", "ci_2025_a"))
-        .limit(50)
-        .stream()
     )
 
     real_students = []
@@ -56,19 +49,16 @@ async def seed_analytics_data():
         real_students.append(
             {
                 "id": doc.id,
-                "name": data.get("full_name") or data.get("name") or f"Student {doc.id[:5]}",
             }
         )
 
     if not real_students:
         print("⚠️ No real students found in 'ci_2025_a'. Trying general fetch...")
-        general_query = db.collection("students").limit(50).stream()
         async for doc in general_query:
             data = doc.to_dict()
             real_students.append(
                 {
                     "id": doc.id,
-                    "name": data.get("full_name") or data.get("name") or f"Student {doc.id[:5]}",
                 }
             )
 
@@ -104,7 +94,6 @@ async def seed_analytics_data():
                 "total_classes": total_classes,
                 "percentage": percentage,
             }
-            await db.collection("course_performance").document(doc_id).set(perf_data)
             count += 1
         print(f"   ✅ Seeded {count} performance records for {course_id}")
 

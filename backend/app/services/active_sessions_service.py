@@ -6,7 +6,6 @@ Handles token rotation, storage, and cleanup for active attendance sessions
 import logging
 from datetime import UTC, datetime
 
-from google.cloud.firestore import FieldFilter
 
 from app.utils.token_generator import TokenGenerator
 
@@ -43,7 +42,6 @@ class ActiveSessionsService:
         Initialize ActiveSessions document for a new session in both Firestore and Redis.
         SSOT: This document is the SINGLE SOURCE OF TRUTH for live metadata.
         """
-        from app.core.firebase import SERVER_TIMESTAMP, db
 
         # ... cleanup logic omitted for brevity in instruction ...
         
@@ -92,11 +90,9 @@ class ActiveSessionsService:
             except Exception as e:
                 logger.error("Failed to cache ActiveSession in Redis: %s", e)
 
-        # 2. Write to Firestore (Persistence)
         active_session_ref = db.collection(ActiveSessionsService.COLLECTION_NAME).document(
             session_id
         )
-        # Add server timestamp for Firestore
         firestore_data = doc_data.copy()
         firestore_data["server_time"] = SERVER_TIMESTAMP
         firestore_data["last_rotation_at"] = SERVER_TIMESTAMP
@@ -109,14 +105,7 @@ class ActiveSessionsService:
         """
         Fetch all session IDs currently marked as active in Firestore.
         """
-        from app.core.firebase import db
-
-        active_sessions = (
-            db.collection(ActiveSessionsService.COLLECTION_NAME)
-            .where(filter=FieldFilter("status", "==", "active"))
-            .stream()
-        )
-        return [doc.id async for doc in active_sessions]
+        raise NotImplementedError("PostgreSQL migration pending")
 
     @staticmethod
     async def rotate_token(session_id: str, sync_to_firestore: bool = True) -> dict | None:
@@ -130,7 +119,6 @@ class ActiveSessionsService:
         The scheduler calls this every 5s but only syncs to Firestore every 6th
         rotation (30s), reducing writes by ~83%.
         """
-        from app.core.firebase import SERVER_TIMESTAMP, db
 
         # 1. Try to get from Redis first (Fast Path)
         active_data = None
@@ -194,7 +182,6 @@ class ActiveSessionsService:
             )
             logger.info("🚀 Redis Update: %s (Seq: %d)", redis_key, next_sequence)
 
-        # 4. Conditionally update Firestore (cost optimization)
         if sync_to_firestore:
             firestore_update = active_data.copy()
             firestore_update["server_time"] = SERVER_TIMESTAMP
@@ -212,7 +199,6 @@ class ActiveSessionsService:
             if cached:
                 return json.loads(cached)
 
-        from app.core.firebase import db
 
         doc = await db.collection(ActiveSessionsService.COLLECTION_NAME).document(session_id).get()
         return doc.to_dict() if doc.exists else None
@@ -230,8 +216,6 @@ class ActiveSessionsService:
             except Exception as e:
                 logger.error("Redis eviction failed: %s", e)
 
-        # 2. Update Firestore (The Source of Truth)
-        from app.core.firebase import SERVER_TIMESTAMP, db
 
         batch = db.batch()
 
@@ -306,8 +290,6 @@ class ActiveSessionsService:
         Atomically increment present_count and end session if full.
         Returns True if the session was ended (full class).
         """
-        from google.cloud.firestore import Increment
-        from app.core.firebase import db
 
         as_ref = db.collection(ActiveSessionsService.COLLECTION_NAME).document(session_id)
 

@@ -13,7 +13,6 @@ logger = logging.getLogger(__name__)
 async def check_db():
     print("Checking Firestore...")
     try:
-        from app.core.firebase import db
 
         print("Imported db...")
         collections = db.collections()

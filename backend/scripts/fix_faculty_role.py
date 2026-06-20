@@ -1,10 +1,8 @@
 import asyncio
 
-from app.core.firebase import db
 
 
 async def fix():
-    await db.collection("users").document("faculty_kannaiah").set(
         {
             "id": "faculty_kannaiah",
             "email": "kannaiah@mrcet.ac.in",

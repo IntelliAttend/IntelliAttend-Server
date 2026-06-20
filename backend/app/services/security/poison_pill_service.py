@@ -31,7 +31,6 @@ import logging
 import time
 
 from app.core.config import settings
-from app.core.firebase import SERVER_TIMESTAMP, db
 from app.core.redis import redis_client
 from app.services.security.keystore_service import KeystoreService
 
@@ -115,34 +114,7 @@ class PoisonPillService:
 
     @staticmethod
     async def _lock_account(roll_number: str, device_id: str, reason: str) -> None:
-        try:
-            user_ref = db.collection("users").document(roll_number)
-            user_doc = await user_ref.get()
-
-            if user_doc.exists:
-                await user_ref.update(
-                    {
-                        "account_status": "LOCKED",
-                        "device_compromised": True,
-                        "compromised_at": SERVER_TIMESTAMP,
-                        "compromised_reason": reason,
-                        "compromised_device_id": device_id,
-                        "updated_at": SERVER_TIMESTAMP,
-                    }
-                )
-                logger.warning("Account LOCKED for roll=%s due to poison pill", roll_number)
-
-            from app.services.auth.token_blacklist_service import TokenBlacklistService
-            user_data = user_doc.to_dict() if user_doc.exists else {}
-            uid = user_data.get("firebase_uid")
-            if uid:
-                await TokenBlacklistService.revoke_all_user_tokens(
-                    uid=uid, ttl_seconds=settings.JWT_EXPIRES_IN
-                )
-                logger.warning("Tokens revoked for uid=%s due to poison pill", uid)
-
-        except Exception as e:
-            logger.error("Failed to lock account for roll=%s: %s", roll_number, e)
+        raise NotImplementedError("PostgreSQL migration pending")
 
     @staticmethod
     async def is_device_compromised(device_id: str) -> bool:

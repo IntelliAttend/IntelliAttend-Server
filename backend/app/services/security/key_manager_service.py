@@ -28,7 +28,6 @@ import logging
 import secrets
 import time
 
-from app.core.firebase import db
 from app.core.redis import redis_client
 
 logger = logging.getLogger(__name__)
@@ -46,13 +45,7 @@ class KeyManagerService:
 
     @staticmethod
     async def _load_from_firestore() -> dict | None:
-        try:
-            doc = await db.collection(CONFIG_COLLECTION).document(CONFIG_DOC_ID).get()
-            if doc.exists:
-                return doc.to_dict()
-        except Exception as e:
-            logger.error("Failed to load QR key config from Firestore: %s", e)
-        return None
+        raise NotImplementedError("PostgreSQL migration pending")
 
     @staticmethod
     async def _load_from_redis() -> dict | None:
@@ -169,47 +162,7 @@ class KeyManagerService:
 
         Returns the updated config dict.
         """
-        new_key = secrets.token_hex(32)
-        now_ms = int(time.time() * 1000)
-
-        config = await KeyManagerService._get_config()
-        keys = config.get("keys", {})
-        active_version = config.get("active_version")
-
-        if active_version and active_version in keys:
-            keys[active_version]["status"] = "deprecated"
-
-        new_version = "v1"
-        if keys:
-            existing_numbers = []
-            for k in keys:
-                if k.startswith("v") and k[1:].isdigit():
-                    existing_numbers.append(int(k[1:]))
-            next_num = max(existing_numbers) + 1 if existing_numbers else 1
-            new_version = f"v{next_num}"
-
-        keys[new_version] = {
-            "key": new_key,
-            "created_at": now_ms,
-            "status": "active",
-        }
-
-        config["keys"] = keys
-        config["active_version"] = new_version
-        config["rotated_at"] = now_ms
-        config["grace_period_seconds"] = config.get("grace_period_seconds", GRACE_PERIOD_SECONDS)
-
-        try:
-            await db.collection(CONFIG_COLLECTION).document(CONFIG_DOC_ID).set(config)
-            await KeyManagerService._cache_to_redis(config)
-            KeyManagerService._keys_cache = config
-            KeyManagerService._cache_timestamp = time.time()
-            logger.info("QR key rotated: new=%s old=%s", new_version, active_version or "none")
-        except Exception as e:
-            logger.error("Failed to persist rotated QR keys: %s", e)
-            raise
-
-        return config
+        raise NotImplementedError("PostgreSQL migration pending")
 
     @staticmethod
     async def get_key_status() -> dict:

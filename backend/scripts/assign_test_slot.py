@@ -7,7 +7,6 @@ from datetime import datetime
 # Add project root to path
 sys.path.append(os.getcwd())
 
-from app.core.firebase import db
 
 async def assign_real_test_schedule():
     fac_email = "fac03@mrcet.ac.in"
@@ -22,7 +21,6 @@ async def assign_real_test_schedule():
     # Create Timetable Slot
     slot_id = f"SLOT_TEST_FAC03_FRIDAY_1948"
     print(f"📅 Updating timetable slot '{slot_id}' with REAL DATA: {subject_name}...")
-    await db.collection("timetable_slots").document(slot_id).set({
         "slot_id": slot_id,
         "faculty_id": fac_email,
         "faculty_emails": [fac_email],

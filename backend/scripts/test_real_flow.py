@@ -7,7 +7,6 @@ import httpx
 
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from app.core.firebase import db
 from app.repositories.user_repository import StudentRepository, UserRepository
 from app.utils.totp_validator import TOTPValidator
 
@@ -100,13 +99,10 @@ async def main():
             json={"otp": otp, "board_mac": "00:1B:44:11:3A:B7"},
         )
         assert (
-            resp.json().get("status") == "success" or resp.json().get("success") == True
         ), f"SmartBoard OTP verification failed: {resp.json()}"
         print("SmartBoard verified OTP! Board linked.")
 
         # 5. Fetch session secretly to get the session_secret for QR generation
-        session_doc = await db.collection("sessions").document(session_id).get()
-        session_secret = session_doc.to_dict().get("session_secret")
 
         print("3. Generating Live QR Token (every 5 seconds on SmartBoard)...")
         # 6. Generate QR Token

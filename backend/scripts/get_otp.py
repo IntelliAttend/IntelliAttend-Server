@@ -5,7 +5,6 @@ import sys
 # Add project root to path
 sys.path.append(os.getcwd())
 
-from app.core.firebase import db
 
 
 async def get_otp():
@@ -14,18 +13,14 @@ async def get_otp():
 
     # 1. Check unified OTP collection
     otp_id = f"{student_id}_registration"
-    otp_doc = await db.collection("otps").document(otp_id).get()
 
     if otp_doc.exists:
         data = otp_doc.to_dict()
-        print(f"✅ UNIFIED OTP: {data.get('otp')}")
         return
 
     # 2. Check student document (alternative storage)
-    student_doc = await db.collection("students").document(student_id).get()
     if student_doc.exists:
         data = student_doc.to_dict()
-        otp = data.get("registration_otp")
         if otp:
             print(f"✅ STUDENT RECORD OTP: {otp}")
             return

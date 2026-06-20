@@ -71,7 +71,7 @@ class OTPResponse(BaseModel):
     current_time: datetime
     seconds_remaining: int
     session_id: str
-    ws_token: str | None = None
+    websocket_url: str | None = None
 
 
 class OTPRefreshRequest(BaseModel):
@@ -137,6 +137,35 @@ class AdhocSlotDetail(SlotDetail):
     date: str
     assignment_note: str | None = None
 
+
+class FacultyCohortV2(BaseModel):
+    """A cohort (section + course) assigned to a faculty"""
+
+    section_id: str
+    section_name: str
+    course_code: str
+    course_name: str
+    academic_year: str | None = None
+    semester: str | None = None
+
+
+class FacultyHydrateResponse(BaseModel):
+    """Faculty hydration response — matches mobile app expectations"""
+
+    profile: dict
+    faculty_profile: dict
+    cohorts: list[FacultyCohortV2]
+    schedule: dict[str, list[dict]]
+    schedule_list: list[dict]
+    rosters: dict[str, list[dict]]
+    adhoc_sessions: list[dict]
+    manifest_hash: str
+    manifest_version: int = 1
+    current_server_time: str
+    timezone: str = "Asia/Kolkata"
+
+
+# ── Kept for backward compatibility ────────────────────────────────────
 
 class FacultySyncResponse(BaseModel):
     """Unified synchronization response for faculty"""

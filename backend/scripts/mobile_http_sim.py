@@ -47,9 +47,6 @@ async def simulate_mobile_request():
             if response.status_code == 200:
                 data = response.json()
                 print("🎯 SUCCESS!")
-                print(f"🔢 OTP RECEIVED: {data.get('otp')}")
-                print(f"🆔 SESSION ID: {data.get('session_id')}")
-                print(f"⏳ ROTATION: {data.get('seconds_remaining')} seconds")
             else:
                 print(f"❌ FAILED: {response.text}")
 

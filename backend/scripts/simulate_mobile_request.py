@@ -8,7 +8,6 @@ import httpx
 # Add backend to sys.path
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from app.core.firebase import db
 from app.core.security import create_access_token
 from app.services.session_service import SessionService
 from app.utils.totp_validator import TOTPValidator
@@ -20,7 +19,6 @@ async def simulate():
     # 0. Fix campus document for high-trust validation
     campus_id = "mrcet_main"
     print(f"📍 Fixing campus document: {campus_id}...")
-    await db.collection("campuses").document(campus_id).set(
         {
             "campus_id": campus_id,
             "name": "Malla Reddy College of Engineering and Technology",
@@ -34,7 +32,6 @@ async def simulate():
     # Pre-create a room in 'rooms' collection for high-trust validation
     room_id = "test_room_101"
     print(f"🏫 Creating/updating temporary room: {room_id}...")
-    await db.collection("rooms").document(room_id).set(
         {
             "room_id": room_id,
             "name": "Test Room 101",
@@ -58,7 +55,6 @@ async def simulate():
     session_id = session_result["session_id"]
 
     # Update session to use our test room and expected location
-    await db.collection("sessions").document(session_id).update(
         {
             "classroom_id": room_id,
             "campus_id": campus_id,
@@ -69,7 +65,6 @@ async def simulate():
 
     # Fetch session details to get the secret
     session_details = await session_service.get_session_details(session_id)
-    session_secret = session_details.get("session_secret")
 
     if not session_secret:
         print("❌ Error: session_secret not found in session details")
@@ -104,7 +99,6 @@ async def simulate():
     hashed_fingerprint = DeviceService._hash_device_fingerprint(raw_fingerprint, student_id)
 
     # Update student record to match this device
-    await student_repo.update(student_id, {"registered_device_fingerprint": hashed_fingerprint})
     print(f"✅ Device Registered: {hashed_fingerprint[:10]}...")
 
     # 3. Generate QR Token (TOTP)

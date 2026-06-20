@@ -4,26 +4,24 @@ Handles queueing of offline sync payloads and resolution state.
 """
 
 import logging
+from datetime import datetime, timezone
 from typing import Any
 
-from app.core.firebase import SERVER_TIMESTAMP
 from app.repositories.base_repository import BaseRepository
 
 logger = logging.getLogger(__name__)
 
 
 class SyncQueueRepository(BaseRepository):
-    """In-memory queue simulated via Firestore for persistence and atomicity"""
+    """In-memory queue for persistence and atomicity"""
 
     collection_name = "sync_ingestion_queue"
 
     async def enqueue(self, payload_type: str, data: dict[str, Any], local_id: str) -> str:
-        """Add payload to queue with idempotency check (local_id as doc ID)"""
-        # doc_id is local_id to ensure idempotency at the database level
         doc_data = {
             **data,
             "payload_type": payload_type,
-            "ingested_at": SERVER_TIMESTAMP,
+            "ingested_at": datetime.now(timezone.utc),
             "processing_status": "queued",
         }
         return await self.create(doc_data, doc_id=local_id)
@@ -35,7 +33,6 @@ class OfflineSessionRepository(BaseRepository):
     collection_name = "offline_sessions_registry"
 
     async def get_by_seed(self, crypto_seed: str) -> dict[str, Any] | None:
-        """Find faculty session by its unique cryptographic seed"""
         return await self.find_one({"crypto_seed": crypto_seed})
 
 
@@ -45,7 +42,6 @@ class OfflineScanRepository(BaseRepository):
     collection_name = "offline_scans_registry"
 
     async def get_pending_scans_by_seed(self, crypto_seed: str) -> list[dict[str, Any]]:
-        """Find student scans waiting for a specific faculty seed"""
         return await self.find_many(filters={"crypto_seed": crypto_seed, "status": "pending"})
 
 
@@ -55,7 +51,6 @@ class ResolutionAuditRepository(BaseRepository):
     collection_name = "resolution_audit_log"
 
     async def log_event(self, event_type: str, details: dict[str, Any]) -> None:
-        """Record an audit event"""
         await self.create(
-            {"event_type": event_type, "details": details, "timestamp": SERVER_TIMESTAMP}
+            {"event_type": event_type, "details": details, "timestamp": datetime.now(timezone.utc)}
         )

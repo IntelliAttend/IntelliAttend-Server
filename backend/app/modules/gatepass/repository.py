@@ -13,7 +13,7 @@ class GatePassRepository(BaseRepository):
 
     async def get_active_pass_by_roll_number(self, roll_number: str) -> Optional[dict]:
         try:
-            now = datetime.now(timezone.utc)
+            now = datetime.now(timezone.utc).replace(tzinfo=None)
             results = await self.find_many(filters={
                 "student_roll_number": roll_number,
                 "status": GatePassStatus.ACTIVE,

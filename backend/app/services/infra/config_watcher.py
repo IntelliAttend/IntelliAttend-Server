@@ -11,7 +11,6 @@ import asyncio
 import logging
 
 import firebase_admin
-from firebase_admin import firestore
 
 logger = logging.getLogger(__name__)
 
@@ -54,14 +53,7 @@ async def get_trust_config() -> dict:
 
 
 async def start_config_watcher():
-    global _watch
-    if _watch is not None:
-        return
-
-    sync_db = firestore.client()
-    doc_ref = sync_db.collection("configs").document("trust_engine")
-    _watch = doc_ref.on_snapshot(_on_snapshot)
-    logger.info("Config watcher started — listening to configs/trust_engine")
+    raise NotImplementedError("PostgreSQL migration pending")
 
 
 async def stop_config_watcher():

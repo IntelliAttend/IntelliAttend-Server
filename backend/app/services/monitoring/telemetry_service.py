@@ -62,13 +62,12 @@ class TelemetryService:
 
         # 3. Micro-level Broadcast (INSTANT)
         event = {
-            "event_type": "STUDENT_JOINED",
-            "student_id": student_id,
-            "student_name": student_name,
-            "timestamp": datetime.now(UTC).isoformat(),
-            "session_total": self.session_counters[session_id],
+            "event": "student_verified",
+            "roll": student_id,
+            "name": student_name,
+            "source": "qr",
         }
-        await manager.broadcast_to_room(f"session_{session_id}", event)
+        await manager.broadcast_to_attendance(session_id, event)
 
     async def throttled_admin_broadcast(self):
         """
@@ -90,7 +89,7 @@ class TelemetryService:
                 )
 
             heatmap_update = {
-                "event_type": "CAMPUS_HEATMAP_UPDATE",
+                "event": "campus_heatmap_update",
                 "total_verified": self.total_verified_students,
                 "active_sessions": len(manager.rooms),
                 "zones": zones_payload,

@@ -6,7 +6,6 @@ from datetime import datetime
 # Add project root to path
 sys.path.append(os.getcwd())
 
-from app.core.firebase import db
 
 
 async def fix_data():
@@ -17,8 +16,6 @@ async def fix_data():
     fac_id = "FAC03"
     print(f"📝 Updating profile for {fac_id}...")
 
-    fac_ref = db.collection("faculties").document(fac_id)
-    await fac_ref.set(
         {
             "name": "DR GURUNADHAM",
             "department": "Computer Science & Engineering",
@@ -57,7 +54,6 @@ async def fix_data():
     for entry in timetable_entries:
         # Create a deterministic ID to avoid duplicates
         doc_id = f"{fac_id}_{entry['day_of_week']}_{entry['subject_code']}"
-        await db.collection("timetables").document(doc_id).set(entry)
 
     print(f"✅ Timetable for {fac_id} populated.")
 

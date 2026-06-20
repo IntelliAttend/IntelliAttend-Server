@@ -6,7 +6,6 @@ from datetime import UTC, datetime
 
 sys.path.append(os.getcwd())
 
-from app.core.firebase import db
 
 
 async def run_full_real_world_simulation():
@@ -26,14 +25,11 @@ async def run_full_real_world_simulation():
     subject_id = "R22A6951"
     board_id = "IASB-4208"
 
-    slot_doc = await db.collection("timetable_slots").document(slot_id).get()
     if not slot_doc.exists:
         print(f"Slot {slot_id} not found")
         return
     slot = slot_doc.to_dict()
 
-    classroom_id = slot.get("classroom_id")
-    section_id = slot.get("section_id")
 
     print(f"1 PHASE: PRE-FLIGHT (SmartBoard Wakes Up)")
     today_str = datetime.now(UTC).date().isoformat()
@@ -67,9 +63,7 @@ async def run_full_real_world_simulation():
     else:
         print(f"   ID MISMATCH: {actual_session_id} != {pre_allocated_id}\n")
 
-    auth_raw = await redis.get(f"session_auth:{actual_session_id}")
     print(f"   [Audit] Redis session_auth key exists? {'YES' if auth_raw else 'NO'}")
-    otp_index_raw = await redis.get(f"session_auth:otp:{otp}")
     print(f"   [Audit] Redis OTP index exists? {'YES' if otp_index_raw else 'NO'}\n")
 
     print(f"3 PHASE: IGNITION (Entering OTP on SmartBoard)")
@@ -89,17 +83,11 @@ async def run_full_real_world_simulation():
     await asyncio.sleep(5)
 
     att_id = f"{fac_email}_{actual_session_id}"
-    att_doc = await db.collection("faculty_attendance").document(att_id).get()
     print(f"   - Faculty Attendance Record: {'CREATED' if att_doc.exists else 'MISSING'}")
 
-    active_doc = await db.collection("ActiveSessions").document(actual_session_id).get()
     active_data = active_doc.to_dict() or {}
-    print(f"   - ActiveSession Status:      {active_data.get('status')}")
-    print(f"   - session_secret_half1 set:  {'YES' if active_data.get('session_secret_half1') else 'NO'}")
 
-    auth_still_exists = await redis.get(f"session_auth:{actual_session_id}")
     print(f"   - Redis session_auth evicted: {'YES (cleaned up)' if not auth_still_exists else 'NO (still present)'}")
-    session_hydrated = await redis.get(f"session:{actual_session_id}")
     print(f"   - Redis session:{actual_session_id} hydrated: {'YES' if session_hydrated else 'NO'}")
 
     print("\nSIMULATION COMPLETE")

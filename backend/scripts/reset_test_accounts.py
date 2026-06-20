@@ -6,7 +6,6 @@ from datetime import datetime
 # Add project root to path
 sys.path.append(os.getcwd())
 
-from app.core.firebase import db
 
 
 async def reset_accounts():
@@ -37,12 +36,9 @@ async def reset_accounts():
 
         # Wipe from all relevant collections
         for coll_name in collections:
-            doc_ref = db.collection(coll_name).document(doc_id)
-            doc = await doc_ref.get()
 
             if doc.exists:
                 # Use update instead of set to preserve other metadata like email/name
-                await doc_ref.update(reset_payload)
                 print(f"   ✅ Cleared from '{coll_name}'")
             else:
                 if coll_name == "users":

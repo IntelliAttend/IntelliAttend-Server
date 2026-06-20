@@ -5,7 +5,6 @@ import sys
 # Add project root to path
 sys.path.append(os.getcwd())
 
-from app.core.firebase import db
 from app.services.registration_service import RegistrationService
 
 
@@ -20,14 +19,10 @@ async def verify_logic():
         print(f"   Message: {res['message']}")
 
         # Verify in DB that 'users' doc was created with correct role/email
-        user_doc = await db.collection("users").document(test_id.lower()).get()
         if user_doc.exists:
             data = user_doc.to_dict()
             print("   ✅ DB Sync Success!")
-            print(f"   Resolved Email: {data.get('email')}")
-            print(f"   Resolved Role: {data.get('role')}")
 
-            if data.get("role") == "faculty" and "@mrcet.ac.in" in data.get("email"):
                 print("\n💯 SERVER-SIDE WIRE SUCCESSFUL!")
             else:
                 print("\n❌ Error: Role or Email resolution mismatch.")

@@ -1,10 +1,8 @@
 import asyncio
 
-from app.core.firebase import db
 
 
 async def run():
-    docs = db.collection("classrooms").limit(1).stream()
     found = False
     async for doc in docs:
         print(doc.to_dict())

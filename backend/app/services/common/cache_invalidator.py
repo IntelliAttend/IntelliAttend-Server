@@ -10,6 +10,7 @@ from sqlalchemy import select
 from app.core.database import get_session_factory
 from app.models.enrollment import Enrollment, TimetableSlot
 from app.models.user import User
+from app.services.board.board_hydration_service import BoardHydrationService
 from app.services.common.hydration_base import invalidate_hydration_cache
 from app.services.notification_service import NotificationService
 
@@ -29,6 +30,9 @@ async def invalidate_timetable_slot(slot_id: int) -> None:
         await _invalidate_for_section_course(
             session, slot.section_id, slot.course_code, slot.faculty_id,
         )
+
+        if slot.room_id:
+            await BoardHydrationService.invalidate(slot.room_id)
 
 
 async def invalidate_section_course(section_id: str, course_code: str) -> None:
@@ -73,6 +77,20 @@ async def _invalidate_for_section_course(
         role = "student" if not uid.startswith("fac") else "faculty"
         await invalidate_hydration_cache(role, uid)
 
+    room_stmt = (
+        select(TimetableSlot.room_id)
+        .where(
+            TimetableSlot.section_id == section_id,
+            TimetableSlot.course_code == course_code,
+            TimetableSlot.room_id.isnot(None),
+        )
+        .distinct()
+    )
+    room_result = await session.execute(room_stmt)
+    affected_rooms = room_result.all()
+    for row in affected_rooms:
+        await BoardHydrationService.invalidate(row.room_id)
+
     await NotificationService.broadcast_invalidation(
         user_ids=list(affected_users),
         action="INVALIDATE_LOCAL_DB",
@@ -80,8 +98,9 @@ async def _invalidate_for_section_course(
     )
 
     logger.info(
-        "Invalidated caches for %d users (section=%s, course=%s)",
-        len(affected_users), section_id, course_code,
+        "Invalidated caches for %d users + %d rooms (section=%s, course=%s)",
+        len(affected_users), len(affected_rooms),
+        section_id, course_code,
     )
 
 

@@ -74,6 +74,7 @@ class Room(Base):
     updated_at: Mapped[datetime] = mapped_column(nullable=False, default=lambda: datetime.now(timezone.utc).replace(tzinfo=None))
 
     institution = relationship("Institution", back_populates="rooms")
+    boards = relationship("BoardProfile", back_populates="room")
 
 
 class Device(Base):

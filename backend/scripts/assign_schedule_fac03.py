@@ -6,7 +6,6 @@ from datetime import datetime
 # Add project root to path
 sys.path.append(os.getcwd())
 
-from app.core.firebase import db
 
 
 async def run():
@@ -23,7 +22,6 @@ async def run():
 
     slot_id = f"slot_{sec_id}_{day[:3].lower()}_{slot_num}"
 
-    await db.collection("timetable_slots").document(slot_id).set(
         {
             "section_id": sec_id,
             "subject_id": sub_id,

@@ -752,7 +752,6 @@ print("=" * 90)
 
 # Per-category summary
 for cat in ["TIMING", "RELAY", "CRYPTO", "TAMPER", "REPLAY", "FORMAT", "OFFLINE", "DRIFT"]:
-    tests = categories.get(cat, [])
     passed = sum(1 for t in tests if t["ok"])
     total = len(tests)
     pct = (passed / total * 100) if total > 0 else 0

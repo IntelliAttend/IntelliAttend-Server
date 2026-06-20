@@ -23,7 +23,6 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 async def simulate_otp_verification(otp: str):
     """Simulate the SmartBoard's POST /board/session/initiate call."""
-    from app.core.firebase import initialize_firebase
     initialize_firebase()
 
     from app.services.session_service import SessionService
@@ -43,12 +42,6 @@ async def simulate_otp_verification(otp: str):
 
         print(f"\n✅ HANDSHAKE SUCCESSFUL!")
         print(f"{'='*50}")
-        print(f"📋 Session ID:    {result.get('session_id')}")
-        print(f"🔐 Session Secret: {result.get('session_secret', '')[:20]}...")
-        print(f"👨‍🏫 Faculty:        {result.get('context_ids', {}).get('faculty_id')}")
-        print(f"📚 Subject:        {result.get('context_ids', {}).get('subject_id')}")
-        print(f"🏫 Section:        {result.get('context_ids', {}).get('section_id')}")
-        print(f"🚪 Room:           {result.get('context_ids', {}).get('room_id')}")
         print(f"\n🟢 ActiveSessions document is now LIVE in Firestore!")
         print(f"📱 Student app should detect this session via snapshot listener.")
         print(f"{'='*50}")

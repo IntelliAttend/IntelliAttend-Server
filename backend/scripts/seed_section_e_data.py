@@ -12,8 +12,6 @@ import sys
 import os
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from app.core.firebase import db
-from google.cloud.firestore import FieldFilter
 
 SECTION_ID = "CSE-AIML-E_2025"
 CLASSROOM = "room_4103"
@@ -133,8 +131,6 @@ async def seed():
     print("\n[1] Creating/Updating Subjects...")
     batch = db.batch()
     for subj in SUBJECTS:
-        ref = db.collection("subjects").document(subj["id"])
-        batch.set(ref, subj)
     await batch.commit()
     print(f"  ✅ {len(SUBJECTS)} subjects upserted")
     for s in SUBJECTS:
@@ -142,35 +138,26 @@ async def seed():
 
     print("\n[2] Creating/Updating Faculty...")
     for fac in FACULTY:
-        ref = db.collection("faculties").document(fac["id"])
-        doc = await ref.get()
         data = {
             "email": fac["email"],
             "name": fac["name"],
             "department": fac["department"],
             "designation": fac["designation"],
             "subjects_assigned": fac["subjects"],
-            "is_registered": doc.exists and doc.to_dict().get("is_registered", False),
             "account_status": "ACTIVE",
             "role": "faculty",
         }
-        if fac.get("contact"):
             data["contact"] = fac["contact"]
-        await ref.set(data, merge=True)
     print(f"  ✅ {len(FACULTY)} faculty upserted")
     for f in FACULTY:
         subs = ", ".join(f["subjects"])
         print(f"     {f['name']:25s} → {f['email']} | {subs}")
 
     print("\n[3] Deleting existing Section E timetable slots...")
-    old_slots = await db.collection("timetable_slots").where(
-        filter=FieldFilter("section_id", "==", SECTION_ID)
-    ).get()
     print(f"  Found {len(old_slots)} old slots to remove")
     if old_slots:
         batch = db.batch()
         for doc in old_slots:
-            batch.delete(doc.reference)
         await batch.commit()
     print(f"  ✅ Deleted {len(old_slots)} old slots")
 
@@ -191,7 +178,6 @@ async def seed():
                 faculty_emails = [faculty]
 
             slot_id = f"SLOT_{SECTION_ID}_{day}_P{period_idx}"
-            ref = db.collection("timetable_slots").document(slot_id)
 
             slot_data = {
                 "slot_id": slot_id,
@@ -211,15 +197,12 @@ async def seed():
                 "created_at": "2026-05-06T00:00:00Z",
             }
 
-            batch.set(ref, slot_data)
             slot_count += 1
 
     await batch.commit()
     print(f"  ✅ Created {slot_count} timetable slots")
 
     print("\n[5] Updating section metadata...")
-    section_ref = db.collection("sections").document(SECTION_ID)
-    await section_ref.set({
         "section_id": SECTION_ID,
         "section_name": "CSE_AIML_E",
         "department_id": "dept_ci_001",
@@ -235,22 +218,12 @@ async def seed():
     print(f"  ✅ Section metadata updated")
 
     print("\n[6] Verification...")
-    total = await db.collection("timetable_slots").where(
-        filter=FieldFilter("section_id", "==", SECTION_ID)
-    ).count().get()
     print(f"  Total slots for {SECTION_ID}: {total[0][0].value}")
 
     for day in ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"]:
-        slots = await db.collection("timetable_slots").where(
-            filter=FieldFilter("section_id", "==", SECTION_ID)
-        ).where(
-            filter=FieldFilter("day_of_week", "==", day)
-        ).get()
-        slots_sorted = sorted(slots, key=lambda s: s.to_dict().get("period", 0))
         subj_list = []
         for s in slots_sorted:
             d = s.to_dict()
-            subj_list.append(d.get("subject_abbreviation", "?"))
         print(f"  {day:12s} → {' | '.join(subj_list)}")
 
     print("\n" + "=" * 70)

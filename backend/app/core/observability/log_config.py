@@ -47,10 +47,13 @@ class TraceIdFilter(logging.Filter):
 
 def setup_logging():
     log_dir = "logs"
-    if not os.path.exists(log_dir):
-        os.makedirs(log_dir)
-
-    log_file = os.path.join(log_dir, "app.log")
+    log_file = None
+    try:
+        os.makedirs(log_dir, exist_ok=True)
+        log_file = os.path.join(log_dir, "app.log")
+    except (PermissionError, OSError) as e:
+        print(f"Warning: Cannot create log directory '{log_dir}': {e}. "
+              "Logging to stdout only.")
 
     root_logger = logging.getLogger()
     root_logger.setLevel(getattr(logging, settings.LOG_LEVEL, logging.INFO))
@@ -72,10 +75,15 @@ def setup_logging():
     console_handler.setFormatter(formatter)
     root_logger.addHandler(console_handler)
 
-    file_handler = logging.FileHandler(log_file)
-    file_handler.addFilter(trace_filter)
-    file_handler.setFormatter(formatter)
-    root_logger.addHandler(file_handler)
+    if log_file:
+        try:
+            file_handler = logging.FileHandler(log_file)
+            file_handler.addFilter(trace_filter)
+            file_handler.setFormatter(formatter)
+            root_logger.addHandler(file_handler)
+        except (PermissionError, OSError) as e:
+            print(f"Warning: Cannot write log file '{log_file}': {e}. "
+                  "Logging to stdout only.")
 
     logging.getLogger("apscheduler").setLevel(logging.WARNING)
 
@@ -93,10 +101,8 @@ async def log_request_middleware(request, call_next):
 
     start_time = time.time()
 
-    user_id = getattr(request.state, "user_id", "anonymous")
-
-    auth_header = request.headers.get("authorization", "MISSING")
     device_id_header = request.headers.get("x-device-id", "MISSING")
+    user_id = getattr(request.state, "user_id", "anonymous")
 
     if "/health" not in url:
         logging.info(f"➡️ {method} {url} | User: {user_id} | Device: {device_id_header}")

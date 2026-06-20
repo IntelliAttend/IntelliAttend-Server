@@ -54,7 +54,6 @@ async def add_mocks():
 
     for i, mock in enumerate(mocks, 1):
         doc_id = f"slot_mock_sunday_{i}_FAC03"
-        await db.collection("timetable_slots").document(doc_id).set(mock)
         logger.info(f"✨ Injected mock slot: {doc_id}")
 
     logger.info("🏁 MOCK INJECTION COMPLETE.")

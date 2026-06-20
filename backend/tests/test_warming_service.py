@@ -9,6 +9,13 @@ import pytest
 from app.services.monitoring.warming_service import WarmingService
 
 
+@pytest.fixture(autouse=True)
+def reset_hydration_guard():
+    """Reset the class-level hydration guard between tests."""
+    WarmingService._hydration_in_progress = False
+    yield
+
+
 @pytest.fixture
 def mock_redis():
     with patch("app.core.redis.redis_client") as m:
@@ -270,3 +277,60 @@ class TestAutoTerminateExpiredSessions:
                        "end_active_session", new_callable=AsyncMock) as mock_end:
                 await WarmingService._auto_terminate_expired_sessions(mock_now)
                 mock_end.assert_not_called()
+
+
+class TestSentinelKeyGuard:
+    """Tests for the date-stamped sentinel key guard in execute_golden_hour_hydration."""
+
+    @pytest.fixture
+    def mock_redis_sentinel(self):
+        with patch("app.core.redis.redis_client") as m:
+            m.exists = AsyncMock()
+            m.set = AsyncMock()
+            m.setex = AsyncMock()
+            yield m
+
+    @pytest.mark.asyncio
+    async def test_sentinel_exists_skips_firestore(self, mock_redis_sentinel):
+        """Sentinel present + force_run=False → skip hydration entirely."""
+        mock_redis_sentinel.exists.return_value = True
+
+        with patch.object(WarmingService, "_execute_hydration_once", new_callable=AsyncMock) as mock_hydrate:
+            await WarmingService.execute_golden_hour_hydration(force_run=False)
+            mock_hydrate.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_sentinel_missing_proceeds(self, mock_redis_sentinel):
+        """Sentinel absent + force_run=False → call _execute_hydration_once."""
+        mock_redis_sentinel.exists.return_value = False
+
+        with patch.object(WarmingService, "_execute_hydration_once", new_callable=AsyncMock) as mock_hydrate:
+            await WarmingService.execute_golden_hour_hydration(force_run=False)
+            mock_hydrate.assert_called_once()
+
+    @pytest.mark.asyncio
+    async def test_force_run_bypasses_sentinel(self, mock_redis_sentinel):
+        """force_run=True bypasses sentinel guard even when key exists."""
+        mock_redis_sentinel.exists.return_value = True
+
+        with patch.object(WarmingService, "_execute_hydration_once", new_callable=AsyncMock) as mock_hydrate:
+            await WarmingService.execute_golden_hour_hydration(force_run=True)
+            mock_hydrate.assert_called_once()
+
+    @pytest.mark.asyncio
+    async def test_sentinel_written_after_successful_hydration(self, mock_redis_sentinel):
+        """_execute_hydration_once writes sentinel key with 28h TTL (100800s)."""
+        mock_redis_sentinel.exists.return_value = False
+
+        with patch(
+            "app.services.academic.timetable_assignment_service.TimetableAssignmentService.find",
+            new_callable=AsyncMock,
+            return_value=[{"faculty_id": "f1", "day_of_week": "Monday"}],
+        ), patch.object(WarmingService, "populate_redis_distinct_lookups", new_callable=AsyncMock):
+            await WarmingService._execute_hydration_once()
+
+            mock_redis_sentinel.setex.assert_called_once()
+            call_args = mock_redis_sentinel.setex.call_args[0]
+            assert call_args[0].startswith("system:status:hydrated:")
+            assert call_args[1] == 100800
+            assert call_args[2] == "true"

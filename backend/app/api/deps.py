@@ -94,6 +94,22 @@ async def get_authenticated_user(
                 if sp and sp.section_id:
                     user_profile.section_id = sp.section_id
 
+        if user.role == "board":
+            from app.models.board_profile import BoardProfile
+            from app.core.database import get_session_factory
+            from sqlalchemy import select
+
+            factory = get_session_factory()
+            async with factory() as session:
+                result = await session.execute(
+                    select(BoardProfile).where(BoardProfile.user_id == user.id)
+                )
+                bp = result.scalar_one_or_none()
+                if bp and bp.room_id:
+                    user_profile.board_id = user.id
+                    user_profile.room_id = bp.room_id
+                    user_profile.classroom_id = bp.room_id
+
         auth_cache[id_token] = user_profile
         request.state.user_id = email or uid
         return user_profile

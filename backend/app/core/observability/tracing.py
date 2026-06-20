@@ -3,7 +3,6 @@ import os
 
 from fastapi import FastAPI
 from opentelemetry import metrics, trace
-from opentelemetry.exporter.otlp.proto.grpc.trace_exporter import OTLPSpanExporter
 from opentelemetry.exporter.prometheus import PrometheusMetricReader
 from opentelemetry.instrumentation.fastapi import FastAPIInstrumentor
 from opentelemetry.sdk.metrics import MeterProvider
@@ -26,9 +25,15 @@ def setup_observability(app: FastAPI, service_name: str, endpoint: str | None = 
         provider = TracerProvider(resource=resource)
 
         if endpoint:
-            otlp_exporter = OTLPSpanExporter(endpoint=endpoint, insecure=True)
-            provider.add_span_processor(BatchSpanProcessor(otlp_exporter))
-            logger.info("Observability: OTLP Span Exporter initialized for %s", endpoint)
+            try:
+                from opentelemetry.exporter.otlp.proto.grpc.trace_exporter import OTLPSpanExporter
+                otlp_exporter = OTLPSpanExporter(endpoint=endpoint, insecure=True)
+                provider.add_span_processor(BatchSpanProcessor(otlp_exporter))
+                logger.info("Observability: OTLP Span Exporter initialized for %s", endpoint)
+            except ImportError:
+                logger.warning("Observability: OTLP exporter not installed — skipping")
+            except Exception as e:
+                logger.warning("Observability: OTLP exporter failed: %s", e)
         elif os.getenv("ENVIRONMENT") != "production":
             console_exporter = ConsoleSpanExporter()
             provider.add_span_processor(BatchSpanProcessor(console_exporter))

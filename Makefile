@@ -17,13 +17,20 @@ help:
 	@echo "  clean           Clean up temporary files and caches"
 
 up:
-	docker compose up -d
+	./start.sh
 
 down:
 	docker compose down
 
 restart:
 	docker compose restart
+
+logs:
+	docker compose logs -f
+
+rebuild:
+	docker compose build titan-backend
+	docker compose up -d
 
 logs:
 	docker compose logs -f

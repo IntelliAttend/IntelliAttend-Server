@@ -98,6 +98,71 @@ async def lifespan(app: FastAPI):
     warming_task = asyncio.create_task(WarmingService.start())
     logger.info("✅ WarmingService started (8:30 AM daily hydration + lifecycle)")
 
+    # Start Stale Board Monitor — every 30 min, auto-terminate sessions for offline boards
+    async def stale_board_monitor():
+        STALE_THRESHOLD_SECONDS = 2100
+        while True:
+            try:
+                from app.core.database import get_session_factory
+                from app.models.board_heartbeat import BoardHeartbeat
+                from app.services.session_service import SessionService
+                from sqlalchemy import select, func
+
+                factory = get_session_factory()
+                async with factory() as session:
+                    latest_per_board = (
+                        select(
+                            BoardHeartbeat.board_id,
+                            func.max(BoardHeartbeat.last_heartbeat_at).label("last_hb"),
+                        )
+                        .group_by(BoardHeartbeat.board_id)
+                        .subquery()
+                    )
+                    q = (
+                        select(BoardHeartbeat)
+                        .join(
+                            latest_per_board,
+                            (BoardHeartbeat.board_id == latest_per_board.c.board_id)
+                            & (BoardHeartbeat.last_heartbeat_at == latest_per_board.c.last_hb),
+                        )
+                    )
+                    rows = (await session.execute(q)).scalars().all()
+
+                now = datetime.now(UTC)
+                stale_ids = []
+                for hb in rows:
+                    age = (now - hb.last_heartbeat_at).total_seconds()
+                    if age > STALE_THRESHOLD_SECONDS:
+                        stale_ids.append(hb.board_id)
+
+                if stale_ids:
+                    for bid in stale_ids:
+                        try:
+                            from app.core.redis import redis_client as rc
+
+                            if rc:
+                                sess_raw = await rc.get(f"board:session:{bid}")
+                                if sess_raw:
+                                    sess = json.loads(sess_raw)
+                                    sid = sess.get("session_id")
+                                    if sid:
+                                        await SessionService().end_session(sid)
+                                        logger.warning(
+                                            "Stale board=%s auto-terminated session=%s (no heartbeat %ds)",
+                                            bid, sid, STALE_THRESHOLD_SECONDS,
+                                        )
+                        except Exception as inner_e:
+                            logger.error(
+                                "Failed to auto-terminate session for stale board=%s: %s",
+                                bid, str(inner_e)[:150],
+                            )
+            except Exception as outer_e:
+                logger.error("Stale board monitor error: %s", str(outer_e)[:200])
+            await asyncio.sleep(1800)
+
+    stale_monitor_task = asyncio.create_task(stale_board_monitor())
+    logger.info("✅ Stale board monitor started (every 30 min)")
+
     yield
 
     # Shutdown
@@ -121,6 +186,7 @@ async def lifespan(app: FastAPI):
     # Cancel background tasks
     heartbeat_task.cancel()
     metrics_task.cancel()
+    stale_monitor_task.cancel()
 
     await close_db()
     await close_redis()
@@ -330,6 +396,7 @@ from app.api.v1 import (
     websocket,
 )
 from app.api.v2.attendance import router as v2_attendance_router
+from app.api.v2.version_check import router as v2_version_check_router
 from app.modules.dashboard.router import router as v2_dashboard_router
 from app.modules.enrollments.router import router as v2_enrollments_router
 from app.modules.faculties.router import router as v2_faculties_router
@@ -355,6 +422,21 @@ async def health_check_v1():
 # Standard Health Router
 app.include_router(health.router, tags=["Health"])
 
+
+@app.get("/api/v1/time", status_code=status.HTTP_200_OK, tags=["System"])
+async def get_server_time():
+    """
+    High-precision server time for TOTP synchronization (old client compat).
+    """
+    from datetime import UTC, datetime
+
+    now = datetime.now(UTC)
+    return {
+        "status": "success",
+        "server_time": now.isoformat(),
+        "epoch_ms": int(now.timestamp() * 1000),
+    }
+
 # V1 API Routes
 app.include_router(auth.router, prefix="/api/v1/auth", tags=["Authentication"])
 app.include_router(session.router, prefix="/api/v1/session", tags=["Sessions"])
@@ -377,6 +459,7 @@ app.include_router(
 app.include_router(faculty.router, prefix="/api/v1/faculty", tags=["Faculty"])
 app.include_router(gatepass_router, prefix="/api/v1", tags=["Gate Pass & Perimeter"])
 app.include_router(v2_attendance_router, prefix="/api/v2/attendance", tags=["Attendance V2"])
+app.include_router(v2_version_check_router, prefix="/api/v2", tags=["Version Check V2"])
 
 # V2 Admin Module Routers
 app.include_router(v2_dashboard_router, prefix="/api", tags=["V2 Admin: Dashboard"])
@@ -388,12 +471,6 @@ app.include_router(v2_settings_router, prefix="/api", tags=["V2 Admin: Settings"
 app.include_router(v2_students_router, prefix="/api", tags=["V2 Admin: Students"])
 app.include_router(v2_subjects_router, prefix="/api", tags=["V2 Admin: Subjects"])
 app.include_router(v2_timetable_router, prefix="/api", tags=["V2 Admin: Timetable"])
-
-
-@app.get("/api/v1/time", tags=["SmartBoard Sync"])
-async def get_high_precision_server_time():
-    """UTC Milliseconds source for clock synchronization"""
-    return {"status": "success", "timestamp": int(datetime.now(UTC).timestamp() * 1000)}
 
 
 @app.get("/", tags=["Root"])

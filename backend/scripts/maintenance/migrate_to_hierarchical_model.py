@@ -26,7 +26,6 @@ sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import firebase_admin
 from firebase_admin import firestore
 
-from app.core.firebase import initialize_firebase
 from app.schemas.campus_schema import (
     BoundaryPolygon,
     BuildingCreate,
@@ -42,7 +41,6 @@ from app.services.floor_service import FloorService
 if not firebase_admin._apps:
     initialize_firebase()
 
-db = firestore.client()
 
 # ============================================================================
 # CONFIGURATION
@@ -113,7 +111,6 @@ def backup_collection(collection_name: str) -> str:
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
     backup_file = BACKUP_DIR / f"{collection_name}_backup_{timestamp}.json"
 
-    docs = db.collection(collection_name).stream()
     backup_data = {}
     for doc in docs:
         backup_data[doc.id] = doc.to_dict()
@@ -133,8 +130,6 @@ def restore_collection(backup_file: str, collection_name: str):
     batch = db.batch()
     count = 0
     for doc_id, doc_data in backup_data.items():
-        doc_ref = db.collection(collection_name).document(doc_id)
-        batch.set(doc_ref, doc_data)
         count += 1
 
         if count % 500 == 0:  # Firestore batch limit
@@ -235,7 +230,6 @@ def migrate_classrooms(dry_run: bool = True):
     """Migrate existing classroom documents to include hierarchy references"""
     print("\n🚪 Migrating Classrooms to Hierarchical Model...")
 
-    classrooms = db.collection("classrooms").stream()
     updated_count = 0
 
     for classroom_doc in classrooms:
@@ -243,7 +237,6 @@ def migrate_classrooms(dry_run: bool = True):
         classroom_data = classroom_doc.to_dict()
 
         # Determine floor based on room number (4000s = ground, 4100s = first floor)
-        room_number = classroom_data.get("room_number", "")
         if room_number.startswith("400"):
             floor_id = "floor_ci_ground"
         elif room_number.startswith("410") or room_number.startswith("411"):
@@ -257,7 +250,6 @@ def migrate_classrooms(dry_run: bool = True):
             "campus_id": "mrcet_main",
             "building_id": "building_ci_block",
             "floor_id": floor_id,
-            "updated_at": firestore.SERVER_TIMESTAMP,
         }
 
         if dry_run:
@@ -266,7 +258,6 @@ def migrate_classrooms(dry_run: bool = True):
             print(f"      + building_id: {updates['building_id']}")
             print(f"      + floor_id: {updates['floor_id']}")
         else:
-            db.collection("classrooms").document(classroom_id).update(updates)
             updated_count += 1
 
     if not dry_run:

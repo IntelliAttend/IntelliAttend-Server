@@ -12,7 +12,6 @@ from app.core.constants import UserRole
 
 def create_infra_admin(email, password, name):
     firebase.initialize_firebase()
-    db = firestore.client()
 
     try:
         # Create Auth User
@@ -30,11 +29,9 @@ def create_infra_admin(email, password, name):
             "name": name,
             "email": email,
             "role": UserRole.INFRASTRUCTURE_ADMIN,
-            "created_at": firestore.SERVER_TIMESTAMP,
             "is_active": True,
         }
 
-        db.collection("users").document(user.uid).set(user_data)
         print(f"✅ Firestore profile created with role: {UserRole.INFRASTRUCTURE_ADMIN}")
         print("\n🎉 Infrastructure Admin Ready!")
         print(f"Login: {email}")

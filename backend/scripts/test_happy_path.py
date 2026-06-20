@@ -16,7 +16,6 @@ from app.services.attendance_service import AttendanceService
 from app.core.config import settings
 from app.schemas.attendance_schema import AttendanceSubmissionRequest, GPSCoords
 from app.schemas.auth_schema import UserProfile
-from app.core.firebase import db
 
 async def test_happy_path():
     print("🚀 Starting Happy Path End-to-End Test")
@@ -126,17 +125,14 @@ async def test_happy_path():
     print(f"\n5️⃣ Verifying Results...")
     
     # Check ActiveSessions for reactive sync
-    active_session_doc = await db.collection("ActiveSessions").document(session_id).collection("attendees").document(student_id).get()
     if active_session_doc.exists:
         print(f"✅ Reactive Sync Verified: Student {student_id} found in ActiveSessions attendees.")
     else:
         print(f"❌ Reactive Sync Failed: Student {student_id} NOT found in ActiveSessions attendees.")
         
     # Check student_attendance collection
-    attendance_query = db.collection("student_attendance").where("student_id", "==", student_id).where("session_id", "==", session_id).limit(1).stream()
     found = False
     async for doc in attendance_query:
-        print(f"✅ Permanent Record Verified: Attendance ID {doc.id} found with status {doc.to_dict().get('status')}.")
         found = True
     if not found:
         print(f"❌ Permanent Record Failed: Attendance not found in student_attendance.")

@@ -6,7 +6,6 @@ import time
 # Add project root to path
 sys.path.append(os.getcwd())
 
-from app.core.firebase import db
 from app.services.attendance_service import AttendanceService
 from app.services.session_service import SessionService
 from app.utils.totp_validator import TOTPValidator
@@ -43,7 +42,6 @@ async def run_simulation():
         return
 
     # 2. Get the session secret for QR generation (simulated SmartBoard/Backend side)
-    session_doc = await db.collection("sessions").document(session_id).get()
     session_data = session_doc.to_dict()
     session_secret = session_data["session_secret"]
 

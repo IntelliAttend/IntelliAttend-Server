@@ -8,9 +8,7 @@ import logging
 from datetime import datetime
 from typing import Any
 
-from google.cloud.firestore import FieldFilter
 
-from app.core.firebase import db
 from app.services.schedule_service import ScheduleService
 
 logger = logging.getLogger(__name__)
@@ -82,33 +80,7 @@ class StudentService:
             slot_docs = [doc async for doc in slots_stream]
 
             async def enrich_slot(doc):
-                data = doc.to_dict()
-                # Use bulk fetch logic or parallel relations
-                rel_tasks = {
-                    "subj": db.collection("subjects").document(data.get("subject_id", "")).get(),
-                    "room": db.collection("classrooms")
-                    .document(data.get("classroom_id", ""))
-                    .get(),
-                    "fac": db.collection("faculty").document(data.get("faculty_id", "")).get(),
-                }
-                r_keys = list(rel_tasks.keys())
-                r_vals = await asyncio.gather(*rel_tasks.values(), return_exceptions=True)
-                r_map = dict(zip(r_keys, r_vals))
-
-                def get_val(key, field, default):
-                    res = r_map.get(key)
-                    if res and not isinstance(res, Exception) and res.exists:
-                        return res.to_dict().get(field, default)
-                    return default
-
-                return {
-                    "slot_id": doc.id,
-                    "start_time": data.get("start_time"),
-                    "end_time": data.get("end_time"),
-                    "subject": get_val("subj", "name", data.get("subject_id")),
-                    "room": get_val("room", "room_number", data.get("classroom_id")),
-                    "faculty": get_val("fac", "name", "Unknown Faculty"),
-                }
+                raise NotImplementedError("PostgreSQL migration pending")
 
             if slot_docs:
                 schedule = await asyncio.gather(*[enrich_slot(d) for d in slot_docs])
@@ -163,16 +135,4 @@ class StudentService:
     @staticmethod
     async def get_by_roll_number(roll_number: str) -> dict[str, Any] | None:
         """Fetch student by roll number (Secondary lookup)."""
-        normalized_roll = roll_number.strip().upper()
-        # Query by field, not Doc ID
-        docs = (
-            db.collection("students")
-            .where(filter=FieldFilter("roll_number", "==", normalized_roll))
-            .limit(1)
-            .stream()
-        )
-        async for doc in docs:
-            data = doc.to_dict()
-            data["email_id"] = doc.id
-            return data
-        return None
+        raise NotImplementedError("PostgreSQL migration pending")

@@ -5,7 +5,6 @@ import sys
 # Add project root to path
 sys.path.append(os.getcwd())
 
-from app.core.firebase import auth, db
 
 
 async def repair_fac03_auth():
@@ -42,7 +41,6 @@ async def repair_fac03_auth():
 
         # 4. Sync Firestore Master Record
         print("🔄 Syncing Firestore master record...")
-        await db.collection("users").document(target_uid).set(
             {
                 "firebase_uid": target_uid,
                 "role": "faculty",

@@ -37,24 +37,17 @@ async def compile_attendance_percentages():
     Task 5: Calculate subject-wise and overall attendance percentages
     for all active students and push results to their Firestore profiles.
     """
-    from app.core.firebase import FieldFilter, db
 
     logger.info("=== Starting Attendance Percentage Compilation ===")
 
-    students_ref = db.collection("students")
-    attendance_ref = db.collection("student_attendance")
-    sessions_ref = db.collection("sessions")
 
     compiled_count = 0
 
-    async for student_doc in students_ref.stream():
         student_id = student_doc.id
         student_data = student_doc.to_dict()
 
-        if student_data.get("account_status") == "DEACTIVATED":
             continue
 
-        section_id = student_data.get("section_id")
         if not section_id:
             continue
 
@@ -62,9 +55,6 @@ async def compile_attendance_percentages():
             # Get all sessions for this student's section
             section_sessions = []
             async for sess_doc in (
-                sessions_ref.where(filter=FieldFilter("section_id", "==", section_id))
-                .where(filter=FieldFilter("status", "==", "ended"))
-                .stream()
             ):
                 sess_data = sess_doc.to_dict()
                 sess_data["id"] = sess_doc.id
@@ -75,24 +65,18 @@ async def compile_attendance_percentages():
 
             # Get all attendance records for this student
             student_attendance = []
-            async for att_doc in attendance_ref.where(
-                filter=FieldFilter("student_id", "==", student_id)
-            ).stream():
                 att_data = att_doc.to_dict()
                 student_attendance.append(att_data)
 
             # Build subject-wise summary
             subject_summary = {}
             for session in section_sessions:
-                subject_id = session.get("subject_id", "unknown")
                 if subject_id not in subject_summary:
                     subject_summary[subject_id] = {"total": 0, "attended": 0}
                 subject_summary[subject_id]["total"] += 1
 
                 # Check if student attended this session
                 attended = any(
-                    att.get("session_id") == session["id"]
-                    and att.get("status") in ("present", "suspicious")
                     for att in student_attendance
                 )
                 if attended:
@@ -113,7 +97,6 @@ async def compile_attendance_percentages():
             )
 
             # Push to student profile
-            await students_ref.document(student_id).update(
                 {
                     "attendance_summary": {
                         "subjects": subject_summary,
@@ -140,22 +123,15 @@ async def flag_low_attendance(threshold: float = 75.0):
     Task 6: Auto-flag students below the 75% attendance threshold.
     Generates a daily shortage report.
     """
-    from app.core.firebase import SERVER_TIMESTAMP, db
 
     logger.info("=== Starting Threshold Auto-Flagging (%.1f%%) ===", threshold)
 
-    students_ref = db.collection("students")
     flagged_students = []
 
-    async for student_doc in students_ref.stream():
         student_data = student_doc.to_dict()
         student_id = student_doc.id
-        summary = student_data.get("attendance_summary", {})
-        overall = summary.get("overall_percentage", 100.0)
 
-        if overall < threshold and summary.get("total_sessions", 0) > 0:
             # Flag the student
-            await students_ref.document(student_id).update(
                 {
                     "low_attendance_flag": True,
                     "flagged_date": datetime.now(UTC).isoformat(),
@@ -165,28 +141,21 @@ async def flag_low_attendance(threshold: float = 75.0):
             flagged_students.append(
                 {
                     "student_id": student_id,
-                    "name": student_data.get("name", "Unknown"),
-                    "section_id": student_data.get("section_id"),
                     "overall_percentage": overall,
                 }
             )
         elif overall >= threshold:
             # Clear flag if attendance has recovered
-            if student_data.get("low_attendance_flag"):
-                await students_ref.document(student_id).update({"low_attendance_flag": False})
 
     # Generate daily shortage report
     if flagged_students:
         report_date = datetime.now(UTC).strftime("%Y-%m-%d")
-        report_ref = db.collection("reports").document(f"shortage_{report_date}")
-        await report_ref.set(
             {
                 "type": "daily_shortage",
                 "date": report_date,
                 "threshold": threshold,
                 "total_flagged": len(flagged_students),
                 "students": flagged_students,
-                "generated_at": SERVER_TIMESTAMP,
             }
         )
         logger.info(
@@ -203,34 +172,26 @@ async def generate_security_audit_summary(violation_threshold: int = 50):
     Task 7: Aggregate security violations from the past 24 hours
     and generate admin alerts if threshold is exceeded.
     """
-    from app.core.firebase import SERVER_TIMESTAMP, db
 
     logger.info("=== Starting Security Audit Summary ===")
 
     cutoff = datetime.now(UTC) - timedelta(hours=24)
-    audit_ref = db.collection("security_audit_log")
 
     # Count violations in the past 24 hours
     violation_count = 0
     violation_types = {}
 
-    async for doc in audit_ref.stream():
         data = doc.to_dict()
-        event_time = data.get("timestamp") or data.get("created_at")
 
         if event_time and hasattr(event_time, "timestamp"):
             if event_time.timestamp() >= cutoff.timestamp():
                 violation_count += 1
-                vtype = data.get("event_type", "unknown")
-                violation_types[vtype] = violation_types.get(vtype, 0) + 1
 
     logger.info("Found %d security violations in the past 24 hours", violation_count)
 
     # Generate alert if threshold exceeded
     if violation_count >= violation_threshold:
         alert_date = datetime.now(UTC).strftime("%Y-%m-%d")
-        alert_ref = db.collection("admin_alerts").document(f"security_{alert_date}")
-        await alert_ref.set(
             {
                 "type": "security_violation_alert",
                 "date": alert_date,
@@ -238,7 +199,6 @@ async def generate_security_audit_summary(violation_threshold: int = 50):
                 "violation_breakdown": violation_types,
                 "threshold": violation_threshold,
                 "severity": "CRITICAL" if violation_count >= violation_threshold * 2 else "WARNING",
-                "generated_at": SERVER_TIMESTAMP,
             }
         )
         logger.warning(

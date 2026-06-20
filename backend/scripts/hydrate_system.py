@@ -7,7 +7,6 @@ from datetime import datetime, timedelta
 # Add project root to path
 sys.path.append(os.getcwd())
 
-from app.core.firebase import SERVER_TIMESTAMP, db
 
 
 async def hydrate_database():
@@ -17,7 +16,6 @@ async def hydrate_database():
 
     # 1. FACULTY PROFILE
     print("👤 Hydrating 'faculties'...")
-    await db.collection("faculties").document(fac_id).set(
         {
             "name": "DR GURUNADHAM",
             "department": "Computer Science & Engineering",
@@ -37,14 +35,12 @@ async def hydrate_database():
         date = (datetime.now() - timedelta(days=i)).strftime("%Y-%m-%d")
         history.append({"date": date, "count": random.randint(45, 58)})
 
-    await db.collection("faculty_stats").document(fac_id).set(
         {
             "live_present_count": 52,
             "total_expected_strength": 60,
             "attendance_history": history,
             "department_average": 84.2,
             "faculty_id": fac_id,
-            "updated_at": SERVER_TIMESTAMP,
         },
         merge=True,
     )
@@ -56,7 +52,6 @@ async def hydrate_database():
         {"id": "ML", "code": "CS302", "name": "Machine Learning", "progress": 0.45},
     ]
     for c in courses:
-        await db.collection("courses").document(c["id"]).set(
             {
                 "course_code": c["code"],
                 "course_name": c["name"],
@@ -64,7 +59,6 @@ async def hydrate_database():
                 "total_students": 60,
                 "materials_count": random.randint(8, 20),
                 "syllabus_progress": c["progress"],
-                "updated_at": SERVER_TIMESTAMP,
             },
             merge=True,
         )
@@ -77,9 +71,7 @@ async def hydrate_database():
         {"id": "23N31A6603", "name": "C MOUNIKA", "pct": 94.2},
     ]
     for s in students:
-        await db.collection("course_enrollments").document("BDA").collection("students").document(
             s["id"]
-        ).set(
             {
                 "student_name": s["name"],
                 "roll_number": s["id"],
@@ -93,14 +85,12 @@ async def hydrate_database():
     # 5. REAL-TIME LIVE MONITOR (Mock Active Session)
     print("⚡ Hydrating 'active_sessions' for Live Monitor test...")
     session_id = "MOCK_SESSION_SAT"
-    await db.collection("active_sessions").document(session_id).set(
         {
             "faculty_email": fac_email,
             "status": "active",
             "present_count": 2,
             "course_id": "BDA",
             "room_id": "ROOM_301",
-            "start_time": SERVER_TIMESTAMP,
         },
         merge=True,
     )
@@ -111,15 +101,12 @@ async def hydrate_database():
         {"id": "23N31A6603", "name": "C MOUNIKA"},
     ]
     for a in attendees:
-        await db.collection("active_sessions").document(session_id).collection(
             "attendees"
-        ).document(a["id"]).set(
             {
                 "status": "present",
                 "studentName": a["name"],
                 "student_id": a["id"],
                 "device_id": f"device_{a['id']}",
-                "timestamp": SERVER_TIMESTAMP,
             },
             merge=True,
         )

@@ -50,13 +50,13 @@ class RegistrationPipelineService:
     async def send_otp(self, current_user: UserProfile) -> dict:
         """Generate OTP and send to the authenticated user's institutional email."""
         otp = await self.otp_service.generate_and_store(current_user.id)
-        if settings.EMAIL_ENABLED:
+        if settings.EMAIL_ENABLED or settings.OTP_DEBUG_EMAIL:
             asyncio.create_task(
                 send_otp_email(current_user.email, otp, "IntelliAttend - Registration Verification")
             )
         logger.info(
-            "OTP sent for user %s email=%s email_enabled=%s",
-            current_user.id, current_user.email, settings.EMAIL_ENABLED,
+            "OTP sent for user %s email=%s email_enabled=%s debug_email=%s",
+            current_user.id, current_user.email, settings.EMAIL_ENABLED, settings.OTP_DEBUG_EMAIL or "none",
         )
         return {"message": "OTP sent to your institutional email"}
 

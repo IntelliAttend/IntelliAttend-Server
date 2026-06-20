@@ -49,21 +49,12 @@ class AdversarialStressTester:
         Simulates the core logic of ReactiveAttendanceService and TrustEngine.
         """
         sync_timestamp_ms = int(time.time() * 1000)
-        scan_timestamp_ms = payload.get("scan_timestamp_ms", sync_timestamp_ms)
-        qr_token = payload.get("qr_token")
-        device_id = payload.get("device_id")
-        is_offline = payload.get("is_offline", False)
-        is_rooted = payload.get("is_rooted", False)
-        mock_location = payload.get("mock_location", False)
-        ip_address = payload.get("ip_address", "192.168.1.50")
-        ble_proximity = payload.get("ble_proximity", True)  # v5.2 requirement
 
         # 1. Root Detection
         if is_rooted:
             return {"valid": False, "reason": "ROOTED_DEVICE", "severity": "CRITICAL"}
 
         # 2. Hardware Binding
-        registered_device = self.registered_devices.get(student_id)
         if registered_device and device_id != registered_device:
             return {"valid": False, "reason": "UNAUTHORIZED_DEVICE", "severity": "HIGH"}
 
@@ -71,7 +62,6 @@ class AdversarialStressTester:
         token_key = f"{student_id}_{qr_token}"
         if token_key in self.used_tokens:
             return {"valid": False, "reason": "REPLAY_ATTACK_DETECTED", "severity": "HIGH"}
-        self.used_tokens.add(token_key)
 
         # 4. QR Validation (Silver Bullet Protocol v5.2)
         validation_timestamp = scan_timestamp_ms if is_offline else sync_timestamp_ms
@@ -96,7 +86,6 @@ class AdversarialStressTester:
             return {"valid": False, "reason": "MOCK_LOCATION_DETECTED", "severity": "HIGH"}
 
         dist = 10
-        if payload.get("force_outside", False):
             dist = 500
 
         if dist <= 50:
@@ -117,7 +106,6 @@ class AdversarialStressTester:
         payload = payload_func()
         result = await self.evaluate_attendance(student_id, payload)
 
-        is_valid = result.get("valid", False)
         success = is_valid == expected_valid
 
         self.results.append(
@@ -127,7 +115,6 @@ class AdversarialStressTester:
                 "valid": is_valid,
                 "expected": expected_valid,
                 "success": success,
-                "reason": result.get("reason", "N/A"),
             }
         )
 
@@ -363,7 +350,6 @@ class AdversarialStressTester:
         seen = set()
         for r in self.results:
             if r["name"] not in seen:
-                seen.add(r["name"])
                 status = "✅ SECURE" if r["success"] else "❌ VULNERABLE"
                 report += f"| {r['name']} | {r['name'].replace('_', ' ')} | {r['group']} | {status} | {r['reason']} |\n"
 

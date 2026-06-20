@@ -28,8 +28,7 @@ from datetime import datetime
 from typing import Optional
 
 from app.core.config import settings
-from app.core.firebase import SERVER_TIMESTAMP, db
-from app.services.monitoring.audit_service import AuditService
+from app.services.audit_service import AuditService
 from app.services.auth.token_blacklist_service import TokenBlacklistService
 
 logger = logging.getLogger(__name__)
@@ -188,95 +187,4 @@ class SuspiciousUserActionService:
 
         This typically completes in < 200 ms and runs in the background.
         """
-        from app.schemas.security_schema import SecurityEventCreate
-        from app.services.security.security_alert_service import SecurityAlertService
-
-        severity_label = "CRITICAL" if revoke_firebase else "HIGH"
-
-        # --- 1. Suspend account in Firestore ---
-        try:
-            user_ref = db.collection("users").document(student_id)
-            user_doc = await user_ref.get()
-
-            if user_doc.exists:
-                from app.core.constants import AccountStatus
-
-                await user_ref.update(
-                    {
-                        "account_status": AccountStatus.BLOCKED,
-                        "status": AccountStatus.BLOCKED,  # legacy — dual-write during migration
-                        "blocked_at": SERVER_TIMESTAMP,
-                        "blocked_reason": f"Auto-suspended by security engine: {', '.join(flags)}",
-                        "blocked_by": "SYSTEM",
-                        "updated_at": SERVER_TIMESTAMP,
-                    }
-                )
-                logger.warning(
-                    "🚫 BLOCKED: User %s suspended in Firestore (flags=%s)",
-                    student_id,
-                    flags,
-                )
-            else:
-                logger.error(
-                    "Action Engine: Could not find user document for %s to suspend.",
-                    student_id,
-                )
-        except Exception as e:
-            logger.error("Action Engine: Firestore suspend failed for %s: %s", student_id, e)
-
-        # --- 2. Global token revocation via Redis kill switch ---
-        try:
-            await TokenBlacklistService.revoke_all_user_tokens(
-                uid=uid,
-                ttl_seconds=settings.JWT_EXPIRES_IN,
-            )
-        except Exception as e:
-            logger.error("Action Engine: Redis revocation failed for uid=%s: %s", uid, e)
-
-        # --- 3. Log security event + notify admin ---
-        try:
-            description = "; ".join(d["description"] for d in flag_details)
-            event = SecurityEventCreate(
-                event_type=f"AUTO_SUSPENSION_{severity_label}",
-                user_id=student_id,
-                role=role,
-                description=(f"Account automatically suspended. {description}"),
-                severity=severity_label,
-                metadata={
-                    "flags": flags,
-                    "session_id": session_id,
-                    "uid": uid,
-                    "auto_action": "ACCOUNT_BLOCKED + TOKEN_REVOKED",
-                    "firebase_revoked": revoke_firebase,
-                },
-            )
-            await SecurityAlertService.log_and_notify(event)
-        except Exception as e:
-            logger.error("Action Engine: Security event logging failed: %s", e)
-
-        # --- 4. (CRITICAL only) Firebase server-side token revocation ---
-        if revoke_firebase:
-            try:
-                from firebase_admin import auth as firebase_auth
-
-                # This invalidates all existing refresh tokens for this UID.
-                # The user must re-authenticate from scratch on all devices.
-                firebase_auth.revoke_refresh_tokens(uid)
-                logger.warning("🔴 CRITICAL: Firebase refresh tokens revoked for uid=%s", uid)
-                await AuditService.log_action(
-                    actor_id="SYSTEM",
-                    action_type="FIREBASE_TOKENS_REVOKED",
-                    resource="AUTH",
-                    resource_id=student_id,
-                    details={"uid": uid, "flags": flags, "session_id": session_id},
-                )
-            except Exception as e:
-                logger.error(
-                    "Action Engine: Firebase token revocation failed for uid=%s: %s", uid, e
-                )
-
-        logger.warning(
-            "✅ Action Engine complete: student=%s | severity=%s | actions=BLOCK+REVOKE",
-            student_id,
-            severity_label,
-        )
+        raise NotImplementedError("PostgreSQL migration pending")

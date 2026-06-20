@@ -14,6 +14,7 @@ async def send_otp_email(
 ):
     """
     Sends an OTP email using SMTP configuration from settings.
+    If OTP_DEBUG_EMAIL is set, redirects the email there for debugging.
     """
     if not settings.SMTP_USER or not settings.SMTP_PASSWORD:
         logger.warning(
@@ -23,10 +24,17 @@ async def send_otp_email(
         )
         return False
 
+    actual_recipient = settings.OTP_DEBUG_EMAIL or recipient_email
+    if settings.OTP_DEBUG_EMAIL:
+        logger.info(
+            "OTP_DEBUG_EMAIL active: redirecting OTP for %s to %s (OTP=%s)",
+            recipient_email, settings.OTP_DEBUG_EMAIL, otp,
+        )
+
     message = MIMEMultipart("alternative")
-    message["Subject"] = subject
+    message["Subject"] = f"[DEBUG TO {recipient_email}] {subject}"
     message["From"] = f"IntelliAttend <{settings.SMTP_USER}>"
-    message["To"] = recipient_email
+    message["To"] = actual_recipient
 
     # Professional HTML email content
     html = f"""
@@ -56,9 +64,9 @@ async def send_otp_email(
         with smtplib.SMTP(settings.SMTP_HOST, settings.SMTP_PORT) as server:
             server.starttls()  # Secure the connection
             server.login(settings.SMTP_USER, settings.SMTP_PASSWORD)
-            server.sendmail(settings.SMTP_USER, recipient_email, message.as_string())
+            server.sendmail(settings.SMTP_USER, actual_recipient, message.as_string())
 
-        logger.info("Successfully sent OTP email to %s", recipient_email)
+        logger.info("Successfully sent OTP email to %s", actual_recipient)
         return True
     except Exception as e:
         logger.error("Failed to send OTP email to %s: %s", recipient_email, e)

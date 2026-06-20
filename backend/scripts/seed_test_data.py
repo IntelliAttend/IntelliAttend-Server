@@ -12,7 +12,6 @@ from datetime import datetime
 
 sys.path.append(os.path.join(os.getcwd(), "backend"))
 
-from app.core.firebase import db
 import firebase_admin
 from firebase_admin import auth
 
@@ -50,10 +49,7 @@ async def seed_today_timetable():
             "department": "CSE",
         },
     ]
-    collection = db.collection("timetable_slots")
     for slot in slots:
-        doc_ref = collection.document()
-        await doc_ref.set(slot)
         print(f"  ✅ {slot['subject_name']} — {TODAY} {slot['start_time']} → {slot['end_time']}")
 
 
@@ -68,7 +64,6 @@ async def seed_rooms():
     ]
     for room in rooms:
         rid = room.pop("id")
-        await db.collection("rooms").document(rid).set(room)
         print(f"  ✅ {rid} — {room['room_name']} (GPS: {room['gps_coords']['lat']}, {room['gps_coords']['lng']}, r={room['gps_coords']['radius']}m)")
 
 
@@ -88,7 +83,6 @@ async def seed_faculty_auth():
         print(f"  ✅ Created — UID: {user.uid}")
 
     # Write to `users` collection (used by RBAC)
-    await db.collection("users").document(FACULTY_EMAIL).set({
         "email": FACULTY_EMAIL,
         "name": FACULTY_NAME,
         "role": "faculty",
@@ -115,7 +109,6 @@ async def seed_student_auth():
             print(f"  ✅ {s['roll']} ({s['name']}) — UID: {user.uid}")
 
         # Write to `users` collection
-        await db.collection("users").document(s["email"]).set({
             "email": s["email"],
             "name": s["name"],
             "role": "student",
@@ -126,7 +119,6 @@ async def seed_student_auth():
         })
 
         # Write to `students` collection
-        await db.collection("students").document(s["roll"]).set({
             "roll_number": s["roll"],
             "full_name": s["name"],
             "email": s["email"],

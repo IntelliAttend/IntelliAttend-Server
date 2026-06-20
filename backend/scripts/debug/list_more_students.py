@@ -6,8 +6,6 @@ import sys
 sys.path.append(os.getcwd())
 
 async def list_more_students():
-    from app.core.firebase import db
-    docs = await db.collection("students").limit(20).get()
     for doc in docs:
         print(f"ID: '{doc.id}'")
 

@@ -5,7 +5,6 @@ import sys
 # Add project root to path
 sys.path.append(os.getcwd())
 
-from app.core.firebase import db
 
 STUDENTS_B = [
     "23N31A6667",
@@ -84,11 +83,9 @@ async def run():
     print(f"Checking for {len(STUDENTS_B)} roll numbers...")
     found_count = 0
     for roll in STUDENTS_B:
-        doc = await db.collection("students").document(roll).get()
         if doc.exists:
             found_count += 1
             data = doc.to_dict()
-            print(f"Found {roll}: Section {data.get('section_id')}, Name {data.get('name')}")
 
     print(
         f"\nSummary: Found {found_count} of {len(STUDENTS_B)} roll numbers in students collection."

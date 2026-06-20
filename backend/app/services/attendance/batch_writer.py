@@ -21,7 +21,6 @@ import json
 import logging
 import time
 
-from google.cloud.firestore import Increment
 
 logger = logging.getLogger(__name__)
 
@@ -141,7 +140,6 @@ class BatchWriter:
         processing across 8 Gunicorn workers.
         """
         try:
-            from app.core.firebase import SERVER_TIMESTAMP, db
             from app.core.redis import get_redis
 
             redis = await get_redis()
@@ -175,7 +173,6 @@ class BatchWriter:
             logger.info("BatchWriter: Flushing %d attendance records to Firestore.", len(records))
             t_start = time.monotonic()
 
-            # Single Firestore batch for all records
             batch = db.batch()
 
             for rec in records:
@@ -221,23 +218,4 @@ class BatchWriter:
         doc_id: str, collection: str, data: dict, session_id: str, shard_id: str
     ) -> None:
         """Fallback: direct Firestore write when Redis is unavailable."""
-        try:
-            from google.cloud.firestore import Increment
-
-            from app.core.firebase import SERVER_TIMESTAMP, db
-
-            att_ref = db.collection(collection).document(doc_id)
-            data["marked_at"] = SERVER_TIMESTAMP
-            await att_ref.set(data, merge=True)
-
-            if session_id:
-                shard_ref = (
-                    db.collection("sessions")
-                    .document(session_id)
-                    .collection("shards")
-                    .document(str(shard_id))
-                )
-                await shard_ref.set({"count": Increment(1)}, merge=True)
-
-        except Exception as e:
-            logger.error("BatchWriter._direct_write fallback also failed: %s", e)
+        raise NotImplementedError("PostgreSQL migration pending")

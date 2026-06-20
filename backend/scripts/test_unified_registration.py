@@ -5,7 +5,6 @@ import sys
 # Add project root to path
 sys.path.append(os.getcwd())
 
-from app.core.firebase import db
 from app.services.registration_service import RegistrationService
 
 
@@ -18,7 +17,6 @@ async def test_flow():
         print("\nStep 1: Initiating...")
         res1 = await RegistrationService.initiate_registration(test_id)
         print(f"   Result: {res1['status']} - {res1['message']}")
-        otp = res1.get("debug_otp")
         print(f"   [DEBUG] OTP Received: {otp}")
 
         if not otp:
@@ -43,14 +41,9 @@ async def test_flow():
 
         # 4. Final Validation check in DB
         print("\nStep 4: Final Validation in DB...")
-        user_doc = await db.collection("users").document(test_id).get()
         if user_doc.exists:
             data = user_doc.to_dict()
-            print(f"   Account Status: {data.get('account_status')}")
-            print(f"   Is Registered: {data.get('is_registered')}")
-            print(f"   Fingerprint: {data.get('device_fingerprint')}")
 
-            if data.get("account_status") == "ACTIVE" and data.get("is_registered") == True:
                 print("\n✅ UNIFIED REGISTRATION FLOW PASSED HUNDRED PERCENT!")
             else:
                 print("\n❌ Final DB state mismatch.")

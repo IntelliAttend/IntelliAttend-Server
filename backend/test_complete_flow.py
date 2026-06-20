@@ -23,7 +23,7 @@ def test_complete_flow():
     # The app checks local storage, but we verify with backend
     headers = {"X-Board-MAC": "test-fingerprint-123"}
     
-    response = requests.get(f"{BASE_URL}/api/v1/board/sync-context", headers=headers, timeout=10)
+    response = requests.get(f"{BASE_URL}/api/v1/board/hydrate", headers=headers, timeout=10)
     print(f"✅ Sync Context Status: {response.status_code}")
     
     if response.status_code == 200:

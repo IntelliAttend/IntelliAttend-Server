@@ -6,10 +6,8 @@ Heuristic and pattern-based detection of proxy attendance attempts
 import logging
 from typing import Any
 
-from google.cloud.firestore import FieldFilter
 from opentelemetry import trace
 
-from app.core.firebase import db
 from app.repositories.attendance_repository import AttendanceRepository
 
 logger = logging.getLogger(__name__)
@@ -85,28 +83,4 @@ class AnomalyDetectionService:
         session_id: str, location_data: dict[str, Any], current_student_id: str
     ) -> bool:
         """Check if multiple students have EXACT same GPS coordinates (sign of script/spoofing)"""
-        if not location_data or "gps" not in location_data:
-            return False
-
-        lat = location_data["gps"].get("latitude")
-        lng = location_data["gps"].get("longitude")
-
-        if lat is None or lng is None:
-            return False
-
-        # Find other attendance in same session with exact same coords
-        # Note: In production, use a small epsilon or geohash
-        query = (
-            db.collection("student_attendance")
-            .where(filter=FieldFilter("session_id", "==", session_id))
-            .where(filter=FieldFilter("location_gps_latitude", "==", lat))
-            .where(filter=FieldFilter("location_gps_longitude", "==", lng))
-            .limit(5)
-        )
-
-        docs = []
-        async for doc in query.stream():
-            if doc.get("student_id") != current_student_id:
-                docs.append(doc)
-
-        return len(docs) > 0
+        raise NotImplementedError("PostgreSQL migration pending")

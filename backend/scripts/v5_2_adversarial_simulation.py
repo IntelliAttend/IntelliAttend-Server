@@ -23,7 +23,6 @@ class MockSecurityAlertService:
     @classmethod
     async def log_and_notify(cls, event):
         cls.events.append(event)
-        print(f"🚨 SECURITY ALERT: {event.get('event_type')} - {event.get('description')}")
 
 
 class AdversarialSimulation:
@@ -49,8 +48,6 @@ class AdversarialSimulation:
 
         # 1. Setup Timestamps
         server_now_ms = int(time.time() * 1000)
-        scan_timestamp_ms = scenario_params.get("scan_timestamp_ms", server_now_ms)
-        sync_timestamp_ms = scenario_params.get("sync_timestamp_ms", server_now_ms)
 
         # 2. QR Token Generation (Simulating SmartBoard)
         # For legitimate tests, use the scan_timestamp
@@ -67,7 +64,6 @@ class AdversarialSimulation:
         # 3.1 QR Validation (Silver Bullet Protocol v5.2)
         # For OFFLINE scans, we validate against the provided scan_timestamp_ms.
         # For ONLINE scans, we validate against the current sync_timestamp_ms (server time).
-        is_offline = scenario_params.get("is_offline", False)
 
         validation_timestamp = scan_timestamp_ms if is_offline else sync_timestamp_ms
 
@@ -76,7 +72,6 @@ class AdversarialSimulation:
         )
 
         # 3.2 Offline Sync Logic (from SessionService.get_and_verify_session_for_attendance)
-        session_active = scenario_params.get("session_active", True)
 
         if not session_active:
             if is_offline:
@@ -92,7 +87,6 @@ class AdversarialSimulation:
 
         # 3.3 Proximity/Trust Engine Logic
         trust_score = 0
-        proximity_ok = scenario_params.get("proximity_ok", True)
         if proximity_ok:
             trust_score += 50  # Base GPS score
         else:
@@ -111,7 +105,6 @@ class AdversarialSimulation:
         # 4. Security Alerting
         if not is_valid and group == "Manipulative":
             alert = {
-                "event_type": scenario_params.get("alert_type", "SUSPICIOUS_ACTIVITY"),
                 "description": f"Rejected manipulative attempt: {name}",
                 "severity": "HIGH",
                 "metadata": {"scenario": name, "reason": reason},

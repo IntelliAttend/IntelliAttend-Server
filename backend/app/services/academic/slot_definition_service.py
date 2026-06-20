@@ -78,21 +78,48 @@ class SlotDefinitionService:
                 logger.warning("Redis read failed for slot_definitions %s: %s", inst, e)
 
         try:
-            doc = await db.collection(SlotDefinitionService.COLLECTION).document(inst).get()
-            if doc.exists:
-                data = doc.to_dict()
-                # Populate Redis cache
-                if redis_client:
-                    try:
-                        await redis_client.set(cache_key, _safe_json_dumps(data), ex=CACHE_TTL_SECONDS)
-                        logger.debug("Slot definitions cache SET for %s", inst)
-                    except Exception as e:
-                        logger.warning("Redis cache set failed for %s: %s", inst, e)
-                return data
-        except Exception as e:
-            logger.error("Failed to fetch slot_definitions for %s: %s", inst, e)
+            from app.core.database import get_session_factory
+            from app.models.enrollment import TimetableSlot
+            from sqlalchemy import select
 
-        return None
+            factory = get_session_factory()
+            async with factory() as session:
+                stmt = (
+                    select(TimetableSlot)
+                    .order_by(TimetableSlot.day_of_week, TimetableSlot.start_time)
+                )
+                result = await session.execute(stmt)
+                rows = list(result.scalars().all())
+
+            seen: set[tuple[str, str]] = set()
+            slots_list = []
+            for ts in rows:
+                key = (str(ts.start_time), str(ts.end_time))
+                if key not in seen:
+                    seen.add(key)
+                    slots_list.append({
+                        "id": str(ts.id),
+                        "start": ts.start_time.strftime("%H:%M") if ts.start_time else "",
+                        "end": ts.end_time.strftime("%H:%M") if ts.end_time else "",
+                        "label": ts.slot_type,
+                        "isBreak": ts.slot_type == "break",
+                    })
+
+            if not slots_list:
+                logger.warning("No timetable slots found in PG for %s", inst)
+                return None
+
+            data = {"slots": slots_list}
+            if redis_client:
+                try:
+                    await redis_client.set(cache_key, _safe_json_dumps(data), ex=CACHE_TTL_SECONDS)
+                    logger.debug("Slot definitions cache SET for %s (%d slots)", inst, len(slots_list))
+                except Exception as e:
+                    logger.warning("Redis cache set failed for %s: %s", inst, e)
+            return data
+        except Exception as e:
+            logger.error("Failed to build slot definitions for %s: %s", inst, e)
+            return None
 
     @staticmethod
     async def save_definitions(institution_id: str, new_slots: list[dict]) -> list[int]:

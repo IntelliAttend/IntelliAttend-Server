@@ -6,7 +6,6 @@ from datetime import datetime
 # Add project root to path
 sys.path.append(os.getcwd())
 
-from app.core.firebase import db
 
 # Default password hash for new users
 DEFAULT_PASSWORD_HASH = (
@@ -106,14 +105,9 @@ async def run():
     room_id = "room_4210"
     class_id = "4210"
 
-    sections_coll = db.collection("sections")
-    students_coll = db.collection("students")
-    users_coll = db.collection("users")
-    classrooms_coll = db.collection("classrooms")
 
     # 1. Create/Update Classroom 4210
     print(f"📦 Preparing classroom {room_id}...")
-    await classrooms_coll.document(room_id).set(
         {
             "classroom_id": room_id,
             "room_number": "4210",
@@ -131,8 +125,6 @@ async def run():
 
     # 2. Create/Update Section
     print(f"📂 Preparing section {section_id}...")
-    section_doc = sections_coll.document(section_id)
-    await section_doc.set(
         {
             "section_id": section_id,
             "section_name": "CSE_AIML_C",
@@ -171,7 +163,6 @@ async def run():
         attendance = float(info["attendance_percentage"])
 
         student_data = default_student_data.copy()
-        student_data.update(
             {
                 "roll_number": roll_number,
                 "student_id": roll_number,
@@ -181,7 +172,6 @@ async def run():
                 "created_at": datetime.now(),
             }
         )
-        await students_coll.document(roll_number).set(student_data)
 
         # 4. Create/Update User Record
         user_id = f"{roll_number}_user"
@@ -194,7 +184,6 @@ async def run():
             "password_hash": DEFAULT_PASSWORD_HASH,
             "created_at": datetime.now(),
         }
-        await users_coll.document(user_id).set(user_data)
 
         created_count += 1
         if created_count % 20 == 0:

@@ -24,9 +24,7 @@ import logging
 import sys
 
 from firebase_admin import auth as firebase_auth
-from google.cloud.firestore import FieldFilter
 
-from app.core.firebase import db, initialize_firebase
 
 logging.basicConfig(level=logging.INFO, format="%(levelname)s: %(message)s")
 logger = logging.getLogger("claims_provisioner")
@@ -99,7 +97,6 @@ def build_claims(role: str) -> dict | None:
 
     Returns None if the role is not an administrative role.
     """
-    axis_config = ROLE_MAP.get(role)
     if axis_config is None:
         return None
 
@@ -160,21 +157,14 @@ async def provision_admins(dry_run: bool = False, specific_uid: str | None = Non
 
         # Look up their role from Firestore
         user_query = (
-            db.collection("users")
-            .where(filter=FieldFilter("firebase_uid", "==", uid))
-            .limit(1)
-            .stream()
         )
         role = None
         async for doc in user_query:
-            role = doc.to_dict().get("role", "")
             break
 
         if not role:
             # Try direct doc lookup by ID (for students where ID = roll number)
-            user_doc = await db.collection("users").document(uid).get()
             if user_doc.exists:
-                role = user_doc.to_dict().get("role", "")
             else:
                 role = "student"
 
@@ -189,15 +179,10 @@ async def provision_admins(dry_run: bool = False, specific_uid: str | None = Non
 
     for role in admin_roles:
         query = (
-            db.collection("users")
-            .where(filter=FieldFilter("role", "==", role))
-            .stream()
         )
         async for doc in query:
             total += 1
             user_data = doc.to_dict()
-            uid = user_data.get("firebase_uid") or doc.id
-            email = user_data.get("email", "unknown")
 
             # Validate that it's a real Firebase Auth user before setting claims
             try:

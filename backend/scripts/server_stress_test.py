@@ -74,15 +74,9 @@ async def run_mixed_campus_load(concurrency):
                     hit_endpoint(session, "GET", f"{BASE_URL}/api/v1/health", "api_health")
                 )
 
-            elif roll < 0.65:
-                # 15% — Server time sync (SmartBoard handshake)
-                tasks.append(hit_endpoint(session, "GET", f"{BASE_URL}/api/v1/time", "time_sync"))
-
             elif roll < 0.75:
-                # 10% — Board time endpoint (SmartBoard fleet)
-                tasks.append(
-                    hit_endpoint(session, "GET", f"{BASE_URL}/api/v1/board/time", "board_time")
-                )
+                # 25% — Health checks (time endpoints moved to authenticated POST /board/time)
+                tasks.append(hit_endpoint(session, "GET", f"{BASE_URL}/health", "health"))
 
             elif roll < 0.85:
                 # 10% — Analytics pulse (admin dashboard)
@@ -153,15 +147,9 @@ async def run_sustained_burst(concurrency, duration_seconds=10):
                     batch.append(
                         hit_endpoint(session, "GET", f"{BASE_URL}/health", "health_sustained")
                     )
-                elif roll < 0.8:
-                    batch.append(
-                        hit_endpoint(session, "GET", f"{BASE_URL}/api/v1/time", "time_sustained")
-                    )
                 else:
                     batch.append(
-                        hit_endpoint(
-                            session, "GET", f"{BASE_URL}/api/v1/board/time", "board_sustained"
-                        )
+                        hit_endpoint(session, "GET", f"{BASE_URL}/api/v1/health", "api_health_sustained")
                     )
 
             batch_results = await asyncio.gather(*batch, return_exceptions=True)
@@ -181,8 +169,8 @@ def analyze_results(results, label):
     errors_by_type = {}
     for r in results:
         if not r["ok"]:
-            key = r.get("error") or f"HTTP_{r['status']}"
-            errors_by_type[key] = errors_by_type.get(key, 0) + 1
+            error_msg = r.get("error", "unknown")
+            errors_by_type[error_msg] = errors_by_type.get(error_msg, 0) + 1
 
     return {
         "label": label,

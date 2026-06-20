@@ -35,54 +35,19 @@ else
   echo "⚠️  Warning: venv directory not found. Using global python environment."
 fi
 
-echo "[2.5/3] Verifying Redis Connectvity..."
+echo "[2.5/3] Verifying Redis Connectivity..."
 if command -v redis-cli &> /dev/null; then
   if redis-cli ping | grep -q PONG; then
     echo "✅ Redis is running and reachable."
   else
-    echo "❌ Redis is NOT running! Please start redis-server."
-    exit 1
+    echo "⚠️  Redis is not running. App will start without Redis cache (degraded mode)."
   fi
 else
   echo "⚠️  Warning: redis-cli not found. Skipping Redis check."
 fi
 
-echo "[2/3] Verifying Database Connectvity (Firestore)..."
+echo "[2/3] Starting IntelliAttend Server..."
+echo "  Database: PostgreSQL"
+echo "  Firebase: Auth only (Firestore not used)"
 
-python - << 'EOF'
-import sys
-import asyncio
-import logging
-
-# Suppress debug logs for a cleaner startup check
-logging.getLogger("app.core.firebase").setLevel(logging.ERROR)
-
-try:
-    from app.core.firebase import db
-except ImportError as e:
-    print(f"❌ Initialization failed. Could not import application modules: {e}")
-    sys.exit(1)
-
-async def check_db():
-    try:
-        # Try to retrieve one collection to test the connection.
-        collections = db.collections()
-        async for _ in collections:
-            break
-        print("✅ Successfully connected to Cloud Firestore.")
-    except Exception as e:
-        print(f"❌ Failed to connect to Firestore! Error: {e}")
-        sys.exit(1)
-
-if __name__ == "__main__":
-    asyncio.run(check_db())
-EOF
-
-# [3/3] All checks passed! Starting Server...
-# v5.3 Scaling Strategy:
-# 1. Enable gRPC fork support (Critical for Gunicorn + Firestore)
-export GRPC_ENABLE_FORK_SUPPORT=1
-
-# 2. Production-ready: Gunicorn with Uvicorn workers.
-# 3. Scaling factor: 1 worker (Optimized for local dev/testing to prevent scheduler duplication)
-exec python -m gunicorn main:app -w 1 -k uvicorn.workers.UvicornWorker --bind 0.0.0.0:8000
+python -m gunicorn main:app -w 1 -k uvicorn.workers.UvicornWorker --bind 0.0.0.0:8000 --reload

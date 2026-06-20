@@ -6,10 +6,7 @@ Logs all security-related events for device binding and attendance
 import logging
 from datetime import datetime
 
-from google.cloud import firestore
-from google.cloud.firestore import FieldFilter
 
-from app.core.firebase import db
 
 logger = logging.getLogger(__name__)
 
@@ -52,26 +49,7 @@ class SecurityAuditService:
             user_agent: Client user agent string
             severity: INFO | WARNING | ERROR | CRITICAL
         """
-        log_data = {
-            "event_type": event_type,
-            "student_id": student_id,
-            "metadata": metadata or {},
-            "ip_address": ip_address,
-            "user_agent": user_agent,
-            "severity": severity,
-            "timestamp": firestore.SERVER_TIMESTAMP,
-            "logged_at_utc": datetime.utcnow().isoformat(),
-        }
-
-        # Write to security_logs collection
-        await db.collection("security_logs").add(log_data)
-
-        # Also log to console for immediate debugging
-        logger.warning(
-            "SECURITY EVENT: %s | Student: %s | Severity: %s", event_type, student_id, severity
-        )
-        if metadata:
-            logger.warning("Metadata: %s", metadata)
+        raise NotImplementedError("PostgreSQL migration pending")
 
     @staticmethod
     async def log_device_mismatch(
@@ -164,30 +142,11 @@ class SecurityAuditService:
     @staticmethod
     async def get_student_security_logs(student_id: str, limit: int = 50) -> list:
         """Retrieve security logs for a specific student"""
-        logs_ref = (
-            db.collection("security_logs")
-            .where(filter=FieldFilter("student_id", "==", student_id))
-            .order_by("timestamp", direction=firestore.Query.DESCENDING)
-            .limit(limit)
-        )
-
-        docs = logs_ref.stream()
-        return [{"id": doc.id, **doc.to_dict()} for doc in docs]
+        raise NotImplementedError("PostgreSQL migration pending")
 
     @staticmethod
     async def get_recent_security_events(
         event_type: str | None = None, severity: str | None = None, limit: int = 100
     ) -> list:
         """Retrieve recent security events with optional filters"""
-        query = db.collection("security_logs")
-
-        if event_type:
-            query = query.where(filter=FieldFilter("event_type", "==", event_type))
-
-        if severity:
-            query = query.where(filter=FieldFilter("severity", "==", severity))
-
-        query = query.order_by("timestamp", direction=firestore.Query.DESCENDING).limit(limit)
-
-        docs = query.stream()
-        return [{"id": doc.id, **doc.to_dict()} for doc in docs]
+        raise NotImplementedError("PostgreSQL migration pending")

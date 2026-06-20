@@ -49,7 +49,7 @@ def _compare_versions(installed: str, minimum: str) -> bool:
         return False
 
 
-@router.post("/version-check", response_model=VersionCheckResponse)
+@router.post("/system/version-check", response_model=VersionCheckResponse)
 async def version_check(req: VersionCheckRequest):
     minimum = settings.MINIMUM_REQUIRED_VERSION
     latest = settings.LATEST_VERSION

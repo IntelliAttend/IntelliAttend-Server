@@ -9,7 +9,6 @@ from typing import Any
 
 from fastapi import HTTPException, status
 
-from app.core.firebase import SERVER_TIMESTAMP, db
 from app.services.auth.session_service import SessionService
 from app.services.security.trust_engine import TrustEngine
 from app.utils.totp_validator import TOTPValidator
@@ -199,22 +198,21 @@ class ReactiveAttendanceService:
         
         # Real-time UI notification via WebSocket (Zero-Cost)
         try:
-            from app.services.system.broadcast_helper import build_broadcast_payload, resolve_student_email
+            from app.services.system.broadcast_helper import (
+                build_student_verified_payload,
+                build_attendance_success_payload,
+            )
             from app.services.system.websocket_manager import manager
 
-            email = await resolve_student_email(student_id)
-            payload = build_broadcast_payload(
+            verified_payload = build_student_verified_payload(
                 student_id=student_id,
-                student_email=email,
-                student_name=student_name,
-                status="PRESENT",
-                trust_score=trust_result["score"],
-                marked_by="qr_scan",
+                student_name=student_name or "",
+                source="qr",
             )
-            await manager.broadcast_to_room(
-                room_id=f"session_{session_id}",
-                message=payload,
-            )
+            await manager.broadcast_to_attendance(session_id, verified_payload)
+
+            success_payload = build_attendance_success_payload()
+            await manager.broadcast_to_user(student_id, success_payload)
         except Exception as e:
             logger.warning("WebSocket broadcast failed in reactive service: %s", e)
 
@@ -601,22 +599,21 @@ class ReactiveAttendanceService:
 
         # Real-time UI notification via WebSocket (Zero-Cost)
         try:
-            from app.services.system.broadcast_helper import build_broadcast_payload, resolve_student_email
+            from app.services.system.broadcast_helper import (
+                build_student_verified_payload,
+                build_attendance_success_payload,
+            )
             from app.services.system.websocket_manager import manager
 
-            email = await resolve_student_email(student_id)
-            payload = build_broadcast_payload(
+            verified_payload = build_student_verified_payload(
                 student_id=student_id,
-                student_email=email,
-                student_name=student_name,
-                status=attendance_status,
-                trust_score=trust_score,
-                marked_by="qr_scan",
+                student_name=student_name or "",
+                source="qr",
             )
-            await manager.broadcast_to_room(
-                room_id=f"session_{session_id}",
-                message=payload,
-            )
+            await manager.broadcast_to_attendance(session_id, verified_payload)
+
+            success_payload = build_attendance_success_payload()
+            await manager.broadcast_to_user(student_id, success_payload)
         except Exception as e:
             logger.warning("WebSocket broadcast failed in verify_attendance for %s: %s", student_id, e)
 

@@ -35,7 +35,6 @@ if not _PROD:
 logging.basicConfig(level=logging.INFO, format="%(message)s")
 logger = logging.getLogger("verify_types")
 
-from app.core.firebase import db
 
 _REQUIRED_STRING_FIELDS = ["start_time", "day_of_week"]
 
@@ -46,8 +45,6 @@ _TIME_PATTERN_CHECKS = [
 
 
 def run_pre_migration_type_audit() -> int:
-    slots_ref = db.collection("timetable_slots")
-    docs = slots_ref.stream()
 
     corrupted_docs_count = 0
     warning_docs_count = 0
@@ -69,7 +66,6 @@ def run_pre_migration_type_audit() -> int:
 
         # ── Guard Check 1: Enforce presence of legacy string fields ──
         for field in _REQUIRED_STRING_FIELDS:
-            value = data.get(field)
             if value is None:
                 logger.error("❌ ERROR: Document [%s] missing required field '%s'", doc_id, field)
                 doc_errors += 1
@@ -82,7 +78,6 @@ def run_pre_migration_type_audit() -> int:
 
         # ── Guard Check 2: Verify time string format (24h "HH:MM") ──
         for field_name, alt_name in _TIME_PATTERN_CHECKS:
-            raw = data.get(field_name) or data.get(alt_name) or ""
             if isinstance(raw, str) and raw.strip():
                 cleaned = raw.strip()
                 if ":" not in cleaned:
@@ -117,7 +112,6 @@ def run_pre_migration_type_audit() -> int:
 
         # ── Guard Check 3: Verify integer fields if present ──
         for field in ("start_minutes", "end_minutes", "duration_minutes", "day_of_week"):
-            value = data.get(field)
             if value is not None and not isinstance(value, (int, float)):
                 logger.warning(
                     "⚠️  WARNING: Document [%s] field '%s' should be int, got %s: %s",
