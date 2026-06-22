@@ -9,6 +9,7 @@ from cachetools import TTLCache
 from fastapi import HTTPException, status
 
 from app.core.config import settings
+from app.core.constants import SessionStatus
 from app.core.security import create_access_token
 from app.repositories.session_repository import SessionRepository
 from app.schemas.auth_schema import UserProfile
@@ -130,7 +131,7 @@ class SessionService:
         if not active_session_data:
             # Fallback if cache missed
             active_session_data = {
-                "status": "active",
+            "status": SessionStatus.ACTIVE,
                 "faculty_id": faculty_id,
                 "subject_id": subject_id,
                 "section_id": section_id,
@@ -433,7 +434,7 @@ class SessionService:
             "otp": otp,
             "otp_expires_at": datetime.now(UTC) + timedelta(seconds=settings.OTP_EXPIRY_SECONDS),
             "session_secret": session_secret,
-            "status": "active",
+            "status": SessionStatus.IGNITING,
             "biometric_verified": biometric_verified,
             "smartboard_linked": False,
             "created_at": SERVER_TIMESTAMP,
@@ -554,10 +555,10 @@ class SessionService:
         try:
             from app.services.system.websocket_manager import manager
             from app.services.system.broadcast_helper import build_section_event
-            section_payload = build_section_event("session_preparing")
+            section_payload = build_section_event("session_igniting")
             await manager.broadcast_to_section(section_id, section_payload)
         except Exception as e:
-            logger.warning("WebSocket broadcast failed for session prepare: %s", e)
+            logger.warning("WebSocket broadcast failed for session igniting: %s", e)
 
         return {
             "session_id": session_id,
@@ -654,6 +655,11 @@ class SessionService:
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail=f"Invalid status: {status}. Must be active, paused, or ended.",
             )
+
+        # Guard: verify legal state transition
+        current_normalized = SessionStatus.normalize(session.get("status"))
+        target_normalized = SessionStatus.normalize(status)
+        SessionStatus.assert_can_transition(current_normalized, target_normalized)
 
         await self.session_repo.update(session_id, {"status": status})
 

@@ -36,26 +36,44 @@ class SessionStatus:
     IDLE = "IDLE"
     PREPARING = "PREPARING"
     IGNITING = "IGNITING"
-    READY = "READY"
     ACTIVE = "ACTIVE"
-    CLOSING = "CLOSING"
     CLOSED = "CLOSED"
-    ARCHIVED = "ARCHIVED"
 
     VALID_TRANSITIONS = {
         IDLE: [PREPARING],
         PREPARING: [IGNITING],
-        IGNITING: [READY, ACTIVE],
-        READY: [ACTIVE],
-        ACTIVE: [CLOSING],
-        CLOSING: [CLOSED],
-        CLOSED: [ARCHIVED],
-        ARCHIVED: [],
+        IGNITING: [ACTIVE],
+        ACTIVE: [CLOSED],
+        CLOSED: [],
     }
 
     @classmethod
     def can_transition(cls, current: str, target: str) -> bool:
         return target in cls.VALID_TRANSITIONS.get(current, [])
+
+    @classmethod
+    def assert_can_transition(cls, current: str, target: str) -> None:
+        if not cls.can_transition(current, target):
+            raise ValueError(
+                f"Illegal state transition: {current} -> {target}. "
+                f"Allowed: {cls.VALID_TRANSITIONS.get(current, [])}"
+            )
+
+    @classmethod
+    def is_valid(cls, status: str) -> bool:
+        return status in {cls.IDLE, cls.PREPARING, cls.IGNITING, cls.ACTIVE, cls.CLOSED}
+
+    @classmethod
+    def normalize(cls, status: str) -> str:
+        """Normalize a status string to canonical uppercase form."""
+        if not status:
+            return cls.IDLE
+        upper = status.upper()
+        if upper == "ENDED":
+            return cls.CLOSED
+        if upper in {cls.IDLE, cls.PREPARING, cls.IGNITING, cls.ACTIVE, cls.CLOSED}:
+            return upper
+        return cls.IDLE
 
 
 # QR token configuration

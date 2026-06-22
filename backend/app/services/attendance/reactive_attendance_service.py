@@ -39,20 +39,21 @@ class ReactiveAttendanceService:
         import time
         from app.services.auth.active_sessions_service import ActiveSessionsService
         from app.core.redis import redis_client
+        from app.repositories.attendance_repository import AttendanceRepository
 
         current_ms = int(time.time() * 1000)
         device_id = device_info.get("device_id")
 
         # 1. Idempotency Check (Anti-Double-Marking)
         # Check if student already marked for this session to prevent duplicate increments
-        audit_doc_id = f"{student_id}_{session_id}"
-        existing_attendance = await db.collection("student_attendance").document(audit_doc_id).get()
-        if existing_attendance.exists:
+        attendance_repo = AttendanceRepository()
+        existing = await attendance_repo.get_student_attendance_for_session(student_id, session_id)
+        if existing:
             return {
                 "status": "success",
                 "message": "Attendance already recorded for this session.",
                 "student_id": student_id,
-                "trust_score": existing_attendance.to_dict().get("trust_score", 100),
+                "trust_score": existing.get("confidence_score", 1.0) if isinstance(existing, dict) else 100,
             }
 
         # 2. Smart Security: Hardware Binding (Anti-Proxy v2.0)
@@ -163,38 +164,62 @@ class ReactiveAttendanceService:
         # A. Update the reactive attendees list (Triggers real-time UI)
         # B. Increment session count & Check for completion (Auto-End)
         # C. Update the audit trail (Persistence)
-        batch = db.batch()
-
-        # A. Fetch student name once
-        student_doc = await db.collection("students").document(student_id).get()
-        student_name = student_doc.to_dict().get("name", "Unknown") if student_doc.exists else "Unknown"
+        
+        # MIGRATION: Write to PostgreSQL instead of Firestore batch
+        # Fetch student name for logging (optional)
+        try:
+            student_doc = await db.collection("students").document(student_id).get()
+            student_name = student_doc.to_dict().get("name", "Unknown") if student_doc.exists else "Unknown"
+        except Exception:
+            student_name = "Unknown"
 
         attendance_payload = {
             "student_id": student_id,
             "studentName": student_name,
             "status": "PRESENT",
             "is_late": is_late,
-            "timestamp": SERVER_TIMESTAMP,
+            "timestamp": int(time.time() * 1000),
             "trust_score": trust_result["score"],
             "device_id": device_id,
-        }
-
-        # B. Path: /ActiveSessions/{session_id}/Attendance/{student_id}
-        # REMOVED for cost optimization (P0). Using WebSocket broadcast instead.
-        # reactive_ref = db.collection("ActiveSessions").document(session_id).collection("attendees").document(student_id)
-        # batch.set(reactive_ref, attendance_payload)
-
-        # C. Path: /student_attendance/{audit_doc_id}
-        audit_ref = db.collection("student_attendance").document(audit_doc_id)
-        batch.set(audit_ref, {
-            **attendance_payload,
             "session_id": session_id,
             "faculty_id": session.get("faculty_id"),
             "flags": trust_result.get("flags", []),
             "gps_distance": trust_result.get("trust_gps_distance"),
-        })
+        }
 
-        await batch.commit()
+        # Write to PostgreSQL attendance_records
+        try:
+            record_id = await attendance_repo.create_attendance_record_pg(
+                session_id=session_id,
+                student_id=student_id,
+                status="present",
+                confidence_score=float(trust_result["score"]) / 100.0,
+                device_id=device_id,
+                ip_address=None,
+                user_agent=None,
+            )
+            
+            if record_id:
+                # Create audit log with full evidence
+                await attendance_repo.create_attendance_audit_pg(
+                    attendance_record_id=record_id,
+                    event_type="manual_mark",
+                    evidence_data=attendance_payload,
+                )
+                logger.info(
+                    "Attendance recorded in PostgreSQL: %s/%s (record_id=%s, trust=%d)",
+                    student_id,
+                    session_id,
+                    record_id,
+                    trust_result["score"],
+                )
+        except Exception as e:
+            logger.error(
+                "Failed to write attendance to PostgreSQL for %s/%s: %s",
+                student_id,
+                session_id,
+                e,
+            )
         
         # Real-time UI notification via WebSocket (Zero-Cost)
         try:
@@ -219,6 +244,14 @@ class ReactiveAttendanceService:
         # 7. Atomic Counter Update & Auto-Termination
         # This occurs AFTER the batch commit to ensure the student is actually recorded first.
         session_completed = await ActiveSessionsService.increment_attendance_and_check_completion(session_id)
+        try:
+            from app.services.system.broadcast_helper import build_live_count_update_payload
+            from app.services.system.websocket_manager import manager
+
+            count_payload = await build_live_count_update_payload(session_id)
+            await manager.broadcast_to_attendance(session_id, count_payload)
+        except Exception as e:
+            logger.warning("WebSocket count broadcast failed in reactive service: %s", e)
 
         logger.info(
             "⚡ Attendance Sync: %s in %s (Trust: %d) | Completed: %s",
@@ -563,13 +596,12 @@ class ReactiveAttendanceService:
         else:
             attendance_status = "PRESENT" if verdict == "ACCEPT" else "SUSPICIOUS"
 
-        # 8. Atomic Write
-        batch = db.batch()
+        # 8. Atomic Write to PostgreSQL
         attendance_payload = {
             "student_id": student_id,
             "studentName": student_name,
             "status": attendance_status,
-            "timestamp": SERVER_TIMESTAMP,
+            "timestamp": int(time.time() * 1000),
             "trust_score": trust_score,
             "grid_index": grid_index,
             "session_id": session_id,
@@ -581,21 +613,43 @@ class ReactiveAttendanceService:
             "biometric_verified": biometric_verified,
             "client_timestamp_ms": client_timestamp_ms or int(time.time() * 1000),
             "flags": flags,
+            "faculty_id": active_session.get("faculty_id"),
+            "gps_distance": trust_result.get("trust_gps_distance"),
         }
 
-        # REMOVED ActiveSessions/{id}/attendees subcollection write for cost optimization (P0).
-        # Using WebSocket broadcast instead for real-time UI updates.
-        audit_ref = db.collection("student_attendance").document(audit_doc_id)
-        batch.set(
-            audit_ref,
-            {
-                **attendance_payload,
-                "faculty_id": active_session.get("faculty_id"),
-                "gps_distance": trust_result.get("trust_gps_distance"),
-            },
-        )
-
-        await batch.commit()
+        # MIGRATION: Write to PostgreSQL instead of Firestore batch
+        try:
+            record_id = await attendance_repo.create_attendance_record_pg(
+                session_id=session_id,
+                student_id=student_id,
+                status=attendance_status.lower() if attendance_status in ["PRESENT", "SUSPICIOUS", "PENDING_AUDIT"] else "pending_audit",
+                confidence_score=float(trust_score) / 100.0,
+                device_id=device_fingerprint,
+                ip_address=None,
+                user_agent=None,
+            )
+            
+            if record_id:
+                await attendance_repo.create_attendance_audit_pg(
+                    attendance_record_id=record_id,
+                    event_type="smartboard_scan",
+                    evidence_data=attendance_payload,
+                )
+                logger.info(
+                    "Smartboard attendance recorded: %s/%s (record_id=%s, trust=%d, verdict=%s)",
+                    student_id,
+                    session_id,
+                    record_id,
+                    trust_score,
+                    attendance_status,
+                )
+        except Exception as e:
+            logger.error(
+                "Failed to write smartboard attendance to PostgreSQL for %s/%s: %s",
+                student_id,
+                session_id,
+                e,
+            )
 
         # Real-time UI notification via WebSocket (Zero-Cost)
         try:
@@ -643,6 +697,14 @@ class ReactiveAttendanceService:
         # 10. Counter Update & Auto-Termination (non-fatal — counter can lag, data is in audit)
         try:
             await ActiveSessionsService.increment_attendance_and_check_completion(session_id)
+            try:
+                from app.services.system.broadcast_helper import build_live_count_update_payload
+                from app.services.system.websocket_manager import manager
+
+                count_payload = await build_live_count_update_payload(session_id)
+                await manager.broadcast_to_attendance(session_id, count_payload)
+            except Exception as e:
+                logger.warning("WebSocket count broadcast failed in verify_attendance for %s: %s", student_id, e)
         except Exception:
             logger.exception(
                 "Counter increment failed (non-fatal) — session=%s student=%s",

@@ -242,10 +242,11 @@ class AttendanceService:
             try:
                 from app.services.system.broadcast_helper import (
                     build_student_verified_payload,
-                    build_count_update_payload,
+                    build_live_count_update_payload,
                     build_attendance_success_payload,
                 )
                 from app.services.system.websocket_manager import manager
+                from app.services.auth.active_sessions_service import ActiveSessionsService
 
                 verified_payload = build_student_verified_payload(
                     student_id=student_id,
@@ -254,9 +255,8 @@ class AttendanceService:
                 )
                 await manager.broadcast_to_attendance(session_id, verified_payload)
 
-                count_payload = build_count_update_payload(
-                    present=0, absent=0, pending=0,
-                )
+                await ActiveSessionsService.increment_attendance_and_check_completion(session_id)
+                count_payload = await build_live_count_update_payload(session_id)
                 await manager.broadcast_to_attendance(session_id, count_payload)
 
                 success_payload = build_attendance_success_payload()

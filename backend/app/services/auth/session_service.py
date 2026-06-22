@@ -11,6 +11,7 @@ from cachetools import TTLCache
 from fastapi import HTTPException, status
 
 from app.core.config import settings
+from app.core.constants import SessionStatus
 from app.core.security import create_access_token
 from app.repositories.session_repository import ActiveSessionRepository, SessionRepository
 from app.schemas.auth_schema import UserProfile
@@ -281,6 +282,13 @@ class SessionService:
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail=f"Invalid status: {status}. Must be active, paused, or ended.",
             )
+
+        # Guard: verify legal state transition
+        current_normalized = SessionStatus.normalize(
+            session.status if hasattr(session, "status") else getattr(session, "get", lambda _: None)("status")
+        )
+        target_normalized = SessionStatus.normalize(status)
+        SessionStatus.assert_can_transition(current_normalized, target_normalized)
 
         await self.active_session_repo.update(session_id, {"status": status})
 

@@ -10,6 +10,7 @@ Events are categorised by destination room type:
   faculty:*     → private faculty notifications (smartboard_disconnected, export_ready)
 """
 
+import json
 import logging
 from datetime import UTC, datetime
 from typing import Any
@@ -18,6 +19,18 @@ from typing import Any
 logger = logging.getLogger(__name__)
 
 _EMAIL_CACHE: dict[str, str | None] = {}
+
+
+def _event_payload(event_name: str, **kwargs) -> dict[str, Any]:
+    """Build a payload that works with both current client parsers.
+
+    Some IntelliAttend clients read `type`; others still read `event`.
+    During the migration, every live event must carry both fields with the
+    same value so no actor silently ignores a valid update.
+    """
+    payload = {"type": event_name, "event": event_name}
+    payload.update(kwargs)
+    return payload
 
 
 async def resolve_student_email(student_id: str) -> str:
@@ -48,12 +61,17 @@ def build_student_verified_payload(
     student_name: str = "",
     source: str = "qr",
 ) -> dict[str, Any]:
-    return {
-        "event": "student_verified",
-        "roll": student_id,
-        "name": student_name,
-        "source": source,
-    }
+    return _event_payload(
+        "student_verified",
+        student_id=student_id,
+        roll=student_id,
+        student_name=student_name,
+        name=student_name,
+        status="PRESENT",
+        marked_by="manual_faculty" if source.startswith("manual") else "qr_scan",
+        source=source,
+        recorded_at=datetime.now(UTC).isoformat(),
+    )
 
 
 def build_attendance_updated_payload(
@@ -61,12 +79,11 @@ def build_attendance_updated_payload(
     student_name: str = "",
     source: str = "manual",
 ) -> dict[str, Any]:
-    return {
-        "event": "attendance_updated",
-        "roll": student_id,
-        "name": student_name,
-        "source": source,
-    }
+    return build_student_verified_payload(
+        student_id=student_id,
+        student_name=student_name,
+        source=source,
+    )
 
 
 def build_count_update_payload(
@@ -74,26 +91,65 @@ def build_count_update_payload(
     absent: int,
     pending: int,
 ) -> dict[str, Any]:
-    return {
-        "event": "count_update",
-        "present": present,
-        "absent": absent,
-        "pending": pending,
-    }
+    return _event_payload(
+        "attendance_updated",
+        present=present,
+        absent=absent,
+        pending=pending,
+    )
+
+
+async def build_live_count_update_payload(session_id: str) -> dict[str, Any]:
+    """Build live count update from Redis counters.
+
+    This keeps SmartBoard and Faculty from receiving placeholder zero counts
+    after a successful mark.
+    """
+    present = 0
+    total = 0
+    try:
+        from app.core.redis import redis_client
+
+        if redis_client:
+            present_raw = await redis_client.get(f"present_count:{session_id}")
+            if present_raw:
+                present = int(present_raw.decode() if isinstance(present_raw, bytes) else present_raw)
+
+            expected_raw = await redis_client.hget(f"session:{session_id}", "expected_count")
+            if expected_raw:
+                total = int(expected_raw.decode() if isinstance(expected_raw, bytes) else expected_raw)
+
+            if total <= 0:
+                cached = await redis_client.get(f"active_session:{session_id}")
+                if cached:
+                    data = json.loads(cached.decode() if isinstance(cached, bytes) else cached)
+                    total = int(data.get("expected_count") or data.get("total_students") or 0)
+                    present = max(present, int(data.get("present_count") or 0))
+    except Exception as exc:
+        logger.warning("Failed to build live count update for %s: %s", session_id, exc)
+
+    absent = max(total - present, 0) if total else 0
+    return build_count_update_payload(present=present, absent=absent, pending=0)
 
 
 def build_attendance_success_payload() -> dict[str, Any]:
-    return {"event": "attendance_success"}
+    return _event_payload("attendance_success")
 
 
 def build_attendance_rejected_payload(reason: str) -> dict[str, Any]:
-    return {"event": "attendance_rejected", "reason": reason}
+    return _event_payload("attendance_rejected", reason=reason)
 
 
 def build_section_event(event: str, **kwargs) -> dict[str, Any]:
-    payload = {"event": event}
-    payload.update(kwargs)
-    return payload
+    student_event = {
+        "session_preparing": "SESSION_PREPARING",
+        "session_igniting": "SESSION_IGNITING",
+        "attendance_open": "SESSION_ACTIVE",
+        "session_activated": "SESSION_ACTIVE",
+        "attendance_closed": "SESSION_ENDED",
+        "session_ended": "SESSION_ENDED",
+    }.get(event, event)
+    return _event_payload(student_event, **kwargs)
 
 
 def build_session_state_payload(
@@ -101,21 +157,21 @@ def build_session_state_payload(
     smartboard: str = "offline",
     session_id: str = "",
 ) -> dict[str, Any]:
-    return {
-        "event": "session_state",
-        "status": status,
-        "smartboard": smartboard,
-        "session_id": session_id,
-        "timestamp": datetime.now(UTC).isoformat(),
-    }
+    return _event_payload(
+        "session_state",
+        status=status,
+        smartboard=smartboard,
+        session_id=session_id,
+        timestamp=datetime.now(UTC).isoformat(),
+    )
 
 
 def build_smartboard_disconnected_payload() -> dict[str, Any]:
-    return {"event": "smartboard_disconnected"}
+    return _event_payload("smartboard_disconnected")
 
 
 def build_export_ready_payload(session_id: str) -> dict[str, Any]:
-    return {"event": "export_ready", "session_id": session_id}
+    return _event_payload("export_ready", session_id=session_id)
 
 
 # ── Deprecated backward-compat aliases ────────────────────────────────

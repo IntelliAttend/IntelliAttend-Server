@@ -246,6 +246,26 @@ class IgnitionService:
                 except Exception:
                     pass
 
+                # --- Persist PREPARING in Redis for recoverability ---
+                # This must exist before the IGNITING write so that any late-joining
+                # client calling GET /session/current-state during the transition
+                # window sees PREPARING instead of IDLE.
+                from app.core.redis import redis_client as _r
+                try:
+                    await _r.set(
+                        f"session:state:{section_id}",
+                        json.dumps({
+                            "state": SessionStatus.PREPARING,
+                            "session_id": session_id,
+                            "event": "session_preparing",
+                            "version": int(datetime.now(UTC).timestamp() * 1000),
+                        }),
+                        ex=7200,
+                    )
+                    logger.info("REDIS PREPARING persisted for session=%s section=%s", session_id, section_id)
+                except Exception as e:
+                    logger.warning("Failed to persist PREPARING in Redis: %s", e)
+
                 logger.info(">>> STATE CHANGE: PREPARING -> IGNITING for session=%s", session_id)
                 doc_data = {
                     "session_id": session_id,
@@ -277,6 +297,22 @@ class IgnitionService:
 
                 await db.collection("sessions").document(session_id).set(doc_data, merge=True)
                 logger.info("Firestore IGNITING set (Phase 1) for session %s", session_id)
+
+                # Update session:state:{section_id} from PREPARING → IGNITING
+                try:
+                    await _r.set(
+                        f"session:state:{section_id}",
+                        json.dumps({
+                            "state": SessionStatus.IGNITING,
+                            "session_id": session_id,
+                            "event": "session_igniting",
+                            "version": int(datetime.now(UTC).timestamp() * 1000),
+                        }),
+                        ex=7200,
+                    )
+                    logger.info("REDIS IGNITING persisted for session=%s section=%s", session_id, section_id)
+                except Exception as e:
+                    logger.warning("Failed to persist IGNITING in Redis: %s", e)
 
                 # NOTE: No Redis publish to "student:events" here.
                 # Students must NOT be notified until OTP is verified on SmartBoard (Phase 2).
@@ -455,6 +491,12 @@ class IgnitionService:
         try:
             from app.core.redis import redis_client as _r
             if _r:
+                # Guard: verify current state is IGNITING before transitioning to ACTIVE
+                current_status_raw = await _r.hget(f"session:{session_id}", "status")
+                if current_status_raw:
+                    current_status = current_status_raw.decode() if isinstance(current_status_raw, bytes) else current_status_raw
+                    SessionStatus.assert_can_transition(current_status, SessionStatus.ACTIVE)
+
                 await _r.hset(f"session:{session_id}", mapping={
                     "status": SessionStatus.ACTIVE,
                     "smart_board_id": board_id,
@@ -513,11 +555,40 @@ class IgnitionService:
                         ex=7200,
                     )
 
+                    # Update session:state:{section_id} from IGNITING → ACTIVE
+                    # so late-joining clients (REST / WS state sync) see ACTIVE immediately
+                    try:
+                        await _r.set(
+                            f"session:state:{section_id}",
+                            json.dumps({
+                                "state": SessionStatus.ACTIVE,
+                                "session_id": session_id,
+                                "event": "session_activated",
+                                "version": int(__import__("datetime").datetime.now(UTC).timestamp() * 1000),
+                            }),
+                            ex=7200,
+                        )
+                        logger.info("REDIS ACTIVE persisted for session=%s section=%s", session_id, section_id)
+                    except Exception as e:
+                        logger.warning("Failed to persist ACTIVE in Redis: %s", e)
+
                 from app.services.system.websocket_manager import manager
                 from app.services.system.broadcast_helper import build_section_event
 
+                # Broadcast to attendance room (Faculty + SmartBoard)
                 await manager.broadcast_to_attendance(
                     session_id,
+                    {
+                        "event": "session_activated",
+                        "session_id": session_id,
+                        "status": SessionStatus.ACTIVE,
+                        "timestamp": __import__("datetime").datetime.now(UTC).isoformat(),
+                    },
+                )
+
+                # Broadcast to faculty private room as safety net
+                await manager.broadcast_to_faculty(
+                    faculty_id,
                     {
                         "event": "session_activated",
                         "session_id": session_id,

@@ -742,17 +742,48 @@ class StudentScanService:
         }
 
         try:
-            await db.collection("student_attendance").document(evidence_id).set(
-                evidence
+            # MIGRATION: Write to PostgreSQL attendance_records table (primary DB)
+            # instead of Firestore student_attendance collection
+            from app.repositories.attendance_repository import AttendanceRepository
+            
+            attendance_repo = AttendanceRepository()
+            
+            # Map final_status to PostgreSQL enum
+            pg_status = final_status if final_status in ["present", "absent", "pending_audit"] else "pending_audit"
+            
+            # Create primary attendance record
+            record_id = await attendance_repo.create_attendance_record_pg(
+                session_id=session_id,
+                student_id=student_id,
+                status=pg_status,
+                confidence_score=float(score) / 100.0,  # Convert trust score to 0.0-1.0 range
+                device_id=device_fingerprint,
+                ip_address=None,  # Would need to be passed from request context
+                user_agent=None,  # Would need to be passed from request context
             )
-            logger.info(
-                "Attendance evidence written to Firestore for %s/%s",
-                student_id,
-                session_id,
-            )
+            
+            if record_id:
+                # Create audit log with full evidence
+                await attendance_repo.create_attendance_audit_pg(
+                    attendance_record_id=record_id,
+                    event_type="scan",
+                    evidence_data=evidence,
+                )
+                logger.info(
+                    "Attendance evidence written to PostgreSQL for %s/%s (record_id=%s)",
+                    student_id,
+                    session_id,
+                    record_id,
+                )
+            else:
+                logger.warning(
+                    "Attendance record already exists for %s/%s (duplicate scan within same session)",
+                    student_id,
+                    session_id,
+                )
         except Exception as e:
             logger.error(
-                "Failed to write attendance evidence for %s/%s: %s",
+                "Failed to write attendance evidence to PostgreSQL for %s/%s: %s",
                 session_id,
                 student_id,
                 e,

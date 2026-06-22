@@ -3,18 +3,15 @@ ActiveSessions Service - Manages Firestore real-time token synchronization
 Handles token rotation, storage, and cleanup for active attendance sessions
 """
 
+import json
 import logging
 from datetime import UTC, datetime
 
-
+from app.core import redis as redis_core
+from app.core.constants import SessionStatus
 from app.utils.token_generator import TokenGenerator
 
 logger = logging.getLogger(__name__)
-
-
-import json
-
-from app.core import redis as redis_core
 
 
 class ActiveSessionsService:
@@ -65,7 +62,7 @@ class ActiveSessionsService:
             "current_token_expires_at": token_data["expiry"],
             "previous_token_expires_at": None,
             "rotation_sequence": 1,
-            "status": "active",
+            "status": SessionStatus.ACTIVE,
             "section_id": class_id, # UNIFIED: section_id and class_id are synonymous in SSOT
             "class_id": class_id,
             "room_id": room_id,
@@ -137,7 +134,7 @@ class ActiveSessionsService:
                 return None
             active_data = doc.to_dict()
 
-        if active_data.get("status") != "active":
+        if SessionStatus.normalize(active_data.get("status")) != SessionStatus.ACTIVE:
             return None
 
         # Generate new token
@@ -221,15 +218,15 @@ class ActiveSessionsService:
 
         # A. Update ActiveSessions (Legacy/QR distribution)
         as_ref = db.collection(ActiveSessionsService.COLLECTION_NAME).document(session_id)
-        batch.update(as_ref, {"status": "expired", "endedAt": SERVER_TIMESTAMP})
+        batch.update(as_ref, {"status": SessionStatus.CLOSED, "endedAt": SERVER_TIMESTAMP})
 
         # B. Update ActiveSessions (New Reactive Bus)
         reactive_ref = db.collection("ActiveSessions").document(session_id)
-        batch.update(reactive_ref, {"status": "ended", "ended_at": SERVER_TIMESTAMP})
+        batch.update(reactive_ref, {"status": SessionStatus.CLOSED, "ended_at": SERVER_TIMESTAMP})
 
         # C. Update sessions (Audit/Permanent record)
         audit_ref = db.collection("sessions").document(session_id)
-        batch.update(audit_ref, {"status": "ended", "ended_at": SERVER_TIMESTAMP})
+        batch.update(audit_ref, {"status": SessionStatus.CLOSED, "ended_at": SERVER_TIMESTAMP})
 
         try:
             await batch.commit()
@@ -248,7 +245,7 @@ class ActiveSessionsService:
         # Get ActiveSession data (Redis Fast Path)
         # We fetch this early to get the session_secret for legacy fallback
         active_session_data = await ActiveSessionsService.get_active_session(session_id)
-        if not active_session_data or active_session_data.get("status") != "active":
+        if not active_session_data or SessionStatus.normalize(active_session_data.get("status")) != SessionStatus.ACTIVE:
             return False, "Session is not active", None
 
         # 1. Try Modern Protocol (Rich IATT Tokens)

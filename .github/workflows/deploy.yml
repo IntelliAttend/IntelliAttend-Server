@@ -19,9 +19,13 @@ jobs:
 
     steps:
       - name: Pull latest dev code
+        env:
+          GIT_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
+          git remote set-url origin "https://x-access-token:${GIT_TOKEN}@github.com/IntelliAttend/IntelliAttend-Server.git"
           git fetch origin dev
           git reset --hard origin/dev
+          git remote set-url origin https://github.com/IntelliAttend/IntelliAttend-Server.git
 
       - name: Write secrets from GitHub (if configured)
         env:
@@ -44,8 +48,8 @@ jobs:
 
       - name: Build and start dev stack
         run: |
-          docker compose -f docker-compose.dev.yml build
-          docker compose -f docker-compose.dev.yml up -d --remove-orphans
+          docker-compose -f docker-compose.dev.yml build
+          docker-compose -f docker-compose.dev.yml up -d --remove-orphans
 
       - name: Verify dev API
         run: |
@@ -58,5 +62,5 @@ jobs:
             sleep 2
           done
           echo "❌ Dev API health check failed"
-          docker compose -f docker-compose.dev.yml logs titan-backend-dev --tail 30
+          docker-compose -f docker-compose.dev.yml logs titan-backend-dev --tail 30
           exit 1

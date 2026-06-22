@@ -19,9 +19,13 @@ jobs:
 
     steps:
       - name: Pull latest main code
+        env:
+          GIT_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
+          git remote set-url origin "https://x-access-token:${GIT_TOKEN}@github.com/IntelliAttend/IntelliAttend-Server.git"
           git fetch origin main
           git reset --hard origin/main
+          git remote set-url origin https://github.com/IntelliAttend/IntelliAttend-Server.git
 
       - name: Write secrets from GitHub (if configured)
         env:
@@ -44,8 +48,8 @@ jobs:
 
       - name: Build and start production stack
         run: |
-          docker compose -f docker-compose.prod.yml build spatial-auth-backend
-          docker compose -f docker-compose.prod.yml up -d --remove-orphans
+          docker-compose -f docker-compose.prod.yml build spatial-auth-backend
+          docker-compose -f docker-compose.prod.yml up -d --remove-orphans
 
       - name: Verify production API
         run: |
@@ -58,5 +62,5 @@ jobs:
             sleep 2
           done
           echo "❌ Production API health check failed"
-          docker compose -f docker-compose.prod.yml logs spatial-auth-backend --tail 30
+          docker-compose -f docker-compose.prod.yml logs spatial-auth-backend --tail 30
           exit 1

@@ -5,7 +5,10 @@ Attendance Repository - Handles all attendance-related database operations
 import logging
 from typing import Any
 
+from sqlalchemy import select, insert
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 from app.repositories.base_repository import BaseRepository
+from app.models.attendance_session import AttendanceRecord, AttendanceAudit
 
 logger = logging.getLogger(__name__)
 
@@ -97,3 +100,104 @@ class AttendanceRepository(BaseRepository):
 
         # Return the doc_id immediately — the write will complete within 500ms
         return doc_id
+
+    async def create_attendance_record_pg(
+        self,
+        session_id: str,
+        student_id: str,
+        status: str = "present",
+        confidence_score: float = 1.0,
+        device_id: str | None = None,
+        ip_address: str | None = None,
+        user_agent: str | None = None,
+    ) -> int:
+        """
+        Create attendance record in PostgreSQL (Primary DB).
+
+        MIGRATION PATH: Replaces Firestore student_attendance writes in StudentScanService.
+        Returns the auto-generated record ID for use in audit logs.
+
+        Args:
+            session_id: Attendance session ID
+            student_id: Student user ID
+            status: Attendance status ("present" | "absent" | "pending_audit")
+            confidence_score: Trust engine score (0.0-1.0)
+            device_id: Device fingerprint
+            ip_address: Request IP
+            user_agent: HTTP User-Agent
+
+        Returns:
+            Primary key (id) of created AttendanceRecord
+        """
+        from datetime import datetime, timezone
+
+        async with self.session_factory() as session:
+            now = datetime.now(timezone.utc).replace(tzinfo=None)
+
+            stmt = pg_insert(AttendanceRecord).values(
+                session_id=session_id,
+                student_id=student_id,
+                status=status,
+                confidence_score=confidence_score,
+                device_id=device_id,
+                ip_address=ip_address,
+                user_agent=user_agent,
+                scanned_at=now,
+                created_at=now,
+            ).on_conflict_do_nothing()  # Idempotency: if (session_id, student_id) already exists, skip
+
+            result = await session.execute(stmt)
+            await session.commit()
+
+            # Fetch the record to return the ID
+            existing = await session.execute(
+                select(AttendanceRecord).where(
+                    (AttendanceRecord.session_id == session_id)
+                    & (AttendanceRecord.student_id == student_id)
+                )
+            )
+            record = existing.scalar_one_or_none()
+            return record.id if record else None
+
+    async def create_attendance_audit_pg(
+        self,
+        attendance_record_id: int,
+        event_type: str,
+        evidence_data: dict[str, Any],
+    ) -> int:
+        """
+        Create audit log entry for a scan in PostgreSQL (Primary DB).
+
+        Stores the full trust engine evidence and decision context for compliance
+        and debugging.
+
+        Args:
+            attendance_record_id: FK to AttendanceRecord
+            event_type: "scan" | "manual_mark" | "admin_override"
+            evidence_data: Full trust engine output (GPS, device, flags, etc.)
+
+        Returns:
+            Primary key (id) of created AttendanceAudit
+        """
+        from datetime import datetime, timezone
+
+        async with self.session_factory() as session:
+            now = datetime.now(timezone.utc).replace(tzinfo=None)
+
+            audit = AttendanceAudit(
+                attendance_record_id=attendance_record_id,
+                event_type=event_type,
+                trust_score=evidence_data.get("trust_score", 0),
+                gps_latitude=evidence_data.get("gps_latitude"),
+                gps_longitude=evidence_data.get("gps_longitude"),
+                gps_accuracy=evidence_data.get("gps_accuracy_meters"),
+                device_fingerprint=evidence_data.get("device_fingerprint"),
+                integrity_payload=evidence_data.get("integrity_payload", {}),
+                is_offline=evidence_data.get("was_offline", False),
+                details=None,  # Full evidence stored in integrity_payload JSON
+                created_at=now,
+            )
+
+            session.add(audit)
+            await session.commit()
+            return audit.id

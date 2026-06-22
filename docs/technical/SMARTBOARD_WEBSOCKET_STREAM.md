@@ -24,7 +24,7 @@
 
 ## 1. Overview
 
-The SmartBoard connects to a WebSocket stream to receive real-time attendance updates. The connection is **read-only** — the board never sends attendance data over the WebSocket. All attendance marking happens through HTTP (QR scans, NFC taps) or via the faculty phone's WebSocket messages; the board simply watches the room and updates its seat grid.
+The SmartBoard connects to a WebSocket stream to receive real-time attendance updates, but the server state is authoritative. The board must first hydrate from `GET /api/v1/session/current-state` on boot, reconnect, or resume, then use the WebSocket as a fast update channel. The connection is **read-only** — the board never sends attendance data over the WebSocket. All attendance marking happens through HTTP (QR scans, NFC taps) or via the faculty phone's WebSocket messages; the board simply watches the room and updates its seat grid.
 
 **Key design decisions:**
 
@@ -77,9 +77,11 @@ SmartBoard                          Server (ws://host/ws/session/{session_id})
    │                                                                           │
    │                             3. Accept WebSocket                           │
    │                             4. manager.connect(ws, "session_{session_id}")│
-   │                             5. Query AttendanceRepository:                │
-   │                                get_session_attendance_list(session_id)    │
-   │                             6. Resolve total_students from Redis HSET     │
+  │                             5. Hydrate current server state via          │
+  │                                GET /api/v1/session/current-state         │
+  │                             6. Query AttendanceRepository:                │
+  │                                get_session_attendance_list(session_id)    │
+  │                             7. Resolve total_students from Redis HSET     │
    │                                session:{session_id}.expected_count        │
    │                                                                           │
    │  7. full_state_sync                                                       │
@@ -209,7 +211,7 @@ The server validates:
 
 ### 5.1 What is `full_state_sync`?
 
-On successful connection, the server sends a single `full_state_sync` message. This is the board's **seed data** — it tells the seat grid which students are already present so the UI starts in the correct state.
+After hydration and successful connection, the server sends a single `full_state_sync` message. This is the board's seat-grid seed data — it tells the seat grid which students are already present so the UI starts in the correct state. It does not replace the current-state API.
 
 ### 5.2 total_students resolution
 
@@ -261,7 +263,7 @@ Present students are fetched from Firestore `student_attendance` collection, fil
 
 ## 6. Real-Time Broadcasts
 
-After the initial sync, the board receives only broadcast messages. These are pushed by the server whenever an attendance event occurs from any source.
+After hydration and the initial seed sync, the board receives broadcast messages. These are pushed by the server whenever an attendance event occurs from any source.
 
 ### 6.1 ATTENDANCE_MARKED
 
@@ -340,7 +342,7 @@ The board sends `{"type": "ping"}` to keep the connection alive and receive `{"t
 
 ## 7. Read-Only Protocol
 
-The SmartBoard **must not** send any attendance-related messages over the WebSocket. The endpoint enforces this: non-ping messages from a `smartboard` role client are silently ignored (logged at DEBUG level).
+The SmartBoard **must not** send any attendance-related messages over the WebSocket. The endpoint enforces this: non-ping messages from a `smartboard` role client are silently ignored (logged at DEBUG level). If WebSocket delivery is delayed or lost, the board must recover from `GET /api/v1/session/current-state` and render the same server state.
 
 **Messages the board may send:**
 
@@ -353,7 +355,7 @@ The SmartBoard **must not** send any attendance-related messages over the WebSoc
 
 | Message Type | Direction | Purpose |
 |-------------|-----------|---------|
-| `full_state_sync` | Server → Board | Initial seat grid state |
+| `full_state_sync` | Server → Board | Initial seat grid state after hydration |
 | `ATTENDANCE_MARKED` | Server → Board | Seat grey→green transition |
 | `heartbeat` | Server → Board | Connection health check |
 | `session_activated` | Server → Board | Session status change |
@@ -369,7 +371,7 @@ If the WebSocket connection fails (network blip, server restart), the board shou
 
 1. **Exponential backoff reconnection**: 1s → 2s → 4s → 8s → max 30s
 2. **Use the same `access_token`** — it's valid for 4 hours
-3. **On reconnect**: receive a fresh `full_state_sync` to get current state
+3. **On reconnect**: call `GET /api/v1/session/current-state` first, then receive a fresh `full_state_sync` if the WebSocket is available
 
 ### 8.2 Server-side disconnect
 
@@ -408,7 +410,7 @@ The server runs a 30-second heartbeat cycle. If the board's WebSocket is unreach
 ### Key code paths:
 
 ```python
-# SmartBoard connect → full_state_sync
+# SmartBoard hydrate → connect → full_state_sync
 session_websocket.py:103-125 (role == "smartboard" branch)
 
 # SmartBoard event loop (read-only)

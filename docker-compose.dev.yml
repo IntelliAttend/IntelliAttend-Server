@@ -23,6 +23,7 @@ services:
       - DATABASE_URL=postgresql+asyncpg://intelliattend:intelliattend_dev@host.docker.internal:5432/intelliattend
       - REDIS_URL=redis://redis-cache:6379/0
       - ENVIRONMENT=development
+      - GOOGLE_APPLICATION_CREDENTIALS=/app/firebase-credentials.json
     command: uvicorn main:app --host 0.0.0.0 --port 8000 --workers 2
     volumes:
       - ./backend/firebase-credentials.json:/app/firebase-credentials.json:ro
