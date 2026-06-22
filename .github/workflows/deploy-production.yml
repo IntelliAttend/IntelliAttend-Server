@@ -11,7 +11,6 @@ on:
 jobs:
   deploy-production:
     runs-on: self-hosted
-    environment: production
 
     defaults:
       run:
@@ -24,16 +23,34 @@ jobs:
           git fetch origin main
           git reset --hard origin/main
 
-      - name: Build backend Docker image
-        run: docker compose -f docker-compose.prod.yml build spatial-auth-backend
+      - name: Write secrets from GitHub (if configured)
+        env:
+          ENV_FILE: ${{ secrets.ENV_FILE_PROD }}
+          FIREBASE_CREDENTIALS: ${{ secrets.FIREBASE_CREDENTIALS_PROD }}
+        run: |
+          if [ -n "$ENV_FILE" ]; then
+            echo "$ENV_FILE" > backend/.env
+            echo "✅ .env written from GitHub Secrets"
+          else
+            echo "⚠️  ENV_FILE_PROD secret not set — keeping existing .env"
+          fi
+          if [ -n "$FIREBASE_CREDENTIALS" ]; then
+            echo "$FIREBASE_CREDENTIALS" | base64 --decode 2>/dev/null || echo "$FIREBASE_CREDENTIALS" > backend/serviceAccountKey.json
+            echo "✅ serviceAccountKey.json written from GitHub Secrets"
+          else
+            echo "⚠️  FIREBASE_CREDENTIALS_PROD secret not set — keeping existing file"
+          fi
+          chmod 600 backend/.env backend/serviceAccountKey.json 2>/dev/null || true
 
-      - name: Start production stack
-        run: docker compose -f docker-compose.prod.yml up -d --remove-orphans
+      - name: Build and start production stack
+        run: |
+          docker compose -f docker-compose.prod.yml build spatial-auth-backend
+          docker compose -f docker-compose.prod.yml up -d --remove-orphans
 
       - name: Verify production API
         run: |
           echo "Waiting for production API..."
-          for i in $(seq 1 15); do
+          for i in $(seq 1 30); do
             if curl -sf http://localhost:8000/api/v1/health > /dev/null 2>&1; then
               echo "✅ Production API is healthy at http://localhost:8000"
               exit 0

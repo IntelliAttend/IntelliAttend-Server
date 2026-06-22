@@ -20,7 +20,8 @@ services:
     env_file:
       - ./backend/.env
     environment:
-      - DATABASE_URL=postgresql+asyncpg://intelliattend:intelliattend_dev@192.168.0.11:5432/intelliattend
+      # Routes through SSH tunnel on host (see start.sh for tunnel setup)
+      - DATABASE_URL=postgresql+asyncpg://intelliattend:intelliattend_dev@host.docker.internal:15433/intelliattend
       - REDIS_URL=redis://redis-cache:6379/0
     command: uvicorn main:app --host 0.0.0.0 --port 8000 --workers 4
     volumes:
