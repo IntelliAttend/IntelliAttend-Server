@@ -1,4 +1,4 @@
-name: Deploy Dev
+name: Deploy Dev (Docker)
 
 on:
   push:
@@ -6,28 +6,37 @@ on:
     paths:
       - 'backend/**'
       - '.github/workflows/deploy-dev.yml'
-      - 'docker-compose.dev.yml'
 
 jobs:
-  deploy-dev:
+  deploy-dev-docker:
     runs-on: self-hosted
-    
+
+    defaults:
+      run:
+        shell: bash
+        working-directory: /home/anji/Dev/IntelliAttend-Server
+
     steps:
       - name: Pull latest dev code
-        working-directory: /home/anji/Dev/IntelliAttend-Server
         run: |
-          git fetch origin
+          git fetch origin dev
           git reset --hard origin/dev
 
-      - name: Build Docker image
-        working-directory: /home/anji/Dev/IntelliAttend-Server
-        run: docker-compose -f docker-compose.dev.yml build
-
-      - name: Restart dev containers
-        working-directory: /home/anji/Dev/IntelliAttend-Server
-        run: docker-compose -f docker-compose.dev.yml up -d
+      - name: Build and start Docker
+        run: |
+          docker compose -f docker-compose.yml build
+          docker compose -f docker-compose.yml up -d --remove-orphans
 
       - name: Verify dev API
         run: |
-          sleep 3
-          curl -sf http://localhost:8001/api/v1/health && echo ' Dev OK' || echo ' Dev check failed'
+          echo "Waiting for dev API..."
+          for i in $(seq 1 15); do
+            if curl -sf http://localhost:8001/api/v1/health > /dev/null 2>&1; then
+              echo "✅ Dev (Docker) API is healthy at http://localhost:8001"
+              exit 0
+            fi
+            sleep 2
+          done
+          echo "❌ Dev (Docker) health check failed"
+          docker compose -f docker-compose.yml logs titan-backend --tail 30
+          exit 1

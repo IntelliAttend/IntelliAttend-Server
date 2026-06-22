@@ -1,0 +1,45 @@
+name: Deploy Production
+
+on:
+  push:
+    branches: [ main ]
+    paths:
+      - 'backend/**'
+      - 'docker-compose.prod.yml'
+      - '.github/workflows/deploy-production.yml'
+
+jobs:
+  deploy-production:
+    runs-on: self-hosted
+    environment: production
+
+    defaults:
+      run:
+        shell: bash
+        working-directory: /home/anji/IntelliAttend-Server-main
+
+    steps:
+      - name: Pull latest main code
+        run: |
+          git fetch origin main
+          git reset --hard origin/main
+
+      - name: Build backend Docker image
+        run: docker compose -f docker-compose.prod.yml build spatial-auth-backend
+
+      - name: Start production stack
+        run: docker compose -f docker-compose.prod.yml up -d --remove-orphans
+
+      - name: Verify production API
+        run: |
+          echo "Waiting for production API..."
+          for i in $(seq 1 15); do
+            if curl -sf http://localhost:8000/api/v1/health > /dev/null 2>&1; then
+              echo "✅ Production API is healthy at http://localhost:8000"
+              exit 0
+            fi
+            sleep 2
+          done
+          echo "❌ Production API health check failed"
+          docker compose -f docker-compose.prod.yml logs spatial-auth-backend --tail 30
+          exit 1

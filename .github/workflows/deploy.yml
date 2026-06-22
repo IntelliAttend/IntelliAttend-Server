@@ -1,13 +1,16 @@
-name: Deploy to Test Server
+name: Deploy Dev Server
 
 on:
   push:
-    branches: [dev]
+    branches: [ dev ]
+    paths:
+      - 'backend/**'
+      - '.github/workflows/deploy.yml'
 
 jobs:
-  deploy:
+  deploy-dev:
     runs-on: self-hosted
-    environment: test
+    environment: dev
 
     defaults:
       run:
@@ -15,7 +18,7 @@ jobs:
         working-directory: /home/anji/projects/IntelliAttend-Server
 
     steps:
-      - name: Pull latest code
+      - name: Pull latest dev code
         run: |
           git fetch origin dev
           git reset --hard origin/dev
@@ -33,3 +36,17 @@ jobs:
 
       - name: Restart backend service
         run: pm2 restart spatial-auth
+
+      - name: Verify dev API
+        run: |
+          echo "Waiting for dev API..."
+          for i in $(seq 1 15); do
+            if curl -sf http://localhost:8000/api/v1/health > /dev/null 2>&1; then
+              echo "✅ Dev API is healthy at http://localhost:8000"
+              exit 0
+            fi
+            sleep 2
+          done
+          echo "❌ Dev API health check failed — check PM2 logs"
+          pm2 logs spatial-auth --lines 20 --nostream
+          exit 1

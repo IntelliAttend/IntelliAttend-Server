@@ -6,8 +6,8 @@ services:
     container_name: thundering-bird-prod
     command: redis-server --appendonly yes --appendfsync everysec --maxmemory 256mb --maxmemory-policy allkeys-lru --requirepass ${REDIS_PASSWORD} --bind 0.0.0.0
     restart: always
-    ports:
-      - "127.0.0.1:6379:6379"
+    # Host port mapping removed — native Redis already uses 6379.
+    # Container Redis is accessed internally via service name 'redis-cache'.
     volumes:
       - redis_prod_data:/data
     networks:
