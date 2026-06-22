@@ -2,7 +2,7 @@ import logging
 import os
 
 import firebase_admin
-from firebase_admin import auth, credentials
+from firebase_admin import auth, credentials, firestore
 
 from app.core.config import settings
 
@@ -59,3 +59,9 @@ def initialize_firebase():
 
 
 initialize_firebase()
+
+
+try:
+    db = firestore.client()
+except Exception:
+    db = None

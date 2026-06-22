@@ -60,11 +60,22 @@ class BaseRepository(Generic[T]):
 
     async def find_many(
         self,
-        **filters: Any,
+        filters: dict[str, Any] | None = None,
+        limit: int | None = None,
+        order_by: str | None = None,
+        descending: bool = False,
     ) -> list[T]:
-        """Fetch all rows matching keyword filters."""
+        """Fetch rows matching filters with optional ordering and limit."""
         async with self.session_factory() as session:
-            stmt = select(self.model_class).filter_by(**filters)
+            stmt = select(self.model_class)
+            if filters:
+                stmt = stmt.filter_by(**filters)
+            if order_by:
+                col = getattr(self.model_class, order_by, None)
+                if col is not None:
+                    stmt = stmt.order_by(col.desc() if descending else col)
+            if limit:
+                stmt = stmt.limit(limit)
             result = await session.execute(stmt)
             return list(result.scalars().all())
 

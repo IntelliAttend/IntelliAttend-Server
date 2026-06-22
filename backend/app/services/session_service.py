@@ -274,7 +274,7 @@ class SessionService:
 
         # 2. Query for active sessions in this room
         sessions = await self.session_repo.find_many(
-            filters={"classroom_id": room_id, "status": "active"}, limit=1
+            filters={"room_id": room_id, "status": "active"}, limit=1
         )
 
         if not sessions:

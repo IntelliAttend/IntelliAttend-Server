@@ -2,6 +2,8 @@
 Session API routes
 """
 
+import logging
+
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, status
 from pydantic import BaseModel
 
@@ -9,6 +11,8 @@ from app.core.limiter import limiter
 from app.core.security import get_current_user, role_checker
 from app.schemas.auth_schema import UserProfile
 from app.services.session_service import SessionService
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter()
 
@@ -196,6 +200,73 @@ async def create_session(
         request.device_id,
         request.biometric_verified,
     )
+
+
+@router.get("/current-state")
+async def get_current_session_state(
+    current_user: UserProfile = Depends(get_current_user),
+):
+    """
+    Get the current session state for the authenticated device.
+
+    SmartBoard: uses room_id from board profile → checks active session in DB + Redis state.
+    Faculty: uses faculty_id → checks active session.
+    Returns the session state (IDLE, IGNITING, ACTIVE, etc.) and metadata.
+    """
+    from app.repositories.session_repository import SessionRepository
+
+    repo = SessionRepository()
+
+    # Try room-based lookup (SmartBoard)
+    room_id = getattr(current_user, "room_id", None) or getattr(current_user, "classroom_id", None)
+    if room_id:
+        session = await repo.find_one(room_id=room_id, status="active")
+        if not session:
+            session = await repo.find_one(room_id=room_id, status="igniting")
+        if session:
+            resp = _build_state_response(session)
+            logger.info("CURRENT_STATE: session=%s state=%s version=%s faculty_id=%s",
+                resp.get("session_id"), resp.get("state"), _version(session), resp.get("faculty_id"))
+            return resp
+
+    # Try faculty-based lookup
+    session = await repo.get_active_session_by_faculty(current_user.id)
+    if not session:
+        session = await repo.find_one(faculty_id=current_user.id, status="igniting")
+    if session:
+        resp = _build_state_response(session)
+        logger.info("CURRENT_STATE: session=%s state=%s version=%s faculty_id=%s",
+            resp.get("session_id"), resp.get("state"), _version(session), resp.get("faculty_id"))
+        return resp
+
+    # No active session found — return idle state
+    logger.info("CURRENT_STATE: session=None state=IDLE version=None faculty_id=None")
+    return {
+        "status": "success",
+        "session_id": None,
+        "state": "IDLE",
+        "message": "No active session found for this device.",
+    }
+
+
+def _version(session) -> str:
+    """Derive a monotonic version from the session's updated_at timestamp."""
+    if session and hasattr(session, "updated_at") and session.updated_at:
+        return str(int(session.updated_at.timestamp() * 1000))
+    return "0"
+
+
+def _build_state_response(session) -> dict:
+    """Build standard state response from session ORM object."""
+    return {
+        "status": "success",
+        "session_id": session.id,
+        "state": session.status,
+        "section_id": session.section_id,
+        "course_code": session.course_code,
+        "room_id": session.room_id,
+        "faculty_id": session.faculty_id,
+    }
 
 
 @router.get("/{session_id}")

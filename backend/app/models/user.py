@@ -33,3 +33,4 @@ class User(Base):
     devices = relationship("Device", back_populates="user")
     enrollments = relationship("Enrollment", back_populates="student")
     attendance_records = relationship("AttendanceRecord", back_populates="student")
+    notifications = relationship("StoredNotification", back_populates="user")

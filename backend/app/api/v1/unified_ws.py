@@ -54,6 +54,7 @@ async def legacy_section_websocket(websocket: WebSocket, section_id: str):
     if not token:
         await websocket.accept()
         await websocket.close(code=1008, reason="Missing token")
+        logger.warning("WS(legacy) AUTH FAILED: missing token")
         return
 
     try:
@@ -65,6 +66,7 @@ async def legacy_section_websocket(websocket: WebSocket, section_id: str):
         if not user_doc:
             await manager.connect(websocket)
             await websocket.close(code=1008, reason="User not found")
+            logger.warning("WS(legacy) AUTH FAILED: user not found uid=%s", uid)
             return
 
         role = user_doc.role if hasattr(user_doc, "role") else ""
@@ -73,12 +75,13 @@ async def legacy_section_websocket(websocket: WebSocket, section_id: str):
         if role != "student":
             await manager.connect(websocket)
             await websocket.close(code=1008, reason=f"Invalid role: {role}")
+            logger.warning("WS(legacy) AUTH FAILED: invalid role=%s for section=%s", role, section_id)
             return
 
         await manager.connect(websocket)
         manager.join_room(websocket, f"section:{section_id}")
         manager.join_room(websocket, f"user:{user_id}")
-        logger.info("WS(legacy): student %s joined section:%s user:%s", user_id, section_id, user_id)
+        logger.info("WS JOINED ROOM: student=%s room=section:%s mode=legacy", user_id, section_id)
         await _send_current_session_state(websocket, section_id)
 
     except Exception as e:
@@ -87,6 +90,7 @@ async def legacy_section_websocket(websocket: WebSocket, section_id: str):
         except Exception:
             pass
         await websocket.close(code=1008, reason=f"Auth failed: {str(e)}")
+        logger.warning("WS(legacy) AUTH FAILED: %s", str(e))
         return
 
     try:
@@ -98,9 +102,11 @@ async def legacy_section_websocket(websocket: WebSocket, section_id: str):
             elif message.get("type") == "state_request":
                 await _send_current_session_state(websocket, section_id)
     except WebSocketDisconnect:
+        logger.info("WS DISCONNECT: user=%s role=student mode=legacy", user_id)
         manager.disconnect(websocket)
     except Exception as e:
         logger.error("WS(legacy) error for %s: %s", user_id, e)
+        logger.info("WS DISCONNECT: user=%s role=student mode=legacy (error)", user_id)
         manager.disconnect(websocket)
 
 
@@ -113,6 +119,7 @@ async def unified_websocket(websocket: WebSocket):
     if not token:
         await websocket.accept()
         await websocket.close(code=1008, reason="Missing token")
+        logger.warning("WS AUTH FAILED: missing token")
         return
 
     role = None
@@ -130,6 +137,7 @@ async def unified_websocket(websocket: WebSocket):
             if not user_doc:
                 await websocket.accept()
                 await websocket.close(code=1008, reason="User not found")
+                logger.warning("WS AUTH FAILED: user not found uid=%s", uid)
                 return
 
             role = user_doc.get("role", "")
@@ -142,6 +150,7 @@ async def unified_websocket(websocket: WebSocket):
             if role == "student" and not section_id:
                 await websocket.accept()
                 await websocket.close(code=1008, reason="Student has no section assigned")
+                logger.warning("WS AUTH FAILED: student=%s no section", user_id)
                 return
 
         else:
@@ -153,40 +162,46 @@ async def unified_websocket(websocket: WebSocket):
                 if not query_session_id:
                     await websocket.accept()
                     await websocket.close(code=1008, reason="session_id required for smartboard")
+                    logger.warning("WS AUTH FAILED: smartboard missing session_id")
                     return
                 if payload.get("sub") != query_session_id:
                     await websocket.accept()
                     await websocket.close(code=1008, reason="Token mismatch")
+                    logger.warning("WS AUTH FAILED: token mismatch sub=%s", payload.get("sub"))
                     return
             elif role == "faculty":
                 faculty_id = user_id
             elif role not in ("admin", "super_admin"):
                 await websocket.accept()
                 await websocket.close(code=1008, reason=f"Invalid role: {role}")
+                logger.warning("WS AUTH FAILED: invalid role=%s", role)
                 return
     except Exception as e:
         await websocket.accept()
         await websocket.close(code=1008, reason=f"Auth failed: {str(e)}")
+        logger.warning("WS AUTH FAILED: %s", str(e))
         return
+
+    # ── Auth succeeded ────────────────────────────────────────────────
+    logger.info("WS AUTH OK: user=%s role=%s", user_id, role)
 
     # ── Accept and assign rooms ───────────────────────────────────────
     await manager.connect(websocket)
-    logger.info("WS: %s connected (role=%s)", user_id, role)
 
     if role == "student":
         manager.join_room(websocket, f"section:{section_id}")
         manager.join_room(websocket, f"user:{user_id}")
-        logger.info("WS: student %s joined section:%s user:%s", user_id, section_id, user_id)
+        logger.info("WS JOINED ROOM: student=%s room=section:%s", user_id, section_id)
         await _send_current_session_state(websocket, section_id)
 
     elif role == "faculty":
         manager.join_room(websocket, f"faculty:{faculty_id}")
-        logger.info("WS: faculty %s joined faculty:%s", faculty_id, faculty_id)
+        logger.info("WS JOINED ROOM: faculty=%s room=faculty:%s", faculty_id, faculty_id)
 
         session_id = query_session_id or await _resolve_faculty_session(faculty_id)
         if session_id:
             manager.join_room(websocket, f"attendance:{session_id}")
-            logger.info("WS: faculty %s joined attendance:%s", faculty_id, session_id)
+            logger.info("WS JOINED ROOM: faculty=%s room=attendance:%s", faculty_id, session_id)
             await _send_faculty_sync(websocket, session_id)
         else:
             await websocket.send_json(
@@ -196,12 +211,12 @@ async def unified_websocket(websocket: WebSocket):
     elif role in ("smartboard", "board"):
         if query_session_id:
             manager.join_room(websocket, f"attendance:{query_session_id}")
-            logger.info("WS: board joined attendance:%s", query_session_id)
+            logger.info("WS JOINED ROOM: board=%s room=attendance:%s", user_id, query_session_id)
             await _send_board_sync(websocket, query_session_id)
 
     elif role in ("admin", "super_admin"):
         manager.join_global(websocket, "admin_heatmap")
-        logger.info("WS: admin %s joined admin_heatmap", user_id)
+        logger.info("WS JOINED ROOM: admin=%s room=admin_heatmap", user_id)
 
     # ── Event loop ────────────────────────────────────────────────────
     try:
@@ -217,7 +232,7 @@ async def unified_websocket(websocket: WebSocket):
                 join_session_id = message.get("session_id")
                 if join_session_id:
                     manager.join_room(websocket, f"attendance:{join_session_id}")
-                    logger.info("WS: faculty %s joined attendance:%s (late)", faculty_id, join_session_id)
+                    logger.info("WS JOINED ROOM (late): faculty=%s room=attendance:%s", faculty_id, join_session_id)
                     await _send_faculty_sync(websocket, join_session_id)
 
             elif msg_type == "mark_attendance" and role == "faculty":
@@ -265,9 +280,11 @@ async def unified_websocket(websocket: WebSocket):
                 logger.debug("WS: ignoring message type=%s from %s (read-only)", msg_type, role)
 
     except WebSocketDisconnect:
+        logger.info("WS DISCONNECT: user=%s role=%s", user_id, role)
         manager.disconnect(websocket)
     except Exception as e:
         logger.error("WS error for %s: %s", user_id, e)
+        logger.info("WS DISCONNECT: user=%s role=%s (error)", user_id, role)
         manager.disconnect(websocket)
 
 

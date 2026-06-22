@@ -98,6 +98,11 @@ async def lifespan(app: FastAPI):
     warming_task = asyncio.create_task(WarmingService.start())
     logger.info("✅ WarmingService started (8:30 AM daily hydration + lifecycle)")
 
+    # Start SessionReminderService for T-10 late alerts + 4 PM attendance digest
+    from app.services.attendance.session_reminder_service import SessionReminderService
+    await SessionReminderService.start()
+    logger.info("✅ SessionReminderService started (T-10 late alerts + 4PM attendance digest)")
+
     # Start Stale Board Monitor — every 30 min, auto-terminate sessions for offline boards
     async def stale_board_monitor():
         STALE_THRESHOLD_SECONDS = 2100
@@ -387,12 +392,14 @@ from app.api.v1 import (
     faculty,
     health,
     infrastructure_provisioning,
+    notifications,
     schedule,
     session,
     student,
     student_device,
     super_admin,
     unified_ws,
+    user_notifications,
     websocket,
 )
 from app.api.v2.attendance import router as v2_attendance_router
@@ -457,6 +464,12 @@ app.include_router(
     infrastructure_provisioning.router, prefix="/api/v1/infra", tags=["Infrastructure Provisioning"]
 )
 app.include_router(faculty.router, prefix="/api/v1/faculty", tags=["Faculty"])
+app.include_router(
+    notifications.router, prefix="/api/v1/board", tags=["Board Notifications"]
+)
+app.include_router(
+    user_notifications.router, prefix="/api/v1", tags=["User Notifications"]
+)
 app.include_router(gatepass_router, prefix="/api/v1", tags=["Gate Pass & Perimeter"])
 app.include_router(v2_attendance_router, prefix="/api/v2/attendance", tags=["Attendance V2"])
 app.include_router(v2_version_check_router, prefix="/api/v2", tags=["Version Check V2"])

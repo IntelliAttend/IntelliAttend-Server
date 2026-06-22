@@ -95,7 +95,7 @@ class SessionService:
         expires_at = now + timedelta(seconds=settings.OTP_EXPIRY_SECONDS)
 
         # and also persist to sessions collection (archival copy with merge)
-        otp_update = {"otp": otp, "otp_expires_at": expires_at, "otp_updated_at": SERVER_TIMESTAMP}
+        otp_update = {"otp": otp, "otp_expires_at": expires_at, "otp_updated_at": datetime.now(UTC).isoformat()}
         try:
             await self.active_session_repo.update(session_id, otp_update)
         except Exception as e:
@@ -122,7 +122,7 @@ class SessionService:
         from app.services.board.smartboard_service import SmartBoardService
 
         session = await self.active_session_repo.find_one(
-            filters={"classroom_id": room_id, "status": "active"}
+            room_id=room_id, status="active"
         )
         if not session:
             raise HTTPException(
@@ -139,7 +139,7 @@ class SessionService:
 
         # 2. Query for active sessions in this room from ActiveSessions
         sessions = await self.active_session_repo.find_many(
-            filters={"classroom_id": room_id, "status": "active"}, limit=1
+            filters={"room_id": room_id, "status": "active"}, limit=1
         )
 
         if not sessions:
@@ -308,7 +308,7 @@ class SessionService:
 
         rescue_data = {
             "rescue_seed": seed,
-            "rescue_seed_generated_at": SERVER_TIMESTAMP,
+            "rescue_seed_generated_at": datetime.now(UTC).isoformat(),
             "rescue_seed_device_info": device_info,
         }
         try:

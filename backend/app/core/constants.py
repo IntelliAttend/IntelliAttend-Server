@@ -33,7 +33,9 @@ class AccountStatus:
 
 
 class SessionStatus:
+    IDLE = "IDLE"
     PREPARING = "PREPARING"
+    IGNITING = "IGNITING"
     READY = "READY"
     ACTIVE = "ACTIVE"
     CLOSING = "CLOSING"
@@ -41,7 +43,9 @@ class SessionStatus:
     ARCHIVED = "ARCHIVED"
 
     VALID_TRANSITIONS = {
-        PREPARING: [READY],
+        IDLE: [PREPARING],
+        PREPARING: [IGNITING],
+        IGNITING: [READY, ACTIVE],
         READY: [ACTIVE],
         ACTIVE: [CLOSING],
         CLOSING: [CLOSED],

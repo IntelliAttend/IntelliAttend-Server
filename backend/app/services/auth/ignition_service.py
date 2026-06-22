@@ -27,6 +27,7 @@ from fastapi import HTTPException, status
 from app.core import redis as redis_core
 from app.core.config import settings
 from app.core.constants import SessionStatus
+from app.core.firebase import db
 from app.core.geofence import fetch_room_geofence
 from app.core.security import create_access_token
 from app.core.session_id import generate_deterministic_session_id
@@ -153,8 +154,9 @@ class IgnitionService:
                 "Pre-created session detected: %s (half1 generated at ignition)", session_id,
             )
 
+        otp_hash = hashlib.sha256(otp.encode()).hexdigest()
         auth_payload = {
-            "otp": otp,
+            "otp_hash": otp_hash,
             "session_secret_half1": session_secret_half1,
             "smartboard_id": smartboard_id,
             "faculty_id": faculty_id,
@@ -244,6 +246,7 @@ class IgnitionService:
                 except Exception:
                     pass
 
+                logger.info(">>> STATE CHANGE: PREPARING -> IGNITING for session=%s", session_id)
                 doc_data = {
                     "session_id": session_id,
                     "status": SessionStatus.IGNITING,
@@ -259,7 +262,7 @@ class IgnitionService:
                     "hardware_id": smartboard_id,
                     "present_count": 0,
                     "expected_count": roster_count,
-                    "ignited_at": SERVER_TIMESTAMP,
+                    "ignited_at": datetime.now(UTC).isoformat(),
                     "board_connected": False,
                     "otp_verified": False,
                     "otp_attempt_count": 0,
@@ -382,8 +385,8 @@ class IgnitionService:
         # Defense in depth: re-verify the OTP from the payload. The index
         # match alone is not authoritative — a stale index key from a prior
         # session reuse could in theory survive past payload eviction.
-        stored_otp = auth_payload.get("otp")
-        if not stored_otp or stored_otp != otp:
+        stored_hash = auth_payload.get("otp_hash")
+        if not stored_hash or stored_hash != hashlib.sha256(otp.encode()).hexdigest():
             # Track this failure — increment Redis counter, write to Firestore,
             # broadcast to faculty. Do NOT delete auth keys yet — allow retries.
             attempt_count = await _track_otp_failure(session_id, board_id, auth_payload)
@@ -438,6 +441,7 @@ class IgnitionService:
         pipe.delete(_otp_index_key(otp))
         await pipe.execute()
 
+        logger.info(">>> P0: OTP VERIFIED for session=%s board=%s", session_id, board_id)
         await _mark_otp_verified(session_id, auth_payload)
 
         # Enrichment for the SmartBoard UI. These reads are best-effort.
@@ -459,6 +463,8 @@ class IgnitionService:
                     "activated_at": str(datetime.now(UTC).timestamp()),
                 })
             logger.info("Session %s → ACTIVE (Phase 2) on SmartBoard %s", session_id, board_id)
+            logger.info(">>> P0: SESSION ACTIVE for session=%s board=%s", session_id, board_id)
+            logger.info(">>> STATE CHANGE: IGNITING -> ACTIVE for session=%s", session_id)
         except Exception as e:
             logger.error("Failed to set status=active for session %s: %s", session_id, e)
             raise HTTPException(
@@ -522,6 +528,7 @@ class IgnitionService:
 
                 section_payload = build_section_event("attendance_open", expires_in=120)
                 await manager.broadcast_to_section(section_id, section_payload)
+                logger.info(">>> P0: attendance_open emitted for session=%s section=%s", session_id, section_id)
             except Exception as e:
                 logger.warning("Background post-activation failed for %s: %s", session_id, e)
 
@@ -616,7 +623,7 @@ async def _resolve_session_metadata(
                 if cached:
                     roster_count = int(cached)
                     return
-            count_result = await db.collection("students").where(filter=FieldFilter("section_id", "==", section_id)).count().get()
+            count_result = await db.collection("students").where("section_id", "==", section_id).count().get()
             if count_result:
                 roster_count = int(count_result[0][0].value)
         except Exception as e:
@@ -632,12 +639,21 @@ async def _mark_faculty_present(
     faculty_id: str,
     classroom_id: str,
 ) -> None:
-    """Record faculty attendance in Firestore.
+    """Record faculty attendance in Redis.
 
     This is the audit trail — proof that the faculty member was physically
     present to type the OTP on the Sentinel.
     """
-    raise NotImplementedError("PostgreSQL migration pending")
+    try:
+        from app.core.redis import redis_client as _r
+        if _r:
+            await _r.hset(
+                f"session:{session_id}",
+                "faculty_present_at",
+                __import__("datetime").datetime.now(UTC).isoformat(),
+            )
+    except Exception as e:
+        logger.warning("Failed to mark faculty present: %s", e)
 
 
 async def _track_otp_failure(
@@ -669,7 +685,7 @@ async def _track_otp_failure(
     try:
         await db.collection("sessions").document(session_id).update({
             "otp_attempt_count": attempt_count,
-            "otp_last_attempt_at": SERVER_TIMESTAMP,
+            "otp_last_attempt_at": datetime.now(UTC).isoformat(),
             "otp_last_attempt_board": board_id,
         })
     except Exception as e:
@@ -710,7 +726,7 @@ async def _mark_otp_verified(
     try:
         await db.collection("sessions").document(session_id).update({
             "otp_verified": True,
-            "otp_verified_at": SERVER_TIMESTAMP,
+            "otp_verified_at": datetime.now(UTC).isoformat(),
             "board_connected": True,
         })
         logger.info("OTP verified and written to Firestore: session=%s", session_id)
@@ -732,6 +748,22 @@ async def _mark_otp_verified(
         logger.info("WebSocket otp_verified broadcast for %s", session_id)
     except Exception as ws_err:
         logger.warning("WebSocket otp_verified broadcast failed: %s", ws_err)
+
+    # Broadcast board_online event so all clients in session room see board status
+    try:
+        from app.services.system.websocket_manager import manager
+        await manager.broadcast_to_attendance(
+            session_id,
+            {
+                "event": "board_online",
+                "session_id": session_id,
+                "status": SessionStatus.ACTIVE,
+                "timestamp": datetime.now(UTC).isoformat(),
+            },
+        )
+        logger.info("WebSocket board_online broadcast for %s", session_id)
+    except Exception as ws_err:
+        logger.warning("WebSocket board_online broadcast failed: %s", ws_err)
 
 
 async def _hydrate_critical_redis(
@@ -868,7 +900,7 @@ async def _hydrate_thundering_bird(
             logger.warning("Redis roster cache lookup failed: %s", e)
 
         if not roster:
-            async for doc in db.collection("students").where(filter=FieldFilter("section_id", "==", section_id)).stream():
+            async for doc in db.collection("students").where("section_id", "==", section_id).stream():
                 roster.add(doc.id)
             
             if roster:
@@ -897,7 +929,7 @@ async def _hydrate_thundering_bird(
             logger.warning("Redis device cache lookup failed: %s", e)
 
         if not device_map:
-            async for doc in db.collection("users").where(filter=FieldFilter("section_id", "==", section_id)).stream():
+            async for doc in db.collection("users").where("section_id", "==", section_id).stream():
                 data = doc.to_dict()
                 firebase_uid = data.get("firebase_uid")
                 device_fp = data.get("device_fingerprint")

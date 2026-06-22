@@ -52,13 +52,14 @@ class ConnectionManager:
         """Accept a WebSocket connection and track it."""
         await websocket.accept()
         self.active_sockets.add(websocket)
+        logger.info("WS CONNECT")
 
     def join_room(self, websocket: WebSocket, room_id: str):
         """Subscribe a socket to a room."""
         if room_id not in self.rooms:
             self.rooms[room_id] = set()
         self.rooms[room_id].add(websocket)
-        logger.debug("Socket joined room: %s", room_id)
+        logger.info("WS JOINED ROOM: %s", room_id)
 
     def leave_room(self, websocket: WebSocket, room_id: str):
         """Unsubscribe a socket from a room."""
@@ -78,6 +79,7 @@ class ConnectionManager:
         """Remove socket from all rooms, channels, and tracking."""
         if websocket in self.active_sockets:
             self.active_sockets.remove(websocket)
+        logger.info("WS DISCONNECT")
 
         for room_id, sockets in list(self.rooms.items()):
             if websocket in sockets:

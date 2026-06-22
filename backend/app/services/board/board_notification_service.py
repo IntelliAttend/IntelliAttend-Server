@@ -1,24 +1,40 @@
 """
-BoardNotificationService - Writes notifications to Firestore for SmartBoard display
+BoardNotificationService - Writes notifications to PostgreSQL for SmartBoard display
 """
 
 import logging
 from datetime import UTC, datetime
 from typing import Optional
+from uuid import uuid4
 
-
+from app.core.database import get_session_factory
+from app.models.notification import StoredNotification
 from app.schemas.board_notification_schema import BoardNotificationCreate
-from app.utils.sanitize import sanitize_text
 
 logger = logging.getLogger(__name__)
 
 
 class BoardNotificationService:
-    COLLECTION_NAME = "notifications"
 
     @staticmethod
     async def send_notification(data: BoardNotificationCreate) -> str:
-        raise NotImplementedError("PostgreSQL migration pending")
+        factory = get_session_factory()
+        notif_id = str(uuid4())
+        async with factory() as session:
+            notif = StoredNotification(
+                id=notif_id,
+                user_id=data.smart_board_id,
+                type=data.type or "info",
+                title=data.title,
+                body=data.body,
+                data={
+                    "smart_board_id": data.smart_board_id,
+                },
+            )
+            session.add(notif)
+            await session.commit()
+        logger.info("Board notification %s stored for board=%s", notif_id[:8], data.smart_board_id)
+        return notif_id
 
     @staticmethod
     async def send_bulk_notifications(notifications: list[BoardNotificationCreate]) -> list[str]:
