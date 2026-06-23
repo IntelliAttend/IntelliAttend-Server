@@ -15,7 +15,6 @@ import logging
 from datetime import UTC, datetime
 from typing import Any
 
-
 logger = logging.getLogger(__name__)
 
 _EMAIL_CACHE: dict[str, str | None] = {}
@@ -174,6 +173,52 @@ def build_export_ready_payload(session_id: str) -> dict[str, Any]:
     return _event_payload("export_ready", session_id=session_id)
 
 
+# ── Notification event payload (universal event contract) ─────────────
+
+
+def build_notification_payload(
+    event_id: str,
+    notification_id: str,
+    institution_id: str,
+    version: int = 1,
+    priority: str = "P3",
+    notification_type: str = "broadcast",
+    severity: int | None = None,
+    title: str | None = None,
+    body: str | None = None,
+    requires_acknowledgement: bool = False,
+    data: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Build a notification event using the universal event contract.
+
+    Clients use event_id for dedup on reconnect.
+
+    Optional ``data`` dict carries contextual metadata (session_id, course_name, …)
+    for deep-linking into the relevant screen on tap.
+    """
+    payload: dict[str, Any] = {
+        "notification_id": notification_id,
+        "version": version,
+        "priority": priority,
+        "notification_type": notification_type,
+        "severity": severity,
+        "title": title,
+        "body": body,
+        "requires_acknowledgement": requires_acknowledgement,
+    }
+    if data:
+        payload["data"] = data
+
+    return {
+        "event_id": event_id,
+        "event_type": "notification",
+        "version": 1,
+        "institution_id": institution_id,
+        "timestamp": datetime.now(UTC).isoformat(),
+        "payload": payload,
+    }
+
+
 # ── Deprecated backward-compat aliases ────────────────────────────────
 
 def build_broadcast_payload(
@@ -201,6 +246,8 @@ def build_full_state_sync_payload(
     total_present: int,
     total_students: int,
     present_students: list[dict[str, Any]],
+    state: str = "ACTIVE",
+    version: int = 0,
 ) -> dict[str, Any]:
     return {
         "type": "full_state_sync",
@@ -208,4 +255,6 @@ def build_full_state_sync_payload(
         "total_present": total_present,
         "total_students": total_students,
         "present_students": present_students,
+        "state": state,
+        "version": version,
     }

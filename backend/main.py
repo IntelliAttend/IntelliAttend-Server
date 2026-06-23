@@ -396,10 +396,11 @@ from app.api.v1 import (
     schedule,
     session,
     student,
+    device_token,
     student_device,
     super_admin,
     unified_ws,
-    # user_notifications,  # TODO: file not yet created
+    user_notifications,
     websocket,
 )
 from app.api.v2.attendance import router as v2_attendance_router
@@ -467,9 +468,12 @@ app.include_router(faculty.router, prefix="/api/v1/faculty", tags=["Faculty"])
 app.include_router(
     notifications.router, prefix="/api/v1/board", tags=["Board Notifications"]
 )
-# app.include_router(
-#     user_notifications.router, prefix="/api/v1", tags=["User Notifications"]
-# )
+app.include_router(
+    device_token.router, prefix="/api/v1", tags=["Device Tokens"]
+)
+app.include_router(
+    user_notifications.router, prefix="/api/v1", tags=["User Notifications"]
+)
 app.include_router(gatepass_router, prefix="/api/v1", tags=["Gate Pass & Perimeter"])
 app.include_router(v2_attendance_router, prefix="/api/v2/attendance", tags=["Attendance V2"])
 app.include_router(v2_version_check_router, prefix="/api/v2", tags=["Version Check V2"])

@@ -112,6 +112,7 @@ async def sync_offline_vault(
     from datetime import datetime
 
     from app.services.attendance_service import AttendanceService
+    from app.services.session_service import SessionService
 
     if current_user.role not in ("faculty", "admin", "super_admin"):
         raise HTTPException(
@@ -122,8 +123,10 @@ async def sync_offline_vault(
     service = AttendanceService()
 
     results = []
+    session_id = None
     for record in request.records:
         try:
+            session_id = record.session_id
             # Convert ISO timestamp to ms
             ts_ms = int(
                 datetime.fromisoformat(record.timestamp.replace("Z", "+00:00")).timestamp() * 1000
@@ -140,7 +143,26 @@ async def sync_offline_vault(
         except Exception as e:
             results.append({"student_id": record.student_id, "status": "failed", "error": str(e)})
 
-    return {"status": "success", "processed_count": len(request.records), "results": results}
+    # Look up current session state for response enrichment
+    now = datetime.now(UTC)
+    state_info = {"state": SessionStatus.ACTIVE, "version": 0}
+    if session_id:
+        try:
+            session_obj = await SessionService().session_repo.get_by_id(session_id)
+            if session_obj:
+                state_info["state"] = getattr(session_obj, "status", SessionStatus.ACTIVE)
+                state_info["version"] = getattr(session_obj, "version", 0)
+        except Exception:
+            pass
+
+    return {
+        "session_id": session_id,
+        "state": state_info["state"],
+        "version": state_info["version"],
+        "server_time": now.isoformat(),
+        "processed_count": len(request.records),
+        "results": results,
+    }
 
 
 async def _verify_session_ownership(session_id: str, current_user: UserProfile):
@@ -218,7 +240,7 @@ async def get_current_session_state(
     Faculty: uses faculty_id.
     Student: uses section_id from profile.
 
-    Returns the canonical session state (IDLE, PREPARING, IGNITING, ACTIVE, CLOSED)
+    Returns the canonical session state (IDLE, IGNITING, ACTIVE, CLOSED)
     with present/absent/total counts derived from the server-authoritative roster.
     """
     from app.repositories.session_repository import SessionRepository
@@ -232,7 +254,7 @@ async def get_current_session_state(
     if room_id:
         session = await repo.get_session_by_room_and_statuses(
             room_id,
-            [SessionStatus.PREPARING, SessionStatus.IGNITING, SessionStatus.ACTIVE, SessionStatus.CLOSED],
+            [SessionStatus.IGNITING, SessionStatus.ACTIVE, SessionStatus.CLOSED],
         )
 
     # 2. Try section-based lookup (Student)
@@ -241,14 +263,12 @@ async def get_current_session_state(
         if section_id:
             session = await repo.get_session_by_section(
                 section_id,
-                [SessionStatus.PREPARING, SessionStatus.IGNITING, SessionStatus.ACTIVE, SessionStatus.CLOSED],
+                [SessionStatus.IGNITING, SessionStatus.ACTIVE, SessionStatus.CLOSED],
             )
 
     # 3. Try faculty-based lookup
     if not session:
         session = await repo.get_active_session_by_faculty(current_user.id)
-    if not session:
-        session = await repo.find_one(faculty_id=current_user.id, status=SessionStatus.PREPARING)
     if not session:
         session = await repo.find_one(faculty_id=current_user.id, status=SessionStatus.IGNITING)
     if not session:
@@ -294,12 +314,10 @@ async def _build_state_response(session) -> dict:
         present = await repo.get_total_present_count(session.id)
         total = await repo.get_roster_count(session.id)
         absent = total - present
-    elif raw_status in (SessionStatus.PREPARING, SessionStatus.IGNITING, SessionStatus.CLOSED):
+    elif raw_status in (SessionStatus.IGNITING, SessionStatus.CLOSED):
         total = await repo.get_roster_count(session.id) if hasattr(session, 'id') else 0
 
-    version_val = 0
-    if hasattr(session, "updated_at") and session.updated_at:
-        version_val = int(session.updated_at.timestamp() * 1000)
+    version_val = getattr(session, "version", 0) or 0
 
     resp = {
         "status": "success",

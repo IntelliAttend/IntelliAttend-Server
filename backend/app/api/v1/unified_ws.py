@@ -400,13 +400,22 @@ async def _send_board_sync(websocket: WebSocket, session_id: str) -> None:
                 "marked_by": r.get("marked_by", "qr_scan"),
             })
 
+        # Fetch authoritative session state + version
+        from app.repositories.session_repository import SessionRepository
+        session = await SessionRepository().find_one(id=session_id)
+        state = session.status if session else "ACTIVE"
+        version = session.version if session else 0
+
         sync_payload = build_full_state_sync_payload(
             session_id=session_id,
             total_present=len(present_students),
             total_students=total_students,
             present_students=present_students,
+            state=state,
+            version=version,
         )
         await websocket.send_json(sync_payload)
-        logger.info("full_state_sync sent to board for session %s (%d present)", session_id, len(present_students))
+        logger.info("full_state_sync sent to board for session %s (%d present) state=%s v=%d",
+                     session_id, len(present_students), state, version)
     except Exception as e:
         logger.warning("Board sync failed for session %s: %s", session_id, e)

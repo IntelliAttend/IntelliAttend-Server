@@ -13,6 +13,7 @@ from app.core.constants import SessionStatus
 from app.core.security import create_access_token
 from app.repositories.session_repository import SessionRepository
 from app.schemas.auth_schema import UserProfile
+from app.schemas.session_state_schema import StateChangeResponse
 
 logger = logging.getLogger(__name__)
 
@@ -25,6 +26,40 @@ class SessionService:
 
     def __init__(self, session_repo: SessionRepository = None):
         self.session_repo = session_repo or SessionRepository()
+
+    async def transition(self, session_id: str, target: str) -> dict:
+        """Single authority for all session state transitions.
+
+        - Validates legal transition
+        - Increments version
+        - Updates DB
+        - Returns canonical state response
+        """
+        from datetime import timezone
+
+        session = await self.session_repo.get_by_id(session_id)
+        if not session:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Session not found",
+            )
+
+        SessionStatus.assert_can_transition(session.status, target)
+
+        session.version += 1
+        session.status = target
+        if target == SessionStatus.CLOSED:
+            session.ended_at = datetime.now(timezone.utc)
+
+        await self.session_repo.update(session)
+
+        now = datetime.now(UTC)
+        return {
+            "session_id": session.id,
+            "state": target,
+            "version": session.version,
+            "server_time": now.isoformat(),
+        }
 
     async def register_board(
         self,
@@ -152,6 +187,9 @@ class SessionService:
             "linked_board_mac": board_mac
         })
 
+        # 5. State Change: Transition session to ACTIVE via single authority
+        transition_result = await self.transition(session_id, SessionStatus.ACTIVE)
+
         # 6. Generate Lightweight Auth Token (Valid for 4 hours)
         access_token = create_access_token(
             data={
@@ -165,7 +203,6 @@ class SessionService:
 
         # Minimalist Reactive Response
         import time
-        from datetime import datetime, UTC
 
         server_ts_ms = int(time.time() * 1000)
         server_time_iso = datetime.now(UTC).isoformat().replace("+00:00", "Z")
@@ -174,29 +211,25 @@ class SessionService:
         from app.core.config import settings
         ws_url = f"{settings.WS_BASE_URL}/ws/board?session_id={session_id}&token={access_token}"
 
-        # RESOLUTION: Ensure we return the metadata from our SSoT (active_session_data)
-        # to guarantee consistency between SmartBoard UI and App UIs.
         return {
-            "status": "success",
-            "message": "Handshake successful. Session ignited.",
-            "data": {
-                "session_id": session_id,
-                "session_secret": active_session_data.get("session_secret"),
-                "server_time": server_time_iso,
-                "server_timestamp_ms": server_ts_ms,
-                "course_name": active_session_data.get("subject_name"),
-                "faculty_name": active_session_data.get("faculty_name"),
-                "roster_count": active_session_data.get("expected_count", 0),
-                "access_token": access_token,
-                "websocket_url": ws_url,
-                "websocket_protocol": "v3.1",
-                "context_ids": {
-                    "faculty_id": active_session_data.get("faculty_id"),
-                    "subject_id": active_session_data.get("subject_id"),
-                    "section_id": active_session_data.get("section_id"),
-                    "room_id": active_session_data.get("room_id"),
-                },
-            }
+            "session_id": session_id,
+            "state": SessionStatus.ACTIVE,
+            "version": transition_result["version"],
+            "server_time": server_time_iso,
+            "session_secret": active_session_data.get("session_secret"),
+            "server_timestamp_ms": server_ts_ms,
+            "course_name": active_session_data.get("subject_name"),
+            "faculty_name": active_session_data.get("faculty_name"),
+            "roster_count": active_session_data.get("expected_count", 0),
+            "access_token": access_token,
+            "websocket_url": ws_url,
+            "websocket_protocol": "v3.1",
+            "context_ids": {
+                "faculty_id": active_session_data.get("faculty_id"),
+                "subject_id": active_session_data.get("subject_id"),
+                "section_id": active_session_data.get("section_id"),
+                "room_id": active_session_data.get("room_id"),
+            },
         }
 
     async def refresh_otp(self, session_id: str):
@@ -206,7 +239,7 @@ class SessionService:
 
         # 1. Fetch current session
         session = await self.session_repo.get_by_id(session_id)
-        if not session or session.get("status") != "active":
+        if not session or session.status != SessionStatus.ACTIVE:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND, detail="Active session not found"
             )
@@ -215,7 +248,7 @@ class SessionService:
         # If the OTP was updated less than 30 seconds ago, reject the manual refresh
         # This prevents accidental "zombie" polling from the client.
         now = datetime.now(UTC)
-        otp_updated_at = session.get("otp_updated_at")
+        otp_updated_at = session.otp_updated_at if hasattr(session, 'otp_updated_at') else None
 
         if otp_updated_at:
             if isinstance(otp_updated_at, datetime):
@@ -244,17 +277,19 @@ class SessionService:
         # 4. Calculate new expiration
         expires_at = now + timedelta(seconds=settings.OTP_EXPIRY_SECONDS)
 
-        await self.session_repo.update(
-            session_id,
-            {"otp": otp, "otp_expires_at": expires_at, "otp_updated_at": SERVER_TIMESTAMP},
-        )
+        session.otp = otp
+        session.otp_expires_at = expires_at
+        session.version += 1
+        await self.session_repo.update(session)
 
         return {
+            "session_id": session_id,
+            "state": SessionStatus.ACTIVE,
+            "version": session.version,
+            "server_time": now.isoformat(),
             "otp": otp,
             "expires_at": expires_at,
-            "current_time": now,
             "seconds_remaining": settings.OTP_EXPIRY_SECONDS,
-            "session_id": session_id,
         }
 
     async def get_active_session_by_room(self, room_id: str, device_hash: str = None):
@@ -435,6 +470,7 @@ class SessionService:
             "otp_expires_at": datetime.now(UTC) + timedelta(seconds=settings.OTP_EXPIRY_SECONDS),
             "session_secret": session_secret,
             "status": SessionStatus.IGNITING,
+            "version": 1,
             "biometric_verified": biometric_verified,
             "smartboard_linked": False,
             "created_at": SERVER_TIMESTAMP,
@@ -562,13 +598,14 @@ class SessionService:
 
         return {
             "session_id": session_id,
+            "state": SessionStatus.IGNITING,
+            "version": 1,
+            "server_time": now.isoformat(),
             "otp": otp,
             "expires_at": expires_at,
-            "current_time": now,
             "seconds_remaining": settings.OTP_EXPIRY_SECONDS,
             "classroom_id": classroom_id,
             "room_number": classroom_data.get("room_number"),
-            "message": "Session created. Enter OTP on SmartBoard to start.",
         }
 
     async def get_session_details(
@@ -617,7 +654,7 @@ class SessionService:
         """End an active session"""
         from app.services.active_sessions_service import ActiveSessionsService
 
-        await self.session_repo.end_session(session_id)
+        result = await self.transition(session_id, SessionStatus.CLOSED)
 
         # Also end ActiveSession for cleanup
         try:
@@ -638,7 +675,7 @@ class SessionService:
         except Exception as e:
             logger.warning("Failed to reconcile pending scans on session end: %s", e)
 
-        return {"success": True, "message": "Session ended"}
+        return result
 
     async def update_session_status(self, session_id: str, status: str, device_info: dict | None = None):
         """Update session status (active/paused/ended)"""
@@ -656,20 +693,16 @@ class SessionService:
                 detail=f"Invalid status: {status}. Must be active, paused, or ended.",
             )
 
-        # Guard: verify legal state transition
-        current_normalized = SessionStatus.normalize(session.get("status"))
-        target_normalized = SessionStatus.normalize(status)
-        SessionStatus.assert_can_transition(current_normalized, target_normalized)
+        target = SessionStatus.ACTIVE if status == "active" else SessionStatus.CLOSED
+        result = await self.transition(session_id, target)
 
-        await self.session_repo.update(session_id, {"status": status})
-
-        if status == "ended":
+        if target == SessionStatus.CLOSED:
             try:
                 await ActiveSessionsService.end_active_session(session_id)
             except Exception as e:
                 logger.warning("Failed to end ActiveSession: %s", e)
 
-        return {"success": True, "message": f"Session status updated to {status}", "status": status}
+        return result
 
     async def generate_rescue_seed(self, session_id: str, seed: str, device_info: dict | None = None):
         """Generate and store a rescue seed for faculty device recovery"""
@@ -680,21 +713,23 @@ class SessionService:
                 status_code=status.HTTP_404_NOT_FOUND, detail="Session not found"
             )
 
-        if session.get("status") != "active":
+        if session.status != SessionStatus.ACTIVE:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST, detail="Session is not active"
             )
 
-        await self.session_repo.update(
-            session_id,
-            {
-                "rescue_seed": seed,
-                "rescue_seed_generated_at": SERVER_TIMESTAMP,
-                "rescue_seed_device_info": device_info,
-            },
-        )
+        session.rescue_seed = seed
+        session.version += 1
+        await self.session_repo.update(session)
 
-        return {"success": True, "message": "Rescue seed generated", "seed": seed}
+        now = datetime.now(UTC)
+        return {
+            "session_id": session_id,
+            "state": SessionStatus.ACTIVE,
+            "version": session.version,
+            "server_time": now.isoformat(),
+            "seed": seed,
+        }
 
     async def get_and_verify_active_session(self, session_id: str) -> dict[str, Any]:
         """

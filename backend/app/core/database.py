@@ -83,3 +83,8 @@ async def close_db() -> None:
         await _engine.dispose()
         _engine = None
     logger.info("PostgreSQL engine disposed")
+
+
+# Alias for dependency injection compatibility
+get_db = get_session
+

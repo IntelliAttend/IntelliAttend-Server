@@ -8,6 +8,7 @@ from datetime import UTC, datetime
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 
 from app.core.config import settings
+from app.core.constants import SessionStatus
 from app.core.security import get_current_user, role_checker
 from app.repositories.faculty_repository import FacultyRepository
 from app.schemas.auth_schema import UserProfile
@@ -196,7 +197,7 @@ async def get_faculty_cohorts(
     return FacultyCohortsResponse(faculty_id=faculty_id, cohorts=list(cohorts_map.values()))
 
 
-@router.post("/start_session", response_model=OTPResponse)
+@router.post("/start_session")
 async def start_session(
     session_data: SessionCreateRequest,
     request: Request,
@@ -304,17 +305,19 @@ async def start_session(
 
     ws_url = f"{settings.WS_BASE_URL}/ws?session_id={result['session_id']}"
 
-    return OTPResponse(
-        otp=result["otp"],
-        expires_at=expires_at,
-        current_time=now,
-        seconds_remaining=seconds_remaining,
-        session_id=result["session_id"],
-        websocket_url=ws_url,
-    )
+    return {
+        "session_id": result["session_id"],
+        "state": SessionStatus.IGNITING,
+        "version": 1,
+        "server_time": now.isoformat(),
+        "otp": result["otp"],
+        "expires_at": expires_at,
+        "seconds_remaining": seconds_remaining,
+        "websocket_url": ws_url,
+    }
 
 
-@router.post("/refresh_otp", response_model=OTPResponse)
+@router.post("/refresh_otp")
 async def refresh_otp(
     refresh_data: OTPRefreshRequest,
     current_user: UserProfile = Depends(role_checker(["faculty", "admin", "super_admin"])),
@@ -429,13 +432,27 @@ async def correction_attendance(
         notes=correction.notes,
     )
 
-    return CorrectionResponse(
-        success=True,
-        attendance_id=result["id"],
-        student_id=correction.student_id,
-        session_id=correction.session_id,
-        reason=correction.reason,
-    )
+    from datetime import UTC, datetime
+    from app.services.session_service import SessionService
+
+    now = datetime.now(UTC)
+    state_version = 0
+    try:
+        session_obj = await SessionService().session_repo.get_by_id(correction.session_id)
+        if session_obj:
+            state_version = getattr(session_obj, "version", 0)
+    except Exception:
+        pass
+
+    return {
+        "session_id": correction.session_id,
+        "state": "ACTIVE",
+        "version": state_version,
+        "server_time": now.isoformat(),
+        "attendance_id": result["id"],
+        "student_id": correction.student_id,
+        "reason": correction.reason.value,
+    }
 
 
 @router.get("/sync", response_model=FacultyHydrateResponse)

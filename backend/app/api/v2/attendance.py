@@ -16,6 +16,7 @@ Flow:
   9. Return result
 """
 
+import asyncio
 import base64
 import hashlib
 import hmac
@@ -34,6 +35,7 @@ from app.schemas.report_schema import ReportResponse
 from app.schemas.scan_schema import ScanV2MobileRequest, ScanV2Response
 from app.services.academic.report_generation_service import ReportGenerationService
 from app.services.attendance.student_scan_service import StudentScanService
+from app.services.notification.notifiers.attendance_notifier import fire_attendance_notification
 from app.utils.totp_validator import TOTPValidator
 
 # Sentinel to detect when ingress_time was not set by middleware
@@ -509,6 +511,17 @@ async def v2_attendance_scan(
             logger.info(
                 "Firestore write: status=%s student=%s session=%s record=%s",
                 scan_result.get("status"), student_id, actual_session_id, record_id,
+            )
+
+        # ── Step 7b: Fire attendance notification (async, non-blocking) ──
+        notif_session_id = resolved_session_id or session_id_hint or ""
+        if notif_session_id:
+            asyncio.create_task(
+                fire_attendance_notification(
+                    student_id=student_id,
+                    session_id=notif_session_id,
+                    scan_result=scan_result,
+                )
             )
 
         # ── Step 8: Build response ─────────────────────────────────────

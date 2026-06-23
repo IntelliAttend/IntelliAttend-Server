@@ -29,6 +29,7 @@ from pydantic import BaseModel
 
 from app.core.redis import redis_client
 from app.core.json_serializer import safe_json_dumps
+from app.core.constants import SessionStatus
 from app.core.security import role_checker
 from app.schemas.auth_schema import UserProfile
 from app.schemas.board_hydration_schema import BoardHydrateResponse
@@ -520,6 +521,7 @@ async def initiate_session(
     Body: { "otp": "123456" }
     """
     from app.services.auth.ignition_service import IgnitionService
+    from app.services.session_service import SessionService
 
     board_id = current_user.board_id or current_user.id
 
@@ -529,11 +531,28 @@ async def initiate_session(
             board_id=board_id,
             hardware_id=board_id,
         )
-        response_data = handshake_data.get("data", {})
-        response_data["server_timestamp_ms"] = int(time.time() * 1000)
+        inner = handshake_data.get("data", {})
+        session_id = inner.get("session_id")
+
+        # Persist state transition via single authority
+        transition_result = await SessionService().transition(
+            session_id, SessionStatus.ACTIVE
+        )
+
+        inner["server_timestamp_ms"] = int(time.time() * 1000)
         return {
-            "status": "success",
-            "data": response_data,
+            "session_id": session_id,
+            "state": SessionStatus.ACTIVE,
+            "version": transition_result["version"],
+            "server_time": datetime.now(UTC).isoformat(),
+            "session_secret_half1": inner.get("session_secret_half1"),
+            "access_token": inner.get("access_token"),
+            "websocket_url": inner.get("websocket_url"),
+            "websocket_protocol": inner.get("websocket_protocol", "v3.1"),
+            "course_name": inner.get("course_name"),
+            "faculty_name": inner.get("faculty_name"),
+            "roster_count": inner.get("roster_count", 0),
+            "context_ids": inner.get("context_ids"),
         }
     except HTTPException:
         raise
@@ -552,6 +571,7 @@ async def sync_vault(
     Auth: Firebase ID Token (Bearer token). Same as mobile apps.
     """
     from app.services.attendance_service import AttendanceService
+    from app.services.session_service import SessionService
 
     service = AttendanceService()
 
@@ -577,7 +597,23 @@ async def sync_vault(
         results = await asyncio.gather(*[process_single_scan(s) for s in chunk])
         all_results.extend(results)
 
-    return {"status": "success", "processed_count": len(request.queued_scans), "results": all_results}
+    now = datetime.now(UTC)
+    state_version = 0
+    try:
+        session_obj = await SessionService().session_repo.get_by_id(request.session_id)
+        if session_obj:
+            state_version = getattr(session_obj, "version", 0)
+    except Exception:
+        pass
+
+    return {
+        "session_id": request.session_id,
+        "state": SessionStatus.ACTIVE,
+        "version": state_version,
+        "server_time": now.isoformat(),
+        "processed_count": len(request.queued_scans),
+        "results": all_results,
+    }
 
 
 @router.post("/session/terminate")
