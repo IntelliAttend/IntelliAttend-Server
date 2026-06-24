@@ -79,30 +79,6 @@ async def lifespan(app: FastAPI):
 
     metrics_task = asyncio.create_task(sample_system_metrics())
 
-    # Start the BatchWriter flush loop (v5.3 Scaling Strategy)
-    from app.services.batch_writer import BatchWriter
-
-    batch_writer = BatchWriter.get_instance()
-    batch_writer_task = asyncio.create_task(batch_writer.start_flush_loop())
-
-    # Start the Attendance Commit Queue worker (v5.3.2 Guaranteed Persistence)
-    # This worker pops payloads from the Redis queue and retries failed commits
-    # so no attendance record is ever silently dropped.
-    from app.services.commit_queue_service import CommitQueueService
-
-    commit_queue_task = asyncio.create_task(CommitQueueService.run_worker_loop())
-    logger.info("✅ CommitQueueService worker registered")
-
-    # Start WarmingService for 8:30 AM daily hydration + session lifecycle
-    from app.services.monitoring.warming_service import WarmingService
-    warming_task = asyncio.create_task(WarmingService.start())
-    logger.info("✅ WarmingService started (8:30 AM daily hydration + lifecycle)")
-
-    # Start SessionReminderService for T-10 late alerts + 4 PM attendance digest
-    from app.services.attendance.session_reminder_service import SessionReminderService
-    await SessionReminderService.start()
-    logger.info("✅ SessionReminderService started (T-10 late alerts + 4PM attendance digest)")
-
     # Start Stale Board Monitor — every 30 min, auto-terminate sessions for offline boards
     async def stale_board_monitor():
         STALE_THRESHOLD_SECONDS = 2100
@@ -172,21 +148,6 @@ async def lifespan(app: FastAPI):
 
     # Shutdown
     logger.info("Shutting down IntelliAttend API Server")
-
-    # Stop the WarmingService
-    await WarmingService.stop()
-    warming_task.cancel()
-
-    # Stop the BatchWriter flush loop
-    await batch_writer.stop_flush_loop()
-    batch_writer_task.cancel()
-
-    # Stop the Commit Queue worker
-    commit_queue_task.cancel()
-    try:
-        await commit_queue_task
-    except asyncio.CancelledError:
-        pass
 
     # Cancel background tasks
     heartbeat_task.cancel()
@@ -382,29 +343,17 @@ app.add_middleware(
 
 # Routes
 from app.api.v1 import (
-    admin,
-    admin_device,
-    analytics,
-    attendance_controller,
     auth,
     board,
     device,
     faculty,
     health,
-    infrastructure_provisioning,
     notifications,
     schedule,
     session,
-    student,
     device_token,
-    student_device,
-    super_admin,
     unified_ws,
-    user_notifications,
-    websocket,
 )
-from app.api.v2.attendance import router as v2_attendance_router
-from app.api.v2.version_check import router as v2_version_check_router
 from app.modules.dashboard.router import router as v2_dashboard_router
 from app.modules.enrollments.router import router as v2_enrollments_router
 from app.modules.faculties.router import router as v2_faculties_router
@@ -414,7 +363,6 @@ from app.modules.settings.router import router as v2_settings_router
 from app.modules.students.router import router as v2_students_router
 from app.modules.subjects.router import router as v2_subjects_router
 from app.modules.timetable.router import router as v2_timetable_router
-from app.modules.gatepass.router import router as gatepass_router
 
 
 # Phase 4.2: Zero-Cold-Start Health Heartbeat
@@ -445,25 +393,13 @@ async def get_server_time():
         "epoch_ms": int(now.timestamp() * 1000),
     }
 
-# V1 API Routes
+# V1 API Routes — School Operating System
 app.include_router(auth.router, prefix="/api/v1/auth", tags=["Authentication"])
 app.include_router(session.router, prefix="/api/v1/session", tags=["Sessions"])
 app.include_router(schedule.router, prefix="/api/v1/schedule", tags=["Schedule"])
-app.include_router(analytics.router, prefix="/api/v1/analytics", tags=["Analytics"])
 app.include_router(device.router, prefix="/api/v1/device", tags=["SmartBoard Registration"])
 app.include_router(board.router, prefix="/api/v1/board", tags=["SmartBoard"])
 app.include_router(unified_ws.router, tags=["WebSocket"])
-app.include_router(attendance_controller.router, prefix="/api/v1/attendance", tags=["Attendance"])
-app.include_router(student.router, prefix="/api/v1/student", tags=["Student"])
-app.include_router(
-    student_device.router, prefix="/api/v1/student", tags=["Student Device Management"]
-)
-app.include_router(admin_device.router, prefix="/api/v1/admin", tags=["Admin Device Management"])
-app.include_router(admin.router, prefix="/api/v1/admin", tags=["Institutional Onboarding"])
-app.include_router(super_admin.router, prefix="/api/v1/super-admin", tags=["Super Admin"])
-app.include_router(
-    infrastructure_provisioning.router, prefix="/api/v1/infra", tags=["Infrastructure Provisioning"]
-)
 app.include_router(faculty.router, prefix="/api/v1/faculty", tags=["Faculty"])
 app.include_router(
     notifications.router, prefix="/api/v1/board", tags=["Board Notifications"]
@@ -471,12 +407,6 @@ app.include_router(
 app.include_router(
     device_token.router, prefix="/api/v1", tags=["Device Tokens"]
 )
-app.include_router(
-    user_notifications.router, prefix="/api/v1", tags=["User Notifications"]
-)
-app.include_router(gatepass_router, prefix="/api/v1", tags=["Gate Pass & Perimeter"])
-app.include_router(v2_attendance_router, prefix="/api/v2/attendance", tags=["Attendance V2"])
-app.include_router(v2_version_check_router, prefix="/api/v2", tags=["Version Check V2"])
 
 # V2 Admin Module Routers
 app.include_router(v2_dashboard_router, prefix="/api", tags=["V2 Admin: Dashboard"])
