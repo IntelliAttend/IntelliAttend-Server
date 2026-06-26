@@ -1,89 +1,95 @@
-# IntelliAttend Backend
+# IntelliAttend School OS
 
-FastAPI + Firestore backend for campus geospatial attendance with Redis-backed fast path, trust scoring, and offline-first SmartBoard support.
+**FastAPI + PostgreSQL backend** for K-12 school attendance management with **SmartBoard live display**, **teacher-led attendance marking**, **period-based timetable**, and **parent notification** support.
 
-**Production:** `https://intelliattend.balaseetharamanjaneyulu.com` (Linux PC behind Cloudflare tunnel)
+**Branches:** `school-dev` (active development) · `school-main` (production)
 
 ---
 
-## What is IntelliAttend?
+## What is IntelliAttend School OS?
 
-IntelliAttend eliminates proxy attendance and automates classroom tracking using **multi-factor trust scoring** — combining rotating QR codes, GPS geofencing, and device binding to ensure only the right student, in the right classroom, at the right time can mark attendance.
+A school operating system built for **K-12 schools** where students do not carry phones, teachers manage attendance per period, SmartBoards display live classroom status, and parents receive automatic attendance reports.
 
-**Core components:**
-- **Student App** — scans QR, collects sensors, submits attendance
-- **Faculty App** — starts/manages sessions, views live dashboard
-- **SmartBoard** — displays rotating QR (pushed via WebSocket every 5s)
-- **Admin Portal** — manages colleges, faculty, students, infrastructure
+**Core workflows:**
 
-## Quick Start
+- **Period-based timetable** — fixed daily schedule of periods; teachers move between rooms, students stay in homeroom
+- **Teacher marks attendance** — via SmartBoard touch or faculty phone; bulk mark present, then mark absentees
+- **SmartBoard live display** — shows current period, class roster, attendance status, teacher verification
+- **Parent notifications** — automatic SMS/email alerts for absent students each period
+- **Reporting** — daily registers, monthly summaries, term-wise reports, education department exports
 
-### Development (venv)
+---
+
+## Quick Start (Development)
 
 ```bash
+cd backend
 python3 -m venv venv && source venv/bin/activate
 pip install -r requirements.txt
-cp .env.example .env   # edit with your Firebase project
+cp .env.example .env   # edit with school database credentials
 uvicorn main:app --reload --host 0.0.0.0 --port 8000
 ```
 
 Swagger at `http://localhost:8000/docs`.
 
-### Production (Docker Compose)
-
-```bash
-docker compose -f docker-compose.prod.yml up -d --build
-```
-
-See [Linux Server Setup](docs/LINUX_DEV_SERVER_SETUP.md) for full production deployment.
-
-### Firestore Indexes
-
-```bash
-firebase deploy --only firestore:indexes
-```
+---
 
 ## Project Layout
 
 ```
 backend/
 ├── app/
-│   ├── api/v1/          # Routes with RBAC
-│   ├── core/            # Config, Firebase, Security, Redis
-│   ├── repositories/    # Data access layer (Firestore)
-│   ├── services/        # Business logic
-│   │   ├── attendance/  # Trust engine, student scans, faculty sessions
-│   │   ├── academic/    # Timetable, schedules, assignments
+│   ├── api/v1/          # Routes: faculty, board, session, timetable
+│   ├── core/            # Config, database, redis, observability
+│   ├── repositories/    # Data access layer (SQLAlchemy)
+│   ├── services/        # Business logic (academic, attendance, auth)
+│   │   ├── attendance/  # Teacher session management, records
+│   │   ├── academic/    # Timetable, periods, room assignment
 │   │   ├── auth/        # Registration, login, OTP
-│   │   └── monitoring/  # Warming service, health checks
+│   │   └── system/      # WebSocket manager, heartbeat monitor
 │   ├── schemas/         # Pydantic models
-│   └── utils/           # TOTP, QR, helpers
-├── scripts/             # Migration & utility scripts
+│   └── utils/           # QR, TOTP, helpers
+├── scripts/             # ensure_admin.py
 ├── config/              # Firebase credentials
-├── tests/               # Test suites
 └── main.py
 ```
 
-## Testing
-
-```bash
-pytest tests/ -v
-```
+---
 
 ## Architecture
 
-- **Redis-first**: Timetable & profile reads served from Redis after 8:30 AM IST daily hydration
-- **Firestore fallback**: All reads fall back to Firestore on cache miss
-- **Trust scoring**: Multi-factor (QR + GPS) with asymmetric QR window (client 3s, server 10s)
-- **Offline-first**: SmartBoard scans cached locally, submitted with cryptographic signatures, routed to `PENDING_AUDIT`
+- **PostgreSQL primary** — all attendance, timetable, and profile data
+- **WebSocket real-time** — SmartBoard receives live period/roster updates, faculty receives session status
+- **Teacher-driven flow** — teacher authenticates, selects subject/period, marks attendance on SmartBoard or phone
+- **Firebase** — Authentication only + FCM for push notifications to teachers and parents
+- **Offline-capable SmartBoard** — caches current period roster locally, syncs when connectivity returns
+
+---
+
+## School Features
+
+| Feature | Description |
+|---------|-------------|
+| Period Timetable | Fixed daily periods, teacher-subject assignment per class |
+| Homeroom Management | Each class assigned to a room, class teacher oversees |
+| SmartBoard Display | Live period, roster, attendance grid, QR for teacher login |
+| Teacher Attendance Mark | Bulk mark / individual mark with late/absent reason codes |
+| Parent Notifications | SMS/email for absent students automatically |
+| Daily Register | Per-class daily attendance summary |
+| Term Reports | Periodic reports for parents and education department |
+| Education Dept Export | Standardized data export for compliance |
+
+---
 
 ## Documentation
 
 Full documentation index at [docs/index.md](docs/index.md).
 
-Key docs:
-- [Security Architecture](docs/security-architecture.md) — auth flows, threat model, RBAC
-- [Production Server Setup](docs/LINUX_DEV_SERVER_SETUP.md) — Docker Compose + Cloudflare tunnel
-- [Mobile Dev Guide](docs/MOBILE_DEV_GUIDE.md) — identifier system, API patterns
-- [Incident Runbooks](docs/INCIDENT_RUNBOOKS.md) — alert response procedures
-- [Degradation](docs/DEGRADATION.md) — fallback behaviors when dependencies fail
+---
+
+## Testing
+
+```bash
+cd backend
+pytest tests/ -v
+```

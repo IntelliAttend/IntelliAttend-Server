@@ -34,11 +34,12 @@ ROOM_PREFIX_SECTION = "section:"
 ROOM_PREFIX_ATTENDANCE = "attendance:"
 ROOM_PREFIX_USER = "user:"
 ROOM_PREFIX_FACULTY = "faculty:"
+ROOM_PREFIX_BOARD = "board:"
 
 
 class ConnectionManager:
     """
-    Manages WebSocket connections with 4 room types + global channel.
+    Manages WebSocket connections with 5 room types + global channel.
     """
 
     def __init__(self):
@@ -145,6 +146,10 @@ class ConnectionManager:
         """Broadcast to a faculty room (private faculty notification)."""
         await self.broadcast_to_room(f"{ROOM_PREFIX_FACULTY}{faculty_id}", message)
 
+    async def broadcast_to_board(self, board_id: str, message: Any):
+        """Broadcast to a SmartBoard room (private board notification)."""
+        await self.broadcast_to_room(f"{ROOM_PREFIX_BOARD}{board_id}", message)
+
     async def _local_broadcast_to_room(self, room_id: str, payload: str) -> None:
         """Send payload to all local WebSocket connections in a room."""
         if room_id not in self.rooms:
@@ -228,6 +233,7 @@ class ConnectionManager:
 async def _redis_backplane_listener(manager: ConnectionManager) -> None:
     """Background daemon: subscribe to ws:room:* and ws:global:* and re-broadcast locally."""
     import redis.asyncio as aioredis
+
     from app.core.config import settings
 
     backoff = 1

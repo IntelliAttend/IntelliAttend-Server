@@ -1,11 +1,12 @@
 import logging
 
+from sqlalchemy import and_, func, select
+
 from app.core.database import get_session_factory
+from app.models.department import Course, Section
 from app.models.enrollment import Enrollment
 from app.models.user import User
-from app.models.department import Course, Section
 from app.services.common.hydration_base import invalidate_hydration_cache
-from sqlalchemy import select, and_, func
 
 logger = logging.getLogger(__name__)
 

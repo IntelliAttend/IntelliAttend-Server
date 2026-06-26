@@ -19,7 +19,6 @@ import logging
 from datetime import datetime, timezone
 from typing import Any
 
-
 from app.core.config import settings
 from app.services.academic.schedule_service import ScheduleService
 
@@ -328,7 +327,9 @@ class FacultyService:
         from app.core.redis import redis_client
 
         try:
-            from app.services.academic.timetable_assignment_service import TimetableAssignmentService
+            from app.services.academic.timetable_assignment_service import (
+                TimetableAssignmentService,
+            )
 
             assignments = await TimetableAssignmentService.get_all_by_faculty(faculty_email)
 

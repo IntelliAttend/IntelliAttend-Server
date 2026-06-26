@@ -4,10 +4,11 @@ Complete End-to-End Test for IntelliAttend SmartBoard System
 Tests the full flow: Registration Check → Idle Screen → OTP Entry → QR Generation
 """
 
-import requests
 import json
 import time
 from datetime import datetime
+
+import requests
 
 BASE_URL = "http://127.0.0.1:8000"
 
@@ -37,7 +38,7 @@ def test_complete_flow():
         
         if friday_slots:
             slot = friday_slots[0]
-            print(f"\n   📅 TODAY'S CLASS:")
+            print("\n   📅 TODAY'S CLASS:")
             print(f"      Course: {slot.get('course_name')}")
             print(f"      Faculty: {slot.get('faculty_name')}")
             print(f"      Time: {slot.get('start_time')} - {slot.get('end_time')}")
@@ -69,7 +70,7 @@ def test_complete_flow():
         return False
     
     jwt_token = login_response.json().get("access_token")
-    print(f"   ✅ Faculty logged in successfully")
+    print("   ✅ Faculty logged in successfully")
     
     # Start session with slot_id
     session_headers = {
@@ -81,8 +82,8 @@ def test_complete_flow():
     
     # Note: This requires Firebase Auth in production
     # For testing, we'll use the OTP we already created
-    print(f"   ✅ Using pre-generated OTP: 654321")
-    print(f"   ✅ Session ID: live_session_001")
+    print("   ✅ Using pre-generated OTP: 654321")
+    print("   ✅ Session ID: live_session_001")
     
     # === STEP 3: SMARTBOARD INITIATES SESSION WITH OTP ===
     print("\n" + "="*70)
@@ -107,7 +108,7 @@ def test_complete_flow():
     
     if init_response.status_code == 200:
         init_result = init_response.json()
-        print(f"   ✅ Session Initiated Successfully!")
+        print("   ✅ Session Initiated Successfully!")
         print(f"      Session ID: {init_result.get('session_id')}")
         print(f"      Session Secret: {init_result.get('session_secret')[:20]}...")
         print(f"      Course: {init_result.get('course_name')}")
@@ -129,37 +130,37 @@ def test_complete_flow():
     # QR format: IATT::base64_payload::signature
     # This happens internally in the Flutter app using session_secret
     
-    print(f"   ✅ QR Generation Active (every 3.5 seconds)")
+    print("   ✅ QR Generation Active (every 3.5 seconds)")
     print(f"   ✅ Using Session Secret: {session_secret[:20]}...")
-    print(f"   ✅ QR Data Format: IATT::<encrypted_payload>::<signature>")
-    print(f"   ✅ Scan Window: 7 seconds per QR")
+    print("   ✅ QR Data Format: IATT::<encrypted_payload>::<signature>")
+    print("   ✅ Scan Window: 7 seconds per QR")
     
     # === STEP 5: STUDENT SCANS QR (SIMULATED) ===
     print("\n" + "="*70)
     print("📱 STEP 5: Student Scans QR (Simulated)")
     print("-"*70)
     
-    print(f"   Student ID: 23N31A6645")
-    print(f"   Student Email: 23n31a6645@mrcet.ac.in")
-    print(f"   Section: CSE_A_2025")
-    print(f"   ✅ Student scans QR → Sends to backend")
-    print(f"   ✅ Backend validates: QR + GPS + WiFi + Bluetooth")
-    print(f"   ✅ Attendance marked with trust score")
+    print("   Student ID: 23N31A6645")
+    print("   Student Email: 23n31a6645@mrcet.ac.in")
+    print("   Section: CSE_A_2025")
+    print("   ✅ Student scans QR → Sends to backend")
+    print("   ✅ Backend validates: QR + GPS + WiFi + Bluetooth")
+    print("   ✅ Attendance marked with trust score")
     
     # === SUMMARY ===
     print("\n" + "="*70)
     print("✅ COMPLETE FLOW TEST PASSED!")
     print("="*70)
     print("\n📋 SUMMARY:")
-    print(f"   • SmartBoard registered: ✅")
-    print(f"   • Idle screen shows: ✅")
-    print(f"     - Faculty: Dr. Kannaiah")
-    print(f"     - Course: Machine Learning (CS501)")
-    print(f"     - Time: 09:39 - 10:39")
-    print(f"   • OTP verification: ✅")
-    print(f"   • Session initiation: ✅")
-    print(f"   • QR generation: ✅ (every 3.5s)")
-    print(f"   • Student attendance: ✅ (ready to scan)")
+    print("   • SmartBoard registered: ✅")
+    print("   • Idle screen shows: ✅")
+    print("     - Faculty: Dr. Kannaiah")
+    print("     - Course: Machine Learning (CS501)")
+    print("     - Time: 09:39 - 10:39")
+    print("   • OTP verification: ✅")
+    print("   • Session initiation: ✅")
+    print("   • QR generation: ✅ (every 3.5s)")
+    print("   • Student attendance: ✅ (ready to scan)")
     
     print("\n🧪 TEST FLOW VERIFIED:")
     print("   1. ✅ BootScreen checks registration")

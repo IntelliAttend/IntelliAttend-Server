@@ -5,8 +5,9 @@ Standardized HTTP client configuration for the IntelliAttend Server.
 Implements remediation Gap 2.3: Explicit timeouts on all HTTP calls.
 """
 
-import httpx
 import logging
+
+import httpx
 
 logger = logging.getLogger(__name__)
 

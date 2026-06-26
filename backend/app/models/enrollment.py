@@ -1,6 +1,8 @@
-from sqlalchemy import BigInteger, String, ForeignKey, UniqueConstraint, Time
-from sqlalchemy.orm import Mapped, mapped_column, relationship
 from datetime import datetime, timezone
+
+from sqlalchemy import BigInteger, ForeignKey, String, Time, UniqueConstraint
+from sqlalchemy.orm import Mapped, mapped_column, relationship
+
 from app.models.base import Base
 
 

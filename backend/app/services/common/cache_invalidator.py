@@ -109,9 +109,10 @@ async def invalidate_attendance_students(course_code: str, section_id: str) -> N
 
     Call this after attendance is marked so students see updated percentages.
     """
+    from sqlalchemy import select
+
     from app.core.database import get_session_factory
     from app.models.enrollment import Enrollment
-    from sqlalchemy import select
 
     factory = get_session_factory()
     async with factory() as session:

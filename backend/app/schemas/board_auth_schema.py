@@ -3,8 +3,9 @@ Schemas for SmartBoard Secure Authentication (JWT + Refresh Tokens)
 Implements Section 3 of SECURE_AUTH_ARCHITECTURE.md
 """
 
-from pydantic import BaseModel, Field
 from typing import Optional
+
+from pydantic import BaseModel, Field
 
 
 class BoardRegisterRequest(BaseModel):

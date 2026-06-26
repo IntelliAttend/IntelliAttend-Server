@@ -5,8 +5,8 @@ Services were refactored into subdirectories (auth/, academic/, security/, etc.)
 but many files still use old import paths like `from app.services.xxx import YYY`.
 This module patches sys.modules to redirect old paths to new locations.
 """
-import sys
 import importlib
+import sys
 
 _REDIRECTS = {
     # auth/

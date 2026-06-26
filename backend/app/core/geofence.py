@@ -6,8 +6,9 @@ coordinates rarely change.
 """
 
 import json
-from app.core.json_serializer import safe_json_dumps
 import logging
+
+from app.core.json_serializer import safe_json_dumps
 
 logger = logging.getLogger(__name__)
 

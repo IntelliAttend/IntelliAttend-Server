@@ -184,7 +184,9 @@ class AttendanceService:
         # Automated Action Engine — converts flags into enforcement
         # ----------------------------------------------------------------
         if anomaly_flags and firebase_uid:
-            from app.services.security.suspicious_user_action_service import SuspiciousUserActionService
+            from app.services.security.suspicious_user_action_service import (
+                SuspiciousUserActionService,
+            )
 
             asyncio.create_task(
                 SuspiciousUserActionService.enforce(
@@ -240,13 +242,13 @@ class AttendanceService:
             session_id = session["id"]
             section_id = session.get("section_id", "")
             try:
+                from app.services.auth.active_sessions_service import ActiveSessionsService
                 from app.services.system.broadcast_helper import (
-                    build_student_verified_payload,
-                    build_live_count_update_payload,
                     build_attendance_success_payload,
+                    build_live_count_update_payload,
+                    build_student_verified_payload,
                 )
                 from app.services.system.websocket_manager import manager
-                from app.services.auth.active_sessions_service import ActiveSessionsService
 
                 verified_payload = build_student_verified_payload(
                     student_id=student_id,

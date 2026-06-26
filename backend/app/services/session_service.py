@@ -175,7 +175,7 @@ class SessionService:
             }
 
         # Ensure ignition metadata is set
-        from datetime import datetime, UTC
+        from datetime import UTC, datetime
         now_iso = datetime.now(UTC).isoformat().replace("+00:00", "Z")
         
         # Update SSoT with ignition status
@@ -360,11 +360,11 @@ class SessionService:
         """
 
         # 1. Hardware Binding Enforcement (Zero-Trust)
+        import asyncio
+
         from app.repositories.faculty_repository import FacultyRepository
         from app.services.active_sessions_service import ActiveSessionsService
         from app.services.schedule_service import ScheduleService
-
-        import asyncio
         faculty_repo = FacultyRepository()
         tasks = [
             faculty_repo.get_by_id(faculty_id),
@@ -589,8 +589,8 @@ class SessionService:
         expires_at = now + timedelta(seconds=settings.OTP_EXPIRY_SECONDS)
 
         try:
-            from app.services.system.websocket_manager import manager
             from app.services.system.broadcast_helper import build_section_event
+            from app.services.system.websocket_manager import manager
             section_payload = build_section_event("session_igniting")
             await manager.broadcast_to_section(section_id, section_payload)
         except Exception as e:

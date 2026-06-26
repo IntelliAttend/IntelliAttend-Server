@@ -17,7 +17,8 @@ Usage:
 import logging
 from typing import Any, Generic, TypeVar
 
-from sqlalchemy import select, delete as sa_delete
+from sqlalchemy import delete as sa_delete
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_session_factory

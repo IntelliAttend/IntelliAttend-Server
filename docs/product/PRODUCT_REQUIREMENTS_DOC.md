@@ -1,89 +1,76 @@
-Perfect. Below is a **precise, exhaustive, professional-grade requirements document** that you can directly use as:
+# 📄 IntelliAttend School OS
 
-* 📄 **SRS (Software Requirements Specification)**
-* 📄 **PRD (Product Requirements Document)**
-* 📄 **Security / Architecture Review Document**
-* 📄 **Hackathon / Academic Evaluation Submission**
-* 📄 **Future Audit / Scale Reference**
-
-This document is **implementation-agnostic, future-proof, and defensible**.
-
----
-
-# 📄 IntelliAttend
-
-## Physical Presence Validation System – Requirements Specification
+## K-12 School Attendance Management System — Requirements Specification
 
 **Document Type:** Functional + Non-Functional Requirements
-**Version:** v1.0
+**Version:** v2.0 (School Edition)
 **Status:** Approved for Implementation
-**Audience:** Backend, Mobile, Security, Architecture Review
-**Last Updated:** 2026-01-15
+**Audience:** Backend, SmartBoard, Faculty App, Architecture Review
+**Last Updated:** 2026-06-24
 
 ---
 
 ## 1. Purpose
 
-This document defines the **end-to-end requirements** for validating **physical student presence** during attendance marking using **QR code, GPS, Wi-Fi, and Bluetooth signals**, ensuring correctness, fairness, security, and auditability.
+This document defines the requirements for a **K-12 school attendance management system** where:
+- **Teachers** mark attendance (students do not self-report)
+- **SmartBoards** display live attendance per period
+- **Parents** receive automatic notifications for absent students
+- **Admin** generates reports for internal and external compliance
 
-The system must prevent:
-
-* Proxy attendance
-* Remote attendance
-* Replay attacks
-* Location spoofing
-* Device misuse
-
-while remaining **practically usable in real classroom environments**.
+The system replaces paper-based registers with a digital, real-time flow while respecting that students in K-12 schools **do not carry phones** and **attendance authority rests with the teacher**.
 
 ---
 
-## 2. Design Philosophy (Foundational Principles)
+## 2. Design Philosophy
 
-### 2.1 Authority Separation
+### 2.1 Teacher as Authority
 
-> **Mobile devices are data collectors, not decision makers.**
-> **The backend server is the sole authority for validation decisions.**
+> **The teacher is the sole authority for attendance decisions.**
+> The system records the teacher's marking; it does not validate or challenge it.
 
-### 2.2 Defense-in-Depth
+### 2.2 Real-Time by Default
 
-No single signal (QR, GPS, Wi-Fi, Bluetooth) is trusted independently.
-Validation relies on **correlation of multiple weak signals**.
+Attendance status flows immediately to SmartBoard, admin dashboard, and parent SMS — no polling, no batching.
 
-### 2.3 Non-Hardcoded, Policy-Driven System
+### 2.3 Offline Resilience
 
-All thresholds, tolerances, and enforcement behaviors must be **externally configurable**.
+SmartBoard and teacher phones must continue working during network outages. Data syncs when connectivity returns.
+
+### 2.4 Privacy-First
+
+Student attendance data is sensitive. Parent contact info, attendance records, and reports must be access-controlled by role.
 
 ---
 
 ## 3. Actors
 
-| Actor                | Description                        |
-| -------------------- | ---------------------------------- |
-| Student              | Uses mobile app to mark attendance |
-| Faculty              | Initiates attendance session       |
-| Mobile App           | Collects QR + sensor data          |
-| Backend Server       | Validates and records attendance   |
-| Cloud Infrastructure | Secure transport and availability  |
+| Actor | Description | Primary Action |
+|-------|-------------|----------------|
+| **Teacher (Faculty)** | Subject teacher or class teacher | Marks attendance per period |
+| **Class Teacher** | Teacher responsible for a homeroom | Oversees daily attendance, reviews reports |
+| **SmartBoard** | Display device in each classroom | Shows roster, status, teacher actions |
+| **Admin** | School administrator | Configures timetable, generates reports |
+| **Parent** | Student's guardian | Receives absence notifications, views reports |
+| **Education Dept** | External body | Receives standardized attendance data |
 
 ---
 
-## 4. High-Level Workflow Overview
+## 4. High-Level Workflow
 
-1. Faculty creates an attendance session
-2. Backend generates rotating, encrypted QR tokens
-3. Student scans QR on mobile device
-4. Mobile collects proximity & location signals
-5. Mobile submits scan + sensor payload
-6. Backend validates:
-
-   * QR authenticity
-   * Scan timing
-   * Device identity
-   * Proximity signals
-7. Backend computes trust score
-8. Attendance is accepted, flagged, or rejected
-9. Full audit trail is stored
+1. School admin configures: classes, sections, subjects, teachers, timetable
+2. Each classroom has a **SmartBoard** assigned
+3. A **period** starts — the scheduled teacher arrives at the room
+4. Teacher authenticates (PIN on board or QR scan from phone)
+5. SmartBoard shows the **class roster** for that period
+6. Teacher marks attendance:
+   - **Bulk**: "All Present" then tap absentees individually
+   - **Individual**: Mark each student P (Present) / A (Absent) / L (Late)
+   - **Reason**: Select reason for absence (sick, family, unexplained)
+7. Attendance is saved → SmartBoard updates live
+8. **Parent notification** fires automatically for each absent student
+9. Period ends → daily register updated → term report accumulated
+10. **End of day**: Daily summary generated for each class
 
 ---
 
@@ -91,541 +78,244 @@ All thresholds, tolerances, and enforcement behaviors must be **externally confi
 
 ---
 
-### 5.1 QR Code Requirements
+### 5.1 Timetable & Period Management
 
-#### FR-QR-01: Canonical QR Token Format
+#### FR-TT-01: Period Definitions
 
-The QR code **must encode a single opaque token** in the following canonical format:
+The system must support a configurable daily period schedule:
+- Number of periods per day (e.g., 6 + break + lunch)
+- Start/end time for each period
+- Break and lunch periods
+- Different schedules for different days / class levels
 
-```
-IATT::<base64_payload>::<signature>
-```
+#### FR-TT-02: Teacher-Subject Assignment
 
-* Payload must be encrypted and signed by backend
-* Payload must include:
+Each timetable slot defines:
+- Class + Section (e.g., 6A, 7B)
+- Subject
+- Teacher
+- Room
+- Day of week + period number
 
-  * session_id
-  * issued_at timestamp
-  * rotation sequence number
+#### FR-TT-03: Homeroom Assignment
 
-#### FR-QR-02: QR Token Rotation
+Each class must have:
+- A **homeroom** (fixed room)
+- A **class teacher** assigned
+- A list of enrolled students
 
-* QR tokens must rotate at a fixed interval (configurable)
-* Old tokens must become invalid after rotation
-* Token reuse must be detectable and rejectable
+#### FR-TT-04: Calendar Support
 
----
-
-### 5.2 QR Scan Time Validation
-
-#### FR-TIME-01: Scan-Time-Based Expiry
-
-QR validity must be determined using:
-
-* **Server-issued timestamp (issued_at)**
-* **Client-recorded scan timestamp (scan_timestamp)**
-
-Backend receipt time **must not** be used for expiry validation.
-
-#### FR-TIME-02: Time Validation Formula
-
-```
-scan_timestamp - issued_at ≤ MAX_QR_SCAN_WINDOW
-```
-
-#### FR-TIME-03: Network Delay Guard
-
-```
-backend_received_at - scan_timestamp ≤ MAX_NETWORK_DELAY
-```
-
-Violations must be rejected as suspicious.
+The system must support:
+- School holidays (no attendance expected)
+- Exam days (modified schedule)
+- Special events (assembly period, etc.)
 
 ---
 
-### 5.3 Mobile Sensor Data Collection
+### 5.2 Attendance Marking
 
-#### FR-MOB-01: GPS Collection
+#### FR-AM-01: Teacher Authentication
 
-Mobile app must collect:
+Teacher must authenticate before marking:
+- **Option A**: PIN code on SmartBoard touchscreen
+- **Option B**: QR scan via teacher phone (SmartBoard displays QR)
 
-* Latitude
-* Longitude
-* Accuracy (meters)
-* Timestamp
+#### FR-AM-02: Roster Display
 
-#### FR-MOB-02: Wi-Fi Collection
+SmartBoard must display:
+- Current period: subject, class, time remaining
+- Full class roster: name, roll number
+- Attendance status (P/A/L) for each student
+- Bulk action buttons: "Mark All Present", "Clear All"
 
-Mobile app must collect:
+#### FR-AM-03: Marking Actions
 
-* Connected AP BSSID
-* RSSI (signal strength)
-* Frequency band
-* Timestamp
+Teacher can:
+- Tap a student to toggle P → A → L → P
+- Use "Mark All Present" then tap absentees
+- Select reason code when marking absent
+- Add a note/comment per student
+- Undo last action
 
-#### FR-MOB-03: Bluetooth Collection
+#### FR-AM-04: Absent Reason Codes
 
-Mobile app must collect:
+Configurable reason codes:
+- `SICK` — Medical absence
+- `FAMILY` — Family event
+- `UNEXPLAINED` — No reason given
+- `LATE` — Arrived after period start
+- `EXCUSED` — Pre-approved absence
 
-* Detected BLE beacon IDs
-* RSSI values
-* Scan timestamp
+#### FR-AM-05: Late Arrival Tracking
 
-#### FR-MOB-04: Non-Interpretation Rule
+When marking "Late", teacher records arrival time. System tracks:
+- Minutes late
+- Cumulative late count per student
 
-The mobile app **must not**:
+#### FR-AM-06: Concurrent Marking
 
-* Validate proximity
-* Compare values
-* Decide attendance
-* Apply thresholds
-
----
-
-### 5.4 Backend Validation Responsibilities
-
-#### FR-BE-01: QR Validation
-
-Backend must:
-
-* Sanitize QR token
-* Validate signature
-* Decrypt payload
-* Validate rotation sequence
-* Reject expired or replayed tokens
-
-#### FR-BE-02: Device Binding Validation
-
-Backend must:
-
-* Match device fingerprint with registered device
-* Log mismatches
-* Enforce policy based on configuration
-
-#### FR-BE-03: GPS Validation
-
-Backend must:
-
-* Verify student location is within allowed geofence
-* Reject if outside
-* Flag if accuracy is poor
-
-#### FR-BE-04: Wi-Fi Validation
-
-Backend must:
-
-* Compare BSSID against known classroom APs
-* Validate RSSI range
-* Correlate with peer submissions
-
-#### FR-BE-05: Bluetooth Validation
-
-Backend must:
-
-* Validate proximity to faculty BLE beacon
-* Compare RSSI consistency across students
-* Detect anomalies
+Only **one teacher** can mark attendance for a given class+period at a time. If another teacher tries, they are shown read-only mode.
 
 ---
 
-## 6. Trust Scoring Model
+### 5.3 SmartBoard Display
 
-### 6.1 Score-Based Validation
+#### FR-SB-01: Period View
 
-Backend must compute a trust score:
+SmartBoard shows:
+- Current date and time
+- Current period: subject name, teacher name, time remaining
+- List of upcoming periods today
+- Class name + section
 
-| Signal               | Points |
-| -------------------- | ------ |
-| Valid QR scan        | +20    |
-| GPS within geofence  | +20    |
-| Known Wi-Fi AP       | +30    |
-| BLE beacon proximity | +30    |
+#### FR-SB-02: Attendance Grid
 
-### 6.2 Decision Thresholds
+Shows all students in the class for this period:
+- Name, roll number, photo (optional)
+- Current status (Present/Absent/Late) with color coding
+- Attendance percentage for the term to date
 
-| Score                             | Outcome       |
-| --------------------------------- | ------------- |
-| ≥ Accept Threshold                | Accept        |
-| Flag Threshold – Accept Threshold | Accept + Flag |
-| < Flag Threshold                  | Reject        |
+#### FR-SB-03: Real-Time Sync
 
----
+Attendance changes by the teacher must appear on the SmartBoard **within 1 second** via WebSocket.
 
-## 7. Configuration Requirements (No Hardcoding)
+#### FR-SB-04: Teacher QR Login
 
-All values must be externally configurable:
-
-```env
-QR_SCAN_VALIDITY_SECONDS=7
-QR_MAX_NETWORK_DELAY_SECONDS=10
-GPS_GEOFENCE_RADIUS_METERS=50
-GPS_MAX_ACCURACY_METERS=30
-WIFI_RSSI_MIN_DBM=-75
-BLE_RSSI_MIN_DBM=-85
-TRUST_SCORE_ACCEPT=70
-TRUST_SCORE_FLAG=40
-```
+SmartBoard must display a **rotating QR code** that the teacher scans with their phone to authenticate (alternative to PIN).
 
 ---
 
-## 8. Security Requirements
+### 5.4 Parent Notifications
 
-### SR-01: Client Non-Authority
+#### FR-PN-01: Absence Alert
 
-Client-reported data must never be trusted without server validation.
+When a student is marked absent, the system must notify the parent within **2 minutes** via:
+- SMS (primary)
+- Email (secondary)
 
-### SR-02: Replay Prevention
+#### FR-PN-02: Daily Summary
 
-QR tokens must be single-use within a rotation window.
+At end of each school day, parents receive a summary:
+- Periods the student was present / absent
+- Total attendance % for the day
+- Any late arrivals
 
-### SR-03: Anti-Proxy Detection
+#### FR-PN-03: Opt-Out
 
-Backend must detect:
-
-* Identical GPS with different Wi-Fi
-* Outlier Bluetooth RSSI
-* Device fingerprint anomalies
-
----
-
-## 9. Audit & Logging Requirements
-
-Every attendance attempt must generate:
-
-* Validation result
-* Trust score
-* Flags
-* Timestamps
-* Sensor summary (hashed/anonymized)
-
-Audit logs must be:
-
-* Immutable
-* Queryable
-* Retained per policy
+Parents may opt out of per-period notifications but must still receive daily summaries.
 
 ---
 
-## 10. Error Handling Requirements
+### 5.5 Reporting
 
-| Error Code        | Meaning               |
-| ----------------- | --------------------- |
-| INVALID_QR_FORMAT | QR contract violation |
-| TOKEN_EXPIRED     | QR expired            |
-| DEVICE_MISMATCH   | Wrong device          |
-| LOCATION_INVALID  | GPS invalid           |
-| PROXIMITY_FAILED  | Wi-Fi/BLE mismatch    |
+#### FR-RP-01: Daily Register
 
-Messages must be:
+Per-class daily attendance sheet showing:
+- All students with P/A/L per period
+- Per-student daily total
+- Class average attendance
 
-* User-friendly
-* Non-revealing
-* Machine-readable
+#### FR-RP-02: Monthly Report
+
+Per-student monthly summary:
+- Attendance % by subject
+- Total absent days
+- Late arrival count
+- Reason breakdown
+
+#### FR-RP-03: Term Report
+
+Official term attendance report for parent-teacher meetings.
+
+#### FR-RP-04: Education Dept Export
+
+Standardized CSV/PDF export with:
+- School name, class, section
+- Student name, roll number
+- Attendance % per term
+- Total instructional days
 
 ---
 
-## 11. Non-Functional Requirements
+## 6. Non-Functional Requirements
 
 ### Performance
 
-* Attendance validation ≤ 500ms
-* QR rotation ≤ configured interval
+| Metric | Target |
+|--------|--------|
+| Attendance save -> SmartBoard update | ≤ 1 second |
+| Attendance save -> Parent SMS | ≤ 2 minutes |
+| Roster load on SmartBoard | ≤ 2 seconds |
+| Daily register generation | ≤ 5 seconds |
 
 ### Availability
 
-* System must tolerate intermittent network delays
+| Component | Target |
+|-----------|--------|
+| Core API (marking, roster) | 99.5% uptime |
+| SmartBoard offline operation | Full functionality |
+| Teacher phone offline marking | Full functionality |
+
+### Security
+
+- All API routes require JWT authentication
+- RBAC: Teacher, Class Teacher, Admin, Super Admin roles
+- SmartBoard authentication via signed token (not JWT)
+- Attendance records are immutable after end of day
 
 ### Scalability
 
-* Must support concurrent submissions from entire classroom
+- Support up to 50 concurrent classes marking simultaneously
+- Support up to 2,000 students per school
+- Support multiple schools (multi-tenant)
 
 ---
 
-## 12. Acceptance Criteria
+## 7. Error Conditions
 
-* ✅ Legitimate students are not rejected due to network delay
-* ✅ Remote attendance attempts are blocked
-* ✅ All decisions are auditable
-* ✅ No hardcoded thresholds exist
-* ✅ System is configurable without code changes
-
----
-
-## 13. Professional Summary (Use Anywhere)
-
-> *IntelliAttend validates physical attendance through a hybrid, server-authoritative model that correlates QR authenticity, scan timing, device identity, and proximity signals, ensuring fairness, security, and auditability.*
+| Condition | Behavior |
+|-----------|----------|
+| Teacher tries to mark wrong period | Reject + show current period |
+| Network lost during marking | Queue locally, sync on reconnect |
+| SmartBoard offline at period start | Show cached roster, mark offline |
+| Duplicate mark for same student+period | Update (last teacher mark wins) |
+| Parent SMS fails | Retry 3x, then email fallback |
 
 ---
 
-## 14. Status
+## 8. Acceptance Criteria
 
-* QR validation: ✅ Implemented
-* Scan-time logic: ✅ Implemented
-* Proximity framework: 🟡 Ready for implementation
-* Trust scoring: 🟡 Pending calibration
+- [ ] Teacher can mark all 40 students present in ≤ 10 seconds
+- [ ] SmartBoard reflects attendance changes in real time
+- [ ] Parent receives SMS within 2 minutes of absence mark
+- [ ] Daily register generates at end of day automatically
+- [ ] SmartBoard continues working during 30-minute network outage
+- [ ] Education dept CSV export matches required format
+- [ ] Admin can configure periods, assignments without restart
 
 ---
 
-✅ Short Answer (Decision)
-
-Use a HYBRID MODEL:
-Signal collection on the phone, validation & decision on the server.
-
-❌ Do NOT fully validate on the phone
-❌ Do NOT fully validate on the server alone
-✅ Phone = sensor truth, Server = trust authority
-
-This is exactly how enterprise attendance, access control, and exam-proctoring systems work.
-
-🧠 Why Hybrid Is the Best (Engineering Reasoning)
-Aspect	Phone-only	Server-only	Hybrid (Best)
-Sensor access	✅ Yes	❌ No	✅ Yes
-Tamper resistance	❌ Weak	✅ Strong	✅ Strong
-Cross-user comparison	❌ Impossible	✅ Easy	✅ Easy
-Anti-spoofing	❌ Weak	⚠️ Limited	✅ Strong
-Audit & replay	❌ No	✅ Yes	✅ Yes
-Fairness	⚠️ Device-dependent	⚠️ Blind	✅ Balanced
-
-👉 Trust decisions must never live on the client.
-
-🧱 Correct Architecture (Authoritative)
-Student Phone
- ├── GPS (location)
- ├── Wi-Fi (BSSID, SSID)
- ├── Bluetooth (BLE proximity)
- └── Timestamped snapshot
-          ↓
-      Secure payload
-          ↓
-Backend (Authority)
- ├── Session context
- ├── Faculty device anchors
- ├── Peer comparison
- ├── Policy engine
- └── Final decision + audit
-
-📄 OFFICIAL REQUIREMENT DOCUMENT
-
-(You can paste this into PRD / SRS)
-
-📄 Proximity & Location Validation Requirement
-
-Project: IntelliAttend
-Requirement ID: INT-PROX-VALID-003
-Priority: 🔴 Critical
-Category: Security · Anti-Proxy · Correctness
-
-1. Objective
-
-Ensure that attendance is marked only when a student is physically present in the expected classroom location by validating GPS, Wi-Fi, and Bluetooth signals using a secure, tamper-resistant approach.
-
-2. Core Principle (Non-Negotiable)
-
-All sensor data SHALL be collected on the client device but validated and decided exclusively on the backend server.
-
-3. Sensor Responsibilities
-3.1 Mobile Client Responsibilities (Collection Only)
-
-The mobile app SHALL:
-
-Collect raw sensor data
-
-Timestamp data at scan time
-
-Transmit data without interpretation
-
-Never decide eligibility
-
-Collected Signals:
-
-📍 GPS (lat, long, accuracy)
-
-📶 Wi-Fi (BSSID, RSSI, frequency)
-
-🔵 Bluetooth (BLE beacon IDs, RSSI)
-
-⏱ Scan timestamp
-
-❌ The mobile app SHALL NOT:
-
-Validate proximity
-
-Compare locations
-
-Apply attendance rules
-
-4. Backend Responsibilities (Validation & Decision)
-
-The backend SHALL:
-
-Validate sensor authenticity
-
-Correlate signals with session context
-
-Compare peer submissions
-
-Apply policy rules
-
-Log audit trails
-
-Produce final attendance decision
-
-5. Validation Model (Hybrid Trust)
-5.1 GPS Validation (Coarse Presence)
-
-Purpose: City/campus-level validation
-
-Backend checks:
-
-Distance from expected classroom geofence
-
-Accuracy threshold (e.g., ≤ 30m)
-
-Rules:
-
-Condition	Result
-Outside geofence	Reject
-Inside geofence	Continue
-Low accuracy	Flag
-
-📌 GPS alone is never sufficient.
-
-5.2 Wi-Fi Validation (Strong Indoor Proof)
-
-Purpose: Building/classroom presence
-
-Collected:
-
-Connected AP BSSID
-
-RSSI
-
-Frequency band
-
-Backend validates:
-
-BSSID matches known classroom APs
-
-RSSI within expected range
-
-Rules:
-
-Condition	Result
-Known AP + valid RSSI	Strong signal
-Unknown AP	Flag
-No Wi-Fi	Neutral
-5.3 Bluetooth Validation (Peer Proximity)
-
-Purpose: Anti-proxy & spoof detection
-
-Approach:
-
-Faculty device broadcasts BLE beacon
-
-Student devices scan beacon
-
-Backend verifies proximity via RSSI
-
-Rules:
-
-Condition	Result
-Beacon detected	Strong signal
-Not detected	Weak
-Inconsistent peers	Flag
-6. Trust Scoring (Server-Side Only)
-
-Backend computes a trust score, not binary logic.
-
-Example:
-
-GPS valid         +20
-Known Wi-Fi AP    +40
-BLE beacon        +40
----------------------
-Total = 100
-
-
-Thresholds:
-
-≥ 70 → Accept
-
-40–69 → Accept + flag
-
-< 40 → Reject
-
-📌 Scores are configurable, not hardcoded.
-
-7. Anti-Spoofing & Anti-Proxy Measures
-
-Backend MUST:
-
-Compare student submissions within same session
-
-Detect:
-
-Same GPS but different Wi-Fi
-
-Same Wi-Fi but distant GPS
-
-Bluetooth absence among majority
-
-Flag anomalies automatically
-
-8. Configuration (No Hardcoding)
-GPS_GEOFENCE_RADIUS_METERS=50
-GPS_MAX_ACCURACY_METERS=30
-WIFI_RSSI_MIN_DBM=-75
-BLE_RSSI_MIN_DBM=-85
-TRUST_SCORE_ACCEPT=70
-TRUST_SCORE_FLAG=40
-
-9. Audit & Logging
-
-Backend SHALL log:
-
-Raw signals (hashed/anonymized)
-
-Validation outcome
-
-Trust score
-
-Flags raised
-
-Audit logs are immutable.
-
-10. Acceptance Criteria
-
-✅ Students cannot mark attendance remotely
-
-✅ Network delays do not cause false rejection
-
-✅ Faculty presence acts as anchor
-
-✅ Peer comparison prevents single-device spoofing
-
-✅ Mobile app remains non-authoritative
-
-11. One-Line Professional Summary
-
-IntelliAttend enforces physical presence using a hybrid validation model where mobile devices collect proximity signals and the backend performs authoritative, policy-driven validation.
-
-🧠 Final Recommendation (Very Important)
-❌ Do NOT do this
-
-Client-side validation
-
-“If GPS is inside, mark present”
-
-Trusting Bluetooth alone
-
-Binary yes/no checks
-
-✅ DO THIS
-
-Phone collects → server decides
-
-Use multiple weak signals, not one strong assumption
-
-Score-based validation
-
-Policy-driven enforcement
+## 8. Firebase Usage
+
+Firebase is used for:
+- **Authentication**: Identity provider for teacher/admin login (Firebase Auth)
+- **Push Notifications**: FCM (Firebase Cloud Messaging) for parent absence alerts and teacher notifications
+
+**Firestore is NOT used.** All application data resides in PostgreSQL.
+
+---
+
+## 9. Key Differences from College Model
+
+| Aspect | College (v1.x) | School (v2.0) |
+|--------|---------------|----------------|
+| Who marks | Student (self) | Teacher |
+| Student device | Phone + app | None |
+| Validation | Trust scoring (QR + GPS + BLE) | Teacher authority |
+| Location proof | GPS geofence + Wi-Fi + BLE | Teacher presence in room |
+| Anti-proxy | Cryptographic + sensor correlation | N/A (teacher marks) |
+| Parent role | None | Core stakeholder |
+| Report audience | Faculty, admin | Parents, admin, education dept |
+| Timetable | Course-slots, variable | Periods, fixed daily |
+| Offline model | Queued student submissions | Queued teacher marks + cached roster |

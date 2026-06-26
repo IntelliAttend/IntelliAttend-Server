@@ -196,8 +196,8 @@ class ActiveSessionsService:
                 logger.error("Redis eviction failed for %s: %s", session_id, e)
 
         try:
-            from app.services.system.websocket_manager import manager
             from app.services.system.broadcast_helper import build_section_event
+            from app.services.system.websocket_manager import manager
 
             await manager.broadcast_to_attendance(
                 session_id,

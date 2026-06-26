@@ -69,7 +69,8 @@ class SessionRepository(BaseRepository):
         )
 
     async def end_session(self, session_id: str) -> None:
-        from sqlalchemy import select, update as sa_update
+        from sqlalchemy import select
+        from sqlalchemy import update as sa_update
 
         async with self.session_factory() as session:
             # Guard: verify current state allows CLOSED transition

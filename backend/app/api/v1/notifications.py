@@ -7,12 +7,12 @@ from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException
 
+from app.core.security import get_current_user
 from app.schemas.board_notification_schema import (
     BoardNotificationBatchCreate,
     BoardNotificationCreate,
 )
 from app.services.board.board_notification_service import BoardNotificationService
-from app.core.security import get_current_user
 
 logger = logging.getLogger(__name__)
 router = APIRouter()

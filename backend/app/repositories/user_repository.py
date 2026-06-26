@@ -5,11 +5,11 @@ User Repository — PostgreSQL queries for user identity + profile lookups.
 import logging
 from typing import Any
 
-from sqlalchemy import select, or_
+from sqlalchemy import or_, select
 
-from app.models.user import User
-from app.models.student_profile import StudentProfile
 from app.models.department import Section
+from app.models.student_profile import StudentProfile
+from app.models.user import User
 from app.repositories.base_repository import BaseRepository
 
 logger = logging.getLogger(__name__)

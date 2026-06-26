@@ -3,13 +3,16 @@ from pydantic import BaseModel, Field
 
 class StudentResponse(BaseModel):
     id: str
+    student_id: str | None = None
     name: str
+    full_name: str | None = None
     email: str
-    roll_number: str | None = Field(None, alias="rollNumber")
+    roll_number: str | None = None
+    department_id: str | None = None
     department: str | None = None
+    section_id: str | None = None
     section: str | None = None
     year: int | None = None
-    attendance: float | None = None
     status: str | None = None
 
 

@@ -8,7 +8,7 @@ Keys:
 """
 
 import logging
-from datetime import datetime, timezone, timezone
+from datetime import datetime, timezone
 
 from fastapi import HTTPException, Request, status
 from firebase_admin import auth
@@ -18,7 +18,7 @@ from app.repositories.device_repository import DeviceRepository
 from app.repositories.user_repository import UserRepository
 from app.schemas.auth_schema import VerifySessionRequest
 from app.services.audit_service import AuditService
-from app.services.otp_service import OTPService
+from app.services.auth.otp_service import OTPService
 
 logger = logging.getLogger(__name__)
 
@@ -58,13 +58,18 @@ class AuthService:
         uid = decoded_token.get("uid")
         email = decoded_token.get("email")
 
-        primary_id = email.lower().strip()
+        # Lookup chain: firebase_uid → email → roll_number (same as deps.py)
+        user_data = await user_repo.get_user_by_firebase_uid(uid)
+        if not user_data and email:
+            user_data = await user_repo.get_user_by_email(email)
+        if not user_data and email and "@" in email.lower():
+            roll = email.split("@")[0].upper()
+            user_data = await user_repo.get_user_by_roll_number(roll)
 
-        user_data = await user_repo.get_by_id(primary_id)
-
-        # ── Not registered or not active ──
         if not user_data:
             return {"status": "registration_required", "auth_status": "not_found"}
+
+        user_id = user_data.id
 
         auth_status = user_data.auth_status or ""
         if auth_status != "active":
@@ -74,6 +79,7 @@ class AuthService:
 
         # ── Device info required ──
         if not login_data.device_info:
+            logger.warning("Device info missing for user %s", user_id)
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail={
@@ -86,10 +92,10 @@ class AuthService:
         current_did = login_data.device_info.device_id
 
         # ── Strict device binding check (devices table only) ──
-        registered_device = await device_repo.get_by_user_id(primary_id)
+        registered_device = await device_repo.get_by_user_id(user_id)
 
         if not registered_device:
-            logger.warning("Active user %s has no registered device", primary_id)
+            logger.warning("Active user %s has no registered device", user_id)
             return {
                 "status": "device_missing",
                 "auth_status": "active",
@@ -100,10 +106,10 @@ class AuthService:
         if registered_device.device_fingerprint != current_fp:
             # Log mismatch for admin visibility
             await AuditService.log_action(
-                actor_id=primary_id,
+                actor_id=user_id,
                 action_type="DEVICE_MISMATCH_ATTEMPT",
                 resource="AUTH",
-                resource_id=primary_id,
+                resource_id=user_id,
                 details={
                     "stored_fingerprint": registered_device.device_fingerprint[-8:],
                     "incoming_fingerprint": current_fp[-8:] if current_fp else None,
@@ -116,7 +122,7 @@ class AuthService:
             )
             logger.warning(
                 "Device mismatch for user %s: stored=%s, incoming=%s",
-                primary_id, registered_device.device_fingerprint[-8:], current_fp[-8:] if current_fp else "none",
+                user_id, registered_device.device_fingerprint[-8:], current_fp[-8:] if current_fp else "none",
             )
             return {
                 "status": "device_mismatch",
@@ -126,7 +132,7 @@ class AuthService:
             }
 
         # ── Device match — update metadata ──
-        await user_repo.update_user(primary_id, {
+        await user_repo.update_user(user_id, {
             "firebase_uid": uid,
         })
 
@@ -136,10 +142,10 @@ class AuthService:
             await session.commit()
 
         await AuditService.log_action(
-            actor_id=primary_id,
+            actor_id=user_id,
             action_type="LOGIN_SUCCESS",
             resource="AUTH",
-            resource_id=primary_id,
+            resource_id=user_id,
             details={"device": user_agent, "role": login_data.role, "method": "firebase"},
             ip_address=ip_address,
         )
@@ -177,9 +183,10 @@ class AuthService:
 
         section_id = None
         if user_data.role == "student":
+            from sqlalchemy import select
+
             from app.core.database import get_session_factory
             from app.models.student_profile import StudentProfile
-            from sqlalchemy import select
 
             factory = get_session_factory()
             async with factory() as session:

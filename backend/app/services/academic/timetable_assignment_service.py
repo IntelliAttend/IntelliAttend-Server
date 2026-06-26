@@ -14,8 +14,6 @@ import asyncio
 import logging
 from typing import Any
 
-
-
 logger = logging.getLogger(__name__)
 
 
@@ -31,11 +29,12 @@ class TimetableAssignmentService:
 
     @staticmethod
     async def get_by_id(assignment_id: str) -> dict[str, Any] | None:
-        from app.core.database import get_session_factory
-        from app.models.enrollment import TimetableSlot
-        from app.models.department import Course
-        from app.models.user import User
         from sqlalchemy import select
+
+        from app.core.database import get_session_factory
+        from app.models.department import Course
+        from app.models.enrollment import TimetableSlot
+        from app.models.user import User
 
         DAY_NAMES = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
 
@@ -104,11 +103,12 @@ class TimetableAssignmentService:
              classroom_id, subject_id, subject_name, day_of_week (str),
              start_time, end_time, slot_type).
         """
+        from sqlalchemy import select
+
         from app.core.database import get_session_factory
+        from app.models.department import Course
         from app.models.enrollment import TimetableSlot
         from app.models.user import User
-        from app.models.department import Course
-        from sqlalchemy import select
 
         DAY_NAMES = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
         DAY_MAP = {name: i for i, name in enumerate(DAY_NAMES)}
@@ -363,7 +363,7 @@ class TimetableAssignmentService:
                 pass
                 
         # Scoped fallback query (current day in IST to avoid full scan)
-        from datetime import datetime, timezone, timedelta
+        from datetime import datetime, timedelta, timezone
         ist_now = datetime.now(timezone(timedelta(hours=5, minutes=30)))
         current_day = ist_now.strftime("%A")
         
@@ -391,7 +391,7 @@ class TimetableAssignmentService:
                 pass
                 
         # Scoped fallback query (current day in IST to avoid full scan)
-        from datetime import datetime, timezone, timedelta
+        from datetime import datetime, timedelta, timezone
         ist_now = datetime.now(timezone(timedelta(hours=5, minutes=30)))
         current_day = ist_now.strftime("%A")
         
@@ -416,7 +416,7 @@ class TimetableAssignmentService:
                 pass
                 
         # Scoped fallback query (current day in IST to avoid full scan)
-        from datetime import datetime, timezone, timedelta
+        from datetime import datetime, timedelta, timezone
         ist_now = datetime.now(timezone(timedelta(hours=5, minutes=30)))
         current_day = ist_now.strftime("%A")
         

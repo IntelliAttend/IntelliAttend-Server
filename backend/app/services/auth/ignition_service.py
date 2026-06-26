@@ -572,8 +572,8 @@ class IgnitionService:
                     except Exception as e:
                         logger.warning("Failed to persist ACTIVE in Redis: %s", e)
 
-                from app.services.system.websocket_manager import manager
                 from app.services.system.broadcast_helper import build_section_event
+                from app.services.system.websocket_manager import manager
 
                 # Broadcast to attendance room (Faculty + SmartBoard)
                 await manager.broadcast_to_attendance(

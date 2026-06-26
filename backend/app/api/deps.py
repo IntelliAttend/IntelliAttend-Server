@@ -81,9 +81,10 @@ async def get_authenticated_user(
         )
 
         if user.role == "student":
-            from app.models.student_profile import StudentProfile
-            from app.core.database import get_session_factory
             from sqlalchemy import select
+
+            from app.core.database import get_session_factory
+            from app.models.student_profile import StudentProfile
 
             factory = get_session_factory()
             async with factory() as session:
@@ -95,9 +96,10 @@ async def get_authenticated_user(
                     user_profile.section_id = sp.section_id
 
         if user.role == "board":
-            from app.models.board_profile import BoardProfile
-            from app.core.database import get_session_factory
             from sqlalchemy import select
+
+            from app.core.database import get_session_factory
+            from app.models.board_profile import BoardProfile
 
             factory = get_session_factory()
             async with factory() as session:

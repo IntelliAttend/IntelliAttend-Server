@@ -22,9 +22,9 @@ from jose import JWTError, jwt
 
 from app.api.deps import get_active_user, get_authenticated_user
 from app.core.config import settings
-from app.schemas.auth_schema import UserProfile
 from app.repositories.device_repository import DeviceRepository
 from app.repositories.user_repository import UserRepository
+from app.schemas.auth_schema import UserProfile
 
 logger = logging.getLogger(__name__)
 security = HTTPBearer()

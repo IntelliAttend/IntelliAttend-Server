@@ -6,7 +6,6 @@ Ensures institutional integrity, capacity enforcement, and dynamic substitutions
 import logging
 from typing import Any
 
-
 from app.services.notification_service import NotificationService
 
 logger = logging.getLogger(__name__)

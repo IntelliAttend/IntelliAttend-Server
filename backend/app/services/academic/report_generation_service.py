@@ -18,7 +18,6 @@ import logging
 import time
 from collections import defaultdict
 
-
 logger = logging.getLogger(__name__)
 
 ACCEPT_THRESHOLD = 0.75  # 75 % attendance floor

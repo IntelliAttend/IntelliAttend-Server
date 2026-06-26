@@ -8,7 +8,6 @@ import logging
 from datetime import datetime
 from typing import Any
 
-
 from app.services.schedule_service import ScheduleService
 
 logger = logging.getLogger(__name__)

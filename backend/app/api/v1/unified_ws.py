@@ -17,8 +17,8 @@ Auth (JWT path — backward compat):
 Access Matrix:
   Student    → section:{code} (lifecycle events) + user:{id} (private)
   Faculty    → faculty:{id} (private) + attendance:{sid} (RW monitoring, auto-joined)
-  Board      → attendance:{sid} (RO monitoring)
-  SmartBoard → attendance:{sid} (RO monitoring, JWT path)
+  Board      → attendance:{sid} (RO monitoring) + board:{id} (private notifications)
+  SmartBoard → attendance:{sid} (RO monitoring, JWT path) + board:{id} (private notifications)
   Admin      → admin_heatmap (global campus telemetry)
 """
 
@@ -28,16 +28,16 @@ from datetime import UTC, datetime
 
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 
-from app.core.security import decode_token
 from app.core.constants import UserRole
+from app.core.security import decode_token
 from app.repositories.attendance_repository import AttendanceRepository
 from app.repositories.user_repository import UserRepository
-from app.services.system.websocket_manager import manager
 from app.services.system.broadcast_helper import (
     build_full_state_sync_payload,
     build_session_state_payload,
     resolve_student_email,
 )
+from app.services.system.websocket_manager import manager
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -112,74 +112,105 @@ async def legacy_section_websocket(websocket: WebSocket, section_id: str):
 
 @router.websocket("/ws")
 async def unified_websocket(websocket: WebSocket):
+    ticket = websocket.query_params.get("ticket")
     token = websocket.query_params.get("token")
     token_type = websocket.query_params.get("token_type", "firebase")
     query_session_id = websocket.query_params.get("session_id")
-
-    if not token:
-        await websocket.accept()
-        await websocket.close(code=1008, reason="Missing token")
-        logger.warning("WS AUTH FAILED: missing token")
-        return
 
     role = None
     user_id = None
     section_id = None
     faculty_id = None
 
-    try:
-        if token_type == "firebase":
-            from firebase_admin import auth as firebase_auth
-            decoded = firebase_auth.verify_id_token(token)
-            uid = decoded.get("uid", "")
-            user_repo = UserRepository()
-            user_doc = await user_repo.get_by_firebase_uid(uid)
-            if not user_doc:
-                await websocket.accept()
-                await websocket.close(code=1008, reason="User not found")
-                logger.warning("WS AUTH FAILED: user not found uid=%s", uid)
-                return
-
-            role = user_doc.get("role", "")
-            user_id = user_doc.get("id") or uid
-            section_id = user_doc.get("section_id", "")
-
-            if role == "faculty":
-                faculty_id = user_doc.get("id") or uid
-
-            if role == "student" and not section_id:
-                await websocket.accept()
-                await websocket.close(code=1008, reason="Student has no section assigned")
-                logger.warning("WS AUTH FAILED: student=%s no section", user_id)
-                return
-
-        else:
-            payload = decode_token(token)
-            role = payload.get("role")
-            user_id = payload.get("sub")
-
-            if role == "smartboard":
-                if not query_session_id:
+    # ── Ticket auth (short-lived, from POST /api/v1/board/websocket/ticket) ──
+    if ticket:
+        try:
+            from app.core.redis import redis_client as ws_redis
+            if ws_redis:
+                raw = await ws_redis.get(f"ws_ticket:{ticket}")
+                if raw:
+                    ticket_data = json.loads(raw)
+                    role = ticket_data.get("role", "board")
+                    user_id = ticket_data.get("user_id", "")
+                    sess = ticket_data.get("session_id", "")
+                    if sess:
+                        query_session_id = sess
+                    await ws_redis.delete(f"ws_ticket:{ticket}")
+                    logger.info("WS AUTH OK via ticket: user=%s role=%s", user_id, role)
+                else:
                     await websocket.accept()
-                    await websocket.close(code=1008, reason="session_id required for smartboard")
-                    logger.warning("WS AUTH FAILED: smartboard missing session_id")
+                    await websocket.close(code=1008, reason="Invalid or expired ticket")
+                    logger.warning("WS AUTH FAILED: invalid ticket")
                     return
-                if payload.get("sub") != query_session_id:
-                    await websocket.accept()
-                    await websocket.close(code=1008, reason="Token mismatch")
-                    logger.warning("WS AUTH FAILED: token mismatch sub=%s", payload.get("sub"))
-                    return
-            elif role == "faculty":
-                faculty_id = user_id
-            elif role not in ("admin", "super_admin"):
+            else:
                 await websocket.accept()
-                await websocket.close(code=1008, reason=f"Invalid role: {role}")
-                logger.warning("WS AUTH FAILED: invalid role=%s", role)
+                await websocket.close(code=1008, reason="Ticket auth unavailable")
+                logger.warning("WS AUTH FAILED: Redis unavailable for ticket")
                 return
-    except Exception as e:
+        except Exception as e:
+            await websocket.accept()
+            await websocket.close(code=1008, reason=f"Ticket auth error: {str(e)}")
+            logger.warning("WS AUTH FAILED: ticket error: %s", e)
+            return
+    elif token:
+        try:
+            if token_type == "firebase":
+                from firebase_admin import auth as firebase_auth
+                decoded = firebase_auth.verify_id_token(token)
+                uid = decoded.get("uid", "")
+                user_repo = UserRepository()
+                user_doc = await user_repo.get_user_by_firebase_uid(uid)
+                if not user_doc:
+                    await websocket.accept()
+                    await websocket.close(code=1008, reason="User not found")
+                    logger.warning("WS AUTH FAILED: user not found uid=%s", uid)
+                    return
+
+                role = user_doc.role or ""
+                user_id = user_doc.id or uid
+                section_id = getattr(user_doc, "section_id", "")
+
+                if role == "faculty":
+                    faculty_id = user_doc.id or uid
+
+                if role == "student" and not section_id:
+                    await websocket.accept()
+                    await websocket.close(code=1008, reason="Student has no section assigned")
+                    logger.warning("WS AUTH FAILED: student=%s no section", user_id)
+                    return
+
+            else:
+                payload = decode_token(token)
+                role = payload.get("role")
+                user_id = payload.get("sub")
+
+                if role == "smartboard":
+                    if not query_session_id:
+                        await websocket.accept()
+                        await websocket.close(code=1008, reason="session_id required for smartboard")
+                        logger.warning("WS AUTH FAILED: smartboard missing session_id")
+                        return
+                    if payload.get("sub") != query_session_id:
+                        await websocket.accept()
+                        await websocket.close(code=1008, reason="Token mismatch")
+                        logger.warning("WS AUTH FAILED: token mismatch sub=%s", payload.get("sub"))
+                        return
+                elif role == "faculty":
+                    faculty_id = user_id
+                elif role not in ("admin", "super_admin"):
+                    await websocket.accept()
+                    await websocket.close(code=1008, reason=f"Invalid role: {role}")
+                    logger.warning("WS AUTH FAILED: invalid role=%s", role)
+                    return
+        except Exception as e:
+            await websocket.accept()
+            await websocket.close(code=1008, reason=f"Auth failed: {str(e)}")
+            logger.warning("WS AUTH FAILED: %s", str(e))
+            return
+    else:
         await websocket.accept()
-        await websocket.close(code=1008, reason=f"Auth failed: {str(e)}")
-        logger.warning("WS AUTH FAILED: %s", str(e))
+        await websocket.close(code=1008, reason="Missing token or ticket")
+        logger.warning("WS AUTH FAILED: missing token or ticket")
         return
 
     # ── Auth succeeded ────────────────────────────────────────────────
@@ -212,6 +243,26 @@ async def unified_websocket(websocket: WebSocket):
         if query_session_id:
             manager.join_room(websocket, f"attendance:{query_session_id}")
             logger.info("WS JOINED ROOM: board=%s room=attendance:%s", user_id, query_session_id)
+
+            board_id = None
+            try:
+                from app.core.redis import redis_client as ws_redis
+                if ws_redis:
+                    auth_raw = await ws_redis.get(f"session_auth:{query_session_id}")
+                    if auth_raw:
+                        auth_data = json.loads(auth_raw)
+                        board_id = auth_data.get("smartboard_id")
+            except Exception:
+                logger.warning("Failed to look up board_id for session=%s", query_session_id)
+
+            board_room_id = board_id or user_id
+            manager.join_room(websocket, f"board:{board_room_id}")
+            if board_id:
+                manager.join_room(websocket, f"board:{user_id}")
+                logger.info("WS JOINED ROOM: board=%s rooms=board:%s + board:%s", user_id, board_id, user_id)
+            else:
+                logger.info("WS JOINED ROOM: board=%s room=board:%s (fallback)", user_id, user_id)
+
             await _send_board_sync(websocket, query_session_id)
 
     elif role in ("admin", "super_admin"):
@@ -419,3 +470,86 @@ async def _send_board_sync(websocket: WebSocket, session_id: str) -> None:
                      session_id, len(present_students), state, version)
     except Exception as e:
         logger.warning("Board sync failed for session %s: %s", session_id, e)
+
+
+@router.websocket("/api/v1/websocket/board/{board_id}")
+async def board_websocket(websocket: WebSocket, board_id: str):
+    """SmartBoard Flutter client connects here with ?ticket= from POST /api/v1/websocket/ticket."""
+    ticket = websocket.query_params.get("ticket")
+    if not ticket:
+        await websocket.accept()
+        await websocket.close(code=1008, reason="Missing ticket")
+        logger.warning("BOARD WS AUTH FAILED: board=%s missing ticket", board_id)
+        return
+
+    try:
+        from app.core.redis import redis_client as ws_redis
+        if not ws_redis:
+            await websocket.accept()
+            await websocket.close(code=1008, reason="Ticket auth unavailable")
+            logger.warning("BOARD WS AUTH FAILED: board=%s Redis unavailable", board_id)
+            return
+
+        raw = await ws_redis.get(f"ws_ticket:{ticket}")
+        if not raw:
+            await websocket.accept()
+            await websocket.close(code=1008, reason="Invalid or expired ticket")
+            logger.warning("BOARD WS AUTH FAILED: board=%s invalid ticket", board_id)
+            return
+
+        ticket_data = json.loads(raw)
+        role = ticket_data.get("role", "board")
+        user_id = ticket_data.get("user_id", "")
+        session_id = ticket_data.get("session_id", "")
+
+        await ws_redis.delete(f"ws_ticket:{ticket}")
+
+        if role not in ("board", "smartboard"):
+            await websocket.accept()
+            await websocket.close(code=1008, reason=f"Invalid role: {role}")
+            logger.warning("BOARD WS AUTH FAILED: board=%s role=%s", board_id, role)
+            return
+
+        logger.info("BOARD WS AUTH OK: board=%s user=%s role=%s", board_id, user_id, role)
+
+        await manager.connect(websocket)
+        manager.join_room(websocket, f"board:{board_id}")
+
+        if session_id:
+            manager.join_room(websocket, f"attendance:{session_id}")
+            logger.info("BOARD WS JOINED: board=%s rooms=board:%s + attendance:%s", board_id, board_id, session_id)
+            await _send_board_sync(websocket, session_id)
+        else:
+            logger.info("BOARD WS JOINED: board=%s room=board:%s (no session)", board_id, board_id)
+            await websocket.send_json({"type": "board_connected", "board_id": board_id})
+
+        try:
+            while True:
+                data = await websocket.receive_text()
+                message = json.loads(data)
+                msg_type = message.get("type")
+
+                if msg_type == "ping":
+                    await websocket.send_json({"type": "pong"})
+
+                elif msg_type == "join_session":
+                    sid = message.get("session_id")
+                    if sid:
+                        manager.join_room(websocket, f"attendance:{sid}")
+                        logger.info("BOARD WS JOINED SESSION: board=%s attendance:%s", board_id, sid)
+                        await _send_board_sync(websocket, sid)
+
+        except WebSocketDisconnect:
+            logger.info("BOARD WS DISCONNECTED: board=%s", board_id)
+        except Exception as e:
+            logger.warning("BOARD WS ERROR: board=%s %s", board_id, e)
+        finally:
+            manager.disconnect(websocket)
+
+    except Exception as e:
+        logger.error("BOARD WS AUTH FAILED: board=%s error=%s", board_id, e)
+        try:
+            await websocket.accept()
+            await websocket.close(code=1008, reason=f"Auth error: {str(e)}")
+        except Exception:
+            pass

@@ -26,12 +26,15 @@ import logging
 from collections.abc import Callable
 from typing import Any
 
-from fastapi import Depends, HTTPException, Security, status
+from fastapi import HTTPException, Security, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from firebase_admin import auth as firebase_auth
 from pydantic import BaseModel, Field
+from sqlalchemy import select
 
+from app.core.database import get_db, get_session_factory
 from app.core.redis import redis_client
+from app.models.user import User
 
 logger = logging.getLogger(__name__)
 security_scheme = HTTPBearer()
@@ -102,6 +105,26 @@ def verify_clearance_axis(
         clearance: int = decoded.get("clearance") or 0
         is_staff: bool = bool(decoded.get("is_staff", False))
 
+        # ── DB role lookup: always check for admin override ─────────────────
+        # Grants admin/super_admin full access regardless of token claims,
+        # so new scopes (like smartboards:read) work without updating Firebase.
+        try:
+            factory = get_session_factory()
+            async with factory() as session:
+                result = await session.execute(
+                    select(User).where(User.firebase_uid == uid, User.is_active.is_(True))
+                )
+                user = result.scalar_one_or_none()
+                if user and user.role in ("admin", "super_admin"):
+                    if not clearance_axis:
+                        clearance_axis = "infra"
+                    scopes = ["*"]
+                    clearance = 2
+                    is_staff = True
+                    logger.info("DB admin override for uid=%s (role=%s, axis=%s)", uid, user.role, clearance_axis)
+        except Exception as exc:
+            logger.error("DB fallback lookup failed for uid=%s: %s", uid, exc)
+
         # ── Step 2: Redis blacklist check (instant revocation) ─────────────
         if redis_client:
             try:
@@ -131,17 +154,18 @@ def verify_clearance_axis(
 
         # ── Step 4: Required scopes check ───────────────────────────────────
         if required_scopes is not None:
-            user_scopes_set = set(scopes)
-            missing = [s for s in required_scopes if s not in user_scopes_set]
-            if missing:
-                logger.warning(
-                    "Missing scopes for uid=%s: missing=%s, have=%s",
-                    uid, missing, scopes,
-                )
-                raise HTTPException(
-                    status_code=status.HTTP_403_FORBIDDEN,
-                    detail=f"Missing required scopes: {missing}",
-                )
+            scopes_set = set(scopes)
+            if "*" not in scopes_set:
+                missing = [s for s in required_scopes if s not in scopes_set]
+                if missing:
+                    logger.warning(
+                        "Missing scopes for uid=%s: missing=%s, have=%s",
+                        uid, missing, scopes,
+                    )
+                    raise HTTPException(
+                        status_code=status.HTTP_403_FORBIDDEN,
+                        detail=f"Missing required scopes: {missing}",
+                    )
 
         # ── Step 5: Clearance level check ───────────────────────────────────
         if min_clearance is not None:

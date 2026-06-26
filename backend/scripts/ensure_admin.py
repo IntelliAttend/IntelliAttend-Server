@@ -1,11 +1,26 @@
 import asyncio
-from app.core.security import get_password_hash_async
+import os
+import sys
 
 from firebase_admin import auth as firebase_auth
 
+from app.core.security import get_password_hash_async
+
+
 async def find_or_create_admin():
-    email = "admin@mrcet.ac.in"
-    password = "admin123"
+    # SECURITY: Never hardcode passwords. Read from environment variables.
+    # Required: Set ADMIN_PASSWORD env var before running this script.
+    email = os.environ.get("ADMIN_EMAIL", "admin@mrcet.ac.in")
+    password = os.environ.get("ADMIN_PASSWORD")
+    
+    if not password:
+        print("❌ SECURITY ERROR: ADMIN_PASSWORD environment variable is required.")
+        print("   Run: ADMIN_PASSWORD='your-secure-password' python scripts/ensure_admin.py")
+        sys.exit(1)
+    
+    if len(password) < 12:
+        print("❌ SECURITY ERROR: ADMIN_PASSWORD must be at least 12 characters.")
+        sys.exit(1)
     
     # 1. Ensure Firestore User exists
     
@@ -13,7 +28,7 @@ async def find_or_create_admin():
     admin_data = {
         "name": "System Admin",
         "email": email,
-        "role": "super_admin",
+        "role": "admin",
         "password_hash": hashed,
         "status": "ACTIVE",
     }

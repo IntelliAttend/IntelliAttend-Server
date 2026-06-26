@@ -3,6 +3,7 @@ IntelliAttend - Main FastAPI Application Entry Point
 """
 
 import asyncio
+import json
 import logging
 import os
 import sys
@@ -10,7 +11,7 @@ import uuid
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 
-from fastapi import FastAPI, HTTPException, Request, status
+from fastapi import Depends, FastAPI, HTTPException, Request, status
 from fastapi.middleware.cors import CORSMiddleware
 
 # from fastapi.middleware.gzip import GZipMiddleware
@@ -19,6 +20,8 @@ from slowapi import _rate_limit_exceeded_handler
 from slowapi.errors import RateLimitExceeded
 
 from app.core.config import settings
+from app.core.database import close_db, init_db
+from app.core.firebase import initialize_firebase
 from app.core.limiter import limiter
 from app.core.observability import setup_observability as init_observability
 from app.core.observability.log_config import (
@@ -33,7 +36,6 @@ from app.core.observability.metrics import (
 )
 from app.core.observability.tracing import shutdown_observability
 from app.core.redis import close_redis, init_redis
-from app.core.database import init_db, close_db
 
 # Configure structured logging
 logging.basicConfig(
@@ -54,6 +56,9 @@ async def lifespan(app: FastAPI):
     # Startup
     logger.info("Starting IntelliAttend API Server")
     logger.info("Database: PostgreSQL")
+
+    # Initialize Firebase Admin SDK
+    initialize_firebase()
 
     # Initialize PostgreSQL
     await init_db()
@@ -84,10 +89,11 @@ async def lifespan(app: FastAPI):
         STALE_THRESHOLD_SECONDS = 2100
         while True:
             try:
+                from sqlalchemy import func, select
+
                 from app.core.database import get_session_factory
                 from app.models.board_heartbeat import BoardHeartbeat
                 from app.services.session_service import SessionService
-                from sqlalchemy import select, func
 
                 factory = get_session_factory()
                 async with factory() as session:
@@ -144,6 +150,11 @@ async def lifespan(app: FastAPI):
     stale_monitor_task = asyncio.create_task(stale_board_monitor())
     logger.info("✅ Stale board monitor started (every 30 min)")
 
+    # Start Period Alert Scanner — every 60s, alerts faculty about upcoming periods
+    from app.services.notification.period_alert_service import PeriodAlertService
+    period_alert_task = asyncio.create_task(PeriodAlertService.run_periodic_check())
+    logger.info("✅ Period alert scanner started (every 60s)")
+
     yield
 
     # Shutdown
@@ -153,6 +164,7 @@ async def lifespan(app: FastAPI):
     heartbeat_task.cancel()
     metrics_task.cancel()
     stale_monitor_task.cancel()
+    period_alert_task.cancel()
 
     await close_db()
     await close_redis()
@@ -200,9 +212,10 @@ async def http_exception_handler(request: Request, exc: HTTPException):
 
 
 # Metrics & Observability
+import secrets
+
 from prometheus_client import make_asgi_app
 from starlette.middleware.base import BaseHTTPMiddleware
-import secrets
 
 
 class ServiceUnavailableMiddleware(BaseHTTPMiddleware):
@@ -346,13 +359,14 @@ from app.api.v1 import (
     auth,
     board,
     device,
+    device_token,
     faculty,
     health,
     notifications,
     schedule,
     session,
-    device_token,
     unified_ws,
+    user_notifications,
 )
 from app.modules.dashboard.router import router as v2_dashboard_router
 from app.modules.enrollments.router import router as v2_enrollments_router
@@ -360,6 +374,7 @@ from app.modules.faculties.router import router as v2_faculties_router
 from app.modules.rooms.router import router as v2_rooms_router
 from app.modules.sessions.router import router as v2_sessions_router
 from app.modules.settings.router import router as v2_settings_router
+from app.modules.smartboards.router import router as v2_smartboards_router
 from app.modules.students.router import router as v2_students_router
 from app.modules.subjects.router import router as v2_subjects_router
 from app.modules.timetable.router import router as v2_timetable_router
@@ -393,6 +408,48 @@ async def get_server_time():
         "epoch_ms": int(now.timestamp() * 1000),
     }
 
+
+# ── WebSocket Ticket (board Flutter client expects POST /api/v1/websocket/ticket) ──
+
+
+from pydantic import BaseModel
+
+from app.core.security import role_checker
+from app.schemas.auth_schema import UserProfile
+
+
+class _WSTicketBody(BaseModel):
+    session_id: str | None = None
+
+
+@app.post("/api/v1/websocket/ticket")
+async def create_ws_ticket_global(
+    current_user: UserProfile = Depends(role_checker(["board"])),
+    body: _WSTicketBody | None = None,
+):
+    """Short-lived WebSocket ticket for SmartBoard Flutter client."""
+    from uuid import uuid4
+
+    from app.core.redis import redis_client as ticket_redis
+
+    session_id = body.session_id if body else ""
+
+    ticket = uuid4().hex[:16]
+    ticket_data = json.dumps({
+        "user_id": current_user.id,
+        "role": "board",
+        "session_id": session_id,
+    })
+
+    try:
+        if ticket_redis:
+            await ticket_redis.setex(f"ws_ticket:{ticket}", 25, ticket_data)
+    except Exception as e:
+        logger.warning("Redis unavailable for WS ticket: %s", e)
+
+    ws_url = f"{settings.WS_BASE_URL}/ws?ticket={ticket}"
+    return {"ticket": ticket, "url": ws_url, "expires_in": 25}
+
 # V1 API Routes — School Operating System
 app.include_router(auth.router, prefix="/api/v1/auth", tags=["Authentication"])
 app.include_router(session.router, prefix="/api/v1/session", tags=["Sessions"])
@@ -407,6 +464,9 @@ app.include_router(
 app.include_router(
     device_token.router, prefix="/api/v1", tags=["Device Tokens"]
 )
+app.include_router(
+    user_notifications.router, prefix="/api/v1", tags=["Notifications"]
+)
 
 # V2 Admin Module Routers
 app.include_router(v2_dashboard_router, prefix="/api", tags=["V2 Admin: Dashboard"])
@@ -418,6 +478,7 @@ app.include_router(v2_settings_router, prefix="/api", tags=["V2 Admin: Settings"
 app.include_router(v2_students_router, prefix="/api", tags=["V2 Admin: Students"])
 app.include_router(v2_subjects_router, prefix="/api", tags=["V2 Admin: Subjects"])
 app.include_router(v2_timetable_router, prefix="/api", tags=["V2 Admin: Timetable"])
+app.include_router(v2_smartboards_router, prefix="/api", tags=["V2 Admin: SmartBoards"])
 
 
 @app.get("/", tags=["Root"])

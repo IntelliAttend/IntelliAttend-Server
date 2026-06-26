@@ -7,8 +7,6 @@ import logging
 from datetime import datetime
 from typing import Any
 
-
-from app.utils.sanitize import sanitize_text
 from app.schemas.admin_schema import (
     BlockCreate,
     DepartmentCreate,
@@ -20,6 +18,7 @@ from app.schemas.admin_schema import (
     SubjectCreate,
 )
 from app.services.audit_service import AuditService
+from app.utils.sanitize import sanitize_text
 
 logger = logging.getLogger(__name__)
 
@@ -193,11 +192,12 @@ class AdminService:
     @staticmethod
     async def get_master_timetable() -> list[dict[str, Any]]:
         """Return all timetable slots with course, section, faculty, room info."""
-        from app.core.database import get_session_factory
-        from app.models.enrollment import TimetableSlot
-        from app.models.department import Course, Section
-        from app.models.user import User
         from sqlalchemy import select
+
+        from app.core.database import get_session_factory
+        from app.models.department import Course, Section
+        from app.models.enrollment import TimetableSlot
+        from app.models.user import User
 
         factory = get_session_factory()
         async with factory() as session:

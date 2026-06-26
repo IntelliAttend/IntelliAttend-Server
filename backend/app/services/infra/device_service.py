@@ -6,7 +6,6 @@ Standardized for production usage across all portals.
 import logging
 from datetime import UTC, datetime
 
-
 logger = logging.getLogger(__name__)
 
 from app.repositories.user_repository import StudentRepository

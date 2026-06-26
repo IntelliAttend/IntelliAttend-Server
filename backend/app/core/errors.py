@@ -1,5 +1,6 @@
 from enum import Enum
 
+
 class AttendanceErrorCode(str, Enum):
     IDENTITY_MISMATCH = "IDENTITY_MISMATCH"
     INVALID_QR = "INVALID_QR"

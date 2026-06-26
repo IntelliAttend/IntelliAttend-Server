@@ -99,13 +99,13 @@ class FacultyManualAttendanceService:
             logger.error("Failed to write manual audit log for %s/%s: %s", session_id, student_id, e)
 
         try:
+            from app.services.auth.active_sessions_service import ActiveSessionsService
             from app.services.system.broadcast_helper import (
-                build_student_verified_payload,
                 build_attendance_success_payload,
                 build_live_count_update_payload,
+                build_student_verified_payload,
             )
             from app.services.system.websocket_manager import manager
-            from app.services.auth.active_sessions_service import ActiveSessionsService
 
             att_payload = build_student_verified_payload(
                 student_id=student_id,
@@ -230,8 +230,8 @@ class FacultyManualAttendanceService:
 
         try:
             from app.services.system.broadcast_helper import (
-                build_attendance_updated_payload,
                 build_attendance_success_payload,
+                build_attendance_updated_payload,
             )
             from app.services.system.websocket_manager import manager
 

@@ -187,6 +187,7 @@ class MetricsMiddleware(BaseHTTPMiddleware):
             token = auth_header.split(" ")[1]
             try:
                 from jose import jwt
+
                 from app.core.config import settings
 
                 payload = jwt.decode(

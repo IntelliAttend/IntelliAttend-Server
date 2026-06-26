@@ -5,9 +5,9 @@ Zero Firestore cost. Auto-expires via TTL.
 
 import json
 import logging
-from datetime import datetime
 import secrets
 import string
+from datetime import datetime
 
 from app.core import redis as redis_module
 from app.utils.email_utils import send_otp_email

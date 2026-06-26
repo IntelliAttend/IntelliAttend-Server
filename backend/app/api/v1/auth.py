@@ -21,8 +21,8 @@ from app.schemas.auth_schema import (
     VerifySessionRequest,
     VerifySessionResponse,
 )
-from app.services.auth_service import AuthService
 from app.services.audit_service import AuditService
+from app.services.auth_service import AuthService
 
 logger = logging.getLogger(__name__)
 

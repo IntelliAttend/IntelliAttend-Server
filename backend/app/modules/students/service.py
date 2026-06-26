@@ -1,13 +1,13 @@
 import logging
 
-from sqlalchemy import select, func
+from sqlalchemy import func, select
 
 from app.core.database import get_session_factory
-from app.models.user import User
-from app.models.student_profile import StudentProfile
+from app.models.attendance_session import AttendanceSummary
 from app.models.department import Department, Section
 from app.models.enrollment import Enrollment
-from app.models.attendance_session import AttendanceSummary
+from app.models.student_profile import StudentProfile
+from app.models.user import User
 from app.services.common.hydration_base import invalidate_hydration_cache
 from app.services.notification_service import NotificationService
 

@@ -1,7 +1,8 @@
+import logging
 import os
 import sys
 from unittest.mock import MagicMock
-import logging
+
 
 # Monkey-patch Logger to support event logging
 def logger_event(self, event_name: str, **kwargs):

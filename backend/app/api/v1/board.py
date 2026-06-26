@@ -27,9 +27,9 @@ from datetime import UTC, datetime
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel
 
-from app.core.redis import redis_client
-from app.core.json_serializer import safe_json_dumps
 from app.core.constants import SessionStatus
+from app.core.json_serializer import safe_json_dumps
+from app.core.redis import redis_client
 from app.core.security import role_checker
 from app.schemas.auth_schema import UserProfile
 from app.schemas.board_hydration_schema import BoardHydrateResponse
@@ -108,11 +108,13 @@ async def _log_heartbeat_to_db(
     system_metrics: HeartbeatSystemMetrics | None = None,
 ) -> None:
     """Fire-and-forget: persist heartbeat to board_heartbeats + update BoardProfile."""
+    from datetime import timezone
+
+    from sqlalchemy import select
+
     from app.core.database import get_session_factory
     from app.models.board_heartbeat import BoardHeartbeat
     from app.models.board_profile import BoardProfile
-    from sqlalchemy import select
-    from datetime import timezone
 
     factory = get_session_factory()
     try:
@@ -157,9 +159,10 @@ async def _log_drift_to_db(
     drift_detected: bool,
 ) -> None:
     """Fire-and-forget: persist drift reading to PostgreSQL."""
+    from datetime import timezone
+
     from app.core.database import get_session_factory
     from app.models.board_drift_log import BoardDriftLog
-    from datetime import timezone
 
     factory = get_session_factory()
     try:
@@ -455,10 +458,12 @@ async def _log_telemetry_to_db(
     network_latency_ms: int | None = None,
 ) -> None:
     """Fire-and-forget: persist telemetry data to BoardProfile."""
+    from datetime import timezone
+
+    from sqlalchemy import select
+
     from app.core.database import get_session_factory
     from app.models.board_profile import BoardProfile
-    from sqlalchemy import select
-    from datetime import timezone
 
     factory = get_session_factory()
     try:
@@ -634,3 +639,50 @@ async def terminate_session(
     except Exception as e:
         logger.error("Termination failed for session %s: %s", request.session_id, e)
         raise HTTPException(status_code=500, detail="Internal server error during termination")
+
+
+# ── WebSocket Ticket ────────────────────────────────────────────────────
+
+
+class WSTicketRequest(BaseModel):
+    session_id: str | None = None
+
+
+class WSTicketResponse(BaseModel):
+    ticket: str
+    url: str
+    expires_in: int = 25
+
+
+@router.post("/websocket/ticket")
+async def create_ws_ticket(
+    body: WSTicketRequest,
+    request: Request,
+    current_user: UserProfile = Depends(role_checker(["board"])),
+):
+    """
+    Generate a short-lived WebSocket ticket for the SmartBoard.
+
+    The Flutter client calls this after Firebase auth to obtain a ticket,
+    then uses it to connect to /ws?ticket=<ticket>.
+    Ticket expires in 25 seconds.
+    """
+    import uuid as _uuid
+
+    ticket = _uuid.uuid4().hex[:16]
+    ticket_data = json.dumps({
+        "user_id": current_user.id,
+        "role": "board",
+        "session_id": body.session_id or "",
+    })
+
+    try:
+        if redis_client:
+            await redis_client.setex(f"ws_ticket:{ticket}", 25, ticket_data)
+    except Exception as e:
+        logger.warning("Redis unavailable for WS ticket: %s", e)
+
+    from app.core.config import settings
+
+    ws_url = f"{settings.WS_BASE_URL}/ws?ticket={ticket}"
+    return WSTicketResponse(ticket=ticket, url=ws_url)

@@ -78,9 +78,10 @@ class SlotDefinitionService:
                 logger.warning("Redis read failed for slot_definitions %s: %s", inst, e)
 
         try:
+            from sqlalchemy import select
+
             from app.core.database import get_session_factory
             from app.models.enrollment import TimetableSlot
-            from sqlalchemy import select
 
             factory = get_session_factory()
             async with factory() as session:
@@ -182,9 +183,10 @@ class SlotDefinitionService:
 
         Matches by position: slot_idx 0 = first slot of the day, etc.
         """
+        from sqlalchemy import select
+
         from app.core.database import get_session_factory
         from app.models.enrollment import TimetableSlot
-        from sqlalchemy import select
 
         factory = get_session_factory()
         updated_ids: list[int] = []

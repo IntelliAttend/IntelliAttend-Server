@@ -259,10 +259,11 @@ async def start_session(
             },
         )
 
-    from app.core.database import get_session_factory
-    from app.models.department import Room
-    from app.models.board_profile import BoardProfile
     from sqlalchemy import select
+
+    from app.core.database import get_session_factory
+    from app.models.board_profile import BoardProfile
+    from app.models.department import Room
 
     factory = get_session_factory()
     async with factory() as session:
@@ -433,6 +434,7 @@ async def correction_attendance(
     )
 
     from datetime import UTC, datetime
+
     from app.services.session_service import SessionService
 
     now = datetime.now(UTC)

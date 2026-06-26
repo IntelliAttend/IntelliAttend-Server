@@ -183,6 +183,7 @@ def build_notification_payload(
     version: int = 1,
     priority: str = "P3",
     notification_type: str = "broadcast",
+    display_mode: str = "default",
     severity: int | None = None,
     title: str | None = None,
     body: str | None = None,
@@ -193,6 +194,12 @@ def build_notification_payload(
 
     Clients use event_id for dedup on reconnect.
 
+    ``display_mode`` tells the rendering client how to show the alert:
+      - full_screen  → Emergency: take over entire display, no other UI
+      - overlay      → P1 / Alert: blur background card, block touch for N seconds, then dismiss
+      - reminder     → P2 / Warning: dismissible gentle reminder card
+      - default      → P3 / Info: notification panel entry only
+
     Optional ``data`` dict carries contextual metadata (session_id, course_name, …)
     for deep-linking into the relevant screen on tap.
     """
@@ -201,6 +208,7 @@ def build_notification_payload(
         "version": version,
         "priority": priority,
         "notification_type": notification_type,
+        "display_mode": display_mode,
         "severity": severity,
         "title": title,
         "body": body,

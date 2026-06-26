@@ -6,10 +6,10 @@ from app.core.limiter import get_ip_key, limiter
 from app.core.security import role_checker
 from app.schemas.auth_schema import UserProfile
 from app.schemas.device_schema import (
-    DeviceLoginResponse,
-    DeviceVerifyOTPRequest,
-    DeviceRegisterCompleteRequest,
     DeviceHeartbeatRequest,
+    DeviceLoginResponse,
+    DeviceRegisterCompleteRequest,
+    DeviceVerifyOTPRequest,
 )
 from app.services.admin.accountable_device_service import AccountableDeviceService
 

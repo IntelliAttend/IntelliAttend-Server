@@ -9,7 +9,6 @@ from datetime import datetime
 from typing import Any
 from zoneinfo import ZoneInfo
 
-
 from app.services.academic.schedule_service import ScheduleService
 
 logger = logging.getLogger(__name__)

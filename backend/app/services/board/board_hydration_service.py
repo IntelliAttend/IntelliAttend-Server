@@ -108,7 +108,7 @@ class BoardHydrationService:
                 raise ValueError(f"User {board_user_id} not found")
 
             user, bp, room, institution = row
-            return {
+            profile: dict[str, Any] = {
                 "board_id": user.id,
                 "board_name": user.name or user.id,
                 "room_id": room_id,
@@ -119,6 +119,51 @@ class BoardHydrationService:
                 "institution_name": institution.name if institution else None,
                 "is_registered": user.auth_status == "active" if user else True,
             }
+            if bp:
+                profile.update({
+                    "device_name": bp.device_name,
+                    "status": bp.status,
+                    "app_version": bp.app_version,
+                    "screen_state": bp.screen_state,
+                    "last_heartbeat_at": bp.last_heartbeat_at.isoformat() if bp.last_heartbeat_at else None,
+                    "last_telemetry_at": bp.last_telemetry_at.isoformat() if bp.last_telemetry_at else None,
+                    # OS & system
+                    "os_name": bp.os_name,
+                    "os_version": bp.os_version,
+                    "firmware_version": bp.firmware_version,
+                    # Hardware identity
+                    "brand": bp.brand,
+                    "model": bp.model,
+                    "hardware_fingerprint": bp.hardware_fingerprint,
+                    "motherboard_serial": bp.motherboard_serial,
+                    "disk_serial": bp.disk_serial,
+                    # CPU
+                    "cpu_id": bp.cpu_id,
+                    "cpu_model": bp.cpu_model,
+                    "cpu_cores": bp.cpu_cores,
+                    "cpu_arch": bp.cpu_arch,
+                    # Memory
+                    "ram_gb": bp.ram_gb,
+                    "ram_total_gb": bp.ram_total_gb,
+                    # Storage
+                    "storage_type": bp.storage_type,
+                    "storage_total_gb": bp.storage_total_gb,
+                    # Network
+                    "mac_address": bp.mac_address,
+                    "network_wifi_mac": bp.network_wifi_mac,
+                    "network_ip": bp.network_ip,
+                    # Display
+                    "screen_resolution": bp.screen_resolution,
+                    "screen_size_inch": bp.screen_size_inch,
+                    "touch_capable": bp.touch_capable,
+                    # Live telemetry
+                    "cpu_load_percent": bp.cpu_load_percent,
+                    "memory_usage_mb": bp.memory_usage_mb,
+                    "storage_free_gb": bp.storage_free_gb,
+                    "ram_free_gb": bp.ram_free_gb,
+                    "network_latency_ms": bp.network_latency_ms,
+                })
+            return profile
 
     @staticmethod
     async def _get_schedule(room_id: str) -> dict[str, list[dict[str, Any]]]:

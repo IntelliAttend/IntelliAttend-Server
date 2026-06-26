@@ -1,12 +1,13 @@
 import logging
-from datetime import datetime, timezone, timedelta
-from sqlalchemy import select, func
+from datetime import datetime, timedelta, timezone
+
+from sqlalchemy import func, select
 
 from app.core.database import get_session_factory
-from app.models.user import User
-from app.models.department import Department, Section
 from app.models.attendance_session import AttendanceSession, AttendanceSummary
+from app.models.department import Department, Section
 from app.models.enrollment import Enrollment
+from app.models.user import User
 
 logger = logging.getLogger(__name__)
 
@@ -17,7 +18,7 @@ class DashboardService:
     async def get_stats() -> dict:
         factory = get_session_factory()
         async with factory() as session:
-            today_start = datetime.now(timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0)
+            today_start = datetime.now(timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0).replace(tzinfo=None)
 
             total_students = await session.scalar(
                 select(func.count(User.id)).where(
@@ -82,7 +83,7 @@ class DashboardService:
         factory = get_session_factory()
         async with factory() as session:
             from dateutil import parser
-            cutoff = datetime.now(timezone.utc) - timedelta(days=days)
+            cutoff = (datetime.now(timezone.utc) - timedelta(days=days)).replace(tzinfo=None)
             stmt = (
                 select(
                     func.date(AttendanceSession.created_at).label("date"),

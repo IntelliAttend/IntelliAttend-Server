@@ -5,10 +5,11 @@ Attendance Repository - Handles all attendance-related database operations
 import logging
 from typing import Any
 
-from sqlalchemy import select, insert
+from sqlalchemy import insert, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
+
+from app.models.attendance_session import AttendanceAudit, AttendanceRecord
 from app.repositories.base_repository import BaseRepository
-from app.models.attendance_session import AttendanceRecord, AttendanceAudit
 
 logger = logging.getLogger(__name__)
 

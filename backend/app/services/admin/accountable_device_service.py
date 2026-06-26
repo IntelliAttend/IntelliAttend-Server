@@ -6,13 +6,13 @@ from sqlalchemy import select
 
 from app.core.database import get_session_factory
 from app.core.security import create_access_token, decode_token
+from app.models.board_profile import BoardProfile
+from app.models.user import User
 from app.schemas.device_schema import (
-    DeviceLoginResponse,
     DeviceHeartbeatRequest,
+    DeviceLoginResponse,
     DeviceVerifyOTPRequest,
 )
-from app.models.user import User
-from app.models.board_profile import BoardProfile
 from app.services.audit_service import AuditService
 from app.services.auth.otp_service import OTPService
 

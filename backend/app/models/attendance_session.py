@@ -1,9 +1,11 @@
 """
 Attendance models — sessions, records, audit, summary
 """
-from sqlalchemy import JSON, BigInteger, String, ForeignKey, UniqueConstraint, CheckConstraint, Text
-from sqlalchemy.orm import Mapped, mapped_column, relationship
 from datetime import datetime, timezone
+
+from sqlalchemy import JSON, BigInteger, CheckConstraint, ForeignKey, String, Text, UniqueConstraint
+from sqlalchemy.orm import Mapped, mapped_column, relationship
+
 from app.models.base import Base
 
 

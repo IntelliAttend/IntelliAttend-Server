@@ -4,7 +4,7 @@ OTP Repository — one-time password verification records.
 
 import hashlib
 import secrets
-from datetime import datetime, timezone, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from sqlalchemy import select, text

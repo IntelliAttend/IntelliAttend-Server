@@ -13,7 +13,6 @@ from zoneinfo import ZoneInfo
 
 from fastapi import HTTPException, status
 
-
 logger = logging.getLogger(__name__)
 
 
@@ -185,8 +184,8 @@ class ScheduleService:
 
     @staticmethod
     async def get_master_timetable():
-        from app.core.redis import redis_client
         from app.core.json_serializer import safe_json_dumps
+        from app.core.redis import redis_client
 
         # Try to get from Redis first
         if redis_client:

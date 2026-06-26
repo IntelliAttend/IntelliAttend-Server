@@ -7,7 +7,6 @@ import logging
 from datetime import datetime
 from typing import Any
 
-
 from app.schemas.admin_schema import (
     BlockCreate,
     DepartmentCreate,
@@ -105,9 +104,10 @@ class AdminService:
     @staticmethod
     async def create_timetable_slot(data: dict) -> str:
         """Create a timetable slot in PostgreSQL."""
+        from datetime import time
+
         from app.core.database import get_session_factory
         from app.models.enrollment import TimetableSlot
-        from datetime import time
 
         section_id = data.get("section_id") or data.get("section")
         course_code = data.get("course_code") or data.get("subject_code") or data.get("subjectCode")
@@ -149,10 +149,12 @@ class AdminService:
     @staticmethod
     async def update_timetable_slot(slot_id: str, data: dict) -> None:
         """Update a timetable slot in PostgreSQL."""
+        from datetime import time
+
+        from sqlalchemy import select
+
         from app.core.database import get_session_factory
         from app.models.enrollment import TimetableSlot
-        from sqlalchemy import select
-        from datetime import time
 
         factory = get_session_factory()
         async with factory() as session:
@@ -195,9 +197,10 @@ class AdminService:
     @staticmethod
     async def delete_timetable_slot(slot_id: str) -> None:
         """Delete a timetable slot from PostgreSQL."""
+        from sqlalchemy import select
+
         from app.core.database import get_session_factory
         from app.models.enrollment import TimetableSlot
-        from sqlalchemy import select
 
         factory = get_session_factory()
         async with factory() as session:

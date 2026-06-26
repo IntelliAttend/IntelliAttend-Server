@@ -28,8 +28,8 @@ logger = getLogger(__name__)
 
 
 def setup_observability(app, service_name: str = "intelliattend-api", endpoint: str | None = None):
-    from app.core.observability.tracing import setup_observability as setup_tracing
     from app.core.observability.error_tracking import init_error_tracking
+    from app.core.observability.tracing import setup_observability as setup_tracing
 
     setup_tracing(app, service_name, endpoint)
     init_error_tracking()
