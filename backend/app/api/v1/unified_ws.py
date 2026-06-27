@@ -520,8 +520,25 @@ async def board_websocket(websocket: WebSocket, board_id: str):
             logger.info("BOARD WS JOINED: board=%s rooms=board:%s + attendance:%s", board_id, board_id, session_id)
             await _send_board_sync(websocket, session_id)
         else:
-            logger.info("BOARD WS JOINED: board=%s room=board:%s (no session)", board_id, board_id)
-            await websocket.send_json({"type": "board_connected", "board_id": board_id})
+            # Auto-discover active session from Redis
+            discovered_session = None
+            try:
+                raw = await ws_redis.get(f"board:session:{board_id}")
+                if raw:
+                    data = json.loads(raw.decode() if isinstance(raw, bytes) else raw)
+                    discovered_session = data.get("session_id")
+                    session_status = data.get("status")
+                    if discovered_session and session_status in ("active", "igniting"):
+                        session_id = discovered_session
+                        manager.join_room(websocket, f"attendance:{session_id}")
+                        logger.info("BOARD WS AUTO-JOINED: board=%s attendance:%s", board_id, session_id)
+                        await _send_board_sync(websocket, session_id)
+            except Exception as e:
+                logger.warning("BOARD WS auto-join failed for board=%s: %s", board_id, e)
+
+            if not session_id:
+                logger.info("BOARD WS JOINED: board=%s room=board:%s (no session)", board_id, board_id)
+                await websocket.send_json({"type": "board_connected", "board_id": board_id})
 
         try:
             while True:

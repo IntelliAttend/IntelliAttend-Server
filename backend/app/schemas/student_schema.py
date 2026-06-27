@@ -8,7 +8,7 @@ from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
 class StudentProfile(BaseModel):
     """
     Unified Student Profile Schema
-    Ensures consistent data mapping from Firestore to Mobile App
+    Ensures consistent data mapping from PostgreSQL to Mobile App
     """
 
     student_id: str = Field(..., alias="roll_number")

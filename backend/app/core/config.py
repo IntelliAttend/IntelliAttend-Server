@@ -86,6 +86,18 @@ class Settings(BaseSettings):
     SMTP_PASSWORD: Optional[str] = None
     SMTP_PORT: int = 587
     
+    # R2 Cloud Object Storage
+    R2_ACCOUNT_ID: str = ""
+    R2_ACCESS_KEY_ID: str = ""
+    R2_SECRET_ACCESS_KEY: str = ""
+    R2_BUCKET_NAME: str = "intelliattend-assets"
+
+    # ClamAV
+    CLAMAV_ENABLED: bool = False
+    CLAMAV_HOST: str = "127.0.0.1"
+    CLAMAV_PORT: int = 3310
+    CLAMAV_TIMEOUT_SECONDS: int = 30
+
     # WebSocket
     WS_BASE_URL: str = "ws://localhost:8000"
     WS_RECONNECT_DELAY_SECONDS: int = 3

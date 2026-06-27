@@ -1,63 +1,55 @@
-# 🏛️ IntelliAttend Hybrid Architecture Guide (v5.0)
+# IntelliAttend Architecture Guide (v5.0)
 
-> **State vs Compute Separation** — The definitive guide to how IntelliAttend splits responsibilities between Firebase (State) and Python Server (Compute).
+> **PostgreSQL-Backed Architecture** — Redis provides caching and fast-path; WebSocket with Redis backplane delivers real-time updates; Python server handles cryptographic compute, trust evaluation, and write authority.
 
 ---
 
-## 📐 Core Principle
+## Core Principle
 
 **Write operations → Python API (Heavy Compute)**  
-**Read operations → Firestore (Real-Time State)**
+**Read operations → PostgreSQL (Primary Data Store)**  
+**Real-time updates → WebSocket (Redis Backplane)**
 
-This hybrid model ensures:
-- **Sub-100ms real-time updates** via Firestore listeners
-- **Zero server load** for UI state rendering
-- **Python Titan server CPU reserved** for HMAC cryptography during rush hours
-- **Offline resilience** via Firestore persistence
+This architecture ensures:
+- **ACID compliance** for all attendance and user data
+- **Redis fast-path** for sub-millisecond TOTP validation
+- **WebSocket real-time** for SmartBoard and faculty live updates
+- **Zero dependency on Firestore** — all data in PostgreSQL
 
 ---
 
-## 🗺️ System Architecture
+## System Architecture
 
 ```
-┌─────────────────────────────────────────────────────────────┐
-│                    FIREBASE ECOSYSTEM                       │
-│  ┌──────────────┐  ┌──────────────────┐  ┌───────────────┐ │
-│  │ Firebase Auth│  │ Firestore (RTDB) │  │  Cloud Storage│ │
-│  │ - Login/     │  │ - ActiveSessions │  │ - Profile Pics│ │
-│  │ - Logout     │  │ - Attendees      │  │               │ │
-│  │ - ID Tokens  │  │ - User Profiles  │  │               │ │
-│  └──────────────┘  └──────────────────┘  └───────────────┘ │
-└─────────────────────────────────────────────────────────────┘
-                              │
-                    Real-time Listeners (onSnapshot)
-                              │
-┌─────────────────────────────────────────────────────────────┐
-│                    CLIENT APPS                              │
-│  ┌─────────────┐  ┌─────────────┐  ┌─────────────┐         │
-│  │ Faculty     │  │ Student     │  │ Admin Panel │         │
-│  │ (Flutter)   │  │ (Flutter)   │  │ (React)     │         │
-│  └─────────────┘  └─────────────┘  └─────────────┘         │
-│                              │                              │
-│                    Write Requests (Dio/Axios)                │
-└─────────────────────────────────────────────────────────────┘
-                              │
-┌─────────────────────────────────────────────────────────────┐
-│                    PYTHON TITAN SERVER                      │
-│  ┌──────────────┐  ┌──────────────────┐  ┌───────────────┐ │
-│  │ QR Validation│  │ Trust Engine     │  │ Session Mgmt  │ │
-│  │ (HMAC-SHA256)│  │ (QR=50+GPS=40)   │  │ (OTP, Rescue) │ │
-│  └──────────────┘  └──────────────────┘  └───────────────┘ │
-│  ┌──────────────┐  ┌──────────────────┐  ┌───────────────┐ │
-│  │ Registration │  │ Analytics        │  │ Security      │ │
-│  │ (3-step OTP) │  │ (Heatmap, Pulse) │  │ (Audit Logs)  │ │
-│  └──────────────┘  └──────────────────┘  └───────────────┘ │
-└─────────────────────────────────────────────────────────────┘
+                     CLIENT APPS
+    Faculty           Student           Admin Panel
+    (Flutter)         (Flutter)         (React)
+         |                |                |
+         |     Write Requests (Dio/Axios)  |
+         └────────┬───────┴───────┬────────┘
+                  │               │
+         ┌────────▼───────────────▼────────┐
+         │        PYTHON SERVER             │
+         │  ┌──────────┐ ┌───────────────┐  │
+         │  │ QR Valid.│ │ Trust Engine  │  │
+         │  │ (HMAC)   │ │ (QR+GPS=Score)│  │
+         │  └──────────┘ └───────────────┘  │
+         │  ┌──────────┐ ┌───────────────┐  │
+         │  │ Register │ │ Analytics     │  │
+         │  │ (3-step) │ │ (Reports)     │  │
+         │  └──────────┘ └───────────────┘  │
+         └────┬──────────┬──────────┬───────┘
+              │          │          │
+     ┌────────▼──┐ ┌────▼────┐ ┌───▼────────┐
+     │ PostgreSQL│ │  Redis  │ │ Firebase   │
+     │ Primary   │ │ Cache & │ │ Auth Only  │
+     │ Data Store│ │ Pub/Sub │ │ (Identity) │
+     └───────────┘ └─────────┘ └────────────┘
 ```
 
 ---
 
-## 🔀 Data Flow Rules
+## Data Flow Rules
 
 | Operation | Route | Technology | Reason |
 |-----------|-------|------------|--------|
@@ -67,31 +59,16 @@ This hybrid model ensures:
 | **Session Start (OTP Generation)** | Server | Python API | Requires cryptographic randomness |
 | **OTP Verification (SmartBoard)** | Server | Python API | Hardware binding validation |
 | **Attendance Submission** | Server | Python API | Trust score evaluation (QR+GPS) |
-| **Live Roster Display** | Direct | Firestore `onSnapshot` | Real-time, zero server load |
-| **Session Status Watch** | Direct | Firestore `onSnapshot` | Sub-100ms updates |
-| **User Profiles** | Direct | Firestore reads | Static data, cached |
-| **Attendance History** | Direct | Firestore reads | Historical snapshots |
+| **Live Roster Display** | WebSocket | Redis Pub/Sub → WS push | Real-time, zero polling |
+| **Session Status Watch** | WebSocket | Redis Pub/Sub → WS push | Sub-100ms updates |
+| **User Profiles** | Server | PostgreSQL read | Static data, cached in Redis |
+| **Attendance History** | Server | PostgreSQL read | Historical queries |
 | **Analytics/Reports** | Server | Python API | Heavy aggregation computation |
 | **Security/Audit Logs** | Server | Python API | Compliance, secure filtering |
 
 ---
 
-## 📡 Real-Time Collections
-
-These Firestore collections are watched directly by clients — **no server involvement**:
-
-| Collection | Watched By | Update Trigger |
-|------------|------------|----------------|
-| `ActiveSessions/{id}` | Faculty, Student, Admin | Server writes on session start/end |
-| `ActiveSessions/{id}/attendees` | Faculty, Student, Admin | Server writes on attendance mark |
-| `students/{id}` | Admin | Direct reads for profile display |
-| `faculties/{id}` | Admin | Direct reads for profile display |
-| `smart_boards/{id}` | Admin | Infrastructure status |
-| `student_attendance/{id}` | Student | Personal attendance history |
-
----
-
-## 🔐 Authentication Flow (Optimized)
+## Authentication Flow (Optimized)
 
 ### Token Management
 - Firebase ID tokens are **valid for 1 hour**
@@ -112,7 +89,7 @@ if (token == null) {
 
 ---
 
-## ⚡ Performance Optimizations
+## Performance Optimizations
 
 ### 1. Lazy Loading Boot Sequence
 **Before:** UI blocked until ALL data loaded (profile + stats + courses)  
@@ -128,12 +105,12 @@ Future.microtask(() => FacultyService.initializeListeners());
 ```
 
 ### 2. Parallel Network Calls (Admin Panel)
-**Before:** Sequential login → Firestore → token (3s)  
-**After:** Parallel Firestore + token (1.5s)
+**Before:** Sequential login → DB → token (3s)  
+**After:** Parallel DB fetch + token (1.5s)
 
 ```typescript
-const [userDoc, idToken] = await Promise.all([
-  getDoc(doc(db, 'users', fbUser.email || '')),
+const [userData, idToken] = await Promise.all([
+  api.getUser(fbUser.email || ''),
   fbUser.getIdToken(),
 ]);
 ```
@@ -147,31 +124,8 @@ debounceTimerRef.current = setTimeout(() => handleAuthChange(fbUser), 300);
 
 ---
 
-## 🛡️ Security Rules
+## Server Security
 
-### Firestore Security Rules (Required for Production)
-```javascript
-rules_version = '2';
-service cloud.firestore {
-  match /databases/{database}/documents {
-    // ActiveSessions: Readable by authenticated users with admin/faculty role
-    match /ActiveSessions/{sessionId} {
-      allow read: if request.auth != null && 
-                  get(/databases/$(database)/documents/users/$(request.auth.token.email)).data.role in ['admin', 'faculty'];
-      allow write: if false; // Only server writes
-    }
-    
-    // User profiles: Readable by own role + admins
-    match /users/{userId} {
-      allow read: if request.auth != null && 
-                  (request.auth.token.email == userId || 
-                   get(/databases/$(database)/documents/users/$(request.auth.token.email)).data.role in ['admin']);
-    }
-  }
-}
-```
-
-### Server Security
 - All write endpoints require valid Firebase ID token
 - RBAC enforced via `role_checker` dependency
 - Hardware binding validation for SmartBoard ignition
@@ -179,20 +133,20 @@ service cloud.firestore {
 
 ---
 
-## 📊 System Metrics
+## System Metrics
 
 | Metric | Value | Target |
 |--------|-------|--------|
 | API Response Time | <200ms | <500ms |
-| Real-time Update Latency | <100ms | <200ms |
+| WebSocket Update Latency | <100ms | <200ms |
 | Login Time | 1-1.5s | <3s |
 | Token Refresh Overhead | 0ms (cached) | <50ms |
 | Server CPU During Rush | 40-60% | <80% |
-| Firestore Read Cost | Low (cached) | Optimized |
+| PostgreSQL Read Cost | Low (cached) | Optimized |
 
 ---
 
-## 🧪 Testing Checklist
+## Testing Checklist
 
 - [ ] Backend tests pass (72/72)
 - [ ] Admin Panel build succeeds
@@ -209,7 +163,7 @@ service cloud.firestore {
 
 ---
 
-## 📤 Offline Sync Resolution Engine
+## Offline Sync Resolution Engine
 
 Handles scans that arrive out of order — e.g. a student's offline scan syncs before the faculty's session seed reaches the server.
 
@@ -218,7 +172,7 @@ Handles scans that arrive out of order — e.g. a student's offline scan syncs b
 ```mermaid
 graph TD
     A[Mobile Clients] -->|202 Accepted| B[Ingestion Layer]
-    B -->|Immediate Write| C[Sync Queue - Firestore]
+    B -->|Immediate Write| C[Sync Queue - PostgreSQL]
     C -->|Pull| D[Resolution Worker]
     D -->|Match Seed| E[Master DB]
     D -->|Validate Scan| E
@@ -236,10 +190,10 @@ graph TD
 
 ### Key Implementation Details
 
-- **Queue**: `sync_ingestion_queue` Firestore collection — persistent, atomic
+- **Queue**: `sync_ingestion_queue` PostgreSQL table — persistent, atomic
 - **Resolution**: `ResolutionService` accepts ended sessions if scan occurred while active (within max offline delay, default 1 hour)
-- **Pending Scans**: If no session exists yet, scan goes to `pending_offline_scans` collection with 24h TTL
-- **Reconciliation**: A background worker or Firestore trigger resolves pending scans when the session seed arrives
+- **Pending Scans**: If no session exists yet, scan goes to `pending_offline_scans` table with 24h TTL
+- **Reconciliation**: A background worker resolves pending scans when the session seed arrives
 - **Dead Letter Queue**: Malformed payloads routed to `resolution_audit_log` for forensic review
 
 ### Source Files
@@ -254,15 +208,15 @@ graph TD
 
 ---
 
-## 📝 Version History
+## Version History
 
 | Version | Date | Changes |
 |---------|------|---------|
 | v3.2 | 2024 | Initial hybrid architecture definition |
 | v4.0 | 2025 | Firebase Auth optimization, repository pattern |
-| v5.0 | 2026 | State vs Compute separation, lazy loading, token caching |
+| v5.0 | 2026 | PostgreSQL migration — removed Firestore dependency |
 | v5.1 | 2026 | Offline Sync Resolution Engine added |
 
 ---
 
-*Verified for Implementation Alignment — April 2026*
+*Verified for Implementation Alignment — June 2026*

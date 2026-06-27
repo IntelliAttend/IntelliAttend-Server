@@ -1,4 +1,5 @@
 import logging
+from datetime import datetime, timezone
 
 from sqlalchemy import select
 
@@ -6,6 +7,7 @@ from app.core.database import get_session_factory
 from app.models.department import Department
 from app.models.faculty_profile import FacultyProfile
 from app.models.user import User
+from app.services.common.hydration_base import invalidate_hydration_cache
 
 logger = logging.getLogger(__name__)
 
@@ -59,3 +61,139 @@ class FacultyService:
                 }
                 for row in rows
             ]
+
+    @staticmethod
+    async def get_faculty(faculty_id: str) -> dict | None:
+        factory = get_session_factory()
+        async with factory() as session:
+            stmt = (
+                select(
+                    User.id,
+                    User.name,
+                    User.email,
+                    User.phone,
+                    User.auth_status,
+                    User.is_active,
+                    FacultyProfile.employee_id,
+                    FacultyProfile.designation,
+                    FacultyProfile.department_id,
+                    Department.name.label("department_name"),
+                )
+                .outerjoin(FacultyProfile, User.id == FacultyProfile.user_id)
+                .outerjoin(Department, FacultyProfile.department_id == Department.id)
+                .where(User.id == faculty_id, User.role == "faculty")
+            )
+            row = (await session.execute(stmt)).one_or_none()
+            if not row:
+                return None
+
+            return {
+                "id": row.id,
+                "name": row.name,
+                "email": row.email,
+                "phone": row.phone or "",
+                "employee_id": row.employee_id or "",
+                "designation": row.designation or "",
+                "department_id": row.department_id,
+                "department": row.department_name,
+                "status": row.auth_status or "active",
+                "is_active": row.is_active,
+            }
+
+    @staticmethod
+    async def create_faculty(data: dict) -> dict:
+        factory = get_session_factory()
+        now = datetime.now(timezone.utc).replace(tzinfo=None)
+
+        async with factory() as session:
+            existing = await session.execute(
+                select(User).where(User.email == data["email"])
+            )
+            if existing.scalar_one_or_none():
+                raise ValueError("EMAIL_EXISTS")
+
+            user_id = data.get("employee_id") or data["email"].split("@")[0]
+
+            user = User(
+                id=user_id,
+                email=data["email"],
+                name=data["name"],
+                phone=data.get("phone", ""),
+                role="faculty",
+                auth_status="active",
+                is_active=True,
+                created_at=now,
+                updated_at=now,
+            )
+            session.add(user)
+            await session.flush()
+
+            profile = FacultyProfile(
+                user_id=user.id,
+                employee_id=data.get("employee_id"),
+                department_id=data.get("department_id"),
+                designation=data.get("designation"),
+                created_at=now,
+                updated_at=now,
+            )
+            session.add(profile)
+            await session.commit()
+
+            logger.info("Created faculty %s (%s)", user.id, user.email)
+            return {"id": user.id, "name": user.name, "email": user.email}
+
+    @staticmethod
+    async def update_faculty(faculty_id: str, data: dict) -> None:
+        factory = get_session_factory()
+        async with factory() as session:
+            user = await session.get(User, faculty_id)
+            if not user or user.role != "faculty":
+                raise ValueError("FACULTY_NOT_FOUND")
+
+            if "name" in data:
+                user.name = data["name"]
+            if "email" in data:
+                existing = await session.execute(
+                    select(User).where(User.email == data["email"], User.id != faculty_id)
+                )
+                if existing.scalar_one_or_none():
+                    raise ValueError("EMAIL_EXISTS")
+                user.email = data["email"]
+            if "phone" in data:
+                user.phone = data["phone"]
+
+            fp_stmt = select(FacultyProfile).where(FacultyProfile.user_id == faculty_id)
+            fp = (await session.execute(fp_stmt)).scalar_one_or_none()
+            if fp:
+                if "employee_id" in data:
+                    fp.employee_id = data["employee_id"]
+                if "department_id" in data:
+                    fp.department_id = data["department_id"]
+                if "designation" in data:
+                    fp.designation = data["designation"]
+
+            await session.commit()
+
+        await invalidate_hydration_cache("faculty", faculty_id)
+        logger.info("Updated faculty %s: %s", faculty_id, data)
+
+    @staticmethod
+    async def delete_faculty(faculty_id: str) -> None:
+        factory = get_session_factory()
+        async with factory() as session:
+            user = await session.get(User, faculty_id)
+            if not user or user.role != "faculty":
+                raise ValueError("FACULTY_NOT_FOUND")
+
+            user.is_active = False
+            user.deleted_at = datetime.now(timezone.utc).replace(tzinfo=None)
+
+            fp_stmt = select(FacultyProfile).where(FacultyProfile.user_id == faculty_id)
+            fp = (await session.execute(fp_stmt)).scalar_one_or_none()
+            if fp:
+                fp.deleted_at = datetime.now(timezone.utc).replace(tzinfo=None)
+
+            await session.commit()
+
+        await invalidate_hydration_cache("faculty", faculty_id)
+        logger.info("Soft-deleted faculty %s", faculty_id)

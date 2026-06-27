@@ -3,7 +3,7 @@ from pydantic import BaseModel, Field
 
 class TimetableSlotCreate(BaseModel):
     department: str
-    year: int
+    year: int | None = None
     section: str
     class_teacher: str | None = Field(None, alias="classTeacher")
     room: str
@@ -30,7 +30,7 @@ class TimetableSlotUpdate(BaseModel):
 class TimetableSlotResponse(BaseModel):
     id: str
     department: str
-    year: int
+    year: int | None = None
     section: str
     class_teacher: str | None = None
     room: str
@@ -39,3 +39,15 @@ class TimetableSlotResponse(BaseModel):
     start_time: str
     end_time: str
     day_of_week: str
+    room_id: str | None = None
+    section_id: str | None = None
+    override_faculty_id: str | None = None
+    override_faculty_name: str | None = None
+    override_room: str | None = None
+    override_room_id: str | None = None
+
+
+class TimetableOverrideRequest(BaseModel):
+    date: str
+    faculty_id: str = Field(..., alias="facultyId")
+    room_id: str | None = Field(None, alias="roomId")

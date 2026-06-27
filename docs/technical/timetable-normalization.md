@@ -66,7 +66,7 @@ The document ID is preserved from the legacy `timetable_slots` doc ID
 ### `SlotDefinitionService` (`app/services/slot_definition_service.py`)
 
 Core time resolution service:
-- `get_definitions(institution_id)` — cached fetch from Redis (1hr TTL) or Firestore
+- `get_definitions(institution_id)` — cached fetch from Redis (1hr TTL) or PostgreSQL
 - `resolve_slot(slot_id, definitions)` — find a slot definition by ID
 - `get_start_minutes(slot_id, definitions)` / `get_end_minutes(...)` — resolve to minutes
 - `is_break_slot(slot_id, definitions)` — detect break slots

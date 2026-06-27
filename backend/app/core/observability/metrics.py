@@ -5,6 +5,7 @@ import psutil
 from fastapi import Request
 from opentelemetry import metrics
 from opentelemetry.metrics import CallbackOptions, Observation
+from prometheus_client import Counter, Gauge
 from starlette.middleware.base import BaseHTTPMiddleware
 
 logger = logging.getLogger(__name__)
@@ -115,11 +116,57 @@ websocket_connections_active = meter.create_observable_gauge(
     callbacks=[observe_ws_active],
 )
 
+websocket_rooms_active = meter.create_observable_gauge(
+    name="websocket_rooms_active",
+    description="Number of active WebSocket rooms",
+    unit="1",
+    callbacks=[],
+)
+
+websocket_connections_by_type = meter.create_up_down_counter(
+    name="websocket_connections_by_type",
+    description="Active WebSocket connections per room type",
+    unit="1",
+)
+
+websocket_messages_sent_total = meter.create_counter(
+    name="websocket_messages_sent_total",
+    description="Total number of WebSocket messages sent",
+    unit="1",
+)
+
+websocket_broadcast_errors_total = meter.create_counter(
+    name="websocket_broadcast_errors_total",
+    description="Total number of WebSocket broadcast errors",
+    unit="1",
+)
+
+websocket_connect_total = meter.create_counter(
+    name="websocket_connect_total",
+    description="Total number of WebSocket connections established",
+    unit="1",
+)
+
+websocket_disconnect_total = meter.create_counter(
+    name="websocket_disconnect_total",
+    description="Total number of WebSocket disconnections",
+    unit="1",
+)
+
 requests_by_role_total = meter.create_counter(
     name="requests_by_role_total",
     description="Total number of requests per authenticated role",
     unit="1",
 )
+
+
+# Prometheus client gauges (appear on /metrics endpoint)
+_prom_ws_connections = Gauge("ws_connections_active", "Active WebSocket connections")
+_prom_ws_rooms = Gauge("ws_rooms_active", "Active WebSocket rooms")
+_prom_ws_messages = Counter("ws_messages_sent_total", "Total WS messages sent", ["type"])
+_prom_ws_errors = Counter("ws_broadcast_errors_total", "Total WS broadcast errors", ["type"])
+_prom_ws_connects = Counter("ws_connects_total", "Total WS connections", ["type"])
+_prom_ws_disconnects = Counter("ws_disconnects_total", "Total WS disconnections", ["type"])
 
 
 def update_system_stats():
@@ -136,8 +183,32 @@ def update_system_stats():
         logger.error(f"Error updating system stats: {e}")
 
 
-def set_active_websockets(count: int):
+def set_active_websockets(count: int, rooms: int = 0):
     _system_stats["ws_active"] = count
+    _prom_ws_connections.set(count)
+    _prom_ws_rooms.set(rooms)
+
+
+def record_ws_connect(room_type: str = "unknown"):
+    websocket_connect_total.add(1, {"type": room_type})
+    websocket_connections_by_type.add(1, {"type": room_type})
+    _prom_ws_connects.labels(type=room_type).inc()
+
+
+def record_ws_disconnect(room_type: str = "unknown"):
+    websocket_disconnect_total.add(1, {"type": room_type})
+    websocket_connections_by_type.add(-1, {"type": room_type})
+    _prom_ws_disconnects.labels(type=room_type).inc()
+
+
+def record_ws_message(room_type: str = "unknown"):
+    websocket_messages_sent_total.add(1, {"type": room_type})
+    _prom_ws_messages.labels(type=room_type).inc()
+
+
+def record_ws_error(room_type: str = "unknown"):
+    websocket_broadcast_errors_total.add(1, {"type": room_type})
+    _prom_ws_errors.labels(type=room_type).inc()
 
 
 class MetricsMiddleware(BaseHTTPMiddleware):

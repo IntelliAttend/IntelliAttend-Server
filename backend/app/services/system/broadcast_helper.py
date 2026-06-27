@@ -249,6 +249,26 @@ def build_broadcast_payload(
     }
 
 
+def build_resource_ready_payload(
+    resource_id: str,
+    file_name: str,
+    mime_type: str,
+    presigned_url: str,
+    scope: str = "faculty_private",
+    session_id: str | None = None,
+) -> dict[str, Any]:
+    return _event_payload(
+        "resource_ready",
+        resource_id=resource_id,
+        file_name=file_name,
+        mime_type=mime_type,
+        url=presigned_url,
+        scope=scope,
+        session_id=session_id,
+        timestamp=datetime.now(UTC).isoformat(),
+    )
+
+
 def build_full_state_sync_payload(
     session_id: str,
     total_present: int,

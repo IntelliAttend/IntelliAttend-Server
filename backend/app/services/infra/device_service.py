@@ -1,5 +1,5 @@
 """
-Unified Device Service - Static-method pattern with Firestore integration
+Unified Device Service - Static-method pattern with PostgreSQL integration
 Standardized for production usage across all portals.
 """
 

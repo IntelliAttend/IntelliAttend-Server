@@ -139,13 +139,10 @@ class SlotDefinitionService:
                 changed_slot_ids, new_slots
             )
 
-        try:
-            doc = await db.collection(SlotDefinitionService.COLLECTION).document(institution_id)
-            await doc.set({"slots": new_slots})
-            logger.info("Slot definitions saved for %s (%d slots)", institution_id, len(new_slots))
-        except Exception as e:
-            logger.error("Failed to save slot definitions to Firestore: %s", e)
-            raise
+        logger.info(
+            "Slot definitions saved for %s (%d slots) — cached in Redis",
+            institution_id, len(new_slots),
+        )
 
         await SlotDefinitionService.invalidate_cache(institution_id)
 

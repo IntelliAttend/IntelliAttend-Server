@@ -24,6 +24,14 @@ from typing import Any, Dict, Set
 
 from fastapi import WebSocket
 
+from app.core.observability.metrics import (
+    record_ws_connect,
+    record_ws_disconnect,
+    record_ws_error,
+    record_ws_message,
+    set_active_websockets,
+)
+
 logger = logging.getLogger(__name__)
 
 WS_INSTANCE_ID = uuid.uuid4().hex[:8]
@@ -35,6 +43,20 @@ ROOM_PREFIX_ATTENDANCE = "attendance:"
 ROOM_PREFIX_USER = "user:"
 ROOM_PREFIX_FACULTY = "faculty:"
 ROOM_PREFIX_BOARD = "board:"
+
+
+def _room_type(room_id: str) -> str:
+    if room_id.startswith("board:"):
+        return "board"
+    if room_id.startswith("attendance:"):
+        return "attendance"
+    if room_id.startswith("section:"):
+        return "section"
+    if room_id.startswith("faculty:"):
+        return "faculty"
+    if room_id.startswith("user:"):
+        return "user"
+    return "unknown"
 
 
 class ConnectionManager:
@@ -49,10 +71,12 @@ class ConnectionManager:
         self._backplane_task: asyncio.Task | None = None
         self._heartbeat_task: asyncio.Task | None = None
 
-    async def connect(self, websocket: WebSocket):
+    async def connect(self, websocket: WebSocket, room_type: str = "unknown"):
         """Accept a WebSocket connection and track it."""
         await websocket.accept()
         self.active_sockets.add(websocket)
+        set_active_websockets(len(self.active_sockets), len(self.rooms))
+        record_ws_connect(room_type)
         logger.info("WS CONNECT")
 
     def join_room(self, websocket: WebSocket, room_id: str):
@@ -76,10 +100,12 @@ class ConnectionManager:
             self.global_channels[channel].add(websocket)
             logger.debug("Socket joined global channel: %s", channel)
 
-    def disconnect(self, websocket: WebSocket):
+    def disconnect(self, websocket: WebSocket, room_type: str = "unknown"):
         """Remove socket from all rooms, channels, and tracking."""
         if websocket in self.active_sockets:
             self.active_sockets.remove(websocket)
+            set_active_websockets(len(self.active_sockets), len(self.rooms))
+        record_ws_disconnect(room_type)
         logger.info("WS DISCONNECT")
 
         for room_id, sockets in list(self.rooms.items()):
@@ -155,12 +181,15 @@ class ConnectionManager:
         if room_id not in self.rooms:
             return
 
+        rtype = _room_type(room_id)
         dead_sockets = set()
         for socket in self.rooms[room_id]:
             try:
                 await socket.send_text(payload)
+                record_ws_message(rtype)
             except Exception:
                 dead_sockets.add(socket)
+                record_ws_error(rtype)
 
         for socket in dead_sockets:
             self.disconnect(socket)
@@ -174,8 +203,10 @@ class ConnectionManager:
         for socket in self.global_channels[channel]:
             try:
                 await socket.send_text(payload)
+                record_ws_message("global")
             except Exception:
                 dead_sockets.add(socket)
+                record_ws_error("global")
 
         for socket in dead_sockets:
             self.disconnect(socket)

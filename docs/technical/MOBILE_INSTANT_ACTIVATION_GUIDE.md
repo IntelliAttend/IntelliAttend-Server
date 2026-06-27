@@ -5,7 +5,7 @@ Students see **Swipe to Scan** ONLY after the faculty member's OTP has been veri
 
 ## 2. State Lifecycle
 
-| Firestore `status` | Mobile UI Action | Trigger Event |
+| Session `status` | Mobile UI Action | Trigger Event |
 | :--- | :--- | :--- |
 | `pending` | Display Timetable | Default state. |
 | `igniting` | **No action** (internal server state) | Faculty taps "Start Session". |

@@ -9,8 +9,8 @@ Formulas:
   - Adhoc (no slot_id):        SHA256(section_id + smartboard_id + date)[:20]
 
 Both are deterministic for a given (slot_id, date) or (section_id, board_id, date)
-pair respectively.  The 20-hex-char output is compact enough for URLs and
-Firestore document IDs while providing 80 bits of collision resistance.
+pair respectively.  The 20-hex-char output is compact enough for URLs
+while providing 80 bits of collision resistance.
 """
 
 import hashlib

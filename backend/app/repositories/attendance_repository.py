@@ -67,17 +67,10 @@ class AttendanceRepository(BaseRepository):
 
     async def create_attendance_record(self, attendance_data: dict[str, Any]) -> str:
         """
-        Create new attendance record via the Micro-Batch Queue (v5.3).
+        Create new attendance record via the Micro-Batch Queue.
 
-        ARCHITECTURE CHANGE: Instead of writing directly to Firestore (which
-        drains the gRPC connection pool under load), we enqueue the record into
-        a Redis list. The singleton BatchWriter loop flushes all pending records
-        as one db.batch().commit() every 500ms.
-
-        MATH: 500 students scanning = 1 Firestore network call (not 500).
-
-        IDEMPOTENCY: doc_id = student_id_session_id ensures no duplicate records
-        even if the same student enqueues twice (Firestore set + merge=True is safe).
+        We enqueue the record into a Redis list. The singleton BatchWriter loop
+        flushes all pending records as one batch every 500ms.
         """
         import random
 

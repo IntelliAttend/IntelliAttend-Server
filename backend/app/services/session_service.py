@@ -133,28 +133,11 @@ class SessionService:
                     },
                 )
 
-        # 3. State Change: Mark faculty as PRESENT (Audit Trail)
-
-        faculty_attendance_ref = db.collection("faculty_attendance").document()
-        await faculty_attendance_ref.set(
-            {
-                "faculty_id": faculty_id,
-                "session_id": session_id,
-                "timestamp": SERVER_TIMESTAMP,
-                "status": "present",
-                "verified_by": "smartboard_otp",
-                "otp_used": otp,
-                "course_id": subject_id,
-                "device_id": session_data.get("device_id", "unknown"),
-            }
-        )
-
-        # 4. State Change: Link SmartBoard to Session
+        # 3. Mark faculty as present in session data
         await self.session_repo.update(
             session_id,
             {
                 "smartboard_linked": True,
-                "smartboard_link_time": SERVER_TIMESTAMP,
                 "linked_board_mac": board_mac,
             },
         )
@@ -178,15 +161,6 @@ class SessionService:
         from datetime import UTC, datetime
         now_iso = datetime.now(UTC).isoformat().replace("+00:00", "Z")
         
-        # Update SSoT with ignition status
-        active_session_ref = db.collection("ActiveSessions").document(session_id)
-        await active_session_ref.update({
-            "status": "active",
-            "ignition_time": now_iso,
-            "smartboard_linked": True,
-            "linked_board_mac": board_mac
-        })
-
         # 5. State Change: Transition session to ACTIVE via single authority
         transition_result = await self.transition(session_id, SessionStatus.ACTIVE)
 
@@ -453,14 +427,10 @@ class SessionService:
         # 32 bytes (256 bits) of entropy Base64Encoded for transport
         session_secret = base64.urlsafe_b64encode(secrets.token_bytes(32)).decode("utf-8")
 
-        # 4. Process Classroom Data
-        classroom_doc = await db.collection("classrooms").document(classroom_id).get() if classroom_id else None
-        classroom_data = classroom_doc.to_dict() if classroom_doc and classroom_doc.exists else {}
-
         # Create session document
         session_data = {
             "faculty_id": faculty_id,
-            "faculty_email": faculty_id,  # Redundancy for ScheduleService & Analytics
+            "faculty_email": faculty_id,
             "subject_id": course_id,
             "section_id": section_id,
             "classroom_id": classroom_id,
@@ -473,30 +443,11 @@ class SessionService:
             "version": 1,
             "biometric_verified": biometric_verified,
             "smartboard_linked": False,
-            "created_at": SERVER_TIMESTAMP,
         }
-
-        # Add location data if classroom exists
-        if classroom_data:
-            session_data.update(
-                {
-                    "campus_id": classroom_data.get("campus_id"),
-                    "block_id": classroom_data.get("block_id"),
-                    "floor_id": classroom_data.get("floor_id"),
-                    "smartboard_id": classroom_data.get("smartboard_id")
-                    or classroom_data.get("devices", {}).get("smartboard_id"),
-                    "expected_latitude": classroom_data.get("latitude")
-                    or classroom_data.get("coordinates", {}).get("latitude"),
-                    "expected_longitude": classroom_data.get("longitude")
-                    or classroom_data.get("coordinates", {}).get("longitude"),
-                    "expected_radius_meters": 50,
-                }
-            )
 
         # Add timing
         if slot_id and slot_data:
             session_data["scheduled_start"] = slot_data.get("start_time")
-            session_data["actual_start"] = SERVER_TIMESTAMP
 
         session_id = await self.session_repo.create(session_data)
 
@@ -540,23 +491,17 @@ class SessionService:
         except Exception as e:
             logger.warning(f"Failed to cache session secret in Redis: {e}")
 
-        # Initialize ActiveSessions collection for real-time token distribution
+        # Initialize ActiveSessions
         try:
-            # v6.0: Fetch expected student count for auto-termination
             expected_count = 0
             if section_id:
-                section_students = await db.collection("users") \
-                    .where(filter=FieldFilter("section_id", "==", section_id)) \
-                    .where(filter=FieldFilter("role", "==", "student")) \
-                    .get()
-                expected_count = len(section_students)
-                logger.info("📋 Section %s has %d expected students.", section_id, expected_count)
+                from app.services.academic.student_service import StudentService
+                students = await StudentService.get_students_by_section(section_id)
+                expected_count = len(students)
+                logger.info("Section %s has %d expected students.", section_id, expected_count)
 
-            # Resolve Names for SSoT
             faculty_name = faculty_profile.get("name", faculty_id) if faculty_profile else faculty_id
-            
-            subject_doc = await db.collection("subjects").document(course_id).get()
-            subject_name = subject_doc.to_dict().get("subject_name", course_id) if subject_doc.exists else course_id
+            subject_name = course_id
 
             await ActiveSessionsService.create_active_session(
                 session_id=session_id,

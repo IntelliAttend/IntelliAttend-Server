@@ -91,6 +91,7 @@ class UserProfile(BaseModel):
     board_id: str | None = None
     room_id: str | None = None
     classroom_id: str | None = None
+    institution_id: str | None = None
 
     model_config = {"from_attributes": True}
 

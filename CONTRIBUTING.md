@@ -18,7 +18,7 @@ To make setup as fast as possible, we use Docker and a shared `Makefile`.
     ```bash
     make up
     ```
-    This launches the Backend, Presence Service, Redis, and Firestore Emulator.
+    This launches the Backend, Presence Service, Redis, and PostgreSQL.
 
 ## 🏛️ Project Standards
 

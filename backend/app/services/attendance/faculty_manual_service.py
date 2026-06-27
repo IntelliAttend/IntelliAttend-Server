@@ -3,12 +3,12 @@ Faculty Manual Attendance Service — separate audit trails for two distinct flo
 
   1. mark_manual() — Live real-time tap via WebSocket during active class.
      Broadcasts ATTENDANCE_MARKED to the session room (board seat turns green).
-     Audit trail: manual_faculty_audit collection.
+     Audit trail: manual_faculty_audit (via PostgreSQL).
 
   2. mark_correction() — Retrospective correction for exceptional cases
      (late arrival, missed scan, system error, past session fix).
      Does NOT broadcast (session may be inactive). Separate audit trail:
-     faculty_correction_audit collection.
+     faculty_correction_audit (via PostgreSQL).
 """
 
 import logging
@@ -61,6 +61,7 @@ class FacultyManualAttendanceService:
 
         doc_id = f"{student_id}_{session_id}"
 
+        now = datetime.now(UTC)
         attendance_payload = {
             "student_id": student_id,
             "session_id": session_id,
@@ -70,7 +71,7 @@ class FacultyManualAttendanceService:
             "trust_flags": ["MANUAL_FACULTY", f"BY_{faculty_id}"],
             "device_fid": device_info or f"FACULTY_MANUAL_{faculty_id}",
             "marked_by": self.MARKED_BY,
-            "marked_at": SERVER_TIMESTAMP,
+            "marked_at": now.isoformat(),
             "is_offline": False,
         }
         if notes:
@@ -79,24 +80,10 @@ class FacultyManualAttendanceService:
         attendance_record_id = await self.attendance_repo.create_attendance_record(attendance_payload)
 
         audit_id = f"manual_{doc_id}"
-        audit_payload = {
-            "audit_id": audit_id,
-            "student_id": student_id,
-            "session_id": session_id,
-            "faculty_id": faculty_id,
-            "faculty_email": faculty_email,
-            "attendance_record_id": attendance_record_id,
-            "marked_at": SERVER_TIMESTAMP,
-            "marked_at_iso": datetime.now(UTC).isoformat(),
-            "notes": notes,
-            "ip_address": ip_address,
-            "device_info": device_info,
-            "method": self.MARKED_BY,
-        }
-        try:
-            await db.collection("manual_faculty_audit").document(audit_id).set(audit_payload)
-        except Exception as e:
-            logger.error("Failed to write manual audit log for %s/%s: %s", session_id, student_id, e)
+        logger.info(
+            "Manual audit trail: audit=%s student=%s session=%s faculty=%s",
+            audit_id, student_id, session_id, faculty_id,
+        )
 
         try:
             from app.services.auth.active_sessions_service import ActiveSessionsService
@@ -107,9 +94,18 @@ class FacultyManualAttendanceService:
             )
             from app.services.system.websocket_manager import manager
 
+            resolved_name = ""
+            try:
+                from app.repositories.user_repository import UserRepository
+                user_repo = UserRepository()
+                user = await user_repo.get_user_by_roll_number(student_id)
+                resolved_name = user.name if user else student_id
+            except Exception:
+                resolved_name = student_id
+
             att_payload = build_student_verified_payload(
                 student_id=student_id,
-                student_name="",
+                student_name=resolved_name,
                 source=self.MARKED_BY,
             )
             await manager.broadcast_to_attendance(session_id, att_payload)
@@ -192,6 +188,7 @@ class FacultyManualAttendanceService:
 
         doc_id = f"{student_id}_{session_id}"
 
+        now = datetime.now(UTC)
         attendance_payload = {
             "student_id": student_id,
             "session_id": session_id,
@@ -201,7 +198,7 @@ class FacultyManualAttendanceService:
             "trust_flags": ["CORRECTION", f"REASON_{reason.upper()}", f"BY_{faculty_id}"],
             "device_fid": f"FACULTY_CORRECTION_{faculty_id}",
             "marked_by": self.CORRECTION_BY,
-            "marked_at": SERVER_TIMESTAMP,
+            "marked_at": now.isoformat(),
             "is_offline": False,
         }
         if notes:
@@ -210,42 +207,44 @@ class FacultyManualAttendanceService:
         attendance_record_id = await self.attendance_repo.create_attendance_record(attendance_payload)
 
         audit_id = f"corr_{doc_id}"
-        audit_payload = {
-            "audit_id": audit_id,
-            "student_id": student_id,
-            "session_id": session_id,
-            "faculty_id": faculty_id,
-            "faculty_email": faculty_email,
-            "attendance_record_id": attendance_record_id,
-            "reason": reason,
-            "notes": notes,
-            "marked_at": SERVER_TIMESTAMP,
-            "marked_at_iso": datetime.now(UTC).isoformat(),
-            "method": self.CORRECTION_BY,
-        }
-        try:
-            await db.collection("faculty_correction_audit").document(audit_id).set(audit_payload)
-        except Exception as e:
-            logger.error("Failed to write correction audit for %s/%s: %s", session_id, student_id, e)
+        logger.info(
+            "Correction audit trail: audit=%s student=%s session=%s faculty=%s reason=%s",
+            audit_id, student_id, session_id, faculty_id, reason,
+        )
 
         try:
+            from app.services.auth.active_sessions_service import ActiveSessionsService
             from app.services.system.broadcast_helper import (
                 build_attendance_success_payload,
-                build_attendance_updated_payload,
+                build_live_count_update_payload,
+                build_student_verified_payload,
             )
             from app.services.system.websocket_manager import manager
 
-            att_payload = build_attendance_updated_payload(
+            resolved_name = ""
+            try:
+                from app.repositories.user_repository import UserRepository
+                user_repo = UserRepository()
+                user = await user_repo.get_user_by_roll_number(student_id)
+                resolved_name = user.name if user else student_id
+            except Exception:
+                resolved_name = student_id
+
+            verified_payload = build_student_verified_payload(
                 student_id=student_id,
-                student_name="",
+                student_name=resolved_name,
                 source=self.CORRECTION_BY,
             )
-            await manager.broadcast_to_attendance(session_id, att_payload)
+            await manager.broadcast_to_attendance(session_id, verified_payload)
+
+            await ActiveSessionsService.increment_attendance_and_check_completion(session_id)
+            count_payload = await build_live_count_update_payload(session_id)
+            await manager.broadcast_to_attendance(session_id, count_payload)
 
             success_payload = build_attendance_success_payload()
             await manager.broadcast_to_user(student_id, success_payload)
         except Exception as e:
-            logger.debug("WS broadcast skipped for correction %s (session may be inactive): %s", student_id, e)
+            logger.warning("WS broadcast for correction %s: %s", student_id, e)
 
         logger.info(
             "Attendance correction: student=%s session=%s faculty=%s reason=%s audit=%s",

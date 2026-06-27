@@ -5,6 +5,7 @@ Consolidates logic from attendance_submission.py and router-based pilots.
 
 import asyncio
 import logging
+from datetime import UTC, datetime
 from typing import Any
 
 from fastapi import HTTPException, status
@@ -78,40 +79,32 @@ class AttendanceService:
         - The Automated Action Engine (SuspiciousUserActionService) after
           detecting HIGH/CRITICAL anomaly flags (e.g. SHARED_DEVICE_DETECTION).
 
-        This is a Firestore point-read (O(1), ~10ms) that acts as an absolute
-        security gate. It runs before the fast-path QR crypto so blocked students
-        never receive a success response.
-
-        Args:
-            student_id: The student's application-level ID (roll number / email).
-
         Raises:
             HTTPException: 403 ACCOUNT_BLOCKED if the account is blocked.
         """
 
-        user_doc = await db.collection("users").document(student_id).get()
+        from app.core.database import get_session
+        from app.models.user import User
+        from sqlalchemy import select
 
-        if user_doc.exists:
-            user_data = user_doc.to_dict()
-            unified = user_data.get("account_status") or user_data.get("status")
-            if unified == "BLOCKED":
-                blocked_reason = user_data.get(
-                    "blocked_reason", "Account suspended by administrator."
-                )
-                logger.warning(
-                    "BLOCKED account attempted attendance: student=%s reason=%s",
-                    student_id,
-                    blocked_reason,
-                )
-                from app.core.errors import AttendanceErrorCode
-                raise HTTPException(
-                    status_code=status.HTTP_403_FORBIDDEN,
-                    detail={
-                        "error_code": AttendanceErrorCode.ACCOUNT_BLOCKED,
-                        "message": "Your account has been suspended. Please contact administration.",
-                        "reason": blocked_reason,
-                    },
-                )
+        async for session in get_session():
+            stmt = select(User).where(User.id == student_id, User.is_active == False)
+            result = await session.execute(stmt)
+            blocked_user = result.scalar_one_or_none()
+            break
+
+        if blocked_user:
+            logger.warning(
+                "BLOCKED account attempted attendance: student=%s", student_id,
+            )
+            from app.core.errors import AttendanceErrorCode
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail={
+                    "error_code": AttendanceErrorCode.ACCOUNT_BLOCKED,
+                    "message": "Your account has been suspended. Please contact administration.",
+                },
+            )
 
     async def check_for_duplicates(self, student_id: str, session_id: str) -> None:
         """
@@ -211,7 +204,7 @@ class AttendanceService:
             "trust_flags": trust_flags,
             "device_fid": device_fid,
             "is_offline": is_offline,
-            "marked_at": SERVER_TIMESTAMP,
+            "marked_at": datetime.now(timezone.utc).isoformat(),
         }
 
         if t3_data:
@@ -250,9 +243,19 @@ class AttendanceService:
                 )
                 from app.services.system.websocket_manager import manager
 
+                resolved_name = student_name or ""
+                if not resolved_name:
+                    try:
+                        from app.repositories.user_repository import UserRepository
+                        user_repo = UserRepository()
+                        user = await user_repo.get_user_by_roll_number(student_id)
+                        resolved_name = user.name if user else student_id
+                    except Exception:
+                        resolved_name = student_id
+
                 verified_payload = build_student_verified_payload(
                     student_id=student_id,
-                    student_name=student_name or "",
+                    student_name=resolved_name,
                     source="qr",
                 )
                 await manager.broadcast_to_attendance(session_id, verified_payload)

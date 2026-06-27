@@ -78,6 +78,7 @@ async def get_authenticated_user(
             role=user.role,
             auth_status=user.auth_status or "pending",
             section_id=None,
+            institution_id=user.institution_id,
         )
 
         if user.role == "student":

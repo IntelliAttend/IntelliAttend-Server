@@ -2,7 +2,7 @@ import logging
 import os
 
 import firebase_admin
-from firebase_admin import auth, credentials, firestore
+from firebase_admin import auth, credentials
 
 from app.core.config import settings
 
@@ -36,7 +36,7 @@ def _resolve_credentials_path() -> str | None:
 
 
 def initialize_firebase():
-    """Initialize Firebase Admin SDK (Auth only)."""
+    """Initialize Firebase Admin SDK (Auth only — no Firestore)."""
     try:
         if not firebase_admin._apps:
             creds_path = _resolve_credentials_path()
@@ -53,15 +53,9 @@ def initialize_firebase():
                 )
                 firebase_admin.initialize_app(options={"serviceAccountId": service_account_id})
 
-            logger.info("Firebase Admin SDK initialized successfully")
+            logger.info("Firebase Admin SDK initialized successfully (Auth only — no Firestore)")
     except Exception as e:
         logger.error("Failed to initialize Firebase: %s", str(e))
 
 
 initialize_firebase()
-
-
-try:
-    db = firestore.client()
-except Exception:
-    db = None

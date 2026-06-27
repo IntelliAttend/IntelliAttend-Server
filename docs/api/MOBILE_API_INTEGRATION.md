@@ -119,7 +119,7 @@ wss://intelliattend.balaseetharamanjaneyulu.com/api/v1/websocket/session/{sessio
 wss://api-dev.balaseetharamanjaneyulu.com/api/v1/websocket/session/{session_id}
 ```
 
-Use Firestore `onSnapshot` listeners for:
+Use REST API polling or WebSocket for:
 - Ghost Class Overrides (`timetable_overrides` collection)
 - Live Trust Ring Roster (`ActiveSessions`)
 - Class Full Haptic Pulse

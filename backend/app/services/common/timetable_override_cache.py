@@ -1,0 +1,61 @@
+"""
+Timetable Override Cache — caches today's overrides in Redis so list_slots
+doesn't query PostgreSQL on every AdminPanel page load.
+
+Cache key: timetable:overrides:{date}  (e.g. timetable:overrides:2026-06-27)
+TTL: 12 hours (explicitly invalidated on write via create_or_update_override)
+"""
+
+import json
+import logging
+from datetime import date
+
+from app.core.redis import redis_client
+
+logger = logging.getLogger(__name__)
+
+CACHE_PREFIX = "timetable:overrides:"
+CACHE_TTL = 43200  # 12 hours
+
+
+def _cache_key(today: date) -> str:
+    return f"{CACHE_PREFIX}{today.isoformat()}"
+
+
+async def get_cached_overrides(today: date) -> dict | None:
+    if not redis_client:
+        return None
+    try:
+        data = await redis_client.get(_cache_key(today))
+        if data:
+            return json.loads(data)
+    except Exception as e:
+        logger.warning("Failed to read override cache: %s", e)
+    return None
+
+
+async def set_cached_overrides(today: date, overrides: dict) -> None:
+    if not redis_client:
+        return
+    try:
+        await redis_client.setex(_cache_key(today), CACHE_TTL, json.dumps(overrides))
+    except Exception as e:
+        logger.warning("Failed to set override cache: %s", e)
+
+
+async def invalidate_override_cache(today: date | None = None) -> None:
+    if not redis_client:
+        return
+    try:
+        if today:
+            await redis_client.delete(_cache_key(today))
+        else:
+            cursor = 0
+            while True:
+                cursor, keys = await redis_client.scan(cursor=cursor, match=f"{CACHE_PREFIX}*", count=100)
+                if keys:
+                    await redis_client.delete(*keys)
+                if cursor == 0:
+                    break
+    except Exception as e:
+        logger.warning("Failed to invalidate override cache: %s", e)

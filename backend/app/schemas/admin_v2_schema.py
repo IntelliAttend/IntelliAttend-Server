@@ -6,7 +6,7 @@ Three-Axis RBAC Partitioning:
   Axis B — Security Operations   (security:read, device:unbind, account:suspend)
   Axis C — Academic Operations   (academic:write, report:aggregate, quarantine:resolve)
 
-Every admin request is logged to the admin_audit_log collection with full
+Every admin request is logged to the admin_audit_log table with full
 traceability: timestamp, IP address, user agent, admin token ID, and a
 structured diff of the mutation.
 """
@@ -29,7 +29,7 @@ class SystemConfigUpdate(BaseModel):
         None, ge=0, le=100, description="Minimum trust score for automatic acceptance",
     )
     force_redis_failover: bool | None = Field(
-        None, description="When True, forces the system to bypass Redis and use Firestore only",
+        None, description="When True, forces the system to bypass Redis and use PostgreSQL only",
     )
     maintenance_mode: bool | None = Field(
         None, description="When True, scan endpoints return 503 with maintenance message",

@@ -1,4 +1,4 @@
-# Faculty Device Hydration — Direct Firestore Sync Architecture
+# Faculty Device Hydration — PostgreSQL + REST Sync Architecture
 
 ## Problem
 
@@ -6,18 +6,18 @@ When a faculty device registers fresh (local memory empty), it must:
 1. Fetch its timetable schedule directly from Firestore
 2. Fetch student rosters for **only its own classes**
 3. Store everything in local Room DB
-4. Stay in sync via real-time Firestore listeners
+4. Stay in sync via REST API polling and WebSocket
 
-Faculty A must **never** see Class B's students — enforced at the Firestore security rule level, not the UI.
+Faculty A must **never** see Class B's students — enforced at the API middleware level, not the UI.
 
 ---
 
 ## 1. The Pre-Computed Collection (Server Background Work)
 
-The server (as a background process) pre-builds a **per-faculty view** in Firestore so the mobile app never needs to query cross-collection joins:
+The server (as a background process) pre-builds a **per-faculty view** in PostgreSQL so the mobile app never needs to query cross-collection joins:
 
 ```
-Firestore Collections (server writes, mobile reads)
+PostgreSQL Tables (server writes, mobile reads via API)
 ═══════════════════════════════════════════════════
 
 timetable_views / {faculty_email}            ← PER-FACULTY SUBTREE
@@ -43,7 +43,7 @@ timetable_views / {faculty_email}            ← PER-FACULTY SUBTREE
   └── adhoc / {id}                           ← Ad-hoc session assignments
 ```
 
-**No API calls from phone.** The server pre-computes this — the phone just attaches Firestore listeners and gets the data directly.
+**The mobile uses REST API calls.** The server pre-computes this — the phone calls the REST API to get the data.
 
 ---
 
@@ -83,7 +83,7 @@ Device registers → local Room DB is empty
   │     timetable_views/{my_email}/adhoc        ← adhoc sessions
   │
   ├── onSnapshot fires immediately with current data
-  │     (Firestore sends the full document snapshot)
+  │     (API sends the full JSON response)
   │
   ├── Atomic Room transaction:
   │     ├── faculty_profile  (from meta doc)
@@ -129,7 +129,7 @@ Admin change → triggers server → FacultyService.rebuild_timetable_view()
   ├── Bumps meta.last_updated
   │
   ▼
-Firestore SDK fires onSnapshot on faculty phone:
+Faculty phone polls the API:
   ├── schedule/monday document changed → merge new slots → UI updates
   ├── rosters/CSE-A_ML101 document changed → merge new students → UI updates
   └── meta.last_updated changes → compare with local → verify consistency
@@ -152,11 +152,11 @@ From `LOCAL_DB_SCHEMAS.md`:
 | `attendance_records` | Local writes (faculty marking) |
 | `sync_metadata` | Computed from meta.last_updated |
 
-### 4b. Firestore Listeners (Direct, No API)
+### 4b. REST API Polling
 
 ```kotlin
-class FacultyFirestoreSync @Inject constructor(
-    private val firestore: FirebaseFirestore,
+class FacultySyncService @Inject constructor(
+    private val api: FacultyApi,
     private val db: IntelliAttendDatabase
 ) {
     private var metaSub: ListenerRegistration? = null
@@ -164,7 +164,7 @@ class FacultyFirestoreSync @Inject constructor(
     private var rostersSub: ListenerRegistration? = null
 
     fun startListening(facultyEmail: String) {
-        val viewsRef = firestore.collection("timetable_views").document(facultyEmail)
+        val response = api.getTimetable(facultyEmail)
 
         // Meta doc — detect last_updated changes
         metaSub = viewsRef.addSnapshotListener { snapshot, _ ->
@@ -296,9 +296,9 @@ students.append({
 
 `backend/app/schemas/faculty_schema.py` — `FacultySyncResponse` is missing `student_rosters` and `last_updated`.
 
-### 5c. Deploy tightened Firestore security rules
+### 5c. Implement API authorization checks
 
-Current rule in `backend/firestore.rules` allows any authenticated user to read everything (`allow read, write: if request.auth != null`). Must be tightened to faculty-scoped rules (see Section 2).
+API middleware enforces RBAC allows any authenticated user to read everything (`allow read, write: if request.auth != null`). Must be tightened to faculty-scoped rules (see Section 2).
 
 ---
 
@@ -306,7 +306,7 @@ Current rule in `backend/firestore.rules` allows any authenticated user to read 
 
 ```
 ┌──────────────────────────────────────────────────────────────────┐
-│                      Firebase Firestore                          │
+│                      PostgreSQL                          │
 │                                                                  │
 │  timetable_views / {faculty_email}   ← Pre-built by server       │
 │  ├── meta     { last_updated, cohorts }                          │
@@ -318,7 +318,7 @@ Current rule in `backend/firestore.rules` allows any authenticated user to read 
 │  Faculty A can ONLY see timetable_views/A@...                    │
 └──────────────────────────────────────────────────┬───────────────┘
                                                    │
-                    Direct Firestore onSnapshot    │
+                    REST API polling    │
                     (NO HTTP API calls)            │
                                                    ▼
 ┌──────────────────────────────────────────────────────────────────┐

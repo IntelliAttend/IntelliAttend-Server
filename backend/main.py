@@ -77,12 +77,16 @@ async def lifespan(app: FastAPI):
         while True:
             try:
                 update_system_stats()
-                set_active_websockets(len(manager.active_sockets))
+                set_active_websockets(len(manager.active_sockets), len(manager.rooms))
             except Exception as e:
                 logger.error(f"Error in system metrics loop: {e}")
             await asyncio.sleep(settings.METRICS_SYSTEM_INTERVAL_SECONDS)
 
     metrics_task = asyncio.create_task(sample_system_metrics())
+
+    # Start Resource Hydration Loop (8:30 AM IST daily)
+    from app.services.cron.resource_hydration import resource_hydration_loop
+    hydration_task = asyncio.create_task(resource_hydration_loop())
 
     # Start Stale Board Monitor — every 30 min, auto-terminate sessions for offline boards
     async def stale_board_monitor():
@@ -365,6 +369,7 @@ from app.api.v1 import (
     notifications,
     schedule,
     session,
+    student,
     unified_ws,
     user_notifications,
 )
@@ -378,6 +383,8 @@ from app.modules.smartboards.router import router as v2_smartboards_router
 from app.modules.students.router import router as v2_students_router
 from app.modules.subjects.router import router as v2_subjects_router
 from app.modules.timetable.router import router as v2_timetable_router
+from app.modules.resources.router import router as resource_router
+from app.modules.student_resources.router import router as student_resource_router
 
 
 # Phase 4.2: Zero-Cold-Start Health Heartbeat
@@ -443,12 +450,22 @@ async def create_ws_ticket_global(
 
     try:
         if ticket_redis:
-            await ticket_redis.setex(f"ws_ticket:{ticket}", 25, ticket_data)
+            await ticket_redis.setex(f"ws_ticket:{ticket}", 120, ticket_data)
+        else:
+            logger.warning("Redis unavailable — cannot store WS ticket")
+            return JSONResponse(
+                status_code=503,
+                content={"error": "service_unavailable", "message": "Ticket service unavailable. Try again."},
+            )
     except Exception as e:
-        logger.warning("Redis unavailable for WS ticket: %s", e)
+        logger.warning("Redis error for WS ticket: %s", e)
+        return JSONResponse(
+            status_code=503,
+            content={"error": "service_unavailable", "message": "Ticket service unavailable. Try again."},
+        )
 
     ws_url = f"{settings.WS_BASE_URL}/ws?ticket={ticket}"
-    return {"ticket": ticket, "url": ws_url, "expires_in": 25}
+    return {"ticket": ticket, "url": ws_url, "expires_in": 120}
 
 # V1 API Routes — School Operating System
 app.include_router(auth.router, prefix="/api/v1/auth", tags=["Authentication"])
@@ -467,6 +484,9 @@ app.include_router(
 app.include_router(
     user_notifications.router, prefix="/api/v1", tags=["Notifications"]
 )
+app.include_router(
+    student.router, tags=["Student Self-Service"]
+)
 
 # V2 Admin Module Routers
 app.include_router(v2_dashboard_router, prefix="/api", tags=["V2 Admin: Dashboard"])
@@ -479,6 +499,45 @@ app.include_router(v2_students_router, prefix="/api", tags=["V2 Admin: Students"
 app.include_router(v2_subjects_router, prefix="/api", tags=["V2 Admin: Subjects"])
 app.include_router(v2_timetable_router, prefix="/api", tags=["V2 Admin: Timetable"])
 app.include_router(v2_smartboards_router, prefix="/api", tags=["V2 Admin: SmartBoards"])
+
+# V1 Faculty Resources Router
+app.include_router(resource_router, tags=["Faculty: Resources"])
+
+# V1 Student Resources Router
+app.include_router(student_resource_router, tags=["Student: Resources"])
+
+
+# ── Slot Definitions (Time blueprint) ─────────────────────────────────────────
+from app.core.rbac.clearance import verify_clearance_axis
+
+@app.get("/api/v1/admin/slot-definitions")
+async def get_slot_definitions(
+    ctx = Depends(verify_clearance_axis(
+        required_axis=["academic", "infra"],
+        required_scopes=["timetable:read"],
+        min_clearance=1,
+    )),
+):
+    from app.services.academic.slot_definition_service import SlotDefinitionService
+    defs = await SlotDefinitionService.get_definitions("default")
+    if not defs:
+        return {"slots": []}
+    return defs
+
+
+@app.put("/api/v1/admin/slot-definitions")
+async def update_slot_definitions(
+    body: dict,
+    ctx = Depends(verify_clearance_axis(
+        required_axis=["infra"],
+        required_scopes=["timetable:write"],
+        min_clearance=2,
+    )),
+):
+    from app.services.academic.slot_definition_service import SlotDefinitionService
+    new_slots = body.get("slots", [])
+    updated_ids = await SlotDefinitionService.save_definitions("default", new_slots)
+    return {"message": "Blueprint saved", "updated_slot_ids": updated_ids}
 
 
 @app.get("/", tags=["Root"])

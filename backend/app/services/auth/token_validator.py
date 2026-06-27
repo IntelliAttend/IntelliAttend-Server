@@ -88,19 +88,24 @@ class TokenValidator:
         except Exception as e:
             logger.warning(f"Redis secret fetch failed for {session_id}: {e}")
 
-        # Fallback to Firestore (Slow Path)
+        # Fallback to PostgreSQL (Slow Path)
         try:
+            from app.core.database import get_session_factory
+            from sqlalchemy import select
+            from app.models.attendance_session import AttendanceSession
 
-            session_ref = db.collection("sessions").document(session_id)
-            doc = await session_ref.get()
-            if doc.exists:
-                data = doc.to_dict()
-                return {
-                    "secret": data.get("session_secret"),
-                    "room_id": data.get("classroom_id") or data.get("room_id"),
-                }
+            factory = get_session_factory()
+            async with factory() as session:
+                stmt = select(AttendanceSession).where(AttendanceSession.id == session_id)
+                result = await session.execute(stmt)
+                att_session = result.scalar_one_or_none()
+                if att_session:
+                    return {
+                        "secret": att_session.qr_secret,
+                        "room_id": att_session.room_id,
+                    }
         except Exception as e:
-            logger.error(f"Firestore fallback failed for {session_id}: {e}")
+            logger.error(f"PostgreSQL fallback failed for {session_id}: {e}")
 
         return None
 

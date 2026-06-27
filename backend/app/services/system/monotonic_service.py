@@ -33,6 +33,7 @@ Architecture:
   Only live (was_offline=False) requests can safely establish a new anchor.
 """
 
+import json
 import logging
 import time
 from typing import Any
@@ -41,8 +42,6 @@ from app.core import redis as redis_core
 from app.core.config import settings
 
 logger = logging.getLogger(__name__)
-
-KEYSTORE_COLLECTION = "keystores"
 MONOTONIC_CACHE_PREFIX = "monotonic:anchor:"
 DRIFT_HISTORY_PREFIX = "monotonic:drift:"
 DRIFT_HISTORY_MAX_SAMPLES = 20
@@ -135,29 +134,11 @@ class MonotonicService:
             except Exception:
                 pass
 
-        doc = await db.collection(KEYSTORE_COLLECTION).document(roll_number).get()
-        if not doc.exists:
-            return None
-
-        data = doc.to_dict()
-        anchor = data.get("monotonic_anchor")
-        if not anchor:
-            return None
-
-        if redis_core.redis_client:
-            try:
-                from app.core.json_serializer import safe_json_dumps
-                await redis_core.redis_client.set(key, safe_json_dumps(anchor), ex=86400)
-            except Exception:
-                pass
-
-        return anchor
+        # Anchor stored in Redis only — Firestore keystore was removed
+        return None
 
     @staticmethod
     async def update_anchor(roll_number: str, anchor: dict[str, Any]) -> None:
-        await db.collection(KEYSTORE_COLLECTION).document(roll_number).update(
-            {"monotonic_anchor": anchor}
-        )
         if redis_core.redis_client:
             try:
                 from app.core.json_serializer import safe_json_dumps

@@ -1,21 +1,7 @@
 """
-SmartBoard API Routes — Firebase Auth (like mobile apps)
-========================================================
-The SmartBoard now authenticates EXACTLY like the faculty and student
-mobile apps — via Firebase Auth with email/password.
-
-Auth flow:
-  1. Board signs in with its email + password via Firebase Auth
-  2. Gets a Firebase ID Token (same as mobile apps)
-  3. Sends it as `Authorization: Bearer <token>` on every request
-  4. Server validates via firebase_admin.auth.verify_id_token() (same as mobile)
-  5. Looks up user in `users` collection with role "board" (same as faculty/student)
-
-This eliminates the previous `get_current_board()` duplicate auth path.
-Board uses `get_current_user()` + `role_checker(["board"])` — identical to
-faculty's `role_checker(["faculty"])` and student's `role_checker(["student"])`.
-
-See: docs/SMARTBOARD-AUTH-UNIFICATION.md
+SmartBoard API Routes — Firebase Auth
+The SmartBoard authenticates via Firebase Auth with email/password,
+same as faculty and student mobile apps.
 """
 
 import asyncio
@@ -651,7 +637,7 @@ class WSTicketRequest(BaseModel):
 class WSTicketResponse(BaseModel):
     ticket: str
     url: str
-    expires_in: int = 25
+    expires_in: int = 120
 
 
 @router.post("/websocket/ticket")
@@ -678,11 +664,103 @@ async def create_ws_ticket(
 
     try:
         if redis_client:
-            await redis_client.setex(f"ws_ticket:{ticket}", 25, ticket_data)
+            await redis_client.setex(f"ws_ticket:{ticket}", 120, ticket_data)
+        else:
+            logger.warning("Redis unavailable — cannot store WS ticket")
+            raise HTTPException(
+                status_code=503,
+                detail={"error": "service_unavailable", "message": "Ticket service unavailable. Try again."},
+            )
+    except HTTPException:
+        raise
     except Exception as e:
-        logger.warning("Redis unavailable for WS ticket: %s", e)
+        logger.warning("Redis error for WS ticket: %s", e)
+        raise HTTPException(
+            status_code=503,
+            detail={"error": "service_unavailable", "message": "Ticket service unavailable. Try again."},
+        )
 
     from app.core.config import settings
 
     ws_url = f"{settings.WS_BASE_URL}/ws?ticket={ticket}"
     return WSTicketResponse(ticket=ticket, url=ws_url)
+
+
+@router.get("/active-session")
+async def get_board_active_session(
+    current_user: UserProfile = Depends(role_checker(["board"])),
+):
+    """Return the currently active session for this board, if any.
+
+    The server stores board:session:{board_id} in Redis when a session
+    is activated on this board. TTL is 2 hours.
+    """
+    board_id = getattr(current_user, "board_id", None) or current_user.id
+    try:
+        from app.core.redis import redis_client
+        if redis_client:
+            raw = await redis_client.get(f"board:session:{board_id}")
+            if raw:
+                data = json.loads(raw.decode() if isinstance(raw, bytes) else raw)
+                return {
+                    "active": True,
+                    "session_id": data["session_id"],
+                    "status": data.get("status", "active"),
+                }
+    except Exception as e:
+        logger.warning("Failed to check active session for board=%s: %s", board_id, e)
+
+    return {"active": False, "session_id": None, "status": None}
+
+
+@router.get("/session/resources")
+async def get_board_session_resources(
+    current_user: UserProfile = Depends(role_checker(["board"])),
+):
+    """Return resources for the board's currently active session.
+
+    Looks up the session from Redis, then returns all active resources
+    linked to the session's section.
+    """
+    from app.models.attendance_session import AttendanceSession
+    from app.models.resource import Resource
+    from app.services.resource_service import get_resources_for_sections
+    from app.core.database import get_session_factory
+
+    board_id = getattr(current_user, "board_id", None) or current_user.id
+    try:
+        if redis_client:
+            raw = await redis_client.get(f"board:session:{board_id}")
+            if not raw:
+                return {"active": False, "resources": []}
+            data = json.loads(raw.decode() if isinstance(raw, bytes) else raw)
+            session_id = data.get("session_id")
+            if not session_id:
+                return {"active": False, "resources": []}
+
+            factory = get_session_factory()
+            async with factory() as session:
+                stmt = select(AttendanceSession).where(
+                    AttendanceSession.id == session_id,
+                )
+                result = await session.execute(stmt)
+                attn_session = result.scalar_one_or_none()
+                if not attn_session:
+                    return {"active": False, "resources": []}
+
+                resources = await get_resources_for_sections(
+                    institution_id=attn_session.institution_id or "",
+                    section_ids=[attn_session.section_id],
+                )
+
+            return {
+                "active": True,
+                "session_id": session_id,
+                "course_code": attn_session.course_code,
+                "section_id": attn_session.section_id,
+                "resources": resources,
+            }
+    except Exception as e:
+        logger.warning("Failed to get session resources for board=%s: %s", board_id, e)
+
+    return {"active": False, "resources": []}

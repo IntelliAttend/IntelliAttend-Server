@@ -82,21 +82,41 @@ class ScheduleService:
             slot_data = assignment
             slot_data["id"] = slot_id
         else:
-            from app.core.config import settings
-            if not settings.LEGACY_FALLBACK_ENABLED:
-                raise HTTPException(
-                    status_code=status.HTTP_404_NOT_FOUND,
-                    detail="Schedule slot not found.",
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Schedule slot not found.",
+            )
+
+        # Check for date-specific overrides (today)
+        from sqlalchemy import select
+        from app.models.enrollment import TimetableOverride
+        from app.models.user import User
+        from app.core.database import get_session_factory
+        from zoneinfo import ZoneInfo
+
+        try:
+            target_date = datetime.now(ZoneInfo("Asia/Kolkata"))
+            today = target_date.date()
+            factory = get_session_factory()
+            async with factory() as session:
+                override_stmt = (
+                    select(TimetableOverride, User.name, User.email)
+                    .join(User, TimetableOverride.faculty_id == User.id)
+                    .where(TimetableOverride.slot_id == int(slot_id))
+                    .where(TimetableOverride.date == today)
+                    .limit(1)
                 )
-            slot_ref = db.collection("timetable_slots").document(slot_id)
-            slot_doc = await slot_ref.get()
-            if not slot_doc.exists:
-                raise HTTPException(
-                    status_code=status.HTTP_404_NOT_FOUND,
-                    detail="Schedule slot not found in database.",
-                )
-            slot_data = slot_doc.to_dict()
-            slot_data["id"] = slot_doc.id
+                o_result = await session.execute(override_stmt)
+                o_row = o_result.one_or_none()
+                if o_row:
+                    slot_data["faculty_id"] = o_row[0].faculty_id
+                    slot_data["faculty_emails"] = [o_row[2]] if o_row[2] else []
+                    slot_data["faculty_name"] = o_row[1] or ""
+                    if o_row[0].room_id:
+                        slot_data["classroom_id"] = o_row[0].room_id
+                    logger.info("Applied ad-hoc faculty override for slot %s today: %s", slot_id, slot_data["faculty_id"])
+        except Exception as e:
+            logger.warning("Failed to check timetable overrides for slot %s: %s", slot_id, e)
 
         # 2. Verify Faculty Authorization (Email array)
         if faculty_id not in slot_data.get("faculty_emails", []):
@@ -107,17 +127,34 @@ class ScheduleService:
                 )
 
         # 3. Check for existing ACTIVE session for this slot
-        existing_query = (
-            db.collection("sessions")
-            .where(filter=FieldFilter("slot_id", "==", slot_id))
-            .where(filter=FieldFilter("status", "==", "active"))
-            .limit(1)
-        )
-        existing_stream = existing_query.stream()
-        async for doc in existing_stream:
-            data = doc.to_dict()
-            data["id"] = doc.id
-            return {"existing_session": data, "slot_data": slot_data}
+        try:
+            from app.core.database import get_session_factory
+            from sqlalchemy import select
+            from app.models.attendance_session import AttendanceSession
+
+            factory = get_session_factory()
+            async with factory() as session:
+                stmt = (
+                    select(AttendanceSession)
+                    .where(AttendanceSession.slot_id == int(slot_id))
+                    .where(AttendanceSession.status == "active")
+                    .limit(1)
+                )
+                result = await session.execute(stmt)
+                existing = result.scalar_one_or_none()
+                if existing:
+                    return {
+                        "existing_session": {
+                            "id": existing.id,
+                            "status": existing.status,
+                            "faculty_id": existing.faculty_id,
+                            "room_id": existing.room_id,
+                            "section_id": existing.section_id,
+                        },
+                        "slot_data": slot_data,
+                    }
+        except Exception as e:
+            logger.warning("Failed to check existing session for slot %s: %s", slot_id, e)
 
         # 4. Verify Day of Week
         target_date = datetime.now(ZoneInfo("Asia/Kolkata"))
@@ -222,15 +259,8 @@ class ScheduleService:
         except Exception as e:
             logger.debug("New schema master timetable failed: %s", e)
 
-        # Legacy fallback
-        from app.core.config import settings
-        if not settings.LEGACY_FALLBACK_ENABLED:
-            return []
-        docs = db.collection("timetable_slots").stream()
-        slots = []
-        async for doc in docs:
-            slots.append({"id": doc.id, **doc.to_dict()})
-        return slots
+        # Legacy fallback removed — use PG timetable_assignments
+        return []
 
 
 async def _build_weekly_from_raw(raw: list[dict[str, Any]]) -> list[dict[str, Any]]:

@@ -104,7 +104,7 @@ Note: `student_id` is resolved from the Firebase ID token, not sent by the clien
 |------|-------|---------------|-------------|
 | Gate 0 (Identity) | student_id matches JWT | `submission.student_id == current_user.id` | `IDENTITY_MISMATCH` |
 | Gate 1 (Nonce) | Replay protection | `integrity_nonce` not seen before (Redis check) | `NONCE_REUSED` |
-| Gate 1b (Status) | Account not BLOCKED | Firestore user status != BLOCKED | `ACCOUNT_BLOCKED` |
+| Gate 1b (Status) | Account not BLOCKED | PostgreSQL user status != BLOCKED | `ACCOUNT_BLOCKED` |
 | Gate 2 (Crypto) | HMAC-SHA256 QR token | Token age < 3.5s, valid HMAC against Redis-stored seed | `INVALID_QR`, `TOKEN_EXPIRED` |
 | Gate 3 (Integrity) | Play Integrity token | Valid token (Android only, fail-open) | `INTEGRITY_FAILED` |
 | Gate 4 (Spatial) | GPS geofence | Distance from session center < radius (default 50m) | `GPS_OUT_OF_BOUNDS` |

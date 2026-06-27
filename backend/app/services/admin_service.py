@@ -76,24 +76,42 @@ class AdminService:
         Verification: Ensures department_id exists.
         """
         import asyncio
+        from datetime import timezone
 
-        from app.services.faculty_service import FacultyService
+        from sqlalchemy import select
+
+        from app.core.database import get_session_factory
+        from app.models.department import Department
+        from app.models.faculty_profile import FacultyProfile
+        from app.models.user import User
+        from app.services.academic.faculty_service import FacultyService
+
+        factory = get_session_factory()
 
         # 0. Integrity Check
-        dept_ref = db.collection("departments").document(data.department_id)
-        if not (await dept_ref.get()).exists:
-            raise ValueError(f"Department {data.department_id} does not exist.")
+        async with factory() as session:
+            dept_stmt = select(Department).where(Department.id == data.department_id)
+            dept = await session.execute(dept_stmt)
+            if not dept.scalar_one_or_none():
+                raise ValueError(f"Department {data.department_id} does not exist.")
 
-        user_data = {
-            "email": data.email,
-            "name": data.name,
-            "role": "faculty",
-            "department_id": data.department_id,
-            "designation": data.designation,
-            "created_at": SERVER_TIMESTAMP,
-            "updated_at": SERVER_TIMESTAMP,
-        }
-        await db.collection("users").document(data.email).set(user_data)
+            now = datetime.now(timezone.utc)
+            user = User(
+                id=data.email,
+                email=data.email,
+                name=data.name,
+                role="faculty",
+                created_at=now,
+                updated_at=now,
+            )
+            session.add(user)
+            fp = FacultyProfile(
+                user_id=data.email,
+                department_id=data.department_id,
+                designation=data.designation,
+            )
+            session.add(fp)
+            await session.commit()
 
         # Phase 4.1: Pre-compute timetable view (Background task)
         asyncio.create_task(FacultyService.rebuild_timetable_view(data.email, persist=True))

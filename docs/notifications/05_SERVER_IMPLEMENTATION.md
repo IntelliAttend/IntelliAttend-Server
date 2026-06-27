@@ -50,7 +50,7 @@ v2_attendance_scan endpoint
   ├── StudentScanService.process_scan(...)
   │     └── Returns scan_result dict
   │
-  ├── [evidence write to Firestore / PostgreSQL]
+  ├── [evidence write to PostgreSQL]
   │
   ├── asyncio.create_task(fire_attendance_notification(student_id, session_id, scan_result))
   │     │

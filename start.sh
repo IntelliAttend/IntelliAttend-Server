@@ -67,7 +67,8 @@ fi
 # [3/4] Start Docker Compose services
 # ──────────────────────────────────────────────
 echo "[3/4] Starting Docker services..."
-docker compose up -d --remove-orphans 2>&1
+COMPOSE_FILE="${COMPOSE_FILE:-docker-compose.yml}"
+docker compose -f "$COMPOSE_FILE" up -d --remove-orphans 2>&1
 
 # ──────────────────────────────────────────────
 # [4/4] Health check with retries
@@ -85,6 +86,9 @@ done
 if [ "$HEALTHY" = "true" ]; then
     echo "✅ Server is running at http://localhost:8000"
     echo "   API docs: http://localhost:8000/docs"
+    if [ -n "${CADDY_DOMAIN:-}" ]; then
+        echo "   HTTPS: https://$CADDY_DOMAIN"
+    fi
 else
     echo "⚠️  Server health check failed. Check logs:"
     echo "   docker compose logs titan-backend"

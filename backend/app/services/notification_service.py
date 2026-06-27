@@ -8,10 +8,11 @@ import logging
 from functools import partial
 
 from firebase_admin import messaging
+from firebase_admin.exceptions import FirebaseError
 
 from app.core.database import get_session_factory
 from app.core.redis import redis_client
-from app.models.department import Device
+from app.models.device_token import DeviceToken
 from app.services.common.hydration_base import invalidate_hydration_cache
 
 logger = logging.getLogger(__name__)
@@ -40,10 +41,9 @@ class NotificationService:
             factory = get_session_factory()
             async with factory() as session:
                 from sqlalchemy import select
-                stmt = select(Device).where(
-                    Device.user_id == user_id,
-                    Device.fcm_token.isnot(None),
-                    Device.status == "active",
+                stmt = select(DeviceToken).where(
+                    DeviceToken.user_id == user_id,
+                    DeviceToken.active == True,
                 )
                 result = await session.execute(stmt)
                 devices = list(result.scalars().all())
@@ -53,6 +53,7 @@ class NotificationService:
                 return
 
             loop = asyncio.get_running_loop()
+            stale_tokens: list[str] = []
             for device in devices:
                 message = messaging.Message(
                     data={
@@ -61,11 +62,32 @@ class NotificationService:
                         "user_id": user_id,
                         "type": "SILENT_SYNC_PING",
                     },
-                    token=device.fcm_token,
+                    token=device.token,
                 )
-                await loop.run_in_executor(None, partial(messaging.send, message))
+                try:
+                    await loop.run_in_executor(None, partial(messaging.send, message))
+                except FirebaseError as e:
+                    if e.code in ("UNREGISTERED", "INVALID_ARGUMENT"):
+                        stale_tokens.append(device.token)
+                    else:
+                        logger.warning("FCM send failed for user=%s: %s", user_id, e)
 
-            logger.info("FCM silent ping sent to %d device(s) for user=%s", len(devices), user_id)
+            if stale_tokens:
+                async with factory() as session:
+                    from sqlalchemy import update
+                    stmt = (
+                        update(DeviceToken)
+                        .where(DeviceToken.token.in_(stale_tokens))
+                        .values(active=False)
+                    )
+                    await session.execute(stmt)
+                    await session.commit()
+                logger.info("Deactivated %d stale FCM token(s) for user=%s", len(stale_tokens), user_id)
+
+            logger.info(
+                "FCM silent ping sent to %d device(s) for user=%s (stale=%d)",
+                len(devices), user_id, len(stale_tokens),
+            )
 
         except Exception as e:
             logger.warning("FCM silent ping failed for user=%s: %s", user_id, e)

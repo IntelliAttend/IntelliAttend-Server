@@ -1,6 +1,6 @@
 from datetime import datetime, timezone
 
-from sqlalchemy import BigInteger, ForeignKey, String, Time, UniqueConstraint
+from sqlalchemy import BigInteger, Date, ForeignKey, String, Time, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.models.base import Base
@@ -41,3 +41,14 @@ class TimetableSlot(Base):
     end_time: Mapped[str] = mapped_column(Time, nullable=False)
     created_at: Mapped[datetime] = mapped_column(nullable=False, default=lambda: datetime.now(timezone.utc).replace(tzinfo=None))
     updated_at: Mapped[datetime] = mapped_column(nullable=False, default=lambda: datetime.now(timezone.utc).replace(tzinfo=None))
+
+
+class TimetableOverride(Base):
+    __tablename__ = "timetable_overrides"
+
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
+    slot_id: Mapped[int] = mapped_column(ForeignKey("timetable_slots.id", ondelete="CASCADE"), nullable=False)
+    date: Mapped[datetime] = mapped_column(Date, nullable=False)
+    faculty_id: Mapped[str] = mapped_column(String(128), ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    room_id: Mapped[str] = mapped_column(String(50), ForeignKey("rooms.id", ondelete="SET NULL"), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(nullable=False, default=lambda: datetime.now(timezone.utc).replace(tzinfo=None))

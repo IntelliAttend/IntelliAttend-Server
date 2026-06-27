@@ -89,28 +89,28 @@ class AttendanceService:
             HTTPException: 403 ACCOUNT_BLOCKED if the account is blocked.
         """
 
-        user_doc = await db.collection("users").document(student_id).get()
+        from app.core.database import get_session
+        from app.models.user import User
+        from sqlalchemy import select
 
-        if user_doc.exists:
-            user_data = user_doc.to_dict()
-            if user_data.get("status") == "BLOCKED":
-                blocked_reason = user_data.get(
-                    "blocked_reason", "Account suspended by administrator."
-                )
-                logger.warning(
-                    "BLOCKED account attempted attendance: student=%s reason=%s",
-                    student_id,
-                    blocked_reason,
-                )
-                from app.core.errors import AttendanceErrorCode
-                raise HTTPException(
-                    status_code=status.HTTP_403_FORBIDDEN,
-                    detail={
-                        "error_code": AttendanceErrorCode.ACCOUNT_BLOCKED,
-                        "message": "Your account has been suspended. Please contact administration.",
-                        "reason": blocked_reason,
-                    },
-                )
+        async for session in get_session():
+            stmt = select(User).where(User.id == student_id, User.is_active == False)
+            result = await session.execute(stmt)
+            blocked_user = result.scalar_one_or_none()
+            break
+
+        if blocked_user:
+            logger.warning(
+                "BLOCKED account attempted attendance: student=%s", student_id,
+            )
+            from app.core.errors import AttendanceErrorCode
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail={
+                    "error_code": AttendanceErrorCode.ACCOUNT_BLOCKED,
+                    "message": "Your account has been suspended. Please contact administration.",
+                },
+            )
 
     async def check_for_duplicates(self, student_id: str, session_id: str) -> None:
         """
@@ -243,29 +243,7 @@ class AttendanceService:
             # 1. Persistent Audit (Historical Record)
             record_id = await self.attendance_repo.create_attendance_record(attendance_data)
 
-            # 2. REACTIVE MAGIC SYNC (v3.1)
-            # Update the ActiveSessions collection to trigger real-time UI updates on SmartBoard/Mobile
-
-            session_id = session["id"]
-            reactive_ref = (
-                firestore_db.collection("ActiveSessions")
-                .document(session_id)
-                .collection("attendees")
-                .document(student_id)
-            )
-
-            # Lightweight reactive payload
-            await reactive_ref.set(
-                {
-                    "student_id": student_id,
-                    "studentId": student_id,
-                    "status": "PRESENT",
-                    "timestamp": FS_TIMESTAMP,
-                    "trust_score": trust_result["score"],
-                    "device_id": device_fid,
-                },
-                merge=True,
-            )
+            # 2. Real-time notification via WebSocket (handled by caller)
 
         return {
             "id": record_id,

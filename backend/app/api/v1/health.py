@@ -54,7 +54,7 @@ def liveness_check():
 async def readiness_check(response: Response):
     """
     Readiness check to ensure dependencies are fully operational.
-    Checks Firestore and Redis connectivity.
+    Checks Redis connectivity.
     """
     status_redis = "down"
 
@@ -76,6 +76,49 @@ async def readiness_check(response: Response):
     return {
         "status": "ready" if is_ready else "not_ready",
         "dependencies": {"redis": status_redis},
+        "timestamp": datetime.now(UTC).isoformat(),
+    }
+
+
+@router.get("/ws/status")
+async def ws_status():
+    """WebSocket health with connected clients, active rooms, and heartbeat stats."""
+    from app.services.system.websocket_manager import manager
+
+    rooms_info = {}
+    board_count = 0
+    attendance_count = 0
+    section_count = 0
+    faculty_count = 0
+    user_count = 0
+
+    for room_id, sockets in manager.rooms.items():
+        client_count = len(sockets)
+        if room_id.startswith("board:"):
+            board_count += client_count
+        elif room_id.startswith("attendance:"):
+            attendance_count += client_count
+        elif room_id.startswith("section:"):
+            section_count += client_count
+        elif room_id.startswith("faculty:"):
+            faculty_count += client_count
+        elif room_id.startswith("user:"):
+            user_count += client_count
+        rooms_info[room_id] = client_count
+
+    return {
+        "status": "ok",
+        "instance_id": manager.WS_INSTANCE_ID,
+        "sockets_connected": manager.socket_count(),
+        "rooms_active": manager.room_count(),
+        "rooms": rooms_info,
+        "breakdown": {
+            "boards": board_count,
+            "attendance": attendance_count,
+            "sections": section_count,
+            "faculty": faculty_count,
+            "users": user_count,
+        },
         "timestamp": datetime.now(UTC).isoformat(),
     }
 

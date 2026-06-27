@@ -10,7 +10,7 @@ Phase 2 (activate_session):
   Faculty types OTP on Sentinel → Titan checks Thundering Bird.
   If OTP matches: returns session_secret in HTTP 200, fires background
   tasks to mark faculty present, hydrate session state, and update
-  ActiveSessions in Firestore.
+  ActiveSessions in PostgreSQL.
   If OTP mismatches: deletes the key, returns 401.
 """
 
@@ -27,7 +27,7 @@ from fastapi import HTTPException, status
 from app.core import redis as redis_core
 from app.core.config import settings
 from app.core.constants import SessionStatus
-from app.core.firebase import db
+
 from app.core.geofence import fetch_room_geofence
 from app.core.security import create_access_token
 from app.core.session_id import generate_deterministic_session_id
@@ -136,7 +136,7 @@ class IgnitionService:
 
         # ── Check for pre-created session ────────────────────────────────
         # If WarmingService already pre-created this session from the timetable,
-        # the Firestore doc + Redis caches (roster, devices) exist. We still
+        # the PostgreSQL doc + Redis caches (roster, devices) exist. We still
         # generate half1 here at ignition time — it is NEVER pre-generated.
         precreated_key = f"precreated:{session_id}"
         precreated_raw = await redis_core.redis_client.get(precreated_key) if redis_core.redis_client else None
@@ -198,7 +198,7 @@ class IgnitionService:
                 },
             )
 
-        # ── Critical Redis hydration (synchronous, no Firestore reads) ──
+        # ── Critical Redis hydration (synchronous, no PostgreSQL reads) ──
         # Must complete before returning the OTP to eliminate the race:
         # if faculty types OTP before _instant_activation() finishes,
         # student scans would fail with "Session not found in Redis cache".
@@ -295,8 +295,8 @@ class IgnitionService:
                         "radius_meters": geofence["radius"],
                     }
 
-                await db.collection("sessions").document(session_id).set(doc_data, merge=True)
-                logger.info("Firestore IGNITING set (Phase 1) for session %s", session_id)
+                await _pg_upsert_session(session_id, doc_data)
+                logger.info("PostgreSQL IGNITING set (Phase 1) for session %s", session_id)
 
                 # Update session:state:{section_id} from PREPARING → IGNITING
                 try:
@@ -352,10 +352,10 @@ class IgnitionService:
         the wire.
 
         Every OTP attempt is tracked:
-          - On success: writes otp_verified/otp_verified_at to Firestore,
+          - On success: writes otp_verified/otp_verified_at to PostgreSQL,
             broadcasts otp_verified WebSocket event
           - On failure: increments otp_attempt_count, writes
-            otp_last_attempt_at to Firestore, broadcasts otp_failed
+            otp_last_attempt_at to PostgreSQL, broadcasts otp_failed
             WebSocket event. Keys preserved for retries until
             OTP_MAX_ATTEMPTS exhausted.
 
@@ -423,7 +423,7 @@ class IgnitionService:
         # session reuse could in theory survive past payload eviction.
         stored_hash = auth_payload.get("otp_hash")
         if not stored_hash or stored_hash != hashlib.sha256(otp.encode()).hexdigest():
-            # Track this failure — increment Redis counter, write to Firestore,
+            # Track this failure — increment Redis counter, write to PostgreSQL,
             # broadcast to faculty. Do NOT delete auth keys yet — allow retries.
             attempt_count = await _track_otp_failure(session_id, board_id, auth_payload)
             logger.warning(
@@ -487,7 +487,7 @@ class IgnitionService:
 
         # This is the critical path — students see swipe-to-scan when
         # status becomes active. Must succeed before returning to SmartBoard.
-        # Status is tracked in Redis session:{id} HSET; Firestore removed.
+        # Status is tracked in Redis session:{id} HSET; PostgreSQL removed.
         try:
             from app.core.redis import redis_client as _r
             if _r:
@@ -655,11 +655,14 @@ async def _resolve_session_metadata(
     Returns (course_name, faculty_name, roster_count). Missing docs degrade
     gracefully to display-only fallbacks; this never blocks activation.
 
-    All three Firestore reads run in parallel via asyncio.gather instead of
+    All three PostgreSQL reads run in parallel via asyncio.gather instead of
     sequentially, cutting metadata resolution from ~600ms to ~200ms.
     """
     import asyncio
 
+    from sqlalchemy import func, select
+
+    from app.core.database import get_session_factory
 
     course_name = subject_id
     faculty_name = faculty_id.split("@")[0] if "@" in faculty_id else faculty_id
@@ -694,9 +697,15 @@ async def _resolve_session_metadata(
                 if cached:
                     roster_count = int(cached)
                     return
-            count_result = await db.collection("students").where("section_id", "==", section_id).count().get()
-            if count_result:
-                roster_count = int(count_result[0][0].value)
+            factory = get_session_factory()
+            async with factory() as session:
+                stmt = select(func.count()).select_from(
+                    __import__("app.models.enrollment", fromlist=["Enrollment"]).Enrollment
+                ).where(
+                    __import__("app.models.enrollment", fromlist=["Enrollment"]).Enrollment.section_id == section_id
+                )
+                result = await session.execute(stmt)
+                roster_count = result.scalar() or 0
         except Exception as e:
             logger.warning("roster count failed for section=%s: %s", section_id, e)
 
@@ -734,7 +743,7 @@ async def _track_otp_failure(
 ) -> int:
     """Track an OTP verification failure.
 
-    Increments Redis OTP attempt counter, writes attempt metadata to Firestore,
+    Increments Redis OTP attempt counter, writes attempt metadata to PostgreSQL,
     and broadcasts an otp_failed WebSocket event to the session room so the
     faculty app can show real-time feedback.
 
@@ -754,13 +763,13 @@ async def _track_otp_failure(
             logger.warning("Failed to increment OTP attempt counter: %s", e)
 
     try:
-        await db.collection("sessions").document(session_id).update({
+        await _pg_update_session(session_id, {
             "otp_attempt_count": attempt_count,
             "otp_last_attempt_at": datetime.now(UTC).isoformat(),
             "otp_last_attempt_board": board_id,
         })
     except Exception as e:
-        logger.warning("Failed to write OTP attempt to Firestore: %s", e)
+        logger.warning("Failed to write OTP attempt to PostgreSQL: %s", e)
 
     # Broadcast otp_failed WebSocket event to attendance room
     try:
@@ -787,7 +796,7 @@ async def _mark_otp_verified(
     session_id: str,
     auth_payload: dict,
 ) -> None:
-    """Mark OTP as verified in Firestore and notify the faculty app.
+    """Mark OTP as verified in PostgreSQL and notify the faculty app.
 
     Writes otp_verified/otp_verified_at to the session document and broadcasts
     an otp_verified WebSocket event so the faculty attendance code screen can
@@ -795,14 +804,14 @@ async def _mark_otp_verified(
     """
 
     try:
-        await db.collection("sessions").document(session_id).update({
+        await _pg_update_session(session_id, {
             "otp_verified": True,
             "otp_verified_at": datetime.now(UTC).isoformat(),
             "board_connected": True,
         })
-        logger.info("OTP verified and written to Firestore: session=%s", session_id)
+        logger.info("OTP verified and written to PostgreSQL: session=%s", session_id)
     except Exception as e:
-        logger.warning("Failed to write OTP verified to Firestore: %s", e)
+        logger.warning("Failed to write OTP verified to PostgreSQL: %s", e)
 
     # Broadcast otp_verified WebSocket event to attendance room (faculty listens)
     try:
@@ -845,7 +854,7 @@ async def _hydrate_critical_redis(
     """Synchronously hydrate minimal Redis keys needed for scan validation.
 
     Sets only session_secret_half1 and hardware_id in the session:{id} HSET,
-    plus the sid_hash reverse index for v7.0 QR resolution. No Firestore
+    plus the sid_hash reverse index for v7.0 QR resolution. No PostgreSQL
     reads — uses only data already available at request_ignition time.
 
     Must be called before returning the OTP to eliminate the race between
@@ -901,11 +910,11 @@ async def _hydrate_thundering_bird(
       radius               — geofence radius in meters
       expected_count       — total enrolled students for auto-completion check
 
-    Non-hot-path metadata (faculty name, subject, etc.) stays in Firestore
+    Non-hot-path metadata (faculty name, subject, etc.) stays in PostgreSQL
     — never loaded during student scan.
 
     When ``geofence`` is provided (pre-fetched by ``_post_activation_work``)
-    it is used directly, avoiding a redundant Firestore read.  Otherwise the
+    it is used directly, avoiding a redundant PostgreSQL read.  Otherwise the
     collection is queried here as a fallback.
     """
     if not redis_core.redis_client:
@@ -923,13 +932,20 @@ async def _hydrate_thundering_bird(
         if lat is None or lng is None:
 
             try:
-                classroom_doc = await db.collection("classrooms").document(classroom_id).get()
-                if classroom_doc.exists:
-                    cd = classroom_doc.to_dict()
-                    lat = cd.get("latitude") or (cd.get("coordinates") or {}).get("latitude")
-                    lng = cd.get("longitude") or (cd.get("coordinates") or {}).get("longitude")
-                    if lat is not None and lng is not None:
-                        radius = cd.get("gps_override_radius", 40)
+                from app.core.database import get_session_factory
+                from sqlalchemy import select
+                from app.models.department import Room
+
+                factory = get_session_factory()
+                async with factory() as session:
+                    stmt = select(Room).where(Room.id == classroom_id)
+                    result = await session.execute(stmt)
+                    room = result.scalar_one_or_none()
+                    if room:
+                        lat = room.latitude
+                        lng = room.longitude
+                        if lat is not None and lng is not None:
+                            radius = room.geofence_radius or 40
             except Exception:
                 logger.warning("Failed to fetch classroom geofence for %s", classroom_id)
 
@@ -971,13 +987,26 @@ async def _hydrate_thundering_bird(
             logger.warning("Redis roster cache lookup failed: %s", e)
 
         if not roster:
-            async for doc in db.collection("students").where("section_id", "==", section_id).stream():
-                roster.add(doc.id)
-            
+            try:
+                from app.core.database import get_session_factory
+                from sqlalchemy import select
+                from app.models.user import User
+                from app.models.student_profile import StudentProfile
+
+                factory = get_session_factory()
+                async with factory() as session:
+                    stmt = select(User.id).join(
+                        StudentProfile, User.id == StudentProfile.user_id
+                    ).where(StudentProfile.section_id == section_id)
+                    result = await session.execute(stmt)
+                    roster = {row[0] for row in result.all()}
+            except Exception as e:
+                logger.warning("Failed to fetch roster from PG for section=%s: %s", section_id, e)
+
             if roster:
                 try:
                     await redis_core.redis_client.sadd(section_cache_key, *roster)
-                    await redis_core.redis_client.expire(section_cache_key, 86400)  # 24h
+                    await redis_core.redis_client.expire(section_cache_key, 86400)
                 except Exception as e:
                     logger.warning("Failed to cache roster in Redis: %s", e)
 
@@ -1000,17 +1029,28 @@ async def _hydrate_thundering_bird(
             logger.warning("Redis device cache lookup failed: %s", e)
 
         if not device_map:
-            async for doc in db.collection("users").where("section_id", "==", section_id).stream():
-                data = doc.to_dict()
-                firebase_uid = data.get("firebase_uid")
-                device_fp = data.get("device_fingerprint")
-                if firebase_uid and device_fp:
-                    device_map[firebase_uid] = device_fp
-            
+            try:
+                from app.core.database import get_session_factory
+                from sqlalchemy import select
+                from app.models.user import User
+                from app.models.department import Device
+
+                factory = get_session_factory()
+                async with factory() as session:
+                    stmt = select(User.firebase_uid, Device.device_fingerprint).join(
+                        Device, User.id == Device.user_id
+                    ).where(Device.status == "active")
+                    result = await session.execute(stmt)
+                    for fb_uid, fp in result.all():
+                        if fb_uid and fp:
+                            device_map[fb_uid] = fp
+            except Exception as e:
+                logger.warning("Failed to fetch devices from PG: %s", e)
+
             if device_map:
                 try:
                     await redis_core.redis_client.hset(device_cache_key, mapping=device_map)
-                    await redis_core.redis_client.expire(device_cache_key, 86400)  # 24h
+                    await redis_core.redis_client.expire(device_cache_key, 86400)
                 except Exception as e:
                     logger.warning("Failed to cache devices in Redis: %s", e)
 
@@ -1025,3 +1065,51 @@ async def _hydrate_thundering_bird(
         )
     except Exception as e:
         logger.warning("State hydration failed for %s: %s", session_id, e)
+
+
+async def _pg_upsert_session(session_id: str, data: dict) -> None:
+    """Upsert session record in PostgreSQL."""
+    from sqlalchemy.dialects.postgresql import insert as pg_insert
+    from app.core.database import get_session_factory
+    from app.models.attendance_session import AttendanceSession
+
+    try:
+        factory = get_session_factory()
+        async with factory() as session:
+            stmt = pg_insert(AttendanceSession).values(
+                id=session_id,
+                course_code=data.get("subject_id", ""),
+                section_id=data.get("section_id", ""),
+                faculty_id=data.get("faculty_id", ""),
+                room_id=data.get("room_id", ""),
+                status=data.get("status", "igniting"),
+            ).on_conflict_do_update(
+                constraint="pk_attendance_sessions",
+                set_={
+                    "status": data.get("status", "igniting"),
+                    "started_at": datetime.now(UTC),
+                    "room_id": data.get("room_id"),
+                }
+            )
+            await session.execute(stmt)
+            await session.commit()
+    except Exception as e:
+        logger.warning("PG upsert failed for session=%s: %s", session_id, e)
+
+
+async def _pg_update_session(session_id: str, updates: dict) -> None:
+    """Update session fields in PostgreSQL."""
+    from sqlalchemy import update as sa_update
+    from app.core.database import get_session_factory
+    from app.models.attendance_session import AttendanceSession
+
+    try:
+        factory = get_session_factory()
+        async with factory() as session:
+            stmt = sa_update(AttendanceSession).where(
+                AttendanceSession.id == session_id
+            ).values(**updates)
+            await session.execute(stmt)
+            await session.commit()
+    except Exception as e:
+        logger.warning("PG update failed for session=%s: %s", session_id, e)

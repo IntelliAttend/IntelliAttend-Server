@@ -14,7 +14,7 @@ The SmartBoard system uses a **two-phase model**:
 The board calls the backend server **only** for OTP-based registration. After that, the server is no longer involved in the board's operation.
 
 ### Phase 2: Firebase Real-Time Sync (Ongoing)
-The board sets up **Firestore real-time listeners** directly. No more REST calls to the server for schedule, sessions, or attendance data.
+The board sets up **WebSocket real-time connections** directly. No more polling — real-time updates via WebSocket for schedule, sessions, or attendance data.
 
 ```
 ┌──────────────────┐     ┌──────────┐     ┌──────────────────┐

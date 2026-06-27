@@ -5,7 +5,7 @@ Faculty API routes - complete implementation for Phase 2
 import logging
 from datetime import UTC, datetime
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
+from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, UploadFile, status
 
 from app.core.config import settings
 from app.core.constants import SessionStatus
@@ -519,6 +519,273 @@ async def assign_adhoc_class(
         status_code=status.HTTP_501_NOT_IMPLEMENTED,
         detail={"error": "not_implemented", "message": "This endpoint has not been migrated to PostgreSQL yet"},
     )
+
+
+# ═══════════════════════════════════════════════════════════════════════
+# FACULTY SELF-SERVICE: RESOURCES
+# ═══════════════════════════════════════════════════════════════════════
+
+
+@router.get("/resources", response_model=list[dict])
+async def faculty_list_resources(
+    scope: str = "faculty_private",
+    current_user: UserProfile = Depends(role_checker(["faculty", "admin", "super_admin"])),
+):
+    from app.services.resource_service import list_faculty_resources
+    return await list_faculty_resources(
+        faculty_id=current_user.id, scope=scope,
+    )
+
+
+@router.get("/college-resources", response_model=list[dict])
+async def faculty_list_college_resources(
+    current_user: UserProfile = Depends(role_checker(["faculty", "admin", "super_admin"])),
+):
+    from app.services.resource_service import list_college_resources
+    return await list_college_resources(
+        institution_id=current_user.institution_id or "",
+    )
+
+
+@router.post("/resources/upload")
+async def faculty_upload_resource(
+    file: UploadFile = File(...),
+    scope: str = "college_shared",
+    allowed_sections: str | None = None,
+    current_user: UserProfile = Depends(role_checker(["faculty", "admin", "super_admin"])),
+):
+    from app.services.resource_service import upload_resource
+
+    file_data = await file.read()
+    if not file_data:
+        raise HTTPException(status_code=400, detail="Empty file")
+
+    sections = None
+    if allowed_sections:
+        sections = [s.strip() for s in allowed_sections.split(",") if s.strip()]
+
+    result = await upload_resource(
+        institution_id=current_user.institution_id or "",
+        faculty_id=current_user.id,
+        file_data=file_data,
+        file_name=file.filename or "unnamed",
+        mime_type=file.content_type or "application/octet-stream",
+        scope=scope,
+        allowed_sections=sections,
+    )
+    if not result.get("success"):
+        raise HTTPException(status_code=400, detail=result.get("error", "Upload failed"))
+    return result
+
+
+@router.get("/resources/{resource_id}/presigned-url")
+async def faculty_resource_presigned_url(
+    resource_id: str,
+    current_user: UserProfile = Depends(role_checker(["faculty", "admin", "super_admin"])),
+):
+    from app.services.resource_service import get_presigned_url_for_resource
+    result = await get_presigned_url_for_resource(
+        resource_id=resource_id, faculty_id=current_user.id,
+    )
+    if not result.get("success"):
+        raise HTTPException(status_code=403 if result.get("error") == "ACCESS_DENIED" else 404, detail=result.get("error"))
+    return result
+
+
+@router.delete("/resources/{resource_id}")
+async def faculty_delete_resource(
+    resource_id: str,
+    current_user: UserProfile = Depends(role_checker(["faculty", "admin", "super_admin"])),
+):
+    from app.services.resource_service import deactivate_resource
+    result = await deactivate_resource(
+        resource_id=resource_id, faculty_id=current_user.id,
+    )
+    if not result.get("success"):
+        raise HTTPException(status_code=404, detail=result.get("error"))
+    return result
+
+
+@router.post("/resources/{resource_id}/push-to-session")
+async def faculty_push_to_session(
+    resource_id: str,
+    body: dict,
+    current_user: UserProfile = Depends(role_checker(["faculty", "admin", "super_admin"])),
+):
+    session_id = body.get("session_id")
+    if not session_id:
+        raise HTTPException(status_code=400, detail="session_id required")
+    from app.services.resource_service import push_resource_to_session
+    result = await push_resource_to_session(
+        resource_id=resource_id, session_id=session_id, faculty_id=current_user.id,
+    )
+    if not result.get("success"):
+        raise HTTPException(status_code=400, detail=result.get("error"))
+    return result
+
+
+@router.post("/resources/{resource_id}/push-to-section")
+async def faculty_push_to_section(
+    resource_id: str,
+    body: dict,
+    current_user: UserProfile = Depends(role_checker(["faculty", "admin", "super_admin"])),
+):
+    section_id = body.get("section_id")
+    if not section_id:
+        raise HTTPException(status_code=400, detail="section_id required")
+    from app.services.resource_service import push_resource_to_section
+    result = await push_resource_to_section(
+        resource_id=resource_id, section_id=section_id, faculty_id=current_user.id,
+    )
+    if not result.get("success"):
+        raise HTTPException(status_code=400, detail=result.get("error"))
+    return result
+
+
+# ═══════════════════════════════════════════════════════════════════════
+# FACULTY SELF-SERVICE: TIMETABLE
+# ═══════════════════════════════════════════════════════════════════════
+
+
+@router.get("/timetable")
+async def faculty_timetable(
+    week_start: str | None = None,
+    current_user: UserProfile = Depends(role_checker(["faculty", "admin", "super_admin"])),
+):
+    from datetime import date, timedelta
+    from app.models.enrollment import TimetableSlot
+    from app.core.database import get_session_factory
+    from sqlalchemy import select
+
+    if week_start:
+        try:
+            start = date.fromisoformat(week_start)
+        except ValueError:
+            raise HTTPException(status_code=400, detail="Invalid date format, use YYYY-MM-DD")
+    else:
+        today = date.today()
+        start = today - timedelta(days=today.weekday())
+
+    end = start + timedelta(days=6)
+    day_numbers = []
+    d = start
+    while d <= end:
+        day_numbers.append(d.isoweekday())
+        d += timedelta(days=1)
+
+    factory = get_session_factory()
+    async with factory() as session:
+        stmt = select(TimetableSlot).where(
+            TimetableSlot.faculty_id == current_user.id,
+            TimetableSlot.day_of_week.in_(day_numbers),
+        ).order_by(TimetableSlot.day_of_week, TimetableSlot.start_time)
+
+        result = await session.execute(stmt)
+        slots = result.scalars().all()
+
+    return [
+        {
+            "id": s.id,
+            "course_code": s.course_code,
+            "section_id": s.section_id,
+            "room_id": s.room_id,
+            "day_of_week": s.day_of_week,
+            "start_time": s.start_time.isoformat() if s.start_time else None,
+            "end_time": s.end_time.isoformat() if s.end_time else None,
+            "slot_type": s.slot_type,
+        }
+        for s in slots
+    ]
+
+
+@router.get("/attendance-summary/{session_id}")
+async def faculty_attendance_summary(
+    session_id: str,
+    current_user: UserProfile = Depends(role_checker(["faculty", "admin", "super_admin"])),
+):
+    from sqlalchemy import func, select
+    from app.core.database import get_session_factory
+    from app.models.attendance_session import AttendanceRecord, AttendanceSession
+
+    factory = get_session_factory()
+    async with factory() as session:
+        s_result = await session.execute(
+            select(AttendanceSession).where(AttendanceSession.id == session_id)
+        )
+        attn_session = s_result.scalar_one_or_none()
+        if not attn_session:
+            raise HTTPException(status_code=404, detail="Session not found")
+        if attn_session.faculty_id != current_user.id:
+            role = getattr(current_user, "role", "")
+            if role not in ("admin", "super_admin"):
+                raise HTTPException(status_code=403, detail="Not your session")
+
+        records = await session.execute(
+            select(
+                AttendanceRecord.student_id,
+                AttendanceRecord.status,
+                AttendanceRecord.scanned_at,
+            ).where(
+                AttendanceRecord.session_id == session_id,
+            ).order_by(AttendanceRecord.student_id)
+        )
+        rows = records.all()
+
+    return {
+        "session_id": session_id,
+        "course_code": attn_session.course_code,
+        "section_id": attn_session.section_id,
+        "total_students": len(rows),
+        "present": sum(1 for r in rows if r.status == "present"),
+        "absent": sum(1 for r in rows if r.status != "present"),
+        "records": [
+            {"student_id": r.student_id, "status": r.status, "scanned_at": r.scanned_at.isoformat() if r.scanned_at else None}
+            for r in rows
+        ],
+    }
+
+
+@router.get("/sessions/history")
+async def faculty_session_history(
+    limit: int = 50,
+    offset: int = 0,
+    current_user: UserProfile = Depends(role_checker(["faculty", "admin", "super_admin"])),
+):
+    from sqlalchemy import func, select
+    from app.core.database import get_session_factory
+    from app.models.attendance_session import AttendanceRecord, AttendanceSession
+
+    factory = get_session_factory()
+    async with factory() as session:
+        count_stmt = select(func.count(AttendanceSession.id)).where(
+            AttendanceSession.faculty_id == current_user.id,
+        )
+        count_result = await session.execute(count_stmt)
+        total = count_result.scalar() or 0
+
+        stmt = select(AttendanceSession).where(
+            AttendanceSession.faculty_id == current_user.id,
+        ).order_by(AttendanceSession.created_at.desc()).offset(offset).limit(limit)
+
+        result = await session.execute(stmt)
+        sessions = result.scalars().all()
+
+    return {
+        "total": total,
+        "sessions": [
+            {
+                "id": s.id,
+                "course_code": s.course_code,
+                "section_id": s.section_id,
+                "status": s.status,
+                "session_type": s.session_type,
+                "started_at": s.started_at.isoformat() if s.started_at else None,
+                "ended_at": s.ended_at.isoformat() if s.ended_at else None,
+                "created_at": s.created_at.isoformat() if s.created_at else None,
+            }
+            for s in sessions
+        ],
+    }
 
 
 @router.post("/attendance/notify-students")

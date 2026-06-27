@@ -1,5 +1,5 @@
 """
-BoardAttendanceWorker — Deferred Firestore writer for SmartBoard live scans.
+BoardAttendanceWorker — Deferred PostgreSQL writer for SmartBoard live scans.
 
 Architecture
 ------------

@@ -297,7 +297,7 @@ except Exception:
     pass
 ```
 
-This is a ~1ms Redis read — zero Firestore cost.
+This is a ~1ms Redis read — zero database cost.
 
 ---
 
@@ -324,7 +324,7 @@ Faculty sends:
 The server processes the message through `FacultyManualAttendanceService.mark_manual()`:
 
 ```
-Faculty WS                     Server                          Firestore
+Faculty WS                     Server                          PostgreSQL
    │                              │                               │
    │  {"type":"mark_attendance",   │                               │
    │   "student_id":"john..."}     │                               │

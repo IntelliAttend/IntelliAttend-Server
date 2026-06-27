@@ -39,7 +39,7 @@ This file is the working contract for the core classroom attendance workflow. It
 - Signature: full HMAC-SHA256 hex digest.
 - Validity: current backend tolerance is `TOKEN_VALIDITY_SECONDS + GRACE_PERIOD_SECONDS`.
 
-## Client-Safe Firestore Projection Plan
+## Client-Safe PostgreSQL Projection Plan
 
 Backend-only canonical collections:
 

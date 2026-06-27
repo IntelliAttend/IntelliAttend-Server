@@ -1,6 +1,6 @@
-# IntelliAttend Backend - FastAPI + Firestore
+# IntelliAttend Backend - FastAPI + PostgreSQL
 
-Production-ready FastAPI backend with Repository Pattern, RBAC, and async Firestore.
+Production-ready FastAPI backend with Repository Pattern, RBAC, and async PostgreSQL.
 
 ---
 
@@ -13,7 +13,7 @@ app/
 ├── api/v1/              # API Routes with RBAC
 ├── api/v2/              # API v2 routes
 ├── core/                # Config, Firebase, Security (JWT + RBAC + Firebase Auth)
-├── repositories/        # Data Access Layer (Firestore)
+├── repositories/        # Data Access Layer (PostgreSQL)
 ├── services/            # Business Logic
 │   ├── auth/            # Auth services
 │   ├── attendance/      # Attendance services
@@ -28,7 +28,7 @@ app/
 ```
 
 **Key Principles:**
-- ✅ Repository Pattern (no direct Firestore in services)
+- ✅ Repository Pattern (no direct DB access in services)
 - ✅ Dependency Injection (FastAPI Depends)
 - ✅ RBAC (role_checker dependencies)
 - ✅ Firebase Auth + Custom JWT (dual auth paths)
@@ -40,7 +40,7 @@ app/
 ## Prerequisites
 
 - Python 3.11+
-- Firebase Project with Firestore enabled
+- PostgreSQL database + Firebase Auth
 - Service Account Key (JSON)
 
 ---
@@ -83,13 +83,13 @@ JWT_EXPIRES_IN=3600
 DEBUG=true
 ```
 
-### 4. Create Firestore Indexes
+### 4. Run Database Migrations
 
 ```bash
 # Automated index creation
-python scripts/create_firestore_indexes.py
+alembic upgrade head
 
-# OR manually via Firebase Console → Firestore → Indexes
+# Ensure PostgreSQL is running and alembic migrations are applied
 ```
 
 **Required Composite Indexes:**
@@ -123,7 +123,7 @@ Server starts at: `http://localhost:8000`
 **All database access goes through repositories:**
 
 ```python
-# ❌ BAD: Direct Firestore access in services
+# ❌ BAD: Direct DB access in services
 from app.core.firebase import db
 doc = await db.collection('users').document(id).get()
 
@@ -220,7 +220,7 @@ backend/
 │   ├── api/v2/                 # API v2 routes
 │   ├── core/
 │   │   ├── config.py           # Settings (JWT, Firebase, Redis)
-│   │   ├── firebase.py         # Firestore + Firebase Auth Admin SDK
+│   │   ├── firebase.py         # Firebase Auth Admin SDK
 │   │   └── security.py         # JWT + RBAC + Firebase token verification
 │   ├── repositories/           # Data Access Layer
 │   │   ├── base_repository.py
@@ -257,7 +257,7 @@ backend/
 ### 1. Async/Await Everywhere
 
 ```python
-# All Firestore operations are async
+# All database operations are async
 user = await user_repo.get_by_id(user_id)
 await attendance_repo.create_attendance_record(data)
 ```
@@ -339,7 +339,7 @@ mypy app/
 # Run dev server with auto-reload
 uvicorn main:app --reload
 
-# Check Firestore connection
+# Check database connection
 python -c "from app.core.firebase import db; print('✅ Connected' if db else '❌ Failed')"
 ```
 
@@ -351,10 +351,10 @@ python -c "from app.core.firebase import db; print('✅ Connected' if db else '�
 
 **What Changed:**
 - ❌ Removed: SQLAlchemy, Alembic, PostgreSQL/MySQL
-- ✅ Added: Firestore AsyncClient, Repository Pattern
+- ✅ Added: PostgreSQL async client, Repository Pattern
 
 **Key Differences:**
-- No SQL queries → Use Firestore queries
+- PostgreSQL queries via SQLAlchemy
 - No joins → Denormalize data
 - No migrations → Schema-less (validate in code)
 - Async required → All database calls use `await`

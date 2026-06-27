@@ -77,7 +77,10 @@ def setup_logging():
 
     if log_file:
         try:
-            file_handler = logging.FileHandler(log_file)
+            from logging.handlers import TimedRotatingFileHandler
+            file_handler = TimedRotatingFileHandler(
+                log_file, when="midnight", interval=1, backupCount=14, utc=True,
+            )
             file_handler.addFilter(trace_filter)
             file_handler.setFormatter(formatter)
             root_logger.addHandler(file_handler)

@@ -62,3 +62,25 @@ async def delete_slot(
         return {"message": "Timetable slot deleted"}
     except ValueError as e:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e))
+
+
+@router.post("/{slot_id}/override", status_code=status.HTTP_201_CREATED)
+async def create_override(
+    slot_id: str,
+    body: schemas.TimetableOverrideRequest,
+    ctx: ClearanceContext = Depends(verify_clearance_axis(
+        required_axis=["academic", "infra"],
+        required_scopes=["timetable:write"],
+        min_clearance=2,
+    )),
+):
+    try:
+        await TimetableService.create_or_update_override(
+            slot_id=slot_id,
+            date_str=body.date,
+            faculty_id=body.faculty_id,
+            room_id=body.room_id,
+        )
+        return {"message": "Ad-hoc override created/updated"}
+    except Exception as e:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))

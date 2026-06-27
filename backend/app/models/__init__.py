@@ -12,6 +12,7 @@ from app.models.department import Course, Department, Device, Program, Room, Sec
 from app.models.device_token import DeviceToken
 from app.models.enrollment import Enrollment, TimetableSlot
 from app.models.faculty_profile import FacultyProfile
+from app.models.resource import Resource
 from app.models.institution import Institution
 from app.models.notification import StoredNotification
 from app.models.notification_audience import NotificationAudience, NotificationAudienceMember
@@ -30,4 +31,5 @@ __all__ = [
     "NotificationMaster", "NotificationDelivery", "NotificationPreference",
     "NotificationAudience", "NotificationAudienceMember", "NotificationMetric",
     "DeviceToken",
+    "Resource",
 ]

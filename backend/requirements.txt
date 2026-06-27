@@ -3,7 +3,7 @@ fastapi>=0.104.0
 uvicorn[standard]>=0.24.0
 python-multipart>=0.0.6
 
-# Firebase Admin SDK (Auth only — Firestore is not used)
+# Firebase Admin SDK (Auth only)
 firebase-admin>=6.2.0
 
 # Data Validation

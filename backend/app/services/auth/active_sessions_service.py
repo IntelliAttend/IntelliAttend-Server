@@ -1,6 +1,5 @@
 """
 ActiveSessions Service — Redis source of truth for session metadata.
-Firestore removed in Phase 3 migration.
 
 Redis keys owned by this service:
   - session_secret:{id}    TOTP crypto key for validation path

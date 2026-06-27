@@ -256,6 +256,37 @@ services:
           cpus: '0.5'
           memory: 256M
 
+  # ── HTTPS Reverse Proxy (Caddy — auto TLS via Let's Encrypt) ────────────
+  caddy:
+    image: caddy:2-alpine
+    container_name: titan-caddy-prod
+    restart: always
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    environment:
+      - CADDY_DOMAIN=${CADDY_DOMAIN:-}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+      - ./backend/logs:/data/logs
+    depends_on:
+      - spatial-auth-backend
+    networks:
+      - intelliattend-prod-net
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    deploy:
+      resources:
+        limits:
+          cpus: '0.25'
+          memory: 128M
+
 networks:
   intelliattend-prod-net:
     driver: bridge
@@ -266,3 +297,5 @@ volumes:
   loki_data:
   grafana_data:
   prometheus_data:
+  caddy_data:
+  caddy_config:
