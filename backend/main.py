@@ -363,6 +363,7 @@ from app.modules.settings.router import router as v2_settings_router
 from app.modules.students.router import router as v2_students_router
 from app.modules.subjects.router import router as v2_subjects_router
 from app.modules.timetable.router import router as v2_timetable_router
+from app.modules.user_notifications.router import router as v2_user_notifications_router
 
 
 # Phase 4.2: Zero-Cold-Start Health Heartbeat
@@ -418,6 +419,7 @@ app.include_router(v2_settings_router, prefix="/api", tags=["V2 Admin: Settings"
 app.include_router(v2_students_router, prefix="/api", tags=["V2 Admin: Students"])
 app.include_router(v2_subjects_router, prefix="/api", tags=["V2 Admin: Subjects"])
 app.include_router(v2_timetable_router, prefix="/api", tags=["V2 Admin: Timetable"])
+app.include_router(v2_user_notifications_router, prefix="/api", tags=["V2 Admin: User Notifications"])
 
 
 @app.get("/", tags=["Root"])
