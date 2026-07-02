@@ -145,6 +145,7 @@ class FacultyCohortV2(BaseModel):
     section_name: str
     course_code: str
     course_name: str
+    short_name: str | None = None
     academic_year: str | None = None
     semester: str | None = None
 

@@ -50,6 +50,7 @@ class Course(Base):
     code: Mapped[str] = mapped_column(String(20), primary_key=True)
     institution_id: Mapped[str] = mapped_column(String(20), ForeignKey("institutions.id", ondelete="CASCADE"), nullable=True)
     name: Mapped[str] = mapped_column(String(150), nullable=False)
+    short_name: Mapped[str] = mapped_column(String(20), nullable=True)
     department_id: Mapped[str] = mapped_column(String(20), ForeignKey("departments.id", ondelete="SET NULL"), nullable=True)
     credits: Mapped[int] = mapped_column(nullable=True)
     deleted_at: Mapped[datetime] = mapped_column(nullable=True)
@@ -64,6 +65,7 @@ class Room(Base):
 
     id: Mapped[str] = mapped_column(String(50), primary_key=True)
     institution_id: Mapped[str] = mapped_column(String(20), ForeignKey("institutions.id", ondelete="CASCADE"), nullable=True)
+    department_id: Mapped[str] = mapped_column(String(20), ForeignKey("departments.id", ondelete="SET NULL"), nullable=True)
     room_number: Mapped[str] = mapped_column(String(20), nullable=False)
     building: Mapped[str] = mapped_column(String(50), nullable=True)
     floor: Mapped[str] = mapped_column(String(20), nullable=True)
