@@ -5,7 +5,7 @@ Faculty API routes - complete implementation for Phase 2
 import logging
 from datetime import UTC, datetime
 
-from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, UploadFile, status
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, UploadFile, status
 
 from app.core.config import settings
 from app.core.constants import SessionStatus
@@ -289,6 +289,18 @@ async def start_session(
             },
         )
 
+    # Validate time window: reject session start during breaks or outside slot time
+    from app.api.v1.session import _is_slot_current
+    if not await _is_slot_current(session_data.slot_id):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail={
+                "error_code": "SLOT_NOT_CURRENT",
+                "message": "Cannot start session: the timetable slot is not currently active. "
+                           "Sessions can only be started within the scheduled time window.",
+            },
+        )
+
     from app.services.auth.ignition_service import IgnitionService
 
     result = await IgnitionService.request_ignition(
@@ -529,21 +541,24 @@ async def assign_adhoc_class(
 @router.get("/resources", response_model=list[dict])
 async def faculty_list_resources(
     scope: str = "faculty_private",
+    subject_code: str | None = None,
     current_user: UserProfile = Depends(role_checker(["faculty", "admin", "super_admin"])),
 ):
     from app.services.resource_service import list_faculty_resources
     return await list_faculty_resources(
-        faculty_id=current_user.id, scope=scope,
+        faculty_id=current_user.id, scope=scope, subject_code=subject_code,
     )
 
 
 @router.get("/college-resources", response_model=list[dict])
 async def faculty_list_college_resources(
+    subject_code: str | None = None,
     current_user: UserProfile = Depends(role_checker(["faculty", "admin", "super_admin"])),
 ):
     from app.services.resource_service import list_college_resources
     return await list_college_resources(
         institution_id=current_user.institution_id or "",
+        subject_code=subject_code,
     )
 
 
@@ -552,6 +567,7 @@ async def faculty_upload_resource(
     file: UploadFile = File(...),
     scope: str = "college_shared",
     allowed_sections: str | None = None,
+    subject_code: str | None = Form(None),
     current_user: UserProfile = Depends(role_checker(["faculty", "admin", "super_admin"])),
 ):
     from app.services.resource_service import upload_resource
@@ -559,6 +575,8 @@ async def faculty_upload_resource(
     file_data = await file.read()
     if not file_data:
         raise HTTPException(status_code=400, detail="Empty file")
+    if len(file_data) > 50 * 1024 * 1024:
+        raise HTTPException(status_code=413, detail="File too large. Maximum 50MB allowed.")
 
     sections = None
     if allowed_sections:
@@ -572,6 +590,7 @@ async def faculty_upload_resource(
         mime_type=file.content_type or "application/octet-stream",
         scope=scope,
         allowed_sections=sections,
+        subject_code=subject_code,
     )
     if not result.get("success"):
         raise HTTPException(status_code=400, detail=result.get("error", "Upload failed"))
@@ -654,8 +673,9 @@ async def faculty_timetable(
 ):
     from datetime import date, timedelta
     from app.models.enrollment import TimetableSlot
+    from app.models.department import Course
     from app.core.database import get_session_factory
-    from sqlalchemy import select
+    from sqlalchemy import select, outerjoin
 
     if week_start:
         try:
@@ -675,18 +695,24 @@ async def faculty_timetable(
 
     factory = get_session_factory()
     async with factory() as session:
-        stmt = select(TimetableSlot).where(
-            TimetableSlot.faculty_id == current_user.id,
-            TimetableSlot.day_of_week.in_(day_numbers),
-        ).order_by(TimetableSlot.day_of_week, TimetableSlot.start_time)
+        stmt = (
+            select(TimetableSlot, Course.name)
+            .outerjoin(Course, TimetableSlot.course_code == Course.code)
+            .where(
+                TimetableSlot.faculty_id == current_user.id,
+                TimetableSlot.day_of_week.in_(day_numbers),
+            )
+            .order_by(TimetableSlot.day_of_week, TimetableSlot.start_time)
+        )
 
         result = await session.execute(stmt)
-        slots = result.scalars().all()
+        rows = result.all()
 
     return [
         {
             "id": s.id,
             "course_code": s.course_code,
+            "subject_name": course_name or s.course_code,
             "section_id": s.section_id,
             "room_id": s.room_id,
             "day_of_week": s.day_of_week,
@@ -694,7 +720,7 @@ async def faculty_timetable(
             "end_time": s.end_time.isoformat() if s.end_time else None,
             "slot_type": s.slot_type,
         }
-        for s in slots
+        for s, course_name in rows
     ]
 
 

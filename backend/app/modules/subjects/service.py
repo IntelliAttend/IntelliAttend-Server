@@ -29,6 +29,7 @@ class SubjectService:
                     "id": row.Course.code,
                     "code": row.Course.code,
                     "name": row.Course.name,
+                    "short_name": row.Course.short_name,
                     "subject_code": row.Course.code,
                     "subject_name": row.Course.name,
                     "department": row.department_name,

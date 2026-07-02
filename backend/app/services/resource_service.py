@@ -20,6 +20,34 @@ from app.services.system.broadcast_helper import build_resource_ready_payload
 logger = logging.getLogger(__name__)
 
 
+async def _validate_faculty_teaches_course(faculty_id: str, subject_code: str) -> bool:
+    """Verify faculty has a timetable slot for this course_code."""
+    from app.models.enrollment import TimetableSlot
+
+    factory = get_session_factory()
+    async with factory() as session:
+        stmt = select(TimetableSlot.id).where(
+            TimetableSlot.faculty_id == faculty_id,
+            TimetableSlot.course_code == subject_code,
+        ).limit(1)
+        result = await session.execute(stmt)
+        return result.scalar_one_or_none() is not None
+
+
+async def _validate_faculty_teaches_section(faculty_id: str, section_id: str) -> bool:
+    """Verify faculty has a timetable slot for this section."""
+    from app.models.enrollment import TimetableSlot
+
+    factory = get_session_factory()
+    async with factory() as session:
+        stmt = select(TimetableSlot.id).where(
+            TimetableSlot.faculty_id == faculty_id,
+            TimetableSlot.section_id == section_id,
+        ).limit(1)
+        result = await session.execute(stmt)
+        return result.scalar_one_or_none() is not None
+
+
 async def upload_resource(
     institution_id: str,
     faculty_id: str,
@@ -28,14 +56,20 @@ async def upload_resource(
     mime_type: str,
     scope: str = "faculty_private",
     allowed_sections: list[str] | None = None,
+    subject_code: str | None = None,
+    is_admin: bool = False,
 ) -> dict[str, Any]:
+    if subject_code and not is_admin:
+        if not await _validate_faculty_teaches_course(faculty_id, subject_code):
+            return {"success": False, "error": "ACCESS_DENIED: Not assigned to teach this subject"}
+
     is_clean, scan_result = await scan_bytes(file_data)
     if not is_clean:
         logger.warning("Upload rejected — malware detected: %s", scan_result)
         return {"success": False, "error": scan_result}
 
     sha256 = compute_sha256(file_data)
-    existing = await _find_existing_by_hash(institution_id, sha256)
+    existing = await _find_existing_by_hash(institution_id, sha256, scope)
     if existing:
         logger.info("Dedup hit — reusing existing resource %s for faculty %s", existing.id, faculty_id)
         new_resource = await _create_resource_pointer(
@@ -49,6 +83,7 @@ async def upload_resource(
             scope=scope,
             allowed_sections=allowed_sections,
             security_status=existing.security_status,
+            subject_code=subject_code,
         )
         return {"success": True, "resource_id": new_resource.id, "dedup": True}
 
@@ -58,6 +93,7 @@ async def upload_resource(
         scope=scope,
         faculty_id=faculty_id,
         file_name=file_name,
+        subject_code=subject_code,
     )
     if not storage_path:
         return {"success": False, "error": "R2_UPLOAD_FAILED"}
@@ -75,18 +111,20 @@ async def upload_resource(
         scope=scope,
         allowed_sections=allowed_sections,
         security_status=security_status,
+        subject_code=subject_code,
     )
 
     await invalidate_resource_cache()
     return {"success": True, "resource_id": resource.id, "dedup": False}
 
 
-async def _find_existing_by_hash(institution_id: str, sha256: str) -> Resource | None:
+async def _find_existing_by_hash(institution_id: str, sha256: str, scope: str) -> Resource | None:
     factory = get_session_factory()
     async with factory() as session:
         stmt = select(Resource).where(
             Resource.institution_id == institution_id,
             Resource.sha256_hash == sha256,
+            Resource.scope == scope,
             Resource.is_active == True,
         ).limit(1)
         result = await session.execute(stmt)
@@ -104,6 +142,7 @@ async def _create_resource_ledger(
     scope: str,
     allowed_sections: list[str] | None,
     security_status: str,
+    subject_code: str | None = None,
 ) -> Resource:
     factory = get_session_factory()
     async with factory() as session:
@@ -120,6 +159,7 @@ async def _create_resource_ledger(
                 ",".join(allowed_sections) if allowed_sections else None
             ),
             security_status=security_status,
+            subject_code=subject_code,
         )
         session.add(resource)
         await session.commit()
@@ -138,6 +178,7 @@ async def _create_resource_pointer(
     scope: str,
     allowed_sections: list[str] | None,
     security_status: str,
+    subject_code: str | None = None,
 ) -> Resource:
     return await _create_resource_ledger(
         institution_id=institution_id,
@@ -150,6 +191,7 @@ async def _create_resource_pointer(
         scope=scope,
         allowed_sections=allowed_sections,
         security_status=security_status,
+        subject_code=subject_code,
     )
 
 
@@ -183,37 +225,49 @@ async def _get_resource_by_id(resource_id: str) -> Resource | None:
         return result.scalar_one_or_none()
 
 
-async def list_faculty_resources(faculty_id: str, scope: str = "faculty_private") -> list[dict[str, Any]]:
+async def list_faculty_resources(
+    faculty_id: str, scope: str = "faculty_private", subject_code: str | None = None
+) -> list[dict[str, Any]]:
     factory = get_session_factory()
     async with factory() as session:
-        stmt = select(Resource).where(
+        conditions = [
             Resource.faculty_id == faculty_id,
             Resource.scope == scope,
             Resource.is_active == True,
-        ).order_by(Resource.created_at.desc())
+        ]
+        if subject_code:
+            conditions.append(Resource.subject_code == subject_code)
+            
+        stmt = select(Resource).where(*conditions).order_by(Resource.created_at.desc())
         result = await session.execute(stmt)
         resources = result.scalars().all()
         return [_resource_to_dict(r) for r in resources]
 
 
-async def list_college_resources(institution_id: str) -> list[dict[str, Any]]:
+async def list_college_resources(
+    institution_id: str, subject_code: str | None = None
+) -> list[dict[str, Any]]:
     factory = get_session_factory()
     async with factory() as session:
-        stmt = select(Resource).where(
+        conditions = [
             Resource.institution_id == institution_id,
             Resource.scope == "college_shared",
             Resource.is_active == True,
-        ).order_by(Resource.created_at.desc())
+        ]
+        if subject_code:
+            conditions.append(Resource.subject_code == subject_code)
+            
+        stmt = select(Resource).where(*conditions).order_by(Resource.created_at.desc())
         result = await session.execute(stmt)
         resources = result.scalars().all()
         return [_resource_to_dict(r) for r in resources]
 
 
-async def deactivate_resource(resource_id: str, faculty_id: str) -> dict[str, Any]:
+async def deactivate_resource(resource_id: str, faculty_id: str, is_admin: bool = False) -> dict[str, Any]:
     resource = await _get_resource_by_id(resource_id)
     if not resource:
         return {"success": False, "error": "RESOURCE_NOT_FOUND"}
-    if resource.faculty_id != faculty_id:
+    if not is_admin and resource.faculty_id != faculty_id:
         return {"success": False, "error": "ACCESS_DENIED"}
 
     factory = get_session_factory()
@@ -330,6 +384,9 @@ async def push_resource_to_section(
     if resource.faculty_id != faculty_id and resource.scope != "college_shared":
         return {"success": False, "error": "ACCESS_DENIED"}
 
+    if not await _validate_faculty_teaches_section(faculty_id, section_id):
+        return {"success": False, "error": "ACCESS_DENIED: Not assigned to teach this section"}
+
     url_result = await get_presigned_url_for_resource(resource_id, faculty_id)
     if not url_result.get("success"):
         return {"success": False, "error": url_result.get("error", "URL_GENERATION_FAILED")}
@@ -360,7 +417,79 @@ def _resource_to_dict(r: Resource) -> dict[str, Any]:
         "sha256_hash": r.sha256_hash,
         "scope": r.scope,
         "allowed_sections": r.allowed_sections.split(",") if r.allowed_sections else [],
+        "subject_code": r.subject_code,
         "security_status": r.security_status,
         "is_active": r.is_active,
         "created_at": r.created_at.isoformat() if r.created_at else None,
     }
+
+
+# ═══════════════════════════════════════════════════════════════════════════
+# ADMIN: Full resource management
+# ═══════════════════════════════════════════════════════════════════════════
+
+
+async def admin_list_all_resources(
+    institution_id: str,
+    scope: str | None = None,
+    is_active: bool | None = None,
+    subject_code: str | None = None,
+    faculty_id: str | None = None,
+) -> list[dict[str, Any]]:
+    factory = get_session_factory()
+    async with factory() as session:
+        conditions = [Resource.institution_id == institution_id]
+        if scope:
+            conditions.append(Resource.scope == scope)
+        if is_active is not None:
+            conditions.append(Resource.is_active == is_active)
+        if subject_code:
+            conditions.append(Resource.subject_code == subject_code)
+        if faculty_id:
+            conditions.append(Resource.faculty_id == faculty_id)
+
+        stmt = select(Resource).where(*conditions).order_by(Resource.created_at.desc())
+        result = await session.execute(stmt)
+        resources = result.scalars().all()
+        return [_resource_to_dict(r) for r in resources]
+
+
+async def restore_resource(resource_id: str) -> dict[str, Any]:
+    resource = await _get_resource_by_id(resource_id)
+    if not resource:
+        return {"success": False, "error": "RESOURCE_NOT_FOUND"}
+    if resource.is_active:
+        return {"success": False, "error": "ALREADY_ACTIVE"}
+
+    factory = get_session_factory()
+    async with factory() as session:
+        stmt = (
+            update(Resource)
+            .where(Resource.id == resource_id)
+            .values(is_active=True)
+        )
+        await session.execute(stmt)
+        await session.commit()
+
+    await invalidate_resource_cache()
+    return {"success": True}
+
+
+async def hard_delete_resource(resource_id: str) -> dict[str, Any]:
+    resource = await _get_resource_by_id(resource_id)
+    if not resource:
+        return {"success": False, "error": "RESOURCE_NOT_FOUND"}
+
+    from app.services.storage.r2_client import delete_from_r2
+    if resource.storage_path:
+        await delete_from_r2(resource.storage_path)
+
+    factory = get_session_factory()
+    async with factory() as session:
+        from sqlalchemy import delete as sql_delete
+        stmt = sql_delete(Resource).where(Resource.id == resource_id)
+        await session.execute(stmt)
+        await session.commit()
+
+    await invalidate_resource_cache()
+    return {"success": True}

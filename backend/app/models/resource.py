@@ -33,6 +33,7 @@ class Resource(Base):
         String(20), nullable=False, default="faculty_private"
     )
     allowed_sections: Mapped[str | None] = mapped_column(Text, nullable=True)
+    subject_code: Mapped[str | None] = mapped_column(String(50), nullable=True, index=True)
     security_status: Mapped[str] = mapped_column(
         String(20), nullable=False, default="PENDING"
     )

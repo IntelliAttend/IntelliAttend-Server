@@ -17,6 +17,8 @@ class ResourceService:
         mime_type: str,
         scope: str = "faculty_private",
         allowed_sections: list[str] | None = None,
+        subject_code: str | None = None,
+        is_admin: bool = False,
     ) -> dict[str, Any]:
         return await resource_service.upload_resource(
             institution_id=institution_id,
@@ -26,6 +28,8 @@ class ResourceService:
             mime_type=mime_type,
             scope=scope,
             allowed_sections=allowed_sections,
+            subject_code=subject_code,
+            is_admin=is_admin,
         )
 
     @staticmethod
@@ -47,9 +51,9 @@ class ResourceService:
         )
 
     @staticmethod
-    async def delete(resource_id: str, faculty_id: str) -> dict[str, Any]:
+    async def delete(resource_id: str, faculty_id: str, is_admin: bool = False) -> dict[str, Any]:
         return await resource_service.deactivate_resource(
-            resource_id=resource_id, faculty_id=faculty_id,
+            resource_id=resource_id, faculty_id=faculty_id, is_admin=is_admin,
         )
 
     @staticmethod
@@ -67,3 +71,27 @@ class ResourceService:
         return await resource_service.push_resource_to_section(
             resource_id=resource_id, section_id=section_id, faculty_id=faculty_id,
         )
+
+    @staticmethod
+    async def admin_list_all(
+        institution_id: str,
+        scope: str | None = None,
+        is_active: bool | None = None,
+        subject_code: str | None = None,
+        faculty_id: str | None = None,
+    ) -> list[dict[str, Any]]:
+        return await resource_service.admin_list_all_resources(
+            institution_id=institution_id,
+            scope=scope,
+            is_active=is_active,
+            subject_code=subject_code,
+            faculty_id=faculty_id,
+        )
+
+    @staticmethod
+    async def admin_restore(resource_id: str) -> dict[str, Any]:
+        return await resource_service.restore_resource(resource_id=resource_id)
+
+    @staticmethod
+    async def admin_hard_delete(resource_id: str) -> dict[str, Any]:
+        return await resource_service.hard_delete_resource(resource_id=resource_id)
