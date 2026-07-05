@@ -137,7 +137,7 @@ async def lifespan(app: FastAPI):
                                     sess = json.loads(sess_raw)
                                     sid = sess.get("session_id")
                                     if sid:
-                                        await SessionService().end_session(sid)
+                                        await SessionService().end_session(sid, force=True)
                                         logger.warning(
                                             "Stale board=%s auto-terminated session=%s (no heartbeat %ds)",
                                             bid, sid, STALE_THRESHOLD_SECONDS,
@@ -154,6 +154,21 @@ async def lifespan(app: FastAPI):
     stale_monitor_task = asyncio.create_task(stale_board_monitor())
     logger.info("✅ Stale board monitor started (every 30 min)")
 
+    # Start Session Expiry Scanner — every 5 minutes, auto-close stale sessions
+    async def session_expiry_loop():
+        while True:
+            try:
+                from app.services.session_service import SessionService
+                closed = await SessionService.expire_stale_sessions()
+                if closed > 0:
+                    logger.info("Session expiry: auto-closed %d stale session(s)", closed)
+            except Exception as e:
+                logger.error("Session expiry loop error: %s", str(e)[:200])
+            await asyncio.sleep(300)  # every 5 minutes
+
+    session_expiry_task = asyncio.create_task(session_expiry_loop())
+    logger.info("✅ Session expiry scanner started (every 5 min)")
+
     # Start Period Alert Scanner — every 60s, alerts faculty about upcoming periods
     from app.services.notification.period_alert_service import PeriodAlertService
     period_alert_task = asyncio.create_task(PeriodAlertService.run_periodic_check())
@@ -168,6 +183,7 @@ async def lifespan(app: FastAPI):
     heartbeat_task.cancel()
     metrics_task.cancel()
     stale_monitor_task.cancel()
+    session_expiry_task.cancel()
     period_alert_task.cancel()
 
     await close_db()
@@ -360,6 +376,7 @@ app.add_middleware(
 
 # Routes
 from app.api.v1 import (
+    admin_config,
     auth,
     board,
     device,
@@ -380,11 +397,14 @@ from app.modules.rooms.router import router as v2_rooms_router
 from app.modules.sessions.router import router as v2_sessions_router
 from app.modules.settings.router import router as v2_settings_router
 from app.modules.smartboards.router import router as v2_smartboards_router
+from app.modules.reports.router import router as v2_reports_router
 from app.modules.students.router import router as v2_students_router
 from app.modules.subjects.router import router as v2_subjects_router
 from app.modules.timetable.router import router as v2_timetable_router
 from app.modules.resources.router import router as resource_router
 from app.modules.student_resources.router import router as student_resource_router
+from app.modules.user_notifications.router import router as v2_user_notifications_router
+from app.api.v1.board_update import router as board_update_router
 
 
 # Phase 4.2: Zero-Cold-Start Health Heartbeat
@@ -473,6 +493,7 @@ app.include_router(session.router, prefix="/api/v1/session", tags=["Sessions"])
 app.include_router(schedule.router, prefix="/api/v1/schedule", tags=["Schedule"])
 app.include_router(device.router, prefix="/api/v1/device", tags=["SmartBoard Registration"])
 app.include_router(board.router, prefix="/api/v1/board", tags=["SmartBoard"])
+app.include_router(board_update_router, prefix="/api/v1/board", tags=["Board Updates"])
 app.include_router(unified_ws.router, tags=["WebSocket"])
 app.include_router(faculty.router, prefix="/api/v1/faculty", tags=["Faculty"])
 app.include_router(
@@ -499,9 +520,14 @@ app.include_router(v2_students_router, prefix="/api", tags=["V2 Admin: Students"
 app.include_router(v2_subjects_router, prefix="/api", tags=["V2 Admin: Subjects"])
 app.include_router(v2_timetable_router, prefix="/api", tags=["V2 Admin: Timetable"])
 app.include_router(v2_smartboards_router, prefix="/api", tags=["V2 Admin: SmartBoards"])
+app.include_router(v2_reports_router, tags=["Faculty: Reports"])
+app.include_router(v2_user_notifications_router, prefix="/api", tags=["V2 Admin: User Notifications"])
 
 # V1 Faculty Resources Router
 app.include_router(resource_router, tags=["Faculty: Resources"])
+
+# V1 Admin Board Config Router
+app.include_router(admin_config.router, prefix="/api/v1/admin", tags=["Admin: Board Config"])
 
 # V1 Student Resources Router
 app.include_router(student_resource_router, tags=["Student: Resources"])
