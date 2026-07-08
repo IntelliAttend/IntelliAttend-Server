@@ -1,60 +1,130 @@
 import hashlib
 import logging
-from fastapi import APIRouter, HTTPException, UploadFile, File, Form
+import os
+
+from fastapi import APIRouter, Depends, File, Form, Header, HTTPException, UploadFile
 from fastapi.responses import FileResponse
 
+from app.core.security import role_checker
+from app.schemas.auth_schema import UserProfile
 from app.schemas.board_update_schema import UpdateManifestResponse, UpdateUploadResponse
 from app.services.board.board_update_service import BoardUpdateService
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
 
+
 @router.get("/check-update", response_model=UpdateManifestResponse)
 async def check_update():
-    """SmartBoard checks for available updates."""
+    """SmartBoard checks for available updates. Unauthenticated (boards call without token)."""
     manifest = await BoardUpdateService.get_latest_manifest()
     if not manifest:
         raise HTTPException(status_code=404, detail="No updates available")
     return manifest
 
+
 @router.get("/download-update/{filename}")
 async def download_update(filename: str):
-    """Download update file."""
+    """Download an MSI update file. Unauthenticated (boards download without token)."""
     file_path = await BoardUpdateService.get_update_file(filename)
     if not file_path:
         raise HTTPException(status_code=404, detail="Update file not found")
     return FileResponse(
         path=file_path,
         media_type="application/octet-stream",
-        filename=filename
+        filename=filename,
     )
+
 
 @router.post("/upload-update", response_model=UpdateUploadResponse)
 async def upload_update(
     version: str = Form(...),
     release_notes: str = Form(""),
     force: bool = Form(True),
-    file: UploadFile = File(...)
+    rollout_percentage: int = Form(100),
+    file: UploadFile = File(...),
+    current_user: UserProfile = Depends(role_checker(["admin", "super_admin"])),
 ):
-    """Admin uploads new update version."""
+    """Admin uploads a new SmartBoard MSI update. Requires admin/super_admin role.
+
+    CI usage:
+      curl -X POST ${SERVER_URL}/api/v1/board/upload-update \\
+        -H "Authorization: Bearer <admin-token>" \\
+        -F "version=5.5.0+2" \\
+        -F "release_notes=Auto-deploy from commit abc123" \\
+        -F "force=true" \\
+        -F "rollout_percentage=100" \\
+        -F "file=@IntelliAttend-SmartBoard.msi"
+    """
     content = await file.read()
     sha256 = hashlib.sha256(content).hexdigest()
-    
-    manifest = await BoardUpdateService.upload_update(
+
+    await BoardUpdateService.upload_update(
         version=version,
         msi_content=content,
         sha256=sha256,
         release_notes=release_notes,
-        force=force
+        force=force,
+        rollout_percentage=rollout_percentage,
     )
-    
+
+    logger.info(
+        "Update v%s uploaded by admin %s (sha256=%s, rollout=%d%%)",
+        version, current_user.id, sha256[:16], rollout_percentage,
+    )
+
     return UpdateUploadResponse(
         success=True,
         version=version,
-        message=f"Update v{version} uploaded successfully"
+        message=f"Update v{version} uploaded successfully",
     )
+
 
 @router.get("/versions")
 async def list_versions():
-    """List all uploaded update versions."""
+    """List all uploaded update MSI files."""
     return await BoardUpdateService.list_versions()
+
+
+@router.post("/ci-upload", response_model=UpdateUploadResponse)
+async def ci_upload_update(
+    version: str = Form(...),
+    release_notes: str = Form(""),
+    force: bool = Form(True),
+    rollout_percentage: int = Form(100),
+    file: UploadFile = File(...),
+    x_deploy_key: str = Header(None),
+):
+    """CI/CD upload endpoint — authenticated via deploy key (no Firebase needed).
+
+    Set DEPLOY_KEY environment variable on the server. GitHub Actions sends
+    the same key via X-Deploy-Key header.
+    """
+    expected_key = os.environ.get("DEPLOY_KEY")
+    if not expected_key:
+        raise HTTPException(status_code=503, detail="CI upload not configured")
+    if x_deploy_key != expected_key:
+        raise HTTPException(status_code=401, detail="Invalid deploy key")
+
+    content = await file.read()
+    sha256 = hashlib.sha256(content).hexdigest()
+
+    await BoardUpdateService.upload_update(
+        version=version,
+        msi_content=content,
+        sha256=sha256,
+        release_notes=release_notes,
+        force=force,
+        rollout_percentage=rollout_percentage,
+    )
+
+    logger.info(
+        "CI upload v%s (sha256=%s, rollout=%d%%)",
+        version, sha256[:16], rollout_percentage,
+    )
+
+    return UpdateUploadResponse(
+        success=True,
+        version=version,
+        message=f"Update v{version} uploaded via CI",
+    )
