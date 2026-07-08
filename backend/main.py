@@ -321,7 +321,7 @@ class RequestSizeLimitMiddleware(BaseHTTPMiddleware):
         return await call_next(request)
 
 
-app.add_middleware(RequestSizeLimitMiddleware, max_size=10 * 1024 * 1024)
+app.add_middleware(RequestSizeLimitMiddleware, max_size=50 * 1024 * 1024)
 app.mount("/metrics", make_asgi_app())
 init_observability(
     app, service_name="intelliattend-api", endpoint=getattr(settings, "OTLP_ENDPOINT", None)
