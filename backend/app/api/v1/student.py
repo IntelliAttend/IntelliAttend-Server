@@ -40,6 +40,7 @@ async def student_timetable(
     week_start: str | None = None,
     current_user: User = Depends(_resolve_student),
 ):
+    from app.models.department import Course
     from app.models.enrollment import Enrollment, TimetableSlot
 
     if week_start:
@@ -70,18 +71,24 @@ async def student_timetable(
         if not section_ids:
             return []
 
-        stmt = select(TimetableSlot).where(
-            TimetableSlot.section_id.in_(section_ids),
-            TimetableSlot.day_of_week.in_(day_numbers),
-        ).order_by(TimetableSlot.day_of_week, TimetableSlot.start_time)
+        stmt = (
+            select(TimetableSlot, Course.name)
+            .outerjoin(Course, TimetableSlot.course_code == Course.code)
+            .where(
+                TimetableSlot.section_id.in_(section_ids),
+                TimetableSlot.day_of_week.in_(day_numbers),
+            )
+            .order_by(TimetableSlot.day_of_week, TimetableSlot.start_time)
+        )
 
         result = await session.execute(stmt)
-        slots = result.scalars().all()
+        rows = result.all()
 
     return [
         {
             "id": s.id,
             "course_code": s.course_code,
+            "subject_name": course_name or s.course_code,
             "faculty_id": s.faculty_id,
             "section_id": s.section_id,
             "room_id": s.room_id,
@@ -90,7 +97,7 @@ async def student_timetable(
             "end_time": s.end_time.isoformat() if s.end_time else None,
             "slot_type": s.slot_type,
         }
-        for s in slots
+        for s, course_name in rows
     ]
 
 
@@ -192,3 +199,147 @@ async def student_profile(
             for e in enrolled
         ],
     }
+
+
+@router.get("/hydrate")
+async def hydrate_student_device(
+    current_user: User = Depends(_resolve_student),
+):
+    import hashlib
+    from datetime import date, timedelta
+
+    from app.models.department import Course
+    from app.models.enrollment import Enrollment, TimetableSlot
+    from app.models.student_profile import StudentProfile
+
+    factory = get_session_factory()
+
+    async with factory() as session:
+        profile_stmt = select(StudentProfile).where(
+            StudentProfile.user_id == current_user.id,
+        )
+        profile_result = await session.execute(profile_stmt)
+        student_profile = profile_result.scalar_one_or_none()
+
+        section_id = student_profile.section_id if student_profile else None
+        department_id = student_profile.department_id if student_profile else None
+        roll_number = student_profile.roll_number if student_profile else current_user.id
+
+        department_name = "N/A"
+        if department_id:
+            from app.models.department import Department
+            dept_result = await session.execute(
+                select(Department).where(Department.id == department_id)
+            )
+            dept = dept_result.scalar_one_or_none()
+            if dept:
+                department_name = dept.name
+
+        timetable_data = []
+        if section_id:
+            today = date.today()
+            day_of_week = today.isoweekday()
+            slots_stmt = (
+                select(TimetableSlot, Course.name)
+                .outerjoin(Course, TimetableSlot.course_code == Course.code)
+                .where(
+                    TimetableSlot.section_id == section_id,
+                    TimetableSlot.day_of_week == day_of_week,
+                )
+                .order_by(TimetableSlot.start_time)
+            )
+            result = await session.execute(slots_stmt)
+            rows = result.all()
+            for s, course_name in rows:
+                timetable_data.append({
+                    "slot_id": str(s.id),
+                    "course_code": s.course_code,
+                    "subject_name": course_name or s.course_code,
+                    "faculty_id": s.faculty_id,
+                    "room_id": s.room_id or "",
+                    "start_time": s.start_time.isoformat() if s.start_time else "",
+                    "end_time": s.end_time.isoformat() if s.end_time else "",
+                    "slot_type": s.slot_type,
+                    "day_of_week": s.day_of_week,
+                })
+
+        from app.models.attendance_session import AttendanceSummary
+        metrics_stmt = select(AttendanceSummary).where(
+            AttendanceSummary.student_id == current_user.id,
+        )
+        metrics_result = await session.execute(metrics_stmt)
+        summaries = metrics_result.scalars().all()
+
+    total_sessions = sum(s.total_sessions for s in summaries)
+    attended_sessions = sum(s.attended_sessions for s in summaries)
+    attendance_pct = round((attended_sessions / total_sessions * 100), 1) if total_sessions > 0 else 0.0
+
+    personal_metrics = {
+        "name": current_user.name,
+        "email": current_user.email,
+        "roll_number": roll_number,
+        "section_id": section_id,
+        "department": department_name,
+        "department_id": department_id,
+        "profile_image": f"https://api.dicebear.com/7.x/identicon/svg?seed={current_user.email}",
+        "total_sessions": total_sessions,
+        "attended_sessions": attended_sessions,
+        "attendance_percentage": attendance_pct,
+    }
+
+    manifest_input = f"{current_user.id}:{section_id}:{len(timetable_data)}"
+    manifest_hash = hashlib.sha256(manifest_input.encode()).hexdigest()[:16]
+
+    return {
+        "manifest_hash": manifest_hash,
+        "section_id": section_id,
+        "timetable_slots": timetable_data,
+        "slot_definitions": {},
+        "personal_metrics": personal_metrics,
+        "section_info": {
+            "section_id": section_id,
+            "total_timetable_slots": len(timetable_data),
+        },
+    }
+
+
+@router.get("/device/compromised")
+async def device_compromised_status(
+    current_user: User = Depends(_resolve_student),
+):
+    return {"compromised": False}
+
+
+@router.post("/device/compromised")
+async def report_device_compromised(
+    current_user: User = Depends(_resolve_student),
+):
+    logger.warning("Device compromised report from student %s", current_user.id)
+    return {"status": "reported", "message": "Device flagged for admin review"}
+
+
+@router.get("/enrollment/challenge")
+async def get_enrollment_challenge():
+    import secrets
+    return {"challenge": secrets.token_hex(32)}
+
+
+@router.post("/enrollment")
+async def enrollment_contract(
+    current_user: User = Depends(_resolve_student),
+):
+    import time
+    return {
+        "status": "enrolled",
+        "key_id": f"key-{current_user.id[:8]}",
+        "message": "Enrollment acknowledged",
+        "enrolled_at": int(time.time() * 1000),
+    }
+
+
+@router.get("/nonce")
+async def get_nonce(
+    current_user: User = Depends(_resolve_student),
+):
+    import secrets
+    return {"nonce": secrets.token_hex(16)}

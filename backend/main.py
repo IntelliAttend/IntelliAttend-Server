@@ -402,8 +402,12 @@ from app.modules.students.router import router as v2_students_router
 from app.modules.subjects.router import router as v2_subjects_router
 from app.modules.timetable.router import router as v2_timetable_router
 from app.modules.resources.router import router as resource_router
+from app.modules.sections.router import router as v2_sections_router
+from app.modules.departments.router import router as v2_departments_router
 from app.modules.student_resources.router import router as student_resource_router
 from app.modules.user_notifications.router import router as v2_user_notifications_router
+from app.modules.syllabus.router import router as v2_syllabus_router
+from app.modules.allocation.router import router as v2_allocation_router
 from app.api.v1.board_update import router as board_update_router
 
 
@@ -520,6 +524,11 @@ app.include_router(v2_students_router, prefix="/api", tags=["V2 Admin: Students"
 app.include_router(v2_subjects_router, prefix="/api", tags=["V2 Admin: Subjects"])
 app.include_router(v2_timetable_router, prefix="/api", tags=["V2 Admin: Timetable"])
 app.include_router(v2_smartboards_router, prefix="/api", tags=["V2 Admin: SmartBoards"])
+app.include_router(v2_sections_router, prefix="/api", tags=["V2 Admin: Sections"])
+app.include_router(v2_departments_router, prefix="/api", tags=["V2 Admin: Departments"])
+app.include_router(v2_syllabus_router, prefix="/api", tags=["Syllabus & Curriculum"])
+app.include_router(v2_allocation_router, prefix="/api", tags=["V2 Admin: Allocations"])
+
 app.include_router(v2_reports_router, tags=["Faculty: Reports"])
 app.include_router(v2_user_notifications_router, prefix="/api", tags=["V2 Admin: User Notifications"])
 
@@ -572,6 +581,49 @@ async def root():
         "message": "Welcome to IntelliAttend API v2.1 (Optimized)",
         "version": "2.1.0",
         "docs": "/docs",
+    }
+
+
+@app.post("/api/v2/system/version-check", tags=["System"])
+async def version_check(body: dict):
+    """Version check endpoint for the mobile app."""
+    current_version = body.get("current_version") or body.get("app_version") or "0.0.0"
+    minimum = settings.MINIMUM_REQUIRED_VERSION
+    latest = settings.LATEST_VERSION
+
+    try:
+        inst_parts = [int(x) for x in current_version.split(".")]
+        min_parts = [int(x) for x in minimum.split(".")]
+        max_len = max(len(inst_parts), len(min_parts))
+        while len(inst_parts) < max_len:
+            inst_parts.append(0)
+        while len(min_parts) < max_len:
+            min_parts.append(0)
+        is_valid = inst_parts >= min_parts
+    except (ValueError, AttributeError):
+        is_valid = True
+
+    if not is_valid:
+        return {
+            "success": True,
+            "update_required": True,
+            "action": "FORCE_UPDATE",
+            "minimum_required_version": minimum,
+            "latest_version": latest,
+            "download_url": settings.APK_DOWNLOAD_URL or None,
+            "force_update": True,
+            "message": f"Your app version ({current_version}) is no longer supported. Please update to version {latest}.",
+        }
+
+    return {
+        "success": True,
+        "update_required": False,
+        "action": "ALLOW_ACCESS",
+        "minimum_required_version": minimum,
+        "latest_version": latest,
+        "download_url": None,
+        "force_update": False,
+        "message": "",
     }
 
 
