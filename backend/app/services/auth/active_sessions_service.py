@@ -71,18 +71,6 @@ class ActiveSessionsService:
 
         logger.info("Session %s activated — status=active, secret in Redis", session_id)
 
-        try:
-            from app.services.attendance.pending_scans_service import PendingScansService
-
-            pending_service = PendingScansService()
-            reconciled = await pending_service.reconcile_session(session_id)
-            if reconciled > 0:
-                logger.info(
-                    "Reconciled %d orphaned scans on session activation %s", reconciled, session_id
-                )
-        except Exception as e:
-            logger.warning("Failed to reconcile pending scans on session activation: %s", e)
-
     @staticmethod
     async def get_all_active_sessions() -> list[str]:
         """Fetch all active session IDs from Redis SET (empty if Redis unavailable)."""
@@ -220,6 +208,18 @@ class ActiveSessionsService:
                 await manager.broadcast_to_faculty(
                     faculty_id,
                     {"event": "session_ended", "session_id": session_id},
+                )
+
+            board_id = session_data.get("smartboard_id") or session_data.get("smart_board_id") if session_data else None
+            if board_id:
+                await manager.broadcast_to_board(
+                    board_id,
+                    {
+                        "event": "session_ended",
+                        "session_id": session_id,
+                        "status": completion_status,
+                        "timestamp": datetime.now(UTC).isoformat(),
+                    },
                 )
         except Exception as ws_err:
             logger.warning("WebSocket broadcast failed for session %s: %s", session_id, ws_err)

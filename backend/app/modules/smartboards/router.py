@@ -5,7 +5,11 @@ from fastapi import APIRouter, Depends, HTTPException, status
 
 from app.core.rbac.clearance import ClearanceContext, verify_clearance_axis
 from app.modules.smartboards.schemas import (
+    BoardCommandRequest,
     BoardUpdateHistoryResponse,
+    ProvisionSmartBoardRequest,
+    ProvisionSmartBoardResponse,
+    ReassignBoardRequest,
     SmartBoardNotifyRequest,
     SmartBoardResponse,
 )
@@ -188,9 +192,21 @@ async def list_smartboards(
                         hb_map[bid] = json.loads(raw)
                     except Exception:
                         pass
+
+            # Also check WebSocket presence keys — boards connected via WS
+            # skip HTTP heartbeats, so heartbeat keys may have expired.
+            presence_keys = [f"presence:board:{b['board_id']}" for b in boards]
+            presence_values = await redis_client.mget(*presence_keys)
+            presence_set: set[str] = set()
+            for bid, raw in zip([b["board_id"] for b in boards], presence_values):
+                if raw:
+                    presence_set.add(bid)
+
             for b in boards:
                 bid = b["board_id"]
                 hb = hb_map.get(bid)
+                ws_present = bid in presence_set
+
                 if hb:
                     b["live"] = True
                     if hb.get("app_version"):
@@ -199,12 +215,44 @@ async def list_smartboards(
                         b["last_heartbeat_at"] = hb["last_seen"]
                     if hb.get("screen_state"):
                         b["screen_state"] = hb["screen_state"]
+                elif ws_present:
+                    # Board is connected via WebSocket (no recent HTTP heartbeat)
+                    b["live"] = True
                 else:
                     b["live"] = False
         except Exception:
             pass
 
     return boards
+
+
+@router.post("/provision", status_code=status.HTTP_201_CREATED)
+async def provision_smartboard(
+    body: ProvisionSmartBoardRequest,
+    ctx: ClearanceContext = Depends(verify_clearance_axis(
+        required_axis=["infra", "academic"],
+        required_scopes=["smartboards:write"],
+        min_clearance=2,
+    )),
+):
+    """Provision a new SmartBoard: creates Firebase user + DB records.
+
+    Returns board_id, email, temporary_password for SmartBoard app setup.
+    """
+    try:
+        result = await BoardAdminService.provision_board(
+            room_id=body.room_id,
+            device_name=body.device_name,
+            admin_firebase_uid=ctx.uid,
+        )
+        return ProvisionSmartBoardResponse(**result)
+    except ValueError as e:
+        err = str(e)
+        if err == "ROOM_NOT_FOUND":
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Room not found")
+        if err == "EMAIL_EXISTS":
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Email already in use")
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=err)
 
 
 @router.get("/{board_id}", response_model=SmartBoardResponse)
@@ -242,6 +290,26 @@ async def get_smartboard(
         board["live"] = False
 
     return board
+
+
+@router.put("/{board_id}/room")
+async def reassign_board(
+    board_id: str,
+    body: ReassignBoardRequest,
+    ctx: ClearanceContext = Depends(verify_clearance_axis(
+        required_axis=["infra", "academic"],
+        required_scopes=["smartboards:write"],
+        min_clearance=2,
+    )),
+):
+    """Reassign a SmartBoard to a different room."""
+    try:
+        result = await BoardAdminService.assign_room(board_id, body.room_id)
+        if not result:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="SmartBoard not found")
+        return {"success": True, "board": result}
+    except ValueError as e:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e))
 
 
 @router.get("/{board_id}/update-history", response_model=BoardUpdateHistoryResponse)
@@ -322,4 +390,60 @@ async def notify_smartboards(
         "ws_delivered_count": ws_delivered_count,
         "rest_fallback_count": len(results) - ws_delivered_count,
         "results": results,
+    }
+
+
+@router.post("/{board_id}/command")
+async def send_board_command(
+    board_id: str,
+    body: BoardCommandRequest,
+    ctx: ClearanceContext = Depends(verify_clearance_axis(
+        required_axis=["infra", "academic"],
+        required_scopes=["smartboards:write"],
+        min_clearance=2,
+    )),
+):
+    """Send a system command (shutdown / restart / cancel_shutdown) to a SmartBoard."""
+    from uuid import uuid4
+
+    from app.services.system.broadcast_helper import build_system_command_payload
+    from app.services.system.websocket_manager import manager
+
+    valid_commands = {"shutdown", "restart", "cancel_shutdown"}
+    if body.command not in valid_commands:
+        raise HTTPException(status_code=400, detail=f"Invalid command: {body.command}. Must be one of: {', '.join(sorted(valid_commands))}")
+
+    command_id = str(uuid4())
+    ws_payload = build_system_command_payload(
+        command_id=command_id,
+        command=body.command,
+        delay_seconds=body.delay_seconds,
+        reason=body.reason,
+    )
+
+    ws_result = await manager.broadcast_to_board(board_id, ws_payload)
+    ws_delivered = ws_result.get("subscriber_count", 0) > 0
+
+    # Also check Redis presence for cross-instance delivery
+    if not ws_delivered:
+        try:
+            from app.core.redis import redis_client
+            if redis_client:
+                presence = await redis_client.get(f"presence:board:{board_id}")
+                ws_delivered = presence is not None
+        except Exception:
+            pass
+
+    logger.info(
+        "Board command %s sent to board=%s (cmd=%s delay=%ds) by admin=%s ws=%s",
+        command_id[:8], board_id, body.command, body.delay_seconds, ctx.uid, ws_delivered,
+    )
+
+    return {
+        "status": "sent",
+        "command_id": command_id,
+        "board_id": board_id,
+        "command": body.command,
+        "delay_seconds": body.delay_seconds,
+        "ws_delivered": ws_delivered,
     }

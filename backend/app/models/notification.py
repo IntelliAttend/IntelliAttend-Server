@@ -26,6 +26,7 @@ class StoredNotification(Base):
     body = Column(Text, nullable=True)
     data = Column(JSON, nullable=True)
     read = Column(Boolean, default=False, nullable=False)
+    read_at = Column(DateTime(timezone=True), nullable=True)
     created_at = Column(DateTime(timezone=True), default=lambda: datetime.now(UTC), nullable=False)
 
     user = relationship("User", back_populates="notifications")

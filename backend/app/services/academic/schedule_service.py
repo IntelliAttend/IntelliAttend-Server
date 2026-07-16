@@ -61,9 +61,92 @@ class ScheduleService:
     async def get_faculty_schedule(faculty_id: str, date: str = None):
         """
         Get faculty schedule for a specific date with Dynamic Overrides and Configurable Windows.
-        Uses timetable_assignments (new schema) with legacy fallback.
+        Queries timetable_slots directly from PostgreSQL.
         """
-        raise NotImplementedError("PostgreSQL migration pending")
+        from zoneinfo import ZoneInfo
+        from app.core.database import get_session_factory
+        from app.models.enrollment import TimetableSlot, TimetableOverride
+        from app.models.department import Course, Section, Room
+        from app.models.user import User
+        from sqlalchemy import select
+
+        now = datetime.now(ZoneInfo("Asia/Kolkata"))
+        target_date = now.date()
+        day_of_week = now.isoweekday()  # 1=Mon..7=Sun
+
+        if date:
+            from datetime import date as date_type
+            target_date = date_type.fromisoformat(date)
+            day_of_week = target_date.isoweekday()
+
+        factory = get_session_factory()
+        async with factory() as session:
+            # Fetch all timetable slots for this faculty on this day
+            stmt = (
+                select(TimetableSlot, Course.name, Course.short_name, Section.name, Room.room_number, User.name)
+                .join(Course, TimetableSlot.course_code == Course.code)
+                .join(Section, TimetableSlot.section_id == Section.id)
+                .outerjoin(Room, TimetableSlot.room_id == Room.id)
+                .join(User, TimetableSlot.faculty_id == User.id)
+                .where(
+                    TimetableSlot.faculty_id == faculty_id,
+                    TimetableSlot.day_of_week == day_of_week,
+                )
+                .order_by(TimetableSlot.start_time)
+            )
+            result = await session.execute(stmt)
+            rows = result.all()
+
+            # Check for overrides on this date
+            override_stmt = (
+                select(TimetableOverride)
+                .where(
+                    TimetableOverride.date == target_date,
+                )
+            )
+            override_result = await session.execute(override_stmt)
+            overrides = {o.slot_id: o for o in override_result.scalars().all()}
+
+            current_time = now.strftime("%H:%M:%S")
+            classes = []
+
+            for slot, course_name, short_name, section_name, room_number, faculty_name in rows:
+                # Check if this slot has an override
+                override = overrides.get(slot.id)
+
+                # If override exists and it's for a different faculty, skip this slot
+                # (the substitute faculty will see it in their schedule)
+                if override and override.faculty_id != faculty_id:
+                    continue
+
+                slot_start = slot.start_time.strftime("%H:%M") if hasattr(slot.start_time, 'strftime') else str(slot.start_time)[:5]
+                slot_end = slot.end_time.strftime("%H:%M") if hasattr(slot.end_time, 'strftime') else str(slot.end_time)[:5]
+
+                status_val = ScheduleService._calculate_status(slot_start, slot_end, current_time[:5])
+
+                classes.append({
+                    "slot_id": str(slot.id),
+                    "course_code": slot.course_code,
+                    "subject_name": course_name,
+                    "subject_short_name": short_name,
+                    "section_id": slot.section_id,
+                    "section_name": section_name,
+                    "room_id": slot.room_id,
+                    "room_number": room_number or "",
+                    "start_time": slot_start,
+                    "end_time": slot_end,
+                    "status": status_val,
+                    "faculty_id": faculty_id,
+                    "faculty_name": faculty_name,
+                    "slot_type": slot.slot_type,
+                })
+
+            return {
+                "faculty_id": faculty_id,
+                "date": target_date.isoformat(),
+                "day_of_week": day_of_week,
+                "classes": classes,
+            }
 
     @staticmethod
     async def validate_session_start(faculty_id: str, slot_id: str) -> dict:

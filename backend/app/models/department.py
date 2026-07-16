@@ -1,6 +1,6 @@
 from datetime import datetime, timezone
 
-from sqlalchemy import JSON, ForeignKey, String
+from sqlalchemy import JSON, ForeignKey, Index, String
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.models.base import Base
@@ -53,6 +53,7 @@ class Course(Base):
     short_name: Mapped[str] = mapped_column(String(20), nullable=True)
     department_id: Mapped[str] = mapped_column(String(20), ForeignKey("departments.id", ondelete="SET NULL"), nullable=True)
     credits: Mapped[int] = mapped_column(nullable=True)
+    regulation_code: Mapped[str] = mapped_column(String(20), nullable=True)
     deleted_at: Mapped[datetime] = mapped_column(nullable=True)
     created_at: Mapped[datetime] = mapped_column(nullable=False, default=lambda: datetime.now(timezone.utc).replace(tzinfo=None))
     updated_at: Mapped[datetime] = mapped_column(nullable=False, default=lambda: datetime.now(timezone.utc).replace(tzinfo=None))
@@ -97,5 +98,12 @@ class Device(Base):
     deleted_at: Mapped[datetime] = mapped_column(nullable=True)
     created_at: Mapped[datetime] = mapped_column(nullable=False, default=lambda: datetime.now(timezone.utc).replace(tzinfo=None))
     updated_at: Mapped[datetime] = mapped_column(nullable=False, default=lambda: datetime.now(timezone.utc).replace(tzinfo=None))
+
+    # Hot-path indexes: device-trust verification filters on (user_id,
+    # device_fingerprint) and (user_id, status) on every student scan.
+    __table_args__ = (
+        Index("ix_devices_user_fingerprint", "user_id", "device_fingerprint"),
+        Index("ix_devices_user_status", "user_id", "status"),
+    )
 
     user = relationship("User", back_populates="devices")

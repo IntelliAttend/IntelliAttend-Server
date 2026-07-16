@@ -73,6 +73,14 @@ class ResourceService:
         )
 
     @staticmethod
+    async def push_to_current_smartboard(
+        resource_id: str, faculty_id: str,
+    ) -> dict[str, Any]:
+        return await resource_service.push_resource_to_current_smartboard(
+            resource_id=resource_id, faculty_id=faculty_id,
+        )
+
+    @staticmethod
     async def admin_list_all(
         institution_id: str,
         scope: str | None = None,

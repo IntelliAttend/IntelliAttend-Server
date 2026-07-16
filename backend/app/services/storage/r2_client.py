@@ -44,10 +44,18 @@ def compute_sha256(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
-def _build_storage_path(institution_id: str, scope: str, faculty_id: str | None, file_uuid: str, ext: str) -> str:
+def _build_storage_path(
+    institution_id: str,
+    scope: str,
+    faculty_id: str | None,
+    file_uuid: str,
+    ext: str,
+    subject_code: str | None = None,
+) -> str:
+    sub = subject_code or "_unclassified"
     if scope == "college_shared":
-        return f"{institution_id}/shared_college_assets/{file_uuid}{ext}"
-    return f"{institution_id}/faculty_vaults/{faculty_id}/{file_uuid}{ext}"
+        return f"{institution_id}/resources/{sub}/college_shared/{file_uuid}{ext}"
+    return f"{institution_id}/resources/{sub}/faculty_private/{faculty_id}/{file_uuid}{ext}"
 
 
 def _parse_ext(file_name: str) -> str:
@@ -63,6 +71,7 @@ async def upload_to_r2(
     scope: str,
     faculty_id: str | None = None,
     file_name: str = "",
+    subject_code: str | None = None,
 ) -> str | None:
     client = get_r2_client()
     if not client:
@@ -72,7 +81,9 @@ async def upload_to_r2(
     import uuid
     file_uuid = str(uuid.uuid4())
     ext = _parse_ext(file_name)
-    storage_path = _build_storage_path(institution_id, scope, faculty_id, file_uuid, ext)
+    storage_path = _build_storage_path(
+        institution_id, scope, faculty_id, file_uuid, ext, subject_code=subject_code,
+    )
 
     try:
         client.put_object(

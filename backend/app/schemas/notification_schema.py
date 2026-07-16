@@ -5,7 +5,7 @@ from pydantic import BaseModel, ConfigDict
 
 NotificationSourceType = Literal["admin", "system", "attendance", "academic", "placement", "emergency"]
 NotificationType = Literal["broadcast", "emergency", "attendance", "academic", "placement", "system", "chat"]
-NotificationPriority = Literal["P1", "P2", "P3"]
+NotificationPriority = Literal["P0", "P1", "P2", "P3"]
 NotificationStatus = Literal["DRAFT", "SCHEDULED", "DISPATCHING", "ACTIVE", "EXPIRED", "ARCHIVED"]
 ChannelStatus = Literal["pending", "delivered", "failed"]
 
@@ -146,3 +146,15 @@ class NotificationMetricResponse(BaseModel):
     dismiss_count: int
 
     model_config = ConfigDict(from_attributes=True)
+
+
+class NotificationDeliveryStats(BaseModel):
+    total_recipients: int = 0
+    read_count: int = 0
+    acknowledged_count: int = 0
+    dismissed_count: int = 0
+    read_percentage: float = 0.0
+
+
+class NotificationAdminDetailResponse(NotificationResponse):
+    delivery_stats: NotificationDeliveryStats | None = None

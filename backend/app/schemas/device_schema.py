@@ -10,6 +10,7 @@ class DeviceLoginResponse(BaseModel):
     smart_board_id: str
     classroom_id: Optional[str] = None
     otp: Optional[str] = None
+    message: Optional[str] = None
 
 class DeviceVerifyOTPRequest(BaseModel):
     smart_board_id: str

@@ -42,9 +42,7 @@ class Settings(BaseSettings):
     QR_MAX_OFFLINE_DELAY_SECONDS: int = 3600
     PENDING_SCAN_TTL_HOURS: int = 24
     
-    # Trust Engine & Geofencing
-    GPS_GEOFENCE_RADIUS_METERS: int = 100
-    GPS_MAX_ACCURACY_METERS: int = 50
+    # Trust Engine
     TRUST_SCORE_ACCEPT: float = 70.0
     TRUST_SCORE_FLAG: float = 40.0
     ROOTED_DEVICE_POLICY: str = "BLOCK"

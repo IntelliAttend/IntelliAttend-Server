@@ -59,6 +59,7 @@ def build_student_verified_payload(
     student_id: str,
     student_name: str = "",
     source: str = "qr",
+    status: str = "PRESENT",
 ) -> dict[str, Any]:
     return _event_payload(
         "student_verified",
@@ -66,7 +67,7 @@ def build_student_verified_payload(
         roll=student_id,
         student_name=student_name,
         name=student_name,
-        status="PRESENT",
+        status=status,
         marked_by="manual_faculty" if source.startswith("manual") else "qr_scan",
         source=source,
         recorded_at=datetime.now(UTC).isoformat(),
@@ -169,6 +170,20 @@ def build_smartboard_disconnected_payload() -> dict[str, Any]:
     return _event_payload("smartboard_disconnected")
 
 
+def build_board_status_payload(
+    board_id: str,
+    status: str,
+    session_id: str = "",
+) -> dict[str, Any]:
+    return _event_payload(
+        "board_status",
+        board_id=board_id,
+        status=status,
+        session_id=session_id,
+        timestamp=datetime.now(UTC).isoformat(),
+    )
+
+
 def build_export_ready_payload(session_id: str) -> dict[str, Any]:
     return _event_payload("export_ready", session_id=session_id)
 
@@ -224,6 +239,32 @@ def build_notification_payload(
         "institution_id": institution_id,
         "timestamp": datetime.now(UTC).isoformat(),
         "payload": payload,
+    }
+
+
+# ── System command payload ────────────────────────────────────────────
+
+
+def build_system_command_payload(
+    command_id: str,
+    command: str,
+    delay_seconds: int = 60,
+    reason: str = "",
+) -> dict[str, Any]:
+    """Build a system_command event for SmartBoard power management.
+
+    Commands:
+      - shutdown: OS power-off after countdown
+      - restart: OS reboot after countdown
+      - cancel_shutdown: Abort a pending shutdown/restart
+    """
+    return {
+        "type": "system_command",
+        "command_id": command_id,
+        "command": command,
+        "delay_seconds": max(5, min(600, delay_seconds)),
+        "reason": reason,
+        "issued_at": datetime.now(UTC).isoformat(),
     }
 
 
@@ -283,6 +324,7 @@ def build_full_state_sync_payload(
         "total_present": total_present,
         "total_students": total_students,
         "present_students": present_students,
+        "roster": present_students,
         "state": state,
         "version": version,
     }

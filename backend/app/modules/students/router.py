@@ -9,7 +9,7 @@ router = APIRouter(prefix="/v2/admin/students", tags=["Admin: Students"])
 
 @router.get("", response_model=list[schemas.StudentResponse])
 async def list_students(
-    limit: int = Query(100, ge=1, le=500),
+    limit: int = Query(100, ge=1, le=5000),
     offset: int = Query(0, ge=0),
     department: str | None = Query(None),
     section: str | None = Query(None),
@@ -39,10 +39,9 @@ async def get_student(
     return result
 
 
-@router.put("/{student_id}")
-async def update_student(
-    student_id: str,
-    body: dict,
+@router.post("", status_code=status.HTTP_201_CREATED)
+async def create_student(
+    body: schemas.CreateStudentRequest,
     ctx: ClearanceContext = Depends(verify_clearance_axis(
         required_axis=["academic", "infra"],
         required_scopes=["students:write"],
@@ -50,12 +49,51 @@ async def update_student(
     )),
 ):
     try:
-        await StudentService.update_student(student_id, body)
+        result = await StudentService.create_student(body.model_dump(exclude_none=True))
+        return {"success": True, "student": result}
+    except ValueError as e:
+        if str(e) == "STUDENT_EXISTS":
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="A student with this roll number or email already exists",
+            )
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
+
+
+@router.put("/{student_id}")
+async def update_student(
+    student_id: str,
+    body: schemas.UpdateStudentRequest,
+    ctx: ClearanceContext = Depends(verify_clearance_axis(
+        required_axis=["academic", "infra"],
+        required_scopes=["students:write"],
+        min_clearance=2,
+    )),
+):
+    try:
+        await StudentService.update_student(student_id, body.model_dump(exclude_none=True))
         return {"success": True, "message": "Student updated."}
     except ValueError as e:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e))
     except Exception as e:
         raise HTTPException(status_code=500, detail="Failed to update student.")
+
+
+@router.delete("/{student_id}")
+async def delete_student(
+    student_id: str,
+    ctx: ClearanceContext = Depends(verify_clearance_axis(
+        required_axis=["academic", "infra"],
+        required_scopes=["students:write"],
+        min_clearance=2,
+    )),
+):
+    try:
+        await StudentService.delete_student(student_id)
+        return {"success": True, "message": "Student archived."}
+    except ValueError as e:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e))
+
 
 
 @router.post("/{student_id}/reset-device", response_model=schemas.ResetDeviceResponse)

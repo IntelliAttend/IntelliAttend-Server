@@ -56,7 +56,7 @@ class ForgotUsernameRequest(BaseModel):
 class OTPVerifyRequest(BaseModel):
     """Request to verify 6-digit PIN"""
 
-    email: str
+    email: str | None = None
     otp: str
     user_id: str | None = None
 

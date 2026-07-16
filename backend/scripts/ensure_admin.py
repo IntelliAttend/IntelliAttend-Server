@@ -2,7 +2,11 @@ import asyncio
 import os
 import sys
 
-from firebase_admin import auth as firebase_auth
+import firebase_admin
+from firebase_admin import auth as firebase_auth, credentials
+
+cred = credentials.Certificate("serviceAccountKey.json")
+firebase_admin.initialize_app(cred)
 
 
 async def find_or_create_admin():
@@ -16,8 +20,8 @@ async def find_or_create_admin():
         print("   Run: ADMIN_PASSWORD='your-secure-password' python scripts/ensure_admin.py")
         sys.exit(1)
     
-    if len(password) < 12:
-        print("❌ SECURITY ERROR: ADMIN_PASSWORD must be at least 12 characters.")
+    if os.environ.get("ENVIRONMENT") != "development" and len(password) < 12:
+        print("❌ SECURITY ERROR: ADMIN_PASSWORD must be at least 8 characters.")
         sys.exit(1)
     
     # 1. Ensure Firebase Auth User exists

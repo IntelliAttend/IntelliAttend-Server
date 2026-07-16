@@ -40,8 +40,11 @@ class SessionService:
         session = await self.session_repo.get_by_id(session_id)
         if not session:
             raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail="Session not found",
+                status_code=status.HTTP_410_GONE,
+                detail={
+                    "error_code": "SESSION_EXPIRED",
+                    "message": "Session expired or not yet created. Please generate a new PIN.",
+                },
             )
 
         SessionStatus.assert_can_transition(session.status, target)
@@ -49,7 +52,7 @@ class SessionService:
         session.version += 1
         session.status = target
         if target == SessionStatus.CLOSED:
-            session.ended_at = datetime.now(timezone.utc)
+            session.ended_at = datetime.now(UTC).replace(tzinfo=None)
 
         await self.session_repo.update(session)
 
@@ -451,9 +454,7 @@ class SessionService:
 
         session_id = await self.session_repo.create(session_data)
 
-        # SECURITY CACHE (v5.2.2): Cache secret in Redis for sub-millisecond Math-First validation
-        # LOCATION CACHE (v5.3.1): Also cache classroom coordinates so the background commit
-        # never operates with hardcoded None values for GPS trust scoring.
+        # SECURITY CACHE (v5.2.2): Cache secret in Redis for sub-millisecond validation
         try:
             from app.core.redis import get_redis
 
@@ -463,29 +464,11 @@ class SessionService:
                 cache_data = {
                     "secret": session_secret,
                     "room_id": classroom_id or "UNKNOWN",
-                    # These are used by TrustEngine._evaluate_gps() in the background commit.
-                    # Never None in production; None only when classroom record has no coordinates.
-                    "latitude": (
-                        classroom_data.get("latitude")
-                        or classroom_data.get("coordinates", {}).get("latitude")
-                    ),
-                    "longitude": (
-                        classroom_data.get("longitude")
-                        or classroom_data.get("coordinates", {}).get("longitude")
-                    ),
-                    "radius_meters": classroom_data.get("expected_radius_meters", 50),
-                    # Hierarchy IDs for LocationValidationService hierarchical lookup
-                    "campus_id": classroom_data.get("campus_id"),
-                    "block_id": classroom_data.get("block_id"),
-                    "floor_id": classroom_data.get("floor_id"),
                 }
-                # Cache for 3 hours (Session typically lasts 1-2 hours)
                 await redis.setex(cache_key, 10800, json.dumps(cache_data))
                 logger.info(
-                    "⚡ Cached session %s in Redis (lat=%s, lng=%s, room=%s)",
+                    "⚡ Cached session %s in Redis (room=%s)",
                     session_id,
-                    cache_data["latitude"],
-                    cache_data["longitude"],
                     classroom_id,
                 )
         except Exception as e:
@@ -517,19 +500,6 @@ class SessionService:
         except Exception as e:
             logger.warning("Failed to create ActiveSession: %s", e)
 
-        # Reconcile any orphaned scans that arrived before this session was created
-        try:
-            from app.services.attendance.pending_scans_service import PendingScansService
-
-            pending_service = PendingScansService()
-            reconciled = await pending_service.reconcile_session(session_id)
-            if reconciled > 0:
-                logger.info(
-                    "Reconciled %d orphaned scans for new session %s", reconciled, session_id
-                )
-        except Exception as e:
-            logger.warning("Failed to reconcile pending scans on session create: %s", e)
-
         now = datetime.now(UTC)
         expires_at = now + timedelta(seconds=settings.OTP_EXPIRY_SECONDS)
 
@@ -550,7 +520,7 @@ class SessionService:
             "expires_at": expires_at,
             "seconds_remaining": settings.OTP_EXPIRY_SECONDS,
             "classroom_id": classroom_id,
-            "room_number": classroom_data.get("room_number"),
+            "room_number": classroom_id,
         }
 
     async def get_session_details(
@@ -595,9 +565,30 @@ class SessionService:
         )
         return results
 
-    async def end_session(self, session_id: str):
-        """End an active session"""
+    async def end_session(self, session_id: str, force: bool = False):
+        """End an active session.
+
+        Args:
+            session_id: Session to close.
+            force: If True, bypass the submit-before-end check (used by background tasks
+                   like stale board monitor and session expiry scanner).
+
+        Requires attendance to have been submitted (submitted_at set) unless force=True.
+        Raises HTTPException 400 with ATTENDANCE_NOT_SUBMITTED if not submitted.
+        """
         from app.services.active_sessions_service import ActiveSessionsService
+
+        # Check that attendance has been submitted before allowing end
+        if not force:
+            session = await self.session_repo.get_by_id(session_id)
+            if session and session.submitted_at is None:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail={
+                        "error_code": "ATTENDANCE_NOT_SUBMITTED",
+                        "message": "Attendance must be submitted before ending the session. Please tap 'Submit' on the SmartBoard first.",
+                    },
+                )
 
         result = await self.transition(session_id, SessionStatus.CLOSED)
 
@@ -606,19 +597,6 @@ class SessionService:
             await ActiveSessionsService.end_active_session(session_id)
         except Exception as e:
             logger.warning("Failed to end ActiveSession: %s", e)
-
-        # Final reconciliation pass for any remaining orphaned scans
-        try:
-            from app.services.attendance.pending_scans_service import PendingScansService
-
-            pending_service = PendingScansService()
-            reconciled = await pending_service.reconcile_session(session_id)
-            if reconciled > 0:
-                logger.info(
-                    "Reconciled %d orphaned scans on session end %s", reconciled, session_id
-                )
-        except Exception as e:
-            logger.warning("Failed to reconcile pending scans on session end: %s", e)
 
         return result
 
@@ -800,3 +778,43 @@ class SessionService:
             pass
 
         return True
+
+    @staticmethod
+    async def expire_stale_sessions() -> int:
+        """Close ACTIVE/IGNITING sessions whose timetable slot has expired.
+
+        Should be called periodically (e.g. every 5 minutes via cron/scheduler).
+        Returns the number of sessions that were auto-closed.
+        """
+        from datetime import timedelta
+
+        closed_count = 0
+        try:
+            from app.api.v1.session import _is_slot_current
+            from app.repositories.session_repository import SessionRepository
+
+            repo = SessionRepository()
+            active_sessions = await repo.find_many(
+                filters={"status": SessionStatus.ACTIVE}, limit=50
+            )
+            igniting_sessions = await repo.find_many(
+                filters={"status": SessionStatus.IGNITING}, limit=50
+            )
+
+            for session in active_sessions + igniting_sessions:
+                slot_id = getattr(session, "slot_id", None)
+                if slot_id and not await _is_slot_current(slot_id):
+                    logger.info(
+                        "EXPIRY: auto-closing stale session %s (slot %s, status=%s)",
+                        session.id, slot_id, session.status,
+                    )
+                    try:
+                        await SessionService().end_session(session.id)
+                        closed_count += 1
+                    except Exception as e:
+                        logger.warning("EXPIRY: failed to close session %s: %s", session.id, e)
+
+        except Exception as e:
+            logger.error("EXPIRY: stale session cleanup failed: %s", e)
+
+        return closed_count

@@ -18,25 +18,28 @@ logger = logging.getLogger(__name__)
 router = APIRouter()
 
 
-@router.post("/notifications", response_model=dict[str, str])
+@router.post("/notifications", response_model=dict)
 async def send_notification(
     data: BoardNotificationCreate,
     current_user: Any = Depends(get_current_user),
 ):
-    """Send a notification to a specific SmartBoard.
-    """
+    """Send a notification to a specific SmartBoard."""
     if current_user.role not in ["admin", "super_admin"]:
         raise HTTPException(status_code=403, detail="Admin privileges required.")
 
     try:
-        notif_id = await BoardNotificationService.send_notification(data)
-        return {"success": "True", "notification_id": notif_id}
+        result = await BoardNotificationService.send_notification(data)
+        return {
+            "success": True,
+            "notification_id": result["notification_id"],
+            "ws_delivered": result["ws_delivered"],
+        }
     except Exception as e:
         logger.error("send_notification failed: %s", str(e)[:200])
         raise HTTPException(status_code=500, detail="Failed to send notification.")
 
 
-@router.post("/notifications/batch", response_model=dict[str, list[str]])
+@router.post("/notifications/batch", response_model=dict)
 async def send_batch_notifications(
     data: BoardNotificationBatchCreate,
     current_user: Any = Depends(get_current_user),
@@ -46,8 +49,13 @@ async def send_batch_notifications(
         raise HTTPException(status_code=403, detail="Admin privileges required.")
 
     try:
-        ids = await BoardNotificationService.send_bulk_notifications(data.notifications)
-        return {"success": "True", "notification_ids": ids}
+        results = await BoardNotificationService.send_bulk_notifications(data.notifications)
+        return {
+            "success": True,
+            "batch_size": len(results),
+            "ws_delivered_count": sum(1 for r in results if r.get("ws_delivered")),
+            "results": results,
+        }
     except Exception as e:
         logger.error("send_batch_notifications failed: %s", str(e)[:200])
         raise HTTPException(status_code=500, detail="Failed to send batch notifications.")

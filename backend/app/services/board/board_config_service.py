@@ -1,0 +1,288 @@
+import json
+import logging
+import os
+from datetime import UTC, datetime
+from typing import Any
+
+from sqlalchemy import func, select
+
+from app.core.database import get_session_factory
+from app.core.redis import redis_client
+from app.models.board_config import BoardConfig
+from app.schemas.board_config_schema import (
+    BoardConfigResponse,
+    FeatureFlags,
+    ForceUpdate,
+)
+
+logger = logging.getLogger(__name__)
+
+CACHE_TTL = 300
+
+
+def _env_default_flags() -> dict[str, Any]:
+    """Read feature flag defaults from environment variables.
+    Called fresh every time — no restart needed for env var changes.
+    """
+    return {
+        "enable_analytics": True,
+        "enable_documents": os.environ.get("ENABLE_DOCUMENTS", "true").lower() == "true",
+        "enable_notifications": os.environ.get("ENABLE_NOTIFICATIONS", "true").lower() == "true",
+        "enable_workspace": os.environ.get("ENABLE_WORKSPACE", "true").lower() == "true",
+        "enable_video_background": os.environ.get("ENABLE_VIDEO_BACKGROUND", "false").lower() == "true",
+        "kiosk_mode": "fullscreen",
+        "qr_rotation_interval_ms": int(os.environ.get("QR_ROTATION_INTERVAL_MS", "5000")),
+        "session_window_seconds": int(os.environ.get("SESSION_WINDOW_SECONDS", "300")),
+        "debug_buttons_hidden": True,
+    }
+
+
+def _build_ui_from_env() -> dict[str, Any]:
+    return {
+        "branding": {
+            "title": os.environ.get("BRANDING_TITLE", "IntelliAttend SmartBoard"),
+        },
+        "labels": {
+            "welcome_text": os.environ.get("WELCOME_TEXT", "Welcome to Smart Class"),
+            "footer_text": os.environ.get("FOOTER_TEXT", "v5.5.0"),
+        },
+    }
+
+
+def _build_force_update_from_env() -> dict[str, Any] | None:
+    min_version = os.environ.get("UPDATE_MINIMUM_VERSION")
+    if not min_version:
+        return None
+    return {
+        "minimum_version": min_version,
+        "download_url": os.environ.get("UPDATE_DOWNLOAD_URL", ""),
+        "sha256": os.environ.get("UPDATE_SHA256"),
+        "force": os.environ.get("UPDATE_FORCE", "true").lower() == "true",
+        "rollout_percentage": int(os.environ.get("UPDATE_ROLLOUT_PERCENTAGE", "100")),
+        "release_notes": os.environ.get("UPDATE_RELEASE_NOTES"),
+        "published_at": datetime.now(UTC).isoformat(),
+    }
+
+
+class BoardConfigService:
+
+    @staticmethod
+    async def resolve_config(
+        board_id: str,
+        institution_id: str | None = None,
+    ) -> dict[str, Any]:
+        cache_key = f"board:config:{board_id}"
+        if redis_client:
+            try:
+                cached = await redis_client.get(cache_key)
+                if cached:
+                    return json.loads(cached)
+            except Exception:
+                pass
+
+        config = await BoardConfigService._build_config(board_id, institution_id)
+
+        if redis_client and config:
+            try:
+                await redis_client.setex(cache_key, CACHE_TTL, json.dumps(config))
+            except Exception:
+                pass
+
+        return config
+
+    @staticmethod
+    async def _build_config(
+        board_id: str,
+        institution_id: str | None = None,
+    ) -> dict[str, Any]:
+        now = datetime.now(UTC).isoformat()
+
+        result: dict[str, Any] = {
+            "config_version": 1,
+            "issued_at": now,
+            "flags": _env_default_flags(),
+            "ui": _build_ui_from_env(),
+            "force_update": _build_force_update_from_env(),
+        }
+
+        try:
+            factory = get_session_factory()
+            async with factory() as session:
+                configs: list[BoardConfig] = []
+
+                # Level 0: Global config from upload-update (no board_id, no institution_id)
+                global_stmt = (
+                    select(BoardConfig)
+                    .where(
+                        BoardConfig.board_id.is_(None),
+                        BoardConfig.institution_id.is_(None),
+                    )
+                    .order_by(BoardConfig.config_version.desc())
+                    .limit(1)
+                )
+                global_rows = (await session.execute(global_stmt)).scalars().all()
+                configs.extend(global_rows)
+
+                if institution_id:
+                    stmt = (
+                        select(BoardConfig)
+                        .where(
+                            BoardConfig.institution_id == institution_id,
+                            BoardConfig.board_id.is_(None),
+                        )
+                        .order_by(BoardConfig.config_version.desc())
+                        .limit(1)
+                    )
+                    rows = (await session.execute(stmt)).scalars().all()
+                    configs.extend(rows)
+
+                stmt = (
+                    select(BoardConfig)
+                    .where(BoardConfig.board_id == board_id)
+                    .order_by(BoardConfig.config_version.desc())
+                    .limit(1)
+                )
+                rows = (await session.execute(stmt)).scalars().all()
+                configs.extend(rows)
+
+                base_flags = dict(result["flags"])
+                for cfg in configs:
+                    if cfg.config_version > result["config_version"]:
+                        result["config_version"] = cfg.config_version
+                        result["issued_at"] = (
+                            cfg.updated_at.isoformat() if cfg.updated_at else now
+                        )
+                    if cfg.flags:
+                        merged = dict(base_flags)
+                        merged.update(cfg.flags)
+                        result["flags"] = merged
+                    if cfg.ui_overrides:
+                        ui = dict(result.get("ui") or {})
+                        ui.update(cfg.ui_overrides)
+                        result["ui"] = ui
+                    if cfg.force_update:
+                        fu = dict(result.get("force_update") or {})
+                        fu.update(cfg.force_update)
+                        result["force_update"] = fu
+
+        except Exception as e:
+            logger.warning("Failed to load board config: %s", e)
+
+        return result
+
+    @staticmethod
+    async def set_flags(
+        institution_id: str | None = None,
+        board_id: str | None = None,
+        flags: dict[str, Any] | None = None,
+    ) -> BoardConfig:
+        factory = get_session_factory()
+        async with factory() as session:
+            max_ver = await session.scalar(
+                select(func.max(BoardConfig.config_version))
+            )
+            config = BoardConfig(
+                board_id=board_id,
+                institution_id=institution_id,
+                flags=flags or {},
+                config_version=(max_ver or 0) + 1,
+                updated_at=datetime.now(UTC),
+            )
+            session.add(config)
+            await session.commit()
+            await session.refresh(config)
+
+        cache_key = f"board:config:{board_id}" if board_id else None
+        if cache_key and redis_client:
+            try:
+                await redis_client.delete(cache_key)
+            except Exception:
+                pass
+
+        if board_id is None and redis_client:
+            try:
+                keys = await redis_client.keys("board:config:*")
+                if keys:
+                    await redis_client.delete(*keys)
+            except Exception:
+                pass
+
+        return config
+
+    @staticmethod
+    async def set_force_update(
+        institution_id: str | None = None,
+        board_id: str | None = None,
+        update: dict[str, Any] | None = None,
+    ) -> BoardConfig:
+        factory = get_session_factory()
+        async with factory() as session:
+            max_ver = await session.scalar(
+                select(func.max(BoardConfig.config_version))
+            )
+            config = BoardConfig(
+                board_id=board_id,
+                institution_id=institution_id,
+                force_update=update or {},
+                config_version=(max_ver or 0) + 1,
+                updated_at=datetime.now(UTC),
+            )
+            session.add(config)
+            await session.commit()
+            await session.refresh(config)
+
+        if board_id is None and redis_client:
+            try:
+                keys = await redis_client.keys("board:config:*")
+                if keys:
+                    await redis_client.delete(*keys)
+            except Exception:
+                pass
+        else:
+            cache_key = f"board:config:{board_id}" if board_id else None
+            if cache_key and redis_client:
+                try:
+                    await redis_client.delete(cache_key)
+                except Exception:
+                    pass
+
+        return config
+
+    @staticmethod
+    async def get_version_distribution() -> list[dict[str, Any]]:
+        from sqlalchemy import func
+
+        from app.models.board_update_log import BoardUpdateLog
+
+        factory = get_session_factory()
+        async with factory() as session:
+            latest_per_board = (
+                select(
+                    BoardUpdateLog.board_id,
+                    func.max(BoardUpdateLog.recorded_at).label("max_ts"),
+                )
+                .group_by(BoardUpdateLog.board_id)
+                .subquery()
+            )
+
+            stmt = (
+                select(BoardUpdateLog)
+                .join(
+                    latest_per_board,
+                    (BoardUpdateLog.board_id == latest_per_board.c.board_id)
+                    & (BoardUpdateLog.recorded_at == latest_per_board.c.max_ts),
+                )
+            )
+            rows = (await session.execute(stmt)).scalars().all()
+
+        return [
+            {
+                "board_id": row.board_id,
+                "current_version": row.current_version,
+                "status": row.status,
+                "last_update_at": row.recorded_at.isoformat() if row.recorded_at else None,
+                "rollback_count": row.rollback_count,
+                "stable_startups": row.stable_startups,
+            }
+            for row in rows
+        ]

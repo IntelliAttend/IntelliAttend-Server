@@ -197,6 +197,24 @@ async def get_faculty_cohorts(
     return FacultyCohortsResponse(faculty_id=faculty_id, cohorts=list(cohorts_map.values()))
 
 
+@router.get("/my-allocations")
+async def get_my_allocations(
+    semester: int | None = Query(None, ge=1, le=8),
+    current_user: UserProfile = Depends(role_checker(["faculty", "admin", "super_admin"])),
+):
+    """
+    Get all active allocations for the current faculty member.
+    Returns subjects, sections, and regulation info for the faculty's assigned courses.
+    """
+    from app.modules.allocation.service import AllocationService
+
+    allocations = await AllocationService.get_my_allocations(
+        faculty_id=current_user.id,
+        semester=semester,
+    )
+    return {"faculty_id": current_user.id, "allocations": allocations}
+
+
 @router.post("/start_session")
 async def start_session(
     session_data: SessionCreateRequest,
@@ -488,51 +506,6 @@ async def sync_faculty_data(
     return data
 
 
-@router.post("/attendance/offline-sync", response_model=OfflineSyncResponse)
-async def sync_offline_attendance(
-    request: OfflineSyncRequest,
-    current_user: UserProfile = Depends(role_checker(["faculty", "admin", "super_admin"])),
-):
-    raise HTTPException(
-        status_code=status.HTTP_501_NOT_IMPLEMENTED,
-        detail={"error": "not_implemented", "message": "This endpoint has not been migrated to PostgreSQL yet"},
-    )
-
-
-@router.post("/sessions/{session_id}/reconcile")
-async def reconcile_session_count(
-    session_id: str,
-    current_user: UserProfile = Depends(role_checker(["faculty", "admin", "super_admin"])),
-):
-    raise HTTPException(
-        status_code=status.HTTP_501_NOT_IMPLEMENTED,
-        detail={"error": "not_implemented", "message": "This endpoint has not been migrated to PostgreSQL yet"},
-    )
-
-
-@router.post("/sessions/{session_id}/unlock-device")
-async def unlock_student_device(
-    session_id: str,
-    student_id: str,
-    current_user: UserProfile = Depends(role_checker(["faculty", "admin", "super_admin"])),
-):
-    raise HTTPException(
-        status_code=status.HTTP_501_NOT_IMPLEMENTED,
-        detail={"error": "not_implemented", "message": "This endpoint has not been migrated to PostgreSQL yet"},
-    )
-
-
-@router.post("/adhoc/assign", status_code=status.HTTP_201_CREATED)
-async def assign_adhoc_class(
-    assignment: AdhocAssignmentRequest,
-    current_user: UserProfile = Depends(role_checker(["admin", "super_admin"])),
-):
-    raise HTTPException(
-        status_code=status.HTTP_501_NOT_IMPLEMENTED,
-        detail={"error": "not_implemented", "message": "This endpoint has not been migrated to PostgreSQL yet"},
-    )
-
-
 # ═══════════════════════════════════════════════════════════════════════
 # FACULTY SELF-SERVICE: RESOURCES
 # ═══════════════════════════════════════════════════════════════════════
@@ -658,6 +631,26 @@ async def faculty_push_to_section(
     )
     if not result.get("success"):
         raise HTTPException(status_code=400, detail=result.get("error"))
+    return result
+
+
+@router.post("/resources/{resource_id}/push-to-smartboard")
+async def faculty_push_to_smartboard(
+    resource_id: str,
+    current_user: UserProfile = Depends(role_checker(["faculty", "admin", "super_admin"])),
+):
+    """Push resource to the SmartBoard in the faculty's current timetable room."""
+    from app.services.resource_service import push_resource_to_current_smartboard
+    result = await push_resource_to_current_smartboard(
+        resource_id=resource_id, faculty_id=current_user.id,
+    )
+    if not result.get("success"):
+        error = result.get("error", "Push failed")
+        if "ACCESS_DENIED" in error:
+            raise HTTPException(status_code=403, detail=error)
+        if "NO_ACTIVE_ROOM" in error or "NO_BOARD_IN_ROOM" in error:
+            raise HTTPException(status_code=404, detail=error)
+        raise HTTPException(status_code=400, detail=error)
     return result
 
 

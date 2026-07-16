@@ -48,8 +48,8 @@ SECRET_HALF2_HEX_CHARS = 16    # leading hex chars of the HMAC digest
 
 
 def _generate_otp() -> str:
-    """6-digit numeric OTP suitable for human entry."""
-    return "".join(secrets.choice("0123456789") for _ in range(6))
+    """4-digit numeric OTP suitable for human entry."""
+    return "".join(secrets.choice("0123456789") for _ in range(4))
 
 
 def _generate_secret_half1() -> str:
@@ -208,6 +208,21 @@ class IgnitionService:
             session_secret_half1=session_secret_half1,
             hardware_id=smartboard_id,
         )
+
+        # ── Synchronous PostgreSQL write ──────────────────────────────
+        # The _instant_activation background task also calls _pg_upsert_session,
+        # but board.py's SessionService.transition() queries PostgreSQL after
+        # OTP verification completes. If the background task hasn't finished
+        # by then, transition() returns 404 "Session not found".
+        # Writing here ensures the record exists before the OTP is returned.
+        await _pg_upsert_session(session_id, {
+            "session_id": session_id,
+            "subject_id": subject_id,
+            "section_id": section_id,
+            "faculty_id": faculty_id,
+            "room_id": classroom_id,
+            "status": SessionStatus.IGNITING,
+        })
 
         async def _instant_activation():
             try:
@@ -491,11 +506,14 @@ class IgnitionService:
         try:
             from app.core.redis import redis_client as _r
             if _r:
-                # Guard: verify current state is IGNITING before transitioning to ACTIVE
+                # Guard: verify current state can transition to ACTIVE.
+                # If already ACTIVE (e.g. stale key from a prior crash with the same
+                # deterministic session_id), skip and freshen metadata below.
                 current_status_raw = await _r.hget(f"session:{session_id}", "status")
                 if current_status_raw:
                     current_status = current_status_raw.decode() if isinstance(current_status_raw, bytes) else current_status_raw
-                    SessionStatus.assert_can_transition(current_status, SessionStatus.ACTIVE)
+                    if current_status != SessionStatus.ACTIVE:
+                        SessionStatus.assert_can_transition(current_status, SessionStatus.ACTIVE)
 
                 await _r.hset(f"session:{session_id}", mapping={
                     "status": SessionStatus.ACTIVE,
@@ -600,6 +618,18 @@ class IgnitionService:
                 section_payload = build_section_event("attendance_open", expires_in=120)
                 await manager.broadcast_to_section(section_id, section_payload)
                 logger.info(">>> P0: attendance_open emitted for session=%s section=%s", session_id, section_id)
+
+                # Broadcast to board private room so the SmartBoard receives
+                # session_activated even if not yet subscribed to attendance:<sid>
+                await manager.broadcast_to_board(
+                    board_id,
+                    {
+                        "event": "session_activated",
+                        "session_id": session_id,
+                        "status": SessionStatus.ACTIVE,
+                        "timestamp": __import__("datetime").datetime.now(UTC).isoformat(),
+                    },
+                )
             except Exception as e:
                 logger.warning("Background post-activation failed for %s: %s", session_id, e)
 
@@ -1084,10 +1114,10 @@ async def _pg_upsert_session(session_id: str, data: dict) -> None:
                 room_id=data.get("room_id", ""),
                 status=data.get("status", "igniting"),
             ).on_conflict_do_update(
-                constraint="pk_attendance_sessions",
+                index_elements=["id"],
                 set_={
                     "status": data.get("status", "igniting"),
-                    "started_at": datetime.now(UTC),
+                    "started_at": datetime.now(UTC).replace(tzinfo=None),
                     "room_id": data.get("room_id"),
                 }
             )
@@ -1103,12 +1133,19 @@ async def _pg_update_session(session_id: str, updates: dict) -> None:
     from app.core.database import get_session_factory
     from app.models.attendance_session import AttendanceSession
 
+    mapped_columns = {c.name for c in AttendanceSession.__table__.columns}
+    filtered = {k: v for k, v in updates.items() if k in mapped_columns}
+    if not filtered:
+        return
+    if len(filtered) < len(updates):
+        logger.debug("PG update filtered out unmapped columns for session=%s: %s", session_id, set(updates) - mapped_columns)
+
     try:
         factory = get_session_factory()
         async with factory() as session:
             stmt = sa_update(AttendanceSession).where(
                 AttendanceSession.id == session_id
-            ).values(**updates)
+            ).values(**filtered)
             await session.execute(stmt)
             await session.commit()
     except Exception as e:

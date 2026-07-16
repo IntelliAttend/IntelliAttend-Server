@@ -1,9 +1,9 @@
 """
-Attendance models — sessions, records, audit, summary
+Attendance models — sessions, records, summary
 """
 from datetime import datetime, timezone
 
-from sqlalchemy import JSON, BigInteger, CheckConstraint, ForeignKey, String, Text, UniqueConstraint
+from sqlalchemy import JSON, BigInteger, ForeignKey, Index, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.models.base import Base
@@ -27,9 +27,20 @@ class AttendanceSession(Base):
     qr_expires_at: Mapped[datetime] = mapped_column(nullable=True)
     started_at: Mapped[datetime] = mapped_column(nullable=True)
     ended_at: Mapped[datetime] = mapped_column(nullable=True)
+    submitted_at: Mapped[datetime] = mapped_column(nullable=True)
     created_at: Mapped[datetime] = mapped_column(nullable=False, default=lambda: datetime.now(timezone.utc).replace(tzinfo=None))
     version: Mapped[int] = mapped_column(nullable=False, default=0)
     updated_at: Mapped[datetime] = mapped_column(nullable=False, default=lambda: datetime.now(timezone.utc).replace(tzinfo=None))
+
+    # Hot-path indexes: session lookups filter on these column pairs on every
+    # student tap / board hydration; without them each lookup is a full table
+    # scan that grows with total session history (see migration 0021).
+    __table_args__ = (
+        Index("ix_sessions_section_status", "section_id", "status"),
+        Index("ix_sessions_room_status", "room_id", "status"),
+        Index("ix_sessions_faculty_status", "faculty_id", "status"),
+        Index("ix_sessions_status_created", "status", "created_at"),
+    )
 
 
 class AttendanceRecord(Base):
@@ -53,23 +64,6 @@ class AttendanceRecord(Base):
     student = relationship("User", back_populates="attendance_records")
 
 
-class AttendanceAudit(Base):
-    __tablename__ = "attendance_audit"
-
-    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
-    attendance_record_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("attendance_records.id", ondelete="CASCADE"), nullable=False)
-    event_type: Mapped[str] = mapped_column(String(30), nullable=False)
-    trust_score: Mapped[float] = mapped_column(nullable=True)
-    gps_latitude: Mapped[float] = mapped_column(nullable=True)
-    gps_longitude: Mapped[float] = mapped_column(nullable=True)
-    gps_accuracy: Mapped[float] = mapped_column(nullable=True)
-    device_fingerprint: Mapped[str] = mapped_column(String(255), nullable=True)
-    integrity_payload: Mapped[dict] = mapped_column(JSON, nullable=True)
-    is_offline: Mapped[bool] = mapped_column(nullable=False, default=False)
-    details: Mapped[str] = mapped_column(Text, nullable=True)
-    created_at: Mapped[datetime] = mapped_column(nullable=False, default=lambda: datetime.now(timezone.utc).replace(tzinfo=None))
-
-
 class AttendanceSummary(Base):
     __tablename__ = "attendance_summary"
 
@@ -87,3 +81,6 @@ class AttendanceSummary(Base):
     __table_args__ = (
         UniqueConstraint("student_id", "course_code", "section_id", "academic_year", "semester", name="uq_attendance_summary"),
     )
+
+
+

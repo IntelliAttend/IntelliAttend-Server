@@ -1,6 +1,9 @@
 import logging
+import secrets
+import string
 from datetime import datetime, timezone
 
+from firebase_admin import auth as firebase_auth
 from sqlalchemy import select
 
 from app.core.database import get_session_factory
@@ -120,7 +123,7 @@ class FacultyService:
                 name=data["name"],
                 phone=data.get("phone", ""),
                 role="faculty",
-                auth_status="active",
+                auth_status="pending",
                 is_active=True,
                 created_at=now,
                 updated_at=now,
@@ -139,8 +142,55 @@ class FacultyService:
             session.add(profile)
             await session.commit()
 
-            logger.info("Created faculty %s (%s)", user.id, user.email)
-            return {"id": user.id, "name": user.name, "email": user.email}
+        # Create Firebase Auth user with temporary password
+        temp_password = FacultyService._generate_temp_password()
+        try:
+            fb_user = firebase_auth.create_user(
+                email=data["email"],
+                password=temp_password,
+                display_name=data["name"],
+            )
+            # Backfill firebase_uid
+            async with factory() as session:
+                db_user = await session.get(User, user_id)
+                if db_user:
+                    db_user.firebase_uid = fb_user.uid
+                    await session.commit()
+        except firebase_auth.EmailAlreadyExistsError:
+            fb_user = firebase_auth.get_user_by_email(data["email"])
+            firebase_auth.update_user(fb_user.uid, password=temp_password)
+            async with factory() as session:
+                db_user = await session.get(User, user_id)
+                if db_user:
+                    db_user.firebase_uid = fb_user.uid
+                    await session.commit()
+        except Exception as e:
+            logger.error("Failed to create Firebase user for %s: %s", data["email"], e)
+            raise ValueError(f"FIREBASE_CREATION_FAILED: {e}")
+
+        logger.info(
+            "Created faculty %s (%s) firebase_uid=%s",
+            user.id, user.email, fb_user.uid,
+        )
+        return {
+            "id": user.id,
+            "name": user.name,
+            "email": user.email,
+            "temporary_password": temp_password,
+        }
+
+    @staticmethod
+    def _generate_temp_password(length: int = 12) -> str:
+        chars = string.ascii_letters + string.digits
+        password = "".join(secrets.choice(chars) for _ in range(length))
+        # Ensure at least one uppercase, lowercase, digit
+        if not any(c.isupper() for c in password):
+            password = password[:1] + secrets.choice(string.ascii_uppercase) + password[1:]
+        if not any(c.islower() for c in password):
+            password = password[:2] + secrets.choice(string.ascii_lowercase) + password[2:]
+        if not any(c.isdigit() for c in password):
+            password = password + secrets.choice(string.digits)
+        return password[:length]
 
     @staticmethod
     async def update_faculty(faculty_id: str, data: dict) -> None:

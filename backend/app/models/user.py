@@ -25,7 +25,7 @@ class User(Base):
     updated_at: Mapped[datetime] = mapped_column(nullable=False, default=lambda: datetime.now(timezone.utc).replace(tzinfo=None))
 
     __table_args__ = (
-        CheckConstraint("role IN ('student', 'faculty', 'admin', 'super_admin', 'board')", name="ck_users_role"),
+        CheckConstraint("role IN ('student', 'faculty', 'admin', 'super_admin', 'hod', 'principal', 'board')", name="ck_users_role"),
     )
 
     institution = relationship("Institution", back_populates="users")

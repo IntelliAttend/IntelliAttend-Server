@@ -1,17 +1,20 @@
 """
 BoardAdminService — Admin operations for SmartBoard user management.
 Manages board user records in PostgreSQL (User + BoardProfile).
-Firebase Auth user creation is handled separately (frontend or script).
 """
 
 import logging
+import secrets
+import string
 from datetime import datetime, timezone
 from typing import Any
 
+from firebase_admin import auth as firebase_auth
 from sqlalchemy import select
 
 from app.core.database import get_session_factory
 from app.models.board_profile import BoardProfile
+from app.models.board_update_log import BoardUpdateLog
 from app.models.department import Room
 from app.models.institution import Institution
 from app.models.user import User
@@ -21,6 +24,137 @@ logger = logging.getLogger(__name__)
 
 
 class BoardAdminService:
+
+    @staticmethod
+    async def provision_board(
+        room_id: str,
+        device_name: str | None = None,
+        admin_firebase_uid: str | None = None,
+    ) -> dict[str, Any]:
+        """Provision a new SmartBoard: create Firebase user + PG records."""
+        from app.core.config import settings
+
+        factory = get_session_factory()
+
+        # Look up admin's institution if available
+        institution_id = None
+        if admin_firebase_uid:
+            async with factory() as session:
+                admin_user = await session.execute(
+                    select(User).where(
+                        User.firebase_uid == admin_firebase_uid,
+                        User.is_active.is_(True),
+                    )
+                )
+                admin = admin_user.scalar_one_or_none()
+                if admin:
+                    institution_id = admin.institution_id
+
+        # Validate room
+        async with factory() as session:
+            room = await session.get(Room, room_id)
+            if not room:
+                raise ValueError("ROOM_NOT_FOUND")
+
+        # Generate board ID
+        board_id = BoardAdminService._generate_board_id()
+
+        # Auto-generate email from board_id (matches SmartBoard app's boardIdToEmail)
+        board_email_domain = getattr(settings, "BOARD_EMAIL_DOMAIN", "smartboard.intelliattend.com")
+        email = f"{board_id.lower()}@{board_email_domain}"
+
+        # Check email uniqueness
+        async with factory() as session:
+            existing = await session.execute(
+                select(User).where(User.email == email)
+            )
+            if existing.scalar_one_or_none():
+                raise ValueError("EMAIL_EXISTS")
+
+        # Create Firebase Auth user with temporary password
+        temp_password = BoardAdminService._generate_temp_password()
+        try:
+            fb_user = firebase_auth.create_user(
+                email=email,
+                password=temp_password,
+                display_name=device_name or f"SmartBoard-{board_id}",
+            )
+        except firebase_auth.EmailAlreadyExistsError:
+            raise ValueError("EMAIL_EXISTS")
+        except Exception as e:
+            logger.error("Failed to create Firebase board user %s: %s", email, e)
+            raise ValueError(f"FIREBASE_CREATION_FAILED: {e}")
+
+        # Create User + BoardProfile in PostgreSQL
+        now = datetime.now(timezone.utc).replace(tzinfo=None)
+        async with factory() as session:
+            user = User(
+                id=board_id,
+                email=email,
+                name=device_name or f"SmartBoard-{board_id}",
+                role="board",
+                firebase_uid=fb_user.uid,
+                auth_status="active",
+                institution_id=institution_id,
+                is_active=True,
+                created_at=now,
+                updated_at=now,
+            )
+            session.add(user)
+            await session.flush()
+
+            bp = BoardProfile(
+                user_id=board_id,
+                room_id=room_id,
+                device_name=device_name or f"SmartBoard-{board_id}",
+                status="active",
+                created_at=now,
+                updated_at=now,
+            )
+            session.add(bp)
+            await session.commit()
+
+        # Warm hydration cache
+        try:
+            await BoardHydrationService.get_hydration_data(
+                board_user_id=board_id,
+                room_id=room_id,
+            )
+        except Exception:
+            logger.warning("Failed to warm hydration cache for board %s", board_id)
+
+        logger.info(
+            "Provisioned board %s (%s) firebase_uid=%s room=%s",
+            board_id, email, fb_user.uid, room_id,
+        )
+
+        return {
+            "board_id": board_id,
+            "email": email,
+            "temporary_password": temp_password,
+            "device_name": device_name or f"SmartBoard-{board_id}",
+            "room_id": room_id,
+            "room_number": room.room_number,
+            "building": room.building,
+        }
+
+    @staticmethod
+    def _generate_board_id() -> str:
+        """Generate a unique SmartBoard ID like IASB-A3K8X."""
+        suffix = "".join(secrets.choice(string.ascii_uppercase + string.digits) for _ in range(5))
+        return f"IASB-{suffix}"
+
+    @staticmethod
+    def _generate_temp_password(length: int = 12) -> str:
+        chars = string.ascii_letters + string.digits
+        password = "".join(secrets.choice(chars) for _ in range(length))
+        if not any(c.isupper() for c in password):
+            password = password[:1] + secrets.choice(string.ascii_uppercase) + password[1:]
+        if not any(c.islower() for c in password):
+            password = password[:2] + secrets.choice(string.ascii_lowercase) + password[2:]
+        if not any(c.isdigit() for c in password):
+            password = password + secrets.choice(string.digits)
+        return password[:length]
 
     @staticmethod
     async def create_board(
@@ -88,6 +222,7 @@ class BoardAdminService:
         room: Any | None,
         institution: Any | None,
         detail: bool = False,
+        last_update: Any | None = None,
     ) -> dict[str, Any]:
         base = {
             "board_id": user.id,
@@ -145,6 +280,9 @@ class BoardAdminService:
                 "firebase_uid": user.firebase_uid,
                 "institution_id": user.institution_id,
                 "updated_at": bp.updated_at.isoformat() if bp and bp.updated_at else None,
+                "last_update_version": last_update.current_version if last_update else None,
+                "last_update_status": last_update.status if last_update else None,
+                "last_updated_at": last_update.recorded_at.isoformat() if last_update and last_update.recorded_at else None,
             })
         return base
 
@@ -166,7 +304,23 @@ class BoardAdminService:
 
             boards = []
             for user, bp, room, institution in rows:
-                boards.append(BoardAdminService._format_board_response(user, bp, room, institution))
+                last_update_stmt = (
+                    select(BoardUpdateLog)
+                    .where(BoardUpdateLog.board_id == user.id)
+                    .order_by(BoardUpdateLog.recorded_at.desc())
+                    .limit(1)
+                )
+                last_update = (await session.execute(last_update_stmt)).scalar_one_or_none()
+                boards.append(
+                    BoardAdminService._format_board_response(
+                        user,
+                        bp,
+                        room,
+                        institution,
+                        detail=True,
+                        last_update=last_update,
+                    )
+                )
             return boards
 
     @staticmethod
@@ -188,7 +342,43 @@ class BoardAdminService:
                 return None
 
             user, bp, room, institution = row
-            return BoardAdminService._format_board_response(user, bp, room, institution, detail=True)
+
+            last_update_stmt = (
+                select(BoardUpdateLog)
+                .where(BoardUpdateLog.board_id == board_id)
+                .order_by(BoardUpdateLog.recorded_at.desc())
+                .limit(1)
+            )
+            last_update = (await session.execute(last_update_stmt)).scalar_one_or_none()
+
+            return BoardAdminService._format_board_response(
+                user, bp, room, institution, detail=True, last_update=last_update,
+            )
+
+    @staticmethod
+    async def get_board_update_history(board_id: str) -> list[dict[str, Any]]:
+        """Get all update log entries for a board, newest first."""
+        factory = get_session_factory()
+        async with factory() as session:
+            stmt = (
+                select(BoardUpdateLog)
+                .where(BoardUpdateLog.board_id == board_id)
+                .order_by(BoardUpdateLog.recorded_at.desc())
+            )
+            result = await session.execute(stmt)
+            logs = result.scalars().all()
+            return [
+                {
+                    "id": log.id,
+                    "current_version": log.current_version,
+                    "previous_version": log.previous_version,
+                    "status": log.status,
+                    "stable_startups": log.stable_startups,
+                    "rollback_count": log.rollback_count,
+                    "recorded_at": log.recorded_at.isoformat(),
+                }
+                for log in logs
+            ]
 
     @staticmethod
     async def update_board(

@@ -50,7 +50,7 @@ class NotificationMaster(Base):
             name="ck_notifications_notification_type",
         ),
         CheckConstraint(
-            "priority IN ('P1','P2','P3')",
+            "priority IN ('P0','P1','P2','P3')",
             name="ck_notifications_priority",
         ),
         CheckConstraint(

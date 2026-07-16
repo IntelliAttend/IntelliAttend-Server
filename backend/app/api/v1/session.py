@@ -2,8 +2,9 @@
 Session API routes
 """
 
+import json
 import logging
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta, time as dt_time
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, status
 from pydantic import BaseModel
@@ -15,6 +16,160 @@ from app.schemas.auth_schema import UserProfile
 from app.services.session_service import SessionService
 
 logger = logging.getLogger(__name__)
+
+# Grace period (minutes) before a slot starts that the session is considered valid
+_SLOT_START_GRACE_MINUTES = 30
+# Grace period (minutes) after a slot ends that the session is still considered valid
+_SLOT_END_GRACE_MINUTES = 30
+# Minutes after a CLOSED session ended before it's considered stale
+_CLOSED_SESSION_STALE_MINUTES = 30
+
+
+def _parse_time_to_minutes(time_val) -> int:
+    """Convert a time value (string 'HH:MM', datetime.time, or datetime) to minutes since midnight."""
+    try:
+        if isinstance(time_val, dt_time):
+            return time_val.hour * 60 + time_val.minute
+        if isinstance(time_val, datetime):
+            return time_val.hour * 60 + time_val.minute
+        if isinstance(time_val, str):
+            parts = time_val.strip().split(" ")
+            time_parts = parts[0].split(":")
+            hour = int(time_parts[0])
+            minute = int(time_parts[1])
+            if len(parts) > 1:
+                meridian = parts[1].upper()
+                if meridian == "PM" and hour < 12:
+                    hour += 12
+                if meridian == "AM" and hour == 12:
+                    hour = 0
+            return hour * 60 + minute
+    except Exception:
+        pass
+    return 0
+
+
+def _get_ist_now_minutes() -> int:
+    """Get current time in IST (Asia/Kolkata = UTC+5:30) as minutes since midnight."""
+    utc_now = datetime.now(UTC)
+    ist_now = utc_now + timedelta(hours=5, minutes=30)
+    return ist_now.hour * 60 + ist_now.minute
+
+
+def _get_ist_now_day_of_week() -> int:
+    """Get current day of week in IST (1=Monday, 7=Sunday)."""
+    utc_now = datetime.now(UTC)
+    ist_now = utc_now + timedelta(hours=5, minutes=30)
+    return ist_now.isoweekday()
+
+
+async def _is_slot_current(slot_id) -> bool:
+    """Check if a timetable slot's time window is currently active (with grace periods).
+
+    Returns True if the current IST time falls within:
+        [slot.start_time - START_GRACE, slot.end_time + END_GRACE]
+
+    Falls back to True on errors (fail-open for slot validation — the
+    day-of-week / created-at checks are the harder gates).
+    """
+    try:
+        from app.services.academic.timetable_assignment_service import TimetableAssignmentService
+
+        slot = await TimetableAssignmentService.get_by_id(str(slot_id))
+        if not slot:
+            logger.debug("Slot %s not found — treating as stale", slot_id)
+            return False
+
+        # Validate day of week
+        slot_day_name = slot.get("day_of_week", "")
+        DAY_MAP = {"Monday": 1, "Tuesday": 2, "Wednesday": 3, "Thursday": 4,
+                    "Friday": 5, "Saturday": 6, "Sunday": 7}
+        slot_day = DAY_MAP.get(slot_day_name)
+        current_day = _get_ist_now_day_of_week()
+        if slot_day is not None and slot_day != current_day:
+            logger.debug("Slot %s day=%s but today=%s — stale", slot_id, slot_day_name, current_day)
+            return False
+
+        # Validate time window with grace periods
+        start_str = slot.get("start_time", "")
+        end_str = slot.get("end_time", "")
+        if not start_str or not end_str:
+            return True  # Can't validate — allow
+
+        start_minutes = _parse_time_to_minutes(start_str)
+        end_minutes = _parse_time_to_minutes(end_str)
+        current_minutes = _get_ist_now_minutes()
+
+        window_start = start_minutes - _SLOT_START_GRACE_MINUTES
+        window_end = end_minutes + _SLOT_END_GRACE_MINUTES
+
+        is_current = window_start <= current_minutes <= window_end
+        if not is_current:
+            logger.info(
+                "Slot %s time window [%s-%s] does not include current time %d min "
+                "(window: %d-%d with grace)",
+                slot_id, start_str, end_str, current_minutes, window_start, window_end,
+            )
+        return is_current
+
+    except Exception as e:
+        logger.warning("Slot validation failed for %s: %s — allowing", slot_id, e)
+        return True  # Fail-open: if we can't validate, allow the session
+
+
+async def _validate_session_freshness(session, repo) -> object:
+    """Validate a session is still contextually relevant (not stale).
+
+    Checks:
+    1. Session must be from today
+    2. CLOSED sessions must have ended within the stale threshold
+    3. ACTIVE/IGNITING sessions must have a slot that matches current time
+
+    Returns the session if valid, None if stale (and auto-closes if needed).
+    """
+    now = datetime.now(UTC)
+
+    # Check 1: Session must be from today
+    created_at = getattr(session, "created_at", None)
+    if created_at:
+        # Normalize: if created_at is naive, treat as UTC
+        created_utc = created_at if created_at.tzinfo else created_at.replace(tzinfo=UTC)
+        if created_utc.date() < now.date():
+            logger.info(
+                "CURRENT_STATE: stale session %s from %s (today=%s)",
+                session.id, created_utc.date(), now.date(),
+            )
+            return None
+
+    # Check 2: If CLOSED, must be recent
+    status_val = SessionStatus.normalize(getattr(session, "status", None))
+    if status_val == SessionStatus.CLOSED:
+        ended_at = getattr(session, "ended_at", None)
+        if ended_at:
+            ended_utc = ended_at if ended_at.tzinfo else ended_at.replace(tzinfo=UTC)
+            minutes_since_end = (now - ended_utc).total_seconds() / 60
+            if minutes_since_end > _CLOSED_SESSION_STALE_MINUTES:
+                logger.info(
+                    "CURRENT_STATE: stale CLOSED session %s (ended %.0f min ago)",
+                    session.id, minutes_since_end,
+                )
+                return None
+
+    # Check 3: If ACTIVE/IGNITING, verify slot matches current time
+    if status_val in (SessionStatus.ACTIVE, SessionStatus.IGNITING):
+        slot_id = getattr(session, "slot_id", None)
+        if slot_id and not await _is_slot_current(slot_id):
+            logger.info(
+                "CURRENT_STATE: auto-closing stale session %s (slot %s expired)",
+                session.id, slot_id,
+            )
+            try:
+                await SessionService().end_session(session.id)
+            except Exception as e:
+                logger.warning("Failed to auto-close stale session %s: %s", session.id, e)
+            return None
+
+    return session
 
 router = APIRouter()
 
@@ -111,7 +266,7 @@ async def sync_offline_vault(
     """
     from datetime import datetime
 
-    from app.services.attendance_service import AttendanceService
+    from app.services.board.board_mark_service import BoardMarkService
     from app.services.session_service import SessionService
 
     if current_user.role not in ("faculty", "admin", "super_admin"):
@@ -120,28 +275,23 @@ async def sync_offline_vault(
             detail="Only faculty and admins can sync attendance vault.",
         )
 
-    service = AttendanceService()
+    # Group records by session_id and batch-mark
+    session_groups: dict[str, list[str]] = {}
+    for record in request.records:
+        session_groups.setdefault(record.session_id, []).append(record.student_id)
 
     results = []
-    session_id = None
-    for record in request.records:
+    for sid, students in session_groups.items():
         try:
-            session_id = record.session_id
-            # Convert ISO timestamp to ms
-            ts_ms = int(
-                datetime.fromisoformat(record.timestamp.replace("Z", "+00:00")).timestamp() * 1000
+            await BoardMarkService.mark_students(
+                session_id=sid,
+                present_emails=students,
+                absent_emails=[],
+                finalize=False,
             )
-
-            res = await service.mark_attendance(
-                session_id=record.session_id,
-                student_id=record.student_id,
-                qr_token=record.qr_token,
-                location_data=record.proximity_data,
-                scan_timestamp=ts_ms,
-            )
-            results.append({"student_id": record.student_id, "status": "success"})
+            results.extend([{"student_id": s, "status": "success"} for s in students])
         except Exception as e:
-            results.append({"student_id": record.student_id, "status": "failed", "error": str(e)})
+            results.extend([{"student_id": s, "status": "failed", "error": str(e)} for s in students])
 
     # Look up current session state for response enrichment
     now = datetime.now(UTC)
@@ -274,6 +424,10 @@ async def get_current_session_state(
     if not session:
         session = await repo.find_one(faculty_id=current_user.id, status=SessionStatus.CLOSED)
 
+    # ── Time-window validation: reject stale sessions ────────────────
+    if session:
+        session = await _validate_session_freshness(session, repo)
+
     if session:
         resp = await _build_state_response(session)
         logger.info("CURRENT_STATE: session=%s state=%s version=%s",
@@ -290,6 +444,7 @@ async def get_current_session_state(
         "course_name": None,
         "section": None,
         "room": None,
+        "slot_id": None,
         "present": 0,
         "absent": 0,
         "total": 0,
@@ -301,6 +456,9 @@ async def get_current_session_state(
 async def _build_state_response(session) -> dict:
     """Build enriched state response from session ORM object with roster counts."""
     from app.repositories.session_repository import SessionRepository
+    from app.models.user import User
+    from app.core.database import get_session_factory
+    from sqlalchemy import select
 
     repo = SessionRepository()
     now = datetime.now(UTC)
@@ -318,19 +476,57 @@ async def _build_state_response(session) -> dict:
         total = await repo.get_roster_count(session.id) if hasattr(session, 'id') else 0
 
     version_val = getattr(session, "version", 0) or 0
+    session_id = session.id if hasattr(session, 'id') else None
+    faculty_id = getattr(session, 'faculty_id', None)
+
+    faculty_name = None
+    if faculty_id:
+        try:
+            factory = get_session_factory()
+            async with factory() as db:
+                stmt = select(User.name).where(User.id == faculty_id)
+                result = await db.execute(stmt)
+                row = result.scalar_one_or_none()
+                if row:
+                    faculty_name = row
+        except Exception:
+            pass
+
+    session_secret_half1 = None
+    websocket_token = None
+    if session_id:
+        try:
+            from app.core.redis import redis_client
+            if redis_client:
+                raw = await redis_client.get(f"session:auth:{session_id}")
+                if raw:
+                    auth_data = json.loads(raw)
+                    session_secret_half1 = auth_data.get("session_secret_half1")
+                    websocket_token = auth_data.get("websocket_token")
+                if not session_secret_half1:
+                    raw = await redis_client.get(f"session:context:{session_id}")
+                    if raw:
+                        ctx = json.loads(raw)
+                        session_secret_half1 = ctx.get("session_secret_half1")
+        except Exception:
+            pass
 
     resp = {
         "status": "success",
         "state": raw_status,
-        "session_id": session.id if hasattr(session, 'id') else None,
+        "session_id": session_id,
         "course_name": getattr(session, 'course_code', None),
-        "section": getattr(session, 'section_id', None),
+        "faculty_name": faculty_name,
+        "section_id": getattr(session, 'section_id', None),
         "room": getattr(session, 'room_id', None),
+        "slot_id": getattr(session, 'slot_id', None),
         "present": present,
         "absent": absent,
-        "total": total,
+        "total_students": total,
         "server_time": now.isoformat(),
         "version": version_val,
+        "session_secret_half1": session_secret_half1,
+        "websocket_token": websocket_token,
     }
 
     if raw_status == SessionStatus.IGNITING:

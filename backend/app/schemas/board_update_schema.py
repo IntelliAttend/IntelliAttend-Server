@@ -1,14 +1,17 @@
-from pydantic import BaseModel
 from typing import Optional
 
+from pydantic import BaseModel
+
+
 class UpdateManifestResponse(BaseModel):
-    latest_version: str
+    minimum_version: str
     download_url: str
     sha256: str
-    release_date: str
     force: bool = False
-    minimum_version: str
+    rollout_percentage: int = 100
     release_notes: Optional[str] = None
+    published_at: Optional[str] = None
+
 
 class UpdateUploadResponse(BaseModel):
     success: bool

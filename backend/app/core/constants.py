@@ -3,7 +3,7 @@ Application constants for verification and system configuration
 """
 
 # Verification weights (must sum to 1.0)
-VERIFICATION_WEIGHTS = {"qr": 0.7, "gps": 0.3}
+VERIFICATION_WEIGHTS = {"qr": 1.0}
 
 
 # Attendance status
@@ -79,10 +79,6 @@ class SessionStatus:
 # QR token configuration
 QR_TOKEN_PREFIX = "IATT"  # IntelliAttend Token
 QR_SEQUENCE_LENGTH = 6
-
-# GPS configuration
-GPS_ACCURACY_THRESHOLD_METERS = 50  # Required accuracy
-EARTH_RADIUS_METERS = 6371000  # For Haversine calculation
 
 # Error messages
 ERROR_MESSAGES = {

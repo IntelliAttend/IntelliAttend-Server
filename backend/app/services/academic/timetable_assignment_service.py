@@ -38,6 +38,12 @@ class TimetableAssignmentService:
 
         DAY_NAMES = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
 
+        try:
+            slot_pk = int(assignment_id)
+        except (ValueError, TypeError):
+            logger.warning("Invalid slot_id (non-integer): %s", assignment_id)
+            return None
+
         factory = get_session_factory()
         async with factory() as session:
             stmt = (
@@ -46,7 +52,7 @@ class TimetableAssignmentService:
                     Course.name.label("course_name"),
                 )
                 .outerjoin(Course, TimetableSlot.course_code == Course.code)
-                .where(TimetableSlot.id == int(assignment_id))
+                .where(TimetableSlot.id == slot_pk)
             )
             result = await session.execute(stmt)
             row = result.one_or_none()
@@ -237,7 +243,48 @@ class TimetableAssignmentService:
         faculty_id: str, institution_id: str | None = None
     ) -> list[dict[str, Any]]:
         """Get all assignments for a faculty across all days, enriched with times."""
-        raise NotImplementedError("PostgreSQL migration pending")
+        from sqlalchemy import select
+
+        from app.core.database import get_session_factory
+        from app.models.department import Course
+        from app.models.enrollment import TimetableSlot
+
+        DAY_NAMES = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
+
+        factory = get_session_factory()
+        async with factory() as session:
+            stmt = (
+                select(
+                    TimetableSlot,
+                    Course.name.label("course_name"),
+                )
+                .outerjoin(Course, TimetableSlot.course_code == Course.code)
+                .where(TimetableSlot.faculty_id == faculty_id)
+                .order_by(TimetableSlot.day_of_week, TimetableSlot.start_time)
+            )
+            result = await session.execute(stmt)
+            rows = list(result.all())
+
+        assignments = []
+        for row in rows:
+            ts = row[0]
+            course_name = row[1] or ""
+
+            a = {
+                "id": str(ts.id),
+                "slot_id": str(ts.id),
+                "section_id": ts.section_id,
+                "faculty_id": ts.faculty_id or "",
+                "classroom_id": ts.room_id or "",
+                "subject_id": ts.course_code,
+                "subject_name": course_name,
+                "day_of_week": DAY_NAMES[ts.day_of_week] if 0 <= ts.day_of_week < 7 else str(ts.day_of_week),
+                "start_time": ts.start_time.strftime("%H:%M") if ts.start_time else "",
+                "end_time": ts.end_time.strftime("%H:%M") if ts.end_time else "",
+                "slot_type": ts.slot_type,
+            }
+            assignments.append(a)
+        return assignments
 
     @staticmethod
     async def get_all_by_classroom(

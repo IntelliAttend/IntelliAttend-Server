@@ -36,6 +36,7 @@ from app.core.observability.metrics import (
 )
 from app.core.observability.tracing import shutdown_observability
 from app.core.redis import close_redis, init_redis
+from app.services.registration_pipeline_service import RegistrationPipelineError
 
 # Configure structured logging
 logging.basicConfig(
@@ -199,6 +200,21 @@ app = FastAPI(
     version="2.1.0",
     lifespan=lifespan,
 )
+
+
+# Registration Pipeline Error Handler
+@app.exception_handler(RegistrationPipelineError)
+async def registration_pipeline_error_handler(request: Request, exc: RegistrationPipelineError):
+    """Return structured error for registration pipeline failures"""
+    return JSONResponse(
+        status_code=status.HTTP_400_BAD_REQUEST,
+        content={
+            "success": False,
+            "error_code": exc.code,
+            "message": exc.message,
+            "trace_id": request_trace_id.get(),
+        },
+    )
 
 
 # Global Exception Handler

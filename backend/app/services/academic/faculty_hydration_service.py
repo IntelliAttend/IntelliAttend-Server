@@ -102,6 +102,7 @@ class FacultyHydrationService:
                     Section.semester,
                     Course.name.label("course_name"),
                     Course.short_name,
+                    Course.regulation_code,
                 )
                 .join(Section, TimetableSlot.section_id == Section.id)
                 .join(Course, TimetableSlot.course_code == Course.code)
@@ -124,6 +125,7 @@ class FacultyHydrationService:
                     "course_code": row.course_code,
                     "course_name": row.course_name,
                     "short_name": row.short_name or "NA",
+                    "regulation_code": row.regulation_code,
                     "academic_year": row.academic_year,
                     "semester": row.semester,
                 })

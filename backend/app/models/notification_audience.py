@@ -27,12 +27,15 @@ class NotificationAudience(Base):
 class NotificationAudienceMember(Base):
     __tablename__ = "notification_audience_members"
 
+    id: Mapped[str] = mapped_column(
+        String(36), primary_key=True
+    )
     notification_id: Mapped[str] = mapped_column(
-        String(36), ForeignKey("notifications.id"), primary_key=True
+        String(36), ForeignKey("notifications.id"), nullable=False
     )
     user_id: Mapped[str] = mapped_column(
-        String(128), ForeignKey("users.id"), primary_key=True
+        String(128), ForeignKey("users.id"), nullable=False
     )
     institution_id: Mapped[str] = mapped_column(
-        String(20), ForeignKey("institutions.id"), nullable=False
+        String(20), ForeignKey("institutions.id"), nullable=True
     )

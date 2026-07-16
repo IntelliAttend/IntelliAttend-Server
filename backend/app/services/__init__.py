@@ -11,7 +11,7 @@ import sys
 _REDIRECTS = {
     # auth/
     "app.services.auth_service": "app.services.auth.auth_service",
-    "app.services.session_service": "app.services.auth.session_service",
+    # "app.services.session_service" → NOT redirected — uses real app/services/session_service.py
     "app.services.active_sessions_service": "app.services.auth.active_sessions_service",
     "app.services.otp_service": "app.services.auth.otp_service",
     "app.services.token_validator": "app.services.auth.token_validator",

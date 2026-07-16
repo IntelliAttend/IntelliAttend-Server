@@ -9,13 +9,16 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.database import get_db
 from app.core.security import get_current_user, role_checker
 from app.models.notification import StoredNotification
+from app.models.notification_delivery import NotificationDelivery
 from app.models.notification_master import NotificationMaster
 from app.models.notification_metric import NotificationMetric
 from app.models.notification_preference import NotificationPreference
 from app.models.user import User
 from app.schemas.auth_schema import UserProfile
 from app.schemas.notification_schema import (
+    NotificationAdminDetailResponse,
     NotificationCreateRequest,
+    NotificationDeliveryStats,
     NotificationInboxItem,
     NotificationInboxResponse,
     NotificationListResponse,
@@ -28,6 +31,48 @@ from app.services.notification.notification_fanout_service import NotificationFa
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
+
+
+async def _update_delivery_tracking(
+    notification_id: str,
+    user_id: str,
+    action: str,
+    db_session: AsyncSession,
+):
+    now = datetime.now(timezone.utc).replace(tzinfo=None)
+
+    stmt = select(NotificationDelivery).where(
+        NotificationDelivery.notification_id == notification_id,
+        NotificationDelivery.user_id == user_id,
+    )
+    result = await db_session.execute(stmt)
+    delivery = result.scalar_one_or_none()
+
+    if delivery:
+        if action == "read" and not delivery.read:
+            delivery.read = True
+            delivery.read_at = now
+        elif action == "acknowledge" and not delivery.acknowledged:
+            delivery.acknowledged = True
+            delivery.acknowledged_at = now
+        elif action == "dismiss" and not delivery.dismissed:
+            delivery.dismissed = True
+            delivery.dismissed_at = now
+
+    metric_stmt = select(NotificationMetric).where(
+        NotificationMetric.notification_id == notification_id,
+    )
+    metric_result = await db_session.execute(metric_stmt)
+    metric = metric_result.scalar_one_or_none()
+
+    if metric:
+        if action == "read":
+            metric.read_count = (metric.read_count or 0) + 1
+        elif action == "acknowledge":
+            metric.ack_count = (metric.ack_count or 0) + 1
+        elif action == "dismiss":
+            metric.dismiss_count = (metric.dismiss_count or 0) + 1
+        metric.updated_at = now
 
 
 async def _get_institution_id(user_id: str, db_session: AsyncSession) -> str:
@@ -103,12 +148,12 @@ async def list_notifications(
 # ── Get Single Notification ────────────────────────────────────────────
 
 
-@router.get("/notifications/{notification_id}", response_model=NotificationResponse)
+@router.get("/notifications/{notification_id}", response_model=NotificationAdminDetailResponse)
 async def get_notification(
     notification_id: str,
     db_session: AsyncSession = Depends(get_db),
     current_user: UserProfile = Depends(get_current_user),
-) -> NotificationResponse:
+) -> NotificationAdminDetailResponse:
     institution_id = await _get_institution_id(current_user.id, db_session)
 
     stmt = select(NotificationMaster).where(
@@ -119,7 +164,31 @@ async def get_notification(
     notif = result.scalar_one_or_none()
     if not notif:
         raise HTTPException(status_code=404, detail="Notification not found.")
-    return NotificationResponse.model_validate(notif)
+
+    delivery_stmt = select(
+        func.count(NotificationDelivery.id).label("total"),
+        func.count(NotificationDelivery.id).filter(NotificationDelivery.read == True).label("read_count"),
+        func.count(NotificationDelivery.id).filter(NotificationDelivery.acknowledged == True).label("ack_count"),
+        func.count(NotificationDelivery.id).filter(NotificationDelivery.dismissed == True).label("dismiss_count"),
+    ).where(NotificationDelivery.notification_id == notification_id)
+
+    delivery_result = await db_session.execute(delivery_stmt)
+    row = delivery_result.one()
+
+    total = row.total or 0
+    read_count = row.read_count or 0
+    stats = NotificationDeliveryStats(
+        total_recipients=total,
+        read_count=read_count,
+        acknowledged_count=row.ack_count or 0,
+        dismissed_count=row.dismiss_count or 0,
+        read_percentage=round((read_count / max(total, 1)) * 100, 1),
+    )
+
+    return NotificationAdminDetailResponse(
+        **NotificationResponse.model_validate(notif).model_dump(),
+        delivery_stats=stats,
+    )
 
 
 # ── Update Status (State Machine) ──────────────────────────────────────
@@ -233,6 +302,7 @@ async def mark_read(
 
     notif.read = True
     notif.read_at = now
+    await _update_delivery_tracking(notification_id, current_user.id, "read", db_session)
     await db_session.commit()
 
     return {"status": "read"}
@@ -260,6 +330,7 @@ async def acknowledge_notification(
 
     notif.acknowledged = True
     notif.acknowledged_at = now
+    await _update_delivery_tracking(notification_id, current_user.id, "acknowledge", db_session)
     await db_session.commit()
 
     return {"status": "acknowledged"}
@@ -287,6 +358,7 @@ async def dismiss_notification(
 
     notif.dismissed = True
     notif.dismissed_at = now
+    await _update_delivery_tracking(notification_id, current_user.id, "dismiss", db_session)
     await db_session.commit()
 
     return {"status": "dismissed"}

@@ -62,6 +62,8 @@ class RegistrationPipelineService:
             "OTP sent for user %s email=%s email_enabled=%s",
             current_user.id, current_user.email, settings.EMAIL_ENABLED,
         )
+        if not settings.EMAIL_ENABLED:
+            logger.info("DEV OTP for %s: %s", current_user.id, otp)
         return {"message": "OTP sent to your institutional email"}
 
     async def complete_registration(

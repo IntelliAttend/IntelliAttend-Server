@@ -227,6 +227,40 @@ async def push_resource_to_section(
     )
 
 
+@router.post("/{resource_id}/push-to-smartboard", response_model=PushResponse)
+async def push_resource_to_smartboard(
+    resource_id: str,
+    ctx: ClearanceContext = Depends(verify_clearance_axis(
+        required_axis=["academic"],
+        required_scopes=["resources:write"],
+        min_clearance=1,
+    )),
+):
+    """Push resource to the SmartBoard in the faculty's current timetable room.
+
+    Automatically resolves the target SmartBoard based on:
+    1. Active attendance session (from Redis)
+    2. Current timetable slot (from DB)
+    """
+    result = await ResourceService.push_to_current_smartboard(
+        resource_id=resource_id,
+        faculty_id=ctx.uid,
+    )
+    if not result.get("success"):
+        error = result.get("error", "Push failed")
+        if "ACCESS_DENIED" in error:
+            code = 403
+        elif "NO_ACTIVE_ROOM" in error or "NO_BOARD_IN_ROOM" in error:
+            code = 404
+        else:
+            code = 400
+        raise HTTPException(status_code=code, detail=error)
+    return PushResponse(
+        success=True,
+        broadcast_count=result.get("broadcast_count", 0),
+    )
+
+
 # ═══════════════════════════════════════════════════════════════════════════
 # ADMIN ENDPOINTS
 # ═══════════════════════════════════════════════════════════════════════════

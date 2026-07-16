@@ -13,7 +13,6 @@ from opentelemetry import trace
 
 from app.core.config import settings
 from app.repositories.attendance_repository import AttendanceRepository
-from app.services.security.anomaly_detection_service import AnomalyDetectionService
 
 logger = logging.getLogger(__name__)
 tracer = trace.get_tracer(__name__)
@@ -41,7 +40,6 @@ class AttendanceService:
         """
         self.attendance_repo = attendance_repo or AttendanceRepository()
 
-        # Lazy imports for services to prevent circular dependencies while keeping DI
         if session_service is None:
             from app.services.auth.session_service import SessionService
 
@@ -49,26 +47,9 @@ class AttendanceService:
         else:
             self.session_service = session_service
 
-        if trust_engine is None:
-            from app.services.security.trust_engine import TrustEngine
-
-            self.trust_engine = TrustEngine
-        else:
-            self.trust_engine = trust_engine
-
-        if token_validator is None:
-            from app.services.auth.token_validator import TokenValidator
-
-            self.token_validator = TokenValidator
-        else:
-            self.token_validator = token_validator
-
-        if totp_validator is None:
-            from app.utils.totp_validator import TOTPValidator
-
-            self.totp_validator = TOTPValidator
-        else:
-            self.totp_validator = totp_validator
+        self.trust_engine = trust_engine
+        self.token_validator = token_validator
+        self.totp_validator = totp_validator
 
     async def check_account_status(self, student_id: str) -> None:
         """

@@ -39,6 +39,7 @@ class TimetableSlotResponse(BaseModel):
     start_time: str
     end_time: str
     day_of_week: str
+    slot_type: str = "regular"
     room_id: str | None = None
     section_id: str | None = None
     override_faculty_id: str | None = None

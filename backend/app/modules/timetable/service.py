@@ -6,6 +6,7 @@ from app.core.database import get_session_factory
 from app.models.department import Course, Department, Room, Section
 from app.models.enrollment import TimetableSlot
 from app.models.user import User
+from app.services.notification.period_alert_service import PeriodAlertService
 from app.services.notification.timetable_notification_service import TimetableNotificationService
 
 logger = logging.getLogger(__name__)
@@ -259,3 +260,14 @@ class TimetableService:
             new_faculty_id=faculty_id,
             original_faculty_id=slot_original_faculty,
         )
+
+        # Send FCM push notifications to affected faculty
+        await PeriodAlertService._send_assigned_notification(
+            slot_id=int(slot_id), faculty_id=faculty_id,
+            date_str=date_str,
+        )
+        if slot_original_faculty and slot_original_faculty != faculty_id:
+            await PeriodAlertService._send_reassigned_notification(
+                slot_id=int(slot_id), original_faculty_id=slot_original_faculty,
+                new_faculty_id=faculty_id, date_str=date_str,
+            )

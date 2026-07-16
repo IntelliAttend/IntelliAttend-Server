@@ -1,6 +1,6 @@
 from datetime import datetime, timezone
 
-from sqlalchemy import BigInteger, Date, ForeignKey, String, Time, UniqueConstraint
+from sqlalchemy import BigInteger, Date, ForeignKey, Index, String, Time, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.models.base import Base
@@ -22,6 +22,10 @@ class Enrollment(Base):
     __table_args__ = (
         UniqueConstraint("student_id", "course_code", "section_id", "academic_year", "semester", name="uq_enrollments"),
         UniqueConstraint("id"),
+        # Hot-path index: roster counts / board hydration filter enrollments by
+        # (section_id, status='active'); the unique constraint above only helps
+        # student_id-leading lookups, so this WHERE was a full table scan.
+        Index("ix_enrollments_section_status", "section_id", "status"),
     )
 
     student = relationship("User", back_populates="enrollments")

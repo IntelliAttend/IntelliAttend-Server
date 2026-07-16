@@ -120,7 +120,10 @@ class ConnectionManager:
 
     async def broadcast_to_room(self, room_id: str, message: Any):
         """
-        Publish a message to a room via Redis backplane, falling back to local.
+        Publish a message to a room via Redis backplane AND local broadcast.
+
+        Always delivers locally to avoid depending on the Redis backplane listener
+        (which only runs in the main server process).
         """
         payload = message if isinstance(message, str) else json.dumps(message)
 
@@ -132,14 +135,13 @@ class ConnectionManager:
                     f"{ROOM_PUBSUB_PREFIX}{room_id}",
                     payload,
                 )
-                return
         except Exception:
             logger.debug("Redis backplane unavailable, falling back to local broadcast")
 
         await self._local_broadcast_to_room(room_id, payload)
 
     async def broadcast_to_global(self, channel: str, message: Any):
-        """Publish to a global channel via Redis backplane."""
+        """Publish to a global channel via Redis backplane AND local broadcast."""
         payload = message if isinstance(message, str) else json.dumps(message)
 
         try:
@@ -150,7 +152,6 @@ class ConnectionManager:
                     f"{GLOBAL_PUBSUB_PREFIX}{channel}",
                     payload,
                 )
-                return
         except Exception:
             logger.debug("Redis backplane unavailable, falling back to local broadcast")
 
@@ -172,9 +173,42 @@ class ConnectionManager:
         """Broadcast to a faculty room (private faculty notification)."""
         await self.broadcast_to_room(f"{ROOM_PREFIX_FACULTY}{faculty_id}", message)
 
-    async def broadcast_to_board(self, board_id: str, message: Any):
-        """Broadcast to a SmartBoard room (private board notification)."""
-        await self.broadcast_to_room(f"{ROOM_PREFIX_BOARD}{board_id}", message)
+    def get_board_subscriber_count(self, board_id: str) -> int:
+        """Return the number of local WebSocket subscribers in a board room."""
+        room_id = f"{ROOM_PREFIX_BOARD}{board_id}"
+        if room_id not in self.rooms:
+            return 0
+        return len(self.rooms[room_id])
+
+    async def broadcast_to_board(self, board_id: str, message: Any) -> dict:
+        """Broadcast to a SmartBoard room (private board notification).
+
+        Always publishes to the Redis backplane so other Cloud Run instances
+        can deliver the message to boards connected there.  Locally delivers
+        to any subscribers on this instance as well.
+
+        Returns delivery status dict:
+          - subscriber_count: local WS connections the message was sent to
+          - method: 'redis_backplane' | 'local' | 'no_subscribers'
+        """
+        room_id = f"{ROOM_PREFIX_BOARD}{board_id}"
+        subscriber_count = self.get_board_subscriber_count(board_id)
+        payload = message if isinstance(message, str) else json.dumps(message)
+
+        # Always publish to Redis backplane so other instances can deliver
+        try:
+            from app.core.redis import redis_client
+            if redis_client:
+                await redis_client.publish(f"{ROOM_PUBSUB_PREFIX}{room_id}", payload)
+        except Exception:
+            logger.debug("Redis backplane unavailable, falling back to local broadcast")
+
+        # Also deliver locally if we have subscribers on this instance
+        if subscriber_count > 0:
+            await self._local_broadcast_to_room(room_id, payload)
+
+        method = "redis_backplane" if subscriber_count > 0 else "no_subscribers"
+        return {"subscriber_count": subscriber_count, "method": method}
 
     async def _local_broadcast_to_room(self, room_id: str, payload: str) -> None:
         """Send payload to all local WebSocket connections in a room."""

@@ -12,7 +12,6 @@ from opentelemetry import trace
 
 from app.core.config import settings
 from app.repositories.attendance_repository import AttendanceRepository
-from app.services.anomaly_detection_service import AnomalyDetectionService
 
 logger = logging.getLogger(__name__)
 tracer = trace.get_tracer(__name__)
@@ -21,26 +20,15 @@ tracer = trace.get_tracer(__name__)
 class AttendanceService:
     """
     Handle attendance business logic using Repositories and injected services.
-
-    This service orchestrates the attendance marking process by validating
-    sessions, tokens, and computing trust scores.
     """
 
     def __init__(
         self,
         attendance_repo: AttendanceRepository = None,
         session_service: Any = None,
-        trust_engine: Any = None,
-        token_validator: Any = None,
-        totp_validator: Any = None,
     ):
-        """
-        Initialize with dependencies. Using Any for services to avoid circular imports
-        at module level while allowing standard dependency injection.
-        """
         self.attendance_repo = attendance_repo or AttendanceRepository()
 
-        # Lazy imports for services to prevent circular dependencies while keeping DI
         if session_service is None:
             from app.services.session_service import SessionService
 
@@ -48,26 +36,9 @@ class AttendanceService:
         else:
             self.session_service = session_service
 
-        if trust_engine is None:
-            from app.services.trust_engine import TrustEngine
-
-            self.trust_engine = TrustEngine
-        else:
-            self.trust_engine = trust_engine
-
-        if token_validator is None:
-            from app.services.token_validator import TokenValidator
-
-            self.token_validator = TokenValidator
-        else:
-            self.token_validator = token_validator
-
-        if totp_validator is None:
-            from app.utils.totp_validator import TOTPValidator
-
-            self.totp_validator = TOTPValidator
-        else:
-            self.totp_validator = totp_validator
+        self.trust_engine = None
+        self.token_validator = None
+        self.totp_validator = None
 
     async def check_account_status(self, student_id: str) -> None:
         """
@@ -194,16 +165,8 @@ class AttendanceService:
         # Requires firebase_uid to set the user-level Redis kill switch.
         # ----------------------------------------------------------------
         if anomaly_flags and firebase_uid:
-            from app.services.suspicious_user_action_service import SuspiciousUserActionService
-
-            asyncio.create_task(
-                SuspiciousUserActionService.enforce(
-                    student_id=student_id,
-                    uid=firebase_uid,
-                    flags=anomaly_flags,
-                    session_id=session["id"],
-                    role="student",
-                )
+            logger.info(
+                "Anomaly flags detected for student=%s but action engine disabled", student_id
             )
         elif anomaly_flags and not firebase_uid:
             logger.warning(
@@ -332,23 +295,6 @@ class AttendanceService:
                 "floor_id": cache_data.get("floor_id"),
             },
         }
-
-    async def finalize_attendance_workflow(
-        self,
-        student_id: str,
-        session_id: str,
-        room_id: str,
-        trust_qr_valid: bool,
-        location_data: dict[str, Any],
-        device_fid: str,
-        is_offline: bool,
-        integrity_verdict: dict[str, Any] | None = None,
-        firebase_uid: str | None = None,
-    ):
-        """
-        Step 5: The Background Commit (The Illusion of Speed)
-        Performs the heavy lifting: duplicate checks, profile verification, and record creation.
-        """
 
     async def finalize_attendance_workflow(
         self,

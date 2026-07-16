@@ -83,7 +83,7 @@ async def readiness_check(response: Response):
 @router.get("/ws/status")
 async def ws_status():
     """WebSocket health with connected clients, active rooms, and heartbeat stats."""
-    from app.services.system.websocket_manager import manager
+    from app.services.system.websocket_manager import WS_INSTANCE_ID, manager
 
     rooms_info = {}
     board_count = 0
@@ -108,7 +108,7 @@ async def ws_status():
 
     return {
         "status": "ok",
-        "instance_id": manager.WS_INSTANCE_ID,
+        "instance_id": WS_INSTANCE_ID,
         "sockets_connected": manager.socket_count(),
         "rooms_active": manager.room_count(),
         "rooms": rooms_info,

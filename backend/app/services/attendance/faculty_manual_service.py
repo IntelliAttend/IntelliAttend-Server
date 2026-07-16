@@ -274,11 +274,3 @@ class FacultyManualAttendanceService:
                     "existing_marked_by": existing.get("marked_by", "qr_scan"),
                 },
             )
-
-    @staticmethod
-    async def get_audit_log(session_id: str) -> list[dict[str, Any]]:
-        raise NotImplementedError("PostgreSQL migration pending")
-
-    @staticmethod
-    async def get_correction_audit_log(session_id: str) -> list[dict[str, Any]]:
-        raise NotImplementedError("PostgreSQL migration pending")

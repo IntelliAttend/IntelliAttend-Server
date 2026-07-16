@@ -248,19 +248,6 @@ class SessionService:
 
         await ActiveSessionsService.end_active_session(session_id, completion_status="ended")
 
-        # Final reconciliation pass for any remaining orphaned scans
-        try:
-            from app.services.attendance.pending_scans_service import PendingScansService
-
-            pending_service = PendingScansService()
-            reconciled = await pending_service.reconcile_session(session_id)
-            if reconciled > 0:
-                logger.info(
-                    "Reconciled %d orphaned scans on session end %s", reconciled, session_id
-                )
-        except Exception as e:
-            logger.warning("Failed to reconcile pending scans on session end: %s", e)
-
         return {"success": True, "message": "Session ended"}
 
     async def update_session_status(self, session_id: str, status: str, device_info: dict | None = None):

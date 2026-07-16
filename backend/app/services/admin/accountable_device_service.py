@@ -63,6 +63,7 @@ class AccountableDeviceService:
             otp_required=otp_required,
             smart_board_id=board_id,
             classroom_id=classroom_id,
+            message="OTP sent to admin email" if otp_required else None,
         )
 
     @staticmethod
@@ -164,9 +165,16 @@ class AccountableDeviceService:
                 bp.touch_capable = metadata.get("touch_capable")
 
             room = None
+            building = None
+            department = None
             if bp.room_id:
-                from app.models.department import Room
+                from app.models.department import Room, Department
                 room = await session.get(Room, bp.room_id)
+                if room:
+                    building = room.building
+                    if room.department_id:
+                        dept = await session.get(Department, room.department_id)
+                        department = dept.name if dept else None
             await session.commit()
 
         await OTPService.consume_otp(board_id, purpose="board_registration")
@@ -208,6 +216,8 @@ class AccountableDeviceService:
             "classroom_id": room.id if room else (bp.room_id if bp else None),
             "room_id": room.id if room else (bp.room_id if bp else None),
             "room_name": room.room_number if room else None,
+            "building": building,
+            "department": department,
             "capacity": None,
             "firebase_uid": firebase_uid,
             "custom_token": fresh_custom_token,

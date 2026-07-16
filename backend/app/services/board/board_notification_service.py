@@ -11,8 +11,8 @@ from app.services.system.websocket_manager import manager
 
 logger = logging.getLogger(__name__)
 
-PRIORITY_MAP: dict[str, str] = {
-    "emergency": "P1",
+FALLBACK_PRIORITY_MAP: dict[str, str] = {
+    "emergency": "P0",
     "alert": "P1",
     "warning": "P2",
     "system": "P2",
@@ -21,7 +21,7 @@ PRIORITY_MAP: dict[str, str] = {
     "info": "P3",
 }
 
-DISPLAY_MODE_MAP: dict[str, str] = {
+FALLBACK_DISPLAY_MODE_MAP: dict[str, str] = {
     "emergency": "full_screen",
     "alert": "overlay",
     "warning": "reminder",
@@ -31,18 +31,54 @@ DISPLAY_MODE_MAP: dict[str, str] = {
     "info": "default",
 }
 
+P0_EMERGENCY_FIELDS = frozenset({"location", "safe_exit", "assembly_point", "precautionary_steps"})
+
 
 class BoardNotificationService:
 
     @staticmethod
-    async def send_notification(data: BoardNotificationCreate) -> str:
+    def _resolve_priority_display_mode(data: BoardNotificationCreate) -> tuple[str, str]:
+        priority = data.priority
+        display_mode = data.display_mode
+        notif_type = data.type or "info"
+
+        if not priority or priority not in ("P0", "P1", "P2", "P3"):
+            priority = FALLBACK_PRIORITY_MAP.get(notif_type, "P3")
+
+        if not display_mode or display_mode not in ("full_screen", "overlay", "reminder", "default"):
+            display_mode = FALLBACK_DISPLAY_MODE_MAP.get(notif_type, "default")
+
+        return priority, display_mode
+
+    @staticmethod
+    async def send_notification(data: BoardNotificationCreate) -> dict:
+        """Send a notification to a SmartBoard.
+
+        Returns dict with:
+          - notification_id: str
+          - ws_delivered: bool (whether the board had an active WS connection)
+        """
         factory = get_session_factory()
         notif_id = str(uuid4())
         notif_type = data.type or "info"
-        priority = PRIORITY_MAP.get(notif_type, "P3")
-        display_mode = DISPLAY_MODE_MAP.get(notif_type, "default")
+        priority, display_mode = BoardNotificationService._resolve_priority_display_mode(data)
 
         async with factory() as session:
+            payload_data: dict[str, Any] = {
+                "smart_board_id": data.smart_board_id,
+                "display_mode": display_mode,
+            }
+            if data.duration_seconds is not None:
+                payload_data["duration_seconds"] = data.duration_seconds
+            if data.requires_acknowledgement:
+                payload_data["requires_acknowledgement"] = True
+
+            if priority == "P0":
+                for field in P0_EMERGENCY_FIELDS:
+                    value = getattr(data, field, None)
+                    if value is not None:
+                        payload_data[field] = value
+
             notif = StoredNotification(
                 id=notif_id,
                 user_id=data.smart_board_id,
@@ -50,22 +86,10 @@ class BoardNotificationService:
                 priority=priority,
                 title=data.title,
                 body=data.body,
-                data={
-                    "smart_board_id": data.smart_board_id,
-                    "display_mode": display_mode,
-                    "duration_seconds": data.duration_seconds,
-                },
+                data=payload_data,
             )
             session.add(notif)
             await session.commit()
-
-        payload_data: dict[str, Any] = {
-            "smart_board_id": data.smart_board_id,
-            "source": "board_service",
-            "display_mode": display_mode,
-        }
-        if data.duration_seconds is not None:
-            payload_data["duration_seconds"] = data.duration_seconds
 
         ws_payload = build_notification_payload(
             event_id=str(uuid4()),
@@ -77,37 +101,57 @@ class BoardNotificationService:
             display_mode=display_mode,
             title=data.title,
             body=data.body,
+            requires_acknowledgement=data.requires_acknowledgement,
             data=payload_data,
         )
-        try:
-            await manager.broadcast_to_board(data.smart_board_id, ws_payload)
-            logger.debug("Board notification %s broadcast to board=%s (display_mode=%s)", notif_id[:8], data.smart_board_id, display_mode)
-        except Exception as e:
-            logger.warning("Board notification WS broadcast failed: %s", e)
 
-        logger.info("Board notification %s stored + WS broadcast for board=%s (display_mode=%s)", notif_id[:8], data.smart_board_id, display_mode)
-        return notif_id
+        ws_result = await manager.broadcast_to_board(data.smart_board_id, ws_payload)
+        local_subscribers = ws_result.get("subscriber_count", 0) > 0
+
+        # Also check Redis presence — the board may be connected on another
+        # Cloud Run instance (delivered via Redis backplane).
+        ws_delivered = local_subscribers
+        if not ws_delivered:
+            try:
+                from app.core.redis import redis_client
+                if redis_client:
+                    presence = await redis_client.get(f"presence:board:{data.smart_board_id}")
+                    ws_delivered = presence is not None
+            except Exception:
+                pass
+
+        logger.info(
+            "Board notification %s stored for board=%s (priority=%s display_mode=%s ws_delivered=%s local=%s)",
+            notif_id[:8], data.smart_board_id, priority, display_mode, ws_delivered, local_subscribers,
+        )
+
+        return {
+            "notification_id": notif_id,
+            "ws_delivered": ws_delivered,
+        }
 
     @staticmethod
-    async def send_bulk_notifications(notifications: list[BoardNotificationCreate]) -> list[str]:
-        ids: list[str] = []
+    async def send_bulk_notifications(notifications: list[BoardNotificationCreate]) -> list[dict]:
+        results: list[dict] = []
         for notif in notifications:
-            doc_id = await BoardNotificationService.send_notification(notif)
-            ids.append(doc_id)
-        return ids
+            result = await BoardNotificationService.send_notification(notif)
+            results.append(result)
+        return results
 
     @staticmethod
     async def send_attendance_alert(
         smart_board_id: str,
         title: str,
         body: str,
-    ) -> str:
+    ) -> dict:
         return await BoardNotificationService.send_notification(
             BoardNotificationCreate(
                 smart_board_id=smart_board_id,
                 title=title,
                 body=body,
                 type="attendance",
+                priority="P3",
+                display_mode="default",
             )
         )
 
@@ -116,13 +160,15 @@ class BoardNotificationService:
         smart_board_id: str,
         title: str,
         body: str,
-    ) -> str:
+    ) -> dict:
         return await BoardNotificationService.send_notification(
             BoardNotificationCreate(
                 smart_board_id=smart_board_id,
                 title=title,
                 body=body,
                 type="system",
+                priority="P2",
+                display_mode="reminder",
             )
         )
 
@@ -131,13 +177,15 @@ class BoardNotificationService:
         smart_board_id: str,
         title: str,
         body: str,
-    ) -> str:
+    ) -> dict:
         return await BoardNotificationService.send_notification(
             BoardNotificationCreate(
                 smart_board_id=smart_board_id,
                 title=title,
                 body=body,
                 type="warning",
+                priority="P2",
+                display_mode="reminder",
             )
         )
 
@@ -146,12 +194,14 @@ class BoardNotificationService:
         smart_board_id: str,
         title: str,
         body: str,
-    ) -> str:
+    ) -> dict:
         return await BoardNotificationService.send_notification(
             BoardNotificationCreate(
                 smart_board_id=smart_board_id,
                 title=title,
                 body=body,
                 type="message",
+                priority="P3",
+                display_mode="default",
             )
         )

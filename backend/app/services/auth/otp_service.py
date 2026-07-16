@@ -30,7 +30,7 @@ class OTPService:
 
     @staticmethod
     async def generate_otp(user_id: str, email: str, purpose: str = "password_reset") -> str:
-        otp = "".join(secrets.choice(string.digits) for _ in range(6))
+        otp = "".join(secrets.choice(string.digits) for _ in range(4))
 
         redis_key = f"{OTPService.REDIS_PREFIX}{purpose}:{user_id}"
         payload = json.dumps({"otp": otp, "attempts": 0})

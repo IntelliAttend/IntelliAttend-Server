@@ -1,0 +1,86 @@
+2026-07-01 13:13:55,682 - root - [no-trace] - INFO - Logging system initialized. Persistent log at: logs/app.log
+2026-07-01 13:13:55,683 - app.core.observability.tracing - [no-trace] - INFO - Observability: Console Span Exporter initialized (Local Debugging)
+2026-07-01 13:13:55,684 - app.core.observability.tracing - [0] - INFO - OpenTelemetry context initialized for 'intelliattend-api'
+2026-07-01 13:13:55,684 - app.core.observability.error_tracking - [0] - INFO - Error tracking: no DSN configured, skipping
+2026-07-01 13:13:55,684 - app.core.observability - [0] - INFO - Observability stack initialized
+2026-07-01 13:13:55,940 - root - [1afe688e-db88-4750-a55b-e82c78a5eaa0] - INFO - ➡️ POST http://testserver/api/v1/board/session/attendance/submit | User: anonymous | Device: MISSING
+2026-07-01 13:13:55,943 - app.api.v1.board - [1afe688e-db88-4750-a55b-e82c78a5eaa0] - INFO - REST attendance submitted: session=session_test_123 present=2 absent=1
+2026-07-01 13:13:55,943 - root - [1afe688e-db88-4750-a55b-e82c78a5eaa0] - INFO - ⬅️ 200 | 3.04ms
+2026-07-01 13:13:55,944 - httpx - [0] - INFO - HTTP Request: POST http://testserver/api/v1/board/session/attendance/submit "HTTP/1.1 200 OK"
+2026-07-01 13:13:55,946 - root - [ff57bbf1-3e83-4dc7-a3fb-be7d7bd1c0bf] - INFO - ➡️ POST http://testserver/api/v1/board/session/attendance/submit | User: anonymous | Device: MISSING
+2026-07-01 13:13:56,000 - root - [ff57bbf1-3e83-4dc7-a3fb-be7d7bd1c0bf] - INFO - ⬅️ 404 | 53.71ms
+2026-07-01 13:13:56,001 - httpx - [0] - INFO - HTTP Request: POST http://testserver/api/v1/board/session/attendance/submit "HTTP/1.1 404 Not Found"
+2026-07-01 13:13:56,003 - root - [1ea04f67-688b-4dc2-8ec8-b069e9ac57de] - INFO - ➡️ POST http://testserver/api/v1/board/session/attendance/submit | User: anonymous | Device: MISSING
+2026-07-01 13:13:56,005 - root - [1ea04f67-688b-4dc2-8ec8-b069e9ac57de] - INFO - ⬅️ 400 | 1.52ms
+2026-07-01 13:13:56,006 - httpx - [0] - INFO - HTTP Request: POST http://testserver/api/v1/board/session/attendance/submit "HTTP/1.1 400 Bad Request"
+2026-07-01 13:13:56,007 - root - [dc168ff0-4f16-4cdd-82fd-aeed6a3af799] - INFO - ➡️ POST http://testserver/api/v1/board/session/attendance/submit | User: anonymous | Device: MISSING
+2026-07-01 13:13:56,009 - root - [dc168ff0-4f16-4cdd-82fd-aeed6a3af799] - INFO - ⬅️ 422 | 1.49ms
+2026-07-01 13:13:56,010 - httpx - [0] - INFO - HTTP Request: POST http://testserver/api/v1/board/session/attendance/submit "HTTP/1.1 422 Unprocessable Entity"
+2026-07-01 13:13:56,013 - root - [50bbe19e-b9fd-4c2d-a796-d59827b51f81] - INFO - ➡️ GET http://testserver/api/v1/board/session/session_test_123/present-students | User: anonymous | Device: MISSING
+2026-07-01 13:13:56,016 - root - [50bbe19e-b9fd-4c2d-a796-d59827b51f81] - INFO - ⬅️ 200 | 2.89ms
+2026-07-01 13:13:56,017 - httpx - [0] - INFO - HTTP Request: GET http://testserver/api/v1/board/session/session_test_123/present-students "HTTP/1.1 200 OK"
+2026-07-01 13:13:56,021 - root - [ab2937b9-bb1f-4436-a874-adac3b151622] - INFO - ➡️ GET http://testserver/api/v1/board/session/empty_session/present-students | User: anonymous | Device: MISSING
+2026-07-01 13:13:56,023 - root - [ab2937b9-bb1f-4436-a874-adac3b151622] - INFO - ⬅️ 200 | 1.53ms
+2026-07-01 13:13:56,024 - httpx - [0] - INFO - HTTP Request: GET http://testserver/api/v1/board/session/empty_session/present-students "HTTP/1.1 200 OK"
+2026-07-01 13:13:56,026 - app.services.board.board_bulk_worker - [0] - INFO - Enqueued bulk attendance: session=session_test_123 present=1 absent=1
+2026-07-01 13:13:56,027 - app.services.board.board_bulk_worker - [0] - WARNING - Redis unavailable — skipping bulk enqueue for session=session_test_123
+2026-07-01 13:13:56,029 - app.services.board.board_bulk_worker - [0] - WARNING - Bulk attendance dropped (permanent): session=nonexistent error=SESSION_NOT_FOUND
+2026-07-01 13:13:56,029 - app.services.board.board_bulk_worker - [0] - WARNING - Bulk attendance dropped (permanent): session=inactive_session error=SESSION_INACTIVE
+2026-07-01 13:13:56,032 - app.services.board.board_bulk_worker - [0] - INFO - Re-queued bulk attendance (attempt 1): session=session_test_123
+2026-07-01 13:13:56,034 - app.services.board.board_bulk_worker - [0] - ERROR - Bulk attendance DROPPED after 3 retries: session=session_test_123
+2026-07-01 13:13:56,037 - app.core.observability.tracing - [0] - INFO - Observability: Tracer provider shut down
+2026-07-01 13:13:56,037 - app.core.observability.tracing - [0] - INFO - Observability: Meter provider shut down
+2026-07-01 13:14:04,216 - root - [no-trace] - INFO - Logging system initialized. Persistent log at: logs/app.log
+2026-07-01 13:14:04,216 - app.core.observability.tracing - [no-trace] - INFO - Observability: Console Span Exporter initialized (Local Debugging)
+2026-07-01 13:14:04,218 - app.core.observability.tracing - [0] - INFO - OpenTelemetry context initialized for 'intelliattend-api'
+2026-07-01 13:14:04,218 - app.core.observability.error_tracking - [0] - INFO - Error tracking: no DSN configured, skipping
+2026-07-01 13:14:04,218 - app.core.observability - [0] - INFO - Observability stack initialized
+2026-07-01 13:14:04,515 - root - [d4e3ef22-0728-4a86-af06-bf1baba1c136] - INFO - ➡️ POST http://testserver/api/v1/board/session/attendance/submit | User: anonymous | Device: MISSING
+2026-07-01 13:14:04,517 - app.api.v1.board - [d4e3ef22-0728-4a86-af06-bf1baba1c136] - INFO - REST attendance submitted: session=session_test_123 present=2 absent=1
+2026-07-01 13:14:04,518 - root - [d4e3ef22-0728-4a86-af06-bf1baba1c136] - INFO - ⬅️ 200 | 3.11ms
+2026-07-01 13:14:04,519 - httpx - [0] - INFO - HTTP Request: POST http://testserver/api/v1/board/session/attendance/submit "HTTP/1.1 200 OK"
+2026-07-01 13:14:04,521 - root - [387c405b-43ae-412f-9baf-b7383651cd0a] - INFO - ➡️ POST http://testserver/api/v1/board/session/attendance/submit | User: anonymous | Device: MISSING
+2026-07-01 13:14:04,523 - root - [387c405b-43ae-412f-9baf-b7383651cd0a] - INFO - ⬅️ 404 | 1.70ms
+2026-07-01 13:14:04,524 - httpx - [0] - INFO - HTTP Request: POST http://testserver/api/v1/board/session/attendance/submit "HTTP/1.1 404 Not Found"
+2026-07-01 13:14:04,525 - root - [e4807e88-ba5f-434c-8caf-9e49b7036375] - INFO - ➡️ POST http://testserver/api/v1/board/session/attendance/submit | User: anonymous | Device: MISSING
+2026-07-01 13:14:04,528 - root - [e4807e88-ba5f-434c-8caf-9e49b7036375] - INFO - ⬅️ 400 | 3.02ms
+2026-07-01 13:14:04,530 - httpx - [0] - INFO - HTTP Request: POST http://testserver/api/v1/board/session/attendance/submit "HTTP/1.1 400 Bad Request"
+2026-07-01 13:14:04,531 - root - [744ae520-6a46-4dd5-b59b-b90cf19a7726] - INFO - ➡️ POST http://testserver/api/v1/board/session/attendance/submit | User: anonymous | Device: MISSING
+2026-07-01 13:14:04,533 - root - [744ae520-6a46-4dd5-b59b-b90cf19a7726] - INFO - ⬅️ 422 | 1.70ms
+2026-07-01 13:14:04,534 - httpx - [0] - INFO - HTTP Request: POST http://testserver/api/v1/board/session/attendance/submit "HTTP/1.1 422 Unprocessable Entity"
+2026-07-01 13:14:04,537 - root - [15e38bfd-b082-4a5f-b590-acc909ab0496] - INFO - ➡️ GET http://testserver/api/v1/board/session/session_test_123/present-students | User: anonymous | Device: MISSING
+2026-07-01 13:14:04,539 - root - [15e38bfd-b082-4a5f-b590-acc909ab0496] - INFO - ⬅️ 200 | 1.56ms
+2026-07-01 13:14:04,540 - httpx - [0] - INFO - HTTP Request: GET http://testserver/api/v1/board/session/session_test_123/present-students "HTTP/1.1 200 OK"
+2026-07-01 13:14:04,544 - root - [e91b6949-a11a-4755-bae5-29476fab7900] - INFO - ➡️ GET http://testserver/api/v1/board/session/empty_session/present-students | User: anonymous | Device: MISSING
+2026-07-01 13:14:04,546 - root - [e91b6949-a11a-4755-bae5-29476fab7900] - INFO - ⬅️ 200 | 2.44ms
+2026-07-01 13:14:04,547 - httpx - [0] - INFO - HTTP Request: GET http://testserver/api/v1/board/session/empty_session/present-students "HTTP/1.1 200 OK"
+2026-07-01 13:14:04,550 - app.services.board.board_bulk_worker - [0] - INFO - Enqueued bulk attendance: session=session_test_123 present=1 absent=1
+2026-07-01 13:14:04,551 - app.services.board.board_bulk_worker - [0] - WARNING - Redis unavailable — skipping bulk enqueue for session=session_test_123
+2026-07-01 13:14:04,553 - app.services.board.board_bulk_worker - [0] - WARNING - Bulk attendance dropped (permanent): session=nonexistent error=SESSION_NOT_FOUND
+2026-07-01 13:14:04,553 - app.services.board.board_bulk_worker - [0] - WARNING - Bulk attendance dropped (permanent): session=inactive_session error=SESSION_INACTIVE
+2026-07-01 13:14:04,556 - app.services.board.board_bulk_worker - [0] - INFO - Re-queued bulk attendance (attempt 1): session=session_test_123
+2026-07-01 13:14:04,557 - app.services.board.board_bulk_worker - [0] - ERROR - Bulk attendance DROPPED after 3 retries: session=session_test_123
+2026-07-01 13:14:04,563 - app.api.v1.session - [0] - INFO - Slot 101 time window [09:00-10:00] does not include current time 870 min (window: 510-630 with grace)
+2026-07-01 13:14:04,565 - app.api.v1.session - [0] - INFO - Slot 101 time window [09:00-10:00] does not include current time 509 min (window: 510-630 with grace)
+2026-07-01 13:14:04,568 - app.api.v1.session - [0] - INFO - Slot 101 time window [09:00-10:00] does not include current time 631 min (window: 510-630 with grace)
+2026-07-01 13:14:04,570 - app.api.v1.session - [0] - WARNING - Slot validation failed for 101: DB connection lost — allowing
+2026-07-01 13:14:04,571 - app.api.v1.session - [0] - INFO - CURRENT_STATE: stale session session_p1 from 2026-06-30 (today=2026-07-01)
+2026-07-01 13:14:04,572 - app.api.v1.session - [0] - INFO - CURRENT_STATE: stale CLOSED session session_p1 (ended 45 min ago)
+2026-07-01 13:14:04,574 - app.api.v1.session - [0] - INFO - CURRENT_STATE: auto-closing stale session session_p1 (slot 101 expired)
+2026-07-01 13:14:04,579 - app.api.v1.session - [0] - WARNING - Failed to auto-close stale session session_p1: Invalid argument(s) 'max_overflow','pool_timeout' sent to create_engine(), using configuration SQLiteDialect_pysqlite/SingletonThreadPool/Engine.  Please check that the keyword arguments are appropriate for this combination of components.
+2026-07-01 13:14:04,582 - app.api.v1.session - [0] - INFO - CURRENT_STATE: auto-closing stale session session_p1 (slot 101 expired)
+2026-07-01 13:14:04,582 - app.api.v1.session - [0] - WARNING - Failed to auto-close stale session session_p1: Invalid argument(s) 'max_overflow','pool_timeout' sent to create_engine(), using configuration SQLiteDialect_pysqlite/SingletonThreadPool/Engine.  Please check that the keyword arguments are appropriate for this combination of components.
+2026-07-01 13:14:04,585 - app.api.v1.session - [0] - INFO - CURRENT_STATE: auto-closing stale session session_p1 (slot 101 expired)
+2026-07-01 13:14:04,585 - app.api.v1.session - [0] - WARNING - Failed to auto-close stale session session_p1: Invalid argument(s) 'max_overflow','pool_timeout' sent to create_engine(), using configuration SQLiteDialect_pysqlite/SingletonThreadPool/Engine.  Please check that the keyword arguments are appropriate for this combination of components.
+2026-07-01 13:14:04,588 - app.services.session_service - [0] - ERROR - EXPIRY: stale session cleanup failed: Invalid argument(s) 'max_overflow','pool_timeout' sent to create_engine(), using configuration SQLiteDialect_pysqlite/SingletonThreadPool/Engine.  Please check that the keyword arguments are appropriate for this combination of components.
+2026-07-01 13:14:04,590 - app.api.v1.session - [0] - INFO - CURRENT_STATE: stale CLOSED session session_p1 (ended 240 min ago)
+2026-07-01 13:14:04,591 - app.api.v1.session - [0] - INFO - CURRENT_STATE: stale CLOSED session session_p2 (ended 105 min ago)
+2026-07-01 13:14:04,593 - app.api.v1.session - [0] - INFO - CURRENT_STATE: auto-closing stale session session_p1 (slot 101 expired)
+2026-07-01 13:14:04,593 - app.api.v1.session - [0] - WARNING - Failed to auto-close stale session session_p1: Invalid argument(s) 'max_overflow','pool_timeout' sent to create_engine(), using configuration SQLiteDialect_pysqlite/SingletonThreadPool/Engine.  Please check that the keyword arguments are appropriate for this combination of components.
+2026-07-01 13:14:04,595 - app.api.v1.session - [0] - INFO - CURRENT_STATE: auto-closing stale session session_fac2 (slot 302 expired)
+2026-07-01 13:14:04,596 - app.api.v1.session - [0] - WARNING - Failed to auto-close stale session session_fac2: Invalid argument(s) 'max_overflow','pool_timeout' sent to create_engine(), using configuration SQLiteDialect_pysqlite/SingletonThreadPool/Engine.  Please check that the keyword arguments are appropriate for this combination of components.
+2026-07-01 13:14:04,601 - app.api.v1.session - [0] - INFO - CURRENT_STATE: auto-closing stale session session_p1 (slot 101 expired)
+2026-07-01 13:14:04,601 - app.api.v1.session - [0] - WARNING - Failed to auto-close stale session session_p1: Invalid argument(s) 'max_overflow','pool_timeout' sent to create_engine(), using configuration SQLiteDialect_pysqlite/SingletonThreadPool/Engine.  Please check that the keyword arguments are appropriate for this combination of components.
+2026-07-01 13:14:04,606 - app.api.v1.session - [0] - INFO - Slot 101 time window [09:00-10:00] does not include current time 631 min (window: 510-630 with grace)
+2026-07-01 13:14:04,608 - app.core.observability.tracing - [0] - INFO - Observability: Tracer provider shut down
+2026-07-01 13:14:04,608 - app.core.observability.tracing - [0] - INFO - Observability: Meter provider shut down

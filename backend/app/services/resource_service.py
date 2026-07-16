@@ -21,31 +21,55 @@ logger = logging.getLogger(__name__)
 
 
 async def _validate_faculty_teaches_course(faculty_id: str, subject_code: str) -> bool:
-    """Verify faculty has a timetable slot for this course_code."""
+    """Verify faculty is allocated to teach this course (via faculty_allocations or timetable_slots)."""
+    from app.models.faculty_allocation import FacultyAllocation
     from app.models.enrollment import TimetableSlot
 
     factory = get_session_factory()
     async with factory() as session:
-        stmt = select(TimetableSlot.id).where(
+        # Check faculty_allocations first
+        alloc_stmt = select(FacultyAllocation.id).where(
+            FacultyAllocation.faculty_id == faculty_id,
+            FacultyAllocation.course_code == subject_code,
+            FacultyAllocation.is_active.is_(True),
+        ).limit(1)
+        alloc_res = await session.execute(alloc_stmt)
+        if alloc_res.scalar_one_or_none():
+            return True
+
+        # Fallback to timetable_slots
+        slot_stmt = select(TimetableSlot.id).where(
             TimetableSlot.faculty_id == faculty_id,
             TimetableSlot.course_code == subject_code,
         ).limit(1)
-        result = await session.execute(stmt)
-        return result.scalar_one_or_none() is not None
+        slot_res = await session.execute(slot_stmt)
+        return slot_res.scalar_one_or_none() is not None
 
 
 async def _validate_faculty_teaches_section(faculty_id: str, section_id: str) -> bool:
-    """Verify faculty has a timetable slot for this section."""
+    """Verify faculty is allocated to teach in this section (via faculty_allocations or timetable_slots)."""
+    from app.models.faculty_allocation import FacultyAllocation
     from app.models.enrollment import TimetableSlot
 
     factory = get_session_factory()
     async with factory() as session:
-        stmt = select(TimetableSlot.id).where(
+        # Check faculty_allocations first
+        alloc_stmt = select(FacultyAllocation.id).where(
+            FacultyAllocation.faculty_id == faculty_id,
+            FacultyAllocation.section_id == section_id,
+            FacultyAllocation.is_active.is_(True),
+        ).limit(1)
+        alloc_res = await session.execute(alloc_stmt)
+        if alloc_res.scalar_one_or_none():
+            return True
+
+        # Fallback to timetable_slots
+        slot_stmt = select(TimetableSlot.id).where(
             TimetableSlot.faculty_id == faculty_id,
             TimetableSlot.section_id == section_id,
         ).limit(1)
-        result = await session.execute(stmt)
-        return result.scalar_one_or_none() is not None
+        slot_res = await session.execute(slot_stmt)
+        return slot_res.scalar_one_or_none() is not None
 
 
 async def upload_resource(
@@ -301,6 +325,13 @@ async def get_resources_for_sections(
 
         matched = []
         for r in resources:
+            # New section_id FK-based matching
+            if r.section_id:
+                if r.section_id in section_ids:
+                    matched.append(r)
+                continue
+
+            # Legacy comma-separated allowed_sections matching
             if not r.allowed_sections:
                 if r.scope == "college_shared":
                     matched.append(r)
@@ -404,6 +435,125 @@ async def push_resource_to_section(
     await ws_manager.broadcast_to_section(section_id, payload)
 
     return {"success": True, "broadcast_count": 1}
+
+
+async def push_resource_to_current_smartboard(
+    resource_id: str,
+    faculty_id: str,
+) -> dict[str, Any]:
+    """Push resource to the SmartBoard in the faculty's current timetable room.
+
+    Resolves the target by:
+    1. Finding the current active session for this faculty (from Redis)
+    2. Looking up the room_id from the session
+    3. Finding active boards in that room
+    4. Broadcasting resource_ready to those boards
+    """
+    resource = await _get_resource_by_id(resource_id)
+    if not resource or not resource.is_active:
+        return {"success": False, "error": "RESOURCE_NOT_FOUND"}
+    if resource.faculty_id != faculty_id and resource.scope != "college_shared":
+        return {"success": False, "error": "ACCESS_DENIED"}
+
+    # Try to find active session from Redis first
+    from app.core.redis import redis_client
+    session_id = None
+    room_id = None
+    section_id = None
+
+    if redis_client:
+        try:
+            active_ids = await redis_client.smembers("active_sessions:ids")
+            for sid in active_ids:
+                sid_str = sid.decode() if isinstance(sid, bytes) else sid
+                session_data = await redis_client.hgetall(f"session:{sid_str}")
+                if session_data:
+                    raw_faculty = session_data.get(b"faculty_id") or session_data.get("faculty_id")
+                    if raw_faculty:
+                        fac_id_str = raw_faculty.decode() if isinstance(raw_faculty, bytes) else raw_faculty
+                        if fac_id_str == faculty_id:
+                            session_id = sid_str
+                            raw_room = session_data.get(b"room_id") or session_data.get("room_id")
+                            if raw_room:
+                                room_id = raw_room.decode() if isinstance(raw_room, bytes) else raw_room
+                            raw_section = session_data.get(b"section_id") or session_data.get("section_id")
+                            if raw_section:
+                                section_id = raw_section.decode() if isinstance(raw_section, bytes) else raw_section
+                            break
+        except Exception as e:
+            logger.warning("Redis session lookup failed for timetable push: %s", e)
+
+    # Fallback: look up current timetable slot from DB
+    if not room_id:
+        from app.models.enrollment import TimetableSlot
+        from datetime import datetime as dt_type
+        now = dt_type.utcnow()
+        day_of_week = now.isoweekday()  # 1=Monday, 7=Sunday
+        current_time_str = now.strftime("%H:%M:%S")
+
+        factory = get_session_factory()
+        async with factory() as session:
+            stmt = select(TimetableSlot).where(
+                TimetableSlot.faculty_id == faculty_id,
+                TimetableSlot.day_of_week == day_of_week,
+            )
+            result = await session.execute(stmt)
+            slots = result.scalars().all()
+            for slot in slots:
+                if slot.start_time <= current_time_str <= slot.end_time:
+                    room_id = slot.room_id
+                    section_id = slot.section_id
+                    break
+
+    if not room_id:
+        return {"success": False, "error": "NO_ACTIVE_ROOM: No current timetable slot or active session found"}
+
+    # Find active boards in the room
+    from app.models.board_profile import BoardProfile
+    factory = get_session_factory()
+    boards = []
+    async with factory() as session:
+        board_stmt = select(BoardProfile).where(
+            BoardProfile.room_id == room_id,
+            BoardProfile.status == "active",
+        )
+        board_result = await session.execute(board_stmt)
+        boards = board_result.scalars().all()
+
+    if not boards:
+        return {"success": False, "error": "NO_BOARD_IN_ROOM: No active SmartBoard found in the current room"}
+
+    url_result = await get_presigned_url_for_resource(resource_id, faculty_id)
+    if not url_result.get("success"):
+        return {"success": False, "error": url_result.get("error", "URL_GENERATION_FAILED")}
+
+    from app.services.system.websocket_manager import manager as ws_manager
+
+    payload = build_resource_ready_payload(
+        resource_id=resource.id,
+        file_name=resource.file_name,
+        mime_type=resource.mime_type,
+        presigned_url=url_result["url"],
+        scope=resource.scope,
+        session_id=session_id,
+    )
+
+    broadcast_count = 0
+    for board in boards:
+        await ws_manager.broadcast_to_board(board.user_id, payload)
+        broadcast_count += 1
+
+    # Also broadcast to section if available
+    if section_id:
+        await ws_manager.broadcast_to_section(section_id, payload)
+        broadcast_count += 1
+
+    return {
+        "success": True,
+        "broadcast_count": broadcast_count,
+        "room_id": room_id,
+        "boards_found": len(boards),
+    }
 
 
 def _resource_to_dict(r: Resource) -> dict[str, Any]:
