@@ -197,7 +197,7 @@ async def lifespan(app: FastAPI):
 app = FastAPI(
     title="IntelliAttend API",
     description="IntelliAttend API — Attendance Management System",
-    version="2.1.0",
+    version=settings.VERSION,
     lifespan=lifespan,
 )
 

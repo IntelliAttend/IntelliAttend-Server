@@ -56,6 +56,7 @@ def initialize_firebase():
             logger.info("Firebase Admin SDK initialized successfully (Auth only — no Firestore)")
     except Exception as e:
         logger.error("Failed to initialize Firebase: %s", str(e))
+        raise
 
 
 initialize_firebase()

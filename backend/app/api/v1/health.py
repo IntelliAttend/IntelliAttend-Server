@@ -27,7 +27,7 @@ async def health_check():
     return {
         "status": "ok",
         "service": "IntelliAttend Backend",
-        "version": "2.1.0",
+        "version": settings.VERSION,
         "env": settings.ENVIRONMENT,
         "uptime_seconds": int(time.time() - START_TIME),
         "timestamp": datetime.now(UTC).isoformat(),
@@ -128,7 +128,7 @@ def root():
     """Root endpoint"""
     return {
         "message": "IntelliAttend API is running",
-        "version": "2.1.0",
+        "version": settings.VERSION,
         "docs": "/docs",
         "health": "/health",
     }
