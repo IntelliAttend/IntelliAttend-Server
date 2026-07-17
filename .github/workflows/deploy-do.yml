@@ -7,6 +7,7 @@ on:
       - "backend/**"
       - "docker-compose.prod.yml"
       - ".github/workflows/deploy-do.yml"
+  workflow_dispatch:
 
 concurrency:
   group: deploy-production
@@ -33,16 +34,47 @@ jobs:
           chmod 600 ~/.ssh/deploy_key
           ssh-keyscan -H ${{ secrets.DO_HOST }} >> ~/.ssh/known_hosts 2>/dev/null
 
-      - name: Create backup of current version
+      - name: Pre-deploy database backup
         run: |
-          ssh -i ~/.ssh/deploy_key ${{ env.DO_USER }}@${{ env.DO_HOST }} << 'BACKUP'
-            cd /opt/intelliattend
-            if [ -f docker-compose.yml ]; then
-              BACKUP_TAG=$(date +%Y%m%d_%H%M%S)
-              docker commit intelliattend-backend intelliattend-backup:${BACKUP_TAG} 2>/dev/null || true
-              echo "Backup created: intelliattend-backup:${BACKUP_TAG}"
+          ssh -i ~/.ssh/deploy_key ${{ env.DO_USER }}@${{ env.DO_HOST }} << 'BACKUP_DB'
+            # Create backup directory if it doesn't exist
+            mkdir -p /opt/intelliattend/backups
+            
+            # Backup database if PostgreSQL is accessible
+            if command -v pg_dump &> /dev/null; then
+              TIMESTAMP=$(date +%Y%m%d_%H%M%S)
+              cd /opt/intelliattend
+              
+              # Extract DATABASE_URL from .env and convert asyncpg URL to pg_dump format
+              DATABASE_URL=$(grep -E '^DATABASE_URL=' backend/.env | sed 's/^DATABASE_URL=//' | tr -d '"' | tr -d "'")
+              PG_URL=$(echo "$DATABASE_URL" | sed 's/+asyncpg//')
+              
+              if [ -n "$PG_URL" ]; then
+                pg_dump --clean --if-exists --no-owner "$PG_URL" | gzip > "backups/pre_deploy_${TIMESTAMP}.sql.gz"
+                echo "Database backup created: backups/pre_deploy_${TIMESTAMP}.sql.gz"
+              else
+                echo "Warning: Could not parse DATABASE_URL, skipping database backup"
+              fi
+            else
+              echo "pg_dump not available, skipping database backup"
             fi
-          BACKUP
+          BACKUP_DB
+
+      - name: Create backup of current container
+        run: |
+          ssh -i ~/.ssh/deploy_key ${{ env.DO_USER }}@${{ env.DO_HOST }} << 'BACKUP_CONTAINER'
+            cd /opt/intelliattend
+            BACKUP_TAG=$(date +%Y%m%d_%H%M%S)
+            
+            # Backup the running container image
+            CONTAINER_NAME=$(docker ps --filter "name=intelliattend" --format "{{.Names}}" | head -1)
+            if [ -n "$CONTAINER_NAME" ]; then
+              docker commit "$CONTAINER_NAME" "intelliattend-backup:${BACKUP_TAG}" 2>/dev/null || true
+              echo "Container backup created: intelliattend-backup:${BACKUP_TAG}"
+            else
+              echo "No running intelliattend container found, skipping container backup"
+            fi
+          BACKUP_CONTAINER
 
       - name: Deploy code to server
         run: |
@@ -55,7 +87,6 @@ jobs:
 
       - name: Update environment variables
         env:
-          SENTRY_DSN: ${{ secrets.SENTRY_DSN }}
           JWT_SECRET: ${{ secrets.JWT_SECRET }}
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
           REDIS_PASSWORD: ${{ secrets.REDIS_PASSWORD }}
@@ -104,33 +135,19 @@ jobs:
           EOF
           ENVUPDATE
 
-      - name: Build and deploy
+      - name: Build and deploy with docker compose
         run: |
           ssh -i ~/.ssh/deploy_key ${{ env.DO_USER }}@${{ env.DO_HOST }} << 'BUILD'
-            cd /opt/intelliattend/backend
-
-            # Build new image
-            docker build -t intelliattend-backend:latest -f Dockerfile . 2>&1
-
-            # Rolling update - stop old, start new
+            cd /opt/intelliattend
+            
+            # Stop any standalone containers that might conflict
             docker stop intelliattend-backend 2>/dev/null || true
             docker rm intelliattend-backend 2>/dev/null || true
-
-            docker run -d \
-              --name intelliattend-backend \
-              --restart unless-stopped \
-              -p 8000:8000 \
-              --env-file /opt/intelliattend/backend/.env \
-              -v /opt/intelliattend/backend/firebase-credentials.json:/app/firebase-credentials.json:ro \
-              --memory 1g \
-              --cpus 2 \
-              --health-cmd "curl -f http://localhost:8000/api/v1/health || exit 1" \
-              --health-interval 30s \
-              --health-timeout 10s \
-              --health-retries 3 \
-              intelliattend-backend:latest
-
-            echo "Container started"
+            
+            # Deploy using docker-compose
+            docker compose -f docker-compose.prod.yml up -d --build --force-recreate spatial-auth-backend
+            
+            echo "Container started via docker-compose"
           BUILD
 
       - name: Health check
@@ -148,10 +165,19 @@ jobs:
           echo "Health check failed"
           exit 1
 
-      - name: Verify Sentry connection
+      - name: Verify deployment
         run: |
           ssh -i ~/.ssh/deploy_key ${{ env.DO_USER }}@${{ env.DO_HOST }} << 'VERIFY'
-            docker logs intelliattend-backend 2>&1 | grep -i "sentry" | tail -3
+            echo "=== Container Status ==="
+            docker ps --filter "name=intelliattend" --format "table {{.Names}}\t{{.Status}}\t{{.Ports}}"
+            
+            echo ""
+            echo "=== Recent Logs ==="
+            docker logs intelliattend-backend --tail 10 2>&1
+            
+            echo ""
+            echo "=== Environment Check ==="
+            docker exec intelliattend-backend env | grep -E "(ENVIRONMENT|DEBUG)" || echo "Could not check env"
           VERIFY
 
       - name: Rollback on failure
@@ -159,9 +185,12 @@ jobs:
         run: |
           echo "Deployment failed! Rolling back..."
           ssh -i ~/.ssh/deploy_key ${{ env.DO_USER }}@${{ env.DO_HOST }} << 'ROLLBACK'
-            docker stop intelliattend-backend 2>/dev/null || true
-            docker rm intelliattend-backend 2>/dev/null || true
-
+            cd /opt/intelliattend
+            
+            # Stop the failed deployment
+            docker compose -f docker-compose.prod.yml stop spatial-auth-backend 2>/dev/null || true
+            docker compose -f docker-compose.prod.yml rm -f spatial-auth-backend 2>/dev/null || true
+            
             # Find latest backup
             LATEST_BACKUP=$(docker images intelliattend-backup --format '{{.Tag}}' | sort -r | head -1)
             if [ -n "$LATEST_BACKUP" ]; then
@@ -186,8 +215,12 @@ jobs:
         if: success()
         run: |
           ssh -i ~/.ssh/deploy_key ${{ env.DO_USER }}@${{ env.DO_HOST }} << 'CLEANUP'
-            # Keep only last 5 backups
+            # Keep only last 5 container backups
             docker images intelliattend-backup --format '{{.Tag}}' | sort -r | tail -n +6 | xargs -r -I {} docker rmi intelliattend-backup:{} 2>/dev/null || true
+            
+            # Keep only last 7 database backups
+            cd /opt/intelliattend/backups 2>/dev/null && \
+              find . -name "pre_deploy_*.sql.gz" -mtime +7 -delete 2>/dev/null || true
           CLEANUP
 
       - name: Notify deployment
