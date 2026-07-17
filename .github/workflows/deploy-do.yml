@@ -138,16 +138,26 @@ jobs:
       - name: Build and deploy with docker compose
         run: |
           ssh -i ~/.ssh/deploy_key ${{ env.DO_USER }}@${{ env.DO_HOST }} << 'BUILD'
-            cd /opt/intelliattend
+            cd /opt/intelliattend/backend
             
-            # Stop any standalone containers that might conflict
+            # Build new image
+            docker build --no-cache -t intelliattend-backend:latest . 2>&1
+            
+            # Rolling update - stop old, start new
             docker stop intelliattend-backend 2>/dev/null || true
             docker rm intelliattend-backend 2>/dev/null || true
-            
-            # Deploy using docker-compose
-            docker compose -f docker-compose.prod.yml up -d --build --force-recreate spatial-auth-backend
-            
-            echo "Container started via docker-compose"
+
+            docker run -d \
+              --name intelliattend-backend \
+              --restart unless-stopped \
+              --network host \
+              --env-file /opt/intelliattend/backend/.env \
+              -v /opt/intelliattend/backend/serviceAccountKey.json:/app/serviceAccountKey.json:ro \
+              --memory 1g \
+              --cpus 2 \
+              intelliattend-backend:latest
+
+            echo "Container started"
           BUILD
 
       - name: Health check
@@ -198,9 +208,9 @@ jobs:
               docker run -d \
                 --name intelliattend-backend \
                 --restart unless-stopped \
-                -p 8000:8000 \
+                --network host \
                 --env-file /opt/intelliattend/backend/.env \
-                -v /opt/intelliattend/backend/firebase-credentials.json:/app/firebase-credentials.json:ro \
+                -v /opt/intelliattend/backend/serviceAccountKey.json:/app/serviceAccountKey.json:ro \
                 --memory 1g \
                 --cpus 2 \
                 intelliattend-backup:${LATEST_BACKUP}
