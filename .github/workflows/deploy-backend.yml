@@ -1,15 +1,11 @@
-name: Deploy Backend
+name: Deploy Backend (LEGACY - disabled)
 
 on:
-  push:
-    branches: [ main ]
-    paths:
-      - 'backend/**'
-      - '.github/workflows/deploy-backend.yml'
-  pull_request:
-    branches: [ main ]
-    paths:
-      - 'backend/**'
+  workflow_dispatch:
+    inputs:
+      confirm:
+        description: 'Type "yes" to confirm legacy GCP deployment'
+        required: true
 
 jobs:
   check-secrets:

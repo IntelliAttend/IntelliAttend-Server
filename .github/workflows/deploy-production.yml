@@ -1,12 +1,11 @@
-name: Deploy Production
+name: Deploy Production (LEGACY - disabled)
 
 on:
-  push:
-    branches: [ main ]
-    paths:
-      - 'backend/**'
-      - 'docker-compose.prod.yml'
-      - '.github/workflows/deploy-production.yml'
+  workflow_dispatch:
+    inputs:
+      confirm:
+        description: 'Type "yes" to confirm legacy self-hosted deployment'
+        required: true
 
 jobs:
   deploy-production:
