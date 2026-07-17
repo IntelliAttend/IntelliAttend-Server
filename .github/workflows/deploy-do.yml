@@ -155,6 +155,9 @@ jobs:
               -v /opt/intelliattend/backend/serviceAccountKey.json:/app/serviceAccountKey.json:ro \
               --memory 1g \
               --cpus 2 \
+              --log-driver json-file \
+              --log-opt max-size=10m \
+              --log-opt max-file=5 \
               intelliattend-backend:latest
 
             echo "Container started"
@@ -213,6 +216,9 @@ jobs:
                 -v /opt/intelliattend/backend/serviceAccountKey.json:/app/serviceAccountKey.json:ro \
                 --memory 1g \
                 --cpus 2 \
+                --log-driver json-file \
+                --log-opt max-size=10m \
+                --log-opt max-file=5 \
                 intelliattend-backup:${LATEST_BACKUP}
               echo "Rollback complete"
             else
