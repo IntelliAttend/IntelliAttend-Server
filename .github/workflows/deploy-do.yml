@@ -116,7 +116,9 @@ jobs:
           RESET_TOKEN_SECRET=${{ secrets.RESET_TOKEN_SECRET }}
           QR_SECRET_KEY=${{ secrets.QR_SECRET_KEY }}
           FIREBASE_PROJECT_ID=intelliattend-a2564
-          GOOGLE_APPLICATION_CREDENTIALS=/app/firebase-credentials.json
+          GOOGLE_APPLICATION_CREDENTIALS=/app/serviceAccountKey.json
+          DEPLOY_KEY=${{ secrets.DEPLOY_KEY }}
+          SERVER_PUBLIC_URL=https://api.intelliattend.app
           CORS_ORIGINS=["https://dashboard.intelliattend.app","https://intelliattend-admin.pages.dev","https://intelliattend.balaseetharamanjaneyulu.com","https://api.balaseetharamanjaneyulu.com"]
           REDIS_ENABLED=True
           REDIS_URL=redis://:${{ secrets.REDIS_PASSWORD }}@localhost:6379/0
@@ -153,6 +155,7 @@ jobs:
               --network host \
               --env-file /opt/intelliattend/backend/.env \
               -v /opt/intelliattend/backend/serviceAccountKey.json:/app/serviceAccountKey.json:ro \
+              -v /opt/intelliattend/backend/static:/app/static:ro \
               --memory 1g \
               --cpus 2 \
               --log-driver json-file \
@@ -214,6 +217,7 @@ jobs:
                 --network host \
                 --env-file /opt/intelliattend/backend/.env \
                 -v /opt/intelliattend/backend/serviceAccountKey.json:/app/serviceAccountKey.json:ro \
+                -v /opt/intelliattend/backend/static:/app/static:ro \
                 --memory 1g \
                 --cpus 2 \
                 --log-driver json-file \
