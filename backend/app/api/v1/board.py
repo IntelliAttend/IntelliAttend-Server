@@ -1123,3 +1123,39 @@ async def get_latest_release():
         }
 
     return {"active": False, "resources": []}
+
+
+# ── SmartBoard Download ──────────────────────────────────────────────────────
+# Serves the latest MSI installer directly from the server.
+# The file is always the most recent upload (CI or manual).
+
+import os
+from fastapi.responses import FileResponse
+
+STATIC_DIR = '/app/static/smartboard'
+
+
+@router.get('/download/latest')
+async def download_latest_installer():
+    """
+    Download the latest SmartBoard MSI installer.
+    Serves the newest .msi file found in the static/smartboard directory.
+    """
+    if not os.path.exists(STATIC_DIR):
+        raise HTTPException(status_code=404, detail='Static directory not found')
+
+    msi_files = sorted(
+        [f for f in os.listdir(STATIC_DIR) if f.endswith('.msi')],
+        key=lambda f: os.path.getmtime(os.path.join(STATIC_DIR, f)),
+        reverse=True,
+    )
+
+    if not msi_files:
+        raise HTTPException(status_code=404, detail='No installer found')
+
+    latest = msi_files[0]
+    return FileResponse(
+        path=os.path.join(STATIC_DIR, latest),
+        filename=latest,
+        media_type='application/x-msdownload',
+    )
