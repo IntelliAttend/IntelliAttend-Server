@@ -1031,7 +1031,20 @@ async def get_board_session_resources(
                 result = await session.execute(stmt)
                 attn_session = result.scalar_one_or_none()
                 if not attn_session:
-    return {"active": False, "resources": []}
+                    return {"active": False, "resources": []}
+
+                section_id = getattr(attn_session, "section_id", None)
+                if not section_id:
+                    return {"active": False, "resources": []}
+
+                resources = await get_resources_for_sections([section_id])
+                return {"active": True, "resources": resources}
+
+        return {"active": False, "resources": []}
+
+    except Exception as exc:
+        logger.exception("Failed to fetch board session resources: %s", exc)
+        return {"active": False, "resources": []}
 
 
 # ── SmartBoard Release Info ──────────────────────────────────────────────────
@@ -1108,20 +1121,5 @@ async def get_latest_release():
                 }
             ],
         }
-
-                resources = await get_resources_for_sections(
-                    institution_id=attn_session.institution_id or "",
-                    section_ids=[attn_session.section_id],
-                )
-
-            return {
-                "active": True,
-                "session_id": session_id,
-                "course_code": attn_session.course_code,
-                "section_id": attn_session.section_id,
-                "resources": resources,
-            }
-    except Exception as e:
-        logger.warning("Failed to get session resources for board=%s: %s", board_id, e)
 
     return {"active": False, "resources": []}
