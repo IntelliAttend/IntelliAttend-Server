@@ -1100,23 +1100,23 @@ async def get_latest_release():
                         {
                             "name": "intelliattend_smartboard-5.5.0.10.msi",
                             "size": 19730432,
-                            "download_url": f"https://github.com/{GITHUB_REPO}/releases/download/v5.5.0.10/intelliattend_smartboard-5.5.0.10.msi",
-                            "content_type": "application/x-msdownload",
-                        }
-                    ],
+                    "download_url": f"https://github.com/{GITHUB_REPO}/releases/download/v5.5.0.11/intelliattend_smartboard-5.5.0.11.msi",
+                    "content_type": "application/x-msdownload",
                 }
+            ],
+        }
     except Exception as e:
         logger.error("Failed to fetch release info: %s", str(e))
         return {
-            "tag_name": "v5.5.0.10",
-            "name": "Release v5.5.0.10",
-            "published_at": "2026-07-08T18:13:10Z",
+            "tag_name": "v5.5.0.11",
+            "name": "Release v5.5.0.11",
+            "published_at": "2026-07-18T15:34:00Z",
             "body": "Latest stable release",
             "assets": [
                 {
-                    "name": "intelliattend_smartboard-5.5.0.10.msi",
-                    "size": 19730432,
-                    "download_url": f"https://github.com/{GITHUB_REPO}/releases/download/v5.5.0.10/intelliattend_smartboard-5.5.0.10.msi",
+                    "name": "intelliattend_smartboard-5.5.0.11.msi",
+                    "size": 19681280,
+                    "download_url": f"https://github.com/{GITHUB_REPO}/releases/download/v5.5.0.11/intelliattend_smartboard-5.5.0.11.msi",
                     "content_type": "application/x-msdownload",
                 }
             ],
