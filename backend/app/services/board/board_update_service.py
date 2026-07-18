@@ -1,5 +1,7 @@
 import json
 import logging
+import os
+import shutil
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Optional
@@ -13,6 +15,7 @@ from app.models.board_config import BoardConfig
 logger = logging.getLogger(__name__)
 
 UPDATE_DIR = Path("updates")
+STATIC_SMARTBOARD_DIR = Path("/app/static/smartboard")
 LATEST_JSON = UPDATE_DIR / "latest.json"
 
 
@@ -66,8 +69,19 @@ class BoardUpdateService:
         with open(msi_path, "wb") as f:
             f.write(msi_content)
 
+        # Also copy to static/smartboard/ so the Admin Panel download page
+        # always serves the latest version.
+        try:
+            STATIC_SMARTBOARD_DIR.mkdir(parents=True, exist_ok=True)
+            static_path = STATIC_SMARTBOARD_DIR / msi_filename
+            shutil.copy2(msi_path, static_path)
+            logger.info("Copied MSI to %s", static_path)
+        except Exception as e:
+            logger.warning("Failed to copy MSI to static dir: %s", e)
+
         now = datetime.now(UTC)
-        download_url = f"/api/v1/board/download-update/{msi_filename}"
+        base_url = os.environ.get("SERVER_PUBLIC_URL", "https://api.intelliattend.app")
+        download_url = f"{base_url}/api/v1/board/download-update/{msi_filename}"
 
         manifest = {
             "minimum_version": version,
