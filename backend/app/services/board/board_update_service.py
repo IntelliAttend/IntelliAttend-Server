@@ -81,7 +81,7 @@ class BoardUpdateService:
 
         now = datetime.now(UTC)
         base_url = os.environ.get("SERVER_PUBLIC_URL", "https://api.intelliattend.app")
-        download_url = f"{base_url}/api/v1/board/download-update/{msi_filename}"
+        download_url = f"{base_url}/api/v1/board/download/latest"
 
         manifest = {
             "minimum_version": version,
