@@ -2,7 +2,7 @@ name: Deploy Dev Server
 
 on:
   push:
-    branches: [ dev ]
+    branches: [ school-dev ]
     paths:
       - 'backend/**'
       - 'docker-compose.dev.yml'
@@ -23,8 +23,8 @@ jobs:
           GIT_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           git remote set-url origin "https://x-access-token:${GIT_TOKEN}@github.com/IntelliAttend/IntelliAttend-Server.git"
-          git fetch origin dev
-          git reset --hard origin/dev
+          git fetch origin school-dev
+          git reset --hard origin/school-dev
           git remote set-url origin https://github.com/IntelliAttend/IntelliAttend-Server.git
 
       - name: Write secrets from GitHub (if configured)

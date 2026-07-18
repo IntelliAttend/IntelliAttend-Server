@@ -273,8 +273,11 @@ async def get_smartboard(
     if redis_client:
         try:
             raw = await redis_client.get(f"board:heartbeat:{board_id}")
-            if raw:
-                hb = json.loads(raw)
+            presence_raw = await redis_client.get(f"presence:board:{board_id}")
+            hb = json.loads(raw) if raw else None
+            ws_present = presence_raw is not None
+
+            if hb:
                 board["live"] = True
                 if hb.get("app_version"):
                     board["app_version"] = hb["app_version"]
@@ -282,6 +285,8 @@ async def get_smartboard(
                     board["last_heartbeat_at"] = hb["last_seen"]
                 if hb.get("screen_state"):
                     board["screen_state"] = hb["screen_state"]
+            elif ws_present:
+                board["live"] = True
             else:
                 board["live"] = False
         except Exception:

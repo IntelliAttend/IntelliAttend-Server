@@ -7,7 +7,7 @@ def init_error_tracking():
     dsn = None
     try:
         from app.core.config import settings
-        dsn = getattr(settings, "GLITCHTIP_DSN", None)
+        dsn = getattr(settings, "SENTRY_DSN", None) or getattr(settings, "GLITCHTIP_DSN", None)
     except Exception:
         pass
 

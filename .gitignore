@@ -1,63 +1,114 @@
-# Node.js
-node_modules/
-npm-debug.log*
-yarn-debug.log*
-yarn-error.log*
-.pnpm-debug.log*
+# ============================================
+# IntelliAttend - Security-First .gitignore
+# ============================================
+
+# ── Environment & Secrets ──────────────────
 .env
-.env.local
-.env.development.local
-.env.test.local
-.env.production.local
+.env.*
+!.env.example
+!.env.*.example
+*.env
+secrets/
+credentials/
+*.pem
+*.key
+*.cert
+*.p12
+*.pfx
 
-# Service Account Keys
+# ── Service Account Keys ──────────────────
 serviceAccountKey.json
-intelliattend-*.json
+*-credentials.json
+*-service-account.json
+firebase-credentials.json
+google-services.json
+GoogleService-Info.plist
+gcp-*.json
+aws-*.json
+azure-*.json
 
-# IDEs
-.vscode/
-.idea/
-*.swp
-*.swo
+# ── SSH Keys ──────────────────────────────
+id_rsa*
+id_ed25519*
+*.pub
+known_hosts
+authorized_keys
 
-# OS
-.DS_Store
-Thumbs.db
+# ── Tokens & API Keys ────────────────────
+*.token
+*.secret
+*token*.json
+*api*key*.json
+*credentials*.json
 
-# Python
-.venv/
-venv/
+# ── Python ────────────────────────────────
 __pycache__/
 *.py[cod]
 *$py.class
+*.so
+.Python
+.venv/
+venv/
+env/
+ENV/
 .pytest_cache/
 .ruff_cache/
 .coverage
 htmlcov/
+coverage.xml
+*.cover
+.hypothesis/
+.mypy_cache/
 
-# Logs
+# ── Docker ────────────────────────────────
+docker-compose.override.yml
+
+# ── IDEs & Editors ────────────────────────
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+.project
+.classpath
+.settings/
+
+# ── OS ────────────────────────────────────
+.DS_Store
+Thumbs.db
+ehthumbs.db
+Desktop.ini
+._*
+
+# ── Logs ──────────────────────────────────
 *.log
+logs/
 nohup.out
 server_stdout.log
-*.txt
-!README.md
-!requirements.txt
-!CONTRIBUTING.md
-!FINAL_PERFORMANCE_REPORT.md
 
-# Firebase / Google Services
-google-services.json
-GoogleService-Info.plist
-firebase-credentials.json
-*.json.bak
-*.rdb
+# ── Build Artifacts ───────────────────────
+dist/
+build/
+*.egg-info/
+*.egg
+
+# ── Database ──────────────────────────────
+*.db
+*.sqlite3
 dump.rdb
+*.rdb
 
-# Local development / agent environments
-.venv311/
+# ── Temporary Files ───────────────────────
+tmp/
+temp/
+*.tmp
+*.bak
+*.backup
+*.swp
+
+# ── Agent/Tool Specific ──────────────────
 graphify-out/
 .opencode/
+.mimocode/
 implementation_plan.md
-implementation_jhplan.md
 archive/
-

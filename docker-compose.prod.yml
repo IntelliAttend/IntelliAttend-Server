@@ -1,13 +1,12 @@
 version: "3.8"
 
 services:
+  # ── Redis (Application Cache) ─────────────────────────────────────────────
   redis-cache:
     image: redis:7-alpine
     container_name: thundering-bird-prod
     command: redis-server --appendonly yes --appendfsync everysec --maxmemory 256mb --maxmemory-policy allkeys-lru --requirepass ${REDIS_PASSWORD} --bind 0.0.0.0
     restart: always
-    # Host port mapping removed — native Redis already uses 6379.
-    # Container Redis is accessed internally via service name 'redis-cache'.
     volumes:
       - redis_prod_data:/data
     networks:
@@ -23,6 +22,7 @@ services:
           cpus: '0.5'
           memory: 256M
 
+  # ── Backend API ────────────────────────────────────────────────────────────
   spatial-auth-backend:
     build:
       context: ./backend
@@ -36,16 +36,13 @@ services:
     environment:
       - ENVIRONMENT=production
       - DEBUG=False
-      - DATABASE_URL=${DATABASE_URL:-postgresql+asyncpg://intelliattend:intelliattend_dev@localhost:5432/intelliattend}
-      - REDIS_URL=redis://:${REDIS_PASSWORD}@redis-cache:6379/0
-      - GLITCHTIP_DSN=http://glitchtip:8000/1
-      - METRICS_AUTH_TOKEN=${METRICS_AUTH_TOKEN}
       - GOOGLE_APPLICATION_CREDENTIALS=/app/firebase-credentials.json
     volumes:
       - ./backend/logs:/app/logs
-      - ./backend/firebase-credentials.json:/app/firebase-credentials.json
+      - ./backend/firebase-credentials.json:/app/firebase-credentials.json:ro
     depends_on:
-      - redis-cache
+      redis-cache:
+        condition: service_started
     networks:
       - intelliattend-prod-net
     logging:
@@ -58,6 +55,12 @@ services:
         limits:
           cpus: '2'
           memory: 1G
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/api/v1/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 10s
 
   # ── Error Tracking (GlitchTip — open-source Sentry alternative) ──────────
   glitchtip-postgres:

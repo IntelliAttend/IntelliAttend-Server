@@ -563,7 +563,7 @@ async def board_websocket(websocket: WebSocket, board_id: str):
         try:
             presence_key = f"presence:board:{board_id}"
             presence_data = json.dumps({"board_id": board_id, "session_id": session_id or "", "role": role})
-            await ws_redis.setex(presence_key, 120, presence_data)
+            await ws_redis.setex(presence_key, 300, presence_data)
         except Exception as e:
             logger.warning("BOARD WS presence set failed: %s", e)
 
@@ -611,6 +611,12 @@ async def board_websocket(websocket: WebSocket, board_id: str):
 
                 if msg_type == "ping":
                     await websocket.send_json({"type": "pong"})
+                    # Refresh presence TTL on every ping
+                    try:
+                        presence_key = f"presence:board:{board_id}"
+                        await ws_redis.expire(presence_key, 300)
+                    except Exception:
+                        pass
 
                 elif msg_type == "attendance_submit":
                     sess_id = session_id or message.get("session_id")

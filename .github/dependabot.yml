@@ -1,19 +1,37 @@
 version: 2
 updates:
-  # Maintain dependencies for GitHub Actions
-  - package-ecosystem: "github-actions"
-    directory: "/"
+  - package-ecosystem: pip
+    directory: /backend
     schedule:
-      interval: "weekly"
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 10
+    reviewers:
+      - BalaSeethaRamanjaneyulu
+    labels:
+      - dependencies
+      - python
+    commit-message:
+      prefix: "deps"
 
-  # Maintain dependencies for the Backend (Python)
-  - package-ecosystem: "pip"
-    directory: "/backend"
+  - package-ecosystem: github-actions
+    directory: /
     schedule:
-      interval: "daily"
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 5
+    labels:
+      - dependencies
+      - github-actions
+    commit-message:
+      prefix: "ci"
 
-  # Maintain dependencies for the Presence Service (Python)
-  - package-ecosystem: "pip"
-    directory: "/presence-service"
+  - package-ecosystem: docker
+    directory: /backend
     schedule:
-      interval: "daily"
+      interval: monthly
+    labels:
+      - dependencies
+      - docker
+    commit-message:
+      prefix: "docker"

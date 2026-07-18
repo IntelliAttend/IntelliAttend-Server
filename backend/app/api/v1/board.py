@@ -385,7 +385,7 @@ async def board_heartbeat(
                 await redis_client.zremrangebyrank(drift_history_key, 0, -101)
                 await redis_client.expire(drift_history_key, 86400)
 
-            await redis_client.set(cache_key, safe_json_dumps(heartbeat_data), ex=1800)
+            await redis_client.set(cache_key, safe_json_dumps(heartbeat_data), ex=2700)
     except Exception as e:
         logger.warning("Heartbeat Redis: %s", e)
 
@@ -1031,7 +1031,83 @@ async def get_board_session_resources(
                 result = await session.execute(stmt)
                 attn_session = result.scalar_one_or_none()
                 if not attn_session:
-                    return {"active": False, "resources": []}
+    return {"active": False, "resources": []}
+
+
+# ── SmartBoard Release Info ──────────────────────────────────────────────────
+# Fetches latest release info from GitHub for admin panel download page.
+
+import httpx
+
+GITHUB_REPO = "IntelliAttend/IntelliAttend-SmartBoard"
+GITHUB_API_URL = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"
+
+
+@router.get("/release/latest")
+async def get_latest_release():
+    """
+    Get latest SmartBoard release info from GitHub.
+    Used by admin panel download page.
+    """
+    try:
+        async with httpx.AsyncClient(timeout=10.0) as client:
+            response = await client.get(
+                GITHUB_API_URL,
+                headers={
+                    "Accept": "application/vnd.github.v3+json",
+                    "User-Agent": "IntelliAttend-AdminPanel",
+                },
+            )
+
+            if response.status_code == 200:
+                data = response.json()
+                assets = []
+                for asset in data.get("assets", []):
+                    assets.append({
+                        "name": asset.get("name", ""),
+                        "size": asset.get("size", 0),
+                        "download_url": asset.get("browser_download_url", ""),
+                        "content_type": asset.get("content_type", ""),
+                    })
+
+                return {
+                    "tag_name": data.get("tag_name", ""),
+                    "name": data.get("name", ""),
+                    "published_at": data.get("published_at", ""),
+                    "body": data.get("body", ""),
+                    "assets": assets,
+                }
+            else:
+                return {
+                    "tag_name": "v5.5.0.10",
+                    "name": "Release v5.5.0.10",
+                    "published_at": "2026-07-08T18:13:10Z",
+                    "body": "Latest stable release",
+                    "assets": [
+                        {
+                            "name": "intelliattend_smartboard-5.5.0.10.msi",
+                            "size": 19730432,
+                            "download_url": f"https://github.com/{GITHUB_REPO}/releases/download/v5.5.0.10/intelliattend_smartboard-5.5.0.10.msi",
+                            "content_type": "application/x-msdownload",
+                        }
+                    ],
+                }
+    except Exception as e:
+        logger.error("Failed to fetch release info: %s", str(e))
+        return {
+            "tag_name": "v5.5.0.10",
+            "name": "Release v5.5.0.10",
+            "published_at": "2026-07-08T18:13:10Z",
+            "body": "Latest stable release",
+            "assets": [
+                {
+                    "name": "intelliattend_smartboard-5.5.0.10.msi",
+                    "size": 19730432,
+                    "download_url": f"https://github.com/{GITHUB_REPO}/releases/download/v5.5.0.10/intelliattend_smartboard-5.5.0.10.msi",
+                    "content_type": "application/x-msdownload",
+                }
+            ],
+        }
 
                 resources = await get_resources_for_sections(
                     institution_id=attn_session.institution_id or "",

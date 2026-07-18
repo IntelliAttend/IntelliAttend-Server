@@ -175,7 +175,7 @@ Phase 4 (Next)
 
 | Resource | Without Student Pack | With Student Pack |
 |---|---|---|
-| Backend hosting | $12-24/mo | **$0 for 16 months** (DigitalOcean) |
+| Backend hosting | $12-24/mo | **$0 for 16 months** (DigitalOcean) ✅ |
 | Error monitoring | $26/mo (Sentry) | **$0** |
 | Email service | $20/mo (SendGrid) | **$0** (15k/mo free) |
 | Domain | $12/yr | Check if .app is covered |
@@ -190,6 +190,28 @@ Phase 4 (Next)
 1. **Create a DigitalOcean account** using your GitHub Student Pack link
 2. **Claim the $200 credit** — it's automatically applied when you sign up via the pack
 3. **Copy the SSH key** from your home server (or generate a new one)
-4. Tell me when ready — I'll set up the droplet and migrate everything
+4. Run setup script on droplet: `bash scripts/setup-droplet.sh`
+5. Run database migration: `DROPLET_IP=<ip> bash scripts/migrate-db.sh`
+6. Deploy: `docker compose -f docker-compose.prod.yml up -d`
 
-For now, I'll proceed with Phase 1 (get the API live) while you decide on DigitalOcean.
+### DigitalOcean Migration — COMPLETED
+
+**Droplet:** `68.183.83.100` (Ubuntu 24.04, 2 vCPU, 2GB RAM, Bangalore region)
+
+**Services running:**
+- Backend API: `https://api.intelliattend.app`
+- Health check: `https://api.intelliattend.app/health`
+- API docs: `https://api.intelliattend.app/docs`
+
+**Infrastructure:**
+- Docker container: `intelliattend-backend`
+- Cloudflare Tunnel: `intelliattend-prod` (ID: 47055203-0f0f-4b87-9d8b-115e2891be9e)
+- Firebase Firestore: Connected
+
+**Setup scripts created:**
+- `scripts/setup-droplet.sh` — Automated droplet setup
+- `scripts/migrate-db.sh` — Database dump and restore
+- `.env.prod` — Production environment template
+
+**Files modified:**
+- `docker-compose.prod.yml` — DATABASE_URL now uses env var (defaults to localhost)
