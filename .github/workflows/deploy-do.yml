@@ -156,6 +156,7 @@ jobs:
               --env-file /opt/intelliattend/backend/.env \
               -v /opt/intelliattend/backend/serviceAccountKey.json:/app/serviceAccountKey.json:ro \
               -v /opt/intelliattend/backend/static:/app/static \
+              -v /opt/intelliattend/backend/updates:/app/updates \
               --memory 1g \
               --cpus 2 \
               --log-driver json-file \
