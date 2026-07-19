@@ -1,53 +1,53 @@
-# Contributing to IntelliAttend
+# Contributing to IntelliAttend Server
 
-Welcome to the IntelliAttend development team! This guide will help you get started with our production-ready engineering standards.
+## Branch Model
 
-## 🛠️ Local Development Setup
-
-To make setup as fast as possible, we use Docker and a shared `Makefile`.
-
-1.  **Clone the Repository**
-2.  **Initialize Development Environment**
-    ```bash
-    # Create virtual environment and install dev tools
-    python3 -m venv .venv
-    source .venv/bin/activate
-    pip install pre-commit black ruff bandit mkdocs-material
-    ```
-3.  **Spin Up the Stack**
-    ```bash
-    make up
-    ```
-    This launches the Backend, Presence Service, Redis, and Firestore Emulator.
-
-## 🏛️ Project Standards
-
-### 1. The Iron Gate (Pre-commit)
-We use `pre-commit` to ensure all code meets our standards before it is committed.
-- Hooks run: `black` (formatting), `ruff` (linting), `bandit` (security).
-- Commit messages are checked for **Conventional Commits** (e.g., `feat:`, `fix:`, `chore:`).
-
-### 2. Task Automation (Makefile)
-Always use the `Makefile` for common tasks:
-- `make up` - Start containers.
-- `make test-all` - Run full test suite.
-- `make format` - Force reformat all files.
-
-## 🚀 Pull Request Process
-
-1.  Create a branch from `main`.
-2.  Ensure your code passes all local checks (`pre-commit run --all-files`).
-3.  Open a Pull Request.
-4.  Your PR will be automatically deployed to the **Staging Environment** for verification.
-5.  Once approved, it will be merged into `main`.
-
-## 📚 Documentation
-Documentation is managed via MkDocs.
-To view docs locally:
-```bash
-mkdocs serve
 ```
-Then visit `http://localhost:8000`.
+school-main  ← production (auto-deploys to DigitalOcean server)
+school-dev   ← staging (CI runs tests, no production deploy)
+main         ← legacy (unused)
+```
 
----
-*Happy Coding!*
+## How to Contribute
+
+1. **Create a feature branch** from `school-dev`:
+   ```bash
+   git checkout school-dev
+   git pull
+   git checkout -b feat/your-feature-name
+   ```
+
+2. **Push your branch** — CI runs automatically
+
+3. **Create a Pull Request** targeting `school-dev`
+
+4. **After review and merge** to `school-dev`, the project owner promotes to `school-main`
+
+## Push to `school-main` = Production Deploy
+
+When code is pushed to `school-main`, the following happens **automatically**:
+
+1. Database backup is created
+2. New Docker image is built
+3. Container is restarted with correct mounts and env vars
+4. Health check verifies the API is running
+5. All endpoints are live
+
+**Only the project owner should push to `school-main`.**
+
+## Rules
+
+- Never push directly to `school-main` without review
+- All changes go through `school-dev` first
+- Feature branches must branch from `school-dev`
+- Keep commit messages clear and concise
+- The `.env` on the server is managed by `deploy-do.yml` — do not edit it manually
+- Docker mounts must include: `serviceAccountKey.json`, `static/`, `updates/`
+
+## Key Endpoints
+
+- `GET /health` — Health check
+- `POST /api/v1/auth/status` — Authentication
+- `GET /api/v1/board/release/latest` — Latest SmartBoard release info
+- `GET /api/v1/board/download/latest` — Download latest MSI
+- `POST /api/v1/board/ci-upload` — CI/CD upload (deploy key auth)
