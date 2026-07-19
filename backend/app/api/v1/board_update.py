@@ -90,6 +90,7 @@ async def list_versions():
 async def ci_upload_update(
     version: str = Form(...),
     release_notes: str = Form(""),
+    commit_hash: str = Form(""),
     force: bool = Form(True),
     rollout_percentage: int = Form(100),
     file: UploadFile = File(...),
@@ -114,13 +115,14 @@ async def ci_upload_update(
         msi_content=content,
         sha256=sha256,
         release_notes=release_notes,
+        commit_hash=commit_hash,
         force=force,
         rollout_percentage=rollout_percentage,
     )
 
     logger.info(
-        "CI upload v%s (sha256=%s, rollout=%d%%)",
-        version, sha256[:16], rollout_percentage,
+        "CI upload v%s (sha256=%s, commit=%s, rollout=%d%%)",
+        version, sha256[:16], commit_hash[:8] if commit_hash else "none", rollout_percentage,
     )
 
     return UpdateUploadResponse(

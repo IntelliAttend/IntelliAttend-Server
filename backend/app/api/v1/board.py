@@ -1092,6 +1092,15 @@ async def get_latest_release():
     tag = f"v{msi_version}"
     published = datetime.now(UTC).isoformat()
     body = "Latest stable release"
+    commit_hash = ""
+
+    try:
+        from app.services.board.board_config_service import BoardConfigService
+        config = await BoardConfigService.resolve_config(board_id="__release__")
+        fu = config.get("force_update") or {}
+        commit_hash = fu.get("commit_hash", "")
+    except Exception:
+        pass
 
     try:
         async with httpx.AsyncClient(timeout=10.0) as client:
@@ -1120,11 +1129,12 @@ async def get_latest_release():
         "name": f"Release {tag}",
         "published_at": published,
         "body": body,
+        "commit_hash": commit_hash,
         "assets": [
             {
                 "name": msi_name,
                 "size": msi_size,
-                "download_url": f"https://api.intelliattend.app/api/v1/board/download/latest",
+                "download_url": "https://api.intelliattend.app/api/v1/board/download/latest",
                 "content_type": "application/x-msdownload",
             }
         ],

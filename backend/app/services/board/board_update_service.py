@@ -58,6 +58,7 @@ class BoardUpdateService:
         msi_content: bytes,
         sha256: str,
         release_notes: str = "",
+        commit_hash: str = "",
         force: bool = True,
         rollout_percentage: int = 100,
     ) -> dict:
@@ -87,6 +88,7 @@ class BoardUpdateService:
             "minimum_version": version,
             "download_url": download_url,
             "sha256": sha256,
+            "commit_hash": commit_hash,
             "force": force,
             "rollout_percentage": rollout_percentage,
             "release_notes": release_notes,
