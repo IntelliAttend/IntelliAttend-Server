@@ -1059,9 +1059,40 @@ GITHUB_API_URL = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"
 @router.get("/release/latest")
 async def get_latest_release():
     """
-    Get latest SmartBoard release info from GitHub.
-    Used by admin panel download page.
+    Get latest SmartBoard release info.
+    Serves from the server's own static directory (authoritative source)
+    with GitHub as optional enrichment.
     """
+    import os as _os
+
+    static_dir = "/app/static/smartboard"
+    fallback_version = "5.5.0+11"
+    fallback_name = "intelliattend_smartboard-5.5.0.11.msi"
+    fallback_size = 19697664
+
+    msi_name = fallback_name
+    msi_size = fallback_size
+    msi_version = fallback_version
+
+    try:
+        if _os.path.exists(static_dir):
+            msis = sorted(
+                [f for f in _os.listdir(static_dir) if f.endswith('.msi')],
+                key=lambda f: _os.path.getmtime(_os.path.join(static_dir, f)),
+                reverse=True,
+            )
+            if msis:
+                msi_name = msis[0]
+                msi_size = _os.path.getsize(_os.path.join(static_dir, msis[0]))
+                parts = msi_name.replace('.msi', '').replace('intelliattend_smartboard-', '')
+                msi_version = parts
+    except Exception:
+        pass
+
+    tag = f"v{msi_version}"
+    published = datetime.now(UTC).isoformat()
+    body = "Latest stable release"
+
     try:
         async with httpx.AsyncClient(timeout=10.0) as client:
             response = await client.get(
@@ -1071,58 +1102,33 @@ async def get_latest_release():
                     "User-Agent": "IntelliAttend-AdminPanel",
                 },
             )
-
             if response.status_code == 200:
                 data = response.json()
-                assets = []
+                tag = data.get("tag_name", tag)
+                published = data.get("published_at", published)
+                body = data.get("body", body)
                 for asset in data.get("assets", []):
-                    assets.append({
-                        "name": asset.get("name", ""),
-                        "size": asset.get("size", 0),
-                        "download_url": asset.get("browser_download_url", ""),
-                        "content_type": asset.get("content_type", ""),
-                    })
+                    if asset.get("name", "").endswith(".msi"):
+                        msi_name = asset.get("name", msi_name)
+                        msi_size = asset.get("size", msi_size)
+                        break
+    except Exception:
+        pass
 
-                return {
-                    "tag_name": data.get("tag_name", ""),
-                    "name": data.get("name", ""),
-                    "published_at": data.get("published_at", ""),
-                    "body": data.get("body", ""),
-                    "assets": assets,
-                }
-            else:
-                return {
-                    "tag_name": "v5.5.0.10",
-                    "name": "Release v5.5.0.10",
-                    "published_at": "2026-07-08T18:13:10Z",
-                    "body": "Latest stable release",
-                    "assets": [
-                        {
-                            "name": "intelliattend_smartboard-5.5.0.10.msi",
-                            "size": 19730432,
-                    "download_url": f"https://github.com/{GITHUB_REPO}/releases/download/v5.5.0.11/intelliattend_smartboard-5.5.0.11.msi",
-                    "content_type": "application/x-msdownload",
-                }
-            ],
-        }
-    except Exception as e:
-        logger.error("Failed to fetch release info: %s", str(e))
-        return {
-            "tag_name": "v5.5.0.11",
-            "name": "Release v5.5.0.11",
-            "published_at": "2026-07-18T15:34:00Z",
-            "body": "Latest stable release",
-            "assets": [
-                {
-                    "name": "intelliattend_smartboard-5.5.0.11.msi",
-                    "size": 19681280,
-                    "download_url": f"https://github.com/{GITHUB_REPO}/releases/download/v5.5.0.11/intelliattend_smartboard-5.5.0.11.msi",
-                    "content_type": "application/x-msdownload",
-                }
-            ],
-        }
-
-    return {"active": False, "resources": []}
+    return {
+        "tag_name": tag,
+        "name": f"Release {tag}",
+        "published_at": published,
+        "body": body,
+        "assets": [
+            {
+                "name": msi_name,
+                "size": msi_size,
+                "download_url": f"https://api.intelliattend.app/api/v1/board/download/latest",
+                "content_type": "application/x-msdownload",
+            }
+        ],
+    }
 
 
 # ── SmartBoard Download ──────────────────────────────────────────────────────
