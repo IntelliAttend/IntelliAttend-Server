@@ -1,0 +1,70 @@
+version: "3.8"
+
+services:
+  # ── Redis (Application Cache) ─────────────────────────────────────────────
+  redis-cache:
+    image: redis:7-alpine
+    container_name: intelliattend-redis-school-main
+    command: redis-server --appendonly yes --appendfsync everysec --maxmemory 256mb --maxmemory-policy allkeys-lru --requirepass ${REDIS_PASSWORD} --bind 0.0.0.0
+    restart: always
+    volumes:
+      - redis_school_main_data:/data
+    networks:
+      - intelliattend-school-main-net
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    deploy:
+      resources:
+        limits:
+          cpus: '0.5'
+          memory: 256M
+
+  # ── Backend API ────────────────────────────────────────────────────────────
+  spatial-auth-backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: intelliattend-api-school-main
+    restart: always
+    ports:
+      - "8000:8000"
+    env_file:
+      - ./backend/.env
+    environment:
+      - ENVIRONMENT=production
+      - DEBUG=False
+      - GOOGLE_APPLICATION_CREDENTIALS=/app/firebase-credentials.json
+    volumes:
+      - ./backend/logs:/app/logs
+      - ./backend/firebase-credentials.json:/app/firebase-credentials.json:ro
+    depends_on:
+      redis-cache:
+        condition: service_started
+    networks:
+      - intelliattend-school-main-net
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    deploy:
+      resources:
+        limits:
+          cpus: '2'
+          memory: 1G
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/api/v1/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 10s
+
+networks:
+  intelliattend-school-main-net:
+    driver: bridge
+
+volumes:
+  redis_school_main_data:

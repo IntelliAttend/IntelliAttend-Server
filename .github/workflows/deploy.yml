@@ -1,68 +1,91 @@
-name: Deploy Dev Server
+name: Deploy Server
 
 on:
   push:
-    branches: [ school-dev ]
+    branches: [school-main, school-dev]
     paths:
       - 'backend/**'
-      - 'docker-compose.dev.yml'
       - '.github/workflows/deploy.yml'
+      - 'docker-compose.*.yml'
+  workflow_dispatch:
 
 jobs:
-  deploy-dev:
+  deploy:
     runs-on: self-hosted
 
-    defaults:
-      run:
-        shell: bash
-        working-directory: /home/anji/projects/IntelliAttend-Server
-
     steps:
-      - name: Pull latest dev code
-        env:
-          GIT_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Determine environment
+        id: env
         run: |
-          git remote set-url origin "https://x-access-token:${GIT_TOKEN}@github.com/IntelliAttend/IntelliAttend-Server.git"
-          git fetch origin school-dev
-          git reset --hard origin/school-dev
-          git remote set-url origin https://github.com/IntelliAttend/IntelliAttend-Server.git
+          if [[ "${{ github.ref }}" == "refs/heads/school-main" ]]; then
+            echo "environment=production" >> $GITHUB_OUTPUT
+            echo "compose_file=docker-compose.school-main.yml" >> $GITHUB_OUTPUT
+            echo "port=8000" >> $GITHUB_OUTPUT
+            echo "working_dir=/home/anji/projects/IntelliAttend-Server-school-main" >> $GITHUB_OUTPUT
+            echo "env_secrets_suffix=PROD" >> $GITHUB_OUTPUT
+          else
+            echo "environment=development" >> $GITHUB_OUTPUT
+            echo "compose_file=docker-compose.school-dev.yml" >> $GITHUB_OUTPUT
+            echo "port=8001" >> $GITHUB_OUTPUT
+            echo "working_dir=/home/anji/projects/IntelliAttend-Server-school-dev" >> $GITHUB_OUTPUT
+            echo "env_secrets_suffix=DEV" >> $GITHUB_OUTPUT
+          fi
+          echo "Branch: ${{ github.ref_name }}"
+          echo "Environment: $(echo ${{ steps.env.outputs.environment }})"
 
-      - name: Write secrets from GitHub (if configured)
+      - name: Setup working directory
+        run: |
+          mkdir -p ${{ steps.env.outputs.working_dir }}
+          cd ${{ steps.env.outputs.working_dir }}
+          if [ ! -d ".git" ]; then
+            git clone https://github.com/IntelliAttend/IntelliAttend-Server.git .
+          fi
+
+      - name: Pull latest code
+        working-directory: ${{ steps.env.outputs.working_dir }}
+        run: |
+          git fetch origin
+          git reset --hard origin/${{ github.ref_name }}
+          git clean -fd
+
+      - name: Write secrets from GitHub
+        working-directory: ${{ steps.env.outputs.working_dir }}
         env:
-          ENV_FILE: ${{ secrets.ENV_FILE_DEV }}
-          FIREBASE_CREDENTIALS: ${{ secrets.FIREBASE_CREDENTIALS_DEV }}
+          ENV_FILE: ${{ secrets[format('ENV_FILE_{0}', steps.env.outputs.env_secrets_suffix)] }}
+          FIREBASE_CREDENTIALS: ${{ secrets[format('FIREBASE_CREDENTIALS_{0}', steps.env.outputs.env_secrets_suffix)] }}
         run: |
           if [ -n "$ENV_FILE" ]; then
             echo "$ENV_FILE" > backend/.env
             echo "✅ .env written from GitHub Secrets"
           else
-            echo "⚠️  ENV_FILE_DEV secret not set — keeping existing .env"
+            echo "⚠️  ENV_FILE secret not set — keeping existing .env"
           fi
           if [ -n "$FIREBASE_CREDENTIALS" ]; then
             echo "$FIREBASE_CREDENTIALS" | base64 --decode 2>/dev/null || echo "$FIREBASE_CREDENTIALS" > backend/serviceAccountKey.json
             echo "✅ serviceAccountKey.json written from GitHub Secrets"
           else
-            echo "⚠️  FIREBASE_CREDENTIALS_DEV secret not set — keeping existing file"
+            echo "⚠️  FIREBASE_CREDENTIALS secret not set — keeping existing file"
           fi
           chmod 600 backend/.env backend/serviceAccountKey.json 2>/dev/null || true
 
-      - name: Build and start dev stack
+      - name: Build and start containers
+        working-directory: ${{ steps.env.outputs.working_dir }}
         run: |
-          docker-compose -f docker-compose.dev.yml build
-          docker-compose -f docker-compose.dev.yml down --remove-orphans
-          docker-compose -f docker-compose.dev.yml up -d
+          docker-compose -f ${{ steps.env.outputs.compose_file }} build
+          docker-compose -f ${{ steps.env.outputs.compose_file }} down --remove-orphans
+          docker-compose -f ${{ steps.env.outputs.compose_file }} up -d
 
-      - name: Verify dev API
+      - name: Verify API health
         run: |
-          echo "Waiting for dev API..."
+          echo "Waiting for API on port ${{ steps.env.outputs.port }}..."
           for i in $(seq 1 30); do
-            if curl -sf http://localhost:8001/api/v1/health > /dev/null 2>&1; then
-              echo "✅ Dev API is healthy at http://localhost:8001"
+            if curl -sf http://localhost:${{ steps.env.outputs.port }}/api/v1/health > /dev/null 2>&1; then
+              echo "✅ API is healthy at http://localhost:${{ steps.env.outputs.port }}"
               exit 0
             fi
             sleep 2
           done
-          echo "❌ Dev API health check failed"
-          docker-compose -f docker-compose.dev.yml logs titan-backend-dev --tail 30
+          echo "❌ API health check failed"
+          cd ${{ steps.env.outputs.working_dir }}
+          docker-compose -f ${{ steps.env.outputs.compose_file }} logs spatial-auth-backend --tail 50
           exit 1
-
