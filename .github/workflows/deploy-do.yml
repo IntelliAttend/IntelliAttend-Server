@@ -9,6 +9,7 @@ on:
 jobs:
   deploy:
     runs-on: ubuntu-latest
+    if: github.event_name == 'push'
     
     steps:
       - name: Checkout code
@@ -27,7 +28,28 @@ jobs:
             echo "env_name=staging" >> $GITHUB_OUTPUT
           fi
 
-      - name: Deploy to DigitalOcean
+      - name: Copy backend code to server
+        uses: appleboy/scp-action@v0.1.7
+        with:
+          host: ${{ secrets.DO_HOST }}
+          username: ${{ secrets.DO_USER }}
+          key: ${{ secrets.DO_SSH_KEY }}
+          source: "backend/*"
+          target: "/opt/intelliattend"
+          strip_components: 0
+          overwrite: true
+
+      - name: Copy root files to server
+        uses: appleboy/scp-action@v0.1.7
+        with:
+          host: ${{ secrets.DO_HOST }}
+          username: ${{ secrets.DO_USER }}
+          key: ${{ secrets.DO_SSH_KEY }}
+          source: "docker-compose.prod.yml"
+          target: "/opt/intelliattend"
+          overwrite: true
+
+      - name: Deploy on server
         uses: appleboy/ssh-action@v1.0.3
         with:
           host: ${{ secrets.DO_HOST }}
@@ -38,18 +60,12 @@ jobs:
             set -e
             
             DEPLOY_DIR="/opt/intelliattend"
-            BRANCH="${{ steps.target.outputs.branch }}"
             PORT="${{ steps.target.outputs.port }}"
             ENV="${{ steps.target.outputs.env_name }}"
             
-            echo "=== Deploying $ENV (branch: $BRANCH, port: $PORT) ==="
+            echo "=== Deploying $ENV (port: $PORT) ==="
             
             cd $DEPLOY_DIR
-            
-            # Pull latest code
-            git fetch origin
-            git reset --hard origin/$BRANCH
-            echo "Code updated to latest $BRANCH"
             
             # Write backend .env with all production variables
             cat > backend/.env << 'ENVEOF'
