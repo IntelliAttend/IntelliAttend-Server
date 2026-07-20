@@ -32,27 +32,23 @@ class FacultyPeriodAlert(Base):
     section_id: Mapped[str] = mapped_column(String(36), nullable=False)
     room_id: Mapped[str] = mapped_column(String(36), nullable=True)
 
-    alert_type: Mapped[str] = mapped_column(
-        String(20), nullable=False
-    )
+    alert_type: Mapped[str] = mapped_column(String(20), nullable=False)
     trigger_minutes: Mapped[int] = mapped_column(Integer, nullable=False)
 
     sent_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), nullable=False,
+        DateTime(timezone=True),
+        nullable=False,
         default=lambda: datetime.now(timezone.utc),
     )
-    delivery_status: Mapped[str] = mapped_column(
-        String(20), nullable=False, default="sent"
-    )
+    delivery_status: Mapped[str] = mapped_column(String(20), nullable=False, default="sent")
     error_message: Mapped[str] = mapped_column(Text, nullable=True)
 
-    session_exists: Mapped[bool | None] = mapped_column(
-        nullable=True
-    )
+    session_exists: Mapped[bool | None] = mapped_column(nullable=True)
     context_data: Mapped[dict | None] = mapped_column(JSON, nullable=True)
 
     created_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), nullable=False,
+        DateTime(timezone=True),
+        nullable=False,
         default=lambda: datetime.now(timezone.utc),
     )
 

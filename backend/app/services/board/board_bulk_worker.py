@@ -30,7 +30,6 @@ _MAX_RETRIES = 3
 
 
 class BoardBulkWorker:
-
     @staticmethod
     async def enqueue_bulk(
         session_id: str,
@@ -61,7 +60,9 @@ class BoardBulkWorker:
         await redis_client.rpush(_QUEUE_KEY, json.dumps(payload, default=str))
         logger.info(
             "Enqueued bulk attendance: session=%s present=%d absent=%d",
-            session_id, len(present_student_ids), len(absent_student_ids),
+            session_id,
+            len(present_student_ids),
+            len(absent_student_ids),
         )
 
     @staticmethod
@@ -115,20 +116,25 @@ class BoardBulkWorker:
             )
             logger.debug(
                 "Bulk attendance committed: session=%s present=%d absent=%d",
-                session_id, result["present"], result["absent"],
+                session_id,
+                result["present"],
+                result["absent"],
             )
         except ValueError as e:
             error_code = str(e)
             if error_code in ("SESSION_NOT_FOUND", "SESSION_INACTIVE"):
                 logger.warning(
                     "Bulk attendance dropped (permanent): session=%s error=%s",
-                    session_id, error_code,
+                    session_id,
+                    error_code,
                 )
             else:
                 await BoardBulkWorker._requeue(payload)
         except Exception as e:
             logger.warning(
-                "Bulk attendance failed for session=%s: %s", session_id, e,
+                "Bulk attendance failed for session=%s: %s",
+                session_id,
+                e,
             )
             await BoardBulkWorker._requeue(payload)
 
@@ -153,6 +159,7 @@ class BoardBulkWorker:
 
         try:
             from app.core.redis import redis_client
+
             if redis_client:
                 await redis_client.rpush(_QUEUE_KEY, json.dumps(payload, default=str))
                 logger.info(
@@ -163,5 +170,6 @@ class BoardBulkWorker:
         except Exception as e:
             logger.error(
                 "Failed to re-queue bulk attendance: %s — DATA LOSS RISK",
-                payload.get("session_id"), e,
+                payload.get("session_id"),
+                e,
             )

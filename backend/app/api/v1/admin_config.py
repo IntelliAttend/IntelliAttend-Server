@@ -48,10 +48,13 @@ async def deregister_board(
             detail="Board is already in pending state",
         )
 
-    await repo.update_user(board_id, {
-        "auth_status": "pending",
-        "firebase_uid": None,
-    })
+    await repo.update_user(
+        board_id,
+        {
+            "auth_status": "pending",
+            "firebase_uid": None,
+        },
+    )
 
     try:
         await BoardNotificationService.send_system_alert(

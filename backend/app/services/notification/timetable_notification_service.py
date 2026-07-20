@@ -25,7 +25,6 @@ EventAction = Literal["created", "updated", "deleted", "reassigned"]
 
 
 class TimetableNotificationService:
-
     @staticmethod
     async def notify_slot_changed(
         slot_id: int,
@@ -48,7 +47,9 @@ class TimetableNotificationService:
             event = _build_event(slot, action, override_date, new_faculty_id)
 
             # Collect affected targets
-            targets = await _resolve_targets(session, slot, action, new_faculty_id, original_faculty_id)
+            targets = await _resolve_targets(
+                session, slot, action, new_faculty_id, original_faculty_id
+            )
 
         # Dispatch to all targets (outside DB session)
         await _dispatch(event, targets)
@@ -57,7 +58,13 @@ class TimetableNotificationService:
         await _invalidate_caches(slot, targets)
 
 
-async def _resolve_targets(session, slot: TimetableSlot, action: EventAction, new_faculty_id: str | None, original_faculty_id: str | None) -> dict:
+async def _resolve_targets(
+    session,
+    slot: TimetableSlot,
+    action: EventAction,
+    new_faculty_id: str | None,
+    original_faculty_id: str | None,
+) -> dict:
     """Resolve WS rooms + user IDs affected by this change."""
     faculty_ids: set[str] = set()
     student_ids: set[str] = set()
@@ -106,7 +113,9 @@ async def _resolve_targets(session, slot: TimetableSlot, action: EventAction, ne
     }
 
 
-def _build_event(slot: TimetableSlot, action: EventAction, override_date: str | None, new_faculty_id: str | None) -> dict:
+def _build_event(
+    slot: TimetableSlot, action: EventAction, override_date: str | None, new_faculty_id: str | None
+) -> dict:
     """Build the standardized timetable event payload."""
     event = {
         "type": "FACULTY_REASSIGNED" if action == "reassigned" else "SCHEDULE_UPDATED",
@@ -139,15 +148,27 @@ async def _dispatch(event: dict, targets: dict) -> None:
 
     for fid in targets["faculty_ids"]:
         await manager.broadcast_to_faculty(fid, payload)
-        logger.info("SCHEDULE_EVENT → faculty:%s  action=%s  slot=%s", fid, event["action"], event["slot_id"])
+        logger.info(
+            "SCHEDULE_EVENT → faculty:%s  action=%s  slot=%s",
+            fid,
+            event["action"],
+            event["slot_id"],
+        )
 
     for bid in targets["board_ids"]:
         await manager.broadcast_to_board(bid, payload)
-        logger.info("SCHEDULE_EVENT → board:%s  action=%s  slot=%s", bid, event["action"], event["slot_id"])
+        logger.info(
+            "SCHEDULE_EVENT → board:%s  action=%s  slot=%s", bid, event["action"], event["slot_id"]
+        )
 
     if targets.get("section_id"):
         await manager.broadcast_to_section(targets["section_id"], payload)
-        logger.info("SCHEDULE_EVENT → section:%s  action=%s  slot=%s", targets["section_id"], event["action"], event["slot_id"])
+        logger.info(
+            "SCHEDULE_EVENT → section:%s  action=%s  slot=%s",
+            targets["section_id"],
+            event["action"],
+            event["slot_id"],
+        )
 
 
 async def _invalidate_caches(slot: TimetableSlot, targets: dict) -> None:

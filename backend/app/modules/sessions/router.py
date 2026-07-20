@@ -11,21 +11,27 @@ async def list_sessions(
     limit: int = Query(100, ge=1, le=500),
     offset: int = Query(0, ge=0),
     status_filter: str | None = Query(None, alias="status"),
-    ctx: ClearanceContext = Depends(verify_clearance_axis(
-        required_axis=["academic", "infra", "security"],
-        required_scopes=["sessions:read"],
-        min_clearance=1,
-    )),
+    ctx: ClearanceContext = Depends(
+        verify_clearance_axis(
+            required_axis=["academic", "infra", "security"],
+            required_scopes=["sessions:read"],
+            min_clearance=1,
+        )
+    ),
 ):
-    return await SessionService.list_sessions(limit=limit, offset=offset, status_filter=status_filter)
+    return await SessionService.list_sessions(
+        limit=limit, offset=offset, status_filter=status_filter
+    )
 
 
 @router.get("/active")
 async def list_active_sessions(
-    ctx: ClearanceContext = Depends(verify_clearance_axis(
-        required_axis=["academic", "infra", "security"],
-        required_scopes=["sessions:read"],
-        min_clearance=1,
-    )),
+    ctx: ClearanceContext = Depends(
+        verify_clearance_axis(
+            required_axis=["academic", "infra", "security"],
+            required_scopes=["sessions:read"],
+            min_clearance=1,
+        )
+    ),
 ):
     return await SessionService.list_active_sessions()

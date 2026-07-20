@@ -11,7 +11,6 @@ logger = logging.getLogger(__name__)
 
 
 class UserNotificationService:
-
     @staticmethod
     async def send_to_user(
         admin_uid: str,

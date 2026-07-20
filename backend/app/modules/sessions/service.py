@@ -10,7 +10,6 @@ logger = logging.getLogger(__name__)
 
 
 class SessionService:
-
     @staticmethod
     async def list_sessions(
         limit: int = 100,

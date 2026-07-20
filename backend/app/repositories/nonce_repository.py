@@ -25,7 +25,12 @@ class NonceRepository(BaseRepository):
         expiry = datetime.now(timezone.utc).replace(tzinfo=None) + timedelta(hours=expires_in_hours)
 
         await self.create(
-            {"nonce": nonce, "scope": scope, "used_at": datetime.now(timezone.utc), "expires_at": expiry},
+            {
+                "nonce": nonce,
+                "scope": scope,
+                "used_at": datetime.now(timezone.utc),
+                "expires_at": expiry,
+            },
             doc_id=doc_id,
         )
 

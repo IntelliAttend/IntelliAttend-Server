@@ -57,11 +57,11 @@ class QRComponents:
 class QRComponentsV7:
     """Parsed QR token components (Protocol v7.0 — binary packed)"""
 
-    session_id_hash: bytes       # 6 bytes — SHA256(sessionId)[:6]
-    timestamp_sec: int           # Unix epoch seconds (uint32 BE)
-    nonce: bytes                 # 2 bytes — random 16-bit value
-    hmac_64: bytes               # 8 bytes — truncated HMAC-SHA256
-    raw_token: str               # Full token string for logging
+    session_id_hash: bytes  # 6 bytes — SHA256(sessionId)[:6]
+    timestamp_sec: int  # Unix epoch seconds (uint32 BE)
+    nonce: bytes  # 2 bytes — random 16-bit value
+    hmac_64: bytes  # 8 bytes — truncated HMAC-SHA256
+    raw_token: str  # Full token string for logging
     version: str = "7.0"
 
 
@@ -239,13 +239,14 @@ class TokenValidator:
             if len(raw) != V7_RAW_BYTES:
                 logger.error(
                     "v7.0 token has wrong byte length: expected %d, got %d",
-                    V7_RAW_BYTES, len(raw),
+                    V7_RAW_BYTES,
+                    len(raw),
                 )
                 return None
 
             sid_hash = raw[0:V7_SID_HASH_LEN]
-            ts = struct.unpack(">I", raw[V7_SID_HASH_LEN:V7_SID_HASH_LEN + V7_TIMESTAMP_LEN])[0]
-            nonce = raw[V7_SID_HASH_LEN + V7_TIMESTAMP_LEN:V7_HEADER_LEN]
+            ts = struct.unpack(">I", raw[V7_SID_HASH_LEN : V7_SID_HASH_LEN + V7_TIMESTAMP_LEN])[0]
+            nonce = raw[V7_SID_HASH_LEN + V7_TIMESTAMP_LEN : V7_HEADER_LEN]
             provided_hmac = raw[V7_HEADER_LEN:]
 
             return QRComponentsV7(
@@ -335,7 +336,9 @@ class TokenValidator:
                 return True
 
             # 3. Fallback to Base64 match (Mobile App/Legacy)
-            computed_b64 = base64.urlsafe_b64encode(computed_digest).decode("utf-8").rstrip("=")[:16]
+            computed_b64 = (
+                base64.urlsafe_b64encode(computed_digest).decode("utf-8").rstrip("=")[:16]
+            )
             return hmac.compare_digest(signature, computed_b64)
 
         except Exception as e:
@@ -472,6 +475,3 @@ class TokenValidator:
                 "decoded_timestamp": components.timestamp,
             },
         )
-
-
-

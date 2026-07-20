@@ -3,8 +3,12 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict
 
-NotificationSourceType = Literal["admin", "system", "attendance", "academic", "placement", "emergency"]
-NotificationType = Literal["broadcast", "emergency", "attendance", "academic", "placement", "system", "chat"]
+NotificationSourceType = Literal[
+    "admin", "system", "attendance", "academic", "placement", "emergency"
+]
+NotificationType = Literal[
+    "broadcast", "emergency", "attendance", "academic", "placement", "system", "chat"
+]
 NotificationPriority = Literal["P0", "P1", "P2", "P3"]
 NotificationStatus = Literal["DRAFT", "SCHEDULED", "DISPATCHING", "ACTIVE", "EXPIRED", "ARCHIVED"]
 ChannelStatus = Literal["pending", "delivered", "failed"]

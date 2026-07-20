@@ -27,15 +27,17 @@ DEDUP_TTL_SECONDS: int = 86400
 
 
 class PeriodAlertService:
-
     @staticmethod
     async def _get_redis() -> Any:
         from app.core.redis import redis_client
+
         return redis_client
 
     @staticmethod
     async def run_periodic_check() -> None:
-        logger.info("[FacultyPeriodAlert] periodic check started (every %ds)", SCAN_INTERVAL_SECONDS)
+        logger.info(
+            "[FacultyPeriodAlert] periodic check started (every %ds)", SCAN_INTERVAL_SECONDS
+        )
         while True:
             try:
                 await PeriodAlertService._scan_upcoming_periods()
@@ -77,25 +79,35 @@ class PeriodAlertService:
             if diff_minutes is None:
                 continue
 
-            effective_faculty, _ = await PeriodAlertService._resolve_effective_faculty(slot, overrides)
+            effective_faculty, _ = await PeriodAlertService._resolve_effective_faculty(
+                slot, overrides
+            )
 
             for window in ALERT_WINDOWS_MINUTES:
                 if diff_minutes != window:
                     continue
 
-                dedup_key = f"period_alert:{effective_faculty}:{slot.id}:{today.isoformat()}:{window}min"
+                dedup_key = (
+                    f"period_alert:{effective_faculty}:{slot.id}:{today.isoformat()}:{window}min"
+                )
 
                 if redis_client:
                     already_sent = await redis_client.get(dedup_key)
                     if already_sent:
                         continue
 
-                institution_id = await PeriodAlertService._get_faculty_institution_id(effective_faculty)
+                institution_id = await PeriodAlertService._get_faculty_institution_id(
+                    effective_faculty
+                )
 
                 if window == 3:
-                    await PeriodAlertService._send_reminder(slot, institution_id, window, effective_faculty)
+                    await PeriodAlertService._send_reminder(
+                        slot, institution_id, window, effective_faculty
+                    )
                 else:
-                    await PeriodAlertService._send_alert(slot, institution_id, window, effective_faculty)
+                    await PeriodAlertService._send_alert(
+                        slot, institution_id, window, effective_faculty
+                    )
 
                 if redis_client:
                     await redis_client.set(dedup_key, "1", ex=DEDUP_TTL_SECONDS)
@@ -131,7 +143,9 @@ class PeriodAlertService:
             if minutes_since is None:
                 continue
 
-            effective_faculty, _ = await PeriodAlertService._resolve_effective_faculty(slot, overrides)
+            effective_faculty, _ = await PeriodAlertService._resolve_effective_faculty(
+                slot, overrides
+            )
 
             # Check if any session exists for this slot
             async with factory() as db_session:
@@ -152,8 +166,12 @@ class PeriodAlertService:
                     if already_sent:
                         continue
 
-                institution_id = await PeriodAlertService._get_faculty_institution_id(effective_faculty)
-                await PeriodAlertService._send_late_start_alert(slot, institution_id, effective_faculty)
+                institution_id = await PeriodAlertService._get_faculty_institution_id(
+                    effective_faculty
+                )
+                await PeriodAlertService._send_late_start_alert(
+                    slot, institution_id, effective_faculty
+                )
 
                 if redis_client:
                     await redis_client.set(dedup_key, "1", ex=DEDUP_TTL_SECONDS)
@@ -165,13 +183,19 @@ class PeriodAlertService:
                     if already_sent:
                         continue
 
-                institution_id = await PeriodAlertService._get_faculty_institution_id(effective_faculty)
+                institution_id = await PeriodAlertService._get_faculty_institution_id(
+                    effective_faculty
+                )
 
                 # Send escalation to the faculty
-                await PeriodAlertService._send_overdue_start_alert(slot, institution_id, effective_faculty)
+                await PeriodAlertService._send_overdue_start_alert(
+                    slot, institution_id, effective_faculty
+                )
 
                 # Send admin escalation
-                await PeriodAlertService._send_admin_escalation(slot, institution_id, effective_faculty)
+                await PeriodAlertService._send_admin_escalation(
+                    slot, institution_id, effective_faculty
+                )
 
                 if redis_client:
                     await redis_client.set(dedup_key, "1", ex=DEDUP_TTL_SECONDS)
@@ -198,6 +222,7 @@ class PeriodAlertService:
     async def _get_faculty_institution_id(faculty_id: str) -> str:
         try:
             from app.models.user import User
+
             factory = get_session_factory()
             async with factory() as session:
                 result = await session.execute(
@@ -206,11 +231,17 @@ class PeriodAlertService:
                 inst = result.scalar_one_or_none()
                 return inst or ""
         except Exception as e:
-            logger.warning("[FacultyPeriodAlert] failed to resolve institution for faculty=%s: %s", faculty_id[:12], e)
+            logger.warning(
+                "[FacultyPeriodAlert] failed to resolve institution for faculty=%s: %s",
+                faculty_id[:12],
+                e,
+            )
             return ""
 
     @staticmethod
-    async def _resolve_effective_faculty(slot: TimetableSlot, overrides: dict[int, str]) -> tuple[str, str]:
+    async def _resolve_effective_faculty(
+        slot: TimetableSlot, overrides: dict[int, str]
+    ) -> tuple[str, str]:
         effective_faculty = overrides.get(slot.id, slot.faculty_id)
         effective_room = ""  # room override not critical for alerts
         return effective_faculty, effective_room
@@ -239,12 +270,19 @@ class PeriodAlertService:
                 result = await session.execute(stmt)
                 return [row[0] for row in result.all()]
         except Exception as e:
-            logger.warning("[FacultyPeriodAlert] failed to fetch admins for institution=%s: %s", institution_id[:12] if institution_id else "", e)
+            logger.warning(
+                "[FacultyPeriodAlert] failed to fetch admins for institution=%s: %s",
+                institution_id[:12] if institution_id else "",
+                e,
+            )
             return []
 
     @staticmethod
-    async def _send_fcm_to_user(user_id: str, title: str, body: str, data: dict | None = None) -> None:
+    async def _send_fcm_to_user(
+        user_id: str, title: str, body: str, data: dict | None = None
+    ) -> None:
         from app.models.device_token import DeviceToken
+
         try:
             factory = get_session_factory()
             async with factory() as session:
@@ -269,6 +307,7 @@ class PeriodAlertService:
                     if e.code in ("UNREGISTERED", "INVALID_ARGUMENT"):
                         async with factory() as session:
                             from sqlalchemy import update
+
                             stmt = (
                                 update(DeviceToken)
                                 .where(DeviceToken.token == device.token)
@@ -279,7 +318,11 @@ class PeriodAlertService:
                     else:
                         logger.warning("FCM failed for user=%s: %s", user_id[:12], e)
         except Exception as e:
-            logger.warning("[FacultyPeriodAlert] FCM send error for user=%s: %s", user_id[:12] if user_id else "", e)
+            logger.warning(
+                "[FacultyPeriodAlert] FCM send error for user=%s: %s",
+                user_id[:12] if user_id else "",
+                e,
+            )
 
     @staticmethod
     async def _persist_alert(
@@ -301,9 +344,20 @@ class PeriodAlertService:
                     timetable_slot_id=slot.id if slot else 0,
                     faculty_id=target_faculty_id or (slot.faculty_id if slot else "unknown"),
                     institution_id=institution_id,
-                    course_code=(slot.course_code if slot else (context_data or {}).get("course_code", "Unknown")) or "Unknown",
-                    section_id=(slot.section_id if slot else (context_data or {}).get("section_id", "Unknown")) or "Unknown",
-                    room_id=(slot.room_id if slot else (context_data or {}).get("room_id", "")) or "",
+                    course_code=(
+                        slot.course_code
+                        if slot
+                        else (context_data or {}).get("course_code", "Unknown")
+                    )
+                    or "Unknown",
+                    section_id=(
+                        slot.section_id
+                        if slot
+                        else (context_data or {}).get("section_id", "Unknown")
+                    )
+                    or "Unknown",
+                    room_id=(slot.room_id if slot else (context_data or {}).get("room_id", ""))
+                    or "",
                     alert_type=alert_type,
                     trigger_minutes=trigger_minutes,
                     sent_at=datetime.now(timezone.utc),
@@ -318,7 +372,10 @@ class PeriodAlertService:
         except Exception as e:
             logger.error(
                 "[FacultyPeriodAlert] failed to persist alert record type=%s slot=%s faculty=%s: %s",
-                alert_type, getattr(slot, 'id', 'N/A'), target_faculty_id[:12] if target_faculty_id else 'N/A', e,
+                alert_type,
+                getattr(slot, "id", "N/A"),
+                target_faculty_id[:12] if target_faculty_id else "N/A",
+                e,
                 exc_info=True,
             )
 
@@ -328,6 +385,7 @@ class PeriodAlertService:
             factory = get_session_factory()
             async with factory() as session:
                 from app.models.department import Course
+
                 stmt = (
                     select(
                         TimetableSlot.course_code,
@@ -353,7 +411,9 @@ class PeriodAlertService:
                     }
                 return None
         except Exception as e:
-            logger.warning("[FacultyPeriodAlert] failed to resolve slot details for slot=%s: %s", slot_id, e)
+            logger.warning(
+                "[FacultyPeriodAlert] failed to resolve slot details for slot=%s: %s", slot_id, e
+            )
             return None
 
     @staticmethod
@@ -400,7 +460,9 @@ class PeriodAlertService:
             await PeriodAlertService._send_fcm_to_user(faculty_id, title, body)
             logger.info(
                 "[FacultyPeriodAlert] type=assigned_alert faculty=%s slot=%s date=%s status=sent",
-                faculty_id[:12], slot_id, date_str,
+                faculty_id[:12],
+                slot_id,
+                date_str,
             )
             delivery_status = "sent"
             error_message = None
@@ -409,7 +471,10 @@ class PeriodAlertService:
             error_message = str(e)
             logger.warning(
                 "[FacultyPeriodAlert] type=assigned_alert faculty=%s slot=%s date=%s status=failed error=%s",
-                faculty_id[:12], slot_id, date_str, e,
+                faculty_id[:12],
+                slot_id,
+                date_str,
+                e,
             )
 
         await PeriodAlertService._persist_alert(
@@ -430,7 +495,9 @@ class PeriodAlertService:
         )
 
     @staticmethod
-    async def _send_reassigned_notification(slot_id: int, original_faculty_id: str, new_faculty_id: str, date_str: str) -> None:
+    async def _send_reassigned_notification(
+        slot_id: int, original_faculty_id: str, new_faculty_id: str, date_str: str
+    ) -> None:
         details = await PeriodAlertService._resolve_slot_details(slot_id)
         if not details:
             return
@@ -470,7 +537,9 @@ class PeriodAlertService:
             await PeriodAlertService._send_fcm_to_user(original_faculty_id, title, body)
             logger.info(
                 "[FacultyPeriodAlert] type=reassigned_alert original_faculty=%s slot=%s date=%s status=sent",
-                original_faculty_id[:12], slot_id, date_str,
+                original_faculty_id[:12],
+                slot_id,
+                date_str,
             )
             delivery_status = "sent"
             error_message = None
@@ -479,7 +548,10 @@ class PeriodAlertService:
             error_message = str(e)
             logger.warning(
                 "[FacultyPeriodAlert] type=reassigned_alert original_faculty=%s slot=%s date=%s status=failed error=%s",
-                original_faculty_id[:12], slot_id, date_str, e,
+                original_faculty_id[:12],
+                slot_id,
+                date_str,
+                e,
             )
 
         await PeriodAlertService._persist_alert(
@@ -500,7 +572,12 @@ class PeriodAlertService:
         )
 
     @staticmethod
-    async def _send_alert(slot: TimetableSlot, institution_id: str, window_minutes: int, effective_faculty: str | None = None) -> None:
+    async def _send_alert(
+        slot: TimetableSlot,
+        institution_id: str,
+        window_minutes: int,
+        effective_faculty: str | None = None,
+    ) -> None:
         faculty_id = effective_faculty or slot.faculty_id
         course_code = slot.course_code or "Unknown"
         section_id = slot.section_id or "Unknown"
@@ -537,14 +614,21 @@ class PeriodAlertService:
             await PeriodAlertService._send_fcm_to_user(faculty_id, title, body)
             logger.info(
                 "[FacultyPeriodAlert] type=pre_class_reminder faculty=%s slot=%s course=%s window=%dmin status=sent",
-                faculty_id[:12], slot.id, course_code, window_minutes,
+                faculty_id[:12],
+                slot.id,
+                course_code,
+                window_minutes,
             )
         except Exception as e:
             delivery_status = "failed"
             error_message = str(e)
             logger.warning(
                 "[FacultyPeriodAlert] type=pre_class_reminder faculty=%s slot=%s course=%s window=%dmin status=failed error=%s",
-                faculty_id[:12], slot.id, course_code, window_minutes, e,
+                faculty_id[:12],
+                slot.id,
+                course_code,
+                window_minutes,
+                e,
             )
 
         await PeriodAlertService._persist_alert(
@@ -564,7 +648,12 @@ class PeriodAlertService:
         )
 
     @staticmethod
-    async def _send_reminder(slot: TimetableSlot, institution_id: str, window_minutes: int, effective_faculty: str | None = None) -> None:
+    async def _send_reminder(
+        slot: TimetableSlot,
+        institution_id: str,
+        window_minutes: int,
+        effective_faculty: str | None = None,
+    ) -> None:
         faculty_id = effective_faculty or slot.faculty_id
         course_code = slot.course_code or "Unknown"
         section_id = slot.section_id or "Unknown"
@@ -602,14 +691,21 @@ class PeriodAlertService:
             await PeriodAlertService._send_fcm_to_user(faculty_id, title, body)
             logger.info(
                 "[FacultyPeriodAlert] type=pre_class_reminder faculty=%s slot=%s course=%s window=%dmin status=sent",
-                faculty_id[:12], slot.id, course_code, window_minutes,
+                faculty_id[:12],
+                slot.id,
+                course_code,
+                window_minutes,
             )
         except Exception as e:
             delivery_status = "failed"
             error_message = str(e)
             logger.warning(
                 "[FacultyPeriodAlert] type=pre_class_reminder faculty=%s slot=%s course=%s window=%dmin status=failed error=%s",
-                faculty_id[:12], slot.id, course_code, window_minutes, e,
+                faculty_id[:12],
+                slot.id,
+                course_code,
+                window_minutes,
+                e,
             )
 
         await PeriodAlertService._persist_alert(
@@ -629,7 +725,9 @@ class PeriodAlertService:
         )
 
     @staticmethod
-    async def _send_late_start_alert(slot: TimetableSlot, institution_id: str, effective_faculty: str | None = None) -> None:
+    async def _send_late_start_alert(
+        slot: TimetableSlot, institution_id: str, effective_faculty: str | None = None
+    ) -> None:
         faculty_id = effective_faculty or slot.faculty_id
         course_code = slot.course_code or "Unknown"
         section_id = slot.section_id or "Unknown"
@@ -670,14 +768,21 @@ class PeriodAlertService:
             await PeriodAlertService._send_fcm_to_user(faculty_id, title, body)
             logger.info(
                 "[FacultyPeriodAlert] type=late_start_alert faculty=%s slot=%s course=%s late=%dmin status=sent",
-                faculty_id[:12], slot.id, course_code, LATE_START_MINUTES,
+                faculty_id[:12],
+                slot.id,
+                course_code,
+                LATE_START_MINUTES,
             )
         except Exception as e:
             delivery_status = "failed"
             error_message = str(e)
             logger.warning(
                 "[FacultyPeriodAlert] type=late_start_alert faculty=%s slot=%s course=%s late=%dmin status=failed error=%s",
-                faculty_id[:12], slot.id, course_code, LATE_START_MINUTES, e,
+                faculty_id[:12],
+                slot.id,
+                course_code,
+                LATE_START_MINUTES,
+                e,
             )
 
         await PeriodAlertService._persist_alert(
@@ -698,7 +803,9 @@ class PeriodAlertService:
         )
 
     @staticmethod
-    async def _send_overdue_start_alert(slot: TimetableSlot, institution_id: str, effective_faculty: str) -> None:
+    async def _send_overdue_start_alert(
+        slot: TimetableSlot, institution_id: str, effective_faculty: str
+    ) -> None:
         course_code = slot.course_code or "Unknown"
         section_id = slot.section_id or "Unknown"
         room_id = slot.room_id or "Unknown"
@@ -738,14 +845,21 @@ class PeriodAlertService:
             await PeriodAlertService._send_fcm_to_user(effective_faculty, title, body)
             logger.info(
                 "[FacultyPeriodAlert] type=overdue_start_alert faculty=%s slot=%s course=%s overdue=%dmin status=sent",
-                effective_faculty[:12], slot.id, course_code, OVERDUE_START_MINUTES,
+                effective_faculty[:12],
+                slot.id,
+                course_code,
+                OVERDUE_START_MINUTES,
             )
         except Exception as e:
             delivery_status = "failed"
             error_message = str(e)
             logger.warning(
                 "[FacultyPeriodAlert] type=overdue_start_alert faculty=%s slot=%s course=%s overdue=%dmin status=failed error=%s",
-                effective_faculty[:12], slot.id, course_code, OVERDUE_START_MINUTES, e,
+                effective_faculty[:12],
+                slot.id,
+                course_code,
+                OVERDUE_START_MINUTES,
+                e,
             )
 
         await PeriodAlertService._persist_alert(
@@ -766,7 +880,9 @@ class PeriodAlertService:
         )
 
     @staticmethod
-    async def _send_admin_escalation(slot: TimetableSlot, institution_id: str, effective_faculty: str) -> None:
+    async def _send_admin_escalation(
+        slot: TimetableSlot, institution_id: str, effective_faculty: str
+    ) -> None:
         if not institution_id:
             return
         course_code = slot.course_code or "Unknown"
@@ -813,14 +929,19 @@ class PeriodAlertService:
                 await PeriodAlertService._send_fcm_to_user(admin_id, title, body)
                 logger.info(
                     "[FacultyPeriodAlert] type=admin_escalation admin=%s slot=%s course=%s status=sent",
-                    admin_id[:12], slot.id, course_code,
+                    admin_id[:12],
+                    slot.id,
+                    course_code,
                 )
             except Exception as e:
                 delivery_status = "failed"
                 error_message = str(e)
                 logger.warning(
                     "[FacultyPeriodAlert] type=admin_escalation admin=%s slot=%s course=%s status=failed error=%s",
-                    admin_id[:12], slot.id, course_code, e,
+                    admin_id[:12],
+                    slot.id,
+                    course_code,
+                    e,
                 )
 
             await PeriodAlertService._persist_alert(
@@ -835,7 +956,9 @@ class PeriodAlertService:
                     "overdue_minutes": OVERDUE_START_MINUTES,
                     "alert_category": "admin_escalation",
                     "no_otp_generated": True,
-                    "scheduled_start_time": slot.start_time.isoformat() if slot.start_time else None,
+                    "scheduled_start_time": slot.start_time.isoformat()
+                    if slot.start_time
+                    else None,
                     "assigned_faculty": effective_faculty[:12],
                 },
                 target_faculty_id=admin_id,

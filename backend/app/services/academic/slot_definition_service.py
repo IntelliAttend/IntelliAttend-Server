@@ -24,17 +24,18 @@ CACHE_TTL_SECONDS = 3600
 
 def _safe_json_dumps(data: Any) -> str:
     """Serialize to JSON, converting non-serializable types (e.g. Firestore timestamps) to strings."""
+
     class SafeEncoder(json.JSONEncoder):
         def default(self, obj):
             try:
                 return super().default(obj)
             except TypeError:
                 return str(obj)
+
     return json.dumps(data, cls=SafeEncoder)
 
 
 class SlotDefinitionService:
-
     COLLECTION = "slot_definitions"
     DEFAULT_INSTITUTION = "default"
 
@@ -85,9 +86,8 @@ class SlotDefinitionService:
 
             factory = get_session_factory()
             async with factory() as session:
-                stmt = (
-                    select(TimetableSlot)
-                    .order_by(TimetableSlot.day_of_week, TimetableSlot.start_time)
+                stmt = select(TimetableSlot).order_by(
+                    TimetableSlot.day_of_week, TimetableSlot.start_time
                 )
                 result = await session.execute(stmt)
                 rows = list(result.scalars().all())
@@ -98,13 +98,15 @@ class SlotDefinitionService:
                 key = (str(ts.start_time), str(ts.end_time))
                 if key not in seen:
                     seen.add(key)
-                    slots_list.append({
-                        "id": str(ts.id),
-                        "start": ts.start_time.strftime("%H:%M") if ts.start_time else "",
-                        "end": ts.end_time.strftime("%H:%M") if ts.end_time else "",
-                        "label": ts.slot_type,
-                        "isBreak": ts.slot_type == "break",
-                    })
+                    slots_list.append(
+                        {
+                            "id": str(ts.id),
+                            "start": ts.start_time.strftime("%H:%M") if ts.start_time else "",
+                            "end": ts.end_time.strftime("%H:%M") if ts.end_time else "",
+                            "label": ts.slot_type,
+                            "isBreak": ts.slot_type == "break",
+                        }
+                    )
 
             if not slots_list:
                 logger.warning("No timetable slots found in PG for %s", inst)
@@ -114,7 +116,9 @@ class SlotDefinitionService:
             if redis_client:
                 try:
                     await redis_client.set(cache_key, _safe_json_dumps(data), ex=CACHE_TTL_SECONDS)
-                    logger.debug("Slot definitions cache SET for %s (%d slots)", inst, len(slots_list))
+                    logger.debug(
+                        "Slot definitions cache SET for %s (%d slots)", inst, len(slots_list)
+                    )
                 except Exception as e:
                     logger.warning("Redis cache set failed for %s: %s", inst, e)
             return data
@@ -141,7 +145,8 @@ class SlotDefinitionService:
 
         logger.info(
             "Slot definitions saved for %s (%d slots) — cached in Redis",
-            institution_id, len(new_slots),
+            institution_id,
+            len(new_slots),
         )
 
         await SlotDefinitionService.invalidate_cache(institution_id)
@@ -174,7 +179,8 @@ class SlotDefinitionService:
 
     @staticmethod
     async def _update_matching_timetable_slots(
-        changed_slot_ids: set[int], new_slots: list[dict],
+        changed_slot_ids: set[int],
+        new_slots: list[dict],
     ) -> list[int]:
         """Update timetable_slots rows that match the old times to new times.
 
@@ -205,7 +211,9 @@ class SlotDefinitionService:
                 for slot_idx_in_day in changed_slot_ids:
                     if slot_idx_in_day < len(day_slots):
                         slot = day_slots[slot_idx_in_day]
-                        new_def = new_slots[slot_idx_in_day] if slot_idx_in_day < len(new_slots) else None
+                        new_def = (
+                            new_slots[slot_idx_in_day] if slot_idx_in_day < len(new_slots) else None
+                        )
                         if new_def:
                             new_start = new_def.get("start", "")
                             new_end = new_def.get("end", "")
@@ -213,6 +221,7 @@ class SlotDefinitionService:
                             old_end_str = str(slot.end_time) if slot.end_time else ""
                             if old_start_str != new_start or old_end_str != new_end:
                                 from datetime import time
+
                                 try:
                                     sh, sm = map(int, new_start.split(":"))
                                     eh, em = map(int, new_end.split(":"))
@@ -220,12 +229,18 @@ class SlotDefinitionService:
                                     slot.end_time = time(eh, em)
                                     updated_ids.append(slot.id)
                                 except (ValueError, TypeError):
-                                    logger.warning("Invalid time format for slot %d: %s-%s",
-                                                   slot.id, new_start, new_end)
+                                    logger.warning(
+                                        "Invalid time format for slot %d: %s-%s",
+                                        slot.id,
+                                        new_start,
+                                        new_end,
+                                    )
             if updated_ids:
                 await session.commit()
-                logger.info("Updated %d timetable_slots rows to match new slot definitions",
-                            len(updated_ids))
+                logger.info(
+                    "Updated %d timetable_slots rows to match new slot definitions",
+                    len(updated_ids),
+                )
 
         return updated_ids
 
@@ -290,7 +305,8 @@ class SlotDefinitionService:
 
     @staticmethod
     async def enrich_assignment(
-        assignment: dict[str, Any], definitions: dict[str, Any] | None = None,
+        assignment: dict[str, Any],
+        definitions: dict[str, Any] | None = None,
         institution_id: str | None = None,
     ) -> dict[str, Any]:
         """Enrich a timetable_assignment with resolved start/end times.
@@ -318,7 +334,8 @@ class SlotDefinitionService:
 
     @staticmethod
     async def enrich_assignments_batch(
-        assignments: list[dict[str, Any]], institution_id: str | None = None,
+        assignments: list[dict[str, Any]],
+        institution_id: str | None = None,
     ) -> list[dict[str, Any]]:
         """Enrich a batch of assignments with resolved times in one shot."""
         definitions = await SlotDefinitionService.get_definitions(institution_id)

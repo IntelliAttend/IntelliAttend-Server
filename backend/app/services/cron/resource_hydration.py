@@ -28,8 +28,13 @@ def _next_run(now: datetime) -> datetime:
     tz = timezone(timedelta(hours=5, minutes=30))
     local_now = now.astimezone(tz)
     target = datetime(
-        local_now.year, local_now.month, local_now.day,
-        8, 30, 0, tzinfo=tz,
+        local_now.year,
+        local_now.month,
+        local_now.day,
+        8,
+        30,
+        0,
+        tzinfo=tz,
     )
     if local_now >= target:
         target += timedelta(days=1)
@@ -57,26 +62,33 @@ async def _hydrate_today_resources():
 
         factory = get_session_factory()
         async with factory() as session:
-            stmt = select(Resource).where(
-                Resource.is_active == True,
-            ).order_by(Resource.created_at.desc()).limit(200)
+            stmt = (
+                select(Resource)
+                .where(
+                    Resource.is_active == True,
+                )
+                .order_by(Resource.created_at.desc())
+                .limit(200)
+            )
             result = await session.execute(stmt)
             resources = result.scalars().all()
 
         resource_list = []
         for r in resources:
-            resource_list.append({
-                "id": r.id,
-                "institution_id": r.institution_id,
-                "faculty_id": r.faculty_id,
-                "file_name": r.file_name,
-                "file_size": r.file_size,
-                "mime_type": r.mime_type,
-                "scope": r.scope,
-                "allowed_sections": r.allowed_sections.split(",") if r.allowed_sections else [],
-                "security_status": r.security_status,
-                "created_at": r.created_at.isoformat() if r.created_at else None,
-            })
+            resource_list.append(
+                {
+                    "id": r.id,
+                    "institution_id": r.institution_id,
+                    "faculty_id": r.faculty_id,
+                    "file_name": r.file_name,
+                    "file_size": r.file_size,
+                    "mime_type": r.mime_type,
+                    "scope": r.scope,
+                    "allowed_sections": r.allowed_sections.split(",") if r.allowed_sections else [],
+                    "security_status": r.security_status,
+                    "created_at": r.created_at.isoformat() if r.created_at else None,
+                }
+            )
 
         await set_cached_resources(target_date, resource_list)
         logger.info("Hydrated %d resources into cache for %s", len(resource_list), target_date)

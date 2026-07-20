@@ -79,10 +79,19 @@ class StudentService:
                     }
 
                 day_name = ScheduleService._get_day_name(datetime.now())
-                days_map = {"Monday": 1, "Tuesday": 2, "Wednesday": 3, "Thursday": 4, "Friday": 5, "Saturday": 6, "Sunday": 7}
+                days_map = {
+                    "Monday": 1,
+                    "Tuesday": 2,
+                    "Wednesday": 3,
+                    "Thursday": 4,
+                    "Friday": 5,
+                    "Saturday": 6,
+                    "Sunday": 7,
+                }
                 day_num = days_map.get(day_name, 0)
 
                 from app.models.enrollment import TimetableSlot
+
                 slots_stmt = (
                     select(TimetableSlot)
                     .where(
@@ -96,15 +105,17 @@ class StudentService:
 
                 schedule = []
                 for slot in slot_rows:
-                    schedule.append({
-                        "slot_id": str(slot.id),
-                        "course_code": slot.course_code,
-                        "faculty_id": slot.faculty_id,
-                        "room_id": slot.room_id or "",
-                        "start_time": str(slot.start_time) if slot.start_time else "",
-                        "end_time": str(slot.end_time) if slot.end_time else "",
-                        "slot_type": slot.slot_type,
-                    })
+                    schedule.append(
+                        {
+                            "slot_id": str(slot.id),
+                            "course_code": slot.course_code,
+                            "faculty_id": slot.faculty_id,
+                            "room_id": slot.room_id or "",
+                            "start_time": str(slot.start_time) if slot.start_time else "",
+                            "end_time": str(slot.end_time) if slot.end_time else "",
+                            "slot_type": slot.slot_type,
+                        }
+                    )
 
         student_data["today_schedule"] = schedule
 
@@ -140,7 +151,9 @@ class StudentService:
                             "subject": active_session.course_code,
                             "room": active_session.room_id,
                             "faculty": active_session.faculty_id,
-                            "start_time": str(active_session.started_at) if active_session.started_at else current_time_str,
+                            "start_time": str(active_session.started_at)
+                            if active_session.started_at
+                            else current_time_str,
                             "is_live": True,
                         }
                     else:

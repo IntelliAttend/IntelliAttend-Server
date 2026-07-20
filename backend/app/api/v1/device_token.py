@@ -28,9 +28,7 @@ async def register_device_token(
 ):
     now = datetime.now(timezone.utc).replace(tzinfo=None)
 
-    result = await db.execute(
-        select(DeviceToken).where(DeviceToken.token == req.token)
-    )
+    result = await db.execute(select(DeviceToken).where(DeviceToken.token == req.token))
     existing = result.scalar_one_or_none()
 
     if existing:
@@ -46,22 +44,26 @@ async def register_device_token(
         )
 
     user_id = current_user.id
-    result = await db.execute(
-        select(User.institution_id).where(User.id == user_id)
-    )
+    result = await db.execute(select(User.institution_id).where(User.id == user_id))
     institution_id = result.scalar_one_or_none()
     if not institution_id:
         institution_id = ""
 
     if req.platform and req.platform != "unknown":
-        stale = (await db.execute(
-            select(DeviceToken).where(
-                DeviceToken.user_id == user_id,
-                DeviceToken.platform == req.platform,
-                DeviceToken.active,
-                DeviceToken.token != req.token,
+        stale = (
+            (
+                await db.execute(
+                    select(DeviceToken).where(
+                        DeviceToken.user_id == user_id,
+                        DeviceToken.platform == req.platform,
+                        DeviceToken.active,
+                        DeviceToken.token != req.token,
+                    )
+                )
             )
-        )).scalars().all()
+            .scalars()
+            .all()
+        )
         for s in stale:
             logger.info("Deactivating stale token %s... for user %s", s.token[:20], user_id)
             s.active = False

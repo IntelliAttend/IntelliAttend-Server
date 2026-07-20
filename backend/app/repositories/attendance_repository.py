@@ -129,17 +129,21 @@ class AttendanceRepository(BaseRepository[AttendanceRecord]):
         async with self.session_factory() as session:
             now = datetime.now(timezone.utc).replace(tzinfo=None)
 
-            stmt = pg_insert(AttendanceRecord).values(
-                session_id=session_id,
-                student_id=student_id,
-                status=status,
-                confidence_score=confidence_score,
-                device_id=device_id,
-                ip_address=ip_address,
-                user_agent=user_agent,
-                scanned_at=now,
-                created_at=now,
-            ).on_conflict_do_nothing()  # Idempotency: if (session_id, student_id) already exists, skip
+            stmt = (
+                pg_insert(AttendanceRecord)
+                .values(
+                    session_id=session_id,
+                    student_id=student_id,
+                    status=status,
+                    confidence_score=confidence_score,
+                    device_id=device_id,
+                    ip_address=ip_address,
+                    user_agent=user_agent,
+                    scanned_at=now,
+                    created_at=now,
+                )
+                .on_conflict_do_nothing()
+            )  # Idempotency: if (session_id, student_id) already exists, skip
 
             result = await session.execute(stmt)
             await session.commit()

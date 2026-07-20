@@ -12,20 +12,27 @@ class DeviceLoginResponse(BaseModel):
     otp: Optional[str] = None
     message: Optional[str] = None
 
+
 class DeviceVerifyOTPRequest(BaseModel):
     smart_board_id: str
     otp: str
+
 
 class DeviceRegisterCompleteRequest(BaseModel):
     smart_board_id: str
     hardware_id: str = Field(..., description="Hashed hardware ID (e.g., BIOS serial hash)")
     verification_token: str = Field(..., description="Token received after OTP verification")
-    metadata: Optional[dict] = Field(None, description="Comprehensive hardware specs: brand, model, OS, storage, RAM, CPU, screen, firmware, app_version, network, storage_type")
+    metadata: Optional[dict] = Field(
+        None,
+        description="Comprehensive hardware specs: brand, model, OS, storage, RAM, CPU, screen, firmware, app_version, network, storage_type",
+    )
+
 
 class DeviceSystemMetrics(BaseModel):
     memory_usage_mb: int
     cpu_load_percent: float
     network_latency_ms: int
+
 
 class DeviceHeartbeatRequest(BaseModel):
     smart_board_id: str
@@ -35,6 +42,7 @@ class DeviceHeartbeatRequest(BaseModel):
     app_version: str
     system_metrics: DeviceSystemMetrics
     timestamp: datetime
+
 
 class DeviceRegistration(BaseModel):
     smart_board_id: str

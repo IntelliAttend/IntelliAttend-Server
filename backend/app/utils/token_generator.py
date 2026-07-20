@@ -147,7 +147,11 @@ class TokenGenerator:
             max_drift_ms = 7000  # Strict 7-second window as per specification
 
             if drift_ms > max_drift_ms:
-                return False, None, f"Token expired or clock out of sync (Drift: {drift_ms/1000:.1f}s, Max: 7.0s)"
+                return (
+                    False,
+                    None,
+                    f"Token expired or clock out of sync (Drift: {drift_ms / 1000:.1f}s, Max: 7.0s)",
+                )
 
             payload_data = {
                 "sid": session_id,

@@ -27,9 +27,7 @@ class AuthService:
     """Static-method authentication service."""
 
     @staticmethod
-    async def verify_session(
-        login_data: VerifySessionRequest, request: Request = None
-    ) -> dict:
+    async def verify_session(login_data: VerifySessionRequest, request: Request = None) -> dict:
         """
         Verify Firebase session and enforce strict device binding.
         No tokens issued — Firebase ID token is the sole credential.
@@ -53,7 +51,13 @@ class AuthService:
             decoded_token = auth.verify_id_token(login_data.token)
         except Exception as e:
             logger.warning("Token verification failed: %s", str(e)[:80])
-            raise HTTPException(status_code=401, detail={"error": "invalid_token", "message": "Invalid or expired token. Please sign in again."})
+            raise HTTPException(
+                status_code=401,
+                detail={
+                    "error": "invalid_token",
+                    "message": "Invalid or expired token. Please sign in again.",
+                },
+            )
 
         uid = decoded_token.get("uid")
         email = decoded_token.get("email")
@@ -74,7 +78,11 @@ class AuthService:
         auth_status = user_data.auth_status or ""
         if auth_status != "active":
             if auth_status == "suspended":
-                return {"status": "suspended", "auth_status": "suspended", "error_code": "ACCOUNT_DISABLED"}
+                return {
+                    "status": "suspended",
+                    "auth_status": "suspended",
+                    "error_code": "ACCOUNT_DISABLED",
+                }
             return {"status": "registration_required", "auth_status": auth_status}
 
         # ── Device info required ──
@@ -147,9 +155,12 @@ class AuthService:
         pass  # Device binding check disabled — allow login with valid credentials
 
         # ── Device match — update metadata ──
-        await user_repo.update_user(user_id, {
-            "firebase_uid": uid,
-        })
+        await user_repo.update_user(
+            user_id,
+            {
+                "firebase_uid": uid,
+            },
+        )
 
         # ── Device binding disabled — skip last_seen_at update ──
         # registered_device.last_seen_at = datetime.now(timezone.utc).replace(tzinfo=None)

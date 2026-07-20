@@ -20,7 +20,6 @@ logger = logging.getLogger(__name__)
 
 
 class AccountableDeviceService:
-
     @staticmethod
     async def authenticate_board(board_data: dict) -> DeviceLoginResponse:
         board_id = board_data.get("board_id") or board_data.get("id")
@@ -40,6 +39,7 @@ class AccountableDeviceService:
             it_admin_email = board_data.get("it_admin_email")
             if not it_admin_email:
                 from app.core.config import settings
+
                 it_admin_email = settings.ADMIN_NOTIFICATION_EMAIL
 
             await OTPService.generate_otp(
@@ -95,9 +95,13 @@ class AccountableDeviceService:
         board_id: str, hardware_id: str, verification_token: str, metadata: dict | None = None
     ) -> dict:
         if metadata:
-            logger.info("Device metadata received: brand=%s, model=%s, os=%s, cpu=%s",
-                        metadata.get("brand"), metadata.get("model"),
-                        metadata.get("os_name"), metadata.get("cpu_model"))
+            logger.info(
+                "Device metadata received: brand=%s, model=%s, os=%s, cpu=%s",
+                metadata.get("brand"),
+                metadata.get("model"),
+                metadata.get("os_name"),
+                metadata.get("cpu_model"),
+            )
             if not metadata.get("device_name"):
                 logger.info("Full metadata keys: %s", list(metadata.keys()))
         else:
@@ -125,7 +129,11 @@ class AccountableDeviceService:
             if bp:
                 bp.hardware_fingerprint = hardware_id
                 bp.status = "active"
-                bp.device_name = metadata.get("device_name", f"SmartBoard-{board_id}") if metadata else f"SmartBoard-{board_id}"
+                bp.device_name = (
+                    metadata.get("device_name", f"SmartBoard-{board_id}")
+                    if metadata
+                    else f"SmartBoard-{board_id}"
+                )
                 if metadata:
                     bp.hardware_details = metadata
                 bp.updated_at = datetime.utcnow()
@@ -134,7 +142,9 @@ class AccountableDeviceService:
                     user_id=board_id,
                     hardware_fingerprint=hardware_id,
                     status="active",
-                    device_name=metadata.get("device_name", f"SmartBoard-{board_id}") if metadata else f"SmartBoard-{board_id}",
+                    device_name=metadata.get("device_name", f"SmartBoard-{board_id}")
+                    if metadata
+                    else f"SmartBoard-{board_id}",
                     hardware_details=metadata,
                     created_at=datetime.utcnow(),
                     updated_at=datetime.utcnow(),
@@ -169,6 +179,7 @@ class AccountableDeviceService:
             department = None
             if bp.room_id:
                 from app.models.department import Room, Department
+
                 room = await session.get(Room, bp.room_id)
                 if room:
                     building = room.building
@@ -180,6 +191,7 @@ class AccountableDeviceService:
         await OTPService.consume_otp(board_id, purpose="board_registration")
 
         from app.core import redis as redis_core
+
         redis_client = redis_core.redis_client
         if redis_client:
             try:
@@ -200,7 +212,10 @@ class AccountableDeviceService:
         if firebase_uid:
             try:
                 from firebase_admin import auth
-                token = auth.create_custom_token(firebase_uid, developer_claims={"role": "smartboard"})
+
+                token = auth.create_custom_token(
+                    firebase_uid, developer_claims={"role": "smartboard"}
+                )
                 if isinstance(token, bytes):
                     token = token.decode("utf-8")
                 fresh_custom_token = token
@@ -226,6 +241,7 @@ class AccountableDeviceService:
     @staticmethod
     async def record_heartbeat(board_id: str, heartbeat: DeviceHeartbeatRequest) -> dict:
         from app.core import redis as redis_core
+
         cache_key = f"board:hw:{board_id}"
         redis_client = redis_core.redis_client
 

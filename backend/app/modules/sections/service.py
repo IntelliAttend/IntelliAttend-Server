@@ -11,7 +11,6 @@ logger = logging.getLogger(__name__)
 
 
 class SectionService:
-
     @staticmethod
     async def list_sections(
         academic_year: str | None = None,
@@ -31,22 +30,26 @@ class SectionService:
             out = []
             for sec in sections:
                 count_result = await session.execute(
-                    select(func.count()).select_from(Enrollment).where(
+                    select(func.count())
+                    .select_from(Enrollment)
+                    .where(
                         Enrollment.section_id == sec.id,
                         Enrollment.status == "active",
                     )
                 )
                 student_count = count_result.scalar() or 0
-                out.append({
-                    "id": sec.id,
-                    "name": sec.name,
-                    "program_id": sec.program_id,
-                    "academic_year": sec.academic_year,
-                    "semester": sec.semester,
-                    "student_count": student_count,
-                    "created_at": sec.created_at.isoformat() if sec.created_at else None,
-                    "updated_at": sec.updated_at.isoformat() if sec.updated_at else None,
-                })
+                out.append(
+                    {
+                        "id": sec.id,
+                        "name": sec.name,
+                        "program_id": sec.program_id,
+                        "academic_year": sec.academic_year,
+                        "semester": sec.semester,
+                        "student_count": student_count,
+                        "created_at": sec.created_at.isoformat() if sec.created_at else None,
+                        "updated_at": sec.updated_at.isoformat() if sec.updated_at else None,
+                    }
+                )
             return out
 
     @staticmethod
@@ -110,7 +113,9 @@ class SectionService:
                 raise ValueError("SECTION_NOT_FOUND")
 
             enroll_count = await session.execute(
-                select(func.count()).select_from(Enrollment).where(
+                select(func.count())
+                .select_from(Enrollment)
+                .where(
                     Enrollment.section_id == section_id,
                     Enrollment.status == "active",
                 )

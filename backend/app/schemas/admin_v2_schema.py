@@ -20,19 +20,28 @@ class SystemConfigUpdate(BaseModel):
     """Toggle system-wide infrastructure parameters."""
 
     play_integrity_required: bool | None = Field(
-        None, description="When True, failed Play Integrity causes hard rejection vs score penalty",
+        None,
+        description="When True, failed Play Integrity causes hard rejection vs score penalty",
     )
     gps_geofence_radius_meters: int | None = Field(
-        None, ge=10, le=5000, description="Global geofence radius override",
+        None,
+        ge=10,
+        le=5000,
+        description="Global geofence radius override",
     )
     trust_score_accept_threshold: int | None = Field(
-        None, ge=0, le=100, description="Minimum trust score for automatic acceptance",
+        None,
+        ge=0,
+        le=100,
+        description="Minimum trust score for automatic acceptance",
     )
     force_redis_failover: bool | None = Field(
-        None, description="When True, forces the system to bypass Redis and use PostgreSQL only",
+        None,
+        description="When True, forces the system to bypass Redis and use PostgreSQL only",
     )
     maintenance_mode: bool | None = Field(
-        None, description="When True, scan endpoints return 503 with maintenance message",
+        None,
+        description="When True, scan endpoints return 503 with maintenance message",
     )
 
 
@@ -97,7 +106,8 @@ class QuarantinePromoteRequest(BaseModel):
     session_id: str
     reason: str = Field("Manual override by academic operations")
     promote_to: str = Field(
-        "present", pattern="^(present|absent)$",
+        "present",
+        pattern="^(present|absent)$",
         description="Target status to promote the pending_audit record to",
     )
 
@@ -131,7 +141,9 @@ class RevokeUserRequest(BaseModel):
     """Revoke a user's active tokens and optionally blacklist their UID."""
 
     uid: str = Field(..., description="Firebase UID of the user to revoke")
-    reason: str = Field("Administrative revocation — account compromised", description="Reason for revocation")
+    reason: str = Field(
+        "Administrative revocation — account compromised", description="Reason for revocation"
+    )
 
 
 # ── Admin Audit Log (immutable block) ──────────────────────────────────────

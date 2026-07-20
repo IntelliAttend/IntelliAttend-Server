@@ -30,7 +30,9 @@ async def _resolve_student(credentials: Security = Security(_security)):
         result = await session.execute(stmt)
         user = result.scalar_one_or_none()
         if not user or user.role != "student":
-            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Student access required")
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN, detail="Student access required"
+            )
 
     return user
 
@@ -109,9 +111,13 @@ async def student_attendance(
 
     factory = get_session_factory()
     async with factory() as session:
-        stmt = select(AttendanceSummary).where(
-            AttendanceSummary.student_id == current_user.id,
-        ).order_by(AttendanceSummary.course_code)
+        stmt = (
+            select(AttendanceSummary)
+            .where(
+                AttendanceSummary.student_id == current_user.id,
+            )
+            .order_by(AttendanceSummary.course_code)
+        )
         result = await session.execute(stmt)
         summaries = result.scalars().all()
 
@@ -162,7 +168,9 @@ async def student_attendance_detail(
             "course_code": r.course_code,
             "section_id": r.section_id,
             "status": r.AttendanceRecord.status,
-            "scanned_at": r.AttendanceRecord.scanned_at.isoformat() if r.AttendanceRecord.scanned_at else None,
+            "scanned_at": r.AttendanceRecord.scanned_at.isoformat()
+            if r.AttendanceRecord.scanned_at
+            else None,
         }
         for r in rows
     ]
@@ -228,6 +236,7 @@ async def hydrate_student_device(
         department_name = "N/A"
         if department_id:
             from app.models.department import Department
+
             dept_result = await session.execute(
                 select(Department).where(Department.id == department_id)
             )
@@ -251,19 +260,22 @@ async def hydrate_student_device(
             result = await session.execute(slots_stmt)
             rows = result.all()
             for s, course_name in rows:
-                timetable_data.append({
-                    "slot_id": str(s.id),
-                    "course_code": s.course_code,
-                    "subject_name": course_name or s.course_code,
-                    "faculty_id": s.faculty_id,
-                    "room_id": s.room_id or "",
-                    "start_time": s.start_time.isoformat() if s.start_time else "",
-                    "end_time": s.end_time.isoformat() if s.end_time else "",
-                    "slot_type": s.slot_type,
-                    "day_of_week": s.day_of_week,
-                })
+                timetable_data.append(
+                    {
+                        "slot_id": str(s.id),
+                        "course_code": s.course_code,
+                        "subject_name": course_name or s.course_code,
+                        "faculty_id": s.faculty_id,
+                        "room_id": s.room_id or "",
+                        "start_time": s.start_time.isoformat() if s.start_time else "",
+                        "end_time": s.end_time.isoformat() if s.end_time else "",
+                        "slot_type": s.slot_type,
+                        "day_of_week": s.day_of_week,
+                    }
+                )
 
         from app.models.attendance_session import AttendanceSummary
+
         metrics_stmt = select(AttendanceSummary).where(
             AttendanceSummary.student_id == current_user.id,
         )
@@ -272,7 +284,9 @@ async def hydrate_student_device(
 
     total_sessions = sum(s.total_sessions for s in summaries)
     attended_sessions = sum(s.attended_sessions for s in summaries)
-    attendance_pct = round((attended_sessions / total_sessions * 100), 1) if total_sessions > 0 else 0.0
+    attendance_pct = (
+        round((attended_sessions / total_sessions * 100), 1) if total_sessions > 0 else 0.0
+    )
 
     personal_metrics = {
         "name": current_user.name,
@@ -321,6 +335,7 @@ async def report_device_compromised(
 @router.get("/enrollment/challenge")
 async def get_enrollment_challenge():
     import secrets
+
     return {"challenge": secrets.token_hex(32)}
 
 
@@ -329,6 +344,7 @@ async def enrollment_contract(
     current_user: User = Depends(_resolve_student),
 ):
     import time
+
     return {
         "status": "enrolled",
         "key_id": f"key-{current_user.id[:8]}",
@@ -342,4 +358,5 @@ async def get_nonce(
     current_user: User = Depends(_resolve_student),
 ):
     import secrets
+
     return {"nonce": secrets.token_hex(16)}

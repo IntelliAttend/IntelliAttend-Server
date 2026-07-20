@@ -41,6 +41,7 @@ async def resolve_student_email(student_id: str) -> str:
 
     try:
         from app.repositories.user_repository import UserRepository
+
         repo = UserRepository()
         user = await repo.get_by_id(student_id)
         email = (user.get("email") or student_id) if user else student_id
@@ -113,11 +114,15 @@ async def build_live_count_update_payload(session_id: str) -> dict[str, Any]:
         if redis_client:
             present_raw = await redis_client.get(f"present_count:{session_id}")
             if present_raw:
-                present = int(present_raw.decode() if isinstance(present_raw, bytes) else present_raw)
+                present = int(
+                    present_raw.decode() if isinstance(present_raw, bytes) else present_raw
+                )
 
             expected_raw = await redis_client.hget(f"session:{session_id}", "expected_count")
             if expected_raw:
-                total = int(expected_raw.decode() if isinstance(expected_raw, bytes) else expected_raw)
+                total = int(
+                    expected_raw.decode() if isinstance(expected_raw, bytes) else expected_raw
+                )
 
             if total <= 0:
                 cached = await redis_client.get(f"active_session:{session_id}")
@@ -269,6 +274,7 @@ def build_system_command_payload(
 
 
 # ── Deprecated backward-compat aliases ────────────────────────────────
+
 
 def build_broadcast_payload(
     student_id: str,

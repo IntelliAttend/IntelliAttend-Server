@@ -41,6 +41,7 @@ class NotificationService:
             factory = get_session_factory()
             async with factory() as session:
                 from sqlalchemy import select
+
                 stmt = select(DeviceToken).where(
                     DeviceToken.user_id == user_id,
                     DeviceToken.active == True,
@@ -75,6 +76,7 @@ class NotificationService:
             if stale_tokens:
                 async with factory() as session:
                     from sqlalchemy import update
+
                     stmt = (
                         update(DeviceToken)
                         .where(DeviceToken.token.in_(stale_tokens))
@@ -82,11 +84,15 @@ class NotificationService:
                     )
                     await session.execute(stmt)
                     await session.commit()
-                logger.info("Deactivated %d stale FCM token(s) for user=%s", len(stale_tokens), user_id)
+                logger.info(
+                    "Deactivated %d stale FCM token(s) for user=%s", len(stale_tokens), user_id
+                )
 
             logger.info(
                 "FCM silent ping sent to %d device(s) for user=%s (stale=%d)",
-                len(devices), user_id, len(stale_tokens),
+                len(devices),
+                user_id,
+                len(stale_tokens),
             )
 
         except Exception as e:
@@ -98,15 +104,19 @@ class NotificationService:
         if not redis_client:
             return
         try:
-            payload = json.dumps({
-                "user_id": user_id,
-                "action": action,
-                "target": target,
-                "type": "INVALIDATE_HYDRATION_CACHE",
-            })
+            payload = json.dumps(
+                {
+                    "user_id": user_id,
+                    "action": action,
+                    "target": target,
+                    "type": "INVALIDATE_HYDRATION_CACHE",
+                }
+            )
             await redis_client.publish(INVALIDATION_CHANNEL, payload)
             await invalidate_hydration_cache(
-                "faculty" if "@" in user_id and user_id.split("@")[0].startswith("fac") else "student",
+                "faculty"
+                if "@" in user_id and user_id.split("@")[0].startswith("fac")
+                else "student",
                 user_id,
             )
         except Exception as e:
@@ -119,10 +129,7 @@ class NotificationService:
         target: str = "timetable",
     ) -> None:
         """Send silent sync pings to multiple users concurrently."""
-        tasks = [
-            NotificationService.send_silent_sync_ping(uid, action, target)
-            for uid in user_ids
-        ]
+        tasks = [NotificationService.send_silent_sync_ping(uid, action, target) for uid in user_ids]
         await asyncio.gather(*tasks, return_exceptions=True)
 
     @staticmethod

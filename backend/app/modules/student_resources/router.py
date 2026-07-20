@@ -37,7 +37,9 @@ async def _resolve_student(
         result = await session.execute(stmt)
         user = result.scalar_one_or_none()
         if not user or user.role != "student":
-            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Student access required")
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN, detail="Student access required"
+            )
 
     return ClearanceContext(
         uid=user.id,

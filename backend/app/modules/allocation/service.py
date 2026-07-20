@@ -14,7 +14,6 @@ logger = logging.getLogger(__name__)
 
 
 class AllocationService:
-
     @staticmethod
     async def list_allocations(
         institution_id: str | None = None,
@@ -134,7 +133,9 @@ class AllocationService:
                 )
             )
             if existing.scalar_one_or_none():
-                raise ValueError("DUPLICATE: Allocation already exists for this faculty/course/section/semester")
+                raise ValueError(
+                    "DUPLICATE: Allocation already exists for this faculty/course/section/semester"
+                )
 
             now = datetime.now(timezone.utc).replace(tzinfo=None)
             alloc = FacultyAllocation(
@@ -162,16 +163,18 @@ class AllocationService:
         created = []
         for section_id in data["section_ids"]:
             try:
-                result = await AllocationService.create_allocation({
-                    "institution_id": data["institution_id"],
-                    "faculty_id": data["faculty_id"],
-                    "course_code": data["course_code"],
-                    "section_id": section_id,
-                    "academic_year": data["academic_year"],
-                    "semester": data["semester"],
-                    "regulation_id": data["regulation_id"],
-                    "is_primary": data.get("is_primary", True),
-                })
+                result = await AllocationService.create_allocation(
+                    {
+                        "institution_id": data["institution_id"],
+                        "faculty_id": data["faculty_id"],
+                        "course_code": data["course_code"],
+                        "section_id": section_id,
+                        "academic_year": data["academic_year"],
+                        "semester": data["semester"],
+                        "regulation_id": data["regulation_id"],
+                        "is_primary": data.get("is_primary", True),
+                    }
+                )
                 created.append(result)
             except ValueError:
                 continue
@@ -230,7 +233,9 @@ class AllocationService:
             if not allocations:
                 return []
 
-            faculty_map, course_map, section_map, reg_map = await _resolve_related(session, allocations)
+            faculty_map, course_map, section_map, reg_map = await _resolve_related(
+                session, allocations
+            )
             return [
                 _serialize_allocation(a, faculty_map, course_map, section_map, reg_map)
                 for a in allocations

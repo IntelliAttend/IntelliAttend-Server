@@ -20,7 +20,6 @@ LATEST_JSON = UPDATE_DIR / "latest.json"
 
 
 class BoardUpdateService:
-
     @staticmethod
     async def get_latest_manifest() -> Optional[dict]:
         """Get the latest update manifest — DB is canonical, filesystem is fallback."""
@@ -134,9 +133,11 @@ class BoardUpdateService:
 
         versions = []
         for f in UPDATE_DIR.glob("*.msi"):
-            versions.append({
-                "filename": f.name,
-                "size": f.stat().st_size,
-                "uploaded_at": datetime.fromtimestamp(f.stat().st_mtime, UTC).isoformat(),
-            })
+            versions.append(
+                {
+                    "filename": f.name,
+                    "size": f.stat().st_size,
+                    "uploaded_at": datetime.fromtimestamp(f.stat().st_mtime, UTC).isoformat(),
+                }
+            )
         return versions

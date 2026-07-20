@@ -10,7 +10,6 @@ logger = logging.getLogger(__name__)
 
 
 class SubjectService:
-
     @staticmethod
     async def list_subjects() -> list[dict]:
         factory = get_session_factory()
@@ -43,9 +42,11 @@ class SubjectService:
     async def get_subject(code: str) -> dict | None:
         factory = get_session_factory()
         async with factory() as session:
-            stmt = select(Course, Department.name.label("department_name")).outerjoin(
-                Department, Course.department_id == Department.id
-            ).where(Course.code == code, Course.deleted_at.is_(None))
+            stmt = (
+                select(Course, Department.name.label("department_name"))
+                .outerjoin(Department, Course.department_id == Department.id)
+                .where(Course.code == code, Course.deleted_at.is_(None))
+            )
             result = await session.execute(stmt)
             row = result.one_or_none()
             if not row:
@@ -80,8 +81,13 @@ class SubjectService:
             await session.commit()
 
         await invalidate_all_hydration()
-        logger.info("Updated subject %s: name=%s dept=%s credits=%s", code,
-                     data.get("name"), data.get("department_id"), data.get("credits"))
+        logger.info(
+            "Updated subject %s: name=%s dept=%s credits=%s",
+            code,
+            data.get("name"),
+            data.get("department_id"),
+            data.get("credits"),
+        )
 
     @staticmethod
     async def delete_subject(code: str) -> None:

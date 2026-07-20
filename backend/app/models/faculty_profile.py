@@ -10,12 +10,20 @@ class FacultyProfile(Base):
     __tablename__ = "faculty_profiles"
 
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
-    user_id: Mapped[str] = mapped_column(String(128), ForeignKey("users.id", ondelete="CASCADE"), unique=True, nullable=False)
+    user_id: Mapped[str] = mapped_column(
+        String(128), ForeignKey("users.id", ondelete="CASCADE"), unique=True, nullable=False
+    )
     employee_id: Mapped[str] = mapped_column(String(50), unique=True, nullable=True)
-    department_id: Mapped[str] = mapped_column(String(20), ForeignKey("departments.id", ondelete="SET NULL"), nullable=True)
+    department_id: Mapped[str] = mapped_column(
+        String(20), ForeignKey("departments.id", ondelete="SET NULL"), nullable=True
+    )
     designation: Mapped[str] = mapped_column(String(100), nullable=True)
     deleted_at: Mapped[datetime] = mapped_column(nullable=True)
-    created_at: Mapped[datetime] = mapped_column(nullable=False, default=lambda: datetime.now(timezone.utc).replace(tzinfo=None))
-    updated_at: Mapped[datetime] = mapped_column(nullable=False, default=lambda: datetime.now(timezone.utc).replace(tzinfo=None))
+    created_at: Mapped[datetime] = mapped_column(
+        nullable=False, default=lambda: datetime.now(timezone.utc).replace(tzinfo=None)
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        nullable=False, default=lambda: datetime.now(timezone.utc).replace(tzinfo=None)
+    )
 
     user = relationship("User", back_populates="faculty_profile")

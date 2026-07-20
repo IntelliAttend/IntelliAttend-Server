@@ -16,7 +16,6 @@ logger = logging.getLogger(__name__)
 
 
 class FacultyService:
-
     @staticmethod
     async def list_faculties(
         limit: int = 100,
@@ -56,7 +55,8 @@ class FacultyService:
                     "name": row.name,
                     "email": row.email,
                     "phone": row.phone or "",
-                    "employee_id": row.employee_id or (row.email.split("@")[0] if row.email else ""),
+                    "employee_id": row.employee_id
+                    or (row.email.split("@")[0] if row.email else ""),
                     "designation": row.designation or "",
                     "department_id": row.department_id,
                     "department": row.department_name,
@@ -109,9 +109,7 @@ class FacultyService:
         now = datetime.now(timezone.utc).replace(tzinfo=None)
 
         async with factory() as session:
-            existing = await session.execute(
-                select(User).where(User.email == data["email"])
-            )
+            existing = await session.execute(select(User).where(User.email == data["email"]))
             if existing.scalar_one_or_none():
                 raise ValueError("EMAIL_EXISTS")
 
@@ -170,7 +168,9 @@ class FacultyService:
 
         logger.info(
             "Created faculty %s (%s) firebase_uid=%s",
-            user.id, user.email, fb_user.uid,
+            user.id,
+            user.email,
+            fb_user.uid,
         )
         return {
             "id": user.id,

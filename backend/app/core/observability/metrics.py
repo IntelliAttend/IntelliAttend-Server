@@ -30,17 +30,22 @@ meter = get_meter("intelliattend-core")
 def observe_cpu(options: CallbackOptions):
     yield Observation(_system_stats["cpu"])
 
+
 def observe_mem_percent(options: CallbackOptions):
     yield Observation(_system_stats["mem_percent"])
+
 
 def observe_mem_used(options: CallbackOptions):
     yield Observation(_system_stats["mem_used"])
 
+
 def observe_disk_percent(options: CallbackOptions):
     yield Observation(_system_stats["disk_percent"])
 
+
 def observe_open_fds(options: CallbackOptions):
     yield Observation(_system_stats["open_fds"])
+
 
 def observe_ws_active(options: CallbackOptions):
     yield Observation(_system_stats["ws_active"])

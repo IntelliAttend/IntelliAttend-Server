@@ -24,7 +24,6 @@ logger = logging.getLogger(__name__)
 
 
 class BoardAdminService:
-
     @staticmethod
     async def provision_board(
         room_id: str,
@@ -65,9 +64,7 @@ class BoardAdminService:
 
         # Check email uniqueness
         async with factory() as session:
-            existing = await session.execute(
-                select(User).where(User.email == email)
-            )
+            existing = await session.execute(select(User).where(User.email == email))
             if existing.scalar_one_or_none():
                 raise ValueError("EMAIL_EXISTS")
 
@@ -125,7 +122,10 @@ class BoardAdminService:
 
         logger.info(
             "Provisioned board %s (%s) firebase_uid=%s room=%s",
-            board_id, email, fb_user.uid, room_id,
+            board_id,
+            email,
+            fb_user.uid,
+            room_id,
         )
 
         return {
@@ -237,53 +237,65 @@ class BoardAdminService:
             "auth_status": user.auth_status,
             "is_active": user.is_active,
             "institution_name": institution.name if institution else None,
-            "last_heartbeat_at": bp.last_heartbeat_at.isoformat() if bp and bp.last_heartbeat_at else None,
-            "last_telemetry_at": bp.last_telemetry_at.isoformat() if bp and bp.last_telemetry_at else None,
+            "last_heartbeat_at": bp.last_heartbeat_at.isoformat()
+            if bp and bp.last_heartbeat_at
+            else None,
+            "last_telemetry_at": bp.last_telemetry_at.isoformat()
+            if bp and bp.last_telemetry_at
+            else None,
             "app_version": bp.app_version if bp else None,
             "screen_state": bp.screen_state if bp else None,
             "created_at": user.created_at.isoformat() if user.created_at else None,
         }
         if bp:
             hw = bp.hardware_details if isinstance(bp.hardware_details, dict) else {}
-            base.update({
-                "hardware_fingerprint": bp.hardware_fingerprint,
-                "os_name": bp.os_name or hw.get("os_name"),
-                "os_version": bp.os_version or hw.get("os_version"),
-                "firmware_version": bp.firmware_version or hw.get("firmware_version"),
-                "brand": bp.brand or hw.get("brand"),
-                "model": bp.model or hw.get("model"),
-                "motherboard_serial": bp.motherboard_serial or hw.get("motherboard_serial"),
-                "disk_serial": bp.disk_serial or hw.get("disk_serial"),
-                "cpu_id": bp.cpu_id or hw.get("cpu_id"),
-                "cpu_model": bp.cpu_model or hw.get("cpu_model"),
-                "cpu_cores": bp.cpu_cores or hw.get("cpu_cores"),
-                "cpu_arch": bp.cpu_arch or hw.get("cpu_arch"),
-                "ram_gb": bp.ram_gb or hw.get("ram_gb"),
-                "ram_total_gb": bp.ram_total_gb or hw.get("ram_total_gb"),
-                "storage_type": bp.storage_type or hw.get("storage_type"),
-                "storage_total_gb": bp.storage_total_gb or hw.get("storage_total_gb"),
-                "mac_address": bp.mac_address or hw.get("mac_address"),
-                "network_wifi_mac": bp.network_wifi_mac or hw.get("network_wifi_mac"),
-                "network_ip": bp.network_ip or hw.get("network_ip"),
-                "screen_resolution": bp.screen_resolution or hw.get("screen_resolution"),
-                "screen_size_inch": bp.screen_size_inch or hw.get("screen_size_inch"),
-                "touch_capable": bp.touch_capable if bp.touch_capable is not None else hw.get("touch_capable"),
-                "cpu_load_percent": bp.cpu_load_percent,
-                "memory_usage_mb": bp.memory_usage_mb,
-                "storage_free_gb": bp.storage_free_gb,
-                "ram_free_gb": bp.ram_free_gb,
-                "network_latency_ms": bp.network_latency_ms,
-            })
+            base.update(
+                {
+                    "hardware_fingerprint": bp.hardware_fingerprint,
+                    "os_name": bp.os_name or hw.get("os_name"),
+                    "os_version": bp.os_version or hw.get("os_version"),
+                    "firmware_version": bp.firmware_version or hw.get("firmware_version"),
+                    "brand": bp.brand or hw.get("brand"),
+                    "model": bp.model or hw.get("model"),
+                    "motherboard_serial": bp.motherboard_serial or hw.get("motherboard_serial"),
+                    "disk_serial": bp.disk_serial or hw.get("disk_serial"),
+                    "cpu_id": bp.cpu_id or hw.get("cpu_id"),
+                    "cpu_model": bp.cpu_model or hw.get("cpu_model"),
+                    "cpu_cores": bp.cpu_cores or hw.get("cpu_cores"),
+                    "cpu_arch": bp.cpu_arch or hw.get("cpu_arch"),
+                    "ram_gb": bp.ram_gb or hw.get("ram_gb"),
+                    "ram_total_gb": bp.ram_total_gb or hw.get("ram_total_gb"),
+                    "storage_type": bp.storage_type or hw.get("storage_type"),
+                    "storage_total_gb": bp.storage_total_gb or hw.get("storage_total_gb"),
+                    "mac_address": bp.mac_address or hw.get("mac_address"),
+                    "network_wifi_mac": bp.network_wifi_mac or hw.get("network_wifi_mac"),
+                    "network_ip": bp.network_ip or hw.get("network_ip"),
+                    "screen_resolution": bp.screen_resolution or hw.get("screen_resolution"),
+                    "screen_size_inch": bp.screen_size_inch or hw.get("screen_size_inch"),
+                    "touch_capable": bp.touch_capable
+                    if bp.touch_capable is not None
+                    else hw.get("touch_capable"),
+                    "cpu_load_percent": bp.cpu_load_percent,
+                    "memory_usage_mb": bp.memory_usage_mb,
+                    "storage_free_gb": bp.storage_free_gb,
+                    "ram_free_gb": bp.ram_free_gb,
+                    "network_latency_ms": bp.network_latency_ms,
+                }
+            )
         if detail:
-            base.update({
-                "floor": room.floor if room else None,
-                "firebase_uid": user.firebase_uid,
-                "institution_id": user.institution_id,
-                "updated_at": bp.updated_at.isoformat() if bp and bp.updated_at else None,
-                "last_update_version": last_update.current_version if last_update else None,
-                "last_update_status": last_update.status if last_update else None,
-                "last_updated_at": last_update.recorded_at.isoformat() if last_update and last_update.recorded_at else None,
-            })
+            base.update(
+                {
+                    "floor": room.floor if room else None,
+                    "firebase_uid": user.firebase_uid,
+                    "institution_id": user.institution_id,
+                    "updated_at": bp.updated_at.isoformat() if bp and bp.updated_at else None,
+                    "last_update_version": last_update.current_version if last_update else None,
+                    "last_update_status": last_update.status if last_update else None,
+                    "last_updated_at": last_update.recorded_at.isoformat()
+                    if last_update and last_update.recorded_at
+                    else None,
+                }
+            )
         return base
 
     @staticmethod
@@ -352,7 +364,12 @@ class BoardAdminService:
             last_update = (await session.execute(last_update_stmt)).scalar_one_or_none()
 
             return BoardAdminService._format_board_response(
-                user, bp, room, institution, detail=True, last_update=last_update,
+                user,
+                bp,
+                room,
+                institution,
+                detail=True,
+                last_update=last_update,
             )
 
     @staticmethod

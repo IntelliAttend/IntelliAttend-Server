@@ -198,6 +198,7 @@ class ConnectionManager:
         # Always publish to Redis backplane so other instances can deliver
         try:
             from app.core.redis import redis_client
+
             if redis_client:
                 await redis_client.publish(f"{ROOM_PUBSUB_PREFIX}{room_id}", payload)
         except Exception:
@@ -321,7 +322,9 @@ async def _redis_backplane_listener(manager: ConnectionManager) -> None:
             await pubsub.psubscribe(f"{GLOBAL_PUBSUB_PREFIX}*")
             logger.info(
                 "Redis backplane listener: subscribed to %s* and %s* (%s)",
-                ROOM_PUBSUB_PREFIX, GLOBAL_PUBSUB_PREFIX, WS_INSTANCE_ID,
+                ROOM_PUBSUB_PREFIX,
+                GLOBAL_PUBSUB_PREFIX,
+                WS_INSTANCE_ID,
             )
             backoff = 1
             async for message in pubsub.listen():
@@ -334,10 +337,10 @@ async def _redis_backplane_listener(manager: ConnectionManager) -> None:
                     payload = payload.decode()
 
                 if channel.startswith(ROOM_PUBSUB_PREFIX):
-                    room_id = channel[len(ROOM_PUBSUB_PREFIX):]
+                    room_id = channel[len(ROOM_PUBSUB_PREFIX) :]
                     await manager._local_broadcast_to_room(room_id, payload)
                 elif channel.startswith(GLOBAL_PUBSUB_PREFIX):
-                    global_ch = channel[len(GLOBAL_PUBSUB_PREFIX):]
+                    global_ch = channel[len(GLOBAL_PUBSUB_PREFIX) :]
                     await manager._local_broadcast_to_global(global_ch, payload)
         except asyncio.CancelledError:
             logger.debug("Redis backplane listener: cancelled (%s)", WS_INSTANCE_ID)
@@ -349,7 +352,9 @@ async def _redis_backplane_listener(manager: ConnectionManager) -> None:
         except Exception as e:
             logger.warning(
                 "Redis backplane listener: (%s) reconnecting in %ds: %s",
-                WS_INSTANCE_ID, backoff, e,
+                WS_INSTANCE_ID,
+                backoff,
+                e,
             )
             if pubsub:
                 try:

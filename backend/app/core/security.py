@@ -38,7 +38,7 @@ security = HTTPBearer()
 #                      app.core.security)
 # get_authenticated_user  — Level 1 from app.api.deps for registration paths
 
-get_current_user = get_active_user          # Level 2: active-only gate
+get_current_user = get_active_user  # Level 2: active-only gate
 
 
 # ═══════════════════════════════════════════════════════════════════════════
@@ -108,7 +108,7 @@ async def validate_device(
             detail={
                 "error_code": "DEVICE_NOT_REGISTERED",
                 "message": "This device is not registered to your account. "
-                           "Please complete device registration.",
+                "Please complete device registration.",
             },
         )
 

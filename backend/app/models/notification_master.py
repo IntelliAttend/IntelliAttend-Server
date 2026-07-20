@@ -24,9 +24,7 @@ class NotificationMaster(Base):
     target_spec: Mapped[dict] = mapped_column(JSON, nullable=True)
     audience_count: Mapped[int] = mapped_column(Integer, nullable=True)
     audience_hash: Mapped[str] = mapped_column(String(64), nullable=True)
-    requires_acknowledgement: Mapped[bool] = mapped_column(
-        Boolean, nullable=False, default=False
-    )
+    requires_acknowledgement: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     created_by: Mapped[str] = mapped_column(String(128), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         nullable=False,

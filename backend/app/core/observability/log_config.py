@@ -11,9 +11,11 @@ request_trace_id: contextvars.ContextVar[str | None] = contextvars.ContextVar(
     "request_trace_id", default=None
 )
 
+
 def logger_event(self, event_name: str, **kwargs):
     msg = f"EVENT: {event_name} | " + " ".join(f"{k}={v}" for k, v in kwargs.items())
     self.info(msg, extra={"extra_info": kwargs})
+
 
 logging.Logger.event = logger_event
 
@@ -52,8 +54,7 @@ def setup_logging():
         os.makedirs(log_dir, exist_ok=True)
         log_file = os.path.join(log_dir, "app.log")
     except (PermissionError, OSError) as e:
-        print(f"Warning: Cannot create log directory '{log_dir}': {e}. "
-              "Logging to stdout only.")
+        print(f"Warning: Cannot create log directory '{log_dir}': {e}. Logging to stdout only.")
 
     root_logger = logging.getLogger()
     root_logger.setLevel(getattr(logging, settings.LOG_LEVEL, logging.INFO))
@@ -78,15 +79,19 @@ def setup_logging():
     if log_file:
         try:
             from logging.handlers import TimedRotatingFileHandler
+
             file_handler = TimedRotatingFileHandler(
-                log_file, when="midnight", interval=1, backupCount=14, utc=True,
+                log_file,
+                when="midnight",
+                interval=1,
+                backupCount=14,
+                utc=True,
             )
             file_handler.addFilter(trace_filter)
             file_handler.setFormatter(formatter)
             root_logger.addHandler(file_handler)
         except (PermissionError, OSError) as e:
-            print(f"Warning: Cannot write log file '{log_file}': {e}. "
-                  "Logging to stdout only.")
+            print(f"Warning: Cannot write log file '{log_file}': {e}. Logging to stdout only.")
 
     logging.getLogger("apscheduler").setLevel(logging.WARNING)
 

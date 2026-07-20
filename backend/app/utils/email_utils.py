@@ -28,7 +28,9 @@ async def send_otp_email(
     if settings.OTP_DEBUG_EMAIL:
         logger.info(
             "OTP_DEBUG_EMAIL active: redirecting OTP for %s to %s (OTP=%s)",
-            recipient_email, settings.OTP_DEBUG_EMAIL, otp,
+            recipient_email,
+            settings.OTP_DEBUG_EMAIL,
+            otp,
         )
 
     message = MIMEMultipart("alternative")
@@ -46,7 +48,7 @@ async def send_otp_email(
              <p style="color: #5f6368; font-size: 14px; margin-top: 5px;">Security Verification</p>
           </div>
           <p>Hello,</p>
-          <p>Use the following 6-digit PIN to complete your <b>{subject.split(' - ')[-1]}</b>:</p>
+          <p>Use the following 6-digit PIN to complete your <b>{subject.split(" - ")[-1]}</b>:</p>
           <div style="text-align: center; padding: 20px; margin: 25px 0; background-color: #f1f3f4; border-radius: 8px; border: 1px dashed #dadce0;">
             <span style="font-size: 36px; font-weight: 700; letter-spacing: 8px; color: #1a73e8;">{otp}</span>
           </div>
@@ -102,7 +104,7 @@ async def send_security_alert_email(
         alert_body = f"""
         An unauthorized device interaction has been detected for user <b>{user_id}</b>.
         <br><br>
-        <b>Event:</b> {event_type.replace('_', ' ')}<br>
+        <b>Event:</b> {event_type.replace("_", " ")}<br>
         <b>Device:</b> {brand} {model}<br>
         <b>Time:</b> {timestamp}
         <br><br>
@@ -111,7 +113,7 @@ async def send_security_alert_email(
     else:
         title = "Recent Security Activity"
         alert_body = f"""
-        A security event occurred on your IntelliAttend account: <b>{event_type.replace('_', ' ')}</b>.
+        A security event occurred on your IntelliAttend account: <b>{event_type.replace("_", " ")}</b>.
         <br><br>
         A login attempt was made using an unauthorized device: <b>{brand} {model}</b> at <b>{timestamp}</b>.
         <br><br>

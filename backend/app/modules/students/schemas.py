@@ -118,4 +118,3 @@ class ResetDeviceResponse(BaseModel):
     success: bool = True
     student_id: str
     message: str = "Device binding cleared"
-

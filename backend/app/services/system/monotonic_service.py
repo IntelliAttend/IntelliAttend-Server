@@ -49,7 +49,6 @@ DRIFT_TREND_MIN_SAMPLES = 5
 
 
 class MonotonicService:
-
     @staticmethod
     def _tolerance_ms(platform: str, was_offline: bool = False) -> float:
         if platform == "ios":
@@ -75,7 +74,8 @@ class MonotonicService:
 
     @staticmethod
     async def _analyze_drift_trend(
-        roll_number: str, current_drift_ms: float,
+        roll_number: str,
+        current_drift_ms: float,
     ) -> dict[str, Any]:
         result: dict[str, Any] = {
             "mean_ms": 0.0,
@@ -94,11 +94,11 @@ class MonotonicService:
             n = len(drifts)
             mean = sum(drifts) / n
             variance = sum((d - mean) ** 2 for d in drifts) / n
-            std = variance ** 0.5
+            std = variance**0.5
             result["mean_ms"] = round(mean, 1)
             result["std_ms"] = round(std, 1)
 
-            recent = drifts[-min(5, n):]
+            recent = drifts[-min(5, n) :]
             if len(recent) >= 3:
                 x = list(range(len(recent)))
                 y = recent
@@ -109,7 +109,9 @@ class MonotonicService:
                 slope = num / den if den != 0 else 0.0
                 result["slope_ms_per_scan"] = round(slope, 2)
 
-                if len(recent) >= 3 and all(recent[i] < recent[i + 1] for i in range(len(recent) - 1)):
+                if len(recent) >= 3 and all(
+                    recent[i] < recent[i + 1] for i in range(len(recent) - 1)
+                ):
                     result["flags"].append("drift_increasing")
 
             if mean > 100 and current_drift_ms > 2 * mean:
@@ -128,6 +130,7 @@ class MonotonicService:
         if redis_core.redis_client:
             try:
                 from app.core.json_serializer import safe_json_dumps
+
                 cached = await redis_core.redis_client.get(key)
                 if cached:
                     return json.loads(cached)
@@ -142,6 +145,7 @@ class MonotonicService:
         if redis_core.redis_client:
             try:
                 from app.core.json_serializer import safe_json_dumps
+
                 await redis_core.redis_client.set(
                     f"{MONOTONIC_CACHE_PREFIX}{roll_number}",
                     safe_json_dumps(anchor),

@@ -10,10 +10,14 @@ class Department(Base):
     __tablename__ = "departments"
 
     id: Mapped[str] = mapped_column(String(20), primary_key=True)
-    institution_id: Mapped[str] = mapped_column(String(20), ForeignKey("institutions.id", ondelete="CASCADE"), nullable=False)
+    institution_id: Mapped[str] = mapped_column(
+        String(20), ForeignKey("institutions.id", ondelete="CASCADE"), nullable=False
+    )
     name: Mapped[str] = mapped_column(String(100), nullable=False)
     code: Mapped[str] = mapped_column(String(10), nullable=True)
-    created_at: Mapped[datetime] = mapped_column(nullable=False, default=lambda: datetime.now(timezone.utc).replace(tzinfo=None))
+    created_at: Mapped[datetime] = mapped_column(
+        nullable=False, default=lambda: datetime.now(timezone.utc).replace(tzinfo=None)
+    )
 
     institution = relationship("Institution", back_populates="departments")
     programs = relationship("Program", back_populates="department")
@@ -23,11 +27,15 @@ class Program(Base):
     __tablename__ = "programs"
 
     id: Mapped[str] = mapped_column(String(20), primary_key=True)
-    department_id: Mapped[str] = mapped_column(String(20), ForeignKey("departments.id", ondelete="CASCADE"), nullable=False)
+    department_id: Mapped[str] = mapped_column(
+        String(20), ForeignKey("departments.id", ondelete="CASCADE"), nullable=False
+    )
     name: Mapped[str] = mapped_column(String(150), nullable=False)
     code: Mapped[str] = mapped_column(String(20), nullable=True)
     duration_years: Mapped[int] = mapped_column(nullable=False, default=4)
-    created_at: Mapped[datetime] = mapped_column(nullable=False, default=lambda: datetime.now(timezone.utc).replace(tzinfo=None))
+    created_at: Mapped[datetime] = mapped_column(
+        nullable=False, default=lambda: datetime.now(timezone.utc).replace(tzinfo=None)
+    )
 
     department = relationship("Department", back_populates="programs")
 
@@ -36,27 +44,41 @@ class Section(Base):
     __tablename__ = "sections"
 
     id: Mapped[str] = mapped_column(String(50), primary_key=True)
-    program_id: Mapped[str] = mapped_column(String(20), ForeignKey("programs.id", ondelete="RESTRICT"), nullable=True)
+    program_id: Mapped[str] = mapped_column(
+        String(20), ForeignKey("programs.id", ondelete="RESTRICT"), nullable=True
+    )
     name: Mapped[str] = mapped_column(String(100), nullable=False)
     academic_year: Mapped[str] = mapped_column(String(9), nullable=False)
     semester: Mapped[str] = mapped_column(String(20), nullable=False)
-    created_at: Mapped[datetime] = mapped_column(nullable=False, default=lambda: datetime.now(timezone.utc).replace(tzinfo=None))
-    updated_at: Mapped[datetime] = mapped_column(nullable=False, default=lambda: datetime.now(timezone.utc).replace(tzinfo=None))
+    created_at: Mapped[datetime] = mapped_column(
+        nullable=False, default=lambda: datetime.now(timezone.utc).replace(tzinfo=None)
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        nullable=False, default=lambda: datetime.now(timezone.utc).replace(tzinfo=None)
+    )
 
 
 class Course(Base):
     __tablename__ = "courses"
 
     code: Mapped[str] = mapped_column(String(20), primary_key=True)
-    institution_id: Mapped[str] = mapped_column(String(20), ForeignKey("institutions.id", ondelete="CASCADE"), nullable=True)
+    institution_id: Mapped[str] = mapped_column(
+        String(20), ForeignKey("institutions.id", ondelete="CASCADE"), nullable=True
+    )
     name: Mapped[str] = mapped_column(String(150), nullable=False)
     short_name: Mapped[str] = mapped_column(String(20), nullable=True)
-    department_id: Mapped[str] = mapped_column(String(20), ForeignKey("departments.id", ondelete="SET NULL"), nullable=True)
+    department_id: Mapped[str] = mapped_column(
+        String(20), ForeignKey("departments.id", ondelete="SET NULL"), nullable=True
+    )
     credits: Mapped[int] = mapped_column(nullable=True)
     regulation_code: Mapped[str] = mapped_column(String(20), nullable=True)
     deleted_at: Mapped[datetime] = mapped_column(nullable=True)
-    created_at: Mapped[datetime] = mapped_column(nullable=False, default=lambda: datetime.now(timezone.utc).replace(tzinfo=None))
-    updated_at: Mapped[datetime] = mapped_column(nullable=False, default=lambda: datetime.now(timezone.utc).replace(tzinfo=None))
+    created_at: Mapped[datetime] = mapped_column(
+        nullable=False, default=lambda: datetime.now(timezone.utc).replace(tzinfo=None)
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        nullable=False, default=lambda: datetime.now(timezone.utc).replace(tzinfo=None)
+    )
 
     institution = relationship("Institution", back_populates="courses")
 
@@ -65,8 +87,12 @@ class Room(Base):
     __tablename__ = "rooms"
 
     id: Mapped[str] = mapped_column(String(50), primary_key=True)
-    institution_id: Mapped[str] = mapped_column(String(20), ForeignKey("institutions.id", ondelete="CASCADE"), nullable=True)
-    department_id: Mapped[str] = mapped_column(String(20), ForeignKey("departments.id", ondelete="SET NULL"), nullable=True)
+    institution_id: Mapped[str] = mapped_column(
+        String(20), ForeignKey("institutions.id", ondelete="CASCADE"), nullable=True
+    )
+    department_id: Mapped[str] = mapped_column(
+        String(20), ForeignKey("departments.id", ondelete="SET NULL"), nullable=True
+    )
     room_number: Mapped[str] = mapped_column(String(20), nullable=False)
     building: Mapped[str] = mapped_column(String(50), nullable=True)
     floor: Mapped[str] = mapped_column(String(20), nullable=True)
@@ -75,8 +101,12 @@ class Room(Base):
     longitude: Mapped[float] = mapped_column(nullable=True)
     geofence_radius: Mapped[int] = mapped_column(nullable=False, default=100)
     status: Mapped[str] = mapped_column(String(20), nullable=False, default="active")
-    created_at: Mapped[datetime] = mapped_column(nullable=False, default=lambda: datetime.now(timezone.utc).replace(tzinfo=None))
-    updated_at: Mapped[datetime] = mapped_column(nullable=False, default=lambda: datetime.now(timezone.utc).replace(tzinfo=None))
+    created_at: Mapped[datetime] = mapped_column(
+        nullable=False, default=lambda: datetime.now(timezone.utc).replace(tzinfo=None)
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        nullable=False, default=lambda: datetime.now(timezone.utc).replace(tzinfo=None)
+    )
 
     institution = relationship("Institution", back_populates="rooms")
     boards = relationship("BoardProfile", back_populates="room")
@@ -86,7 +116,9 @@ class Device(Base):
     __tablename__ = "devices"
 
     id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
-    user_id: Mapped[str] = mapped_column(String(128), ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    user_id: Mapped[str] = mapped_column(
+        String(128), ForeignKey("users.id", ondelete="CASCADE"), nullable=False
+    )
     device_fingerprint: Mapped[str] = mapped_column(String(255), nullable=False)
     device_info: Mapped[dict] = mapped_column(JSON, nullable=True)
     platform: Mapped[str] = mapped_column(String(20), nullable=True)
@@ -96,8 +128,12 @@ class Device(Base):
     last_seen_at: Mapped[datetime] = mapped_column(nullable=True)
     status: Mapped[str] = mapped_column(String(20), nullable=False, default="active")
     deleted_at: Mapped[datetime] = mapped_column(nullable=True)
-    created_at: Mapped[datetime] = mapped_column(nullable=False, default=lambda: datetime.now(timezone.utc).replace(tzinfo=None))
-    updated_at: Mapped[datetime] = mapped_column(nullable=False, default=lambda: datetime.now(timezone.utc).replace(tzinfo=None))
+    created_at: Mapped[datetime] = mapped_column(
+        nullable=False, default=lambda: datetime.now(timezone.utc).replace(tzinfo=None)
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        nullable=False, default=lambda: datetime.now(timezone.utc).replace(tzinfo=None)
+    )
 
     # Hot-path indexes: device-trust verification filters on (user_id,
     # device_fingerprint) and (user_id, status) on every student scan.

@@ -79,10 +79,16 @@ async def upload_to_r2(
         return None
 
     import uuid
+
     file_uuid = str(uuid.uuid4())
     ext = _parse_ext(file_name)
     storage_path = _build_storage_path(
-        institution_id, scope, faculty_id, file_uuid, ext, subject_code=subject_code,
+        institution_id,
+        scope,
+        faculty_id,
+        file_uuid,
+        ext,
+        subject_code=subject_code,
     )
 
     try:

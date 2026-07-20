@@ -5,7 +5,17 @@ Faculty API routes - complete implementation for Phase 2
 import logging
 from datetime import UTC, datetime
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, UploadFile, status
+from fastapi import (
+    APIRouter,
+    Depends,
+    File,
+    Form,
+    HTTPException,
+    Query,
+    Request,
+    UploadFile,
+    status,
+)
 
 from app.core.config import settings
 from app.core.constants import SessionStatus
@@ -113,6 +123,7 @@ async def register_faculty_device(
         await session.commit()
 
     from app.services.audit_service import AuditService
+
     await AuditService.log_action(
         actor_id=faculty_id,
         action_type="DEVICE_REGISTERED",
@@ -150,15 +161,16 @@ async def get_faculty_cohorts(
     faculty_id = current_user.id
 
     from app.services.academic.timetable_assignment_service import TimetableAssignmentService
-    
+
     # Try new schema first
     try:
         new_assignments = await TimetableAssignmentService.get_all_by_faculty(faculty_id)
     except Exception as e:
         import logging
+
         logging.getLogger(__name__).debug("New schema cohorts query failed: %s", e)
         new_assignments = []
-        
+
     all_slots = new_assignments or []
 
     cohorts_map = {}
@@ -168,7 +180,7 @@ async def get_faculty_cohorts(
         sec_id = data.get("section_id")
         if not sub_id or not sec_id:
             continue
-            
+
         key = f"{sec_id}_{sub_id}"
 
         if key not in cohorts_map:
@@ -190,8 +202,10 @@ async def get_faculty_cohorts(
                 section_id=sec_id,
                 section_name=section_data.get("section_name", "Unknown"),
                 subject_id=sub_id,
-                subject_name=subject_data.get("subject_name") or subject_data.get("name", "Unknown"),
-                subject_code=subject_data.get("subject_code") or subject_data.get("code", "Unknown"),
+                subject_name=subject_data.get("subject_name")
+                or subject_data.get("name", "Unknown"),
+                subject_code=subject_data.get("subject_code")
+                or subject_data.get("code", "Unknown"),
             )
 
     return FacultyCohortsResponse(faculty_id=faculty_id, cohorts=list(cohorts_map.values()))
@@ -289,7 +303,10 @@ async def start_session(
         if not room:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
-                detail={"error_code": "CLASSROOM_NOT_FOUND", "message": f"Classroom {classroom_id} not found."},
+                detail={
+                    "error_code": "CLASSROOM_NOT_FOUND",
+                    "message": f"Classroom {classroom_id} not found.",
+                },
             )
 
         bp_result = await session.execute(
@@ -309,13 +326,14 @@ async def start_session(
 
     # Validate time window: reject session start during breaks or outside slot time
     from app.api.v1.session import _is_slot_current
+
     if not await _is_slot_current(session_data.slot_id):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail={
                 "error_code": "SLOT_NOT_CURRENT",
                 "message": "Cannot start session: the timetable slot is not currently active. "
-                           "Sessions can only be started within the scheduled time window.",
+                "Sessions can only be started within the scheduled time window.",
             },
         )
 
@@ -518,8 +536,11 @@ async def faculty_list_resources(
     current_user: UserProfile = Depends(role_checker(["faculty", "admin", "super_admin"])),
 ):
     from app.services.resource_service import list_faculty_resources
+
     return await list_faculty_resources(
-        faculty_id=current_user.id, scope=scope, subject_code=subject_code,
+        faculty_id=current_user.id,
+        scope=scope,
+        subject_code=subject_code,
     )
 
 
@@ -529,6 +550,7 @@ async def faculty_list_college_resources(
     current_user: UserProfile = Depends(role_checker(["faculty", "admin", "super_admin"])),
 ):
     from app.services.resource_service import list_college_resources
+
     return await list_college_resources(
         institution_id=current_user.institution_id or "",
         subject_code=subject_code,
@@ -576,11 +598,16 @@ async def faculty_resource_presigned_url(
     current_user: UserProfile = Depends(role_checker(["faculty", "admin", "super_admin"])),
 ):
     from app.services.resource_service import get_presigned_url_for_resource
+
     result = await get_presigned_url_for_resource(
-        resource_id=resource_id, faculty_id=current_user.id,
+        resource_id=resource_id,
+        faculty_id=current_user.id,
     )
     if not result.get("success"):
-        raise HTTPException(status_code=403 if result.get("error") == "ACCESS_DENIED" else 404, detail=result.get("error"))
+        raise HTTPException(
+            status_code=403 if result.get("error") == "ACCESS_DENIED" else 404,
+            detail=result.get("error"),
+        )
     return result
 
 
@@ -590,8 +617,10 @@ async def faculty_delete_resource(
     current_user: UserProfile = Depends(role_checker(["faculty", "admin", "super_admin"])),
 ):
     from app.services.resource_service import deactivate_resource
+
     result = await deactivate_resource(
-        resource_id=resource_id, faculty_id=current_user.id,
+        resource_id=resource_id,
+        faculty_id=current_user.id,
     )
     if not result.get("success"):
         raise HTTPException(status_code=404, detail=result.get("error"))
@@ -608,8 +637,11 @@ async def faculty_push_to_session(
     if not session_id:
         raise HTTPException(status_code=400, detail="session_id required")
     from app.services.resource_service import push_resource_to_session
+
     result = await push_resource_to_session(
-        resource_id=resource_id, session_id=session_id, faculty_id=current_user.id,
+        resource_id=resource_id,
+        session_id=session_id,
+        faculty_id=current_user.id,
     )
     if not result.get("success"):
         raise HTTPException(status_code=400, detail=result.get("error"))
@@ -626,8 +658,11 @@ async def faculty_push_to_section(
     if not section_id:
         raise HTTPException(status_code=400, detail="section_id required")
     from app.services.resource_service import push_resource_to_section
+
     result = await push_resource_to_section(
-        resource_id=resource_id, section_id=section_id, faculty_id=current_user.id,
+        resource_id=resource_id,
+        section_id=section_id,
+        faculty_id=current_user.id,
     )
     if not result.get("success"):
         raise HTTPException(status_code=400, detail=result.get("error"))
@@ -641,8 +676,10 @@ async def faculty_push_to_smartboard(
 ):
     """Push resource to the SmartBoard in the faculty's current timetable room."""
     from app.services.resource_service import push_resource_to_current_smartboard
+
     result = await push_resource_to_current_smartboard(
-        resource_id=resource_id, faculty_id=current_user.id,
+        resource_id=resource_id,
+        faculty_id=current_user.id,
     )
     if not result.get("success"):
         error = result.get("error", "Push failed")
@@ -744,9 +781,11 @@ async def faculty_attendance_summary(
                 AttendanceRecord.student_id,
                 AttendanceRecord.status,
                 AttendanceRecord.scanned_at,
-            ).where(
+            )
+            .where(
                 AttendanceRecord.session_id == session_id,
-            ).order_by(AttendanceRecord.student_id)
+            )
+            .order_by(AttendanceRecord.student_id)
         )
         rows = records.all()
 
@@ -758,7 +797,11 @@ async def faculty_attendance_summary(
         "present": sum(1 for r in rows if r.status == "present"),
         "absent": sum(1 for r in rows if r.status != "present"),
         "records": [
-            {"student_id": r.student_id, "status": r.status, "scanned_at": r.scanned_at.isoformat() if r.scanned_at else None}
+            {
+                "student_id": r.student_id,
+                "status": r.status,
+                "scanned_at": r.scanned_at.isoformat() if r.scanned_at else None,
+            }
             for r in rows
         ],
     }
@@ -782,9 +825,15 @@ async def faculty_session_history(
         count_result = await session.execute(count_stmt)
         total = count_result.scalar() or 0
 
-        stmt = select(AttendanceSession).where(
-            AttendanceSession.faculty_id == current_user.id,
-        ).order_by(AttendanceSession.created_at.desc()).offset(offset).limit(limit)
+        stmt = (
+            select(AttendanceSession)
+            .where(
+                AttendanceSession.faculty_id == current_user.id,
+            )
+            .order_by(AttendanceSession.created_at.desc())
+            .offset(offset)
+            .limit(limit)
+        )
 
         result = await session.execute(stmt)
         sessions = result.scalars().all()
@@ -824,6 +873,7 @@ async def notify_students_after_attendance(
             raise HTTPException(status_code=400, detail="course_code and section_id required")
 
         import asyncio
+
         asyncio.create_task(invalidate_attendance_students(course_code, section_id))
 
         return {"success": True, "message": "Attendance cache invalidation triggered."}

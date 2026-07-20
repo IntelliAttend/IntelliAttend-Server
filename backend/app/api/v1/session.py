@@ -82,8 +82,15 @@ async def _is_slot_current(slot_id) -> bool:
 
         # Validate day of week
         slot_day_name = slot.get("day_of_week", "")
-        DAY_MAP = {"Monday": 1, "Tuesday": 2, "Wednesday": 3, "Thursday": 4,
-                    "Friday": 5, "Saturday": 6, "Sunday": 7}
+        DAY_MAP = {
+            "Monday": 1,
+            "Tuesday": 2,
+            "Wednesday": 3,
+            "Thursday": 4,
+            "Friday": 5,
+            "Saturday": 6,
+            "Sunday": 7,
+        }
         slot_day = DAY_MAP.get(slot_day_name)
         current_day = _get_ist_now_day_of_week()
         if slot_day is not None and slot_day != current_day:
@@ -108,7 +115,12 @@ async def _is_slot_current(slot_id) -> bool:
             logger.info(
                 "Slot %s time window [%s-%s] does not include current time %d min "
                 "(window: %d-%d with grace)",
-                slot_id, start_str, end_str, current_minutes, window_start, window_end,
+                slot_id,
+                start_str,
+                end_str,
+                current_minutes,
+                window_start,
+                window_end,
             )
         return is_current
 
@@ -137,7 +149,9 @@ async def _validate_session_freshness(session, repo) -> object:
         if created_utc.date() < now.date():
             logger.info(
                 "CURRENT_STATE: stale session %s from %s (today=%s)",
-                session.id, created_utc.date(), now.date(),
+                session.id,
+                created_utc.date(),
+                now.date(),
             )
             return None
 
@@ -151,7 +165,8 @@ async def _validate_session_freshness(session, repo) -> object:
             if minutes_since_end > _CLOSED_SESSION_STALE_MINUTES:
                 logger.info(
                     "CURRENT_STATE: stale CLOSED session %s (ended %.0f min ago)",
-                    session.id, minutes_since_end,
+                    session.id,
+                    minutes_since_end,
                 )
                 return None
 
@@ -161,7 +176,8 @@ async def _validate_session_freshness(session, repo) -> object:
         if slot_id and not await _is_slot_current(slot_id):
             logger.info(
                 "CURRENT_STATE: auto-closing stale session %s (slot %s expired)",
-                session.id, slot_id,
+                session.id,
+                slot_id,
             )
             try:
                 await SessionService().end_session(session.id)
@@ -170,6 +186,7 @@ async def _validate_session_freshness(session, repo) -> object:
             return None
 
     return session
+
 
 router = APIRouter()
 
@@ -291,7 +308,9 @@ async def sync_offline_vault(
             )
             results.extend([{"student_id": s, "status": "success"} for s in students])
         except Exception as e:
-            results.extend([{"student_id": s, "status": "failed", "error": str(e)} for s in students])
+            results.extend(
+                [{"student_id": s, "status": "failed", "error": str(e)} for s in students]
+            )
 
     # Look up current session state for response enrichment
     now = datetime.now(UTC)
@@ -326,7 +345,11 @@ async def _verify_session_ownership(session_id: str, current_user: UserProfile):
     if current_user.role in ("admin", "super_admin"):
         return session
     session_faculty = session.get("faculty_id", "")
-    if current_user.id != session_faculty and current_user.email != session_faculty and current_user.user_id != session_faculty:
+    if (
+        current_user.id != session_faculty
+        and current_user.email != session_faculty
+        and current_user.user_id != session_faculty
+    ):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Not authorized to modify this session.",
@@ -338,7 +361,8 @@ async def _verify_session_ownership(session_id: str, current_user: UserProfile):
 @limiter.limit("5/minute")
 async def verify_otp(
     request: Request,
-    otp_request: OTPVerifyRequest, x_board_mac: str | None = Header(None, alias="X-Board-MAC")
+    otp_request: OTPVerifyRequest,
+    x_board_mac: str | None = Header(None, alias="X-Board-MAC"),
 ):
     """
     Verify OTP entered on SmartBoard
@@ -351,7 +375,9 @@ async def verify_otp(
     # Prefer header if present, otherwise use payload
     board_mac = x_board_mac or otp_request.board_mac
 
-    return await SessionService().verify_otp_and_mark_faculty(otp=otp_request.otp, board_mac=board_mac)
+    return await SessionService().verify_otp_and_mark_faculty(
+        otp=otp_request.otp, board_mac=board_mac
+    )
 
 
 @router.post("/create", dependencies=[Depends(role_checker(["faculty", "admin"]))])
@@ -430,8 +456,12 @@ async def get_current_session_state(
 
     if session:
         resp = await _build_state_response(session)
-        logger.info("CURRENT_STATE: session=%s state=%s version=%s",
-            resp.get("session_id"), resp.get("state"), resp.get("version"))
+        logger.info(
+            "CURRENT_STATE: session=%s state=%s version=%s",
+            resp.get("session_id"),
+            resp.get("state"),
+            resp.get("version"),
+        )
         return resp
 
     # No active session found — return idle state
@@ -462,7 +492,7 @@ async def _build_state_response(session) -> dict:
 
     repo = SessionRepository()
     now = datetime.now(UTC)
-    raw_status = SessionStatus.normalize(session.status if hasattr(session, 'status') else None)
+    raw_status = SessionStatus.normalize(session.status if hasattr(session, "status") else None)
 
     present = 0
     total = 0
@@ -473,11 +503,11 @@ async def _build_state_response(session) -> dict:
         total = await repo.get_roster_count(session.id)
         absent = total - present
     elif raw_status in (SessionStatus.IGNITING, SessionStatus.CLOSED):
-        total = await repo.get_roster_count(session.id) if hasattr(session, 'id') else 0
+        total = await repo.get_roster_count(session.id) if hasattr(session, "id") else 0
 
     version_val = getattr(session, "version", 0) or 0
-    session_id = session.id if hasattr(session, 'id') else None
-    faculty_id = getattr(session, 'faculty_id', None)
+    session_id = session.id if hasattr(session, "id") else None
+    faculty_id = getattr(session, "faculty_id", None)
 
     faculty_name = None
     if faculty_id:
@@ -497,6 +527,7 @@ async def _build_state_response(session) -> dict:
     if session_id:
         try:
             from app.core.redis import redis_client
+
             if redis_client:
                 raw = await redis_client.get(f"session:auth:{session_id}")
                 if raw:
@@ -515,11 +546,11 @@ async def _build_state_response(session) -> dict:
         "status": "success",
         "state": raw_status,
         "session_id": session_id,
-        "course_name": getattr(session, 'course_code', None),
+        "course_name": getattr(session, "course_code", None),
         "faculty_name": faculty_name,
-        "section_id": getattr(session, 'section_id', None),
-        "room": getattr(session, 'room_id', None),
-        "slot_id": getattr(session, 'slot_id', None),
+        "section_id": getattr(session, "section_id", None),
+        "room": getattr(session, "room_id", None),
+        "slot_id": getattr(session, "slot_id", None),
         "present": present,
         "absent": absent,
         "total_students": total,
@@ -568,7 +599,9 @@ async def update_session_status(
     )
 
 
-@router.post("/{session_id}/rescue-seed", dependencies=[Depends(role_checker(["faculty", "admin"]))])
+@router.post(
+    "/{session_id}/rescue-seed", dependencies=[Depends(role_checker(["faculty", "admin"]))]
+)
 async def generate_rescue_seed(
     session_id: str,
     request: RescueSeedRequest,

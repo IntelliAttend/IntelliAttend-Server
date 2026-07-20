@@ -75,6 +75,7 @@ def verify_clearance_axis(
         FastAPI dependency callable returning ClearanceContext on success,
         or raising HTTPException (401/403) on failure.
     """
+
     async def dependency(
         credentials: HTTPAuthorizationCredentials = Security(security_scheme),
     ) -> ClearanceContext:
@@ -121,7 +122,12 @@ def verify_clearance_axis(
                     scopes = ["*"]
                     clearance = 2
                     is_staff = True
-                    logger.info("DB admin override for uid=%s (role=%s, axis=%s)", uid, user.role, clearance_axis)
+                    logger.info(
+                        "DB admin override for uid=%s (role=%s, axis=%s)",
+                        uid,
+                        user.role,
+                        clearance_axis,
+                    )
         except Exception as exc:
             logger.error("DB fallback lookup failed for uid=%s: %s", uid, exc)
 
@@ -145,7 +151,9 @@ def verify_clearance_axis(
             if not clearance_axis or clearance_axis not in required_axis:
                 logger.warning(
                     "Axis mismatch: uid=%s has axis=%s, required=%s",
-                    uid, clearance_axis, required_axis,
+                    uid,
+                    clearance_axis,
+                    required_axis,
                 )
                 raise HTTPException(
                     status_code=status.HTTP_403_FORBIDDEN,
@@ -160,7 +168,9 @@ def verify_clearance_axis(
                 if missing:
                     logger.warning(
                         "Missing scopes for uid=%s: missing=%s, have=%s",
-                        uid, missing, scopes,
+                        uid,
+                        missing,
+                        scopes,
                     )
                     raise HTTPException(
                         status_code=status.HTTP_403_FORBIDDEN,
@@ -172,7 +182,9 @@ def verify_clearance_axis(
             if clearance < min_clearance:
                 logger.warning(
                     "Clearance level insufficient for uid=%s: has=%d, required=%d",
-                    uid, clearance, min_clearance,
+                    uid,
+                    clearance,
+                    min_clearance,
                 )
                 raise HTTPException(
                     status_code=status.HTTP_403_FORBIDDEN,

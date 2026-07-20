@@ -57,6 +57,7 @@ async def legacy_section_websocket(websocket: WebSocket, section_id: str):
 
     try:
         from firebase_admin import auth as firebase_auth
+
         decoded = firebase_auth.verify_id_token(token)
         uid = decoded.get("uid", "")
         user_repo = UserRepository()
@@ -73,7 +74,9 @@ async def legacy_section_websocket(websocket: WebSocket, section_id: str):
         if role != "student":
             await manager.connect(websocket)
             await websocket.close(code=1008, reason=f"Invalid role: {role}")
-            logger.warning("WS(legacy) AUTH FAILED: invalid role=%s for section=%s", role, section_id)
+            logger.warning(
+                "WS(legacy) AUTH FAILED: invalid role=%s for section=%s", role, section_id
+            )
             return
 
         await manager.connect(websocket)
@@ -124,6 +127,7 @@ async def unified_websocket(websocket: WebSocket):
     if ticket:
         try:
             from app.core.redis import redis_client as ws_redis
+
             if ws_redis:
                 raw = await ws_redis.get(f"ws_ticket:{ticket}")
                 if raw:
@@ -157,6 +161,7 @@ async def unified_websocket(websocket: WebSocket):
         try:
             if token_type == "firebase":
                 from firebase_admin import auth as firebase_auth
+
                 decoded = firebase_auth.verify_id_token(token)
                 uid = decoded.get("uid", "")
                 user_repo = UserRepository()
@@ -188,7 +193,9 @@ async def unified_websocket(websocket: WebSocket):
                 if role == "smartboard":
                     if not query_session_id:
                         await websocket.accept()
-                        await websocket.close(code=1008, reason="session_id required for smartboard")
+                        await websocket.close(
+                            code=1008, reason="session_id required for smartboard"
+                        )
                         logger.warning("WS AUTH FAILED: smartboard missing session_id")
                         return
                     if payload.get("sub") != query_session_id:
@@ -248,6 +255,7 @@ async def unified_websocket(websocket: WebSocket):
             board_id = None
             try:
                 from app.core.redis import redis_client as ws_redis
+
                 if ws_redis:
                     auth_raw = await ws_redis.get(f"session_auth:{query_session_id}")
                     if auth_raw:
@@ -260,7 +268,9 @@ async def unified_websocket(websocket: WebSocket):
             manager.join_room(websocket, f"board:{board_room_id}")
             if board_id:
                 manager.join_room(websocket, f"board:{user_id}")
-                logger.info("WS JOINED ROOM: board=%s rooms=board:%s + board:%s", user_id, board_id, user_id)
+                logger.info(
+                    "WS JOINED ROOM: board=%s rooms=board:%s + board:%s", user_id, board_id, user_id
+                )
             else:
                 logger.info("WS JOINED ROOM: board=%s room=board:%s (fallback)", user_id, user_id)
 
@@ -284,23 +294,30 @@ async def unified_websocket(websocket: WebSocket):
                 join_session_id = message.get("session_id")
                 if join_session_id:
                     manager.join_room(websocket, f"attendance:{join_session_id}")
-                    logger.info("WS JOINED ROOM (late): faculty=%s room=attendance:%s", faculty_id, join_session_id)
+                    logger.info(
+                        "WS JOINED ROOM (late): faculty=%s room=attendance:%s",
+                        faculty_id,
+                        join_session_id,
+                    )
                     await _send_faculty_sync(websocket, join_session_id)
 
             elif msg_type == "mark_attendance" and role == "faculty":
                 student_id = message.get("student_id")
                 if not student_id:
-                    await websocket.send_json({
-                        "type": "mark_attendance_ack",
-                        "success": False,
-                        "error": "MISSING_STUDENT_ID",
-                    })
+                    await websocket.send_json(
+                        {
+                            "type": "mark_attendance_ack",
+                            "success": False,
+                            "error": "MISSING_STUDENT_ID",
+                        }
+                    )
                     continue
 
                 try:
                     from app.services.attendance.faculty_manual_service import (
                         FacultyManualAttendanceService,
                     )
+
                     service = FacultyManualAttendanceService()
                     faculty_email = message.get("faculty_email", faculty_id)
                     result = await service.mark_manual(
@@ -309,20 +326,24 @@ async def unified_websocket(websocket: WebSocket):
                         faculty_id=faculty_id,
                         faculty_email=faculty_email,
                     )
-                    await websocket.send_json({
-                        "type": "mark_attendance_ack",
-                        "success": True,
-                        "student_id": student_id,
-                        "data": result,
-                    })
+                    await websocket.send_json(
+                        {
+                            "type": "mark_attendance_ack",
+                            "success": True,
+                            "student_id": student_id,
+                            "data": result,
+                        }
+                    )
                 except Exception as e:
                     logger.warning("Faculty mark failed: %s", e)
-                    await websocket.send_json({
-                        "type": "mark_attendance_ack",
-                        "success": False,
-                        "student_id": student_id,
-                        "error": str(e),
-                    })
+                    await websocket.send_json(
+                        {
+                            "type": "mark_attendance_ack",
+                            "success": False,
+                            "student_id": student_id,
+                            "error": str(e),
+                        }
+                    )
 
             elif msg_type == "state_request" and role == "student":
                 logger.debug("WS: state_request from student %s", user_id)
@@ -364,6 +385,7 @@ async def _resolve_faculty_session(faculty_id: str) -> str | None:
     """
     try:
         from app.core.redis import redis_client
+
         if redis_client:
             active_ids = await redis_client.smembers("active_sessions:ids")
             for sid in active_ids:
@@ -377,14 +399,23 @@ async def _resolve_faculty_session(faculty_id: str) -> str | None:
                             # Validate slot is still current
                             slot_raw = session_data.get(b"slot_id") or session_data.get("slot_id")
                             if slot_raw:
-                                slot_id = slot_raw.decode() if isinstance(slot_raw, bytes) else slot_raw
+                                slot_id = (
+                                    slot_raw.decode() if isinstance(slot_raw, bytes) else slot_raw
+                                )
                                 try:
                                     from app.api.v1.session import _is_slot_current
+
                                     if not await _is_slot_current(slot_id):
-                                        logger.info("WS RESOLVE: skipping stale session %s (slot %s expired)", sid_str, slot_id)
+                                        logger.info(
+                                            "WS RESOLVE: skipping stale session %s (slot %s expired)",
+                                            sid_str,
+                                            slot_id,
+                                        )
                                         continue
                                 except Exception as e:
-                                    logger.debug("WS RESOLVE: slot validation error for %s: %s", sid_str, e)
+                                    logger.debug(
+                                        "WS RESOLVE: slot validation error for %s: %s", sid_str, e
+                                    )
                             return sid_str
     except Exception:
         logger.debug("Redis active session lookup failed for faculty %s", faculty_id)
@@ -394,10 +425,12 @@ async def _resolve_faculty_session(faculty_id: str) -> str | None:
 
 # ── State sync helpers ───────────────────────────────────────────────
 
+
 async def _send_current_session_state(websocket: WebSocket, section_id: str) -> None:
     """Reply to a student's state_request with the current session state."""
     try:
         from app.core.redis import redis_client
+
         if redis_client:
             session_state = await redis_client.get(f"session:state:{section_id}")
             if session_state:
@@ -429,6 +462,7 @@ async def _send_faculty_sync(websocket: WebSocket, session_id: str) -> None:
         total_students = 0
         try:
             from app.core.redis import redis_client
+
             if redis_client:
                 cached = await redis_client.hget(f"session:{session_id}", "expected_count")
                 if cached:
@@ -439,22 +473,31 @@ async def _send_faculty_sync(websocket: WebSocket, session_id: str) -> None:
         present_students = []
         for r in present_records:
             email = await resolve_student_email(r.student_id)
-            present_students.append({
-                "student_id": r.student_id,
-                "student_email": email,
-                "student_name": getattr(r, "student_name", "") or "",
-                "trust_score": getattr(r, "confidence_score", 100) or 100,
-                "marked_by": getattr(r, "device_id", "qr_scan") or "qr_scan",
-            })
+            present_students.append(
+                {
+                    "student_id": r.student_id,
+                    "student_email": email,
+                    "student_name": getattr(r, "student_name", "") or "",
+                    "trust_score": getattr(r, "confidence_score", 100) or 100,
+                    "marked_by": getattr(r, "device_id", "qr_scan") or "qr_scan",
+                }
+            )
 
-        await websocket.send_json({
-            "event": "faculty_sync",
-            "session_id": session_id,
-            "total_present": len(present_students),
-            "total_students": total_students,
-            "present_students": present_students,
-        })
-        logger.info("faculty_sync sent for session %s (%d/%d)", session_id, len(present_students), total_students)
+        await websocket.send_json(
+            {
+                "event": "faculty_sync",
+                "session_id": session_id,
+                "total_present": len(present_students),
+                "total_students": total_students,
+                "present_students": present_students,
+            }
+        )
+        logger.info(
+            "faculty_sync sent for session %s (%d/%d)",
+            session_id,
+            len(present_students),
+            total_students,
+        )
     except Exception as e:
         logger.warning("Faculty sync failed for session %s: %s", session_id, e)
 
@@ -477,6 +520,7 @@ async def _send_board_sync(websocket: WebSocket, session_id: str) -> None:
         total_students = 0
         try:
             from app.core.redis import redis_client
+
             if redis_client:
                 cached = await redis_client.hget(f"session:{session_id}", "expected_count")
                 if cached:
@@ -487,16 +531,19 @@ async def _send_board_sync(websocket: WebSocket, session_id: str) -> None:
         present_students = []
         for r in present_records:
             email = await resolve_student_email(r.student_id)
-            present_students.append({
-                "student_id": r.student_id,
-                "student_email": email,
-                "student_name": getattr(r, "student_name", "") or "",
-                "trust_score": getattr(r, "confidence_score", 100) or 100,
-                "marked_by": getattr(r, "device_id", "qr_scan") or "qr_scan",
-            })
+            present_students.append(
+                {
+                    "student_id": r.student_id,
+                    "student_email": email,
+                    "student_name": getattr(r, "student_name", "") or "",
+                    "trust_score": getattr(r, "confidence_score", 100) or 100,
+                    "marked_by": getattr(r, "device_id", "qr_scan") or "qr_scan",
+                }
+            )
 
         # Fetch authoritative session state + version
         from app.repositories.session_repository import SessionRepository
+
         session = await SessionRepository().find_one(id=session_id)
         state = session.status if session else "ACTIVE"
         version = session.version if session else 0
@@ -510,8 +557,13 @@ async def _send_board_sync(websocket: WebSocket, session_id: str) -> None:
             version=version,
         )
         await websocket.send_json(sync_payload)
-        logger.info("full_state_sync sent to board for session %s (%d present) state=%s v=%d",
-                     session_id, len(present_students), state, version)
+        logger.info(
+            "full_state_sync sent to board for session %s (%d present) state=%s v=%d",
+            session_id,
+            len(present_students),
+            state,
+            version,
+        )
     except Exception as e:
         logger.warning("Board sync failed for session %s: %s", session_id, e)
 
@@ -528,6 +580,7 @@ async def board_websocket(websocket: WebSocket, board_id: str):
 
     try:
         from app.core.redis import redis_client as ws_redis
+
         if not ws_redis:
             await websocket.accept()
             await websocket.close(code=1008, reason="Ticket auth unavailable")
@@ -562,24 +615,39 @@ async def board_websocket(websocket: WebSocket, board_id: str):
         # Track board presence in Redis
         try:
             presence_key = f"presence:board:{board_id}"
-            presence_data = json.dumps({"board_id": board_id, "session_id": session_id or "", "role": role})
+            presence_data = json.dumps(
+                {"board_id": board_id, "session_id": session_id or "", "role": role}
+            )
             await ws_redis.setex(presence_key, 300, presence_data)
         except Exception as e:
             logger.warning("BOARD WS presence set failed: %s", e)
 
         if session_id:
             manager.join_room(websocket, f"attendance:{session_id}")
-            logger.info("BOARD WS JOINED: board=%s rooms=board:%s + attendance:%s", board_id, board_id, session_id)
+            logger.info(
+                "BOARD WS JOINED: board=%s rooms=board:%s + attendance:%s",
+                board_id,
+                board_id,
+                session_id,
+            )
             await _send_board_sync(websocket, session_id)
             # Broadcast board_online to faculty room
             try:
                 from app.repositories.session_repository import SessionRepository
                 from app.services.system.broadcast_helper import build_board_status_payload
+
                 sess = await SessionRepository().find_one(id=session_id)
                 if sess and sess.faculty_id:
-                    payload = build_board_status_payload(board_id=board_id, status="online", session_id=session_id)
+                    payload = build_board_status_payload(
+                        board_id=board_id, status="online", session_id=session_id
+                    )
                     await manager.broadcast_to_faculty(sess.faculty_id, payload)
-                    logger.info("BOARD ONLINE: board=%s -> faculty=%s session=%s", board_id, sess.faculty_id, session_id)
+                    logger.info(
+                        "BOARD ONLINE: board=%s -> faculty=%s session=%s",
+                        board_id,
+                        sess.faculty_id,
+                        session_id,
+                    )
             except Exception as e:
                 logger.warning("BOARD WS online broadcast failed: %s", e)
         else:
@@ -594,13 +662,17 @@ async def board_websocket(websocket: WebSocket, board_id: str):
                     if discovered_session and session_status in ("active", "igniting"):
                         session_id = discovered_session
                         manager.join_room(websocket, f"attendance:{session_id}")
-                        logger.info("BOARD WS AUTO-JOINED: board=%s attendance:%s", board_id, session_id)
+                        logger.info(
+                            "BOARD WS AUTO-JOINED: board=%s attendance:%s", board_id, session_id
+                        )
                         await _send_board_sync(websocket, session_id)
             except Exception as e:
                 logger.warning("BOARD WS auto-join failed for board=%s: %s", board_id, e)
 
             if not session_id:
-                logger.info("BOARD WS JOINED: board=%s room=board:%s (no session)", board_id, board_id)
+                logger.info(
+                    "BOARD WS JOINED: board=%s room=board:%s (no session)", board_id, board_id
+                )
                 await websocket.send_json({"type": "board_connected", "board_id": board_id})
 
         try:
@@ -640,11 +712,19 @@ async def board_websocket(websocket: WebSocket, board_id: str):
                 try:
                     from app.repositories.session_repository import SessionRepository
                     from app.services.system.broadcast_helper import build_board_status_payload
+
                     sess = await SessionRepository().find_one(id=session_id)
                     if sess and sess.faculty_id:
-                        payload = build_board_status_payload(board_id=board_id, status="offline", session_id=session_id)
+                        payload = build_board_status_payload(
+                            board_id=board_id, status="offline", session_id=session_id
+                        )
                         await manager.broadcast_to_faculty(sess.faculty_id, payload)
-                        logger.info("BOARD OFFLINE: board=%s -> faculty=%s session=%s", board_id, sess.faculty_id, session_id)
+                        logger.info(
+                            "BOARD OFFLINE: board=%s -> faculty=%s session=%s",
+                            board_id,
+                            sess.faculty_id,
+                            session_id,
+                        )
                 except Exception as e:
                     logger.warning("BOARD WS offline broadcast failed: %s", e)
         except Exception as e:
@@ -676,23 +756,27 @@ async def _handle_attendance_submit(
     """
     sid = message.get("session_id", session_id)
     if not sid:
-        await websocket.send_json({
-            "type": "attendance_submit_ack",
-            "success": False,
-            "error": "MISSING_SESSION_ID",
-        })
+        await websocket.send_json(
+            {
+                "type": "attendance_submit_ack",
+                "success": False,
+                "error": "MISSING_SESSION_ID",
+            }
+        )
         return
 
     present_ids = message.get("present_emails", message.get("present_students", []))
     absent_ids = message.get("absent_emails", message.get("absent_students", []))
 
     if not isinstance(present_ids, list) or not isinstance(absent_ids, list):
-        await websocket.send_json({
-            "type": "attendance_submit_ack",
-            "success": False,
-            "error": "INVALID_PAYLOAD",
-            "message": "present and absent lists must be arrays",
-        })
+        await websocket.send_json(
+            {
+                "type": "attendance_submit_ack",
+                "success": False,
+                "error": "INVALID_PAYLOAD",
+                "message": "present and absent lists must be arrays",
+            }
+        )
         return
 
     board_id = message.get("board_id", "smartboard")
@@ -707,33 +791,41 @@ async def _handle_attendance_submit(
             board_id=board_id,
         )
 
-        await websocket.send_json({
-            "type": "attendance_submit_ack",
-            "success": True,
-            "session_id": sid,
-            "present": result["present"],
-            "absent": result["absent"],
-        })
+        await websocket.send_json(
+            {
+                "type": "attendance_submit_ack",
+                "success": True,
+                "session_id": sid,
+                "present": result["present"],
+                "absent": result["absent"],
+            }
+        )
 
         logger.info(
             "WS attendance submitted: session=%s present=%d absent=%d",
-            sid, result["present"], result["absent"],
+            sid,
+            result["present"],
+            result["absent"],
         )
 
     except ValueError as e:
         error_code = str(e)
-        await websocket.send_json({
-            "type": "attendance_submit_ack",
-            "success": False,
-            "error": error_code,
-        })
+        await websocket.send_json(
+            {
+                "type": "attendance_submit_ack",
+                "success": False,
+                "error": error_code,
+            }
+        )
     except Exception as e:
         logger.warning("Attendance submit failed: %s", e)
-        await websocket.send_json({
-            "type": "attendance_submit_ack",
-            "success": False,
-            "error": "INTERNAL_ERROR",
-        })
+        await websocket.send_json(
+            {
+                "type": "attendance_submit_ack",
+                "success": False,
+                "error": "INTERNAL_ERROR",
+            }
+        )
 
 
 async def _handle_attendance_save_draft(
@@ -748,23 +840,27 @@ async def _handle_attendance_save_draft(
     """
     sid = message.get("session_id", session_id)
     if not sid:
-        await websocket.send_json({
-            "type": "attendance_save_draft_ack",
-            "success": False,
-            "error": "MISSING_SESSION_ID",
-        })
+        await websocket.send_json(
+            {
+                "type": "attendance_save_draft_ack",
+                "success": False,
+                "error": "MISSING_SESSION_ID",
+            }
+        )
         return
 
     present_ids = message.get("present_emails", message.get("present_students", []))
     absent_ids = message.get("absent_emails", message.get("absent_students", []))
 
     if not isinstance(present_ids, list) or not isinstance(absent_ids, list):
-        await websocket.send_json({
-            "type": "attendance_save_draft_ack",
-            "success": False,
-            "error": "INVALID_PAYLOAD",
-            "message": "present and absent lists must be arrays",
-        })
+        await websocket.send_json(
+            {
+                "type": "attendance_save_draft_ack",
+                "success": False,
+                "error": "INVALID_PAYLOAD",
+                "message": "present and absent lists must be arrays",
+            }
+        )
         return
 
     board_id = message.get("board_id", "smartboard")
@@ -780,33 +876,41 @@ async def _handle_attendance_save_draft(
             finalize=False,
         )
 
-        await websocket.send_json({
-            "type": "attendance_save_draft_ack",
-            "success": True,
-            "session_id": sid,
-            "present": result["present"],
-            "absent": result["absent"],
-        })
+        await websocket.send_json(
+            {
+                "type": "attendance_save_draft_ack",
+                "success": True,
+                "session_id": sid,
+                "present": result["present"],
+                "absent": result["absent"],
+            }
+        )
 
         logger.info(
             "WS attendance draft saved: session=%s present=%d absent=%d",
-            sid, result["present"], result["absent"],
+            sid,
+            result["present"],
+            result["absent"],
         )
 
     except ValueError as e:
         error_code = str(e)
-        await websocket.send_json({
-            "type": "attendance_save_draft_ack",
-            "success": False,
-            "error": error_code,
-        })
+        await websocket.send_json(
+            {
+                "type": "attendance_save_draft_ack",
+                "success": False,
+                "error": error_code,
+            }
+        )
     except Exception as e:
         logger.warning("Attendance save draft failed: %s", e)
-        await websocket.send_json({
-            "type": "attendance_save_draft_ack",
-            "success": False,
-            "error": "INTERNAL_ERROR",
-        })
+        await websocket.send_json(
+            {
+                "type": "attendance_save_draft_ack",
+                "success": False,
+                "error": "INTERNAL_ERROR",
+            }
+        )
 
 
 async def _handle_attendance_tap(
@@ -823,12 +927,14 @@ async def _handle_attendance_tap(
     student_id = message.get("student_id") or message.get("email")
 
     if not sid or not student_id:
-        await websocket.send_json({
-            "type": "attendance_tap_ack",
-            "success": False,
-            "error": "MISSING_FIELDS",
-            "message": "session_id and student_id are required",
-        })
+        await websocket.send_json(
+            {
+                "type": "attendance_tap_ack",
+                "success": False,
+                "error": "MISSING_FIELDS",
+                "message": "session_id and student_id are required",
+            }
+        )
         return
 
     status = message.get("status", "present")
@@ -851,6 +957,7 @@ async def _handle_attendance_tap(
         # Broadcast student_verified for real-time faculty app sync
         try:
             from app.repositories.user_repository import UserRepository
+
             user = await UserRepository().get_by_id(student_id)
             resolved_name = user.name if hasattr(user, "name") and user.name else student_id
         except Exception:
@@ -864,23 +971,27 @@ async def _handle_attendance_tap(
         )
         await manager.broadcast_to_attendance(sid, payload)
 
-        await websocket.send_json({
-            "type": "attendance_tap_ack",
-            "success": True,
-            "student_id": student_id,
-            "status": status,
-        })
+        await websocket.send_json(
+            {
+                "type": "attendance_tap_ack",
+                "success": True,
+                "student_id": student_id,
+                "status": status,
+            }
+        )
 
         logger.debug("Board tap: student=%s session=%s status=%s", student_id, sid, status)
 
     except Exception as e:
         logger.warning("Attendance tap failed for %s: %s", student_id, e)
-        await websocket.send_json({
-            "type": "attendance_tap_ack",
-            "success": False,
-            "student_id": student_id,
-            "error": str(e),
-        })
+        await websocket.send_json(
+            {
+                "type": "attendance_tap_ack",
+                "success": False,
+                "student_id": student_id,
+                "error": str(e),
+            }
+        )
 
 
 async def _handle_update_verified(
@@ -895,23 +1006,25 @@ async def _handle_update_verified(
     from sqlalchemy import select
 
     board_id = authenticated_board_id or message.get("board_id")
-    current_version = str(message.get("current_version") or message.get("target_version") or "unknown")
+    current_version = str(
+        message.get("current_version") or message.get("target_version") or "unknown"
+    )
     previous_version = message.get("previous_version")
     verified_at = datetime.now(UTC)
 
     if not board_id:
-        await websocket.send_json({
-            "type": "UPDATE_VERIFIED_ACK",
-            "success": False,
-            "error": "MISSING_BOARD_ID",
-        })
+        await websocket.send_json(
+            {
+                "type": "UPDATE_VERIFIED_ACK",
+                "success": False,
+                "error": "MISSING_BOARD_ID",
+            }
+        )
         return
 
     factory = get_session_factory()
     async with factory() as db:
-        result = await db.execute(
-            select(BoardProfile).where(BoardProfile.user_id == board_id)
-        )
+        result = await db.execute(select(BoardProfile).where(BoardProfile.user_id == board_id))
         profile = result.scalar_one_or_none()
         if profile:
             profile.app_version = current_version[:20]
@@ -920,15 +1033,17 @@ async def _handle_update_verified(
             profile.last_heartbeat_at = verified_at
             profile.updated_at = verified_at.replace(tzinfo=None)
 
-        db.add(BoardUpdateLog(
-            board_id=board_id,
-            current_version=current_version[:20],
-            previous_version=str(previous_version)[:20] if previous_version else None,
-            status="verified",
-            stable_startups=1,
-            rollback_count=0,
-            recorded_at=verified_at,
-        ))
+        db.add(
+            BoardUpdateLog(
+                board_id=board_id,
+                current_version=current_version[:20],
+                previous_version=str(previous_version)[:20] if previous_version else None,
+                status="verified",
+                stable_startups=1,
+                rollback_count=0,
+                recorded_at=verified_at,
+            )
+        )
         await db.commit()
 
     payload = {
@@ -941,14 +1056,21 @@ async def _handle_update_verified(
         "status": "verified",
     }
     await manager.broadcast_to_global("admin_heatmap", payload)
-    await websocket.send_json({
-        "type": "UPDATE_VERIFIED_ACK",
-        "success": True,
-        "board_id": board_id,
-        "current_version": current_version,
-        "verified_at": verified_at.isoformat(),
-    })
-    logger.info("UPDATE_VERIFIED board=%s version=%s previous=%s", board_id, current_version, previous_version)
+    await websocket.send_json(
+        {
+            "type": "UPDATE_VERIFIED_ACK",
+            "success": True,
+            "board_id": board_id,
+            "current_version": current_version,
+            "verified_at": verified_at.isoformat(),
+        }
+    )
+    logger.info(
+        "UPDATE_VERIFIED board=%s version=%s previous=%s",
+        board_id,
+        current_version,
+        previous_version,
+    )
 
 
 @router.websocket("/api/v1/websocket/session/{session_id}")

@@ -50,6 +50,7 @@ async def invalidate_resource_cache(target_date: DateType | None = None) -> None
             logger.info("Invalidated resource cache for %s", target_date)
         else:
             from datetime import datetime, timezone
+
             today = datetime.now(timezone.utc).date()
             await redis_client.delete(_key(today.isoformat()))
             logger.info("Invalidated today's resource cache")

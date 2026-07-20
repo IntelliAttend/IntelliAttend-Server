@@ -23,11 +23,13 @@ router = APIRouter(prefix="/v2/admin/smartboards", tags=["Admin: SmartBoards"])
 @router.post("/{board_id}/trigger-update")
 async def trigger_board_update(
     board_id: str,
-    ctx: ClearanceContext = Depends(verify_clearance_axis(
-        required_axis=["infra", "academic"],
-        required_scopes=["smartboards:write"],
-        min_clearance=2,
-    )),
+    ctx: ClearanceContext = Depends(
+        verify_clearance_axis(
+            required_axis=["infra", "academic"],
+            required_scopes=["smartboards:write"],
+            min_clearance=2,
+        )
+    ),
 ):
     """Force-push the current staged update to a specific SmartBoard immediately.
 
@@ -66,16 +68,23 @@ async def trigger_board_update(
     ws_result = {"subscriber_count": 0, "method": "no_subscribers"}
     try:
         from app.services.system.websocket_manager import manager
-        ws_result = await manager.broadcast_to_board(board_id, {
-            "type": "update_available",
-            "manifest": board_override,
-        })
+
+        ws_result = await manager.broadcast_to_board(
+            board_id,
+            {
+                "type": "update_available",
+                "manifest": board_override,
+            },
+        )
     except Exception as e:
         logger.warning("WS broadcast failed for board=%s: %s", board_id, e)
 
     logger.info(
         "Update trigger-pushed to board=%s by admin=%s (version=%s) ws=%s",
-        board_id, ctx.uid, manifest.get("minimum_version"), ws_result.get("method"),
+        board_id,
+        ctx.uid,
+        manifest.get("minimum_version"),
+        ws_result.get("method"),
     )
 
     return {
@@ -89,11 +98,13 @@ async def trigger_board_update(
 
 @router.post("/push-update-all")
 async def push_update_all(
-    ctx: ClearanceContext = Depends(verify_clearance_axis(
-        required_axis=["infra", "academic"],
-        required_scopes=["smartboards:write"],
-        min_clearance=2,
-    )),
+    ctx: ClearanceContext = Depends(
+        verify_clearance_axis(
+            required_axis=["infra", "academic"],
+            required_scopes=["smartboards:write"],
+            min_clearance=2,
+        )
+    ),
 ):
     """Push the current staged update to ALL active SmartBoards immediately.
 
@@ -141,10 +152,13 @@ async def push_update_all(
 
             targeted_count += 1
 
-            ws_result = await manager.broadcast_to_board(bid, {
-                "type": "update_available",
-                "manifest": board_override,
-            })
+            ws_result = await manager.broadcast_to_board(
+                bid,
+                {
+                    "type": "update_available",
+                    "manifest": board_override,
+                },
+            )
             if ws_result.get("subscriber_count", 0) > 0:
                 ws_delivered_count += 1
         except Exception as e:
@@ -153,7 +167,11 @@ async def push_update_all(
 
     logger.info(
         "Update push-all by admin=%s: version=%s targeted=%d ws=%d errors=%d",
-        ctx.uid, manifest.get("minimum_version"), targeted_count, ws_delivered_count, errors,
+        ctx.uid,
+        manifest.get("minimum_version"),
+        targeted_count,
+        ws_delivered_count,
+        errors,
     )
 
     return {
@@ -169,11 +187,13 @@ async def push_update_all(
 @router.get("", response_model=list[SmartBoardResponse])
 async def list_smartboards(
     building: str | None = None,
-    ctx: ClearanceContext = Depends(verify_clearance_axis(
-        required_axis=["infra", "academic"],
-        required_scopes=["smartboards:read"],
-        min_clearance=1,
-    )),
+    ctx: ClearanceContext = Depends(
+        verify_clearance_axis(
+            required_axis=["infra", "academic"],
+            required_scopes=["smartboards:read"],
+            min_clearance=1,
+        )
+    ),
 ):
     boards = await BoardAdminService.list_boards()
     if building:
@@ -229,11 +249,13 @@ async def list_smartboards(
 @router.post("/provision", status_code=status.HTTP_201_CREATED)
 async def provision_smartboard(
     body: ProvisionSmartBoardRequest,
-    ctx: ClearanceContext = Depends(verify_clearance_axis(
-        required_axis=["infra", "academic"],
-        required_scopes=["smartboards:write"],
-        min_clearance=2,
-    )),
+    ctx: ClearanceContext = Depends(
+        verify_clearance_axis(
+            required_axis=["infra", "academic"],
+            required_scopes=["smartboards:write"],
+            min_clearance=2,
+        )
+    ),
 ):
     """Provision a new SmartBoard: creates Firebase user + DB records.
 
@@ -258,11 +280,13 @@ async def provision_smartboard(
 @router.get("/{board_id}", response_model=SmartBoardResponse)
 async def get_smartboard(
     board_id: str,
-    ctx: ClearanceContext = Depends(verify_clearance_axis(
-        required_axis=["infra", "academic"],
-        required_scopes=["smartboards:read"],
-        min_clearance=1,
-    )),
+    ctx: ClearanceContext = Depends(
+        verify_clearance_axis(
+            required_axis=["infra", "academic"],
+            required_scopes=["smartboards:read"],
+            min_clearance=1,
+        )
+    ),
 ):
     board = await BoardAdminService.get_board(board_id)
     if not board:
@@ -301,17 +325,21 @@ async def get_smartboard(
 async def reassign_board(
     board_id: str,
     body: ReassignBoardRequest,
-    ctx: ClearanceContext = Depends(verify_clearance_axis(
-        required_axis=["infra", "academic"],
-        required_scopes=["smartboards:write"],
-        min_clearance=2,
-    )),
+    ctx: ClearanceContext = Depends(
+        verify_clearance_axis(
+            required_axis=["infra", "academic"],
+            required_scopes=["smartboards:write"],
+            min_clearance=2,
+        )
+    ),
 ):
     """Reassign a SmartBoard to a different room."""
     try:
         result = await BoardAdminService.assign_room(board_id, body.room_id)
         if not result:
-            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="SmartBoard not found")
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND, detail="SmartBoard not found"
+            )
         return {"success": True, "board": result}
     except ValueError as e:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e))
@@ -320,11 +348,13 @@ async def reassign_board(
 @router.get("/{board_id}/update-history", response_model=BoardUpdateHistoryResponse)
 async def get_smartboard_update_history(
     board_id: str,
-    ctx: ClearanceContext = Depends(verify_clearance_axis(
-        required_axis=["infra", "academic"],
-        required_scopes=["smartboards:read"],
-        min_clearance=1,
-    )),
+    ctx: ClearanceContext = Depends(
+        verify_clearance_axis(
+            required_axis=["infra", "academic"],
+            required_scopes=["smartboards:read"],
+            min_clearance=1,
+        )
+    ),
 ):
     """Return full update history for a SmartBoard."""
     entries = await BoardAdminService.get_board_update_history(board_id)
@@ -334,11 +364,13 @@ async def get_smartboard_update_history(
 @router.post("/notify")
 async def notify_smartboards(
     body: SmartBoardNotifyRequest,
-    ctx: ClearanceContext = Depends(verify_clearance_axis(
-        required_axis=["infra", "academic"],
-        required_scopes=["smartboards:write"],
-        min_clearance=2,
-    )),
+    ctx: ClearanceContext = Depends(
+        verify_clearance_axis(
+            required_axis=["infra", "academic"],
+            required_scopes=["smartboards:write"],
+            min_clearance=2,
+        )
+    ),
 ):
     from app.schemas.board_notification_schema import BoardNotificationCreate
     from app.services.board.board_notification_service import BoardNotificationService
@@ -349,12 +381,16 @@ async def notify_smartboards(
         target_ids = [b["board_id"] for b in boards if b.get("is_active") is not False]
     elif body.target_type == "building":
         target_ids = [
-            b["board_id"] for b in boards
+            b["board_id"]
+            for b in boards
             if b.get("building") == body.target_value and b.get("is_active") is not False
         ]
     elif body.target_type == "board_ids":
         if not body.target_value or not isinstance(body.target_value, list):
-            raise HTTPException(status_code=400, detail="target_value must be a list of board_ids for board_ids target type")
+            raise HTTPException(
+                status_code=400,
+                detail="target_value must be a list of board_ids for board_ids target type",
+            )
         target_ids = body.target_value
     else:
         raise HTTPException(status_code=400, detail=f"Unknown target_type: {body.target_type}")
@@ -402,11 +438,13 @@ async def notify_smartboards(
 async def send_board_command(
     board_id: str,
     body: BoardCommandRequest,
-    ctx: ClearanceContext = Depends(verify_clearance_axis(
-        required_axis=["infra", "academic"],
-        required_scopes=["smartboards:write"],
-        min_clearance=2,
-    )),
+    ctx: ClearanceContext = Depends(
+        verify_clearance_axis(
+            required_axis=["infra", "academic"],
+            required_scopes=["smartboards:write"],
+            min_clearance=2,
+        )
+    ),
 ):
     """Send a system command (shutdown / restart / cancel_shutdown) to a SmartBoard."""
     from uuid import uuid4
@@ -416,7 +454,10 @@ async def send_board_command(
 
     valid_commands = {"shutdown", "restart", "cancel_shutdown"}
     if body.command not in valid_commands:
-        raise HTTPException(status_code=400, detail=f"Invalid command: {body.command}. Must be one of: {', '.join(sorted(valid_commands))}")
+        raise HTTPException(
+            status_code=400,
+            detail=f"Invalid command: {body.command}. Must be one of: {', '.join(sorted(valid_commands))}",
+        )
 
     command_id = str(uuid4())
     ws_payload = build_system_command_payload(
@@ -433,6 +474,7 @@ async def send_board_command(
     if not ws_delivered:
         try:
             from app.core.redis import redis_client
+
             if redis_client:
                 presence = await redis_client.get(f"presence:board:{board_id}")
                 ws_delivered = presence is not None
@@ -441,7 +483,12 @@ async def send_board_command(
 
     logger.info(
         "Board command %s sent to board=%s (cmd=%s delay=%ds) by admin=%s ws=%s",
-        command_id[:8], board_id, body.command, body.delay_seconds, ctx.uid, ws_delivered,
+        command_id[:8],
+        board_id,
+        body.command,
+        body.delay_seconds,
+        ctx.uid,
+        ws_delivered,
     )
 
     return {

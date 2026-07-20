@@ -1,6 +1,7 @@
 """
 Attendance models — sessions, records, summary
 """
+
 from datetime import datetime, timezone
 
 from sqlalchemy import JSON, BigInteger, ForeignKey, Index, String, Text, UniqueConstraint
@@ -13,11 +14,21 @@ class AttendanceSession(Base):
     __tablename__ = "attendance_sessions"
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True)
-    institution_id: Mapped[str] = mapped_column(String(20), ForeignKey("institutions.id", ondelete="CASCADE"), nullable=True)
-    course_code: Mapped[str] = mapped_column(String(20), ForeignKey("courses.code", ondelete="RESTRICT"), nullable=False)
-    section_id: Mapped[str] = mapped_column(String(50), ForeignKey("sections.id", ondelete="RESTRICT"), nullable=False)
-    faculty_id: Mapped[str] = mapped_column(String(128), ForeignKey("users.id", ondelete="RESTRICT"), nullable=False)
-    room_id: Mapped[str] = mapped_column(String(50), ForeignKey("rooms.id", ondelete="SET NULL"), nullable=True)
+    institution_id: Mapped[str] = mapped_column(
+        String(20), ForeignKey("institutions.id", ondelete="CASCADE"), nullable=True
+    )
+    course_code: Mapped[str] = mapped_column(
+        String(20), ForeignKey("courses.code", ondelete="RESTRICT"), nullable=False
+    )
+    section_id: Mapped[str] = mapped_column(
+        String(50), ForeignKey("sections.id", ondelete="RESTRICT"), nullable=False
+    )
+    faculty_id: Mapped[str] = mapped_column(
+        String(128), ForeignKey("users.id", ondelete="RESTRICT"), nullable=False
+    )
+    room_id: Mapped[str] = mapped_column(
+        String(50), ForeignKey("rooms.id", ondelete="SET NULL"), nullable=True
+    )
     slot_id: Mapped[int] = mapped_column(nullable=True)
     session_type: Mapped[str] = mapped_column(String(20), nullable=False, default="regular")
     status: Mapped[str] = mapped_column(String(20), nullable=False, default="scheduled")
@@ -28,9 +39,13 @@ class AttendanceSession(Base):
     started_at: Mapped[datetime] = mapped_column(nullable=True)
     ended_at: Mapped[datetime] = mapped_column(nullable=True)
     submitted_at: Mapped[datetime] = mapped_column(nullable=True)
-    created_at: Mapped[datetime] = mapped_column(nullable=False, default=lambda: datetime.now(timezone.utc).replace(tzinfo=None))
+    created_at: Mapped[datetime] = mapped_column(
+        nullable=False, default=lambda: datetime.now(timezone.utc).replace(tzinfo=None)
+    )
     version: Mapped[int] = mapped_column(nullable=False, default=0)
-    updated_at: Mapped[datetime] = mapped_column(nullable=False, default=lambda: datetime.now(timezone.utc).replace(tzinfo=None))
+    updated_at: Mapped[datetime] = mapped_column(
+        nullable=False, default=lambda: datetime.now(timezone.utc).replace(tzinfo=None)
+    )
 
     # Hot-path indexes: session lookups filter on these column pairs on every
     # student tap / board hydration; without them each lookup is a full table
@@ -47,15 +62,23 @@ class AttendanceRecord(Base):
     __tablename__ = "attendance_records"
 
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
-    session_id: Mapped[str] = mapped_column(String(36), ForeignKey("attendance_sessions.id", ondelete="RESTRICT"), nullable=False)
-    student_id: Mapped[str] = mapped_column(String(128), ForeignKey("users.id", ondelete="RESTRICT"), nullable=False)
+    session_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("attendance_sessions.id", ondelete="RESTRICT"), nullable=False
+    )
+    student_id: Mapped[str] = mapped_column(
+        String(128), ForeignKey("users.id", ondelete="RESTRICT"), nullable=False
+    )
     status: Mapped[str] = mapped_column(String(20), nullable=False, default="present")
     confidence_score: Mapped[float] = mapped_column(nullable=True, default=1.0)
     device_id: Mapped[str] = mapped_column(String(100), nullable=True)
     ip_address: Mapped[str] = mapped_column(String(45), nullable=True)
     user_agent: Mapped[str] = mapped_column(Text, nullable=True)
-    scanned_at: Mapped[datetime] = mapped_column(nullable=False, default=lambda: datetime.now(timezone.utc).replace(tzinfo=None))
-    created_at: Mapped[datetime] = mapped_column(nullable=False, default=lambda: datetime.now(timezone.utc).replace(tzinfo=None))
+    scanned_at: Mapped[datetime] = mapped_column(
+        nullable=False, default=lambda: datetime.now(timezone.utc).replace(tzinfo=None)
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        nullable=False, default=lambda: datetime.now(timezone.utc).replace(tzinfo=None)
+    )
 
     __table_args__ = (
         UniqueConstraint("session_id", "student_id", name="uq_attendance_records_session_student"),
@@ -68,19 +91,31 @@ class AttendanceSummary(Base):
     __tablename__ = "attendance_summary"
 
     id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
-    student_id: Mapped[str] = mapped_column(String(128), ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
-    course_code: Mapped[str] = mapped_column(String(20), ForeignKey("courses.code", ondelete="RESTRICT"), nullable=False)
-    section_id: Mapped[str] = mapped_column(String(50), ForeignKey("sections.id", ondelete="RESTRICT"), nullable=False)
+    student_id: Mapped[str] = mapped_column(
+        String(128), ForeignKey("users.id", ondelete="CASCADE"), nullable=False
+    )
+    course_code: Mapped[str] = mapped_column(
+        String(20), ForeignKey("courses.code", ondelete="RESTRICT"), nullable=False
+    )
+    section_id: Mapped[str] = mapped_column(
+        String(50), ForeignKey("sections.id", ondelete="RESTRICT"), nullable=False
+    )
     total_sessions: Mapped[int] = mapped_column(nullable=False, default=0)
     attended_sessions: Mapped[int] = mapped_column(nullable=False, default=0)
     attendance_percentage: Mapped[float] = mapped_column(nullable=False, default=0.0)
     academic_year: Mapped[str] = mapped_column(String(9), nullable=False)
     semester: Mapped[str] = mapped_column(String(20), nullable=False)
-    updated_at: Mapped[datetime] = mapped_column(nullable=False, default=lambda: datetime.now(timezone.utc).replace(tzinfo=None))
-
-    __table_args__ = (
-        UniqueConstraint("student_id", "course_code", "section_id", "academic_year", "semester", name="uq_attendance_summary"),
+    updated_at: Mapped[datetime] = mapped_column(
+        nullable=False, default=lambda: datetime.now(timezone.utc).replace(tzinfo=None)
     )
 
-
-
+    __table_args__ = (
+        UniqueConstraint(
+            "student_id",
+            "course_code",
+            "section_id",
+            "academic_year",
+            "semester",
+            name="uq_attendance_summary",
+        ),
+    )

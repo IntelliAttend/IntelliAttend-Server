@@ -17,7 +17,6 @@ def _resolve_room(user_id: str, role: str) -> str:
 
 
 class WebSocketDispatchService:
-
     @staticmethod
     async def dispatch_to_user(
         user_id: str,
@@ -50,7 +49,9 @@ class WebSocketDispatchService:
         )
         try:
             await manager.broadcast_to_room(room, payload)
-            logger.debug("WS dispatched to %s for user=%s (display_mode=%s)", room, user_id, display_mode)
+            logger.debug(
+                "WS dispatched to %s for user=%s (display_mode=%s)", room, user_id, display_mode
+            )
         except Exception as e:
             logger.warning("WS dispatch failed for %s: %s", room, e)
 

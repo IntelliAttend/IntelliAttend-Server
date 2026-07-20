@@ -5,6 +5,7 @@ Services were refactored into subdirectories (auth/, academic/, security/, etc.)
 but many files still use old import paths like `from app.services.xxx import YYY`.
 This module patches sys.modules to redirect old paths to new locations.
 """
+
 import importlib
 import sys
 
@@ -33,6 +34,7 @@ _REDIRECTS = {
     "app.services.device_service": "app.services.infra.device_service",
 }
 
+
 def _apply_redirects():
     for old_name, new_name in _REDIRECTS.items():
         if old_name not in sys.modules:
@@ -41,5 +43,6 @@ def _apply_redirects():
                 sys.modules[old_name] = new_mod
             except ImportError:
                 pass  # Will fail naturally at import time
+
 
 _apply_redirects()

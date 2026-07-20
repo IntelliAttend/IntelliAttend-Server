@@ -95,8 +95,12 @@ class SessionRepository(BaseRepository):
         from app.models.attendance_session import AttendanceRecord
 
         async with self.session_factory() as session:
-            stmt = select(func.count()).select_from(AttendanceRecord).where(
-                AttendanceRecord.session_id == session_id,
+            stmt = (
+                select(func.count())
+                .select_from(AttendanceRecord)
+                .where(
+                    AttendanceRecord.session_id == session_id,
+                )
             )
             result = await session.execute(stmt)
             return result.scalar() or 0
@@ -106,11 +110,15 @@ class SessionRepository(BaseRepository):
         from sqlalchemy import func, select, text
 
         async with self.session_factory() as session:
-            stmt = select(func.count()).select_from(
-                text("enrollments")
-            ).where(
-                text("enrollments.section_id = (SELECT section_id FROM attendance_sessions WHERE id = :sid)"),
-                text("enrollments.status = 'active'"),
+            stmt = (
+                select(func.count())
+                .select_from(text("enrollments"))
+                .where(
+                    text(
+                        "enrollments.section_id = (SELECT section_id FROM attendance_sessions WHERE id = :sid)"
+                    ),
+                    text("enrollments.status = 'active'"),
+                )
             )
             result = await session.execute(stmt, {"sid": session_id})
             return result.scalar() or 0
@@ -122,10 +130,14 @@ class ActiveSessionRepository(BaseRepository):
     model_class = AttendanceSession
 
     async def get_active_sessions(self) -> list[AttendanceSession]:
-        return await self.find_many(status=SessionStatus.ACTIVE, order_by="created_at", descending=True)
+        return await self.find_many(
+            status=SessionStatus.ACTIVE, order_by="created_at", descending=True
+        )
 
     async def get_live_session(self, session_id: str) -> AttendanceSession | None:
         return await self.get_by_id(session_id)
 
     async def expire_session(self, session_id: str) -> None:
-        await self.update(session_id, {"status": SessionStatus.CLOSED, "endedAt": datetime.now(timezone.utc)})
+        await self.update(
+            session_id, {"status": SessionStatus.CLOSED, "endedAt": datetime.now(timezone.utc)}
+        )

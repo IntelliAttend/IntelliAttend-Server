@@ -29,7 +29,8 @@ def _env_default_flags() -> dict[str, Any]:
         "enable_documents": os.environ.get("ENABLE_DOCUMENTS", "true").lower() == "true",
         "enable_notifications": os.environ.get("ENABLE_NOTIFICATIONS", "true").lower() == "true",
         "enable_workspace": os.environ.get("ENABLE_WORKSPACE", "true").lower() == "true",
-        "enable_video_background": os.environ.get("ENABLE_VIDEO_BACKGROUND", "false").lower() == "true",
+        "enable_video_background": os.environ.get("ENABLE_VIDEO_BACKGROUND", "false").lower()
+        == "true",
         "kiosk_mode": "fullscreen",
         "qr_rotation_interval_ms": int(os.environ.get("QR_ROTATION_INTERVAL_MS", "5000")),
         "session_window_seconds": int(os.environ.get("SESSION_WINDOW_SECONDS", "300")),
@@ -65,7 +66,6 @@ def _build_force_update_from_env() -> dict[str, Any] | None:
 
 
 class BoardConfigService:
-
     @staticmethod
     async def resolve_config(
         board_id: str,
@@ -149,9 +149,7 @@ class BoardConfigService:
                 for cfg in configs:
                     if cfg.config_version > result["config_version"]:
                         result["config_version"] = cfg.config_version
-                        result["issued_at"] = (
-                            cfg.updated_at.isoformat() if cfg.updated_at else now
-                        )
+                        result["issued_at"] = cfg.updated_at.isoformat() if cfg.updated_at else now
                     if cfg.flags:
                         merged = dict(base_flags)
                         merged.update(cfg.flags)
@@ -178,9 +176,7 @@ class BoardConfigService:
     ) -> BoardConfig:
         factory = get_session_factory()
         async with factory() as session:
-            max_ver = await session.scalar(
-                select(func.max(BoardConfig.config_version))
-            )
+            max_ver = await session.scalar(select(func.max(BoardConfig.config_version)))
             config = BoardConfig(
                 board_id=board_id,
                 institution_id=institution_id,
@@ -217,9 +213,7 @@ class BoardConfigService:
     ) -> BoardConfig:
         factory = get_session_factory()
         async with factory() as session:
-            max_ver = await session.scalar(
-                select(func.max(BoardConfig.config_version))
-            )
+            max_ver = await session.scalar(select(func.max(BoardConfig.config_version)))
             config = BoardConfig(
                 board_id=board_id,
                 institution_id=institution_id,
@@ -265,13 +259,10 @@ class BoardConfigService:
                 .subquery()
             )
 
-            stmt = (
-                select(BoardUpdateLog)
-                .join(
-                    latest_per_board,
-                    (BoardUpdateLog.board_id == latest_per_board.c.board_id)
-                    & (BoardUpdateLog.recorded_at == latest_per_board.c.max_ts),
-                )
+            stmt = select(BoardUpdateLog).join(
+                latest_per_board,
+                (BoardUpdateLog.board_id == latest_per_board.c.board_id)
+                & (BoardUpdateLog.recorded_at == latest_per_board.c.max_ts),
             )
             rows = (await session.execute(stmt)).scalars().all()
 

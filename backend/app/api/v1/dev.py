@@ -26,6 +26,7 @@ async def _fetch_user_state(email: str) -> dict:
     state = {"email": email}
     try:
         from firebase_admin import auth as firebase_auth
+
         fb = firebase_auth.get_user_by_email(email)
         state["firebase_auth"] = {"uid": fb.uid, "exists": True}
     except Exception:
@@ -56,7 +57,10 @@ async def dev_reset_user(identifier: str = Body(...), password: str = Body("1234
     _dev_only()
     raise HTTPException(
         status_code=status.HTTP_501_NOT_IMPLEMENTED,
-        detail={"error": "not_implemented", "message": "This endpoint has not been migrated to PostgreSQL yet"},
+        detail={
+            "error": "not_implemented",
+            "message": "This endpoint has not been migrated to PostgreSQL yet",
+        },
     )
 
 
@@ -69,6 +73,7 @@ async def otp_watch_events(limit: int = 50):
 @router.get("/otp/stream")
 async def otp_watch_stream(request: Request):
     _dev_only()
+
     async def event_stream():
         q = subscribe()
         try:
@@ -88,7 +93,11 @@ async def otp_watch_stream(request: Request):
     return StreamingResponse(
         event_stream(),
         media_type="text/event-stream",
-        headers={"Cache-Control": "no-cache", "Connection": "keep-alive", "X-Accel-Buffering": "no"},
+        headers={
+            "Cache-Control": "no-cache",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no",
+        },
     )
 
 

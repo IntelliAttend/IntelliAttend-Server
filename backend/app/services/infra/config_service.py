@@ -2,6 +2,7 @@ import logging
 
 logger = logging.getLogger(__name__)
 
+
 class ConfigService:
     @staticmethod
     async def resolve_tenant_id(faculty_id: str) -> str:
@@ -18,9 +19,4 @@ class ConfigService:
     async def get_institution_config(tenant_id: str) -> dict | None:
         """Fetch institution scheduling configuration."""
         # Return default configuration with scheduling buffers
-        return {
-            "scheduling": {
-                "window_pre_min": 10,
-                "window_post_min": 90
-            }
-        }
+        return {"scheduling": {"window_pre_min": 10, "window_post_min": 90}}

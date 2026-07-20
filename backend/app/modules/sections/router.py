@@ -15,10 +15,12 @@ router = APIRouter(prefix="/v2/admin/sections", tags=["Admin: Sections"])
 async def list_sections(
     academic_year: str | None = Query(None),
     semester: str | None = Query(None),
-    ctx: ClearanceContext = Depends(verify_clearance_axis(
-        required_axis=["academic", "infra", "faculty", "student"],
-        min_clearance=1,
-    )),
+    ctx: ClearanceContext = Depends(
+        verify_clearance_axis(
+            required_axis=["academic", "infra", "faculty", "student"],
+            min_clearance=1,
+        )
+    ),
 ):
     return await SectionService.list_sections(academic_year=academic_year, semester=semester)
 
@@ -26,11 +28,13 @@ async def list_sections(
 @router.post("", status_code=status.HTTP_201_CREATED)
 async def create_section(
     body: CreateSectionRequest,
-    ctx: ClearanceContext = Depends(verify_clearance_axis(
-        required_axis=["academic", "infra"],
-        required_scopes=["timetable:write"],
-        min_clearance=2,
-    )),
+    ctx: ClearanceContext = Depends(
+        verify_clearance_axis(
+            required_axis=["academic", "infra"],
+            required_scopes=["timetable:write"],
+            min_clearance=2,
+        )
+    ),
 ):
     try:
         result = await SectionService.create_section(body.model_dump())
@@ -48,11 +52,13 @@ async def create_section(
 async def update_section(
     section_id: str,
     body: UpdateSectionRequest,
-    ctx: ClearanceContext = Depends(verify_clearance_axis(
-        required_axis=["academic", "infra"],
-        required_scopes=["timetable:write"],
-        min_clearance=2,
-    )),
+    ctx: ClearanceContext = Depends(
+        verify_clearance_axis(
+            required_axis=["academic", "infra"],
+            required_scopes=["timetable:write"],
+            min_clearance=2,
+        )
+    ),
 ):
     try:
         await SectionService.update_section(section_id, body.model_dump(exclude_none=True))
@@ -66,11 +72,13 @@ async def update_section(
 @router.delete("/{section_id}")
 async def delete_section(
     section_id: str,
-    ctx: ClearanceContext = Depends(verify_clearance_axis(
-        required_axis=["academic", "infra"],
-        required_scopes=["timetable:write"],
-        min_clearance=2,
-    )),
+    ctx: ClearanceContext = Depends(
+        verify_clearance_axis(
+            required_axis=["academic", "infra"],
+            required_scopes=["timetable:write"],
+            min_clearance=2,
+        )
+    ),
 ):
     try:
         await SectionService.delete_section(section_id)

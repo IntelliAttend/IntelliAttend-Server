@@ -15,9 +15,7 @@ class BoardUpdateLog(Base):
     )
     current_version: Mapped[str] = mapped_column(String(20), nullable=False)
     previous_version: Mapped[str | None] = mapped_column(String(20), nullable=True)
-    status: Mapped[str] = mapped_column(
-        String(20), nullable=False, default="completed"
-    )
+    status: Mapped[str] = mapped_column(String(20), nullable=False, default="completed")
     stable_startups: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     rollback_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     recorded_at: Mapped[datetime] = mapped_column(

@@ -136,7 +136,11 @@ async def list_notifications(
     total_result = await db_session.execute(count_stmt)
     total = total_result.scalar() or 0
 
-    stmt = stmt.order_by(NotificationMaster.created_at.desc()).offset((page - 1) * per_page).limit(per_page)
+    stmt = (
+        stmt.order_by(NotificationMaster.created_at.desc())
+        .offset((page - 1) * per_page)
+        .limit(per_page)
+    )
     result = await db_session.execute(stmt)
     notifications = list(result.scalars().all())
 
@@ -167,9 +171,15 @@ async def get_notification(
 
     delivery_stmt = select(
         func.count(NotificationDelivery.id).label("total"),
-        func.count(NotificationDelivery.id).filter(NotificationDelivery.read == True).label("read_count"),
-        func.count(NotificationDelivery.id).filter(NotificationDelivery.acknowledged == True).label("ack_count"),
-        func.count(NotificationDelivery.id).filter(NotificationDelivery.dismissed == True).label("dismiss_count"),
+        func.count(NotificationDelivery.id)
+        .filter(NotificationDelivery.read == True)
+        .label("read_count"),
+        func.count(NotificationDelivery.id)
+        .filter(NotificationDelivery.acknowledged == True)
+        .label("ack_count"),
+        func.count(NotificationDelivery.id)
+        .filter(NotificationDelivery.dismissed == True)
+        .label("dismiss_count"),
     ).where(NotificationDelivery.notification_id == notification_id)
 
     delivery_result = await db_session.execute(delivery_stmt)
@@ -381,9 +391,27 @@ async def get_preferences(
     if not prefs:
         institution_id = await _get_institution_id(current_user.id, db_session)
         defaults = [
-            NotificationPreference(user_id=current_user.id, institution_id=institution_id, channel="ws", priority_min="P3", enabled=True),
-            NotificationPreference(user_id=current_user.id, institution_id=institution_id, channel="fcm", priority_min="P2", enabled=True),
-            NotificationPreference(user_id=current_user.id, institution_id=institution_id, channel="email", priority_min="P2", enabled=True),
+            NotificationPreference(
+                user_id=current_user.id,
+                institution_id=institution_id,
+                channel="ws",
+                priority_min="P3",
+                enabled=True,
+            ),
+            NotificationPreference(
+                user_id=current_user.id,
+                institution_id=institution_id,
+                channel="fcm",
+                priority_min="P2",
+                enabled=True,
+            ),
+            NotificationPreference(
+                user_id=current_user.id,
+                institution_id=institution_id,
+                channel="email",
+                priority_min="P2",
+                enabled=True,
+            ),
         ]
         for p in defaults:
             db_session.add(p)

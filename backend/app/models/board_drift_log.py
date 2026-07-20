@@ -10,7 +10,9 @@ class BoardDriftLog(Base):
     __tablename__ = "board_drift_logs"
 
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
-    board_id: Mapped[str] = mapped_column(String(128), ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    board_id: Mapped[str] = mapped_column(
+        String(128), ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
+    )
     room_id: Mapped[str] = mapped_column(String(50), nullable=True, index=True)
     server_received_at_ms: Mapped[int] = mapped_column(BigInteger, nullable=False)
     board_timestamp_ms: Mapped[int] = mapped_column(BigInteger, nullable=False)

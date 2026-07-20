@@ -10,6 +10,7 @@ from pydantic import BaseModel, Field
 
 class BoardRegisterRequest(BaseModel):
     """SmartBoard registration with OTP verification"""
+
     fingerprint: str = Field(..., description="Hardware fingerprint (SHA-256)")
     hardware_fingerprint: Optional[str] = Field(None, description="Legacy alias for fingerprint")
     otp: str = Field(..., description="One-time PIN from IT Admin")
@@ -20,6 +21,7 @@ class BoardRegisterRequest(BaseModel):
 
 class BoardRegisterResponse(BaseModel):
     """Response after successful registration"""
+
     status: str = "success"
     board_id: str = Field(..., description="Unique server-side GUID for the device")
     refresh_token: str = Field(..., description="Long-lived secret for token refresh")
@@ -29,19 +31,24 @@ class BoardRegisterResponse(BaseModel):
 
 class BoardRefreshRequest(BaseModel):
     """Refresh token exchange for new JWT"""
+
     refresh_token: str = Field(..., description="The refresh token issued during registration")
 
 
 class BoardRefreshResponse(BaseModel):
     """Response with new access token"""
+
     status: str = "success"
     access_token: str = Field(..., description="New short-lived JWT")
-    refresh_token: Optional[str] = Field(None, description="New refresh token (if rotation enabled)")
+    refresh_token: Optional[str] = Field(
+        None, description="New refresh token (if rotation enabled)"
+    )
     expires_in: int = Field(900, description="Token validity in seconds (default 15 min)")
 
 
 class BoardTokenData(BaseModel):
     """JWT payload for SmartBoard"""
+
     board_id: str
     fingerprint: Optional[str] = None
     room_id: Optional[str] = None

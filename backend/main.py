@@ -87,6 +87,7 @@ async def lifespan(app: FastAPI):
 
     # Start Resource Hydration Loop (8:30 AM IST daily)
     from app.services.cron.resource_hydration import resource_hydration_loop
+
     hydration_task = asyncio.create_task(resource_hydration_loop())
 
     # Start Stale Board Monitor — every 30 min, auto-terminate sessions for offline boards
@@ -110,13 +111,10 @@ async def lifespan(app: FastAPI):
                         .group_by(BoardHeartbeat.board_id)
                         .subquery()
                     )
-                    q = (
-                        select(BoardHeartbeat)
-                        .join(
-                            latest_per_board,
-                            (BoardHeartbeat.board_id == latest_per_board.c.board_id)
-                            & (BoardHeartbeat.last_heartbeat_at == latest_per_board.c.last_hb),
-                        )
+                    q = select(BoardHeartbeat).join(
+                        latest_per_board,
+                        (BoardHeartbeat.board_id == latest_per_board.c.board_id)
+                        & (BoardHeartbeat.last_heartbeat_at == latest_per_board.c.last_hb),
                     )
                     rows = (await session.execute(q)).scalars().all()
 
@@ -141,12 +139,15 @@ async def lifespan(app: FastAPI):
                                         await SessionService().end_session(sid, force=True)
                                         logger.warning(
                                             "Stale board=%s auto-terminated session=%s (no heartbeat %ds)",
-                                            bid, sid, STALE_THRESHOLD_SECONDS,
+                                            bid,
+                                            sid,
+                                            STALE_THRESHOLD_SECONDS,
                                         )
                         except Exception as inner_e:
                             logger.error(
                                 "Failed to auto-terminate session for stale board=%s: %s",
-                                bid, str(inner_e)[:150],
+                                bid,
+                                str(inner_e)[:150],
                             )
             except Exception as outer_e:
                 logger.error("Stale board monitor error: %s", str(outer_e)[:200])
@@ -160,6 +161,7 @@ async def lifespan(app: FastAPI):
         while True:
             try:
                 from app.services.session_service import SessionService
+
                 closed = await SessionService.expire_stale_sessions()
                 if closed > 0:
                     logger.info("Session expiry: auto-closed %d stale session(s)", closed)
@@ -172,6 +174,7 @@ async def lifespan(app: FastAPI):
 
     # Start Period Alert Scanner — every 60s, alerts faculty about upcoming periods
     from app.services.notification.period_alert_service import PeriodAlertService
+
     period_alert_task = asyncio.create_task(PeriodAlertService.run_periodic_check())
     logger.info("✅ Period alert scanner started (every 60s)")
 
@@ -240,8 +243,12 @@ async def http_exception_handler(request: Request, exc: HTTPException):
         status_code=exc.status_code,
         content={
             "success": False,
-            "error_code": exc.detail if isinstance(exc.detail, str) else exc.detail.get("error_code", "ERROR"),
-            "message": exc.detail if isinstance(exc.detail, str) else exc.detail.get("message", str(exc.detail)),
+            "error_code": exc.detail
+            if isinstance(exc.detail, str)
+            else exc.detail.get("error_code", "ERROR"),
+            "message": exc.detail
+            if isinstance(exc.detail, str)
+            else exc.detail.get("message", str(exc.detail)),
             "trace_id": request_trace_id.get(),
         },
     )
@@ -384,7 +391,15 @@ app.add_middleware(
     allow_origins=settings.CORS_ORIGINS,
     allow_credentials=True,
     allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
-    allow_headers=["Authorization", "Content-Type", "X-Device-ID", "X-Device-Fingerprint", "X-Device-Model", "X-App-Version", "X-Trace-ID"],
+    allow_headers=[
+        "Authorization",
+        "Content-Type",
+        "X-Device-ID",
+        "X-Device-Fingerprint",
+        "X-Device-Model",
+        "X-App-Version",
+        "X-Trace-ID",
+    ],
 )
 
 # Phase 4.3: Payload Compression (Bypass bandwidth bottleneck) — skip /metrics/ for Prometheus scraping
@@ -482,11 +497,13 @@ async def create_ws_ticket_global(
     session_id = body.session_id if body else ""
 
     ticket = uuid4().hex[:16]
-    ticket_data = json.dumps({
-        "user_id": current_user.id,
-        "role": "board",
-        "session_id": session_id,
-    })
+    ticket_data = json.dumps(
+        {
+            "user_id": current_user.id,
+            "role": "board",
+            "session_id": session_id,
+        }
+    )
 
     try:
         if ticket_redis:
@@ -495,17 +512,24 @@ async def create_ws_ticket_global(
             logger.warning("Redis unavailable — cannot store WS ticket")
             return JSONResponse(
                 status_code=503,
-                content={"error": "service_unavailable", "message": "Ticket service unavailable. Try again."},
+                content={
+                    "error": "service_unavailable",
+                    "message": "Ticket service unavailable. Try again.",
+                },
             )
     except Exception as e:
         logger.warning("Redis error for WS ticket: %s", e)
         return JSONResponse(
             status_code=503,
-            content={"error": "service_unavailable", "message": "Ticket service unavailable. Try again."},
+            content={
+                "error": "service_unavailable",
+                "message": "Ticket service unavailable. Try again.",
+            },
         )
 
     ws_url = f"{settings.WS_BASE_URL}/ws?ticket={ticket}"
     return {"ticket": ticket, "url": ws_url, "expires_in": 120}
+
 
 # V1 API Routes — School Operating System
 app.include_router(auth.router, prefix="/api/v1/auth", tags=["Authentication"])
@@ -516,18 +540,10 @@ app.include_router(board.router, prefix="/api/v1/board", tags=["SmartBoard"])
 app.include_router(board_update_router, prefix="/api/v1/board", tags=["Board Updates"])
 app.include_router(unified_ws.router, tags=["WebSocket"])
 app.include_router(faculty.router, prefix="/api/v1/faculty", tags=["Faculty"])
-app.include_router(
-    notifications.router, prefix="/api/v1/board", tags=["Board Notifications"]
-)
-app.include_router(
-    device_token.router, prefix="/api/v1", tags=["Device Tokens"]
-)
-app.include_router(
-    user_notifications.router, prefix="/api/v1", tags=["Notifications"]
-)
-app.include_router(
-    student.router, tags=["Student Self-Service"]
-)
+app.include_router(notifications.router, prefix="/api/v1/board", tags=["Board Notifications"])
+app.include_router(device_token.router, prefix="/api/v1", tags=["Device Tokens"])
+app.include_router(user_notifications.router, prefix="/api/v1", tags=["Notifications"])
+app.include_router(student.router, tags=["Student Self-Service"])
 
 # V2 Admin Module Routers
 app.include_router(v2_dashboard_router, prefix="/api", tags=["V2 Admin: Dashboard"])
@@ -546,7 +562,9 @@ app.include_router(v2_syllabus_router, prefix="/api", tags=["Syllabus & Curricul
 app.include_router(v2_allocation_router, prefix="/api", tags=["V2 Admin: Allocations"])
 
 app.include_router(v2_reports_router, tags=["Faculty: Reports"])
-app.include_router(v2_user_notifications_router, prefix="/api", tags=["V2 Admin: User Notifications"])
+app.include_router(
+    v2_user_notifications_router, prefix="/api", tags=["V2 Admin: User Notifications"]
+)
 
 # V1 Faculty Resources Router
 app.include_router(resource_router, tags=["Faculty: Resources"])
@@ -561,15 +579,19 @@ app.include_router(student_resource_router, tags=["Student: Resources"])
 # ── Slot Definitions (Time blueprint) ─────────────────────────────────────────
 from app.core.rbac.clearance import verify_clearance_axis
 
+
 @app.get("/api/v1/admin/slot-definitions")
 async def get_slot_definitions(
-    ctx = Depends(verify_clearance_axis(
-        required_axis=["academic", "infra"],
-        required_scopes=["timetable:read"],
-        min_clearance=1,
-    )),
+    ctx=Depends(
+        verify_clearance_axis(
+            required_axis=["academic", "infra"],
+            required_scopes=["timetable:read"],
+            min_clearance=1,
+        )
+    ),
 ):
     from app.services.academic.slot_definition_service import SlotDefinitionService
+
     defs = await SlotDefinitionService.get_definitions("default")
     if not defs:
         return {"slots": []}
@@ -579,13 +601,16 @@ async def get_slot_definitions(
 @app.put("/api/v1/admin/slot-definitions")
 async def update_slot_definitions(
     body: dict,
-    ctx = Depends(verify_clearance_axis(
-        required_axis=["infra"],
-        required_scopes=["timetable:write"],
-        min_clearance=2,
-    )),
+    ctx=Depends(
+        verify_clearance_axis(
+            required_axis=["infra"],
+            required_scopes=["timetable:write"],
+            min_clearance=2,
+        )
+    ),
 ):
     from app.services.academic.slot_definition_service import SlotDefinitionService
+
     new_slots = body.get("slots", [])
     updated_ids = await SlotDefinitionService.save_definitions("default", new_slots)
     return {"message": "Blueprint saved", "updated_slot_ids": updated_ids}

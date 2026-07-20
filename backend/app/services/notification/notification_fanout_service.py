@@ -36,7 +36,6 @@ DISPLAY_MODE_MAP: dict[str, str] = {
 
 
 class NotificationFanoutService:
-
     @staticmethod
     async def resolve_targets(
         institution_id: str,
@@ -88,12 +87,15 @@ class NotificationFanoutService:
                 if not refs:
                     return []
                 from app.models.enrollment import Enrollment
-                stmt = select(User.id, User.role).join(
-                    Enrollment, Enrollment.student_id == User.id
-                ).where(
-                    Enrollment.section_id.in_(refs),
-                    Enrollment.status == "active",
-                    User.is_active.is_(True),
+
+                stmt = (
+                    select(User.id, User.role)
+                    .join(Enrollment, Enrollment.student_id == User.id)
+                    .where(
+                        Enrollment.section_id.in_(refs),
+                        Enrollment.status == "active",
+                        User.is_active.is_(True),
+                    )
                 )
                 result = await session.execute(stmt)
                 return list(result.all())
@@ -103,14 +105,16 @@ class NotificationFanoutService:
                     return []
                 from app.models.department import Section
                 from app.models.enrollment import Enrollment
-                stmt = select(User.id, User.role).join(
-                    Enrollment, Enrollment.student_id == User.id
-                ).join(
-                    Section, Section.id == Enrollment.section_id
-                ).where(
-                    Section.department_id.in_(refs),
-                    Enrollment.status == "active",
-                    User.is_active.is_(True),
+
+                stmt = (
+                    select(User.id, User.role)
+                    .join(Enrollment, Enrollment.student_id == User.id)
+                    .join(Section, Section.id == Enrollment.section_id)
+                    .where(
+                        Section.department_id.in_(refs),
+                        Enrollment.status == "active",
+                        User.is_active.is_(True),
+                    )
                 )
                 result = await session.execute(stmt)
                 return list(result.all())
@@ -179,39 +183,45 @@ class NotificationFanoutService:
 
             if request.priority == "P1" and user_ids:
                 for uid in user_ids:
-                    session.add(NotificationAudienceMember(
-                        id=str(uuid4()),
-                        notification_id=notif_id,
-                        user_id=uid,
-                        institution_id=institution_id,
-                    ))
+                    session.add(
+                        NotificationAudienceMember(
+                            id=str(uuid4()),
+                            notification_id=notif_id,
+                            user_id=uid,
+                            institution_id=institution_id,
+                        )
+                    )
 
             for uid, role in resolved:
-                session.add(StoredNotification(
-                    id=str(uuid4()),
-                    user_id=uid,
-                    notification_id=notif_id,
-                    type=request.notification_type,
-                    priority=request.priority,
-                    notification_type=request.notification_type,
-                    severity=request.severity,
-                    requires_acknowledgement=request.requires_acknowledgement,
-                    title=request.title,
-                    body=request.body,
-                    event_id=str(uuid4()),
-                    created_at=now,
-                ))
-                session.add(NotificationDelivery(
-                    id=str(uuid4()),
-                    institution_id=institution_id,
-                    notification_id=notif_id,
-                    user_id=uid,
-                    channels=["ws"],
-                    ws_status="delivered",
-                    fcm_status="pending",
-                    board_status="pending",
-                    created_at=now,
-                ))
+                session.add(
+                    StoredNotification(
+                        id=str(uuid4()),
+                        user_id=uid,
+                        notification_id=notif_id,
+                        type=request.notification_type,
+                        priority=request.priority,
+                        notification_type=request.notification_type,
+                        severity=request.severity,
+                        requires_acknowledgement=request.requires_acknowledgement,
+                        title=request.title,
+                        body=request.body,
+                        event_id=str(uuid4()),
+                        created_at=now,
+                    )
+                )
+                session.add(
+                    NotificationDelivery(
+                        id=str(uuid4()),
+                        institution_id=institution_id,
+                        notification_id=notif_id,
+                        user_id=uid,
+                        channels=["ws"],
+                        ws_status="delivered",
+                        fcm_status="pending",
+                        board_status="pending",
+                        created_at=now,
+                    )
+                )
 
             metric = NotificationMetric(
                 notification_id=notif_id,
@@ -224,7 +234,9 @@ class NotificationFanoutService:
 
             await session.commit()
 
-        display_mode = request.display_mode or DISPLAY_MODE_MAP.get(request.notification_type, "default")
+        display_mode = request.display_mode or DISPLAY_MODE_MAP.get(
+            request.notification_type, "default"
+        )
 
         await WebSocketDispatchService.dispatch_to_users(
             user_ids=resolved,
@@ -259,7 +271,12 @@ class NotificationFanoutService:
             master.updated_at = datetime.now(timezone.utc).replace(tzinfo=None)
             await session.commit()
 
-        logger.info("Notification %s dispatched to %d users (priority=%s)", notif_id[:8], audience_count, request.priority)
+        logger.info(
+            "Notification %s dispatched to %d users (priority=%s)",
+            notif_id[:8],
+            audience_count,
+            request.priority,
+        )
         return notif_id
 
     @staticmethod
@@ -324,6 +341,7 @@ class NotificationFanoutService:
         if stale_tokens:
             async with factory() as session:
                 from sqlalchemy import update
+
                 stmt = (
                     update(DeviceToken)
                     .where(DeviceToken.token.in_(stale_tokens))
@@ -333,4 +351,6 @@ class NotificationFanoutService:
                 await session.commit()
             logger.info("Deactivated %d stale FCM tokens", len(stale_tokens))
 
-        logger.info("FCM push sent to %d devices for notification %s", sent_count, notification_id[:8])
+        logger.info(
+            "FCM push sent to %d devices for notification %s", sent_count, notification_id[:8]
+        )

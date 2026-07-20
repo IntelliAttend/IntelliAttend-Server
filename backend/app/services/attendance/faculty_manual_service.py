@@ -44,10 +44,14 @@ class FacultyManualAttendanceService:
         if not session_id or not student_id:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                detail={"error_code": "MISSING_FIELDS", "message": "session_id and student_id are required"},
+                detail={
+                    "error_code": "MISSING_FIELDS",
+                    "message": "session_id and student_id are required",
+                },
             )
 
         from app.services.auth.session_service import SessionService
+
         session_service = SessionService()
 
         session = await session_service.get_session_details(session_id)
@@ -77,12 +81,17 @@ class FacultyManualAttendanceService:
         if notes:
             attendance_payload["faculty_notes"] = notes
 
-        attendance_record_id = await self.attendance_repo.create_attendance_record(attendance_payload)
+        attendance_record_id = await self.attendance_repo.create_attendance_record(
+            attendance_payload
+        )
 
         audit_id = f"manual_{doc_id}"
         logger.info(
             "Manual audit trail: audit=%s student=%s session=%s faculty=%s",
-            audit_id, student_id, session_id, faculty_id,
+            audit_id,
+            student_id,
+            session_id,
+            faculty_id,
         )
 
         try:
@@ -97,6 +106,7 @@ class FacultyManualAttendanceService:
             resolved_name = ""
             try:
                 from app.repositories.user_repository import UserRepository
+
                 user_repo = UserRepository()
                 user = await user_repo.get_user_by_roll_number(student_id)
                 resolved_name = user.name if user else student_id
@@ -121,7 +131,10 @@ class FacultyManualAttendanceService:
 
         logger.info(
             "Manual attendance: student=%s session=%s faculty=%s audit=%s",
-            student_id, session_id, faculty_id, audit_id,
+            student_id,
+            session_id,
+            faculty_id,
+            audit_id,
         )
 
         return {
@@ -166,6 +179,7 @@ class FacultyManualAttendanceService:
             )
 
         from app.services.auth.session_service import SessionService
+
         session_service = SessionService()
 
         session = await session_service.get_session_details(session_id)
@@ -204,12 +218,18 @@ class FacultyManualAttendanceService:
         if notes:
             attendance_payload["faculty_notes"] = notes
 
-        attendance_record_id = await self.attendance_repo.create_attendance_record(attendance_payload)
+        attendance_record_id = await self.attendance_repo.create_attendance_record(
+            attendance_payload
+        )
 
         audit_id = f"corr_{doc_id}"
         logger.info(
             "Correction audit trail: audit=%s student=%s session=%s faculty=%s reason=%s",
-            audit_id, student_id, session_id, faculty_id, reason,
+            audit_id,
+            student_id,
+            session_id,
+            faculty_id,
+            reason,
         )
 
         try:
@@ -224,6 +244,7 @@ class FacultyManualAttendanceService:
             resolved_name = ""
             try:
                 from app.repositories.user_repository import UserRepository
+
                 user_repo = UserRepository()
                 user = await user_repo.get_user_by_roll_number(student_id)
                 resolved_name = user.name if user else student_id
@@ -248,7 +269,11 @@ class FacultyManualAttendanceService:
 
         logger.info(
             "Attendance correction: student=%s session=%s faculty=%s reason=%s audit=%s",
-            student_id, session_id, faculty_id, reason, audit_id,
+            student_id,
+            session_id,
+            faculty_id,
+            reason,
+            audit_id,
         )
 
         return {

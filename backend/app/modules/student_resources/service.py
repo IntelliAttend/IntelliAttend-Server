@@ -13,7 +13,6 @@ logger = logging.getLogger(__name__)
 
 
 class StudentResourceService:
-
     @staticmethod
     async def list_resources(student_id: str, institution_id: str) -> list[dict[str, Any]]:
         factory = get_session_factory()
@@ -35,7 +34,9 @@ class StudentResourceService:
 
     @staticmethod
     async def get_presigned_url(
-        resource_id: str, student_id: str, institution_id: str,
+        resource_id: str,
+        student_id: str,
+        institution_id: str,
     ) -> dict[str, Any]:
         factory = get_session_factory()
         async with factory() as session:

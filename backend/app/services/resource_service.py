@@ -28,20 +28,28 @@ async def _validate_faculty_teaches_course(faculty_id: str, subject_code: str) -
     factory = get_session_factory()
     async with factory() as session:
         # Check faculty_allocations first
-        alloc_stmt = select(FacultyAllocation.id).where(
-            FacultyAllocation.faculty_id == faculty_id,
-            FacultyAllocation.course_code == subject_code,
-            FacultyAllocation.is_active.is_(True),
-        ).limit(1)
+        alloc_stmt = (
+            select(FacultyAllocation.id)
+            .where(
+                FacultyAllocation.faculty_id == faculty_id,
+                FacultyAllocation.course_code == subject_code,
+                FacultyAllocation.is_active.is_(True),
+            )
+            .limit(1)
+        )
         alloc_res = await session.execute(alloc_stmt)
         if alloc_res.scalar_one_or_none():
             return True
 
         # Fallback to timetable_slots
-        slot_stmt = select(TimetableSlot.id).where(
-            TimetableSlot.faculty_id == faculty_id,
-            TimetableSlot.course_code == subject_code,
-        ).limit(1)
+        slot_stmt = (
+            select(TimetableSlot.id)
+            .where(
+                TimetableSlot.faculty_id == faculty_id,
+                TimetableSlot.course_code == subject_code,
+            )
+            .limit(1)
+        )
         slot_res = await session.execute(slot_stmt)
         return slot_res.scalar_one_or_none() is not None
 
@@ -54,20 +62,28 @@ async def _validate_faculty_teaches_section(faculty_id: str, section_id: str) ->
     factory = get_session_factory()
     async with factory() as session:
         # Check faculty_allocations first
-        alloc_stmt = select(FacultyAllocation.id).where(
-            FacultyAllocation.faculty_id == faculty_id,
-            FacultyAllocation.section_id == section_id,
-            FacultyAllocation.is_active.is_(True),
-        ).limit(1)
+        alloc_stmt = (
+            select(FacultyAllocation.id)
+            .where(
+                FacultyAllocation.faculty_id == faculty_id,
+                FacultyAllocation.section_id == section_id,
+                FacultyAllocation.is_active.is_(True),
+            )
+            .limit(1)
+        )
         alloc_res = await session.execute(alloc_stmt)
         if alloc_res.scalar_one_or_none():
             return True
 
         # Fallback to timetable_slots
-        slot_stmt = select(TimetableSlot.id).where(
-            TimetableSlot.faculty_id == faculty_id,
-            TimetableSlot.section_id == section_id,
-        ).limit(1)
+        slot_stmt = (
+            select(TimetableSlot.id)
+            .where(
+                TimetableSlot.faculty_id == faculty_id,
+                TimetableSlot.section_id == section_id,
+            )
+            .limit(1)
+        )
         slot_res = await session.execute(slot_stmt)
         return slot_res.scalar_one_or_none() is not None
 
@@ -95,7 +111,9 @@ async def upload_resource(
     sha256 = compute_sha256(file_data)
     existing = await _find_existing_by_hash(institution_id, sha256, scope)
     if existing:
-        logger.info("Dedup hit — reusing existing resource %s for faculty %s", existing.id, faculty_id)
+        logger.info(
+            "Dedup hit — reusing existing resource %s for faculty %s", existing.id, faculty_id
+        )
         new_resource = await _create_resource_pointer(
             institution_id=institution_id,
             faculty_id=faculty_id,
@@ -145,12 +163,16 @@ async def upload_resource(
 async def _find_existing_by_hash(institution_id: str, sha256: str, scope: str) -> Resource | None:
     factory = get_session_factory()
     async with factory() as session:
-        stmt = select(Resource).where(
-            Resource.institution_id == institution_id,
-            Resource.sha256_hash == sha256,
-            Resource.scope == scope,
-            Resource.is_active == True,
-        ).limit(1)
+        stmt = (
+            select(Resource)
+            .where(
+                Resource.institution_id == institution_id,
+                Resource.sha256_hash == sha256,
+                Resource.scope == scope,
+                Resource.is_active == True,
+            )
+            .limit(1)
+        )
         result = await session.execute(stmt)
         return result.scalar_one_or_none()
 
@@ -179,9 +201,7 @@ async def _create_resource_ledger(
             mime_type=mime_type,
             sha256_hash=sha256_hash,
             scope=scope,
-            allowed_sections=(
-                ",".join(allowed_sections) if allowed_sections else None
-            ),
+            allowed_sections=(",".join(allowed_sections) if allowed_sections else None),
             security_status=security_status,
             subject_code=subject_code,
         )
@@ -261,7 +281,7 @@ async def list_faculty_resources(
         ]
         if subject_code:
             conditions.append(Resource.subject_code == subject_code)
-            
+
         stmt = select(Resource).where(*conditions).order_by(Resource.created_at.desc())
         result = await session.execute(stmt)
         resources = result.scalars().all()
@@ -280,14 +300,16 @@ async def list_college_resources(
         ]
         if subject_code:
             conditions.append(Resource.subject_code == subject_code)
-            
+
         stmt = select(Resource).where(*conditions).order_by(Resource.created_at.desc())
         result = await session.execute(stmt)
         resources = result.scalars().all()
         return [_resource_to_dict(r) for r in resources]
 
 
-async def deactivate_resource(resource_id: str, faculty_id: str, is_admin: bool = False) -> dict[str, Any]:
+async def deactivate_resource(
+    resource_id: str, faculty_id: str, is_admin: bool = False
+) -> dict[str, Any]:
     resource = await _get_resource_by_id(resource_id)
     if not resource:
         return {"success": False, "error": "RESOURCE_NOT_FOUND"}
@@ -296,11 +318,7 @@ async def deactivate_resource(resource_id: str, faculty_id: str, is_admin: bool 
 
     factory = get_session_factory()
     async with factory() as session:
-        stmt = (
-            update(Resource)
-            .where(Resource.id == resource_id)
-            .values(is_active=False)
-        )
+        stmt = update(Resource).where(Resource.id == resource_id).values(is_active=False)
         await session.execute(stmt)
         await session.commit()
 
@@ -457,6 +475,7 @@ async def push_resource_to_current_smartboard(
 
     # Try to find active session from Redis first
     from app.core.redis import redis_client
+
     session_id = None
     room_id = None
     section_id = None
@@ -470,15 +489,25 @@ async def push_resource_to_current_smartboard(
                 if session_data:
                     raw_faculty = session_data.get(b"faculty_id") or session_data.get("faculty_id")
                     if raw_faculty:
-                        fac_id_str = raw_faculty.decode() if isinstance(raw_faculty, bytes) else raw_faculty
+                        fac_id_str = (
+                            raw_faculty.decode() if isinstance(raw_faculty, bytes) else raw_faculty
+                        )
                         if fac_id_str == faculty_id:
                             session_id = sid_str
                             raw_room = session_data.get(b"room_id") or session_data.get("room_id")
                             if raw_room:
-                                room_id = raw_room.decode() if isinstance(raw_room, bytes) else raw_room
-                            raw_section = session_data.get(b"section_id") or session_data.get("section_id")
+                                room_id = (
+                                    raw_room.decode() if isinstance(raw_room, bytes) else raw_room
+                                )
+                            raw_section = session_data.get(b"section_id") or session_data.get(
+                                "section_id"
+                            )
                             if raw_section:
-                                section_id = raw_section.decode() if isinstance(raw_section, bytes) else raw_section
+                                section_id = (
+                                    raw_section.decode()
+                                    if isinstance(raw_section, bytes)
+                                    else raw_section
+                                )
                             break
         except Exception as e:
             logger.warning("Redis session lookup failed for timetable push: %s", e)
@@ -487,6 +516,7 @@ async def push_resource_to_current_smartboard(
     if not room_id:
         from app.models.enrollment import TimetableSlot
         from datetime import datetime as dt_type
+
         now = dt_type.utcnow()
         day_of_week = now.isoweekday()  # 1=Monday, 7=Sunday
         current_time_str = now.strftime("%H:%M:%S")
@@ -506,10 +536,14 @@ async def push_resource_to_current_smartboard(
                     break
 
     if not room_id:
-        return {"success": False, "error": "NO_ACTIVE_ROOM: No current timetable slot or active session found"}
+        return {
+            "success": False,
+            "error": "NO_ACTIVE_ROOM: No current timetable slot or active session found",
+        }
 
     # Find active boards in the room
     from app.models.board_profile import BoardProfile
+
     factory = get_session_factory()
     boards = []
     async with factory() as session:
@@ -521,7 +555,10 @@ async def push_resource_to_current_smartboard(
         boards = board_result.scalars().all()
 
     if not boards:
-        return {"success": False, "error": "NO_BOARD_IN_ROOM: No active SmartBoard found in the current room"}
+        return {
+            "success": False,
+            "error": "NO_BOARD_IN_ROOM: No active SmartBoard found in the current room",
+        }
 
     url_result = await get_presigned_url_for_resource(resource_id, faculty_id)
     if not url_result.get("success"):
@@ -613,11 +650,7 @@ async def restore_resource(resource_id: str) -> dict[str, Any]:
 
     factory = get_session_factory()
     async with factory() as session:
-        stmt = (
-            update(Resource)
-            .where(Resource.id == resource_id)
-            .values(is_active=True)
-        )
+        stmt = update(Resource).where(Resource.id == resource_id).values(is_active=True)
         await session.execute(stmt)
         await session.commit()
 
@@ -631,12 +664,14 @@ async def hard_delete_resource(resource_id: str) -> dict[str, Any]:
         return {"success": False, "error": "RESOURCE_NOT_FOUND"}
 
     from app.services.storage.r2_client import delete_from_r2
+
     if resource.storage_path:
         await delete_from_r2(resource.storage_path)
 
     factory = get_session_factory()
     async with factory() as session:
         from sqlalchemy import delete as sql_delete
+
         stmt = sql_delete(Resource).where(Resource.id == resource_id)
         await session.execute(stmt)
         await session.commit()

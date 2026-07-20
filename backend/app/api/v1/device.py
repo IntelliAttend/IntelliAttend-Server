@@ -41,10 +41,11 @@ async def verify_board_otp(
     """Phase 3 (A): OTP Verification. Rate-limited to 5 attempts/minute per IP."""
     return await AccountableDeviceService.verify_registration_otp(otp_request)
 
+
 @router.post("/register/complete")
 async def complete_hardware_binding(
     request: DeviceRegisterCompleteRequest,
-    current_user: UserProfile = Depends(role_checker(["board"]))
+    current_user: UserProfile = Depends(role_checker(["board"])),
 ):
     """
     Step 3: Hardware Binding with comprehensive device specs.
@@ -54,23 +55,20 @@ async def complete_hardware_binding(
     if request.smart_board_id != board_id:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Board ID in request body does not match authenticated board."
+            detail="Board ID in request body does not match authenticated board.",
         )
     return await AccountableDeviceService.complete_registration(
         board_id=board_id,
         hardware_id=request.hardware_id,
         verification_token=request.verification_token,
-        metadata=request.metadata
+        metadata=request.metadata,
     )
+
 
 @router.post("/heartbeat")
 async def device_heartbeat(
-    request: DeviceHeartbeatRequest,
-    current_user: UserProfile = Depends(role_checker(["board"]))
+    request: DeviceHeartbeatRequest, current_user: UserProfile = Depends(role_checker(["board"]))
 ):
     """Phase 4: Operational Maintenance (Heartbeats)."""
     board_id = current_user.board_id or current_user.id
-    return await AccountableDeviceService.record_heartbeat(
-        board_id=board_id,
-        heartbeat=request
-    )
+    return await AccountableDeviceService.record_heartbeat(board_id=board_id, heartbeat=request)

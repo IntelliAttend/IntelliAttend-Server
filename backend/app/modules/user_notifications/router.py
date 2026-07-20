@@ -14,15 +14,21 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/v2/admin/notifications", tags=["Admin: User Notifications"])
 
 
-@router.post("/user/{user_id}", response_model=SendUserNotificationResponse, status_code=status.HTTP_201_CREATED)
+@router.post(
+    "/user/{user_id}",
+    response_model=SendUserNotificationResponse,
+    status_code=status.HTTP_201_CREATED,
+)
 async def send_user_notification(
     user_id: str,
     body: SendUserNotificationRequest,
-    ctx: ClearanceContext = Depends(verify_clearance_axis(
-        required_axis=["infra", "academic"],
-        required_scopes=["notifications:write"],
-        min_clearance=2,
-    )),
+    ctx: ClearanceContext = Depends(
+        verify_clearance_axis(
+            required_axis=["infra", "academic"],
+            required_scopes=["notifications:write"],
+            min_clearance=2,
+        )
+    ),
 ):
     success, result = await UserNotificationService.send_to_user(
         admin_uid=ctx.uid,
@@ -37,7 +43,9 @@ async def send_user_notification(
 
     if not success:
         raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND if "not found" in result else status.HTTP_500_INTERNAL_SERVER_ERROR,
+            status_code=status.HTTP_404_NOT_FOUND
+            if "not found" in result
+            else status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail=result,
         )
 

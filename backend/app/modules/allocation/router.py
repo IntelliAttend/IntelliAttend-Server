@@ -22,10 +22,12 @@ async def list_allocations(
     is_active: bool = Query(True),
     limit: int = Query(100, ge=1, le=500),
     offset: int = Query(0, ge=0),
-    ctx: ClearanceContext = Depends(verify_clearance_axis(
-        required_axis=["academic", "infra"],
-        min_clearance=1,
-    )),
+    ctx: ClearanceContext = Depends(
+        verify_clearance_axis(
+            required_axis=["academic", "infra"],
+            min_clearance=1,
+        )
+    ),
 ):
     return await AllocationService.list_allocations(
         institution_id=institution_id,
@@ -43,10 +45,12 @@ async def list_allocations(
 @router.get("/{allocation_id}")
 async def get_allocation(
     allocation_id: str,
-    ctx: ClearanceContext = Depends(verify_clearance_axis(
-        required_axis=["academic", "infra"],
-        min_clearance=1,
-    )),
+    ctx: ClearanceContext = Depends(
+        verify_clearance_axis(
+            required_axis=["academic", "infra"],
+            min_clearance=1,
+        )
+    ),
 ):
     result = await AllocationService.get_allocation(allocation_id)
     if not result:
@@ -57,10 +61,12 @@ async def get_allocation(
 @router.post("", status_code=status.HTTP_201_CREATED)
 async def create_allocation(
     body: AllocationCreate,
-    ctx: ClearanceContext = Depends(verify_clearance_axis(
-        required_axis=["academic", "infra"],
-        min_clearance=2,
-    )),
+    ctx: ClearanceContext = Depends(
+        verify_clearance_axis(
+            required_axis=["academic", "infra"],
+            min_clearance=2,
+        )
+    ),
 ):
     try:
         result = await AllocationService.create_allocation(body.model_dump())
@@ -74,10 +80,12 @@ async def create_allocation(
 @router.post("/bulk", status_code=status.HTTP_201_CREATED)
 async def bulk_create_allocations(
     body: AllocationBulkCreate,
-    ctx: ClearanceContext = Depends(verify_clearance_axis(
-        required_axis=["academic", "infra"],
-        min_clearance=2,
-    )),
+    ctx: ClearanceContext = Depends(
+        verify_clearance_axis(
+            required_axis=["academic", "infra"],
+            min_clearance=2,
+        )
+    ),
 ):
     created = await AllocationService.bulk_create_allocations(body.model_dump())
     return {"success": True, "count": len(created), "allocations": created}
@@ -87,10 +95,12 @@ async def bulk_create_allocations(
 async def update_allocation(
     allocation_id: str,
     body: AllocationUpdate,
-    ctx: ClearanceContext = Depends(verify_clearance_axis(
-        required_axis=["academic", "infra"],
-        min_clearance=2,
-    )),
+    ctx: ClearanceContext = Depends(
+        verify_clearance_axis(
+            required_axis=["academic", "infra"],
+            min_clearance=2,
+        )
+    ),
 ):
     try:
         result = await AllocationService.update_allocation(
@@ -104,10 +114,12 @@ async def update_allocation(
 @router.delete("/{allocation_id}")
 async def delete_allocation(
     allocation_id: str,
-    ctx: ClearanceContext = Depends(verify_clearance_axis(
-        required_axis=["academic", "infra"],
-        min_clearance=2,
-    )),
+    ctx: ClearanceContext = Depends(
+        verify_clearance_axis(
+            required_axis=["academic", "infra"],
+            min_clearance=2,
+        )
+    ),
 ):
     try:
         await AllocationService.delete_allocation(allocation_id)

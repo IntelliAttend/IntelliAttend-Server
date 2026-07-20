@@ -21,7 +21,9 @@ class BoardAuthService:
     @staticmethod
     async def register_board_with_otp(**kwargs) -> dict:
         """DEPRECATED — PostgreSQL migration pending."""
-        raise NotImplementedError("PostgreSQL migration pending — use admin panel to register boards")
+        raise NotImplementedError(
+            "PostgreSQL migration pending — use admin panel to register boards"
+        )
 
     @staticmethod
     async def refresh_access_token(refresh_token: str) -> dict:

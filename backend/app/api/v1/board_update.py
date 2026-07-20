@@ -70,7 +70,10 @@ async def upload_update(
 
     logger.info(
         "Update v%s uploaded by admin %s (sha256=%s, rollout=%d%%)",
-        version, current_user.id, sha256[:16], rollout_percentage,
+        version,
+        current_user.id,
+        sha256[:16],
+        rollout_percentage,
     )
 
     return UpdateUploadResponse(
@@ -122,7 +125,10 @@ async def ci_upload_update(
 
     logger.info(
         "CI upload v%s (sha256=%s, commit=%s, rollout=%d%%)",
-        version, sha256[:16], commit_hash[:8] if commit_hash else "none", rollout_percentage,
+        version,
+        sha256[:16],
+        commit_hash[:8] if commit_hash else "none",
+        rollout_percentage,
     )
 
     return UpdateUploadResponse(

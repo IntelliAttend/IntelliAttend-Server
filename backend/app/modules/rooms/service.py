@@ -17,7 +17,6 @@ def _generate_room_id(building: str, room_number: str) -> str:
 
 
 class RoomService:
-
     @staticmethod
     async def list_rooms(include_archived: bool = False) -> list[dict]:
         factory = get_session_factory()
@@ -126,7 +125,9 @@ class RoomService:
                 raise ValueError("ROOM_NOT_FOUND")
 
             active_count = await session.execute(
-                select(func.count()).select_from(AttendanceSession).where(
+                select(func.count())
+                .select_from(AttendanceSession)
+                .where(
                     AttendanceSession.room_id == room_id,
                     AttendanceSession.status.in_(["active", "pending"]),
                 )
@@ -152,12 +153,14 @@ class RoomService:
                 return None
 
             board_count = await session.execute(
-                select(func.count()).select_from(BoardProfile).where(
-                    BoardProfile.room_id == room_id
-                )
+                select(func.count())
+                .select_from(BoardProfile)
+                .where(BoardProfile.room_id == room_id)
             )
             active_sessions = await session.execute(
-                select(func.count()).select_from(AttendanceSession).where(
+                select(func.count())
+                .select_from(AttendanceSession)
+                .where(
                     AttendanceSession.room_id == room_id,
                     AttendanceSession.status.in_(["active", "pending"]),
                 )

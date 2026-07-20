@@ -95,7 +95,9 @@ class ActiveSessionsService:
 
         active_data = None
         if redis_core.redis_client:
-            cached = await redis_core.redis_client.get(f"{ActiveSessionsService.REDIS_PREFIX}{session_id}")
+            cached = await redis_core.redis_client.get(
+                f"{ActiveSessionsService.REDIS_PREFIX}{session_id}"
+            )
             if cached:
                 active_data = json.loads(cached)
 
@@ -134,7 +136,11 @@ class ActiveSessionsService:
                 json.dumps(active_data),
                 ex=7200,
             )
-            logger.info("Redis Update: %s (Seq: %d)", f"{ActiveSessionsService.REDIS_PREFIX}{session_id}", next_sequence)
+            logger.info(
+                "Redis Update: %s (Seq: %d)",
+                f"{ActiveSessionsService.REDIS_PREFIX}{session_id}",
+                next_sequence,
+            )
 
         return new_token_data
 
@@ -142,7 +148,9 @@ class ActiveSessionsService:
     async def get_active_session(session_id: str) -> dict | None:
         """Read active session from Redis."""
         if redis_core.redis_client:
-            cached = await redis_core.redis_client.get(f"{ActiveSessionsService.REDIS_PREFIX}{session_id}")
+            cached = await redis_core.redis_client.get(
+                f"{ActiveSessionsService.REDIS_PREFIX}{session_id}"
+            )
             if cached:
                 return json.loads(cached)
         return None
@@ -152,7 +160,9 @@ class ActiveSessionsService:
         """End a session and evict from Redis."""
         if redis_core.redis_client:
             try:
-                await redis_core.redis_client.delete(f"{ActiveSessionsService.REDIS_PREFIX}{session_id}")
+                await redis_core.redis_client.delete(
+                    f"{ActiveSessionsService.REDIS_PREFIX}{session_id}"
+                )
                 logger.info("Redis: Session %s evicted from cache", session_id)
             except Exception as e:
                 logger.error("Redis eviction failed: %s", e)
@@ -165,7 +175,10 @@ class ActiveSessionsService:
     ) -> tuple[bool, str | None, dict | None]:
         """Validate a token against the cached session data."""
         active_session_data = await ActiveSessionsService.get_active_session(session_id)
-        if not active_session_data or SessionStatus.normalize(active_session_data.get("status")) != SessionStatus.ACTIVE:
+        if (
+            not active_session_data
+            or SessionStatus.normalize(active_session_data.get("status")) != SessionStatus.ACTIVE
+        ):
             return False, "Session is not active", None
 
         if token.startswith(TokenGenerator.QR_TOKEN_PREFIX):
@@ -207,7 +220,8 @@ class ActiveSessionsService:
                 await redis_core.redis_client.expire(f"present_count:{session_id}", 14400)
 
                 expected_raw = await redis_core.redis_client.hget(
-                    f"session:{session_id}", "expected_count",
+                    f"session:{session_id}",
+                    "expected_count",
                 )
                 if expected_raw:
                     expected_count = int(expected_raw)
@@ -219,13 +233,20 @@ class ActiveSessionsService:
             return False
 
         if expected_count > 0 and present_count >= expected_count:
-            logger.info("Session %s is FULL (%d/%d). Ending session.", session_id, present_count, expected_count)
+            logger.info(
+                "Session %s is FULL (%d/%d). Ending session.",
+                session_id,
+                present_count,
+                expected_count,
+            )
             await ActiveSessionsService.end_active_session(session_id)
             return True
 
         # Update Redis cache
         if redis_core.redis_client:
-            cached = await redis_core.redis_client.get(f"{ActiveSessionsService.REDIS_PREFIX}{session_id}")
+            cached = await redis_core.redis_client.get(
+                f"{ActiveSessionsService.REDIS_PREFIX}{session_id}"
+            )
             if cached:
                 cached_data = json.loads(cached)
                 cached_data["present_count"] = present_count

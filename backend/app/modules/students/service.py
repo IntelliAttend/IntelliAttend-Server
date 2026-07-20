@@ -15,7 +15,6 @@ logger = logging.getLogger(__name__)
 
 
 class StudentService:
-
     @staticmethod
     async def list_students(
         limit: int = 100,
@@ -73,18 +72,36 @@ class StudentService:
         async with factory() as session:
             stmt = (
                 select(
-                    User.id.label("student_id"), User.name, User.email,
-                    User.auth_status, User.is_active, User.phone,
-                    StudentProfile.roll_number, StudentProfile.section_id,
-                    StudentProfile.department_id, StudentProfile.year,
+                    User.id.label("student_id"),
+                    User.name,
+                    User.email,
+                    User.auth_status,
+                    User.is_active,
+                    User.phone,
+                    StudentProfile.roll_number,
+                    StudentProfile.section_id,
+                    StudentProfile.department_id,
+                    StudentProfile.year,
                     StudentProfile.enrollment_year,
-                    StudentProfile.dob, StudentProfile.gender, StudentProfile.personal_email,
-                    StudentProfile.father_name, StudentProfile.father_phone, StudentProfile.permanent_address,
-                    StudentProfile.admission_type, StudentProfile.entrance_rank,
-                    StudentProfile.ssc_school, StudentProfile.ssc_score, StudentProfile.ssc_passout_year,
-                    StudentProfile.inter_college, StudentProfile.inter_score, StudentProfile.inter_passout_year,
-                    StudentProfile.diploma_college, StudentProfile.diploma_score, StudentProfile.diploma_passout_year,
-                    StudentProfile.btech_cgpa, StudentProfile.backlogs_count,
+                    StudentProfile.dob,
+                    StudentProfile.gender,
+                    StudentProfile.personal_email,
+                    StudentProfile.father_name,
+                    StudentProfile.father_phone,
+                    StudentProfile.permanent_address,
+                    StudentProfile.admission_type,
+                    StudentProfile.entrance_rank,
+                    StudentProfile.ssc_school,
+                    StudentProfile.ssc_score,
+                    StudentProfile.ssc_passout_year,
+                    StudentProfile.inter_college,
+                    StudentProfile.inter_score,
+                    StudentProfile.inter_passout_year,
+                    StudentProfile.diploma_college,
+                    StudentProfile.diploma_score,
+                    StudentProfile.diploma_passout_year,
+                    StudentProfile.btech_cgpa,
+                    StudentProfile.backlogs_count,
                     Department.name.label("department_name"),
                     Section.name.label("section_name"),
                 )
@@ -92,7 +109,8 @@ class StudentService:
                 .join(Department, StudentProfile.department_id == Department.id, isouter=True)
                 .join(Section, StudentProfile.section_id == Section.id, isouter=True)
                 .where(
-                    (User.id == student_id) | (func.lower(StudentProfile.roll_number) == student_id.lower()),
+                    (User.id == student_id)
+                    | (func.lower(StudentProfile.roll_number) == student_id.lower()),
                     User.role == "student",
                 )
             )
@@ -100,19 +118,17 @@ class StudentService:
             if not row:
                 return None
 
-            enroll_stmt = (
-                select(
-                    Enrollment.course_code, Enrollment.section_id,
-                    Enrollment.academic_year, Enrollment.semester,
-                    Enrollment.status,
-                )
-                .where(Enrollment.student_id == student_id, Enrollment.status == "active")
-            )
+            enroll_stmt = select(
+                Enrollment.course_code,
+                Enrollment.section_id,
+                Enrollment.academic_year,
+                Enrollment.semester,
+                Enrollment.status,
+            ).where(Enrollment.student_id == student_id, Enrollment.status == "active")
             enrollments = (await session.execute(enroll_stmt)).all()
 
-            avg_stmt = (
-                select(func.avg(AttendanceSummary.attendance_percentage))
-                .where(AttendanceSummary.student_id == student_id)
+            avg_stmt = select(func.avg(AttendanceSummary.attendance_percentage)).where(
+                AttendanceSummary.student_id == student_id
             )
             avg_pct = (await session.execute(avg_stmt)).scalar() or 0
 
@@ -245,14 +261,33 @@ class StudentService:
                 if "year" in data:
                     sp.year = int(data["year"]) if data["year"] is not None else None
                 if "enrollment_year" in data:
-                    sp.enrollment_year = int(data["enrollment_year"]) if data["enrollment_year"] is not None else None
+                    sp.enrollment_year = (
+                        int(data["enrollment_year"])
+                        if data["enrollment_year"] is not None
+                        else None
+                    )
 
                 # Update extended profile fields
                 for field in [
-                    "dob", "gender", "personal_email", "father_name", "father_phone", "permanent_address",
-                    "admission_type", "entrance_rank", "ssc_school", "ssc_score", "ssc_passout_year",
-                    "inter_college", "inter_score", "inter_passout_year", "diploma_college", "diploma_score",
-                    "diploma_passout_year", "btech_cgpa", "backlogs_count"
+                    "dob",
+                    "gender",
+                    "personal_email",
+                    "father_name",
+                    "father_phone",
+                    "permanent_address",
+                    "admission_type",
+                    "entrance_rank",
+                    "ssc_school",
+                    "ssc_score",
+                    "ssc_passout_year",
+                    "inter_college",
+                    "inter_score",
+                    "inter_passout_year",
+                    "diploma_college",
+                    "diploma_score",
+                    "diploma_passout_year",
+                    "btech_cgpa",
+                    "backlogs_count",
                 ]:
                     if field in data:
                         setattr(sp, field, data[field])
@@ -277,6 +312,7 @@ class StudentService:
             sp = (await session.execute(sp_stmt)).scalar_one_or_none()
             if sp:
                 from datetime import datetime, timezone
+
                 sp.deleted_at = datetime.now(timezone.utc).replace(tzinfo=None)
 
             await session.commit()
@@ -287,6 +323,7 @@ class StudentService:
         factory = get_session_factory()
         async with factory() as session:
             from app.models.department import Device
+
             stmt = select(Device).where(Device.user_id == student_id, Device.status == "active")
             devices = (await session.execute(stmt)).scalars().all()
             for d in devices:
@@ -310,4 +347,3 @@ class StudentService:
             new_label = "blocked" if not user.is_active else "unblocked"
             logger.info("Account %s for %s by admin %s", new_label, user_id, admin_uid)
             return new_label
-

@@ -89,8 +89,8 @@ class SessionService:
                 status_code=status.HTTP_401_UNAUTHORIZED,
                 detail={
                     "error_code": "MISSING_HARDWARE_SIGNATURE",
-                    "message": "Physical hardware signature required for session ignition."
-                }
+                    "message": "Physical hardware signature required for session ignition.",
+                },
             )
 
         # 1. Find active session with this OTP
@@ -147,12 +147,13 @@ class SessionService:
 
         # B. The Reactive Hook (SSoT Authority)
         from app.services.active_sessions_service import ActiveSessionsService
+
         active_session_data = await ActiveSessionsService.get_active_session(session_id)
-        
+
         if not active_session_data:
             # Fallback if cache missed
             active_session_data = {
-            "status": SessionStatus.ACTIVE,
+                "status": SessionStatus.ACTIVE,
                 "faculty_id": faculty_id,
                 "subject_id": subject_id,
                 "section_id": section_id,
@@ -162,8 +163,9 @@ class SessionService:
 
         # Ensure ignition metadata is set
         from datetime import UTC, datetime
+
         now_iso = datetime.now(UTC).isoformat().replace("+00:00", "Z")
-        
+
         # 5. State Change: Transition session to ACTIVE via single authority
         transition_result = await self.transition(session_id, SessionStatus.ACTIVE)
 
@@ -186,6 +188,7 @@ class SessionService:
 
         # WebSocket connection details for real-time attendance sync
         from app.core.config import settings
+
         ws_url = f"{settings.WS_BASE_URL}/ws/board?session_id={session_id}&token={access_token}"
 
         return {
@@ -225,7 +228,7 @@ class SessionService:
         # If the OTP was updated less than 30 seconds ago, reject the manual refresh
         # This prevents accidental "zombie" polling from the client.
         now = datetime.now(UTC)
-        otp_updated_at = session.otp_updated_at if hasattr(session, 'otp_updated_at') else None
+        otp_updated_at = session.otp_updated_at if hasattr(session, "otp_updated_at") else None
 
         if otp_updated_at:
             if isinstance(otp_updated_at, datetime):
@@ -342,12 +345,13 @@ class SessionService:
         from app.repositories.faculty_repository import FacultyRepository
         from app.services.active_sessions_service import ActiveSessionsService
         from app.services.schedule_service import ScheduleService
+
         faculty_repo = FacultyRepository()
         tasks = [
             faculty_repo.get_by_id(faculty_id),
             ScheduleService.validate_session_start(faculty_id, slot_id) if slot_id else None,
         ]
-        
+
         # Unpack results
         results = await asyncio.gather(*[t for t in tasks if t is not None])
         faculty_profile = results[0]
@@ -372,7 +376,6 @@ class SessionService:
 
         # 3. Process Schedule Validation
         if slot_id and validation:
-
             # SPEC ALIGNMENT: If session already exists for this slot, return it
             if "existing_session" in validation:
                 existing = validation["existing_session"]
@@ -479,11 +482,14 @@ class SessionService:
             expected_count = 0
             if section_id:
                 from app.services.academic.student_service import StudentService
+
                 students = await StudentService.get_students_by_section(section_id)
                 expected_count = len(students)
                 logger.info("Section %s has %d expected students.", section_id, expected_count)
 
-            faculty_name = faculty_profile.get("name", faculty_id) if faculty_profile else faculty_id
+            faculty_name = (
+                faculty_profile.get("name", faculty_id) if faculty_profile else faculty_id
+            )
             subject_name = course_id
 
             await ActiveSessionsService.create_active_session(
@@ -495,7 +501,7 @@ class SessionService:
                 faculty_id=faculty_id,
                 faculty_name=faculty_name,
                 expected_count=expected_count,
-                session_secret=session_secret
+                session_secret=session_secret,
             )
         except Exception as e:
             logger.warning("Failed to create ActiveSession: %s", e)
@@ -506,6 +512,7 @@ class SessionService:
         try:
             from app.services.system.broadcast_helper import build_section_event
             from app.services.system.websocket_manager import manager
+
             section_payload = build_section_event("session_igniting")
             await manager.broadcast_to_section(section_id, section_payload)
         except Exception as e:
@@ -600,15 +607,15 @@ class SessionService:
 
         return result
 
-    async def update_session_status(self, session_id: str, status: str, device_info: dict | None = None):
+    async def update_session_status(
+        self, session_id: str, status: str, device_info: dict | None = None
+    ):
         """Update session status (active/paused/ended)"""
         from app.services.active_sessions_service import ActiveSessionsService
 
         session = await self.session_repo.get_by_id(session_id)
         if not session:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND, detail="Session not found"
-            )
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Session not found")
 
         if status not in ("active", "paused", "ended"):
             raise HTTPException(
@@ -627,14 +634,14 @@ class SessionService:
 
         return result
 
-    async def generate_rescue_seed(self, session_id: str, seed: str, device_info: dict | None = None):
+    async def generate_rescue_seed(
+        self, session_id: str, seed: str, device_info: dict | None = None
+    ):
         """Generate and store a rescue seed for faculty device recovery"""
 
         session = await self.session_repo.get_by_id(session_id)
         if not session:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND, detail="Session not found"
-            )
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Session not found")
 
         if session.status != SessionStatus.ACTIVE:
             raise HTTPException(
@@ -806,7 +813,9 @@ class SessionService:
                 if slot_id and not await _is_slot_current(slot_id):
                     logger.info(
                         "EXPIRY: auto-closing stale session %s (slot %s, status=%s)",
-                        session.id, slot_id, session.status,
+                        session.id,
+                        slot_id,
+                        session.status,
                     )
                     try:
                         await SessionService().end_session(session.id)

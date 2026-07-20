@@ -137,7 +137,7 @@ async def get_active_user(
             detail={
                 "error_code": "ACCOUNT_INACTIVE",
                 "message": f"Account is not active (status: {current_user.auth_status}). "
-                           "Please complete registration.",
+                "Please complete registration.",
             },
         )
     return current_user

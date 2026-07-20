@@ -13,8 +13,7 @@ logger = logging.getLogger(__name__)
 
 def _decode_mapping(data: dict[Any, Any]) -> dict[str, Any]:
     return {
-        k.decode() if isinstance(k, bytes) else str(k):
-        v.decode() if isinstance(v, bytes) else v
+        k.decode() if isinstance(k, bytes) else str(k): v.decode() if isinstance(v, bytes) else v
         for k, v in data.items()
     }
 
@@ -50,15 +49,21 @@ def build_section_state_from_session(session: dict[str, Any]) -> dict[str, Any]:
         session_id=session.get("session_id") or session.get("id"),
         status=status,
         state=status,
-        subject_id=session.get("subject_id") or session.get("course_id") or session.get("course_code"),
+        subject_id=session.get("subject_id")
+        or session.get("course_id")
+        or session.get("course_code"),
         subject_name=session.get("subject_name") or session.get("course_name"),
         faculty_id=session.get("faculty_id"),
         faculty_name=session.get("faculty_name"),
         section_id=session.get("section_id") or session.get("class_id"),
-        room_number=session.get("room_number") or session.get("room_id") or session.get("classroom_id"),
+        room_number=session.get("room_number")
+        or session.get("room_id")
+        or session.get("classroom_id"),
         geofence_lat=session.get("lat") or geofence.get("lat"),
         geofence_lng=session.get("lng") or geofence.get("lng"),
-        geofence_radius=session.get("radius") or geofence.get("radius") or geofence.get("radius_meters"),
+        geofence_radius=session.get("radius")
+        or geofence.get("radius")
+        or geofence.get("radius_meters"),
         version=int(datetime.now(UTC).timestamp() * 1000),
     )
 
@@ -127,7 +132,9 @@ async def get_section_state(section_id: str) -> dict[str, Any]:
             cached_session = await redis_client.get(key)
             if not cached_session:
                 continue
-            session = json.loads(cached_session.decode() if isinstance(cached_session, bytes) else cached_session)
+            session = json.loads(
+                cached_session.decode() if isinstance(cached_session, bytes) else cached_session
+            )
             if (session.get("section_id") or session.get("class_id")) == section_id:
                 payload = build_section_state_from_session(session)
                 await persist_section_state(section_id, session)

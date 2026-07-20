@@ -29,7 +29,6 @@ _MAX_RETRIES = 3
 
 
 class BoardAttendanceWorker:
-
     @staticmethod
     async def run_worker_loop() -> None:
         """Forever loop: BLPOP → record_attendance → re-queue on error."""
@@ -82,13 +81,16 @@ class BoardAttendanceWorker:
             )
             logger.debug(
                 "Board attendance committed: %s in session %s",
-                student_id, session_id,
+                student_id,
+                session_id,
             )
 
         except Exception as e:
             logger.warning(
                 "Board attendance failed for %s/%s — error: %s",
-                student_id, session_id, e,
+                student_id,
+                session_id,
+                e,
             )
             await BoardAttendanceWorker._requeue(payload, redis=redis)
 
@@ -124,5 +126,6 @@ class BoardAttendanceWorker:
         except Exception as e:
             logger.error(
                 "Failed to re-queue board attendance payload: %s — DATA LOSS RISK: %s",
-                payload.get("student_id"), e,
+                payload.get("student_id"),
+                e,
             )

@@ -23,6 +23,7 @@ async def _resolve_institution(faculty_id: str) -> str:
     from sqlalchemy import select
     from app.core.database import get_session_factory
     from app.models.user import User
+
     factory = get_session_factory()
     async with factory() as session:
         stmt = select(User.institution_id).where(User.id == faculty_id)
@@ -41,6 +42,7 @@ async def _resolve_institution_for_admin(uid: str) -> str:
     from sqlalchemy import select
     from app.core.database import get_session_factory
     from app.models.user import User
+
     factory = get_session_factory()
     async with factory() as session:
         stmt = select(User.institution_id).where(User.firebase_uid == uid)
@@ -60,20 +62,27 @@ async def upload_resource(
     scope: str = Form("faculty_private"),
     allowed_sections: str | None = Form(None),
     subject_code: str | None = Form(None),
-    ctx: ClearanceContext = Depends(verify_clearance_axis(
-        required_axis=["academic"],
-        required_scopes=["resources:write"],
-        min_clearance=1,
-    )),
+    ctx: ClearanceContext = Depends(
+        verify_clearance_axis(
+            required_axis=["academic"],
+            required_scopes=["resources:write"],
+            min_clearance=1,
+        )
+    ),
 ):
     faculty_id = ctx.uid
     is_admin = ctx.clearance >= 2
-    institution_id = await _resolve_institution_for_admin(faculty_id) if is_admin else await _resolve_institution(faculty_id)
+    institution_id = (
+        await _resolve_institution_for_admin(faculty_id)
+        if is_admin
+        else await _resolve_institution(faculty_id)
+    )
 
     if is_admin:
         from sqlalchemy import select
         from app.core.database import get_session_factory
         from app.models.user import User
+
         factory = get_session_factory()
         async with factory() as session:
             result = await session.execute(select(User.id).where(User.firebase_uid == faculty_id))
@@ -113,11 +122,13 @@ async def upload_resource(
 
 @router.get("/my-resources", response_model=list[ResourceItem])
 async def list_my_resources(
-    ctx: ClearanceContext = Depends(verify_clearance_axis(
-        required_axis=["academic"],
-        required_scopes=["resources:read"],
-        min_clearance=1,
-    )),
+    ctx: ClearanceContext = Depends(
+        verify_clearance_axis(
+            required_axis=["academic"],
+            required_scopes=["resources:read"],
+            min_clearance=1,
+        )
+    ),
 ):
     is_admin = ctx.clearance >= 2
     if is_admin:
@@ -130,11 +141,13 @@ async def list_my_resources(
 
 @router.get("/college-resources", response_model=list[ResourceItem])
 async def list_college_resources(
-    ctx: ClearanceContext = Depends(verify_clearance_axis(
-        required_axis=["academic", "infra"],
-        required_scopes=["resources:read"],
-        min_clearance=1,
-    )),
+    ctx: ClearanceContext = Depends(
+        verify_clearance_axis(
+            required_axis=["academic", "infra"],
+            required_scopes=["resources:read"],
+            min_clearance=1,
+        )
+    ),
 ):
     institution_id = await _resolve_institution(ctx.uid)
     return await ResourceService.list_college_resources(institution_id)
@@ -143,11 +156,13 @@ async def list_college_resources(
 @router.get("/{resource_id}/presigned-url", response_model=PresignedUrlResponse)
 async def get_presigned_url(
     resource_id: str,
-    ctx: ClearanceContext = Depends(verify_clearance_axis(
-        required_axis=["academic"],
-        required_scopes=["resources:read"],
-        min_clearance=1,
-    )),
+    ctx: ClearanceContext = Depends(
+        verify_clearance_axis(
+            required_axis=["academic"],
+            required_scopes=["resources:read"],
+            min_clearance=1,
+        )
+    ),
 ):
     result = await ResourceService.get_presigned_url(resource_id, ctx.uid)
     if not result.get("success"):
@@ -166,11 +181,13 @@ async def get_presigned_url(
 @router.delete("/{resource_id}", response_model=ResourceActionResponse)
 async def delete_resource(
     resource_id: str,
-    ctx: ClearanceContext = Depends(verify_clearance_axis(
-        required_axis=["academic"],
-        required_scopes=["resources:write"],
-        min_clearance=1,
-    )),
+    ctx: ClearanceContext = Depends(
+        verify_clearance_axis(
+            required_axis=["academic"],
+            required_scopes=["resources:write"],
+            min_clearance=1,
+        )
+    ),
 ):
     is_admin = ctx.clearance >= 2
     result = await ResourceService.delete(resource_id, ctx.uid, is_admin=is_admin)
@@ -183,11 +200,13 @@ async def delete_resource(
 async def push_resource_to_session(
     resource_id: str,
     body: PushToSessionRequest,
-    ctx: ClearanceContext = Depends(verify_clearance_axis(
-        required_axis=["academic"],
-        required_scopes=["resources:write"],
-        min_clearance=1,
-    )),
+    ctx: ClearanceContext = Depends(
+        verify_clearance_axis(
+            required_axis=["academic"],
+            required_scopes=["resources:write"],
+            min_clearance=1,
+        )
+    ),
 ):
     result = await ResourceService.push_to_session(
         resource_id=resource_id,
@@ -207,11 +226,13 @@ async def push_resource_to_session(
 async def push_resource_to_section(
     resource_id: str,
     body: PushToSectionRequest,
-    ctx: ClearanceContext = Depends(verify_clearance_axis(
-        required_axis=["academic"],
-        required_scopes=["resources:write"],
-        min_clearance=1,
-    )),
+    ctx: ClearanceContext = Depends(
+        verify_clearance_axis(
+            required_axis=["academic"],
+            required_scopes=["resources:write"],
+            min_clearance=1,
+        )
+    ),
 ):
     result = await ResourceService.push_to_section(
         resource_id=resource_id,
@@ -230,11 +251,13 @@ async def push_resource_to_section(
 @router.post("/{resource_id}/push-to-smartboard", response_model=PushResponse)
 async def push_resource_to_smartboard(
     resource_id: str,
-    ctx: ClearanceContext = Depends(verify_clearance_axis(
-        required_axis=["academic"],
-        required_scopes=["resources:write"],
-        min_clearance=1,
-    )),
+    ctx: ClearanceContext = Depends(
+        verify_clearance_axis(
+            required_axis=["academic"],
+            required_scopes=["resources:write"],
+            min_clearance=1,
+        )
+    ),
 ):
     """Push resource to the SmartBoard in the faculty's current timetable room.
 
@@ -272,11 +295,13 @@ async def admin_list_all_resources(
     is_active: bool | None = Query(None),
     subject_code: str | None = Query(None),
     faculty_id: str | None = Query(None),
-    ctx: ClearanceContext = Depends(verify_clearance_axis(
-        required_axis=["academic", "infra"],
-        required_scopes=["resources:admin"],
-        min_clearance=2,
-    )),
+    ctx: ClearanceContext = Depends(
+        verify_clearance_axis(
+            required_axis=["academic", "infra"],
+            required_scopes=["resources:admin"],
+            min_clearance=2,
+        )
+    ),
 ):
     institution_id = await _resolve_institution_for_admin(ctx.uid)
     return await ResourceService.admin_list_all(
@@ -291,11 +316,13 @@ async def admin_list_all_resources(
 @router.post("/{resource_id}/restore", response_model=ResourceActionResponse)
 async def admin_restore_resource(
     resource_id: str,
-    ctx: ClearanceContext = Depends(verify_clearance_axis(
-        required_axis=["academic", "infra"],
-        required_scopes=["resources:admin"],
-        min_clearance=2,
-    )),
+    ctx: ClearanceContext = Depends(
+        verify_clearance_axis(
+            required_axis=["academic", "infra"],
+            required_scopes=["resources:admin"],
+            min_clearance=2,
+        )
+    ),
 ):
     result = await ResourceService.admin_restore(resource_id=resource_id)
     if not result.get("success"):
@@ -306,11 +333,13 @@ async def admin_restore_resource(
 @router.delete("/{resource_id}/hard-delete", response_model=ResourceActionResponse)
 async def admin_hard_delete_resource(
     resource_id: str,
-    ctx: ClearanceContext = Depends(verify_clearance_axis(
-        required_axis=["academic", "infra"],
-        required_scopes=["resources:admin"],
-        min_clearance=2,
-    )),
+    ctx: ClearanceContext = Depends(
+        verify_clearance_axis(
+            required_axis=["academic", "infra"],
+            required_scopes=["resources:admin"],
+            min_clearance=2,
+        )
+    ),
 ):
     result = await ResourceService.admin_hard_delete(resource_id=resource_id)
     if not result.get("success"):

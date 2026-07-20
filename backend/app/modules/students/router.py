@@ -13,25 +13,32 @@ async def list_students(
     offset: int = Query(0, ge=0),
     department: str | None = Query(None),
     section: str | None = Query(None),
-    ctx: ClearanceContext = Depends(verify_clearance_axis(
-        required_axis=["academic", "infra"],
-        required_scopes=["students:read"],
-        min_clearance=1,
-    )),
+    ctx: ClearanceContext = Depends(
+        verify_clearance_axis(
+            required_axis=["academic", "infra"],
+            required_scopes=["students:read"],
+            min_clearance=1,
+        )
+    ),
 ):
     return await StudentService.list_students(
-        limit=limit, offset=offset, department=department, section=section,
+        limit=limit,
+        offset=offset,
+        department=department,
+        section=section,
     )
 
 
 @router.get("/{student_id}")
 async def get_student(
     student_id: str,
-    ctx: ClearanceContext = Depends(verify_clearance_axis(
-        required_axis=["academic", "infra"],
-        required_scopes=["students:read"],
-        min_clearance=1,
-    )),
+    ctx: ClearanceContext = Depends(
+        verify_clearance_axis(
+            required_axis=["academic", "infra"],
+            required_scopes=["students:read"],
+            min_clearance=1,
+        )
+    ),
 ):
     result = await StudentService.get_student(student_id)
     if not result:
@@ -42,11 +49,13 @@ async def get_student(
 @router.post("", status_code=status.HTTP_201_CREATED)
 async def create_student(
     body: schemas.CreateStudentRequest,
-    ctx: ClearanceContext = Depends(verify_clearance_axis(
-        required_axis=["academic", "infra"],
-        required_scopes=["students:write"],
-        min_clearance=2,
-    )),
+    ctx: ClearanceContext = Depends(
+        verify_clearance_axis(
+            required_axis=["academic", "infra"],
+            required_scopes=["students:write"],
+            min_clearance=2,
+        )
+    ),
 ):
     try:
         result = await StudentService.create_student(body.model_dump(exclude_none=True))
@@ -64,11 +73,13 @@ async def create_student(
 async def update_student(
     student_id: str,
     body: schemas.UpdateStudentRequest,
-    ctx: ClearanceContext = Depends(verify_clearance_axis(
-        required_axis=["academic", "infra"],
-        required_scopes=["students:write"],
-        min_clearance=2,
-    )),
+    ctx: ClearanceContext = Depends(
+        verify_clearance_axis(
+            required_axis=["academic", "infra"],
+            required_scopes=["students:write"],
+            min_clearance=2,
+        )
+    ),
 ):
     try:
         await StudentService.update_student(student_id, body.model_dump(exclude_none=True))
@@ -82,11 +93,13 @@ async def update_student(
 @router.delete("/{student_id}")
 async def delete_student(
     student_id: str,
-    ctx: ClearanceContext = Depends(verify_clearance_axis(
-        required_axis=["academic", "infra"],
-        required_scopes=["students:write"],
-        min_clearance=2,
-    )),
+    ctx: ClearanceContext = Depends(
+        verify_clearance_axis(
+            required_axis=["academic", "infra"],
+            required_scopes=["students:write"],
+            min_clearance=2,
+        )
+    ),
 ):
     try:
         await StudentService.delete_student(student_id)
@@ -95,15 +108,16 @@ async def delete_student(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e))
 
 
-
 @router.post("/{student_id}/reset-device", response_model=schemas.ResetDeviceResponse)
 async def reset_student_device(
     student_id: str,
-    ctx: ClearanceContext = Depends(verify_clearance_axis(
-        required_axis=["academic", "infra"],
-        required_scopes=["attendance:approve"],
-        min_clearance=2,
-    )),
+    ctx: ClearanceContext = Depends(
+        verify_clearance_axis(
+            required_axis=["academic", "infra"],
+            required_scopes=["attendance:approve"],
+            min_clearance=2,
+        )
+    ),
 ):
     try:
         await StudentService.reset_device(student_id, ctx.uid)
@@ -116,11 +130,13 @@ async def reset_student_device(
 async def toggle_student_status(
     user_id: str,
     body: schemas.ToggleStatusRequest,
-    ctx: ClearanceContext = Depends(verify_clearance_axis(
-        required_axis=["academic", "infra"],
-        required_scopes=["attendance:approve"],
-        min_clearance=2,
-    )),
+    ctx: ClearanceContext = Depends(
+        verify_clearance_axis(
+            required_axis=["academic", "infra"],
+            required_scopes=["attendance:approve"],
+            min_clearance=2,
+        )
+    ),
 ):
     try:
         new_status = await StudentService.toggle_status(user_id, body.current_status, ctx.uid)

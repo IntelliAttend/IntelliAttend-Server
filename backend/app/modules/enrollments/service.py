@@ -12,7 +12,6 @@ logger = logging.getLogger(__name__)
 
 
 class EnrollmentService:
-
     @staticmethod
     async def list_enrollments(
         limit: int = 100,
@@ -43,7 +42,9 @@ class EnrollmentService:
                 .join(User, Enrollment.student_id == User.id)
                 .join(Course, Enrollment.course_code == Course.code)
                 .join(Section, Enrollment.section_id == Section.id)
-                .order_by(Enrollment.academic_year.desc(), Enrollment.semester, Enrollment.student_id)
+                .order_by(
+                    Enrollment.academic_year.desc(), Enrollment.semester, Enrollment.student_id
+                )
             )
 
             conditions = []
@@ -129,7 +130,14 @@ class EnrollmentService:
             await session.refresh(enrollment)
 
             await invalidate_hydration_cache("student", student_id)
-            logger.info("Enrolled %s in %s/%s (%s %s)", student_id, course_code, section_id, academic_year, semester)
+            logger.info(
+                "Enrolled %s in %s/%s (%s %s)",
+                student_id,
+                course_code,
+                section_id,
+                academic_year,
+                semester,
+            )
 
             return {"id": enrollment.id, "student_id": student_id, "course_code": course_code}
 

@@ -14,9 +14,7 @@ def _utcnow():
 class FacultyAllocation(Base):
     __tablename__ = "faculty_allocations"
 
-    id: Mapped[str] = mapped_column(
-        String(36), primary_key=True, default=lambda: str(uuid.uuid4())
-    )
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
     institution_id: Mapped[str] = mapped_column(
         String(20), ForeignKey("institutions.id"), nullable=False
     )
@@ -41,7 +39,11 @@ class FacultyAllocation(Base):
 
     __table_args__ = (
         UniqueConstraint(
-            "faculty_id", "course_code", "section_id", "academic_year", "semester",
+            "faculty_id",
+            "course_code",
+            "section_id",
+            "academic_year",
+            "semester",
             name="uq_faculty_allocations",
         ),
         Index("ix_faculty_allocations_faculty", "faculty_id"),

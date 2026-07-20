@@ -7,7 +7,6 @@ logger = logging.getLogger(__name__)
 
 
 class DepartmentService:
-
     @staticmethod
     async def list_departments() -> list[dict]:
         factory = get_session_factory()
@@ -77,6 +76,7 @@ class DepartmentService:
 
             # Check if there are active programs referencing this department
             from app.models.department import Program
+
             prog_stmt = select(Program).where(Program.department_id == dept_id)
             program = (await session.execute(prog_stmt)).scalar_one_or_none()
             if program:

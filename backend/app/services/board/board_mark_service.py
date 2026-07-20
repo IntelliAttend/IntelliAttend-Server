@@ -97,7 +97,9 @@ class BoardMarkService:
                 if session.submitted_at is None:
                     session.submitted_at = datetime.now(UTC).replace(tzinfo=None)
                     await SessionRepository().update(session)
-                    logger.info("Session %s attendance finalized at %s", session_id, session.submitted_at)
+                    logger.info(
+                        "Session %s attendance finalized at %s", session_id, session.submitted_at
+                    )
             except Exception as e:
                 logger.warning("Failed to mark session %s as submitted: %s", session_id, e)
 
@@ -114,7 +116,11 @@ class BoardMarkService:
 
         logger.info(
             "Board marked attendance: session=%s present=%d absent=%d board=%s finalize=%s",
-            session_id, marked_present, marked_absent, board_id, finalize,
+            session_id,
+            marked_present,
+            marked_absent,
+            board_id,
+            finalize,
         )
 
         return {
@@ -154,6 +160,7 @@ class BoardMarkService:
         resolved_names: dict[str, str] = {}
         try:
             from app.repositories.user_repository import UserRepository
+
             for sid in present_student_ids:
                 try:
                     user = await UserRepository().get_by_id(sid)

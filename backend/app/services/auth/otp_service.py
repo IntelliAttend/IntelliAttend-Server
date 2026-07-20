@@ -47,14 +47,16 @@ class OTPService:
         subject = subject_map.get(purpose, "IntelliAttend - Security PIN")
 
         import asyncio
+
         asyncio.create_task(send_otp_email(email, otp, subject))
 
         logger.info("OTP generated for %s (%s, purpose=%s)", user_id, email, purpose)
         return otp
 
     @staticmethod
-    async def verify_otp(user_id: str, otp: str, purpose: str = "password_reset",
-                         consume: bool = True) -> bool:
+    async def verify_otp(
+        user_id: str, otp: str, purpose: str = "password_reset", consume: bool = True
+    ) -> bool:
         redis_key = f"{OTPService.REDIS_PREFIX}{purpose}:{user_id}"
         client = OTPService._get_client()
         raw = await client.get(redis_key)

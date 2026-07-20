@@ -25,8 +25,10 @@ def sanitize_all_strings(data: dict[str, Any]) -> dict[str, Any]:
             result[key] = sanitize_all_strings(value)
         elif isinstance(value, list):
             result[key] = [
-                sanitize_all_strings(item) if isinstance(item, dict)
-                else sanitize_text(item) if isinstance(item, str)
+                sanitize_all_strings(item)
+                if isinstance(item, dict)
+                else sanitize_text(item)
+                if isinstance(item, str)
                 else item
                 for item in value
             ]

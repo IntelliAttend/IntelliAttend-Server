@@ -35,7 +35,6 @@ P0_EMERGENCY_FIELDS = frozenset({"location", "safe_exit", "assembly_point", "pre
 
 
 class BoardNotificationService:
-
     @staticmethod
     def _resolve_priority_display_mode(data: BoardNotificationCreate) -> tuple[str, str]:
         priority = data.priority
@@ -45,7 +44,12 @@ class BoardNotificationService:
         if not priority or priority not in ("P0", "P1", "P2", "P3"):
             priority = FALLBACK_PRIORITY_MAP.get(notif_type, "P3")
 
-        if not display_mode or display_mode not in ("full_screen", "overlay", "reminder", "default"):
+        if not display_mode or display_mode not in (
+            "full_screen",
+            "overlay",
+            "reminder",
+            "default",
+        ):
             display_mode = FALLBACK_DISPLAY_MODE_MAP.get(notif_type, "default")
 
         return priority, display_mode
@@ -114,6 +118,7 @@ class BoardNotificationService:
         if not ws_delivered:
             try:
                 from app.core.redis import redis_client
+
                 if redis_client:
                     presence = await redis_client.get(f"presence:board:{data.smart_board_id}")
                     ws_delivered = presence is not None
@@ -122,7 +127,12 @@ class BoardNotificationService:
 
         logger.info(
             "Board notification %s stored for board=%s (priority=%s display_mode=%s ws_delivered=%s local=%s)",
-            notif_id[:8], data.smart_board_id, priority, display_mode, ws_delivered, local_subscribers,
+            notif_id[:8],
+            data.smart_board_id,
+            priority,
+            display_mode,
+            ws_delivered,
+            local_subscribers,
         )
 
         return {

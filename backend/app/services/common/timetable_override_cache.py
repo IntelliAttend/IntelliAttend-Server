@@ -52,7 +52,9 @@ async def invalidate_override_cache(today: date | None = None) -> None:
         else:
             cursor = 0
             while True:
-                cursor, keys = await redis_client.scan(cursor=cursor, match=f"{CACHE_PREFIX}*", count=100)
+                cursor, keys = await redis_client.scan(
+                    cursor=cursor, match=f"{CACHE_PREFIX}*", count=100
+                )
                 if keys:
                     await redis_client.delete(*keys)
                 if cursor == 0:

@@ -130,7 +130,9 @@ class AdminService:
 
         section_id = data.get("section_id") or data.get("section")
         course_code = data.get("course_code") or data.get("subject_code") or data.get("subjectCode")
-        faculty_emails = data.get("faculty_emails") or [data.get("faculty_id")] if data.get("faculty_id") else []
+        faculty_emails = (
+            data.get("faculty_emails") or [data.get("faculty_id")] if data.get("faculty_id") else []
+        )
         faculty_id = faculty_emails[0] if faculty_emails else data.get("classTeacher", "")
         room_id = data.get("room_id") or data.get("room_number") or ""
         day_of_week = data.get("day_of_week", 1)
@@ -145,7 +147,15 @@ class AdminService:
             sh, sm, eh, em = 9, 0, 10, 0
 
         if isinstance(day_of_week, str):
-            day_map = {"monday": 1, "tuesday": 2, "wednesday": 3, "thursday": 4, "friday": 5, "saturday": 6, "sunday": 7}
+            day_map = {
+                "monday": 1,
+                "tuesday": 2,
+                "wednesday": 3,
+                "thursday": 4,
+                "friday": 5,
+                "saturday": 6,
+                "sunday": 7,
+            }
             day_of_week = day_map.get(day_of_week.lower(), 1)
 
         factory = get_session_factory()
@@ -259,7 +269,9 @@ class AdminService:
         raise NotImplementedError("PostgreSQL migration pending")
 
     @staticmethod
-    async def full_account_recovery(identifier: str, actor_id: str, reason: str) -> tuple[bool, str]:
+    async def full_account_recovery(
+        identifier: str, actor_id: str, reason: str
+    ) -> tuple[bool, str]:
         """
         COMPLETE ACCOUNT RECOVERY: One-shot reset for total lockout scenarios.
 
@@ -337,7 +349,15 @@ class AdminService:
             result = await session.execute(stmt)
             rows = result.all()
 
-            day_map = {1: "Monday", 2: "Tuesday", 3: "Wednesday", 4: "Thursday", 5: "Friday", 6: "Saturday", 7: "Sunday"}
+            day_map = {
+                1: "Monday",
+                2: "Tuesday",
+                3: "Wednesday",
+                4: "Thursday",
+                5: "Friday",
+                6: "Saturday",
+                7: "Sunday",
+            }
 
             return [
                 {

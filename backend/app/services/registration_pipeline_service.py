@@ -60,7 +60,9 @@ class RegistrationPipelineService:
 
         logger.info(
             "OTP sent for user %s email=%s email_enabled=%s",
-            current_user.id, current_user.email, settings.EMAIL_ENABLED,
+            current_user.id,
+            current_user.email,
+            settings.EMAIL_ENABLED,
         )
         if not settings.EMAIL_ENABLED:
             logger.info("DEV OTP for %s: %s", current_user.id, otp)
@@ -138,9 +140,7 @@ class RegistrationPipelineService:
         fingerprint = device_data.get("device_fingerprint") or device_data.get("fingerprint", "")
 
         if device_id and fingerprint:
-            existing = await self.device_repo.get_by_user_and_device_id(
-                current_user.id, device_id
-            )
+            existing = await self.device_repo.get_by_user_and_device_id(current_user.id, device_id)
             if not existing:
                 async with self.session_factory() as session:
                     device = Device(

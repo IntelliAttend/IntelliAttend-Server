@@ -19,8 +19,8 @@ from app.models.faculty_allocation import FacultyAllocation
 
 logger = logging.getLogger(__name__)
 
-class SyllabusService:
 
+class SyllabusService:
     @staticmethod
     async def list_regulations() -> list[dict]:
         factory = get_session_factory()
@@ -67,41 +67,53 @@ class SyllabusService:
 
             # Get extended syllabus metadata
             syll_stmt = select(SubjectSyllabus).where(
-                SubjectSyllabus.course_code == course_code,
-                SubjectSyllabus.regulation_id == reg.id
+                SubjectSyllabus.course_code == course_code, SubjectSyllabus.regulation_id == reg.id
             )
             syll_res = await session.execute(syll_stmt)
             syll = syll_res.scalar_one_or_none()
 
             # Get units
-            units_stmt = select(SyllabusUnit).where(
-                SyllabusUnit.course_code == course_code,
-                SyllabusUnit.regulation_id == reg.id
-            ).order_by(SyllabusUnit.unit_number)
+            units_stmt = (
+                select(SyllabusUnit)
+                .where(
+                    SyllabusUnit.course_code == course_code, SyllabusUnit.regulation_id == reg.id
+                )
+                .order_by(SyllabusUnit.unit_number)
+            )
             units_res = await session.execute(units_stmt)
             units = units_res.scalars().all()
 
             # Get lab experiments
-            labs_stmt = select(LabExperiment).where(
-                LabExperiment.course_code == course_code,
-                LabExperiment.regulation_id == reg.id
-            ).order_by(LabExperiment.week_number)
+            labs_stmt = (
+                select(LabExperiment)
+                .where(
+                    LabExperiment.course_code == course_code, LabExperiment.regulation_id == reg.id
+                )
+                .order_by(LabExperiment.week_number)
+            )
             labs_res = await session.execute(labs_stmt)
             labs = labs_res.scalars().all()
 
             # Get textbooks
-            books_stmt = select(SubjectTextbook).where(
-                SubjectTextbook.course_code == course_code,
-                SubjectTextbook.regulation_id == reg.id
-            ).order_by(SubjectTextbook.book_type, SubjectTextbook.serial_number)
+            books_stmt = (
+                select(SubjectTextbook)
+                .where(
+                    SubjectTextbook.course_code == course_code,
+                    SubjectTextbook.regulation_id == reg.id,
+                )
+                .order_by(SubjectTextbook.book_type, SubjectTextbook.serial_number)
+            )
             books_res = await session.execute(books_stmt)
             books = books_res.scalars().all()
 
             # Get course outcomes
-            cos_stmt = select(CourseOutcome).where(
-                CourseOutcome.course_code == course_code,
-                CourseOutcome.regulation_id == reg.id
-            ).order_by(CourseOutcome.co_number)
+            cos_stmt = (
+                select(CourseOutcome)
+                .where(
+                    CourseOutcome.course_code == course_code, CourseOutcome.regulation_id == reg.id
+                )
+                .order_by(CourseOutcome.co_number)
+            )
             cos_res = await session.execute(cos_stmt)
             cos = cos_res.scalars().all()
 
@@ -130,7 +142,9 @@ class SyllabusService:
                     "elective_pool": syll.elective_pool if syll else None,
                     "introduction": syll.introduction if syll else None,
                     "prerequisites": syll.prerequisites if syll else None,
-                } if syll else None,
+                }
+                if syll
+                else None,
                 "units": [
                     {
                         "id": u.id,
@@ -175,7 +189,9 @@ class SyllabusService:
             }
 
     @staticmethod
-    async def get_semester_syllabus(semester_number: int, regulation_code: str = "R22") -> list[dict]:
+    async def get_semester_syllabus(
+        semester_number: int, regulation_code: str = "R22"
+    ) -> list[dict]:
         factory = get_session_factory()
         async with factory() as session:
             reg_stmt = select(Regulation).where(Regulation.code == regulation_code)
@@ -190,7 +206,7 @@ class SyllabusService:
                 .where(
                     SubjectSyllabus.regulation_id == reg.id,
                     SubjectSyllabus.semester_number == semester_number,
-                    Course.deleted_at.is_(None)
+                    Course.deleted_at.is_(None),
                 )
                 .order_by(Course.code)
             )
@@ -222,7 +238,7 @@ class SyllabusService:
             stmt = select(TopicCompletion).where(
                 TopicCompletion.section_id == section_id,
                 TopicCompletion.course_code == course_code,
-                TopicCompletion.is_completed.is_(True)
+                TopicCompletion.is_completed.is_(True),
             )
             result = await session.execute(stmt)
             completions = result.scalars().all()
@@ -248,7 +264,7 @@ class SyllabusService:
         course_code: str,
         is_completed: bool = True,
         session_id: str | None = None,
-        notes: str | None = None
+        notes: str | None = None,
     ) -> dict:
         factory = get_session_factory()
         async with factory() as session:
@@ -256,7 +272,7 @@ class SyllabusService:
             stmt = select(TopicCompletion).where(
                 TopicCompletion.syllabus_unit_id == syllabus_unit_id,
                 TopicCompletion.topic_index == topic_index,
-                TopicCompletion.section_id == section_id
+                TopicCompletion.section_id == section_id,
             )
             res = await session.execute(stmt)
             existing = res.scalar_one_or_none()
@@ -281,7 +297,7 @@ class SyllabusService:
                     session_id=session_id,
                     notes=notes,
                     created_at=now,
-                    updated_at=now
+                    updated_at=now,
                 )
                 session.add(new_completion)
 
@@ -308,7 +324,7 @@ class SyllabusService:
             comp_stmt = select(TopicCompletion).where(
                 TopicCompletion.section_id == section_id,
                 TopicCompletion.course_code == course_code,
-                TopicCompletion.is_completed.is_(True)
+                TopicCompletion.is_completed.is_(True),
             )
             comp_res = await session.execute(comp_stmt)
             completions = comp_res.scalars().all()
@@ -326,14 +342,16 @@ class SyllabusService:
                 total = unit_topics_count[u.id]
                 comp = unit_completed_count[u.id]
                 pct = (comp / total * 100) if total > 0 else 0.0
-                units_progress.append({
-                    "unit_id": u.id,
-                    "unit_number": u.unit_number,
-                    "title": u.title,
-                    "total_topics": total,
-                    "completed_topics": comp,
-                    "percentage": round(pct, 2)
-                })
+                units_progress.append(
+                    {
+                        "unit_id": u.id,
+                        "unit_number": u.unit_number,
+                        "title": u.title,
+                        "total_topics": total,
+                        "completed_topics": comp,
+                        "percentage": round(pct, 2),
+                    }
+                )
 
             total_pct = (completed_count / total_topics * 100) if total_topics > 0 else 0.0
 
@@ -343,7 +361,7 @@ class SyllabusService:
                 "total_topics": total_topics,
                 "completed_topics": completed_count,
                 "overall_percentage": round(total_pct, 2),
-                "units": units_progress
+                "units": units_progress,
             }
 
     @staticmethod
@@ -381,9 +399,7 @@ class SyllabusService:
             # Resolve courses
             course_map = {}
             if course_codes:
-                c_res = await session.execute(
-                    select(Course).where(Course.code.in_(course_codes))
-                )
+                c_res = await session.execute(select(Course).where(Course.code.in_(course_codes)))
                 for c in c_res.scalars().all():
                     course_map[c.code] = c
 
@@ -421,9 +437,7 @@ class SyllabusService:
 
             faculty_map = {}
             if all_faculty_ids:
-                f_res = await session.execute(
-                    select(User).where(User.id.in_(all_faculty_ids))
-                )
+                f_res = await session.execute(select(User).where(User.id.in_(all_faculty_ids)))
                 for u in f_res.scalars().all():
                     faculty_map[u.id] = u
 
@@ -495,34 +509,35 @@ class SyllabusService:
                 unit_progress = []
                 for u in sorted(units, key=lambda x: x.unit_number):
                     total = len(u.topics)
-                    completed = sum(
-                        1 for idx in range(total)
-                        if (u.id, idx) in completed_indices
+                    completed = sum(1 for idx in range(total) if (u.id, idx) in completed_indices)
+                    unit_progress.append(
+                        {
+                            "unit_id": u.id,
+                            "unit_number": u.unit_number,
+                            "title": u.title,
+                            "total_topics": total,
+                            "completed_topics": completed,
+                            "percentage": round((completed / total * 100) if total > 0 else 0.0, 2),
+                        }
                     )
-                    unit_progress.append({
-                        "unit_id": u.id,
-                        "unit_number": u.unit_number,
-                        "title": u.title,
-                        "total_topics": total,
-                        "completed_topics": completed,
-                        "percentage": round((completed / total * 100) if total > 0 else 0.0, 2),
-                    })
 
-                result.append({
-                    "course_code": code,
-                    "course_name": course.name if course else None,
-                    "short_name": course.short_name if course else None,
-                    "credits": course.credits if course else None,
-                    "subject_type": syllabus.subject_type if syllabus else "theory",
-                    "section_id": section_id,
-                    "primary_faculty": primary_faculty,
-                    "co_faculty": co_faculty,
-                    "topic_progress": {
-                        "total_topics": total_topics,
-                        "completed_topics": completed_topics,
-                        "percentage": round(percentage, 2),
-                        "units": unit_progress,
-                    },
-                })
+                result.append(
+                    {
+                        "course_code": code,
+                        "course_name": course.name if course else None,
+                        "short_name": course.short_name if course else None,
+                        "credits": course.credits if course else None,
+                        "subject_type": syllabus.subject_type if syllabus else "theory",
+                        "section_id": section_id,
+                        "primary_faculty": primary_faculty,
+                        "co_faculty": co_faculty,
+                        "topic_progress": {
+                            "total_topics": total_topics,
+                            "completed_topics": completed_topics,
+                            "percentage": round(percentage, 2),
+                            "units": unit_progress,
+                        },
+                    }
+                )
 
             return result

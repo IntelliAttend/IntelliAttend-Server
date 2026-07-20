@@ -23,16 +23,18 @@ class AcademicAssignmentService:
         from app.modules.allocation.service import AllocationService
 
         try:
-            await AllocationService.create_allocation({
-                "institution_id": "",  # Must be resolved from context
-                "faculty_id": faculty_id,
-                "course_code": subject_id,
-                "section_id": section_id,
-                "academic_year": "",
-                "semester": 1,
-                "regulation_id": "",
-                "is_primary": is_primary,
-            })
+            await AllocationService.create_allocation(
+                {
+                    "institution_id": "",  # Must be resolved from context
+                    "faculty_id": faculty_id,
+                    "course_code": subject_id,
+                    "section_id": section_id,
+                    "academic_year": "",
+                    "semester": 1,
+                    "regulation_id": "",
+                    "is_primary": is_primary,
+                }
+            )
             return True
         except Exception as e:
             logger.error("Failed to assign faculty %s to subject %s: %s", faculty_id, subject_id, e)
@@ -123,7 +125,10 @@ class AcademicAssignmentService:
         override_id = f"{slot_id}_{date_str}".replace("-", "_")
         logger.info(
             "Substitution created: id=%s slot=%s substitute=%s handshake=%s",
-            override_id, slot_id, substitute_id, handshake_code,
+            override_id,
+            slot_id,
+            substitute_id,
+            handshake_code,
         )
 
         # Broadcast to active session if it exists for this room/slot

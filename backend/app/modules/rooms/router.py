@@ -10,11 +10,13 @@ router = APIRouter(prefix="/v2/admin/rooms", tags=["Admin: Rooms"])
 @router.get("")
 async def list_rooms(
     include_archived: bool = Query(False),
-    ctx: ClearanceContext = Depends(verify_clearance_axis(
-        required_axis=["infra", "academic"],
-        required_scopes=["rooms:read"],
-        min_clearance=1,
-    )),
+    ctx: ClearanceContext = Depends(
+        verify_clearance_axis(
+            required_axis=["infra", "academic"],
+            required_scopes=["rooms:read"],
+            min_clearance=1,
+        )
+    ),
 ):
     return await RoomService.list_rooms(include_archived=include_archived)
 
@@ -22,11 +24,13 @@ async def list_rooms(
 @router.get("/{room_id}", response_model=schemas.RoomDetailResponse)
 async def get_room(
     room_id: str,
-    ctx: ClearanceContext = Depends(verify_clearance_axis(
-        required_axis=["infra", "academic"],
-        required_scopes=["rooms:read"],
-        min_clearance=1,
-    )),
+    ctx: ClearanceContext = Depends(
+        verify_clearance_axis(
+            required_axis=["infra", "academic"],
+            required_scopes=["rooms:read"],
+            min_clearance=1,
+        )
+    ),
 ):
     room = await RoomService.get_room_detail(room_id)
     if not room:
@@ -37,11 +41,13 @@ async def get_room(
 @router.post("", status_code=status.HTTP_201_CREATED)
 async def create_room(
     body: schemas.CreateRoomRequest,
-    ctx: ClearanceContext = Depends(verify_clearance_axis(
-        required_axis=["infra", "academic"],
-        required_scopes=["rooms:write"],
-        min_clearance=2,
-    )),
+    ctx: ClearanceContext = Depends(
+        verify_clearance_axis(
+            required_axis=["infra", "academic"],
+            required_scopes=["rooms:write"],
+            min_clearance=2,
+        )
+    ),
 ):
     try:
         result = await RoomService.create_room(body.model_dump())
@@ -59,11 +65,13 @@ async def create_room(
 async def update_room(
     room_id: str,
     body: schemas.UpdateRoomRequest,
-    ctx: ClearanceContext = Depends(verify_clearance_axis(
-        required_axis=["infra", "academic"],
-        required_scopes=["rooms:write"],
-        min_clearance=2,
-    )),
+    ctx: ClearanceContext = Depends(
+        verify_clearance_axis(
+            required_axis=["infra", "academic"],
+            required_scopes=["rooms:write"],
+            min_clearance=2,
+        )
+    ),
 ):
     try:
         await RoomService.update_room(room_id, body.model_dump(exclude_none=True))
@@ -77,11 +85,13 @@ async def update_room(
 @router.delete("/{room_id}")
 async def delete_room(
     room_id: str,
-    ctx: ClearanceContext = Depends(verify_clearance_axis(
-        required_axis=["infra"],
-        required_scopes=["rooms:write"],
-        min_clearance=2,
-    )),
+    ctx: ClearanceContext = Depends(
+        verify_clearance_axis(
+            required_axis=["infra"],
+            required_scopes=["rooms:write"],
+            min_clearance=2,
+        )
+    ),
 ):
     try:
         await RoomService.delete_room(room_id)
@@ -101,11 +111,13 @@ async def delete_room(
 async def update_room_gps(
     room_id: str,
     body: schemas.GPSUpdateRequest,
-    ctx: ClearanceContext = Depends(verify_clearance_axis(
-        required_axis=["infra"],
-        required_scopes=["rooms:write"],
-        min_clearance=2,
-    )),
+    ctx: ClearanceContext = Depends(
+        verify_clearance_axis(
+            required_axis=["infra"],
+            required_scopes=["rooms:write"],
+            min_clearance=2,
+        )
+    ),
 ):
     try:
         await RoomService.update_gps(room_id, body.lat, body.lng, body.radius)

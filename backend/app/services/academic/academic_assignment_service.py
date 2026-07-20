@@ -90,7 +90,10 @@ class AcademicAssignmentService:
         override_id = f"{section_id}_{slot_id}_{date_str}".replace("-", "_").replace(" ", "_")
         logger.info(
             "Substitution override created: id=%s slot=%s substitute=%s handshake=%s",
-            override_id, slot_id, substitute_id, handshake_code,
+            override_id,
+            slot_id,
+            substitute_id,
+            handshake_code,
         )
 
         # Broadcast to active session if it exists for this room/slot
@@ -121,7 +124,9 @@ class AcademicAssignmentService:
 
     @staticmethod
     async def mark_class_cancelled(
-        slot_id: str, date_str: str, reason: str = "Class Cancelled",
+        slot_id: str,
+        date_str: str,
+        reason: str = "Class Cancelled",
         section_id: str | None = None,
     ) -> bool:
         """

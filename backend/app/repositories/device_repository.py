@@ -17,9 +17,7 @@ class DeviceRepository(BaseRepository[Device]):
 
     model_class = Device
 
-    async def get_by_user_and_device_id(
-        self, user_id: str, device_id: str
-    ) -> Device | None:
+    async def get_by_user_and_device_id(self, user_id: str, device_id: str) -> Device | None:
         """Find a device by user ID and hardware device ID."""
         async with self.session_factory() as session:
             stmt = (
@@ -32,9 +30,7 @@ class DeviceRepository(BaseRepository[Device]):
             result = await session.execute(stmt)
             return result.scalar_one_or_none()
 
-    async def get_by_user_and_fingerprint(
-        self, user_id: str, fingerprint: str
-    ) -> Device | None:
+    async def get_by_user_and_fingerprint(self, user_id: str, fingerprint: str) -> Device | None:
         """Find a device by user ID and fingerprint hash."""
         async with self.session_factory() as session:
             stmt = (

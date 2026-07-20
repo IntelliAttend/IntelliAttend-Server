@@ -2,6 +2,7 @@
 Safe JSON serialization utility for Redis caching.
 Drop-in replacement for json.dumps that handles non-serializable types.
 """
+
 import json
 from typing import Any
 

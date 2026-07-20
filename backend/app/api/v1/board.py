@@ -29,6 +29,7 @@ router = APIRouter()
 # Background task tracking for graceful shutdown
 _pending_tasks: set[asyncio.Task] = set()
 
+
 def _background_task(coro):
     """Create a tracked background task. Ensures tasks complete on shutdown."""
     task = asyncio.create_task(coro)
@@ -40,6 +41,7 @@ def _background_task(coro):
 # =========================================================================
 # SCHEMAS
 # =========================================================================
+
 
 class HeartbeatSystemMetrics(BaseModel):
     cpu_load_percent: float | None = None
@@ -209,6 +211,7 @@ async def _log_drift_to_db(
 # ENDPOINTS
 # =========================================================================
 
+
 @router.post("/time")
 async def sync_board_time(
     body: TimeSyncRequest,
@@ -268,6 +271,7 @@ async def get_board_config(
     """
     board_id = current_user.board_id or current_user.id
     from app.services.board.board_config_service import BoardConfigService
+
     return await BoardConfigService.resolve_config(
         board_id=board_id,
         institution_id=getattr(current_user, "institution_id", None),
@@ -299,11 +303,19 @@ async def board_preflight(
         try:
             precreated = await redis_client.get(f"precreated:{session_id}")
             if precreated:
-                return {"status": "armed", "server_timestamp_ms": int(time.time() * 1000), "session_id": session_id}
+                return {
+                    "status": "armed",
+                    "server_timestamp_ms": int(time.time() * 1000),
+                    "session_id": session_id,
+                }
         except Exception:
             pass
 
-    return {"status": "armed", "server_timestamp_ms": int(time.time() * 1000), "session_id": session_id}
+    return {
+        "status": "armed",
+        "server_timestamp_ms": int(time.time() * 1000),
+        "session_id": session_id,
+    }
 
 
 @router.post("/heartbeat")
@@ -334,12 +346,16 @@ async def board_heartbeat(
     if body.board_timestamp_ms is not None:
         ingress_raw = getattr(raw_request.state, "ingress_time", None)
         server_now_ms = int(datetime.now(UTC).timestamp() * 1000)
-        server_received_at_ms = int(ingress_raw * 1000) if ingress_raw is not None else server_now_ms
+        server_received_at_ms = (
+            int(ingress_raw * 1000) if ingress_raw is not None else server_now_ms
+        )
         drift_ms = server_received_at_ms - body.board_timestamp_ms
         if abs(drift_ms) > DRIFT_WARN_THRESHOLD_MS:
             logger.warning(
                 "Clock drift board=%s drift=%dms threshold=%dms",
-                board_id, drift_ms, DRIFT_WARN_THRESHOLD_MS,
+                board_id,
+                drift_ms,
+                DRIFT_WARN_THRESHOLD_MS,
             )
 
         _background_task(
@@ -401,6 +417,7 @@ async def board_heartbeat(
     config = None
     try:
         from app.services.board.board_config_service import BoardConfigService
+
         config = await BoardConfigService.resolve_config(
             board_id=board_id,
             institution_id=getattr(current_user, "institution_id", None),
@@ -627,16 +644,17 @@ async def initiate_session(
         # Persist state transition via single authority
         version = 0
         try:
-            transition_result = await SessionService().transition(
-                session_id, SessionStatus.ACTIVE
-            )
+            transition_result = await SessionService().transition(session_id, SessionStatus.ACTIVE)
             version = transition_result["version"]
         except HTTPException as e:
             if e.status_code == 410:
                 # Session is ACTIVE in Redis but PG record not yet created
                 # (background task still running). Still return success —
                 # students can scan. PG record will be created momentarily.
-                logger.info("PG session record not found for %s (410) — returning success anyway", session_id)
+                logger.info(
+                    "PG session record not found for %s (410) — returning success anyway",
+                    session_id,
+                )
             else:
                 raise
 
@@ -714,7 +732,9 @@ async def sync_vault(
     from app.services.board.board_mark_service import BoardMarkService
     from app.services.session_service import SessionService
 
-    present_emails = [scan.get("student_id", "") for scan in request.queued_scans if scan.get("student_id")]
+    present_emails = [
+        scan.get("student_id", "") for scan in request.queued_scans if scan.get("student_id")
+    ]
     absent_emails = []
 
     try:
@@ -726,7 +746,9 @@ async def sync_vault(
         )
         results = [{"student_id": sid, "status": "success"} for sid in present_emails]
     except Exception as e:
-        results = [{"student_id": sid, "status": "failed", "error": str(e)} for sid in present_emails]
+        results = [
+            {"student_id": sid, "status": "failed", "error": str(e)} for sid in present_emails
+        ]
 
     now = datetime.now(UTC)
     state_version = 0
@@ -772,7 +794,9 @@ async def submit_attendance(
 
         logger.info(
             "REST attendance submitted: session=%s present=%d absent=%d",
-            request.session_id, result["present"], result["absent"],
+            request.session_id,
+            result["present"],
+            result["absent"],
         )
 
         return {
@@ -891,11 +915,13 @@ async def create_ws_ticket(
     import uuid as _uuid
 
     ticket = _uuid.uuid4().hex[:16]
-    ticket_data = json.dumps({
-        "user_id": current_user.id,
-        "role": "board",
-        "session_id": body.session_id or "",
-    })
+    ticket_data = json.dumps(
+        {
+            "user_id": current_user.id,
+            "role": "board",
+            "session_id": body.session_id or "",
+        }
+    )
 
     try:
         if redis_client:
@@ -904,7 +930,10 @@ async def create_ws_ticket(
             logger.warning("Redis unavailable — cannot store WS ticket")
             raise HTTPException(
                 status_code=503,
-                detail={"error": "service_unavailable", "message": "Ticket service unavailable. Try again."},
+                detail={
+                    "error": "service_unavailable",
+                    "message": "Ticket service unavailable. Try again.",
+                },
             )
     except HTTPException:
         raise
@@ -912,7 +941,10 @@ async def create_ws_ticket(
         logger.warning("Redis error for WS ticket: %s", e)
         raise HTTPException(
             status_code=503,
-            detail={"error": "service_unavailable", "message": "Ticket service unavailable. Try again."},
+            detail={
+                "error": "service_unavailable",
+                "message": "Ticket service unavailable. Try again.",
+            },
         )
 
     from app.core.config import settings
@@ -983,6 +1015,7 @@ async def get_board_active_session(
     board_id = getattr(current_user, "board_id", None) or current_user.id
     try:
         from app.core.redis import redis_client
+
         if redis_client:
             raw = await redis_client.get(f"board:session:{board_id}")
             if raw:
@@ -1077,14 +1110,14 @@ async def get_latest_release():
     try:
         if _os.path.exists(static_dir):
             msis = sorted(
-                [f for f in _os.listdir(static_dir) if f.endswith('.msi')],
+                [f for f in _os.listdir(static_dir) if f.endswith(".msi")],
                 key=lambda f: _os.path.getmtime(_os.path.join(static_dir, f)),
                 reverse=True,
             )
             if msis:
                 msi_name = msis[0]
                 msi_size = _os.path.getsize(_os.path.join(static_dir, msis[0]))
-                parts = msi_name.replace('.msi', '').replace('intelliattend_smartboard-', '')
+                parts = msi_name.replace(".msi", "").replace("intelliattend_smartboard-", "")
                 msi_version = parts
     except Exception:
         pass
@@ -1096,6 +1129,7 @@ async def get_latest_release():
 
     try:
         from app.services.board.board_config_service import BoardConfigService
+
         config = await BoardConfigService.resolve_config(board_id="__release__")
         fu = config.get("force_update") or {}
         commit_hash = fu.get("commit_hash", "")
@@ -1148,30 +1182,30 @@ async def get_latest_release():
 import os
 from fastapi.responses import FileResponse
 
-STATIC_DIR = '/app/static/smartboard'
+STATIC_DIR = "/app/static/smartboard"
 
 
-@router.get('/download/latest')
+@router.get("/download/latest")
 async def download_latest_installer():
     """
     Download the latest SmartBoard MSI installer.
     Serves the newest .msi file found in the static/smartboard directory.
     """
     if not os.path.exists(STATIC_DIR):
-        raise HTTPException(status_code=404, detail='Static directory not found')
+        raise HTTPException(status_code=404, detail="Static directory not found")
 
     msi_files = sorted(
-        [f for f in os.listdir(STATIC_DIR) if f.endswith('.msi')],
+        [f for f in os.listdir(STATIC_DIR) if f.endswith(".msi")],
         key=lambda f: os.path.getmtime(os.path.join(STATIC_DIR, f)),
         reverse=True,
     )
 
     if not msi_files:
-        raise HTTPException(status_code=404, detail='No installer found')
+        raise HTTPException(status_code=404, detail="No installer found")
 
     latest = msi_files[0]
     return FileResponse(
         path=os.path.join(STATIC_DIR, latest),
         filename=latest,
-        media_type='application/x-msdownload',
+        media_type="application/x-msdownload",
     )

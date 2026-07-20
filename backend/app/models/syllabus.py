@@ -41,11 +41,13 @@ def _utcnow():
 # Regulation
 # ─────────────────────────────────────────────────────────────────────────────
 
+
 class Regulation(Base):
     """
     Academic regulation metadata.
     e.g. R22 — MRCET B.Tech regulations effective from AY 2022-23
     """
+
     __tablename__ = "regulations"
 
     id: Mapped[str] = mapped_column(String(20), primary_key=True)
@@ -80,24 +82,22 @@ class Regulation(Base):
 # SubjectSyllabus  (extends the existing `courses` table)
 # ─────────────────────────────────────────────────────────────────────────────
 
+
 class SubjectSyllabus(Base):
     """
     Extended curriculum metadata for each course/subject.
     Links a course code to its regulation, semester position, and L/T/P/C.
     """
+
     __tablename__ = "subject_syllabi"
 
-    id: Mapped[str] = mapped_column(
-        String(36), primary_key=True, default=lambda: str(uuid.uuid4())
-    )
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
     # FK to courses.code (the base subject record)
     course_code: Mapped[str] = mapped_column(
-        String(20), ForeignKey("courses.code", ondelete="CASCADE"),
-        nullable=False, index=True
+        String(20), ForeignKey("courses.code", ondelete="CASCADE"), nullable=False, index=True
     )
     regulation_id: Mapped[str] = mapped_column(
-        String(20), ForeignKey("regulations.id", ondelete="CASCADE"),
-        nullable=False, index=True
+        String(20), ForeignKey("regulations.id", ondelete="CASCADE"), nullable=False, index=True
     )
     # Subject type: "theory", "lab", "project", "mandatory_noncredit"
     subject_type: Mapped[str] = mapped_column(String(30), nullable=False, default="theory")
@@ -126,7 +126,9 @@ class SubjectSyllabus(Base):
     # Prerequisites as text
     prerequisites: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, default=_utcnow)
-    updated_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, default=_utcnow, onupdate=_utcnow)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime, nullable=False, default=_utcnow, onupdate=_utcnow
+    )
 
     __table_args__ = (
         UniqueConstraint("course_code", "regulation_id", name="uq_subject_syllabus_course_reg"),
@@ -138,24 +140,22 @@ class SubjectSyllabus(Base):
 # SyllabusUnit
 # ─────────────────────────────────────────────────────────────────────────────
 
+
 class SyllabusUnit(Base):
     """
     A unit (chapter) within a subject's syllabus.
     Most subjects have 5 units (Unit I through Unit V).
     Topics within the unit are stored as a JSON array.
     """
+
     __tablename__ = "syllabus_units"
 
-    id: Mapped[str] = mapped_column(
-        String(36), primary_key=True, default=lambda: str(uuid.uuid4())
-    )
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
     course_code: Mapped[str] = mapped_column(
-        String(20), ForeignKey("courses.code", ondelete="CASCADE"),
-        nullable=False, index=True
+        String(20), ForeignKey("courses.code", ondelete="CASCADE"), nullable=False, index=True
     )
     regulation_id: Mapped[str] = mapped_column(
-        String(20), ForeignKey("regulations.id", ondelete="CASCADE"),
-        nullable=False
+        String(20), ForeignKey("regulations.id", ondelete="CASCADE"), nullable=False
     )
     # Unit number: 1, 2, 3, 4, 5
     unit_number: Mapped[int] = mapped_column(Integer, nullable=False)
@@ -169,8 +169,9 @@ class SyllabusUnit(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, default=_utcnow)
 
     __table_args__ = (
-        UniqueConstraint("course_code", "regulation_id", "unit_number",
-                         name="uq_syllabus_unit_course_reg_unit"),
+        UniqueConstraint(
+            "course_code", "regulation_id", "unit_number", name="uq_syllabus_unit_course_reg_unit"
+        ),
         Index("ix_syllabus_units_course", "course_code", "regulation_id"),
     )
 
@@ -179,23 +180,21 @@ class SyllabusUnit(Base):
 # LabExperiment
 # ─────────────────────────────────────────────────────────────────────────────
 
+
 class LabExperiment(Base):
     """
     A lab experiment entry for practical/lab subjects.
     Organized by week number (Week 1, Week 2, ... Week 12).
     """
+
     __tablename__ = "lab_experiments"
 
-    id: Mapped[str] = mapped_column(
-        String(36), primary_key=True, default=lambda: str(uuid.uuid4())
-    )
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
     course_code: Mapped[str] = mapped_column(
-        String(20), ForeignKey("courses.code", ondelete="CASCADE"),
-        nullable=False, index=True
+        String(20), ForeignKey("courses.code", ondelete="CASCADE"), nullable=False, index=True
     )
     regulation_id: Mapped[str] = mapped_column(
-        String(20), ForeignKey("regulations.id", ondelete="CASCADE"),
-        nullable=False
+        String(20), ForeignKey("regulations.id", ondelete="CASCADE"), nullable=False
     )
     week_number: Mapped[int] = mapped_column(Integer, nullable=False)
     title: Mapped[str] = mapped_column(String(300), nullable=False)
@@ -203,32 +202,28 @@ class LabExperiment(Base):
     # Whether this has been completed (updated by faculty)
     created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, default=_utcnow)
 
-    __table_args__ = (
-        Index("ix_lab_experiments_course", "course_code", "regulation_id"),
-    )
+    __table_args__ = (Index("ix_lab_experiments_course", "course_code", "regulation_id"),)
 
 
 # ─────────────────────────────────────────────────────────────────────────────
 # SubjectTextbook
 # ─────────────────────────────────────────────────────────────────────────────
 
+
 class SubjectTextbook(Base):
     """
     Textbook and reference book entries per subject.
     book_type: "textbook" or "reference"
     """
+
     __tablename__ = "subject_textbooks"
 
-    id: Mapped[str] = mapped_column(
-        String(36), primary_key=True, default=lambda: str(uuid.uuid4())
-    )
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
     course_code: Mapped[str] = mapped_column(
-        String(20), ForeignKey("courses.code", ondelete="CASCADE"),
-        nullable=False, index=True
+        String(20), ForeignKey("courses.code", ondelete="CASCADE"), nullable=False, index=True
     )
     regulation_id: Mapped[str] = mapped_column(
-        String(20), ForeignKey("regulations.id", ondelete="CASCADE"),
-        nullable=False
+        String(20), ForeignKey("regulations.id", ondelete="CASCADE"), nullable=False
     )
     # "textbook" or "reference"
     book_type: Mapped[str] = mapped_column(String(20), nullable=False, default="textbook")
@@ -240,32 +235,28 @@ class SubjectTextbook(Base):
     url: Mapped[str | None] = mapped_column(String(1000), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, default=_utcnow)
 
-    __table_args__ = (
-        Index("ix_subject_textbooks_course", "course_code", "regulation_id"),
-    )
+    __table_args__ = (Index("ix_subject_textbooks_course", "course_code", "regulation_id"),)
 
 
 # ─────────────────────────────────────────────────────────────────────────────
 # CourseOutcome
 # ─────────────────────────────────────────────────────────────────────────────
 
+
 class CourseOutcome(Base):
     """
     Course Outcome (CO) statements per subject.
     Used for NBA/NAAC accreditation mapping (CO-PO mapping).
     """
+
     __tablename__ = "course_outcomes"
 
-    id: Mapped[str] = mapped_column(
-        String(36), primary_key=True, default=lambda: str(uuid.uuid4())
-    )
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
     course_code: Mapped[str] = mapped_column(
-        String(20), ForeignKey("courses.code", ondelete="CASCADE"),
-        nullable=False, index=True
+        String(20), ForeignKey("courses.code", ondelete="CASCADE"), nullable=False, index=True
     )
     regulation_id: Mapped[str] = mapped_column(
-        String(20), ForeignKey("regulations.id", ondelete="CASCADE"),
-        nullable=False
+        String(20), ForeignKey("regulations.id", ondelete="CASCADE"), nullable=False
     )
     # CO number: 1, 2, 3, 4, 5...
     co_number: Mapped[int] = mapped_column(Integer, nullable=False)
@@ -276,8 +267,9 @@ class CourseOutcome(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, default=_utcnow)
 
     __table_args__ = (
-        UniqueConstraint("course_code", "regulation_id", "co_number",
-                         name="uq_course_outcome_course_reg_co"),
+        UniqueConstraint(
+            "course_code", "regulation_id", "co_number", name="uq_course_outcome_course_reg_co"
+        ),
         Index("ix_course_outcomes_course", "course_code", "regulation_id"),
     )
 
@@ -285,6 +277,7 @@ class CourseOutcome(Base):
 # ─────────────────────────────────────────────────────────────────────────────
 # TopicCompletion  (Real-time, server-synced)
 # ─────────────────────────────────────────────────────────────────────────────
+
 
 class TopicCompletion(Base):
     """
@@ -296,27 +289,23 @@ class TopicCompletion(Base):
 
     One record per (faculty, section, unit, topic_index).
     """
+
     __tablename__ = "topic_completions"
 
-    id: Mapped[str] = mapped_column(
-        String(36), primary_key=True, default=lambda: str(uuid.uuid4())
-    )
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
     # Which unit this topic belongs to
     syllabus_unit_id: Mapped[str] = mapped_column(
-        String(36), ForeignKey("syllabus_units.id", ondelete="CASCADE"),
-        nullable=False, index=True
+        String(36), ForeignKey("syllabus_units.id", ondelete="CASCADE"), nullable=False, index=True
     )
     # Index of the topic within the unit's topics JSON array (0-based)
     topic_index: Mapped[int] = mapped_column(Integer, nullable=False)
     # Which faculty member marked it
     faculty_id: Mapped[str] = mapped_column(
-        String(128), ForeignKey("users.id", ondelete="CASCADE"),
-        nullable=False, index=True
+        String(128), ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
     )
     # Which section this applies to (a section-specific completion)
     section_id: Mapped[str] = mapped_column(
-        String(50), ForeignKey("sections.id", ondelete="CASCADE"),
-        nullable=False, index=True
+        String(50), ForeignKey("sections.id", ondelete="CASCADE"), nullable=False, index=True
     )
     # Course/subject code for quick lookup
     course_code: Mapped[str] = mapped_column(String(20), nullable=False, index=True)
@@ -329,12 +318,17 @@ class TopicCompletion(Base):
     # Notes from faculty about the topic coverage
     notes: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, default=_utcnow)
-    updated_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, default=_utcnow, onupdate=_utcnow)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime, nullable=False, default=_utcnow, onupdate=_utcnow
+    )
 
     __table_args__ = (
         UniqueConstraint(
-            "syllabus_unit_id", "topic_index", "faculty_id", "section_id",
-            name="uq_topic_completion_unit_topic_faculty_section"
+            "syllabus_unit_id",
+            "topic_index",
+            "faculty_id",
+            "section_id",
+            name="uq_topic_completion_unit_topic_faculty_section",
         ),
         Index("ix_topic_completions_section_course", "section_id", "course_code"),
         Index("ix_topic_completions_faculty_course", "faculty_id", "course_code"),

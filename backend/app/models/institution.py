@@ -14,11 +14,17 @@ class Institution(Base):
     code: Mapped[str] = mapped_column(String(20), unique=True, nullable=True)
     domain: Mapped[str] = mapped_column(String(100), nullable=True)
     status: Mapped[str] = mapped_column(String(20), nullable=False, default="active")
-    created_at: Mapped[datetime] = mapped_column(nullable=False, default=lambda: datetime.now(timezone.utc).replace(tzinfo=None))
-    updated_at: Mapped[datetime] = mapped_column(nullable=False, default=lambda: datetime.now(timezone.utc).replace(tzinfo=None))
+    created_at: Mapped[datetime] = mapped_column(
+        nullable=False, default=lambda: datetime.now(timezone.utc).replace(tzinfo=None)
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        nullable=False, default=lambda: datetime.now(timezone.utc).replace(tzinfo=None)
+    )
 
     __table_args__ = (
-        CheckConstraint("status IN ('active', 'suspended', 'archived')", name="ck_institutions_status"),
+        CheckConstraint(
+            "status IN ('active', 'suspended', 'archived')", name="ck_institutions_status"
+        ),
     )
 
     users = relationship("User", back_populates="institution")

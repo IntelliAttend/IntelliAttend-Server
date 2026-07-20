@@ -26,9 +26,7 @@ class StudentService:
         raise NotImplementedError("PostgreSQL migration pending")
 
     @staticmethod
-    async def _fetch_timetable_for_section(
-        section_id: str, day_name: str
-    ) -> list[dict[str, Any]]:
+    async def _fetch_timetable_for_section(section_id: str, day_name: str) -> list[dict[str, Any]]:
         """Fetch timetable for a section using new schema with legacy fallback."""
         raise NotImplementedError("PostgreSQL migration pending")
 

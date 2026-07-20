@@ -72,9 +72,11 @@ class AttendanceService:
 
         if blocked_user:
             logger.warning(
-                "BLOCKED account attempted attendance: student=%s", student_id,
+                "BLOCKED account attempted attendance: student=%s",
+                student_id,
             )
             from app.core.errors import AttendanceErrorCode
+
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail={
@@ -103,6 +105,7 @@ class AttendanceService:
                 "Duplicate attendance attempt: student=%s, session=%s", student_id, session_id
             )
             from app.core.errors import AttendanceErrorCode
+
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,
                 detail={
@@ -236,6 +239,7 @@ class AttendanceService:
                 f"No secret found for session {session_id} - Potential hack or expired cache"
             )
             from app.core.errors import AttendanceErrorCode
+
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail={
@@ -250,24 +254,28 @@ class AttendanceService:
         # 2. Protocol-Aware Verification (Golden Contract Aligned)
         # Reconstruct full token string for internal validator or validate directly
         full_token = f"IATT::{qr_payload}::{qr_signature}"
-        
+
         from app.services.active_sessions_service import ActiveSessionsService
-        
-        qr_valid, error_msg, active_data = await ActiveSessionsService.validate_token_against_session(
+
+        (
+            qr_valid,
+            error_msg,
+            active_data,
+        ) = await ActiveSessionsService.validate_token_against_session(
             token=full_token, session_id=session_id
         )
 
         if not qr_valid:
             logger.warning(f"QR VALIDATION FAILED: {error_msg}")
             from app.core.errors import AttendanceErrorCode
-            
+
             # Map error messages to Enums
             error_code = AttendanceErrorCode.INVALID_QR
             if "expired" in (error_msg or "").lower():
                 error_code = AttendanceErrorCode.TOKEN_EXPIRED
             elif "signature" in (error_msg or "").lower():
                 error_code = AttendanceErrorCode.INVALID_SIGNATURE
-                
+
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
                 detail={"error_code": error_code, "message": error_msg or "Invalid QR code"},
@@ -275,6 +283,7 @@ class AttendanceService:
 
         # Build a synthetic ValidationResult for compatibility with background commit
         from app.services.token_validator import ValidationResult
+
         result = ValidationResult(is_valid=True, details={"session_id": session_id})
 
         # Result: If math passes, the data is 100% authentic (Phase 4.4)
@@ -339,7 +348,7 @@ class AttendanceService:
                 await self.check_account_status(student_id)
             except HTTPException as blocked_exc:
                 logger.warning(
-                    "COMMIT ABORTED: student=%s was BLOCKED between 200 OK and commit. " "error=%s",
+                    "COMMIT ABORTED: student=%s was BLOCKED between 200 OK and commit. error=%s",
                     student_id,
                     blocked_exc.detail,
                 )

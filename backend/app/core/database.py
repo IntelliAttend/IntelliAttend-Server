@@ -87,4 +87,3 @@ async def close_db() -> None:
 
 # Alias for dependency injection compatibility
 get_db = get_session
-

@@ -225,6 +225,7 @@ class DailyRegisterResponse(BaseModel):
 
 # ── Kept for backward compatibility ────────────────────────────────────
 
+
 class FacultySyncResponse(BaseModel):
     """Unified synchronization response for faculty"""
 
