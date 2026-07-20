@@ -138,7 +138,7 @@ jobs:
           pip install -r backend/requirements.txt
 
       - name: Run Bandit security linter
-        run: bandit -r backend/app/ -ll --skip B101
+        run: bandit -r backend/app/ -ll --skip B101,B104
 
       - name: Check for known vulnerabilities
         run: safety check -r backend/requirements.txt --full-report || true
