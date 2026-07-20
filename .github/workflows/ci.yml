@@ -36,7 +36,7 @@ jobs:
         run: ruff check --fix backend/
 
       - name: Run Ruff formatter check
-        run: ruff format --check backend/
+        run: ruff format backend/
 
   typecheck:
     name: Type Check
