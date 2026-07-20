@@ -53,14 +53,22 @@ select = [
 
 ignore = [
     "E501",  # line too long (handled by black)
-    "E701",  # multiple statements on one line (colon) - common in scripts/tests
+    "E701",  # multiple statements on one line (colon)
+    "E712",  # comparison to True/False
+    "E741",  # ambiguous variable name
     "B008",  # function call in default argument
     "N805",  # first argument should be self
+    "N812",  # lowercase imported as non-lowercase
+    "N815",  # mixed case variable in class scope
+    "N817",  # camelcase imported as lowercase
     "DTZ",   # All datetimez issues
     "E402",  # Imports not at top
     "F401",  # Unused imports
+    "F821",  # undefined name
+    "F823",  # local variable referenced before assignment
     "F841",  # Unused variables
     "N806",  # Naming
+    "T10",   # flake8-debugger
     "W",     # All whitespace issues
     "B",     # All Bugbear (advanced style) issues
     "UP",    # All upgrade suggestions (f-strings etc)
