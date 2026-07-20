@@ -28,7 +28,7 @@ jobs:
             echo "env_name=staging" >> $GITHUB_OUTPUT
           fi
 
-      - name: Copy backend code to server
+      - name: Upload backend code to server
         uses: appleboy/scp-action@v0.1.7
         with:
           host: ${{ secrets.DO_HOST }}
@@ -39,7 +39,7 @@ jobs:
           strip_components: 0
           overwrite: true
 
-      - name: Copy root files to server
+      - name: Upload docker-compose to server
         uses: appleboy/scp-action@v0.1.7
         with:
           host: ${{ secrets.DO_HOST }}
@@ -49,7 +49,7 @@ jobs:
           target: "/opt/intelliattend"
           overwrite: true
 
-      - name: Deploy on server
+      - name: Build and restart on server
         uses: appleboy/ssh-action@v1.0.3
         with:
           host: ${{ secrets.DO_HOST }}
@@ -58,91 +58,32 @@ jobs:
           script_stop: true
           script: |
             set -e
-            
-            DEPLOY_DIR="/opt/intelliattend"
-            PORT="${{ steps.target.outputs.port }}"
-            ENV="${{ steps.target.outputs.env_name }}"
-            
-            echo "=== Deploying $ENV (port: $PORT) ==="
-            
-            cd $DEPLOY_DIR
-            
-            # Write backend .env with all production variables
-            cat > backend/.env << 'ENVEOF'
-            ENVIRONMENT=${{ steps.target.outputs.env_name }}
-            DEBUG=False
-            HOST=0.0.0.0
-            PORT=${{ steps.target.outputs.port }}
-            JWT_SECRET=${{ secrets.JWT_SECRET }}
-            JWT_ALGORITHM=HS256
-            JWT_EXPIRES_IN=7200
-            JWT_REFRESH_EXPIRES_IN=604800
-            RESET_TOKEN_SECRET=${{ secrets.RESET_TOKEN_SECRET }}
-            QR_SECRET_KEY=${{ secrets.QR_SECRET_KEY }}
-            FIREBASE_PROJECT_ID=intelliattend-a2564
-            GOOGLE_APPLICATION_CREDENTIALS=/app/serviceAccountKey.json
-            DEPLOY_KEY=${{ secrets.DEPLOY_KEY }}
-            SERVER_PUBLIC_URL=https://api.intelliattend.app
-            CORS_ORIGINS=["https://dashboard.intelliattend.app","https://intelliattend-admin.pages.dev","https://intelliattend.balaseetharamanjaneyulu.com","https://api.balaseetharamanjaneyulu.com"]
-            DATABASE_URL=${{ secrets.DATABASE_URL }}
-            REDIS_ENABLED=True
-            REDIS_URL=redis://:${{ secrets.REDIS_PASSWORD }}@localhost:6379/0
-            LOG_LEVEL=INFO
-            WS_BASE_URL=wss://api.intelliattend.app
-            METRICS_AUTH_TOKEN=${{ secrets.METRICS_AUTH_TOKEN }}
-            GLITCHTIP_DSN=
-            R2_ACCOUNT_ID=${{ secrets.R2_ACCOUNT_ID }}
-            R2_ACCESS_KEY_ID=${{ secrets.R2_ACCESS_KEY_ID }}
-            R2_SECRET_ACCESS_KEY=${{ secrets.R2_SECRET_ACCESS_KEY }}
-            R2_BUCKET_NAME=intelliattend-assets
-            ADMIN_EMAIL=admin@mrcet.ac.in
-            ADMIN_PASSWORD=${{ secrets.ADMIN_PASSWORD }}
-            ADMIN_NOTIFICATION_EMAIL=admin@mrcet.ac.in
-            ENVEOF
-            
-            echo "Environment file written"
-            
-            # Build Docker image
-            cd backend
+            cd /opt/intelliattend/backend
             docker build -t intelliattend-backend:latest .
-            cd ..
-            
-            echo "Docker image built"
-            
-            # Stop old container
+            cd /opt/intelliattend
             docker stop intelliattend-backend 2>/dev/null || true
             docker rm intelliattend-backend 2>/dev/null || true
-            
-            # Start new container with host networking
             docker run -d \
               --name intelliattend-backend \
               --network host \
               --restart unless-stopped \
+              --env-file /opt/intelliattend/backend/.env \
               -v /opt/intelliattend/backend/serviceAccountKey.json:/app/serviceAccountKey.json:ro \
               -v /opt/intelliattend/backend/static:/app/static \
               -v /opt/intelliattend/backend/updates:/app/updates \
               -v /opt/intelliattend/backend/logs:/app/logs \
               intelliattend-backend:latest
-            
-            echo "Container started"
-            
-            # Wait for startup
+
+      - name: Wait and verify
+        uses: appleboy/ssh-action@v1.0.3
+        with:
+          host: ${{ secrets.DO_HOST }}
+          username: ${{ secrets.DO_USER }}
+          key: ${{ secrets.DO_SSH_KEY }}
+          script_stop: false
+          script: |
             sleep 15
-            
-            # Verify deployment
-            HEALTH=$(curl -sf http://localhost:${PORT}/health)
-            echo "Health: $HEALTH"
-            
-            VERSION=$(echo "$HEALTH" | python3 -c "import sys, json; print(json.load(sys.stdin).get('version', 'unknown'))" 2>/dev/null)
-            STATUS_ENV=$(echo "$HEALTH" | python3 -c "import sys, json; print(json.load(sys.stdin).get('env', 'unknown'))" 2>/dev/null)
-            
-            echo "=== Deployment Complete ==="
-            echo "Version: $VERSION"
-            echo "Environment: $STATUS_ENV"
-            
-            if [ "$STATUS_ENV" != "production" ] && [ "$ENV" = "production" ]; then
-              echo "WARNING: Expected production but got $STATUS_ENV"
-            fi
+            curl -sf http://localhost:8000/health
 
       - name: Verify external access
         if: github.ref == 'refs/heads/school-main'
