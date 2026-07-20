@@ -65,7 +65,7 @@ pytest>=7.4.0
 pytest-asyncio>=0.21.0
 pytest-cov>=4.1.0
 black>=23.10.0
-ruff>=0.1.0
+ruff>=0.15.22
 google-api-python-client>=2.111.0
 google-auth>=2.25.2
 
