@@ -51,7 +51,7 @@ jobs:
             git reset --hard origin/$BRANCH
             echo "Code updated to latest $BRANCH"
             
-            # Write backend .env
+            # Write backend .env with all production variables
             cat > backend/.env << 'ENVEOF'
             ENVIRONMENT=${{ steps.target.outputs.env_name }}
             DEBUG=False
