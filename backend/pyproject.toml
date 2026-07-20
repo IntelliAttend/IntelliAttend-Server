@@ -51,6 +51,7 @@ select = [
 
 ignore = [
     "E501",  # line too long (handled by black)
+    "E701",  # multiple statements on one line (colon) - common in scripts/tests
     "B008",  # function call in default argument
     "N805",  # first argument should be self
     "DTZ",   # All datetimez issues
@@ -61,6 +62,7 @@ ignore = [
     "W",     # All whitespace issues
     "B",     # All Bugbear (advanced style) issues
     "UP",    # All upgrade suggestions (f-strings etc)
+    "C401",  # unnecessary generator (set comprehension)
 ]
 
 [tool.ruff.lint.per-file-ignores]
