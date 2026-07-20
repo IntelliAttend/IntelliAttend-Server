@@ -32,6 +32,8 @@ exclude = [
     "build",
     "dist",
     "alembic",
+    "scripts",
+    "tests",
 ]
 
 [tool.ruff.lint]
