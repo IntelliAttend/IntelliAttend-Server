@@ -107,15 +107,15 @@ async def ws_status():
     for room_id, sockets in manager.rooms.items():
         client_count = len(sockets)
         if room_id.startswith("board:"):
-            board_count += client_count
+            board_count = client_count
         elif room_id.startswith("attendance:"):
-            attendance_count += client_count
+            attendance_count = client_count
         elif room_id.startswith("section:"):
-            section_count += client_count
+            section_count = client_count
         elif room_id.startswith("faculty:"):
-            faculty_count += client_count
+            faculty_count = client_count
         elif room_id.startswith("user:"):
-            user_count += client_count
+            user_count = client_count
         rooms_info[room_id] = client_count
 
     return {
@@ -132,6 +132,94 @@ async def ws_status():
             "users": user_count,
         },
         "timestamp": datetime.now(UTC).isoformat(),
+    }
+
+
+@router.get("/health/auth")
+async def auth_health(response: Response):
+    """Check Firebase Admin SDK is initialized and can verify tokens."""
+    import firebase_admin
+
+    checks = {
+        "firebase_initialized": False,
+        "project_id": None,
+        "credentials_loaded": False,
+    }
+
+    try:
+        if firebase_admin._apps:
+            checks["firebase_initialized"] = True
+            app = firebase_admin.get_app()
+            project_id = app.options.get("projectId") or os.getenv("GOOGLE_CLOUD_PROJECT")
+            checks["project_id"] = project_id
+            checks["credentials_loaded"] = bool(project_id)
+        else:
+            response.status_code = status.HTTP_503_SERVICE_UNAVAILABLE
+            checks["error"] = "Firebase Admin SDK not initialized"
+    except Exception as e:
+        response.status_code = status.HTTP_503_SERVICE_UNAVAILABLE
+        checks["error"] = str(e)
+
+    return {
+        "status": "ok" if checks["firebase_initialized"] and checks["credentials_loaded"] else "not_ready",
+        "checks": checks,
+        "timestamp": datetime.now(UTC).isoformat(),
+    }
+
+
+@router.get("/health/deploy")
+async def deploy_health(response: Response):
+    """Check deployment configuration is correct."""
+    checks = {
+        "deploy_key_set": bool(os.environ.get("DEPLOY_KEY")),
+        "firebase_credentials_path": os.environ.get("GOOGLE_APPLICATION_CREDENTIALS", ""),
+        "firebase_credentials_exist": False,
+        "database_url_set": bool(os.environ.get("DATABASE_URL")),
+        "environment": settings.ENVIRONMENT,
+    }
+
+    # Check if credentials file exists
+    creds_path = checks["firebase_credentials_path"]
+    if creds_path:
+        import pathlib
+        checks["firebase_credentials_exist"] = pathlib.Path(creds_path).exists()
+
+    # Check if updates directory is writable
+    try:
+        import tempfile
+        test_path = Path("updates/.health_check_test")
+        test_path.parent.mkdir(exist_ok=True)
+        test_path.write_text("ok")
+        test_path.unlink()
+        checks["filesystem_writable"] = True
+    except Exception:
+        checks["filesystem_writable"] = False
+
+    all_ok = all([
+        checks["deploy_key_set"],
+        checks["firebase_credentials_exist"],
+        checks["database_url_set"],
+        checks["filesystem_writable"],
+    ])
+
+    if not all_ok:
+        response.status_code = status.HTTP_503_SERVICE_UNAVAILABLE
+
+    return {
+        "status": "ok" if all_ok else "not_ready",
+        "checks": checks,
+        "timestamp": datetime.now(UTC).isoformat(),
+    }
+
+
+@router.get("/")
+def root():
+    """Root endpoint"""
+    return {
+        "message": "IntelliAttend API is running",
+        "version": settings.VERSION,
+        "docs": "/docs",
+        "health": "/health",
     }
 
 

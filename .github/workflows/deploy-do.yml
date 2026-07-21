@@ -86,11 +86,41 @@ jobs:
           key: ${{ secrets.DO_SSH_KEY }}
           script_stop: false
           script: |
-            sleep 15
-            curl -sf http://localhost:8000/health
+            set -e
+            echo "Waiting for server to start..."
+            sleep 20
+
+            # Check 1: Basic health
+            echo "Checking /health..."
+            curl -sf http://localhost:8000/health || { echo "FAIL: /health"; exit 1; }
+
+            # Check 2: Firebase auth
+            echo "Checking /health/auth..."
+            AUTH_STATUS=$(curl -sf http://localhost:8000/health/auth | python3 -c "import sys,json; print(json.load(sys.stdin)['status'])")
+            if [ "$AUTH_STATUS" != "ok" ]; then
+              echo "WARN: Firebase auth not ready (status=$AUTH_STATUS), checking logs..."
+              docker logs intelliattend-backend --tail 20 2>&1 | grep -i "firebase\|error" || true
+            fi
+
+            # Check 3: Deploy config
+            echo "Checking /health/deploy..."
+            DEPLOY_STATUS=$(curl -sf http://localhost:8000/health/deploy | python3 -c "import sys,json; print(json.load(sys.stdin)['status'])")
+            if [ "$DEPLOY_STATUS" != "ok" ]; then
+              echo "WARN: Deploy config issues detected"
+              curl -sf http://localhost:8000/health/deploy | python3 -m json.tool
+            fi
+
+            echo "Server verification complete"
 
       - name: Verify external access
         if: github.ref == 'refs/heads/school-main'
         run: |
           sleep 5
+          echo "Checking external API..."
           curl -sf https://api.intelliattend.app/health | python3 -m json.tool && echo "External access OK" || echo "External access check failed"
+
+          echo "Checking Firebase auth..."
+          curl -sf https://api.intelliattend.app/health/auth | python3 -m json.tool || echo "Auth health check failed"
+
+          echo "Checking deploy config..."
+          curl -sf https://api.intelliattend.app/health/deploy | python3 -m json.tool || echo "Deploy health check failed"
