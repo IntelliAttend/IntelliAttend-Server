@@ -54,11 +54,23 @@ def liveness_check():
 async def readiness_check(response: Response):
     """
     Readiness check to ensure dependencies are fully operational.
-    Checks Redis connectivity.
+    Checks PostgreSQL and Redis connectivity.
     """
+    status_postgres = "down"
     status_redis = "down"
 
-    # 1. Check Redis Connectivity
+    # 1. Check PostgreSQL Connectivity
+    try:
+        from app.core.database import get_engine
+
+        engine = get_engine()
+        async with engine.connect() as conn:
+            await conn.execute(__import__("sqlalchemy").text("SELECT 1"))
+        status_postgres = "ready"
+    except Exception as e:
+        logger.error(f"Readiness Check: PostgreSQL Down - {e}")
+
+    # 2. Check Redis Connectivity
     try:
         from app.core.redis import get_redis
 
@@ -69,13 +81,13 @@ async def readiness_check(response: Response):
         logger.error(f"Readiness Check: Redis Down - {e}")
 
     # Determine overall status
-    is_ready = status_redis == "ready"
+    is_ready = status_postgres == "ready" and status_redis == "ready"
     if not is_ready:
         response.status_code = status.HTTP_503_SERVICE_UNAVAILABLE
 
     return {
         "status": "ready" if is_ready else "not_ready",
-        "dependencies": {"redis": status_redis},
+        "dependencies": {"postgres": status_postgres, "redis": status_redis},
         "timestamp": datetime.now(UTC).isoformat(),
     }
 

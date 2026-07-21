@@ -106,6 +106,7 @@ async def ci_upload_update(
     """
     expected_key = os.environ.get("DEPLOY_KEY")
     if not expected_key:
+        logger.error("CI upload rejected — DEPLOY_KEY env var is not set")
         raise HTTPException(status_code=503, detail="CI upload not configured")
     if x_deploy_key != expected_key:
         raise HTTPException(status_code=401, detail="Invalid deploy key")
