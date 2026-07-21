@@ -72,6 +72,7 @@ jobs:
               --env-file /opt/intelliattend/backend/.env \
               -e DEPLOY_KEY="${{ secrets.DEPLOY_KEY }}" \
               -v /opt/intelliattend/backend/serviceAccountKey.json:/app/serviceAccountKey.json:ro \
+              -v /opt/intelliattend/backend/serviceAccountKey.json:/app/firebase-credentials.json:ro \
               -v /opt/intelliattend/backend/static:/app/static \
               -v /opt/intelliattend/backend/updates:/app/updates \
               -v /opt/intelliattend/backend/logs:/app/logs \
