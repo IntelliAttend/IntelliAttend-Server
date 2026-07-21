@@ -61,6 +61,8 @@ jobs:
             cd /opt/intelliattend/backend
             docker build -t intelliattend-backend:latest .
             cd /opt/intelliattend
+            mkdir -p backend/updates backend/static backend/logs
+            chmod -R 777 backend/updates backend/static backend/logs
             docker stop intelliattend-backend 2>/dev/null || true
             docker rm intelliattend-backend 2>/dev/null || true
             docker run -d \
