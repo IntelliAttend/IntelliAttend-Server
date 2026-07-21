@@ -111,18 +111,31 @@ async def ci_upload_update(
     if x_deploy_key != expected_key:
         raise HTTPException(status_code=401, detail="Invalid deploy key")
 
-    content = await file.read()
-    sha256 = hashlib.sha256(content).hexdigest()
+    try:
+        content = await file.read()
+        sha256 = hashlib.sha256(content).hexdigest()
 
-    await BoardUpdateService.upload_update(
-        version=version,
-        msi_content=content,
-        sha256=sha256,
-        release_notes=release_notes,
-        commit_hash=commit_hash,
-        force=force,
-        rollout_percentage=rollout_percentage,
-    )
+        await BoardUpdateService.upload_update(
+            version=version,
+            msi_content=content,
+            sha256=sha256,
+            release_notes=release_notes,
+            commit_hash=commit_hash,
+            force=force,
+            rollout_percentage=rollout_percentage,
+        )
+    except ConnectionError as e:
+        logger.error("CI upload failed — connection error: %s", e)
+        raise HTTPException(status_code=503, detail=f"Database connection error: {e}")
+    except TimeoutError as e:
+        logger.error("CI upload failed — timeout: %s", e)
+        raise HTTPException(status_code=503, detail=f"Upload timed out: {e}")
+    except OSError as e:
+        logger.error("CI upload failed — filesystem error: %s", e)
+        raise HTTPException(status_code=500, detail=f"Filesystem error: {e}")
+    except Exception as e:
+        logger.error("CI upload failed — unexpected error: %s", e, exc_info=True)
+        raise HTTPException(status_code=500, detail=f"Upload failed: {e}")
 
     logger.info(
         "CI upload v%s (sha256=%s, commit=%s, rollout=%d%%)",
