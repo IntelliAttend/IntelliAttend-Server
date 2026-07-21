@@ -68,6 +68,7 @@ jobs:
               --network host \
               --restart unless-stopped \
               --env-file /opt/intelliattend/backend/.env \
+              -e DEPLOY_KEY="${{ secrets.DEPLOY_KEY }}" \
               -v /opt/intelliattend/backend/serviceAccountKey.json:/app/serviceAccountKey.json:ro \
               -v /opt/intelliattend/backend/static:/app/static \
               -v /opt/intelliattend/backend/updates:/app/updates \
