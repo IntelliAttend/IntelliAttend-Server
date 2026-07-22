@@ -149,6 +149,10 @@ jobs:
             docker stop intelliattend-backend 2>/dev/null || true
             docker rm intelliattend-backend 2>/dev/null || true
 
+            # Fix permissions for Docker container (runs as different user)
+            chmod 644 /opt/intelliattend/backend/serviceAccountKey.json
+            chmod 644 /opt/intelliattend/backend/firebase-credentials.json
+
             docker run -d \
               --name intelliattend-backend \
               --restart unless-stopped \
@@ -208,6 +212,10 @@ jobs:
             docker compose -f docker-compose.prod.yml stop intelliattend-backend 2>/dev/null || true
             docker compose -f docker-compose.prod.yml rm -f intelliattend-backend 2>/dev/null || true
             
+            # Fix permissions for Docker container
+            chmod 644 /opt/intelliattend/backend/serviceAccountKey.json
+            chmod 644 /opt/intelliattend/backend/firebase-credentials.json
+
             # Find latest backup
             LATEST_BACKUP=$(docker images intelliattend-backup --format '{{.Tag}}' | sort -r | head -1)
             if [ -n "$LATEST_BACKUP" ]; then
