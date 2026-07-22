@@ -112,3 +112,7 @@ graphify-out/
 .mimocode/
 implementation_plan.md
 archive/
+.venv311/
+.wrangler/
+__pycache__/
+*.pyc

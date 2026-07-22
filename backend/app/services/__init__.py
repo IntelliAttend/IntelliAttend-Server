@@ -21,9 +21,7 @@ _REDIRECTS = {
     "app.services.student_service": "app.services.academic.student_service",
     "app.services.schedule_service": "app.services.academic.schedule_service",
     "app.services.academic_assignment_service": "app.services.academic.academic_assignment_service",
-    "app.services.resolution_service": "app.services.academic.resolution_service",
     # attendance/
-    "app.services.attendance_service": "app.services.attendance.attendance_service",
     # board/
     "app.services.board_auth_service": "app.services.board.board_auth_service",
     "app.services.smartboard_service": "app.services.board.smartboard_service",

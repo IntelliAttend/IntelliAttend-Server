@@ -449,15 +449,18 @@ class BoardAdminService:
 
     @staticmethod
     async def delete_board(board_id: str) -> bool:
-        """Soft-delete a board user."""
+        """Soft-delete a board user and remove Firebase account."""
         factory = get_session_factory()
+        firebase_uid = None
         async with factory() as session:
             user = await session.get(User, board_id)
             if not user or user.role != "board":
                 return False
 
+            firebase_uid = user.firebase_uid
             user.deleted_at = datetime.now(timezone.utc).replace(tzinfo=None)
             user.is_active = False
+            user.firebase_uid = None
 
             stmt = select(BoardProfile).where(BoardProfile.user_id == board_id)
             result = await session.execute(stmt)
@@ -468,7 +471,97 @@ class BoardAdminService:
 
             await session.commit()
 
+        # Delete Firebase user to prevent orphaned accounts
+        if firebase_uid:
+            try:
+                firebase_auth.delete_user(firebase_uid)
+                logger.info("Deleted Firebase user %s for board %s", firebase_uid, board_id)
+            except Exception as e:
+                logger.warning("Failed to delete Firebase user %s: %s", firebase_uid, e)
+
         await BoardHydrationService.invalidate(board_id)
+        return True
+
+    @staticmethod
+    async def reset_board_password(board_id: str) -> dict[str, Any] | None:
+        """Reset a board's Firebase password and return new temporary credentials."""
+        factory = get_session_factory()
+        async with factory() as session:
+            user = await session.get(User, board_id)
+            if not user or user.role != "board" or not user.firebase_uid:
+                return None
+
+            # Generate new temporary password
+            new_password = BoardAdminService._generate_temp_password()
+
+            # Update Firebase Auth password
+            try:
+                firebase_auth.update_user(user.firebase_uid, password=new_password)
+            except Exception as e:
+                logger.error("Failed to reset Firebase password for %s: %s", board_id, e)
+                raise ValueError(f"FIREBASE_PASSWORD_RESET_FAILED: {e}")
+
+            # Clear registration status so board must re-register
+            user.auth_status = "pending"
+            user.updated_at = datetime.now(timezone.utc).replace(tzinfo=None)
+
+            stmt = select(BoardProfile).where(BoardProfile.user_id == board_id)
+            result = await session.execute(stmt)
+            bp = result.scalar_one_or_none()
+            if bp:
+                bp.status = "reset"
+                bp.updated_at = datetime.now(timezone.utc).replace(tzinfo=None)
+
+            await session.commit()
+
+        await BoardHydrationService.invalidate(board_id)
+
+        logger.info("Reset password for board %s", board_id)
+        return {
+            "board_id": board_id,
+            "email": user.email,
+            "new_password": new_password,
+            "message": "Board password reset. Device must re-register with new credentials.",
+        }
+
+    @staticmethod
+    async def deregister_board(board_id: str) -> bool:
+        """Force a board to re-register by clearing its Firebase UID and auth status."""
+        factory = get_session_factory()
+        async with factory() as session:
+            user = await session.get(User, board_id)
+            if not user or user.role != "board":
+                return False
+
+            user.firebase_uid = None
+            user.auth_status = "pending"
+            user.updated_at = datetime.now(timezone.utc).replace(tzinfo=None)
+
+            stmt = select(BoardProfile).where(BoardProfile.user_id == board_id)
+            result = await session.execute(stmt)
+            bp = result.scalar_one_or_none()
+            if bp:
+                bp.status = "reset"
+                bp.updated_at = datetime.now(timezone.utc).replace(tzinfo=None)
+
+            await session.commit()
+
+        await BoardHydrationService.invalidate(board_id)
+
+        # Notify board via WebSocket
+        try:
+            from app.services.board.board_notification_service import BoardNotificationService
+            await BoardNotificationService.send_to_board(
+                board_id=board_id,
+                notification_type="system",
+                title="Board Deregistered",
+                body="This board has been deregistered by an administrator. Please re-register.",
+                priority="high",
+            )
+        except Exception as e:
+            logger.warning("Failed to send deregister notification to %s: %s", board_id, e)
+
+        logger.info("Deregistered board %s", board_id)
         return True
 
     @staticmethod

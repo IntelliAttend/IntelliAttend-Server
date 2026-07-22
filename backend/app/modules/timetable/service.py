@@ -75,6 +75,7 @@ class TimetableService:
                     TimetableSlot.end_time,
                     TimetableSlot.slot_type,
                     Course.name.label("course_name"),
+                    Course.short_name.label("course_short_name"),
                     Section.name.label("section_name"),
                     Department.name.label("department_name"),
                     User.name.label("faculty_name"),
@@ -95,6 +96,7 @@ class TimetableService:
                     "id": str(row.id),
                     "course_code": row.course_code,
                     "subject_code": row.course_code,
+                    "short_name": row.course_short_name or row.course_code,
                     "subject_name": row.course_name,
                     "section_id": row.section_id,
                     "section": row.section_name,
@@ -115,6 +117,90 @@ class TimetableService:
                 }
                 for row in rows
             ]
+
+    @staticmethod
+    async def list_slots_by_section(section_id: str) -> list[dict]:
+        """List timetable slots for a specific section, with Redis caching."""
+        from app.services.common.timetable_cache_service import TimetableCacheService
+
+        # Try cache first
+        cached = await TimetableCacheService.get_today_by_section(section_id)
+        if cached is not None:
+            return cached
+
+        # Cache miss — query PostgreSQL
+        from app.models.enrollment import TimetableOverride
+        from app.services.common.timetable_override_cache import get_cached_overrides, set_cached_overrides
+        from zoneinfo import ZoneInfo
+        from datetime import datetime
+
+        target_date = datetime.now(ZoneInfo("Asia/Kolkata"))
+        today = target_date.date()
+        overrides = await get_cached_overrides(today)
+        if overrides is None:
+            overrides = {}
+
+        factory = get_session_factory()
+        async with factory() as session:
+            stmt = (
+                select(
+                    TimetableSlot.id,
+                    TimetableSlot.course_code,
+                    TimetableSlot.section_id,
+                    TimetableSlot.room_id,
+                    TimetableSlot.day_of_week,
+                    TimetableSlot.start_time,
+                    TimetableSlot.end_time,
+                    TimetableSlot.slot_type,
+                    Course.name.label("course_name"),
+                    Course.short_name.label("course_short_name"),
+                    User.name.label("faculty_name"),
+                    Room.room_number,
+                )
+                .join(Course, TimetableSlot.course_code == Course.code)
+                .join(User, TimetableSlot.faculty_id == User.id)
+                .outerjoin(Room, TimetableSlot.room_id == Room.id)
+                .where(TimetableSlot.section_id == section_id)
+                .order_by(TimetableSlot.day_of_week, TimetableSlot.start_time)
+            )
+            result = await session.execute(stmt)
+            rows = result.all()
+
+            slots = [
+                {
+                    "id": str(row.id),
+                    "course_code": row.course_code,
+                    "subject_code": row.course_code,
+                    "short_name": row.course_short_name or row.course_code,
+                    "subject_name": row.course_name,
+                    "section_id": row.section_id,
+                    "faculty_id": "",
+                    "class_teacher": row.faculty_name or "",
+                    "room": row.room_number or "",
+                    "room_id": row.room_id or "",
+                    "day_of_week": DAY_NAMES[row.day_of_week - 1]
+                    if 1 <= row.day_of_week <= 7
+                    else str(row.day_of_week),
+                    "start_time": row.start_time.strftime("%H:%M") if row.start_time else "",
+                    "end_time": row.end_time.strftime("%H:%M") if row.end_time else "",
+                    "slot_type": row.slot_type,
+                    "override_faculty_id": overrides.get(row.id, {}).get("faculty_id"),
+                    "override_faculty_name": overrides.get(row.id, {}).get("faculty_name"),
+                    "override_room": overrides.get(row.id, {}).get("room_number"),
+                    "override_room_id": overrides.get(row.id, {}).get("room_id"),
+                }
+                for row in rows
+            ]
+
+            # Cache the result
+            from app.core.redis import get_redis
+            redis = get_redis()
+            if redis:
+                import json
+                from app.services.common.timetable_cache_service import SECTION_KEY
+                await redis.set(SECTION_KEY.format(section_id=section_id), json.dumps(slots), ex=300)
+
+            return slots
 
     @staticmethod
     async def create_slot(data: dict) -> str:

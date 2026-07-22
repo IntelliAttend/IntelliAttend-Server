@@ -37,6 +37,14 @@ async def invalidate_timetable_slot(slot_id: int) -> None:
         if slot.room_id:
             await BoardHydrationService.invalidate(slot.room_id)
 
+        # Invalidate timetable today cache and section cache
+        try:
+            from app.services.common.timetable_cache_service import TimetableCacheService
+            await TimetableCacheService.invalidate_today()
+            await TimetableCacheService.invalidate_section(slot.section_id)
+        except Exception:
+            pass
+
 
 async def invalidate_section_course(section_id: str, course_code: str) -> None:
     """Invalidate caches for a specific section + course combination."""

@@ -16,6 +16,18 @@ router = APIRouter()
 START_TIME = time.time()
 
 
+async def _check_redis() -> str:
+    """Check Redis connectivity."""
+    try:
+        from app.core.redis import get_redis
+        redis = await get_redis()
+        if redis and await redis.ping():
+            return "ready"
+    except Exception:
+        pass
+    return "down"
+
+
 @router.get("/health")
 async def health_check():
     """
@@ -31,7 +43,10 @@ async def health_check():
         "env": settings.ENVIRONMENT,
         "uptime_seconds": int(time.time() - START_TIME),
         "timestamp": datetime.now(UTC).isoformat(),
-        "dependencies": {"otel_enabled": settings.OTEL_ENABLED},
+        "dependencies": {
+            "otel_enabled": settings.OTEL_ENABLED,
+            "redis": await _check_redis(),
+        },
         "system": {
             "cpu_percent": psutil.cpu_percent(),
             "memory": {
@@ -212,7 +227,6 @@ async def deploy_health(response: Response):
     }
 
 
-@router.get("/")
 def root():
     """Root endpoint"""
     return {
@@ -223,12 +237,3 @@ def root():
     }
 
 
-@router.get("/")
-def root():
-    """Root endpoint"""
-    return {
-        "message": "IntelliAttend API is running",
-        "version": settings.VERSION,
-        "docs": "/docs",
-        "health": "/health",
-    }

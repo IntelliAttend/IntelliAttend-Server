@@ -17,7 +17,7 @@ from sqlalchemy import select
 
 from app.core.constants import SessionStatus
 from app.core.json_serializer import safe_json_dumps
-from app.core.redis import redis_client
+from app.core import redis as _redis_module
 from app.core.security import role_checker
 from app.schemas.auth_schema import UserProfile
 from app.schemas.board_hydration_schema import BoardHydrateResponse
@@ -299,9 +299,9 @@ async def board_preflight(
 
     session_id = generate_deterministic_session_id(slot_id=slot_id)
 
-    if redis_client:
+    if _redis_module.redis_client:
         try:
-            precreated = await redis_client.get(f"precreated:{session_id}")
+            precreated = await _redis_module.redis_client.get(f"precreated:{session_id}")
             if precreated:
                 return {
                     "status": "armed",
@@ -383,7 +383,7 @@ async def board_heartbeat(
     )
 
     try:
-        if redis_client:
+        if _redis_module.redis_client:
             heartbeat_data = {
                 "screen_state": body.screenState,
                 "uptime": body.uptimeSeconds,
@@ -394,21 +394,21 @@ async def board_heartbeat(
                 heartbeat_data["clock_drift_ms"] = drift_ms
                 drift_history_key = f"board:drift:{board_id}:history"
                 now_iso = datetime.now(UTC).isoformat()
-                await redis_client.zadd(
+                await _redis_module.redis_client.zadd(
                     drift_history_key,
                     {f"{now_iso}|{drift_ms}": server_now_ms},
                 )
-                await redis_client.zremrangebyrank(drift_history_key, 0, -101)
-                await redis_client.expire(drift_history_key, 86400)
+                await _redis_module.redis_client.zremrangebyrank(drift_history_key, 0, -101)
+                await _redis_module.redis_client.expire(drift_history_key, 86400)
 
-            await redis_client.set(cache_key, safe_json_dumps(heartbeat_data), ex=2700)
+            await _redis_module.redis_client.set(cache_key, safe_json_dumps(heartbeat_data), ex=2700)
     except Exception as e:
         logger.warning("Heartbeat Redis: %s", e)
 
     session_context = None
     try:
-        if redis_client:
-            raw = await redis_client.get(f"board:session:{board_id}")
+        if _redis_module.redis_client:
+            raw = await _redis_module.redis_client.get(f"board:session:{board_id}")
             if raw:
                 session_context = json.loads(raw)
     except Exception:
@@ -455,7 +455,7 @@ async def board_telemetry(
     board_id = current_user.board_id or current_user.id
 
     try:
-        if redis_client:
+        if _redis_module.redis_client:
             updates = {"app_version": body.app_version}
             if body.wifi_signal_dbm is not None:
                 updates["wifi_signal_dbm"] = body.wifi_signal_dbm
@@ -465,8 +465,8 @@ async def board_telemetry(
                 updates["screen_state"] = body.screen_state
             if body.uptime_seconds is not None:
                 updates["uptime_seconds"] = str(body.uptime_seconds)
-            await redis_client.hset(f"board:telemetry:{board_id}", mapping=updates)
-            await redis_client.expire(f"board:telemetry:{board_id}", 86400)
+            await _redis_module.redis_client.hset(f"board:telemetry:{board_id}", mapping=updates)
+            await _redis_module.redis_client.expire(f"board:telemetry:{board_id}", 86400)
     except Exception as e:
         logger.warning("Telemetry: failed %s", e)
 
@@ -924,8 +924,8 @@ async def create_ws_ticket(
     )
 
     try:
-        if redis_client:
-            await redis_client.setex(f"ws_ticket:{ticket}", 120, ticket_data)
+        if _redis_module.redis_client:
+            await _redis_module.redis_client.setex(f"ws_ticket:{ticket}", 120, ticket_data)
         else:
             logger.warning("Redis unavailable — cannot store WS ticket")
             raise HTTPException(
@@ -1014,10 +1014,8 @@ async def get_board_active_session(
     """
     board_id = getattr(current_user, "board_id", None) or current_user.id
     try:
-        from app.core.redis import redis_client
-
-        if redis_client:
-            raw = await redis_client.get(f"board:session:{board_id}")
+        if _redis_module.redis_client:
+            raw = await _redis_module.redis_client.get(f"board:session:{board_id}")
             if raw:
                 data = json.loads(raw.decode() if isinstance(raw, bytes) else raw)
                 return {
@@ -1047,8 +1045,8 @@ async def get_board_session_resources(
 
     board_id = getattr(current_user, "board_id", None) or current_user.id
     try:
-        if redis_client:
-            raw = await redis_client.get(f"board:session:{board_id}")
+        if _redis_module.redis_client:
+            raw = await _redis_module.redis_client.get(f"board:session:{board_id}")
             if not raw:
                 return {"active": False, "resources": []}
             data = json.loads(raw.decode() if isinstance(raw, bytes) else raw)
@@ -1098,7 +1096,7 @@ async def get_latest_release():
     """
     import os as _os
 
-    static_dir = "/app/static/smartboard"
+    static_dir = _os.environ.get("SMARTBOARD_STATIC_DIR", "/app/static/smartboard")
     fallback_version = "5.5.0+11"
     fallback_name = "intelliattend_smartboard-5.5.0.11.msi"
     fallback_size = 19697664
@@ -1108,17 +1106,20 @@ async def get_latest_release():
     msi_version = fallback_version
 
     try:
-        if _os.path.exists(static_dir):
-            msis = sorted(
-                [f for f in _os.listdir(static_dir) if f.endswith(".msi")],
-                key=lambda f: _os.path.getmtime(_os.path.join(static_dir, f)),
-                reverse=True,
-            )
-            if msis:
-                msi_name = msis[0]
-                msi_size = _os.path.getsize(_os.path.join(static_dir, msis[0]))
-                parts = msi_name.replace(".msi", "").replace("intelliattend_smartboard-", "")
-                msi_version = parts
+        search_dirs = [static_dir, "updates"]
+        for search_dir in search_dirs:
+            if _os.path.exists(search_dir):
+                msis = sorted(
+                    [f for f in _os.listdir(search_dir) if f.endswith(".msi")],
+                    key=lambda f: _os.path.getmtime(_os.path.join(search_dir, f)),
+                    reverse=True,
+                )
+                if msis:
+                    msi_name = msis[0]
+                    msi_size = _os.path.getsize(_os.path.join(search_dir, msis[0]))
+                    parts = msi_name.replace(".msi", "").replace("intelliattend_smartboard-", "")
+                    msi_version = parts
+                    break
     except Exception:
         pass
 
@@ -1158,6 +1159,9 @@ async def get_latest_release():
     except Exception:
         pass
 
+    from app.core.config import settings
+    base_url = os.environ.get("SERVER_PUBLIC_URL", settings.WS_BASE_URL.replace("wss://", "https://").replace("ws://", "http://"))
+
     return {
         "tag_name": tag,
         "name": f"Release {tag}",
@@ -1168,7 +1172,7 @@ async def get_latest_release():
             {
                 "name": msi_name,
                 "size": msi_size,
-                "download_url": "https://api.intelliattend.app/api/v1/board/download/latest",
+                "download_url": f"{base_url}/api/v1/board/download/latest",
                 "content_type": "application/x-msdownload",
             }
         ],
@@ -1182,30 +1186,29 @@ async def get_latest_release():
 import os
 from fastapi.responses import FileResponse
 
-STATIC_DIR = "/app/static/smartboard"
+STATIC_DIR = os.environ.get("SMARTBOARD_STATIC_DIR", "/app/static/smartboard")
 
 
 @router.get("/download/latest")
 async def download_latest_installer():
     """
     Download the latest SmartBoard MSI installer.
-    Serves the newest .msi file found in the static/smartboard directory.
+    Serves the newest .msi file found in the static/smartboard or updates directory.
     """
-    if not os.path.exists(STATIC_DIR):
-        raise HTTPException(status_code=404, detail="Static directory not found")
+    search_dirs = [STATIC_DIR, "updates"]
+    for search_dir in search_dirs:
+        if os.path.exists(search_dir):
+            msi_files = sorted(
+                [f for f in os.listdir(search_dir) if f.endswith(".msi")],
+                key=lambda f: os.path.getmtime(os.path.join(search_dir, f)),
+                reverse=True,
+            )
+            if msi_files:
+                latest = msi_files[0]
+                return FileResponse(
+                    path=os.path.join(search_dir, latest),
+                    filename=latest,
+                    media_type="application/x-msdownload",
+                )
 
-    msi_files = sorted(
-        [f for f in os.listdir(STATIC_DIR) if f.endswith(".msi")],
-        key=lambda f: os.path.getmtime(os.path.join(STATIC_DIR, f)),
-        reverse=True,
-    )
-
-    if not msi_files:
-        raise HTTPException(status_code=404, detail="No installer found")
-
-    latest = msi_files[0]
-    return FileResponse(
-        path=os.path.join(STATIC_DIR, latest),
-        filename=latest,
-        media_type="application/x-msdownload",
-    )
+    raise HTTPException(status_code=404, detail="No installer found")

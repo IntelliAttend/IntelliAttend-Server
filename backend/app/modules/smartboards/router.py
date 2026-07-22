@@ -499,3 +499,72 @@ async def send_board_command(
         "delay_seconds": body.delay_seconds,
         "ws_delivered": ws_delivered,
     }
+
+
+@router.delete("/{board_id}")
+async def delete_board(
+    board_id: str,
+    ctx: ClearanceContext = Depends(
+        verify_clearance_axis(
+            required_axis=["infra", "academic"],
+            required_scopes=["smartboards:write"],
+            min_clearance=2,
+        )
+    ),
+):
+    """Delete a SmartBoard: soft-deletes DB records and removes Firebase account."""
+    deleted = await BoardAdminService.delete_board(board_id)
+    if not deleted:
+        raise HTTPException(
+            status_code=404,
+            detail=f"Board {board_id} not found",
+        )
+    logger.info("Board %s deleted by admin=%s", board_id, ctx.uid)
+    return {"status": "deleted", "board_id": board_id}
+
+
+@router.post("/{board_id}/reset-password")
+async def reset_board_password(
+    board_id: str,
+    ctx: ClearanceContext = Depends(
+        verify_clearance_axis(
+            required_axis=["infra", "academic"],
+            required_scopes=["smartboards:write"],
+            min_clearance=2,
+        )
+    ),
+):
+    """Reset a board's password and force re-registration. Returns new temporary credentials."""
+    try:
+        result = await BoardAdminService.reset_board_password(board_id)
+    except ValueError as e:
+        raise HTTPException(status_code=500, detail=str(e))
+    if not result:
+        raise HTTPException(
+            status_code=404,
+            detail=f"Board {board_id} not found",
+        )
+    logger.info("Board %s password reset by admin=%s", board_id, ctx.uid)
+    return result
+
+
+@router.post("/{board_id}/deregister")
+async def deregister_board(
+    board_id: str,
+    ctx: ClearanceContext = Depends(
+        verify_clearance_axis(
+            required_axis=["infra", "academic"],
+            required_scopes=["smartboards:write"],
+            min_clearance=2,
+        )
+    ),
+):
+    """Force a board to re-register by clearing its Firebase UID and auth status."""
+    deregistered = await BoardAdminService.deregister_board(board_id)
+    if not deregistered:
+        raise HTTPException(
+            status_code=404,
+            detail=f"Board {board_id} not found",
+        )
+    logger.info("Board %s deregistered by admin=%s", board_id, ctx.uid)
+    return {"status": "deregistered", "board_id": board_id}

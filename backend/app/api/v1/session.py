@@ -381,7 +381,9 @@ async def verify_otp(
 
 
 @router.post("/create", dependencies=[Depends(role_checker(["faculty", "admin"]))])
+@limiter.limit("5/minute")
 async def create_session(
+    http_request: Request,
     request: SessionCreateRequest,
     current_user: UserProfile = Depends(role_checker(["faculty", "admin"])),
 ):
@@ -577,7 +579,9 @@ async def get_session(
 
 
 @router.post("/{session_id}/end")
+@limiter.limit("10/minute")
 async def end_session(
+    request: Request,
     session_id: str,
     current_user: UserProfile = Depends(get_current_user),
 ):
@@ -587,6 +591,7 @@ async def end_session(
 
 
 @router.patch("/{session_id}/status", dependencies=[Depends(role_checker(["faculty", "admin"]))])
+@limiter.limit("10/minute")
 async def update_session_status(
     session_id: str,
     request: SessionStatusUpdate,

@@ -95,6 +95,8 @@ class SlotDefinitionService:
             seen: set[tuple[str, str]] = set()
             slots_list = []
             for ts in rows:
+                if ts.slot_type not in ("regular", "break"):
+                    continue
                 key = (str(ts.start_time), str(ts.end_time))
                 if key not in seen:
                     seen.add(key)
@@ -112,7 +114,13 @@ class SlotDefinitionService:
                 logger.warning("No timetable slots found in PG for %s", inst)
                 return None
 
-            data = {"slots": slots_list}
+            data = {
+                "slots": slots_list,
+                "settings": {
+                    "lectureDuration": 1,
+                    "labDuration": 3,
+                },
+            }
             if redis_client:
                 try:
                     await redis_client.set(cache_key, _safe_json_dumps(data), ex=CACHE_TTL_SECONDS)

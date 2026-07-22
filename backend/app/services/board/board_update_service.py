@@ -15,7 +15,7 @@ from app.models.board_config import BoardConfig
 logger = logging.getLogger(__name__)
 
 UPDATE_DIR = Path("updates")
-STATIC_SMARTBOARD_DIR = Path("/app/static/smartboard")
+STATIC_SMARTBOARD_DIR = Path(os.environ.get("SMARTBOARD_STATIC_DIR", "/app/static/smartboard"))
 LATEST_JSON = UPDATE_DIR / "latest.json"
 
 

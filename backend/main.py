@@ -9,7 +9,8 @@ import os
 import sys
 import uuid
 from contextlib import asynccontextmanager
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
+from zoneinfo import ZoneInfo
 
 from fastapi import Depends, FastAPI, HTTPException, Request, status
 from fastapi.middleware.cors import CORSMiddleware
@@ -89,6 +90,25 @@ async def lifespan(app: FastAPI):
     from app.services.cron.resource_hydration import resource_hydration_loop
 
     hydration_task = asyncio.create_task(resource_hydration_loop())
+
+    # Start Timetable Warming Loop (7:00 AM IST daily)
+    async def timetable_warming_loop():
+        while True:
+            try:
+                now = datetime.now(ZoneInfo("Asia/Kolkata"))
+                target = now.replace(hour=7, minute=0, second=0, microsecond=0)
+                if target <= now:
+                    target += timedelta(days=1)
+                wait_seconds = (target - now).total_seconds()
+                logger.info("Timetable warming next run at %s (in %.0f seconds)", target, wait_seconds)
+                await asyncio.sleep(wait_seconds)
+                from app.services.common.timetable_cache_service import TimetableCacheService
+                await TimetableCacheService.warm_today_schedule()
+            except Exception as e:
+                logger.error("Timetable warming loop error: %s", e)
+                await asyncio.sleep(300)
+
+    timetable_warming_task = asyncio.create_task(timetable_warming_loop())
 
     # Start Stale Board Monitor — every 30 min, auto-terminate sessions for offline boards
     async def stale_board_monitor():

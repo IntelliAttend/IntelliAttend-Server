@@ -81,8 +81,12 @@ class FacultyManualAttendanceService:
         if notes:
             attendance_payload["faculty_notes"] = notes
 
-        attendance_record_id = await self.attendance_repo.create_attendance_record(
-            attendance_payload
+        attendance_record_id = await self.attendance_repo.create_attendance_record_pg(
+            session_id=session_id,
+            student_id=student_id,
+            status="present",
+            confidence_score=1.0,
+            device_id=device_info or f"FACULTY_MANUAL_{faculty_id}",
         )
 
         audit_id = f"manual_{doc_id}"
@@ -218,8 +222,12 @@ class FacultyManualAttendanceService:
         if notes:
             attendance_payload["faculty_notes"] = notes
 
-        attendance_record_id = await self.attendance_repo.create_attendance_record(
-            attendance_payload
+        attendance_record_id = await self.attendance_repo.create_attendance_record_pg(
+            session_id=session_id,
+            student_id=student_id,
+            status="present",
+            confidence_score=0.9,
+            device_id=f"FACULTY_CORRECTION_{faculty_id}",
         )
 
         audit_id = f"corr_{doc_id}"

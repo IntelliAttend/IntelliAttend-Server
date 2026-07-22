@@ -5,7 +5,7 @@ Attendance Repository - Handles all attendance-related database operations
 import logging
 from typing import Any
 
-from sqlalchemy import insert, select
+from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
 from app.models.attendance_session import AttendanceRecord
@@ -18,7 +18,6 @@ class AttendanceRepository(BaseRepository[AttendanceRecord]):
     """Repository for attendance data access"""
 
     model_class = AttendanceRecord
-    collection_name = "student_attendance"
 
     async def get_student_attendance_for_session(
         self, student_id: str, session_id: str
@@ -65,36 +64,6 @@ class AttendanceRepository(BaseRepository[AttendanceRecord]):
         return await self.find_many(
             filters={"student_id": student_id}, limit=limit, order_by="marked_at", descending=True
         )
-
-    async def create_attendance_record(self, attendance_data: dict[str, Any]) -> str:
-        """
-        Create new attendance record via the Micro-Batch Queue.
-
-        We enqueue the record into a Redis list. The singleton BatchWriter loop
-        flushes all pending records as one batch every 500ms.
-        """
-        import random
-
-        student_id = attendance_data.get("student_id")
-        session_id = attendance_data.get("session_id")
-
-        # Unique document ID — the idempotency key
-        doc_id = f"{student_id}_{session_id}"
-        shard_id = str(random.randint(0, 49))
-
-        # ── Fast Path: enqueue into Redis batch queue (<1ms) ──────────────
-        from app.services.batch_writer import BatchWriter
-
-        await BatchWriter.enqueue_attendance(
-            doc_id=doc_id,
-            collection=self.collection_name,
-            data=attendance_data,
-            session_id=session_id,
-            shard_id=shard_id,
-        )
-
-        # Return the doc_id immediately — the write will complete within 500ms
-        return doc_id
 
     async def create_attendance_record_pg(
         self,

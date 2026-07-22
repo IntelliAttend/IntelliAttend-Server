@@ -336,6 +336,7 @@ class AdminService:
                 select(
                     TimetableSlot,
                     Course.name.label("course_name"),
+                    Course.short_name.label("course_short_name"),
                     Section.name.label("section_name"),
                     Section.academic_year,
                     Section.semester,
@@ -366,6 +367,7 @@ class AdminService:
                     "course_name": row.course_name,
                     "subject_name": row.course_name,
                     "subject_code": slot.course_code,
+                    "short_name": row.course_short_name or slot.course_code,
                     "section_id": slot.section_id,
                     "section_name": row.section_name,
                     "academic_year": row.academic_year,

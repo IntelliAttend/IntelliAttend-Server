@@ -479,7 +479,7 @@ async def _send_faculty_sync(websocket: WebSocket, session_id: str) -> None:
                     "student_email": email,
                     "student_name": getattr(r, "student_name", "") or "",
                     "trust_score": getattr(r, "confidence_score", 100) or 100,
-                    "marked_by": getattr(r, "device_id", "qr_scan") or "qr_scan",
+                    "marked_by": getattr(r, "device_id", "smartboard_tap") or "smartboard_tap",
                 }
             )
 
@@ -537,7 +537,7 @@ async def _send_board_sync(websocket: WebSocket, session_id: str) -> None:
                     "student_email": email,
                     "student_name": getattr(r, "student_name", "") or "",
                     "trust_score": getattr(r, "confidence_score", 100) or 100,
-                    "marked_by": getattr(r, "device_id", "qr_scan") or "qr_scan",
+                    "marked_by": getattr(r, "device_id", "smartboard_tap") or "smartboard_tap",
                 }
             )
 

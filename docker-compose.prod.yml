@@ -20,6 +20,7 @@ services:
       - DEBUG=False
     volumes:
       - ./backend/serviceAccountKey.json:/app/serviceAccountKey.json:ro
+      - ./backend/firebase-credentials.json:/app/firebase-credentials.json:ro
       - ./backend/static:/app/static
       - ./backend/updates:/app/updates
       - ./backend/logs:/app/logs
