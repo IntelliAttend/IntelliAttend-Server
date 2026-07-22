@@ -46,3 +46,4 @@ services:
 # Redis: localhost:6379 (systemd service)
 # Nginx: port 80 (reverse proxy)
 # ────────────────────────────────────────────────────────────────────────
+# Trigger CI/CD
