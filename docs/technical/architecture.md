@@ -16,7 +16,7 @@ The core system operates via a FastAPI-based High-Performance Backend communicat
   3. `/api/v1/attendance/`: Processing the incoming Student location and biometric signatures through the backend `TrustEngine`.
 
 ### 2. Real-Time Communication: Firebase Operations
-- **Cloud Firestore (Live Sync)**: Operates as a live state machine. The FastAPI backend mutates Firestore documents upon evaluating student attendance. The connected Mobile Apps and SmartBoards listen to these documents, triggering instant live UI redraws.
+- **PostgreSQL + WebSocket (Live Sync)**: Operates as a live state machine. The FastAPI backend mutates Pestore documents upon evaluating student attendance. The connected Mobile Apps and SmartBoards listen to these documents, triggering instant live UI redraws.
 - **Firebase Cloud Messaging (FCM)**: Remote push notifications pushed from the server.
 
 ### 3. The Physical "Handshake": QR & Sensors

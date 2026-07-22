@@ -12,7 +12,7 @@ The T-3 protocol is a two-phase cryptographic handshake that securely activates 
  │                       │                    │                     │                      │
  │ Session ID            │ Faculty taps       │ SmartBoard          │ Server verifies       │ Token rotation
  │ pre-allocated         │ "Start" on phone   │ sends OTP           │ OTP, releases         │ every 5s via
- │ and delivered         │ → Titan generates  │ to Titan via        │ session_secret_half1  │ Firestore
+ │ and delivered         │ → Titan generates  │ to Titan via        │ session_secret_half1  │ PostgreSQL
  │ to SmartBoard via     │ OTP + session_     │ POST /session/      │ to SmartBoard in      │ on_snapshot
  │ preflight API         │ secret, stores     │ initiate            │ HTTP 200 response     │ (HMAC-SHA256)
  │                       │ atomically in      │                     │                       │
@@ -25,7 +25,7 @@ The T-3 protocol is a two-phase cryptographic handshake that securely activates 
 
 ### T-3: Session Pre-allocation
 
-**Goal:** The SmartBoard learns the `session_id` before the faculty ignites, so its Firestore listener is already attached when the session becomes active.
+**Goal:** The SmartBoard learns the `session_id` before the faculty ignites, so its WebSocket listener is already attached when the session becomes active.
 
 **Flow:**
 
@@ -35,15 +35,15 @@ The T-3 protocol is a two-phase cryptographic handshake that securely activates 
    session_id = SHA256(slot_id + today_date)[:20]
    ```
 3. Response includes `pre_allocated_session_id` and `classroom_id`
-4. SmartBoard attaches a Firestore `on_snapshot` listener to:
+4. SmartBoard attaches a WebSocket listener to:
    - `ActiveSessions/{session_id}` — for token rotation
    - `ActiveSessions/{session_id}/Attendance` — for live trust ring roster
 
 **Why deterministic:** The SmartBoard and server independently derive the same ID. No pre-registration or WebSocket push needed. The same ID is also derivable by the Zero-K Courier (student phone) if needed.
 
-**Firestore listener (SmartBoard Flutter):**
+**WebSocket listener (SmartBoard):**
 ```dart
-FirebaseFirestore.instance
+# WebSocket listener (see smartboard docs)
     .collection('ActiveSessions')
     .doc(sessionId)
     .snapshots()
@@ -145,11 +145,11 @@ FirebaseFirestore.instance
    }
    ```
 6. Fire background tasks (non-blocking):
-   - `_activate_firestore_session` — writes `session_secret` to `ActiveSessions/{id}` in Firestore
+   - `_activate_session` — writes `session_secret` to `active_sessions` table in PostgreSQL
    - `_mark_faculty_present` — creates faculty attendance audit record
    - `_hydrate_thundering_bird` — pre-loads session rules, student roster SET, device fingerprints into Redis
 
-**Critical design decision:** The `session_secret` IS written to Firestore at this point (in `_activate_firestore_session`). The security model relies on the **gap** between T-3 and T-0 — during this window, `ActiveSessions/{id}` has `status: "pending"` and no secret. The board's listener receives the document but no QR token is possible until `session_secret` arrives via the HTTP response and `_activate_firestore_session` writes it to Firestore.
+**Critical design decision:** The `session_secret` IS written to PostgreSQL at this point (in `_activate_session`). The security model relies on the **gap** between T-3 and T-0 — during this window, `active_sessions row has `status: "pending"` and no secret. The board's listener receives the document but no QR token is possible until `session_secret` arrives via the HTTP response and `_activate_session` writes it to Firestore.
 
 ---
 
@@ -181,8 +181,8 @@ FirebaseFirestore.instance
 **Key properties:**
 - SmartBoard generates QR codes even if Wi-Fi drops — no network dependency
 - Titan does zero work between T-0 and student scans — pure stateless validation
-- Zero Firestore writes for token delivery
-- `session_secret` stays in Redis + SmartBoard RAM — never in Firestore
+- Zero database writes for token delivery
+- `session_secret` stays in Redis + SmartBoard RAM — never persisted to PostgreSQL
 
 ---
 
@@ -192,19 +192,19 @@ FirebaseFirestore.instance
 
 | Component | Knows `session_id` | Knows `session_secret` | Knows both |
 |-----------|-------------------|----------------------|------------|
-| SmartBoard (Firestore listener) | ✅ From T-3 | ✅ After T-0 | ✅ After T-0 |
+| SmartBoard (WebSocket) | ✅ From T-3 | ✅ After T-0 | ✅ After T-0 |
 | SmartBoard (HTTP response) | ✅ | ✅ (half only in v1 path) | ✅ |
 | Faculty Phone | ❌ | ❌ | ❌ |
 | Zero-K Courier (Student Phone) | ❌ | ❌ | ❌ |
 | Titan Redis | ✅ | ✅ | ✅ |
-| Firestore `ActiveSessions/{id}` | ✅ | ✅ (after T-0) | ✅ |
+| PostgreSQL `active_sessions` | ✅ | ✅ (after T-0) | ✅ |
 
 ### Threat Model
 
 | Attack | Mitigation |
 |--------|-----------|
-| Firestore breached at T-3 | No secret in Firestore yet — doc has `status: "pending"`, `session_secret: null` |
-| Firestore breached at T+ | `current_token` is a 5-second HMAC. Even if captured, token expired before it can be used across the network |
+| Database breached at T-3 | No secret in Firestore yet — doc has `status: "pending"`, `session_secret: null` |
+| Database breached at T+ | `current_token` is a 5-second HMAC. Even if captured, token expired before it can be used across the network |
 | API response intercepted | Contains only `session_secret_half1` (v1 path). Full secret requires `half2 = HMAC(device_id, half1)` which attacker doesn't have |
 | Redis breached | Full secret exposed. But Redis is internal network-only, no direct client access |
 | OTP brute force | Redis key deleted after 1 mismatch. Attacker gets exactly 1 attempt |
@@ -213,7 +213,7 @@ FirebaseFirestore.instance
 
 ---
 
-## Firestore Rules
+## Database Security
 
 ```javascript
 // SmartBoard reads for live session display (unauthenticated kiosk)
@@ -229,7 +229,7 @@ match /ActiveSessions/{sessionId}/Attendance/{studentId} {
 }
 ```
 
-**Note:** `allow read: if true` means any Firestore client can read `ActiveSessions/{id}`. The security relies on:
+**Note:** `allow read: if true` means anyone with network access can read `ActiveSessions/{id}`. The security relies on:
 - The `current_token` being a 5-second self-destructing payload
 - The student still needing `device_fingerprint` + GPS location + trust score validation server-side
 - The `session_secret` only being useful for token generation (which the server handles)
@@ -242,7 +242,7 @@ match /ActiveSessions/{sessionId}/Attendance/{studentId} {
 |----------|----------|
 | **OTP expires (120s TTL)** | Redis auto-deletes the key. SmartBoard gets 401 on activation. Faculty must request new OTP. |
 | **Wrong OTP entered** | Redis key deleted immediately. Attacker gets exactly 1 attempt. New OTP required. |
-| **Board boots mid-session** | Preflight returns existing session_id. Firestore listener fires immediately with current `current_token`. Board renders QR within 5 seconds. |
+| **Board boots mid-session** | Preflight returns existing session_id. WebSocket fires immediately with current `current_token`. Board renders QR within 5 seconds. |
 | **Redis down at ignition** | Phase 1 returns 503. Faculty retries when Redis recovers. Graceful degradation. |
 | **Redis down at activation** | Phase 2 returns 503. OTP cannot be verified. Faculty retries when Redis recovers. |
 | **Wi-Fi drops during activation** | SmartBoard retries the POST. Server-side the key is single-use — if first attempt succeeded but response lost, retry gets 401. Board shows "OTP already used" and faculty must request new OTP. |
@@ -270,11 +270,11 @@ match /ActiveSessions/{sessionId}/Attendance/{studentId} {
 
 | File | Methods | Role |
 |------|---------|------|
-| `app/services/session_service.py` | `create_session()` | Create session + store OTP in Firestore |
-| `app/services/session_service.py` | `verify_otp_and_mark_faculty()` | Verify OTP from Firestore |
+| `app/services/session_service.py` | `create_session()` | Create session + store OTP in PostgreSQL |
+| `app/services/session_service.py` | `verify_otp_and_mark_faculty()` | Verify OTP from PostgreSQL |
 | `app/api/v1/board.py` | `POST /session/initiate` | Legacy endpoint |
 
-The canonical path uses Redis-only OTP storage with atomic OTP+secret writes. The legacy path stores OTPs in Firestore and has a known `slot_id` scope bug. Migrate all clients to the canonical path.
+The canonical path uses Redis-only OTP storage with atomic OTP+secret writes. The legacy path stores OTPs in PostgreSQL and has a known `slot_id` scope bug. Migrate all clients to the canonical path.
 
 ---
 
@@ -289,8 +289,8 @@ final preflight = await http.get(
 );
 final sessionId = preflight['pre_allocated_session_id'];
 
-// 2. Attach Firestore listener for token rotation
-FirebaseFirestore.instance
+// 2. Attach WebSocket listener for token rotation
+# WebSocket listener (see smartboard docs)
     .collection('ActiveSessions')
     .doc(sessionId)
     .snapshots()
@@ -358,4 +358,4 @@ See `FIRESTORE_LISTENER_SPEC.md` Section 2 (Live Trust Ring) for the attendance 
 - `app/services/token_rotation_scheduler.py` — Background scheduler for every-5s token rotation
 - `app/api/v1/board.py` — SmartBoard endpoints (preflight, session initiate, context sync)
 - `app/api/v1/ignition.py` — Ignition endpoints (request, activate)
-- `docs/technical/FIRESTORE_LISTENER_SPEC.md` — All Firestore listener specs (trust ring, ghost class, etc.)
+- `docs/technical/WEBSOCKET_SPEC.md` — All Firestore listener specs (trust ring, ghost class, etc.)

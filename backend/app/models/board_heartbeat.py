@@ -1,6 +1,8 @@
-from sqlalchemy import BigInteger, DateTime, Integer, String, ForeignKey
-from sqlalchemy.orm import Mapped, mapped_column
 from datetime import datetime, timezone
+
+from sqlalchemy import BigInteger, DateTime, ForeignKey, Integer, String
+from sqlalchemy.orm import Mapped, mapped_column
+
 from app.models.base import Base
 
 
@@ -8,7 +10,9 @@ class BoardHeartbeat(Base):
     __tablename__ = "board_heartbeats"
 
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
-    board_id: Mapped[str] = mapped_column(String(128), ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    board_id: Mapped[str] = mapped_column(
+        String(128), ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
+    )
     screen_state: Mapped[str] = mapped_column(String(30), nullable=True)
     uptime_seconds: Mapped[int] = mapped_column(Integer, nullable=True)
     app_version: Mapped[str] = mapped_column(String(20), nullable=True)

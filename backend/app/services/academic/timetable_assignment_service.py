@@ -14,13 +14,10 @@ import asyncio
 import logging
 from typing import Any
 
-
-
 logger = logging.getLogger(__name__)
 
 
 class TimetableAssignmentService:
-
     COLLECTION = "timetable_assignments"
 
     @staticmethod
@@ -31,13 +28,20 @@ class TimetableAssignmentService:
 
     @staticmethod
     async def get_by_id(assignment_id: str) -> dict[str, Any] | None:
-        from app.core.database import get_session_factory
-        from app.models.enrollment import TimetableSlot
-        from app.models.department import Course
-        from app.models.user import User
         from sqlalchemy import select
 
+        from app.core.database import get_session_factory
+        from app.models.department import Course
+        from app.models.enrollment import TimetableSlot
+        from app.models.user import User
+
         DAY_NAMES = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
+
+        try:
+            slot_pk = int(assignment_id)
+        except (ValueError, TypeError):
+            logger.warning("Invalid slot_id (non-integer): %s", assignment_id)
+            return None
 
         factory = get_session_factory()
         async with factory() as session:
@@ -47,7 +51,7 @@ class TimetableAssignmentService:
                     Course.name.label("course_name"),
                 )
                 .outerjoin(Course, TimetableSlot.course_code == Course.code)
-                .where(TimetableSlot.id == int(assignment_id))
+                .where(TimetableSlot.id == slot_pk)
             )
             result = await session.execute(stmt)
             row = result.one_or_none()
@@ -76,7 +80,9 @@ class TimetableAssignmentService:
                 "classroom_id": ts.room_id or "",
                 "subject_id": ts.course_code,
                 "subject_name": course_name,
-                "day_of_week": DAY_NAMES[ts.day_of_week] if 0 <= ts.day_of_week < 7 else str(ts.day_of_week),
+                "day_of_week": DAY_NAMES[ts.day_of_week]
+                if 0 <= ts.day_of_week < 7
+                else str(ts.day_of_week),
                 "start_time": ts.start_time.strftime("%H:%M") if ts.start_time else "",
                 "end_time": ts.end_time.strftime("%H:%M") if ts.end_time else "",
                 "slot_type": ts.slot_type,
@@ -104,24 +110,22 @@ class TimetableAssignmentService:
              classroom_id, subject_id, subject_name, day_of_week (str),
              start_time, end_time, slot_type).
         """
+        from sqlalchemy import select
+
         from app.core.database import get_session_factory
+        from app.models.department import Course
         from app.models.enrollment import TimetableSlot
         from app.models.user import User
-        from app.models.department import Course
-        from sqlalchemy import select
 
         DAY_NAMES = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
         DAY_MAP = {name: i for i, name in enumerate(DAY_NAMES)}
 
         factory = get_session_factory()
         async with factory() as session:
-            stmt = (
-                select(
-                    TimetableSlot,
-                    Course.name.label("course_name"),
-                )
-                .outerjoin(Course, TimetableSlot.course_code == Course.code)
-            )
+            stmt = select(
+                TimetableSlot,
+                Course.name.label("course_name"),
+            ).outerjoin(Course, TimetableSlot.course_code == Course.code)
 
             if filters:
                 day_val = filters.get("day_of_week")
@@ -181,7 +185,9 @@ class TimetableAssignmentService:
                     "classroom_id": ts.room_id or "",
                     "subject_id": ts.course_code,
                     "subject_name": course_name,
-                    "day_of_week": DAY_NAMES[ts.day_of_week] if 0 <= ts.day_of_week < 7 else str(ts.day_of_week),
+                    "day_of_week": DAY_NAMES[ts.day_of_week]
+                    if 0 <= ts.day_of_week < 7
+                    else str(ts.day_of_week),
                     "start_time": ts.start_time.strftime("%H:%M") if ts.start_time else "",
                     "end_time": ts.end_time.strftime("%H:%M") if ts.end_time else "",
                     "slot_type": ts.slot_type,
@@ -228,16 +234,57 @@ class TimetableAssignmentService:
     @staticmethod
     async def get_all_by_section(section_id: str) -> list[dict[str, Any]]:
         """Get all assignments for a section across all days (no time enrichment)."""
-        return await TimetableAssignmentService.find(
-            filters={"section_id": section_id}
-        )
+        return await TimetableAssignmentService.find(filters={"section_id": section_id})
 
     @staticmethod
     async def get_all_by_faculty(
         faculty_id: str, institution_id: str | None = None
     ) -> list[dict[str, Any]]:
         """Get all assignments for a faculty across all days, enriched with times."""
-        raise NotImplementedError("PostgreSQL migration pending")
+        from sqlalchemy import select
+
+        from app.core.database import get_session_factory
+        from app.models.department import Course
+        from app.models.enrollment import TimetableSlot
+
+        DAY_NAMES = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
+
+        factory = get_session_factory()
+        async with factory() as session:
+            stmt = (
+                select(
+                    TimetableSlot,
+                    Course.name.label("course_name"),
+                )
+                .outerjoin(Course, TimetableSlot.course_code == Course.code)
+                .where(TimetableSlot.faculty_id == faculty_id)
+                .order_by(TimetableSlot.day_of_week, TimetableSlot.start_time)
+            )
+            result = await session.execute(stmt)
+            rows = list(result.all())
+
+        assignments = []
+        for row in rows:
+            ts = row[0]
+            course_name = row[1] or ""
+
+            a = {
+                "id": str(ts.id),
+                "slot_id": str(ts.id),
+                "section_id": ts.section_id,
+                "faculty_id": ts.faculty_id or "",
+                "classroom_id": ts.room_id or "",
+                "subject_id": ts.course_code,
+                "subject_name": course_name,
+                "day_of_week": DAY_NAMES[ts.day_of_week]
+                if 0 <= ts.day_of_week < 7
+                else str(ts.day_of_week),
+                "start_time": ts.start_time.strftime("%H:%M") if ts.start_time else "",
+                "end_time": ts.end_time.strftime("%H:%M") if ts.end_time else "",
+                "slot_type": ts.slot_type,
+            }
+            assignments.append(a)
+        return assignments
 
     @staticmethod
     async def get_all_by_classroom(
@@ -246,9 +293,7 @@ class TimetableAssignmentService:
         """Get all assignments for a classroom across all days, enriched with times."""
         from app.services.academic.slot_definition_service import SlotDefinitionService
 
-        assignments = await TimetableAssignmentService.find(
-            filters={"classroom_id": classroom_id}
-        )
+        assignments = await TimetableAssignmentService.find(filters={"classroom_id": classroom_id})
         return await SlotDefinitionService.enrich_assignments_batch(assignments, institution_id)
 
     @staticmethod
@@ -271,14 +316,13 @@ class TimetableAssignmentService:
         This is used by WarmingService and SessionSweeper which previously
         queried timetable_slots by time range directly.
         """
-        assignments = await TimetableAssignmentService.find(
-            filters={"day_of_week": day_of_week}
-        )
+        assignments = await TimetableAssignmentService.find(filters={"day_of_week": day_of_week})
         if not assignments:
             return []
 
         definitions = None
         from app.services.academic.slot_definition_service import SlotDefinitionService
+
         definitions = await SlotDefinitionService.get_definitions(institution_id)
         if not definitions:
             logger.warning("Cannot filter by time range: no slot_definitions found")
@@ -296,8 +340,9 @@ class TimetableAssignmentService:
             slot_start = SlotDefinitionService._to_minutes(slot.get("start", ""))
             slot_end = SlotDefinitionService._to_minutes(slot.get("end", ""))
             # Check overlap: slot starts within range OR slot ends within range
-            if (slot_start <= end_min and slot_end >= start_min) or \
-               (slot_start >= start_min and slot_start <= end_min):
+            if (slot_start <= end_min and slot_end >= start_min) or (
+                slot_start >= start_min and slot_start <= end_min
+            ):
                 a["start_time"] = slot.get("start", "")
                 a["end_time"] = slot.get("end", "")
                 a["_is_break"] = slot.get("isBreak", False)
@@ -318,14 +363,13 @@ class TimetableAssignmentService:
         Useful for queries that just need to know which sections have
         active sessions at a given time.
         """
-        assignments = await TimetableAssignmentService.find(
-            filters={"day_of_week": day_of_week}
-        )
+        assignments = await TimetableAssignmentService.find(filters={"day_of_week": day_of_week})
         if not assignments:
             return set()
 
         definitions = None
         from app.services.academic.slot_definition_service import SlotDefinitionService
+
         definitions = await SlotDefinitionService.get_definitions(institution_id)
         if not definitions:
             return set()
@@ -341,8 +385,9 @@ class TimetableAssignmentService:
                 continue
             slot_start = SlotDefinitionService._to_minutes(slot.get("start", ""))
             slot_end = SlotDefinitionService._to_minutes(slot.get("end", ""))
-            if (slot_start <= end_min and slot_end >= start_min) or \
-               (slot_start >= start_min and slot_start <= end_min):
+            if (slot_start <= end_min and slot_end >= start_min) or (
+                slot_start >= start_min and slot_start <= end_min
+            ):
                 pairs.add((a.get("section_id", ""), slot_id))
 
         return pairs
@@ -354,6 +399,7 @@ class TimetableAssignmentService:
         Falls back to a day-filtered Firestore query (not full scan).
         """
         from app.core.redis import redis_client
+
         if redis_client:
             try:
                 cached = await redis_client.smembers("distinct:faculty_ids")
@@ -361,12 +407,13 @@ class TimetableAssignmentService:
                     return list(cached)
             except Exception:
                 pass
-                
+
         # Scoped fallback query (current day in IST to avoid full scan)
-        from datetime import datetime, timezone, timedelta
+        from datetime import datetime, timedelta, timezone
+
         ist_now = datetime.now(timezone(timedelta(hours=5, minutes=30)))
         current_day = ist_now.strftime("%A")
-        
+
         seen = set()
         assignments = await TimetableAssignmentService.find(filters={"day_of_week": current_day})
         for a in assignments:
@@ -382,6 +429,7 @@ class TimetableAssignmentService:
     async def get_distinct_section_ids() -> list[str]:
         """Get all distinct section_id values — reads from Redis cache first."""
         from app.core.redis import redis_client
+
         if redis_client:
             try:
                 cached = await redis_client.smembers("distinct:section_ids")
@@ -389,12 +437,13 @@ class TimetableAssignmentService:
                     return list(cached)
             except Exception:
                 pass
-                
+
         # Scoped fallback query (current day in IST to avoid full scan)
-        from datetime import datetime, timezone, timedelta
+        from datetime import datetime, timedelta, timezone
+
         ist_now = datetime.now(timezone(timedelta(hours=5, minutes=30)))
         current_day = ist_now.strftime("%A")
-        
+
         seen = set()
         assignments = await TimetableAssignmentService.find(filters={"day_of_week": current_day})
         for a in assignments:
@@ -407,6 +456,7 @@ class TimetableAssignmentService:
     async def get_distinct_classroom_ids() -> list[str]:
         """Get all distinct classroom_id values — reads from Redis cache first."""
         from app.core.redis import redis_client
+
         if redis_client:
             try:
                 cached = await redis_client.smembers("distinct:classroom_ids")
@@ -414,12 +464,13 @@ class TimetableAssignmentService:
                     return list(cached)
             except Exception:
                 pass
-                
+
         # Scoped fallback query (current day in IST to avoid full scan)
-        from datetime import datetime, timezone, timedelta
+        from datetime import datetime, timedelta, timezone
+
         ist_now = datetime.now(timezone(timedelta(hours=5, minutes=30)))
         current_day = ist_now.strftime("%A")
-        
+
         seen = set()
         assignments = await TimetableAssignmentService.find(filters={"day_of_week": current_day})
         for a in assignments:

@@ -1,10 +1,10 @@
-# 📋 IntelliAttend Server: Remaining Tasks & Development Roadmap
+# IntelliAttend Server: Remaining Tasks & Development Roadmap
 
 This document identifies the features that are currently in progress or awaiting implementation to reach 100% production readiness for the IntelliAttend system.
 
 ---
 
-## ✅ COMPLETED
+##  COMPLETED
 
 ### 1. Faculty Manual Mark → SmartBoard Real-Time Sync (WebSocket Gap)
 - **Problem**: When a faculty manually marks attendance, the endpoint used the old `AttendanceService` with **no WebSocket broadcast**. The SmartBoard's seat grid did NOT update in real-time.
@@ -36,13 +36,13 @@ This document identifies the features that are currently in progress or awaiting
 - **Problem**: If students' offline scans sync before the faculty's session seed arrives, the server returns a `404/400` error, causing the mobile app to discard the attendance data permanently.
 - **Impact**: Significant potential for false "Absent" marks when the faculty phone has slower connectivity than students.
 - **Completed Tasks**:
-    - [x] Created `pending_offline_scans` Firestore collection via `repositories/pending_scans_repository.py`.
+    - [x] Created `pending_offline_scans` PostgreSQL table via `repositories/pending_scans_repository.py`.
     - [x] Updated `api/v1/attendance_controller.py` to catch `SESSION_INACTIVE` / `SESSION_NOT_FOUND` errors and buffer the scan in `PendingScansService.buffer_scan()`, returning `202 Accepted`.
     - [x] Updated `api/v2/attendance.py` — `StudentScanService.process_scan()` already buffers orphaned offline scans via `PendingScansService.buffer_scan()`.
     - [x] Implemented reconciliation: `session_service.py` and `active_sessions_service.py` call `PendingScansService.reconcile_session()` on both session activation and session end.
     - [x] Deleted stale duplicate `services/pending_scans_service.py` (superseded by `services/attendance/pending_scans_service.py`).
 
-## 🔴 HIGH PRIORITY
+##  HIGH PRIORITY
 ### 1. SmartBoard Flutter Client — WebSocket Integration
 - **Required Tasks**:
     - [ ] Implement WebSocket client in Flutter using `websocket_url` from OTP verify response.
@@ -55,10 +55,10 @@ This document identifies the features that are currently in progress or awaiting
 ### 2. AttendanceService.marked_by Dynamic Fix
 - [ ] Update old `attendance_service.py` broadcast to dynamically set `marked_by` (currently hardcoded to `"qr_scan"`) so future paths don't repeat this bug.
 
-## ⚠️ Partially Completed Tasks
+##  Partially Completed Tasks
 *These features have a foundational implementation or documentation but require final logic refinement or "wiring."*
 
-### 1. Role-Based Device Reset Enforcement ✅
+### 1. Role-Based Device Reset Enforcement 
 - **Current Status**: Fully implemented.
 - **Changes**:
     - `request_device_reset_with_role()` in `DeviceService` — enforces student→admin-only, faculty→self-service-or-admin.
@@ -69,8 +69,8 @@ This document identifies the features that are currently in progress or awaiting
 ### 2. Static Attendance Percentages
 - **Current Status**: Mathematical logic exists in `AnalyticsService` for on-demand calculation.
 - **Remaining Work**:
-    - [ ] Shift from a "Pull" model (calculate on request) to a "Push" model (store the result in the `students` collection).
-    - [ ] Update the `students` schema to include an `attendance_summary` object that stores subject-wise and overall percentages.
+    - [ ] Shift from a "Pull" model (calculate on request) to a "Push" model (store the result in the `students` table).
+    - [ ] Update the `students` schema to include an `attendance_summary` JSON column that stores subject-wise and overall percentages.
 
 ### 3. AI Anomaly Tracking
 - **Current Status**: `AnomalyDetectionService` is implemented and flags individual records.
@@ -80,7 +80,7 @@ This document identifies the features that are currently in progress or awaiting
 
 ---
 
-## 🕒 Pending Works (Roadmap)
+##  Pending Works (Roadmap)
 *These features are currently not implemented and require new scripts or background processes.*
 
 ### 1. Automated Nightly Compilation (Cron Jobs)
@@ -88,13 +88,13 @@ This document identifies the features that are currently in progress or awaiting
 - **Required Tasks**:
     - [ ] Implement a `backend/scripts/maintenance/nightly_compilation.py` script.
     - [ ] Script must iterate through all active students and update their `attendance_percentage` based on the previous day's logs.
-    - [ ] Set up a scheduler (Google Cloud Scheduler or System Crontab) to trigger this script.
+    - [ ] Set up a scheduler (system crontab) to trigger this script.
 
 ### 2. Attendance Threshold Auto-Flagging
 - **Objective**: Automatically identify and flag students who fall below the university's 75% attendance requirement.
 - **Required Tasks**:
     - [ ] Add logic to the nightly job to compare calculated percentages against the `THRESHOLD_75` constant.
-    - [ ] Update student `status` or add a `low_attendance_flag` in Firestore for those below the threshold.
+    - [ ] Update student `status` or add a `low_attendance_flag` in PostgreSQL for those below the threshold.
     - [ ] Generate a daily "Shortage Report" for HODs and Principals.
 
 ### 3. Automated Security Audit Summaries

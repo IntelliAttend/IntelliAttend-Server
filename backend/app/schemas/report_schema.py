@@ -74,9 +74,7 @@ class ChronoBehavioralPattern(BaseModel):
 
 class ReportResponse(BaseModel):
     student_id: str
-    generated_at_ms: int = Field(
-        ..., description="Server timestamp when the report was generated"
-    )
+    generated_at_ms: int = Field(..., description="Server timestamp when the report was generated")
     horizon: HorizonAggregator = Field(
         default_factory=HorizonAggregator,
     )

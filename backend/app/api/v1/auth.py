@@ -2,7 +2,7 @@
 Authentication API routes — 100% Firebase-only user auth.
 
 Endpoint matrix:
-  Level 1 (get_authenticated_user): /register/send-otp, /register/complete, /auth/status
+  Level 1 (get_authenticated_user): /register/send-otp, /register/verify-otp, /register/complete, /auth/status
   Level 2 (get_current_user):        /auth/verify-session, /logout
 """
 
@@ -16,13 +16,14 @@ from app.core.security import get_current_user
 from app.schemas.auth_schema import (
     AuthStatusRequest,
     AuthStatusResponse,
+    OTPVerifyRequest,
     RegisterCompleteRequest,
     UserProfile,
     VerifySessionRequest,
     VerifySessionResponse,
 )
-from app.services.auth_service import AuthService
 from app.services.audit_service import AuditService
+from app.services.auth_service import AuthService
 
 logger = logging.getLogger(__name__)
 
@@ -64,6 +65,26 @@ async def register_send_otp(
     return await service.send_otp(current_user)
 
 
+@router.post("/register/verify-otp")
+@limiter.limit("10/minute", key_func=get_auth_key)
+async def register_verify_otp(
+    request: Request,
+    body: OTPVerifyRequest,
+    current_user: UserProfile = Depends(get_authenticated_user),
+):
+    """Pre-check OTP validity before password entry. Does NOT consume the OTP."""
+    from app.repositories.otp_repository import OTPVerification
+
+    otp_repo = OTPVerification()
+    valid = await otp_repo.verify(current_user.id, body.otp, consume=False)
+    if not valid:
+        raise HTTPException(
+            status_code=400,
+            detail={"message": "Invalid or expired OTP.", "error_code": "INVALID_OTP"},
+        )
+    return {"status": "verified", "message": "OTP verified successfully."}
+
+
 @router.post("/register/complete")
 @limiter.limit("10/minute", key_func=get_auth_key)
 async def register_complete(
@@ -102,6 +123,31 @@ async def logout(current_user: UserProfile = Depends(get_current_user)):
         details={"message": "User initiated logout"},
     )
     return {"success": True, "message": "Successfully logged out"}
+
+
+from pydantic import BaseModel
+
+
+class CheckAccountRequest(BaseModel):
+    email: str
+
+
+@router.post("/check-account")
+@limiter.limit("30/minute", key_func=get_auth_key)
+async def check_account(request: Request, body: CheckAccountRequest):
+    """Lightweight registration check — returns whether the email has an active account."""
+    from app.core.database import get_session_factory
+    from app.models.user import User
+    from sqlalchemy import select
+
+    email = body.email.strip().lower()
+    factory = get_session_factory()
+    async with factory() as session:
+        stmt = select(User).where(User.email == email, User.is_active.is_(True))
+        result = await session.execute(stmt)
+        user = result.scalar_one_or_none()
+
+    return {"registered": user is not None, "email": email}
 
 
 # ── Stubs (not yet migrated) ────────────────────────────────────────────

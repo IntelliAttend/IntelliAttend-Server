@@ -1,0 +1,259 @@
+name: Deploy to DigitalOcean
+
+on:
+  push:
+    branches: [school-main]
+    paths:
+      - "backend/**"
+      - "docker-compose.prod.yml"
+      - ".github/workflows/deploy-do.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+env:
+  DO_HOST: ${{ secrets.DO_HOST }}
+  DO_USER: root
+  APP_DIR: /opt/intelliattend
+
+jobs:
+  deploy:
+    name: Deploy to Production
+    runs-on: ubuntu-latest
+    environment: production
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup SSH key
+        run: |
+          mkdir -p ~/.ssh
+          echo "${{ secrets.DO_SSH_KEY }}" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+          ssh-keyscan -H ${{ secrets.DO_HOST }} >> ~/.ssh/known_hosts 2>/dev/null
+
+      - name: Pre-deploy database backup
+        run: |
+          ssh -i ~/.ssh/deploy_key ${{ env.DO_USER }}@${{ env.DO_HOST }} << 'BACKUP_DB'
+            # Create backup directory if it doesn't exist
+            mkdir -p /opt/intelliattend/backups
+            
+            # Backup database if PostgreSQL is accessible
+            if command -v pg_dump &> /dev/null; then
+              TIMESTAMP=$(date +%Y%m%d_%H%M%S)
+              cd /opt/intelliattend
+              
+              # Extract DATABASE_URL from .env and convert asyncpg URL to pg_dump format
+              DATABASE_URL=$(grep -E '^DATABASE_URL=' backend/.env | sed 's/^DATABASE_URL=//' | tr -d '"' | tr -d "'")
+              PG_URL=$(echo "$DATABASE_URL" | sed 's/+asyncpg//')
+              
+              if [ -n "$PG_URL" ]; then
+                pg_dump --clean --if-exists --no-owner "$PG_URL" | gzip > "backups/pre_deploy_${TIMESTAMP}.sql.gz"
+                echo "Database backup created: backups/pre_deploy_${TIMESTAMP}.sql.gz"
+              else
+                echo "Warning: Could not parse DATABASE_URL, skipping database backup"
+              fi
+            else
+              echo "pg_dump not available, skipping database backup"
+            fi
+          BACKUP_DB
+
+      - name: Create backup of current container
+        run: |
+          ssh -i ~/.ssh/deploy_key ${{ env.DO_USER }}@${{ env.DO_HOST }} << 'BACKUP_CONTAINER'
+            cd /opt/intelliattend
+            BACKUP_TAG=$(date +%Y%m%d_%H%M%S)
+            
+            # Backup the running container image
+            CONTAINER_NAME=$(docker ps --filter "name=intelliattend" --format "{{.Names}}" | head -1)
+            if [ -n "$CONTAINER_NAME" ]; then
+              docker commit "$CONTAINER_NAME" "intelliattend-backup:${BACKUP_TAG}" 2>/dev/null || true
+              echo "Container backup created: intelliattend-backup:${BACKUP_TAG}"
+            else
+              echo "No running intelliattend container found, skipping container backup"
+            fi
+          BACKUP_CONTAINER
+
+      - name: Deploy code to server
+        run: |
+          ssh -i ~/.ssh/deploy_key ${{ env.DO_USER }}@${{ env.DO_HOST }} << 'DEPLOY'
+            cd /opt/intelliattend
+            git fetch origin school-main
+            git reset --hard origin/school-main
+            echo "Code updated to latest school-main"
+          DEPLOY
+
+      - name: Update environment variables
+        env:
+          JWT_SECRET: ${{ secrets.JWT_SECRET }}
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          REDIS_PASSWORD: ${{ secrets.REDIS_PASSWORD }}
+          POSTGRES_PASSWORD: ${{ secrets.POSTGRES_PASSWORD }}
+          RESET_TOKEN_SECRET: ${{ secrets.RESET_TOKEN_SECRET }}
+          QR_SECRET_KEY: ${{ secrets.QR_SECRET_KEY }}
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          METRICS_AUTH_TOKEN: ${{ secrets.METRICS_AUTH_TOKEN }}
+          GLITCHTIP_DB_PASSWORD: ${{ secrets.GLITCHTIP_DB_PASSWORD }}
+          GLITCHTIP_SECRET_KEY: ${{ secrets.GLITCHTIP_SECRET_KEY }}
+          GRAFANA_ADMIN_PASSWORD: ${{ secrets.GRAFANA_ADMIN_PASSWORD }}
+          ADMIN_PASSWORD: ${{ secrets.ADMIN_PASSWORD }}
+        run: |
+          ssh -i ~/.ssh/deploy_key ${{ env.DO_USER }}@${{ env.DO_HOST }} << 'ENVUPDATE'
+            cd /opt/intelliattend
+            cat > backend/.env << 'EOF'
+          ENVIRONMENT=production
+          DEBUG=False
+          HOST=0.0.0.0
+          PORT=8000
+          JWT_SECRET=${{ secrets.JWT_SECRET }}
+          JWT_ALGORITHM=HS256
+          JWT_EXPIRES_IN=7200
+          JWT_REFRESH_EXPIRES_IN=604800
+          RESET_TOKEN_SECRET=${{ secrets.RESET_TOKEN_SECRET }}
+          QR_SECRET_KEY=${{ secrets.QR_SECRET_KEY }}
+          FIREBASE_PROJECT_ID=intelliattend-a2564
+          GOOGLE_APPLICATION_CREDENTIALS=/app/serviceAccountKey.json
+          DEPLOY_KEY=${{ secrets.DEPLOY_KEY }}
+          SERVER_PUBLIC_URL=https://api.intelliattend.app
+          CORS_ORIGINS=["https://dashboard.intelliattend.app","https://intelliattend-admin.pages.dev","https://intelliattend.balaseetharamanjaneyulu.com","https://api.balaseetharamanjaneyulu.com"]
+          REDIS_ENABLED=True
+          REDIS_URL=redis://:${{ secrets.REDIS_PASSWORD }}@localhost:6379/0
+          DATABASE_URL=${{ secrets.DATABASE_URL }}
+          LOG_LEVEL=INFO
+          WS_BASE_URL=wss://api.intelliattend.app
+          METRICS_AUTH_TOKEN=${{ secrets.METRICS_AUTH_TOKEN }}
+          GLITCHTIP_DSN=
+          R2_ACCOUNT_ID=${{ secrets.R2_ACCOUNT_ID }}
+          R2_ACCESS_KEY_ID=${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY=${{ secrets.R2_SECRET_ACCESS_KEY }}
+          R2_BUCKET_NAME=intelliattend-assets
+          ADMIN_EMAIL=admin@mrcet.ac.in
+          ADMIN_PASSWORD=${{ secrets.ADMIN_PASSWORD }}
+          ADMIN_NOTIFICATION_EMAIL=admin@mrcet.ac.in
+          EOF
+          ENVUPDATE
+
+      - name: Build and deploy with docker compose
+        run: |
+          ssh -i ~/.ssh/deploy_key ${{ env.DO_USER }}@${{ env.DO_HOST }} << 'BUILD'
+            cd /opt/intelliattend/backend
+            
+            # Build new image
+            docker build --no-cache -t intelliattend-backend:latest . 2>&1
+            
+            # Rolling update - stop old, start new
+            docker stop intelliattend-backend 2>/dev/null || true
+            docker rm intelliattend-backend 2>/dev/null || true
+
+            docker run -d \
+              --name intelliattend-backend \
+              --restart unless-stopped \
+              --network host \
+              --env-file /opt/intelliattend/backend/.env \
+              -v /opt/intelliattend/backend/serviceAccountKey.json:/app/serviceAccountKey.json:ro \
+              -v /opt/intelliattend/backend/firebase-credentials.json:/app/firebase-credentials.json:ro \
+              -v /opt/intelliattend/backend/static:/app/static:ro \
+              --memory 1g \
+              --cpus 2 \
+              --log-driver json-file \
+              --log-opt max-size=10m \
+              --log-opt max-file=5 \
+              intelliattend-backend:latest
+
+            echo "Container started"
+          BUILD
+
+      - name: Health check
+        run: |
+          echo "Waiting for API to be healthy..."
+          for i in $(seq 1 30); do
+            if curl -sf https://api.intelliattend.app/health > /dev/null 2>&1; then
+              echo "API is healthy!"
+              curl -s https://api.intelliattend.app/health
+              exit 0
+            fi
+            echo "Attempt $i/30..."
+            sleep 5
+          done
+          echo "Health check failed"
+          exit 1
+
+      - name: Verify deployment
+        run: |
+          ssh -i ~/.ssh/deploy_key ${{ env.DO_USER }}@${{ env.DO_HOST }} << 'VERIFY'
+            echo "=== Container Status ==="
+            docker ps --filter "name=intelliattend" --format "table {{.Names}}\t{{.Status}}\t{{.Ports}}"
+            
+            echo ""
+            echo "=== Recent Logs ==="
+            docker logs intelliattend-backend --tail 10 2>&1
+            
+            echo ""
+            echo "=== Environment Check ==="
+            docker exec intelliattend-backend env | grep -E "(ENVIRONMENT|DEBUG)" || echo "Could not check env"
+          VERIFY
+
+      - name: Rollback on failure
+        if: failure()
+        run: |
+          echo "Deployment failed! Rolling back..."
+          ssh -i ~/.ssh/deploy_key ${{ env.DO_USER }}@${{ env.DO_HOST }} << 'ROLLBACK'
+            cd /opt/intelliattend
+            
+            # Stop the failed deployment
+            docker compose -f docker-compose.prod.yml stop intelliattend-backend 2>/dev/null || true
+            docker compose -f docker-compose.prod.yml rm -f intelliattend-backend 2>/dev/null || true
+            
+            # Find latest backup
+            LATEST_BACKUP=$(docker images intelliattend-backup --format '{{.Tag}}' | sort -r | head -1)
+            if [ -n "$LATEST_BACKUP" ]; then
+              echo "Rolling back to: intelliattend-backup:${LATEST_BACKUP}"
+              docker run -d \
+                --name intelliattend-backend \
+                --restart unless-stopped \
+                --network host \
+                --env-file /opt/intelliattend/backend/.env \
+                -v /opt/intelliattend/backend/serviceAccountKey.json:/app/serviceAccountKey.json:ro \
+              -v /opt/intelliattend/backend/firebase-credentials.json:/app/firebase-credentials.json:ro \
+              -v /opt/intelliattend/backend/static:/app/static:ro \
+              -v /opt/intelliattend/backend/updates:/app/updates \
+                --memory 1g \
+                --cpus 2 \
+                --log-driver json-file \
+                --log-opt max-size=10m \
+                --log-opt max-file=5 \
+                intelliattend-backup:${LATEST_BACKUP}
+              echo "Rollback complete"
+            else
+              echo "No backup found! Manual intervention required."
+              exit 1
+            fi
+          ROLLBACK
+
+      - name: Cleanup old backups
+        if: success()
+        run: |
+          ssh -i ~/.ssh/deploy_key ${{ env.DO_USER }}@${{ env.DO_HOST }} << 'CLEANUP'
+            # Keep only last 5 container backups
+            docker images intelliattend-backup --format '{{.Tag}}' | sort -r | tail -n +6 | xargs -r -I {} docker rmi intelliattend-backup:{} 2>/dev/null || true
+            
+            # Keep only last 7 database backups
+            cd /opt/intelliattend/backups 2>/dev/null && \
+              find . -name "pre_deploy_*.sql.gz" -mtime +7 -delete 2>/dev/null || true
+          CLEANUP
+
+      - name: Notify deployment
+        if: success()
+        run: |
+          echo "Deployment successful!"
+          echo "API: https://api.intelliattend.app"
+          echo "Health: https://api.intelliattend.app/health"
+          echo "Docs: https://api.intelliattend.app/docs"
+
+      - name: Cleanup SSH key
+        if: always()
+        run: rm -rf ~/.ssh/deploy_key

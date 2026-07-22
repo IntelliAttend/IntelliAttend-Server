@@ -171,7 +171,7 @@ App opens / returns to foreground
   ↓
 Load UI from local DB (instant)
   ↓
-Attach Firestore listener to sync_pointers/{facultyId}
+Poll sync_pointers API endpoint/{facultyId}
   ↓
 Listener fires → compare pointer.last_updated vs local sync_metadata.lastUpdated
   ↓
@@ -191,12 +191,12 @@ Refresh affected UI
 class SyncPointerListener @Inject constructor(
     private val db: IntelliAttendDatabase,
     private val api: IntelliAttendApi,
-    private val firestore: FirebaseFirestore
+    private val api: AttendanceApi
 ) {
     private var listenerRegistration: ListenerRegistration? = null
 
     fun startListening(facultyId: String) {
-        val pointerRef = firestore.collection("sync_pointers").document(facultyId)
+        val response = api.getSyncPointer(facultyId)
 
         listenerRegistration = pointerRef.addSnapshotListener { snapshot, error ->
             if (error != null) {
@@ -330,7 +330,7 @@ class SyncPointerListener @Inject constructor(
 
 ---
 
-## Task 13: Attendance Write Path (Direct Firestore Only)
+## Task 13: Attendance Write Path (REST API Only)
 
 ### Flow
 
@@ -342,7 +342,7 @@ Save to local Room DB (attendance_records, synced=false)
 Recompute stats locally (instant)
   ↓
 If online:
-  Write directly to Firestore: attendance/{session_id}_{student_id}.set(record, merge=True)
+  POST /api/attendance/mark with session_id and student_id
   Mark synced=true in local DB
   (Cloud Function on attendance write does validation + updates session counters)
 If offline:
@@ -357,7 +357,7 @@ If JWT expired while offline:
 ```kotlin
 class AttendanceRepository @Inject constructor(
     private val db: IntelliAttendDatabase,
-    private val firestore: FirebaseFirestore,
+    private val api: AttendanceApi,
     private val networkMonitor: NetworkMonitor,
     private val authManager: AuthManager
 ) {
@@ -383,7 +383,7 @@ class AttendanceRepository @Inject constructor(
         // 1. Save locally (always) — this is the source of truth
         db.attendanceRecordDao().insert(record)
 
-        // 2. If online, write directly to Firestore (idempotent)
+        // 2. If online, POST to API (idempotent via session+student)
         if (networkMonitor.isOnline()) {
             syncRecord(record)
         }
@@ -397,10 +397,10 @@ class AttendanceRepository @Inject constructor(
         }
 
         try {
-            // Direct Firestore write — idempotent via doc ID
+            // POST to API — idempotent via session+student
             // Cloud Function triggers on this write to validate and update counters
             val docId = "${record.sessionId}_${record.studentId}"
-            firestore.collection("attendance")
+            api.markAttendance(
                 .document(docId)
                 .set(
                     hashMapOf(
@@ -417,9 +417,9 @@ class AttendanceRepository @Inject constructor(
 
             // Mark synced locally
             db.attendanceRecordDao().markSynced(record.id)
-        } catch (e: FirebaseFirestoreException) {
-            if (e.code == FirebaseFirestoreException.Code.PERMISSION_DENIED ||
-                e.code == FirebaseFirestoreException.Code.UNAUTHENTICATED) {
+        } catch (e: ApiException) {
+            if (e.code == ApiException.Code.PERMISSION_DENIED ||
+                e.code == ApiException.Code.UNAUTHENTICATED) {
                 // Auth failed — leave unsynced for retry after re-login
                 db.attendanceRecordDao().markFailed(record.id, "AUTH_EXPIRED")
             } else {
@@ -448,7 +448,7 @@ class AttendanceRepository @Inject constructor(
 
 The backend endpoint `POST /api/v1/faculty/attendance/offline-sync` (implemented in Task 5) is **DEPRECATED** and not used by the mobile app. It was kept as a fallback but the canonical path is:
 
-**Mobile → Direct Firestore write → Cloud Function validates → Updates session counters**
+**Mobile → POST to API → Backend validates → Updates session counters**
 
 This eliminates:
 - Double writes per attendance record
@@ -651,7 +651,7 @@ WorkManager.getInstance(context).enqueueUniquePeriodicWork(
 **iOS Note:** `WorkManager` periodic tasks do NOT work on iOS. iOS does not allow guaranteed background work at fixed intervals. The iOS team must use:
 - `BGAppRefreshTask` (best-effort, system decides when to run — not on a schedule)
 - `BGProcessingTask` (for longer sync, also best-effort)
-- OR: just rely on the Firestore listener + foreground manual refresh pull-to-refresh
+- OR: just rely on periodic API polling + foreground manual refresh pull-to-refresh
 
 ---
 
@@ -663,7 +663,7 @@ If `bumpPointers()` fails (GCP outage, quota exceeded, bug), phones go stale sil
 
 **a) Retry with exponential backoff in Cloud Function:**
 ```javascript
-exports.onTimetableSlotChange = functions.firestore
+# Removed: previously Firestore-triggered Cloud Function
   .document('timetable_slots/{slotId}')
   .onWrite(async (change, context) => {
     const MAX_RETRIES = 3;
@@ -683,7 +683,7 @@ exports.onTimetableSlotChange = functions.firestore
             collection: 'timetable_slots',
             slotId: context.params.slotId,
             error: error.message,
-            timestamp: admin.firestore.Timestamp.now(),
+            timestamp: new Date().toISOString(),
           });
           return;
         }
@@ -705,7 +705,7 @@ Set up in GCP Console:
 | `bumpPointers` latency p99 | > 5 seconds | Investigate fan-out query |
 | `sync_pointer_failures` collection size | > 10 documents | Manual investigation |
 | Cloud Function invocations drop to 0 for > 1 hour | Zero invocations | Check if trigger is broken |
-| Firestore read quota usage | > 80% of daily limit | Scale down or investigate |
+| API rate limit usage | > 80% of daily limit | Scale down or investigate |
 
 Dashboard query for Cloud Function health:
 ```
@@ -759,7 +759,7 @@ exports.cleanupStalePointers = functions.pubsub
   .schedule('0 2 * * *')
   .timeZone('Asia/Kolkata')
   .onRun(async (context) => {
-    const oneWeekAgo = admin.firestore.Timestamp.fromDate(
+    const oneWeekAgo = new Date(
       new Date(Date.now() - 7 * 24 * 60 * 60 * 1000)
     );
 

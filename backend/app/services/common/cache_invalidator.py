@@ -28,11 +28,22 @@ async def invalidate_timetable_slot(slot_id: int) -> None:
             return
 
         await _invalidate_for_section_course(
-            session, slot.section_id, slot.course_code, slot.faculty_id,
+            session,
+            slot.section_id,
+            slot.course_code,
+            slot.faculty_id,
         )
 
         if slot.room_id:
             await BoardHydrationService.invalidate(slot.room_id)
+
+        # Invalidate timetable today cache and section cache
+        try:
+            from app.services.common.timetable_cache_service import TimetableCacheService
+            await TimetableCacheService.invalidate_today()
+            await TimetableCacheService.invalidate_section(slot.section_id)
+        except Exception:
+            pass
 
 
 async def invalidate_section_course(section_id: str, course_code: str) -> None:
@@ -43,31 +54,28 @@ async def invalidate_section_course(section_id: str, course_code: str) -> None:
 
 
 async def _invalidate_for_section_course(
-    session, section_id: str, course_code: str, faculty_id: str | None,
+    session,
+    section_id: str,
+    course_code: str,
+    faculty_id: str | None,
 ) -> None:
     affected_users: set[str] = set()
 
     if faculty_id:
         affected_users.add(faculty_id)
 
-    stmt = (
-        select(Enrollment.student_id)
-        .where(
-            Enrollment.section_id == section_id,
-            Enrollment.course_code == course_code,
-            Enrollment.status == "active",
-        )
+    stmt = select(Enrollment.student_id).where(
+        Enrollment.section_id == section_id,
+        Enrollment.course_code == course_code,
+        Enrollment.status == "active",
     )
     result = await session.execute(stmt)
     for row in result.all():
         affected_users.add(row.student_id)
 
-    fac_stmt = (
-        select(TimetableSlot.faculty_id)
-        .where(
-            TimetableSlot.section_id == section_id,
-            TimetableSlot.course_code == course_code,
-        )
+    fac_stmt = select(TimetableSlot.faculty_id).where(
+        TimetableSlot.section_id == section_id,
+        TimetableSlot.course_code == course_code,
     )
     fac_result = await session.execute(fac_stmt)
     for row in fac_result.all():
@@ -99,8 +107,10 @@ async def _invalidate_for_section_course(
 
     logger.info(
         "Invalidated caches for %d users + %d rooms (section=%s, course=%s)",
-        len(affected_users), len(affected_rooms),
-        section_id, course_code,
+        len(affected_users),
+        len(affected_rooms),
+        section_id,
+        course_code,
     )
 
 
@@ -109,19 +119,17 @@ async def invalidate_attendance_students(course_code: str, section_id: str) -> N
 
     Call this after attendance is marked so students see updated percentages.
     """
+    from sqlalchemy import select
+
     from app.core.database import get_session_factory
     from app.models.enrollment import Enrollment
-    from sqlalchemy import select
 
     factory = get_session_factory()
     async with factory() as session:
-        stmt = (
-            select(Enrollment.student_id)
-            .where(
-                Enrollment.course_code == course_code,
-                Enrollment.section_id == section_id,
-                Enrollment.status == "active",
-            )
+        stmt = select(Enrollment.student_id).where(
+            Enrollment.course_code == course_code,
+            Enrollment.section_id == section_id,
+            Enrollment.status == "active",
         )
         result = await session.execute(stmt)
         student_ids = [row.student_id for row in result.all()]
@@ -140,7 +148,9 @@ async def invalidate_attendance_students(course_code: str, section_id: str) -> N
     )
     logger.info(
         "Invalidated attendance cache for %d students (%s/%s)",
-        len(student_ids), course_code, section_id,
+        len(student_ids),
+        course_code,
+        section_id,
     )
 
 

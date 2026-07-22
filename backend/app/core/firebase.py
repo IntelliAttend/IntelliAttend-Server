@@ -2,7 +2,7 @@ import logging
 import os
 
 import firebase_admin
-from firebase_admin import auth, credentials, firestore
+from firebase_admin import auth, credentials
 
 from app.core.config import settings
 
@@ -36,32 +36,28 @@ def _resolve_credentials_path() -> str | None:
 
 
 def initialize_firebase():
-    """Initialize Firebase Admin SDK (Auth only)."""
+    """Initialize Firebase Admin SDK (Auth only — no Firestore)."""
     try:
         if not firebase_admin._apps:
             creds_path = _resolve_credentials_path()
+            project_id = settings.FIREBASE_PROJECT_ID or os.getenv("GOOGLE_CLOUD_PROJECT", "intelliattend-a2564")
 
             if creds_path:
                 logger.info("Using service account from: %s", creds_path)
                 cred = credentials.Certificate(creds_path)
-                firebase_admin.initialize_app(cred)
+                firebase_admin.initialize_app(cred, {"projectId": project_id})
             else:
                 logger.warning("Service account file not found. Using Application Default.")
                 service_account_id = os.getenv(
                     "FIREBASE_SERVICE_ACCOUNT",
                     "firebase-adminsdk-fbsvc@intelliattend-a2564.iam.gserviceaccount.com",
                 )
-                firebase_admin.initialize_app(options={"serviceAccountId": service_account_id})
+                firebase_admin.initialize_app(options={"serviceAccountId": service_account_id, "projectId": project_id})
 
-            logger.info("Firebase Admin SDK initialized successfully")
+            logger.info("Firebase Admin SDK initialized successfully (Auth only — no Firestore)")
     except Exception as e:
         logger.error("Failed to initialize Firebase: %s", str(e))
+        raise
 
 
 initialize_firebase()
-
-
-try:
-    db = firestore.client()
-except Exception:
-    db = None

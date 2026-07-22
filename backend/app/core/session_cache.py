@@ -127,7 +127,8 @@ async def _pubsub_listener() -> None:
                     if session_id:
                         invalidate_session(session_id)
                         logger.debug(
-                            "Cache invalidator: purged L1 for %s", session_id,
+                            "Cache invalidator: purged L1 for %s",
+                            session_id,
                         )
                 except (json.JSONDecodeError, KeyError):
                     logger.debug("Cache invalidator: bad message %s", message.get("data"))
@@ -136,7 +137,8 @@ async def _pubsub_listener() -> None:
             return
         except Exception as e:
             logger.warning(
-                "Cache invalidator: listener crashed (%s), restarting in 5s", e,
+                "Cache invalidator: listener crashed (%s), restarting in 5s",
+                e,
             )
 
         await asyncio.sleep(5)

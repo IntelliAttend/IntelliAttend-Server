@@ -1,11 +1,10 @@
-
 T-3: SmartBoard Preflight
 SmartBoard                          Server
    │    GET /api/v1/board/preflight?slot_id=xxx    │
    │───────────────────────────────────────────────>│
    │                                                 │  Derives deterministic session_id
    │                                                 │  Checks Redis precreated:{id}
-   │                                                 │  Checks Firestore sessions/{id}
+   │                                                 │  Checks PostgreSQL sessions/{id}
    │    { "status": "ready",                         │
    │      "session_id": "a1b2c3..." }                │
    │<───────────────────────────────────────────────│
@@ -13,12 +12,6 @@ SmartBoard                          Server
 - SmartBoard now knows the session_id for the upcoming class
 
 So in this phase, instead of just giving the session ID, let's give some important things like Roster account faculty details number of people in the class. Nothing but roster count., subject, name session ID server time, and best possible metadata you need to suggest me that OK you need to ask me the questions and let's place the best possible things here because the server will have very valuable of three minutes here so anything can be done here we can add VHS like whether the class is scheduled class regular one or it adhoc it was assigned for a other faculty because the faculty was absent. Something like that status
-
-
-
-
-
-
 
 
 
@@ -55,8 +48,6 @@ Faculty Phone                       Server
 
 
 
-
-
 Faculty sees OTP on phone → types it on SmartBoard.
 OTP Verify: SmartBoard Sends OTP → Gets Credentials
 SmartBoard                          Server
@@ -67,7 +58,7 @@ SmartBoard                          Server
    │                                                 │    1. Looks up OTP in Redis index
    │                                                 │    2. Verifies OTP match + board_id
    │                                                 │    3. Deletes one-time-use keys
-   │                                                 │    4. Marks status=ACTIVE in Firestore
+   │                                                 │    4. Marks status=ACTIVE in PostgreSQL
    │                                                 │    5. Publishes session_activated to Redis
    │                                                 │    6. Broadcasts otp_verified via WebSocket
    │                                                 │    7. Generates access_token (JWT, 4h)
@@ -94,22 +85,17 @@ SmartBoard                          Server
 At this point the SmartBoard shows the seat grid — already-marked students show as present.
 During Class: Real-Time Events
 All events flow through the session_{id} room via manager.broadcast_to_room():
-┌─────────────────────────────────────────────────────┐
-│  Room: session_a1b2c3                                │
-│                                                      │
-│  SmartBoard (ws)       Faculty Phone (ws)            │
-│  ┌──────────┐          ┌──────────────┐              │
-│  │  WS conn │◄────────►│  WS conn     │              │
-│  └──────────┘    Pub    └──────────────┘              │
-│       │          /Sub          │                      │
-│       │         Redis           │                     │
-│       │      backplane          │                     │
-│       │         │               │                     │
-│  ┌────▼─────────▼───────────────▼────┐               │
-│  │      Cloud Run Instances          │               │
-│  │  (all subscribe to ws:room:*)     │               │
-│  └───────────────────────────────────┘               │
-└─────────────────────────────────────────────────────┘
+Room: session_a1b2c3                                
+SmartBoard (ws)       Faculty Phone (ws)            
+WS conn              WS conn              
+    │          Pub           │                      
+    │          /Sub          │                      
+    │         Redis           │                     
+    │      backplane          │                     
+    │           │               │                     
+    │          │               │     
+    Cloud Run Instances          
+(all subscribe to ws:room:*)     
 Event	When	Payload
 otp_verified	OTP verified ✓	{"type":"otp_verified","session_id":"...","status":"active"}
 session_activated	Session → ACTIVE	{"type":"session_activated","session_id":"...","status":"active"}
@@ -123,6 +109,7 @@ The Redis backplane (websocket_manager.py:212) ensures all Cloud Run instances r
 
 
 
+
 End of Class: Session Termination
 SmartBoard                          Server
    │    POST /api/v1/board/session/terminate        │
@@ -131,8 +118,8 @@ SmartBoard                          Server
    │                                                 │  SessionService.end_session():
    │                                                 │    1. ActiveSessionsService.end_active_session()
    │                                                 │       → deletes Redis keys
-   │                                                 │       → marks Firestore as terminal
-   │                                                 │       → archives to sessions collection
+   │                                                 │       → marks PostgreSQL as terminal
+   │                                                 │       → archives to sessions table
    │                                                 │    2. Reconciles orphaned pending scans
    │    {"success":true,"message":"Session ended"}   │
    │<───────────────────────────────────────────────│

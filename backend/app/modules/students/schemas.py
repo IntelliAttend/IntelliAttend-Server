@@ -1,20 +1,111 @@
 from pydantic import BaseModel, Field
+from datetime import date
 
 
 class StudentResponse(BaseModel):
     id: str
+    student_id: str | None = None
     name: str
+    full_name: str | None = None
     email: str
-    roll_number: str | None = Field(None, alias="rollNumber")
+    roll_number: str | None = None
+    department_id: str | None = None
     department: str | None = None
+    section_id: str | None = None
     section: str | None = None
     year: int | None = None
-    attendance: float | None = None
     status: str | None = None
+
+    # Extended profile fields
+    dob: date | None = None
+    gender: str | None = None
+    personal_email: str | None = None
+    phone: str | None = None
+    father_name: str | None = None
+    father_phone: str | None = None
+    permanent_address: str | None = None
+    admission_type: str | None = None
+    entrance_rank: int | None = None
+    ssc_school: str | None = None
+    ssc_score: float | None = None
+    ssc_passout_year: int | None = None
+    inter_college: str | None = None
+    inter_score: float | None = None
+    inter_passout_year: int | None = None
+    diploma_college: str | None = None
+    diploma_score: float | None = None
+    diploma_passout_year: int | None = None
+    btech_cgpa: float | None = None
+    backlogs_count: int | None = None
+
+    class Config:
+        from_attributes = True
+
+
+class CreateStudentRequest(BaseModel):
+    roll_number: str = Field(..., min_length=2, max_length=20)
+    name: str = Field(..., min_length=2, max_length=150)
+    email: str = Field(..., min_length=5, max_length=255)
+    department_id: str | None = None
+    section_id: str | None = None
+    year: int | None = Field(None, ge=1, le=5)
+    enrollment_year: int | None = None
+
+    # Extended profile fields
+    dob: date | None = None
+    gender: str | None = None
+    personal_email: str | None = None
+    phone: str | None = None
+    father_name: str | None = None
+    father_phone: str | None = None
+    permanent_address: str | None = None
+    admission_type: str | None = None
+    entrance_rank: int | None = None
+    ssc_school: str | None = None
+    ssc_score: float | None = None
+    ssc_passout_year: int | None = None
+    inter_college: str | None = None
+    inter_score: float | None = None
+    inter_passout_year: int | None = None
+    diploma_college: str | None = None
+    diploma_score: float | None = None
+    diploma_passout_year: int | None = None
+    btech_cgpa: float | None = None
+    backlogs_count: int | None = None
+
+
+class UpdateStudentRequest(BaseModel):
+    name: str | None = Field(None, min_length=2, max_length=150)
+    department_id: str | None = None
+    section_id: str | None = None
+    year: int | None = Field(None, ge=1, le=5)
+    enrollment_year: int | None = None
+
+    # Extended profile fields
+    dob: date | None = None
+    gender: str | None = None
+    personal_email: str | None = None
+    phone: str | None = None
+    father_name: str | None = None
+    father_phone: str | None = None
+    permanent_address: str | None = None
+    admission_type: str | None = None
+    entrance_rank: int | None = None
+    ssc_school: str | None = None
+    ssc_score: float | None = None
+    ssc_passout_year: int | None = None
+    inter_college: str | None = None
+    inter_score: float | None = None
+    inter_passout_year: int | None = None
+    diploma_college: str | None = None
+    diploma_score: float | None = None
+    diploma_passout_year: int | None = None
+    btech_cgpa: float | None = None
+    backlogs_count: int | None = None
 
 
 class ToggleStatusRequest(BaseModel):
-    current_status: str = Field(..., pattern="^(ACTIVE|LOCKED|BLOCKED)$")
+    current_status: str = Field(..., pattern="^(ACTIVE|LOCKED|BLOCKED|active|inactive)$")
 
 
 class ToggleStatusResponse(BaseModel):

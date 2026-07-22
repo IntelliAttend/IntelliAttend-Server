@@ -65,7 +65,7 @@ The SmartBoard is successfully authenticating via **Firebase Auth** (email/passw
 
 **Why 7 seconds:** First preflight of the day — no precreated session in Redis. The server:
 1. Validated the Firebase Auth token ✅ (fast — <100ms)
-2. Looked up the slot assignment in Firestore (~200ms)
+2. Looked up the slot assignment in PostgreSQL (~5ms)
 3. Generated deterministic session ID (~1ms)
 4. Checked Redis for precreated session (cache miss) (~50ms)
 5. Checked Firestore for existing session (not found) (~300ms)

@@ -1,6 +1,5 @@
 """
 ActiveSessions Service — Redis source of truth for session metadata.
-Firestore removed in Phase 3 migration.
 
 Redis keys owned by this service:
   - session_secret:{id}    TOTP crypto key for validation path
@@ -23,7 +22,6 @@ from app.core import redis as redis_core
 
 
 class ActiveSessionsService:
-
     COLLECTION_NAME = "sessions"
     ACTIVE_SESSIONS_SET = "active_sessions:ids"
 
@@ -39,7 +37,10 @@ class ActiveSessionsService:
             logger.error("activate_session failed: session %s not found", session_id)
             raise HTTPException(
                 status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                detail={"error_code": "SESSION_NOT_FOUND", "message": "ActiveSession record not found."},
+                detail={
+                    "error_code": "SESSION_NOT_FOUND",
+                    "message": "ActiveSession record not found.",
+                },
             )
 
         try:
@@ -64,32 +65,26 @@ class ActiveSessionsService:
 
         if redis_core.redis_client:
             try:
-                await redis_core.redis_client.sadd(ActiveSessionsService.ACTIVE_SESSIONS_SET, session_id)
-                await redis_core.redis_client.expire(ActiveSessionsService.ACTIVE_SESSIONS_SET, 14400)
+                await redis_core.redis_client.sadd(
+                    ActiveSessionsService.ACTIVE_SESSIONS_SET, session_id
+                )
+                await redis_core.redis_client.expire(
+                    ActiveSessionsService.ACTIVE_SESSIONS_SET, 14400
+                )
                 logger.debug("Session %s added to active sessions SET with 4h TTL", session_id)
             except Exception as e:
                 logger.warning("Failed to add session %s to Redis SET: %s", session_id, e)
 
         logger.info("Session %s activated — status=active, secret in Redis", session_id)
 
-        try:
-            from app.services.attendance.pending_scans_service import PendingScansService
-
-            pending_service = PendingScansService()
-            reconciled = await pending_service.reconcile_session(session_id)
-            if reconciled > 0:
-                logger.info(
-                    "Reconciled %d orphaned scans on session activation %s", reconciled, session_id
-                )
-        except Exception as e:
-            logger.warning("Failed to reconcile pending scans on session activation: %s", e)
-
     @staticmethod
     async def get_all_active_sessions() -> list[str]:
         """Fetch all active session IDs from Redis SET (empty if Redis unavailable)."""
         if redis_core.redis_client:
             try:
-                members = await redis_core.redis_client.smembers(ActiveSessionsService.ACTIVE_SESSIONS_SET)
+                members = await redis_core.redis_client.smembers(
+                    ActiveSessionsService.ACTIVE_SESSIONS_SET
+                )
                 if members:
                     return list(members)
             except Exception as e:
@@ -101,6 +96,7 @@ class ActiveSessionsService:
     async def rotate_token(session_id: str, sync_to_firestore: bool = True) -> dict | None:
         """DEPRECATED — TOTP eliminates server-side rotation."""
         import warnings
+
         warnings.warn(
             "rotate_token is deprecated under TOTP. Use get_active_session() instead.",
             DeprecationWarning,
@@ -118,9 +114,12 @@ class ActiveSessionsService:
         try:
             data = await redis_core.redis_client.hgetall(f"session:{session_id}")
             if data:
-                return {k.decode() if isinstance(k, bytes) else k:
-                        v.decode() if isinstance(v, bytes) else v
-                        for k, v in data.items()}
+                return {
+                    k.decode() if isinstance(k, bytes) else k: v.decode()
+                    if isinstance(v, bytes)
+                    else v
+                    for k, v in data.items()
+                }
         except Exception as e:
             logger.warning("Failed to read session %s from Redis: %s", session_id, e)
 
@@ -148,12 +147,14 @@ class ActiveSessionsService:
                 )
                 await redis_core.redis_client.publish(
                     "student:events",
-                    json.dumps({
-                        "event": "session_ended",
-                        "session_id": session_id,
-                        "status": completion_status,
-                        "timestamp": datetime.now(UTC).isoformat(),
-                    }),
+                    json.dumps(
+                        {
+                            "event": "session_ended",
+                            "session_id": session_id,
+                            "status": completion_status,
+                            "timestamp": datetime.now(UTC).isoformat(),
+                        }
+                    ),
                 )
             except Exception:
                 pass
@@ -189,15 +190,18 @@ class ActiveSessionsService:
 
                 logger.info(
                     "Redis: Session %s — %d heavy keys deleted, %d crypto keys "
-                    "extended to EOD (TTL=%ds)", session_id, len(heavy_keys),
-                    len(crypto_keys), max(eod_ttl, 3600),
+                    "extended to EOD (TTL=%ds)",
+                    session_id,
+                    len(heavy_keys),
+                    len(crypto_keys),
+                    max(eod_ttl, 3600),
                 )
             except Exception as e:
                 logger.error("Redis eviction failed for %s: %s", session_id, e)
 
         try:
-            from app.services.system.websocket_manager import manager
             from app.services.system.broadcast_helper import build_section_event
+            from app.services.system.websocket_manager import manager
 
             await manager.broadcast_to_attendance(
                 session_id,
@@ -221,6 +225,22 @@ class ActiveSessionsService:
                 await manager.broadcast_to_faculty(
                     faculty_id,
                     {"event": "session_ended", "session_id": session_id},
+                )
+
+            board_id = (
+                session_data.get("smartboard_id") or session_data.get("smart_board_id")
+                if session_data
+                else None
+            )
+            if board_id:
+                await manager.broadcast_to_board(
+                    board_id,
+                    {
+                        "event": "session_ended",
+                        "session_id": session_id,
+                        "status": completion_status,
+                        "timestamp": datetime.now(UTC).isoformat(),
+                    },
                 )
         except Exception as ws_err:
             logger.warning("WebSocket broadcast failed for session %s: %s", session_id, ws_err)
@@ -252,7 +272,8 @@ class ActiveSessionsService:
 
         full_secret = TOTPValidator.derive_full_secret(half1, hw_id)
         is_valid = TOTPValidator.validate_token(
-            full_secret, token,
+            full_secret,
+            token,
             current_timestamp_ms=current_timestamp_ms,
         )
         if is_valid:
@@ -275,7 +296,8 @@ class ActiveSessionsService:
                 await redis_core.redis_client.expire(f"present_count:{session_id}", 14400)
 
                 expected_raw = await redis_core.redis_client.hget(
-                    f"session:{session_id}", "expected_count",
+                    f"session:{session_id}",
+                    "expected_count",
                 )
                 if expected_raw:
                     expected_count = int(expected_raw)
@@ -287,8 +309,15 @@ class ActiveSessionsService:
             return False
 
         if expected_count > 0 and present_count >= expected_count:
-            logger.info("Session %s is FULL (%d/%d). Ending session.", session_id, present_count, expected_count)
-            await ActiveSessionsService.end_active_session(session_id, completion_status="completed")
+            logger.info(
+                "Session %s is FULL (%d/%d). Ending session.",
+                session_id,
+                present_count,
+                expected_count,
+            )
+            await ActiveSessionsService.end_active_session(
+                session_id, completion_status="completed"
+            )
             return True
 
         return False

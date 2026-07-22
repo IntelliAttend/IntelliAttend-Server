@@ -27,6 +27,7 @@ def setup_observability(app: FastAPI, service_name: str, endpoint: str | None = 
         if endpoint:
             try:
                 from opentelemetry.exporter.otlp.proto.grpc.trace_exporter import OTLPSpanExporter
+
                 otlp_exporter = OTLPSpanExporter(endpoint=endpoint, insecure=True)
                 provider.add_span_processor(BatchSpanProcessor(otlp_exporter))
                 logger.info("Observability: OTLP Span Exporter initialized for %s", endpoint)
@@ -52,6 +53,7 @@ def setup_observability(app: FastAPI, service_name: str, endpoint: str | None = 
 
         try:
             from opentelemetry.instrumentation.logging import LoggingInstrumentor
+
             LoggingInstrumentor().instrument(set_logging_format=True)
         except ImportError:
             logger.debug("Observability: Logging instrumentation skipped (dependency missing)")
@@ -66,6 +68,7 @@ def setup_observability(app: FastAPI, service_name: str, endpoint: str | None = 
 
 def get_meter(name: str):
     from opentelemetry import metrics
+
     return metrics.get_meter(name)
 
 

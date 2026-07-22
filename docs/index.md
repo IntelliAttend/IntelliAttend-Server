@@ -1,117 +1,132 @@
-# IntelliAttend Backend Documentation
+# IntelliAttend School OS — Documentation
 
-FastAPI + Firestore backend for campus geospatial attendance with **Redis-first fast path**, **multi-factor trust scoring**, **asymmetric QR security**, and **offline-first SmartBoard** support.
+FastAPI + PostgreSQL backend for **K-12 school attendance** with SmartBoard live display, teacher-led marking, period-based timetable, and parent notifications.
 
 ---
 
 ## Architecture
 
-**Pattern:** Layered Architecture with Repository Pattern + Redis cache layer
+**Pattern:** Layered Architecture with Repository Pattern + WebSocket real-time
 
 ```
-                     ┌──────────┐
-                     │  Mobile  │
-                     │  /Board  │
-                     └────┬─────┘
-                          │ HTTPS
-                    ┌─────▼──────┐
-                    │  FastAPI   │
-                    │  (Uvicorn) │
-                    └──┬───┬──┬──┘
-                       │   │  │
-              ┌────────┘   │  └──────────┐
-              ▼            ▼             ▼
-         ┌────────┐  ┌──────────┐  ┌────────┐
-         │ Redis  │  │Firestore │  │Redis   │
-         │(fast)  │  │(primary) │  │(OTP)   │
-         └────────┘  └──────────┘  └────────┘
+                    ┌──────────────┐
+                    │   SmartBoard  │
+                    │   (per room)  │
+                    └──────┬───────┘
+                           │ WebSocket
+                     ┌─────▼───────┐
+                     │   FastAPI    │
+                     │  (Uvicorn)   │
+                     └──┬───┬───┬──┘
+                        │   │   │
+               ┌────────┘   │   └──────────┐
+               ▼            ▼              ▼
+          ┌────────┐  ┌──────────┐  ┌──────────┐
+          │PostgreSQL│  │   Redis   │  │ Firebase │
+          │(primary) │  │(fast-path)│  │ (push)   │
+          └────────┘  └──────────┘  └──────────┘
 ```
+
+**Firebase usage:** Authentication (identity provider) + FCM (push notifications).  
+**No Firestore** — all data in PostgreSQL.
 
 **Key Principles:**
-- ✅ **Redis-first reads**: Timetable hydration at 8:30 AM IST daily, Firestore fallback on cache miss
-- ✅ **Repository Pattern**: All DB access through repositories, no direct Firestore in services
-- ✅ **RBAC**: `role_checker` dependency on every protected route
-- ✅ **Async/Await**: Non-blocking I/O throughout
-- ✅ **Structured Logging**: No `print()` in production code
+- ✅ **Teacher-driven**: Attendance is marked by teachers, not self-reported by students
+- ✅ **Period-based**: Fixed daily timetable, teachers move between rooms
+- ✅ **Real-time display**: SmartBoard shows live attendance via WebSocket
+- ✅ **Parent-first**: Absent events trigger automatic parent notifications
+- ✅ **Offline-capable**: SmartBoard caches roster locally, syncs on reconnect
 
 ---
 
-### 🏛️ Architecture Reference
+## School Attendance Flow
 
-Start with the **[Architecture Overview](architecture/ARCHITECTURE_OVERVIEW.md)** — C4 system/container/component diagrams, data flows, trust engine decision tree, session lifecycle, deployment topology, and WebSocket backplane in one comprehensive document (Mermaid diagrams included).
+```
+┌─────────────────────────────────────────────────────┐
+│  1. Teacher logs in (phone QR or SmartBoard PIN)    │
+│  2. Selects current period / subject / class        │
+│  3. Class roster displays on SmartBoard             │
+│  4. Teacher marks:                                  │
+│     ├── Mark All Present (then tap absentees)       │
+│     ├── Mark individually (P/A/L)                   │
+│     └── Add reason code for absentees               │
+│  5. Attendance saved → parents notified if absent   │
+│  6. End period → summary synced                     │
+└─────────────────────────────────────────────────────┘
+```
 
 ---
 
 ## Documentation Map
 
-### Security & Auth
+### 🏫 School Domain
+
 | Doc | Description |
 |-----|-------------|
-| [Security Architecture](security-architecture.md) | Auth flows (3-step registration, 3 login paths), threat model, RBAC, password reset |
-| [PII Handling Policy](PII_HANDLING_POLICY.md) | Data classification, retention rules, deletion requests |
-| [Identifier System](IDENTIFIER_SYSTEM.md) | Email-as-identifier golden rule, JWT structure, API patterns |
+| [Feature Comparison](school/FEATURE_COMPARISON.md) | School vs college attendance system differences |
+| [Product Requirements](product/PRODUCT_REQUIREMENTS_DOC.md) | Functional & non-functional requirements for school |
 
-### Mobile / Client
+### 🔧 Technical Specs
+
 | Doc | Description |
 |-----|-------------|
-| [Mobile Dev Guide](MOBILE_DEV_GUIDE.md) | Firebase login flow, Dio interceptor setup, offline queue, push notifications |
-| [Student Checklist](student_mobile_checklist.md) | Pre-release QA checklist for mobile app |
+| [Tech Stack](technical/TECH_STACK.md) | Technologies, versions, rationale |
+| [Architecture Overview](architecture/ARCHITECTURE_OVERVIEW.md) | C4 diagrams, deployment topology |
+| [WebSocket Backplane](architecture/WEBSOCKET_BACKPLANE.md) | Real-time communication architecture |
+| [Session Lifecycle](architecture/SESSION_LIFECYCLE.md) | Attendance session state machine |
+| [Timetable Normalization](technical/timetable-normalization.md) | Period-based timetable schema |
 
-### Operations
+### 🖥️ SmartBoard
+
 | Doc | Description |
 |-----|-------------|
-| [Incident Runbooks](INCIDENT_RUNBOOKS.md) | Step-by-step Prometheus alert response procedures |
-| [Recovery Plan](RECOVERY_RUNBOOK.md) | DR procedures: Firestore restore, Redis rebuild, full-stack region failover |
-| [Observability Stack](OBSERVABILITY_SETUP.md) | Prometheus + Grafana + Loki + Jaeger via Docker Compose |
-| [Graceful Degradation](DEGRADATION.md) | Fallback behaviors when Redis, Firestore, or external APIs fail |
-| [SLO Definitions](SLO_DEFINITION.md) | 99.5% availability, P95 < 500ms latency, < 1% error rate |
-| [Admin Portal](ADMIN_PORTAL.md) | Admin API endpoints and features |
-| [SmartBoard Portal](SMARTBOARD_PORTAL.md) | SmartBoard web interface guide |
-| [Linux Dev Server Setup](LINUX_DEV_SERVER_SETUP.md) | Environment setup for Linux development server |
+| [SmartBoard Integration](technical/SMARTBOARD_INTEGRATION_CONTRACT_v3.md) | Board-server API contract |
+| [SmartBoard WebSocket](technical/SMARTBOARD_WEBSOCKET_STREAM.md) | WebSocket stream for live board updates |
+| [SmartBoard Auth API](technical/SMARTBOARD_AUTH_API.md) | Board authentication and registration |
+| [Implementation Guide](guides/smartboard-implementation-guide.md) | Board hardware/software setup |
 
-### Technical Specs
+### 👨‍🏫 Faculty
+
 | Doc | Description |
 |-----|-------------|
-| [TOTP QR Generation](technical/TOTP_QR_GENERATION.md) | HMAC-based QR token generation with asymmetric window |
-| [T3 Protocol](technical/T3_PROTOCOL.md) | Trusted Timestamp Token protocol for offline verification |
-| [Timetable Normalization](technical/timetable-normalization.md) | Normalized timetable schema (`timetable_assignments` + `slot_definitions`) |
-| [Firestore Rules](technical/firestore_security_rules.md) | Security rules for Firestore collections |
-| [Firestore Listener Spec](technical/FIRESTORE_LISTENER_SPEC.md) | Real-time Firestore listener design |
-| [Zero Trust Device](technical/ZERO_TRUST_DEVICE_SECURITY.md) | Hardware binding, device fingerprinting |
-| [IDOR Authorization](technical/IDOR_SECURITY_AUTHORIZATION_LAYER.md) | Anti-IDOR security layer |
-| [Double Layer Auth](technical/DOUBLE_LAYER_AUTH_STRATEGY.md) | Two-factor auth strategy |
-| [SmartBoard Integration Contract v3](technical/SMARTBOARD_INTEGRATION_CONTRACT_v3.md) | Board-server API contract |
+| [Faculty Workflow](technical/FACULTY_WORKFLOW.md) | Teacher attendance marking workflow |
+| [Faculty WebSocket](technical/FACULTY_WEBSOCKET_STREAM.md) | Teacher live session stream |
+| [Faculty Session API](technical/FACULTY_SESSION_API.md) | Session management endpoints |
+| [Manual Marking](technical/FACULTY_MOBILE_MANUAL_MARKING.md) | Phone-based attendance marking |
 
+### 📊 Reports & Notifications
 
-### Database
 | Doc | Description |
 |-----|-------------|
-| [Overview](database/DATABASE.md) | Firestore collections and schemas |
+| [Notifications Overview](notifications/00_OVERVIEW.md) | Notification architecture |
+| [Faculty Client Spec](notifications/07_FACULTY_CLIENT_SPEC.md) | Faculty notification delivery |
+| [SmartBoard Client Spec](notifications/08_SMARTBOARD_CLIENT_SPEC.md) | Board notification delivery |
+| [Operations Runbook](notifications/11_OPERATIONS_RUNBOOK.md) | Notification operations |
+
+### 🗄️ Database
+
+| Doc | Description |
+|-----|-------------|
+| [Database Schema](database/DATABASE.md) | PostgreSQL schema documentation |
 | [Firebase Setup](database/FIREBASE_SETUP.md) | Firebase project configuration |
 
-### Admin
+### 🔒 Security
+
+| Doc | Description |
+|-----|-------------|
+| [Security Architecture](security-architecture.md) | Auth flows, RBAC, threat model |
+| [PII Handling Policy](PII_HANDLING_POLICY.md) | Data classification, retention |
+| [Identifier System](IDENTIFIER_SYSTEM.md) | User ID conventions |
+
+### 📋 Operations
+
 | Doc | Description |
 |-----|-------------|
 | [Admin Portal](ADMIN_PORTAL.md) | Admin features and endpoints |
 | [SmartBoard Portal](SMARTBOARD_PORTAL.md) | Board management interface |
-
----
-
-## Services Overview
-
-### Core Services
-| Service | Path | Responsibility |
-|---------|------|----------------|
-| Auth Service | `services/auth/` | Registration, login, OTP, device binding |
-| Attendance | `services/attendance/` | Trust scoring, scan validation, PENDING_AUDIT routing |
-| Academic | `services/academic/` | Timetable hydration, schedule lookup, assignment sync |
-| Monitoring | `services/monitoring/` | Redis warming cron, health checks |
-
-### Key Components
-- **Trust Engine** (`services/attendance/trust_engine.py`): Multi-factor scoring: QR token + GPS proximity
-- **TOTP Validator** (`utils/totp_validator.py`): HMAC-SHA256 QR tokens, 3-slot sliding window, asymmetric age limits (client 3s, server 10s)
-- **Warming Service** (`services/monitoring/warming_service.py`): Daily 8:30 AM IST Redis hydration via APScheduler
-- **Session Service** (`services/auth/session_service.py`): Session lifecycle (create by faculty, active during slot)
+| [Incident Runbooks](INCIDENT_RUNBOOKS.md) | Alert response procedures |
+| [Graceful Degradation](DEGRADATION.md) | Fallback behaviors |
+| [SLO Definitions](SLO_DEFINITION.md) | Service level objectives |
 
 ---
 
@@ -119,16 +134,12 @@ Start with the **[Architecture Overview](architecture/ARCHITECTURE_OVERVIEW.md)*
 
 | Variable | Description | Default |
 |----------|-------------|---------|
+| `DATABASE_URL` | PostgreSQL connection string | `postgresql+asyncpg://...` |
+| `JWT_SECRET` | JWT signing secret (min 32 chars) | — |
+| `REDIS_URL` | Redis server URL | `redis://localhost:6379` |
 | `FIREBASE_PROJECT_ID` | Firebase project ID | `intelliattend-a2564` |
 | `GOOGLE_APPLICATION_CREDENTIALS` | Path to service account JSON | `serviceAccountKey.json` |
-| `JWT_SECRET` | JWT signing secret (min 32 chars) | — |
-| `JWT_ALGORITHM` | JWT algorithm | `HS256` |
-| `JWT_EXPIRES_IN` | Token lifetime (seconds) | `3600` |
-| `REDIS_HOST` | Redis server host | `localhost` |
-| `REDIS_PORT` | Redis server port | `6379` |
-| `LEGACY_FALLBACK_ENABLED` | Enable legacy `timetable_slots` reads | `False` |
-| `OFFLINE_SCORE_CAP` | Max trust score for offline scans | `75` |
-| `DEBUG` | Debug mode | `true` |
+| `MAILTRAP_API_TOKEN` | Email delivery (OTP, notifications) | — |
 
 ---
 
@@ -140,42 +151,16 @@ uvicorn main:app --reload --host 0.0.0.0 --port 8000
 
 # Run tests
 pytest tests/ -v
-pytest --cov=app tests/
 
-# Lint
+# Lint & type check
 ruff check app/
-
-# Type check
 mypy app/
-
-# Format
-black app/ tests/
-
-# Deploy Firestore indexes
-firebase deploy --only firestore:indexes
-
-# Hydrate Redis manually
-python -c "from app.services.monitoring.warming_service import WarmingService; import asyncio; asyncio.run(WarmingService.execute_golden_hour_hydration())"
-
-# Check Firebase connectivity
-python -c "from app.core.firebase import db; print('OK' if db else 'FAIL')"
 ```
-
----
-
-## Troubleshooting
-
-| Issue | Solution |
-|-------|----------|
-| `ModuleNotFoundError: No module named 'app'` | Run from `backend/` directory with venv active |
-| `Failed to initialize Firebase` | Check `serviceAccountKey.json` exists and `FIREBASE_PROJECT_ID` is correct |
-| "Missing index" error | Deploy indexes via `firebase deploy --only firestore:indexes` |
-| No Redis data at startup | Warming cron fires at 8:30 AM IST; run manual hydration (see above) |
 
 ---
 
 ## Support
 
-1. Check operational docs (Incident Runbooks, Degradation, Recovery Plan)
-2. Review security-architecture.md for auth-related issues
+1. Check [docs/index.md](index.md) for relevant documentation
+2. Review [security-architecture.md](security-architecture.md) for auth issues
 3. Open a GitHub issue

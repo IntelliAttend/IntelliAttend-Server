@@ -109,7 +109,7 @@ One of three triggers ends the session:
 2. **TTL expiry:** Redis auto-evicts session_secret at scheduled end + 15min
 3. **Faculty manual end:** Professor hits "End Session" in their app
 
-The board's Firestore listener detects `status: "ENDED"` on the ActiveSessions document, clears its RAM, and returns to Phase A.
+The board's WebSocket receives `status: "ENDED"` for the session, clears its RAM, and returns to Phase A.
 
 ---
 

@@ -49,7 +49,12 @@ class SecurityEventService:
         log_fn = logger.warning if severity in ("WARNING", "ERROR", "CRITICAL") else logger.info
         log_fn(
             "SECURITY_EVENT: %s | user=%s ip=%s severity=%s blocked=%s rule=%s",
-            event_type, user_id or "?", ip_address or "?", severity, blocked, rule_triggered or "?",
+            event_type,
+            user_id or "?",
+            ip_address or "?",
+            severity,
+            blocked,
+            rule_triggered or "?",
         )
 
     @staticmethod

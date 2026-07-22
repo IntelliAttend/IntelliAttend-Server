@@ -145,6 +145,7 @@ class FacultyCohortV2(BaseModel):
     section_name: str
     course_code: str
     course_name: str
+    short_name: str | None = None
     academic_year: str | None = None
     semester: str | None = None
 
@@ -165,7 +166,65 @@ class FacultyHydrateResponse(BaseModel):
     timezone: str = "Asia/Kolkata"
 
 
+# ── School Attendance Marking ──────────────────────────────────────────
+
+
+class MarkAttendanceRequest(BaseModel):
+    session_id: str
+    student_id: str
+    status: str = "present"
+    reason_code: str | None = None
+    notes: str | None = None
+    source: str = "smartboard"
+
+
+class BulkMarkRequest(BaseModel):
+    session_id: str
+    student_ids: list[str]
+    status: str = "present"
+    reason_code: str | None = None
+    source: str = "smartboard"
+
+
+class RosterStudent(BaseModel):
+    student_id: str
+    name: str
+    roll_number: str | None = None
+    status: str = "pending"
+
+
+class SessionRosterResponse(BaseModel):
+    session_id: str
+    section_id: str
+    course_code: str
+    subject_name: str
+    students: list[RosterStudent]
+    stats: AttendanceStats
+
+
+class DailyRegisterEntry(BaseModel):
+    student_id: str
+    name: str
+    roll_number: str | None = None
+    period_1: str | None = None
+    period_2: str | None = None
+    period_3: str | None = None
+    period_4: str | None = None
+    period_5: str | None = None
+    period_6: str | None = None
+    period_7: str | None = None
+    period_8: str | None = None
+
+
+class DailyRegisterResponse(BaseModel):
+    date: str
+    section_id: str
+    section_name: str
+    students: list[DailyRegisterEntry]
+
+
 # ── Kept for backward compatibility ────────────────────────────────────
+
 
 class FacultySyncResponse(BaseModel):
     """Unified synchronization response for faculty"""

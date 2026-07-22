@@ -9,7 +9,7 @@
 
 ### Setup
 - Fresh app install (wipe local DB)
-- Faculty account exists in Firestore
+- Faculty account exists in PostgreSQL
 
 ### Steps
 1. Faculty logs in with valid credentials
@@ -55,7 +55,7 @@ curl -H "Authorization: Bearer $JWT" \
 | Response body | `{"detail": "No changes since last sync"}` |
 | Local DB unchanged | Yes — same row counts |
 | UI loads from local | Instant, no loading spinner |
-| Firestore reads consumed | 0 (served from Redis or cached view) |
+| DB reads consumed | 0 (served from Redis or cached view) |
 
 ---
 
@@ -63,7 +63,7 @@ curl -H "Authorization: Bearer $JWT" \
 
 ### Setup
 - Faculty logged in, app in foreground
-- Faculty listens to `ActiveSessions` or uses delta sync
+- Faculty uses delta sync
 
 ### Steps
 1. Admin updates a timetable slot via admin panel or API:
@@ -76,7 +76,7 @@ curl -H "Authorization: Bearer $JWT" \
 ### Expected Results
 | Check | Expected |
 |-------|----------|
-| Server writes updated view | `timetable_views/{faculty_id}` rebuilt |
+| Server updates timetable views | `timetable_views` rebuilt |
 | Next faculty sync returns updated data | 200 OK with new schedule |
 | Local DB updated | Slot times changed for slot_123 |
 | UI reflects new time | Yes |
@@ -153,9 +153,9 @@ curl -X POST \
 ### Expected Results
 | Check | Expected |
 |-------|----------|
-| `student_attendance` collection | 1 doc per student per session |
-| Document ID is `{sessionId}_{studentId}` | Prevents duplicates |
-| `ActiveSessions/{id}/attendees/{studentId}` | 1 doc, status = "PRESENT" |
+| `student_attendance` table | 1 row per student per session |
+| Primary key `{session_id}_{student_id}` | Prevents duplicates |
+| `active_sessions` attendees | 1 row, status = "PRESENT" |
 | Backend `present_count` | Not double-counted |
 
 ---
@@ -179,26 +179,18 @@ curl -X POST \
 
 ---
 
-## Test 8: Security Rules Enforcement
+## Test 8: API Authorization Enforcement
 
 ### Setup
 - Faculty logged in with valid JWT
-- Attempt to write to restricted collections
-
-### Steps
-```bash
-# Try to write to timetable_slots as faculty
-firebase firestore --project intelliattend-a2564 \
-  set timetable_slots/test_slot '{"day":"Monday"}' \
-  --token="$FACULTY_TOKEN"
-```
+- Attempt to write to restricted endpoints
 
 ### Expected Results
-| Collection | Write Attempt | Result |
-|-----------|--------------|--------|
-| `timetable_slots` | Faculty token | **DENIED** |
-| `timetable_views` | Faculty token | **DENIED** |
-| `faculty` | Faculty token | **DENIED** |
+| Endpoint | Attempt | Result |
+|----------|---------|--------|
+| `PATCH /api/v1/admin/timetable/*` | Faculty token | **403 FORBIDDEN** |
+| `POST /api/v1/admin/settings` | Faculty token | **403 FORBIDDEN** |
+| Admin-only routes | Faculty token | **403 FORBIDDEN** |
 
 ---
 
@@ -249,12 +241,12 @@ firebase firestore --project intelliattend-a2564 \
 ### Setup
 - Fresh app install
 - Faculty logs in, sync starts
-- Kill the app or lose network during the atomic Room transaction
+- Kill the app or lose network during the atomic local transaction
 
 ### Steps
 1. Faculty logs in
 2. App calls `GET /sync` — receives data
-3. During `db.runInTransaction { ... }`, force-kill the app
+3. During local DB transaction, force-kill the app
 4. Reopen app
 
 ### Expected Results

@@ -48,6 +48,6 @@ fi
 
 echo "[2/3] Starting IntelliAttend Server..."
 echo "  Database: PostgreSQL"
-echo "  Firebase: Auth only (Firestore not used)"
+echo "  Firebase: Auth only"
 
-python -m gunicorn main:app -w 1 -k uvicorn.workers.UvicornWorker --bind 0.0.0.0:8000 --reload
+python -m uvicorn main:app --host 0.0.0.0 --port 8000 --reload

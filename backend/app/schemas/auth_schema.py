@@ -56,7 +56,7 @@ class ForgotUsernameRequest(BaseModel):
 class OTPVerifyRequest(BaseModel):
     """Request to verify 6-digit PIN"""
 
-    email: str
+    email: str | None = None
     otp: str
     user_id: str | None = None
 
@@ -91,6 +91,7 @@ class UserProfile(BaseModel):
     board_id: str | None = None
     room_id: str | None = None
     classroom_id: str | None = None
+    institution_id: str | None = None
 
     model_config = {"from_attributes": True}
 

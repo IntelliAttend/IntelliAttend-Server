@@ -1,4 +1,5 @@
 from sqlalchemy.orm import DeclarativeBase
+
 from app.core.database import metadata
 
 

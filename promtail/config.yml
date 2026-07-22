@@ -1,0 +1,69 @@
+server:
+  http_listen_port: 9080
+  grpc_listen_port: 0
+
+positions:
+  filename: /tmp/positions.yaml
+
+clients:
+  - url: http://loki:3100/loki/api/v1/push
+
+scrape_configs:
+  # Auto-discover Docker containers
+  - job_name: docker
+    static_configs:
+      - targets:
+          - localhost
+        labels:
+          job: docker
+          __path__: /var/lib/docker/containers/*/*-json.log
+
+    pipeline_stages:
+      - docker: {}
+
+      # Extract container name from file path
+      - regex:
+          expression: '/var/lib/docker/containers/(?P<container_id>[^/]+)/.*'
+      - labels:
+          container_id:
+
+      # Add container name label
+      - match:
+          selector: '{job="docker"}'
+          stages:
+            - docker_service_init:
+                match_all: false
+
+  # Backend application logs
+  - job_name: intelliattend-backend
+    static_configs:
+      - targets:
+          - localhost
+        labels:
+          job: intelliattend-backend
+          __path__: /var/lib/docker/containers/intelliattend-titan-api-prod/*-json.log
+
+    pipeline_stages:
+      - docker: {}
+      - json:
+          expressions:
+            level: level
+            msg: msg
+            timestamp: timestamp
+      - labels:
+          level:
+      - timestamp:
+          source: timestamp
+          format: RFC3339Nano
+
+  # Nginx/Caddy logs (if present)
+  - job_name: caddy
+    static_configs:
+      - targets:
+          - localhost
+        labels:
+          job: caddy
+          __path__: /var/lib/docker/containers/titan-caddy-prod/*-json.log
+
+    pipeline_stages:
+      - docker: {}

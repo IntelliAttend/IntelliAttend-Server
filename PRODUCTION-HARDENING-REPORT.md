@@ -125,9 +125,9 @@ App logs: daily, 7-day retention. Nginx logs: daily, 14-day retention.
 
 Nightly `pg_dump` at 3 AM via cron inside the Docker container.
 
-### 4.2 Firestore Backup Script
+### 4.2 Database Backup Script
 
-`backup-firestore.sh` exports all collections to GCS with 30-day retention. Cron scheduled 2 AM daily. Requires GCP service account key at `/home/anji/.gcp/firestore-backup-sa.json`.
+`backup-database.sh` exports PostgreSQL with 30-day retention. Cron scheduled 2 AM daily. Configured via PostgreSQL pg_dump cron job.
 
 **Status:** User indicated not required at this time.
 
@@ -215,7 +215,7 @@ Internet → Cloudflare (Full Strict) → Nginx → intelliattend-titan-api-prod
                                                          │
                                             ┌───────────┼───────────┐
                                             ▼           ▼           ▼
-                                     thundering-    Firestore   Firebase
+                                     thundering-    PostgreSQL   Firebase
                                      bird-prod      (GCP)       Admin SDK
                                      (Redis)
 
@@ -266,7 +266,7 @@ Monitoring Stack (same server):
 
 | Item | Reason |
 |------|--------|
-| Firestore backup service account | User indicated not required |
+| Database backup service account | User indicated not required |
 | GitHub Actions CI/CD | Intentionally deleted |
 | Grafana alert notifications | Not configured |
 

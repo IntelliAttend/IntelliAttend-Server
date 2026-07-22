@@ -1,0 +1,25 @@
+2026-06-20 17:36:18,682 - root - [no-trace] - INFO - Logging system initialized. Persistent log at: logs/app.log
+2026-06-20 17:36:18,683 - app.core.observability.tracing - [no-trace] - INFO - Observability: Console Span Exporter initialized (Local Debugging)
+2026-06-20 17:36:18,685 - app.core.observability.tracing - [0] - INFO - OpenTelemetry context initialized for 'intelliattend-api'
+2026-06-20 17:36:18,685 - app.core.observability.error_tracking - [0] - INFO - Error tracking: no DSN configured, skipping
+2026-06-20 17:36:18,685 - app.core.observability - [0] - INFO - Observability stack initialized
+2026-06-20 17:36:44,451 - root - [no-trace] - INFO - Logging system initialized. Persistent log at: logs/app.log
+2026-06-20 17:36:44,452 - app.core.observability.tracing - [no-trace] - INFO - Observability: Console Span Exporter initialized (Local Debugging)
+2026-06-20 17:36:44,454 - app.core.observability.tracing - [0] - INFO - OpenTelemetry context initialized for 'intelliattend-api'
+2026-06-20 17:36:44,454 - app.core.observability.error_tracking - [0] - INFO - Error tracking: no DSN configured, skipping
+2026-06-20 17:36:44,454 - app.core.observability - [0] - INFO - Observability stack initialized
+2026-06-20 17:37:00,847 - root - [no-trace] - INFO - Logging system initialized. Persistent log at: logs/app.log
+2026-06-20 17:37:00,848 - app.core.observability.tracing - [no-trace] - INFO - Observability: Console Span Exporter initialized (Local Debugging)
+2026-06-20 17:37:00,850 - app.core.observability.tracing - [0] - INFO - OpenTelemetry context initialized for 'intelliattend-api'
+2026-06-20 17:37:00,850 - app.core.observability.error_tracking - [0] - INFO - Error tracking: no DSN configured, skipping
+2026-06-20 17:37:00,850 - app.core.observability - [0] - INFO - Observability stack initialized
+2026-06-20 17:37:33,715 - root - [no-trace] - INFO - Logging system initialized. Persistent log at: logs/app.log
+2026-06-20 17:37:33,717 - app.core.observability.tracing - [no-trace] - INFO - Observability: Console Span Exporter initialized (Local Debugging)
+2026-06-20 17:37:33,719 - app.core.observability.tracing - [0] - INFO - OpenTelemetry context initialized for 'intelliattend-api'
+2026-06-20 17:37:33,719 - app.core.observability.error_tracking - [0] - INFO - Error tracking: no DSN configured, skipping
+2026-06-20 17:37:33,719 - app.core.observability - [0] - INFO - Observability stack initialized
+2026-06-20 17:40:25,634 - root - [no-trace] - INFO - Logging system initialized. Persistent log at: logs/app.log
+2026-06-20 17:40:25,635 - app.core.observability.tracing - [no-trace] - INFO - Observability: Console Span Exporter initialized (Local Debugging)
+2026-06-20 17:40:25,642 - app.core.observability.tracing - [0] - INFO - OpenTelemetry context initialized for 'intelliattend-api'
+2026-06-20 17:40:25,642 - app.core.observability.error_tracking - [0] - INFO - Error tracking: no DSN configured, skipping
+2026-06-20 17:40:25,642 - app.core.observability - [0] - INFO - Observability stack initialized

@@ -1,6 +1,6 @@
 # IntelliAttend Architecture Overview
 
-> **State vs Compute Separation** — Firebase manages real-time state; the Python server handles cryptographic compute, trust evaluation, and write authority.
+> **PostgreSQL-Backed Architecture** — Redis provides caching and fast-path; WebSocket with Redis backplane delivers real-time updates.
 
 ---
 
@@ -17,7 +17,7 @@ C4Context
 
   System_Boundary(intelliattend, "IntelliAttend System") {
     System(backend, "IntelliAttend API", "FastAPI backend — trust engine, session mgmt, auth")
-    SystemDb(firestore, "Cloud Firestore", "Real-time state & primary data store")
+    SystemDb(postgres, "PostgreSQL", "Primary data store")
     SystemDb(redis, "Redis Cache", "Session seeds, L1 cache, Pub/Sub backplane")
     System(firebase, "Firebase Auth", "Identity provider — ID tokens, FCM push")
   }
@@ -34,7 +34,7 @@ C4Context
   Rel(admin, backend, "REST API", "HTTPS")
   Rel(superadmin, backend, "REST API", "HTTPS")
 
-  Rel(backend, firestore, "Read/Write", "Firebase Admin SDK")
+  Rel(backend, postgres, "Read/Write", "asyncpg")
   Rel(backend, redis, "Read/Write/Pub/Sub", "TCP")
   Rel(backend, firebase, "Verify ID tokens, FCM", "Firebase Admin SDK")
   Rel(backend, email, "Send OTP", "SMTP")
@@ -67,7 +67,7 @@ C4Container
     Container(glitchtip, "GlitchTip", "Open-source Sentry", "Error tracking")
   }
 
-  SystemDb(firestore, "Cloud Firestore", "Google Cloud", "Primary data store, real-time state sync")
+  SystemDb(postgres, "PostgreSQL", "Docker Host", "Primary data store")
   System(firebase_auth, "Firebase Auth", "Google Cloud", "Identity provider")
   System_Ext(smartboard, "SmartBoard UI", "Flutter Web", "WebSocket + REST client")
   System_Ext(email_svc, "SMTP Server", "", "OTP emails")
@@ -80,7 +80,7 @@ C4Container
 
   Rel(smartboard, uvicorn, "WebSocket / REST", "WSS / HTTPS")
 
-  Rel(uvicorn, firestore, "Admin SDK", "gRPC/HTTPS")
+  Rel(uvicorn, postgres, "asyncpg", "TCP")
   Rel(uvicorn, redis_cache, "Session data, queue", "TCP")
   Rel(uvicorn, firebase_auth, "Token verification", "Admin SDK")
   Rel(uvicorn, email_svc, "OTP", "SMTP")
@@ -126,13 +126,13 @@ graph TB
   end
 
   subgraph "Core Layer"
-    C1[config.py] & C2[redis.py] & C3[firebase.py]
+    C1[config.py] & C2[redis.py] & C3[postgres.py]
     C4[security.py] & C5[limiter.py] & C6[observability/]
     C7[errors.py]
   end
 
   subgraph "External"
-    E1[Cloud Firestore] & E2[Redis] & E3[Firebase Auth]
+    E1[PostgreSQL] & E2[Redis] & E3[Firebase Auth]
   end
 
   API --> Service
@@ -180,7 +180,7 @@ graph TD
   subgraph "3-Step Registration"
     R1[Initiate] -->|Email OTP| R2[Verify]
     R2 -->|OTP code| R3[Complete]
-    R3 -->|Create profile| Firestore[Firestore User Doc]
+    R3 -->|Create profile| Postgres[PostgreSQL User Row]
   end
 
   subgraph "Role-Based Access"
@@ -201,7 +201,7 @@ sequenceDiagram
   participant S as Student App
   participant BE as FastAPI Backend
   participant R as Redis
-  participant FS as Firestore
+  participant P as PostgreSQL
   participant W as WebSocket Manager
   participant SB as SmartBoard
 
@@ -233,14 +233,13 @@ sequenceDiagram
   end
 
   BE->>BE: Accept — trust_score calculated
-  BE->>FS: Write attendance record (student_attendance/{id})
-  BE->>FS: Update ActiveSessions/{id}/attendees/{student}
+  BE->>P: INSERT attendance record (student_attendance)
+  BE->>P: UPDATE ActiveSessions attendees
   BE->>R: Cache idempotency key
 
   BE->>W: broadcast_to_room("session_{id}", payload)
 
   W->>SB: WebSocket push — seat turns green
-  FS-->>S: Firestore listener — counter ticks + status updates
 
   BE-->>S: 200 {"status": "present", "trust_score": 95}
 ```
@@ -323,7 +322,7 @@ sequenceDiagram
   participant F as Faculty App
   participant BE as Backend
   participant R as Redis
-  participant FS as Firestore
+  participant P as PostgreSQL
   participant SB as SmartBoard
   participant S as Student App
 
@@ -331,8 +330,7 @@ sequenceDiagram
   F->>BE: POST /api/v1/faculty/start_session
   BE->>BE: Generate session_secret, OTP
   BE->>R: SET session:{id} → {secret, coords, hw_id} (TTL: slot duration)
-  BE->>FS: Create session doc (status: ACTIVE)
-  BE->>FS: Create ActiveSessions/{id} (live sync doc)
+  BE->>P: INSERT session (status: ACTIVE)
   BE-->>F: {otp, session_id}
 
   Note over F,S: Phase B — SmartBoard Binding
@@ -348,18 +346,15 @@ sequenceDiagram
   S->>SB: Camera scan QR
   S->>BE: POST /api/v2/attendance/scan (trust packet)
   BE->>BE: 4-Gate Trust Engine
-  BE->>FS: Write attendance record
-  BE->>FS: Update ActiveSessions/{id}/attendees/{student}
+  BE->>P: INSERT attendance record
+  BE->>P: UPDATE ActiveSessions attendees
   BE->>R: PUBLISH ws:room:session_{id} → student marked
   R-->>SB: WebSocket push → UI update
-  FS-->>F: Firestore listener → live counter increment
-  FS-->>S: Firestore listener → status update
 
   Note over F,S: Phase D — Session End
   F->>BE: POST /api/v1/faculty/end_session
   BE->>BE: SessionJanitor checks
-  BE->>FS: session.status → COMPLETED
-  BE->>FS: DELETE ActiveSessions/{id}
+  BE->>P: UPDATE session.status → COMPLETED
   BE->>R: DEL session:{id}
   BE->>R: PUBLISH ws:room:session_{id} → SESSION_CLOSED
 ```
@@ -380,6 +375,7 @@ graph TB
     subgraph "Docker Compose — Production"
       direction TB
       BACKEND[FastAPI<br/>uvicorn --workers 4]
+      POSTGRES[PostgreSQL 16<br/>Primary data store]
       REDIS[Redis 7<br/>Session cache, Queue, Pub/Sub]
       GLITCHTIP[GlitchTip<br/>Error Tracking]
       G_POSTGRES[Postgres<br/>GlitchTip DB]
@@ -391,7 +387,6 @@ graph TB
   end
 
   subgraph "Google Cloud"
-    FIRESTORE[Cloud Firestore<br/>Primary data store]
     FIREBASE_AUTH[Firebase Auth<br/>Identity provider]
     FCM[FCM<br/>Push notifications]
   end
@@ -407,7 +402,7 @@ graph TB
   SmartBoardUI[SmartBoard UI] -->|WSS| TUNNEL
   TUNNEL -->|localhost:8000| BACKEND
 
-  BACKEND -->|Admin SDK| FIRESTORE
+  BACKEND -->|asyncpg| POSTGRES
   BACKEND -->|Admin SDK| FIREBASE_AUTH
   BACKEND -->|Admin SDK| FCM
   BACKEND -->|TCP| REDIS
@@ -487,12 +482,12 @@ graph TD
 
 ---
 
-## 11. Data Model (Core Collections)
+## 11. Data Model (Core Tables)
 
 ```mermaid
 erDiagram
-  sessions ||--o{ ActiveSessions : "references"
-  ActiveSessions ||--o{ attendees : "contains"
+  sessions ||--o{ active_sessions : "references"
+  active_sessions ||--o{ attendees : "contains"
   students ||--o{ student_attendance : "has"
   timetable_slots ||--o{ sessions : "instantiated from"
   timetable_assignments ||--o{ timetable_slots : "defines"
@@ -509,7 +504,7 @@ erDiagram
     timestamp actual_end
   }
 
-  ActiveSessions {
+  active_sessions {
     string session_id PK
     string faculty_id
     string room_id
@@ -571,14 +566,14 @@ erDiagram
 |---|---|---|
 | **API Framework** | FastAPI (Python 3.11) | REST + WebSocket endpoints |
 | **Server** | Uvicorn (4 workers) | ASGI server |
-| **Primary DB** | Cloud Firestore | Real-time state, document store |
+| **Primary DB** | PostgreSQL 16 | Relational data store |
 | **Cache** | Redis 7 | Session seeds, L1 timetable, idempotency, commit queue, Pub/Sub |
 | **Auth** | Firebase Auth + JWT | Identity + server sessions |
 | **Container** | Docker Compose | Local + production deployment |
 | **Tunnel** | Cloudflare Tunnel | Secure ingress, no open ports |
 | **Observability** | Grafana + Loki + Promtail | Logs, metrics, dashboards |
 | **Error Tracking** | GlitchTip | Open-source Sentry alternative |
-| **Mobile** | Flutter (Dio + Firestore SDK) | Cross-platform apps |
+| **Mobile** | Flutter (Dio) | Cross-platform apps |
 | **Admin** | React (Vite) | Web panel |
 
 ---
@@ -587,8 +582,8 @@ erDiagram
 
 | Decision | Rationale |
 |---|---|
-| **State vs Compute Separation** | Firestore handles real-time state distribution (zero server load); Python server handles crypto, trust scoring, write authority |
-| **Redis-First Fast Path** | Session seeds, device rosters, and geofences cached in Redis — TOTP validation completes in <1ms without Firestore round-trips |
+| **PostgreSQL Primary Store** | ACID compliance, relational integrity, familiar query patterns — replaces Firestore as the single source of truth |
+| **Redis-First Fast Path** | Session seeds, device rosters, and geofences cached in Redis — TOTP validation completes in <1ms without PostgreSQL round-trips |
 | **WebSocket Redis Backplane** | Multi-instance broadcasts work across processes — Redis Pub/Sub distributes room messages to all WS servers |
 | **HMAC Split Knowledge** | Session secret split between server (half1) and SmartBoard hardware (half2 via board_auth_service) — full key never in one place |
 | **4-Gate Trust Engine** | ECDSA → TOTP → Device Binding → Geofence — layered security, fail-soft scoring (50–74 → PENDING_AUDIT) |

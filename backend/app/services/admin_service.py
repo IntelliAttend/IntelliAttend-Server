@@ -7,7 +7,6 @@ import logging
 from datetime import datetime
 from typing import Any
 
-
 from app.schemas.admin_schema import (
     BlockCreate,
     DepartmentCreate,
@@ -77,24 +76,42 @@ class AdminService:
         Verification: Ensures department_id exists.
         """
         import asyncio
+        from datetime import timezone
 
-        from app.services.faculty_service import FacultyService
+        from sqlalchemy import select
+
+        from app.core.database import get_session_factory
+        from app.models.department import Department
+        from app.models.faculty_profile import FacultyProfile
+        from app.models.user import User
+        from app.services.academic.faculty_service import FacultyService
+
+        factory = get_session_factory()
 
         # 0. Integrity Check
-        dept_ref = db.collection("departments").document(data.department_id)
-        if not (await dept_ref.get()).exists:
-            raise ValueError(f"Department {data.department_id} does not exist.")
+        async with factory() as session:
+            dept_stmt = select(Department).where(Department.id == data.department_id)
+            dept = await session.execute(dept_stmt)
+            if not dept.scalar_one_or_none():
+                raise ValueError(f"Department {data.department_id} does not exist.")
 
-        user_data = {
-            "email": data.email,
-            "name": data.name,
-            "role": "faculty",
-            "department_id": data.department_id,
-            "designation": data.designation,
-            "created_at": SERVER_TIMESTAMP,
-            "updated_at": SERVER_TIMESTAMP,
-        }
-        await db.collection("users").document(data.email).set(user_data)
+            now = datetime.now(timezone.utc)
+            user = User(
+                id=data.email,
+                email=data.email,
+                name=data.name,
+                role="faculty",
+                created_at=now,
+                updated_at=now,
+            )
+            session.add(user)
+            fp = FacultyProfile(
+                user_id=data.email,
+                department_id=data.department_id,
+                designation=data.designation,
+            )
+            session.add(fp)
+            await session.commit()
 
         # Phase 4.1: Pre-compute timetable view (Background task)
         asyncio.create_task(FacultyService.rebuild_timetable_view(data.email, persist=True))
@@ -105,13 +122,16 @@ class AdminService:
     @staticmethod
     async def create_timetable_slot(data: dict) -> str:
         """Create a timetable slot in PostgreSQL."""
+        from datetime import time
+
         from app.core.database import get_session_factory
         from app.models.enrollment import TimetableSlot
-        from datetime import time
 
         section_id = data.get("section_id") or data.get("section")
         course_code = data.get("course_code") or data.get("subject_code") or data.get("subjectCode")
-        faculty_emails = data.get("faculty_emails") or [data.get("faculty_id")] if data.get("faculty_id") else []
+        faculty_emails = (
+            data.get("faculty_emails") or [data.get("faculty_id")] if data.get("faculty_id") else []
+        )
         faculty_id = faculty_emails[0] if faculty_emails else data.get("classTeacher", "")
         room_id = data.get("room_id") or data.get("room_number") or ""
         day_of_week = data.get("day_of_week", 1)
@@ -126,7 +146,15 @@ class AdminService:
             sh, sm, eh, em = 9, 0, 10, 0
 
         if isinstance(day_of_week, str):
-            day_map = {"monday": 1, "tuesday": 2, "wednesday": 3, "thursday": 4, "friday": 5, "saturday": 6, "sunday": 7}
+            day_map = {
+                "monday": 1,
+                "tuesday": 2,
+                "wednesday": 3,
+                "thursday": 4,
+                "friday": 5,
+                "saturday": 6,
+                "sunday": 7,
+            }
             day_of_week = day_map.get(day_of_week.lower(), 1)
 
         factory = get_session_factory()
@@ -149,10 +177,12 @@ class AdminService:
     @staticmethod
     async def update_timetable_slot(slot_id: str, data: dict) -> None:
         """Update a timetable slot in PostgreSQL."""
+        from datetime import time
+
+        from sqlalchemy import select
+
         from app.core.database import get_session_factory
         from app.models.enrollment import TimetableSlot
-        from sqlalchemy import select
-        from datetime import time
 
         factory = get_session_factory()
         async with factory() as session:
@@ -195,9 +225,10 @@ class AdminService:
     @staticmethod
     async def delete_timetable_slot(slot_id: str) -> None:
         """Delete a timetable slot from PostgreSQL."""
+        from sqlalchemy import select
+
         from app.core.database import get_session_factory
         from app.models.enrollment import TimetableSlot
-        from sqlalchemy import select
 
         factory = get_session_factory()
         async with factory() as session:

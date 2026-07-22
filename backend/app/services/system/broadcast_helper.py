@@ -41,6 +41,7 @@ async def resolve_student_email(student_id: str) -> str:
 
     try:
         from app.repositories.user_repository import UserRepository
+
         repo = UserRepository()
         user = await repo.get_by_id(student_id)
         email = (user.get("email") or student_id) if user else student_id
@@ -59,6 +60,7 @@ def build_student_verified_payload(
     student_id: str,
     student_name: str = "",
     source: str = "qr",
+    status: str = "PRESENT",
 ) -> dict[str, Any]:
     return _event_payload(
         "student_verified",
@@ -66,7 +68,7 @@ def build_student_verified_payload(
         roll=student_id,
         student_name=student_name,
         name=student_name,
-        status="PRESENT",
+        status=status,
         marked_by="manual_faculty" if source.startswith("manual") else "qr_scan",
         source=source,
         recorded_at=datetime.now(UTC).isoformat(),
@@ -112,11 +114,15 @@ async def build_live_count_update_payload(session_id: str) -> dict[str, Any]:
         if redis_client:
             present_raw = await redis_client.get(f"present_count:{session_id}")
             if present_raw:
-                present = int(present_raw.decode() if isinstance(present_raw, bytes) else present_raw)
+                present = int(
+                    present_raw.decode() if isinstance(present_raw, bytes) else present_raw
+                )
 
             expected_raw = await redis_client.hget(f"session:{session_id}", "expected_count")
             if expected_raw:
-                total = int(expected_raw.decode() if isinstance(expected_raw, bytes) else expected_raw)
+                total = int(
+                    expected_raw.decode() if isinstance(expected_raw, bytes) else expected_raw
+                )
 
             if total <= 0:
                 cached = await redis_client.get(f"active_session:{session_id}")
@@ -169,6 +175,20 @@ def build_smartboard_disconnected_payload() -> dict[str, Any]:
     return _event_payload("smartboard_disconnected")
 
 
+def build_board_status_payload(
+    board_id: str,
+    status: str,
+    session_id: str = "",
+) -> dict[str, Any]:
+    return _event_payload(
+        "board_status",
+        board_id=board_id,
+        status=status,
+        session_id=session_id,
+        timestamp=datetime.now(UTC).isoformat(),
+    )
+
+
 def build_export_ready_payload(session_id: str) -> dict[str, Any]:
     return _event_payload("export_ready", session_id=session_id)
 
@@ -183,6 +203,7 @@ def build_notification_payload(
     version: int = 1,
     priority: str = "P3",
     notification_type: str = "broadcast",
+    display_mode: str = "default",
     severity: int | None = None,
     title: str | None = None,
     body: str | None = None,
@@ -193,6 +214,12 @@ def build_notification_payload(
 
     Clients use event_id for dedup on reconnect.
 
+    ``display_mode`` tells the rendering client how to show the alert:
+      - full_screen  → Emergency: take over entire display, no other UI
+      - overlay      → P1 / Alert: blur background card, block touch for N seconds, then dismiss
+      - reminder     → P2 / Warning: dismissible gentle reminder card
+      - default      → P3 / Info: notification panel entry only
+
     Optional ``data`` dict carries contextual metadata (session_id, course_name, …)
     for deep-linking into the relevant screen on tap.
     """
@@ -201,6 +228,7 @@ def build_notification_payload(
         "version": version,
         "priority": priority,
         "notification_type": notification_type,
+        "display_mode": display_mode,
         "severity": severity,
         "title": title,
         "body": body,
@@ -219,7 +247,34 @@ def build_notification_payload(
     }
 
 
+# ── System command payload ────────────────────────────────────────────
+
+
+def build_system_command_payload(
+    command_id: str,
+    command: str,
+    delay_seconds: int = 60,
+    reason: str = "",
+) -> dict[str, Any]:
+    """Build a system_command event for SmartBoard power management.
+
+    Commands:
+      - shutdown: OS power-off after countdown
+      - restart: OS reboot after countdown
+      - cancel_shutdown: Abort a pending shutdown/restart
+    """
+    return {
+        "type": "system_command",
+        "command_id": command_id,
+        "command": command,
+        "delay_seconds": max(5, min(600, delay_seconds)),
+        "reason": reason,
+        "issued_at": datetime.now(UTC).isoformat(),
+    }
+
+
 # ── Deprecated backward-compat aliases ────────────────────────────────
+
 
 def build_broadcast_payload(
     student_id: str,
@@ -241,6 +296,26 @@ def build_broadcast_payload(
     }
 
 
+def build_resource_ready_payload(
+    resource_id: str,
+    file_name: str,
+    mime_type: str,
+    presigned_url: str,
+    scope: str = "faculty_private",
+    session_id: str | None = None,
+) -> dict[str, Any]:
+    return _event_payload(
+        "resource_ready",
+        resource_id=resource_id,
+        file_name=file_name,
+        mime_type=mime_type,
+        url=presigned_url,
+        scope=scope,
+        session_id=session_id,
+        timestamp=datetime.now(UTC).isoformat(),
+    )
+
+
 def build_full_state_sync_payload(
     session_id: str,
     total_present: int,
@@ -255,6 +330,7 @@ def build_full_state_sync_payload(
         "total_present": total_present,
         "total_students": total_students,
         "present_students": present_students,
+        "roster": present_students,
         "state": state,
         "version": version,
     }

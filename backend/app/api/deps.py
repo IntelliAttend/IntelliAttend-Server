@@ -78,12 +78,14 @@ async def get_authenticated_user(
             role=user.role,
             auth_status=user.auth_status or "pending",
             section_id=None,
+            institution_id=user.institution_id,
         )
 
         if user.role == "student":
-            from app.models.student_profile import StudentProfile
-            from app.core.database import get_session_factory
             from sqlalchemy import select
+
+            from app.core.database import get_session_factory
+            from app.models.student_profile import StudentProfile
 
             factory = get_session_factory()
             async with factory() as session:
@@ -95,9 +97,10 @@ async def get_authenticated_user(
                     user_profile.section_id = sp.section_id
 
         if user.role == "board":
-            from app.models.board_profile import BoardProfile
-            from app.core.database import get_session_factory
             from sqlalchemy import select
+
+            from app.core.database import get_session_factory
+            from app.models.board_profile import BoardProfile
 
             factory = get_session_factory()
             async with factory() as session:
@@ -134,7 +137,7 @@ async def get_active_user(
             detail={
                 "error_code": "ACCOUNT_INACTIVE",
                 "message": f"Account is not active (status: {current_user.auth_status}). "
-                           "Please complete registration.",
+                "Please complete registration.",
             },
         )
     return current_user

@@ -6,16 +6,16 @@
 
 ---
 
-## 🚨 Golden Rule
+##  Golden Rule
 
 **EMAIL is the ONLY valid identifier for ALL API calls.**
 
 ```
-✅ CORRECT:   23n31a6645@mrcet.ac.in
-✅ CORRECT:   fac03@mrcet.ac.in
-❌ WRONG:     23N31A6645 (roll number)
-❌ WRONG:     fac03 (without domain)
-❌ WRONG:     firebase-uid-12345 (Firebase UID)
+ CORRECT:   23n31a6645@mrcet.ac.in
+ CORRECT:   fac03@mrcet.ac.in
+ WRONG:     23N31A6645 (roll number)
+ WRONG:     fac03 (without domain)
+ WRONG:     firebase-uid-12345 (Firebase UID)
 ```
 
 ---
@@ -45,7 +45,7 @@ Status: 403 Forbidden
 
 | Level | Identifier | Format | Usage |
 |-------|-------------|--------|-------|
-| **1. Primary** | **Email** | `user@mrcet.ac.in` | ALL API calls, DB document IDs, JWT token |
+| **1. Primary** | **Email** | `user@mrcet.ac.in` | ALL API calls, DB primary key, JWT token |
 | 2. Display | Roll Number | `23N31A6645` | UI display only, NOT for API calls |
 | 3. Internal | Firebase UID | `abc123def456...` | Firebase Auth only, NOT for DB lookups |
 | 4. Legacy | Faculty ID | `fac03` | Deprecated, use email |
@@ -54,20 +54,20 @@ Status: 403 Forbidden
 
 ## Database Schema
 
-### Document ID Pattern (Firestore)
+### Primary Key Pattern (PostgreSQL)
 
 ```
-Collection: students
-  Document ID: "23n31a6645@mrcet.ac.in"  ✅ (email as ID)
+Table: students
+  Primary Key: "23n31a6645@mrcet.ac.in"   (email as PK)
   
-Collection: faculties  
-  Document ID: "fac03@mrcet.ac.in"  ✅ (email as ID)
+Table: faculties  
+  Primary Key: "fac03@mrcet.ac.in"   (email as PK)
 
-Collection: users
-  Document ID: "23n31a6645@mrcet.ac.in"  ✅ (email as ID)
+Table: users
+  Primary Key: "23n31a6645@mrcet.ac.in"   (email as PK)
 ```
 
-**Never use roll number as document ID!**
+**Never use roll number as primary key!**
 
 ---
 
@@ -75,11 +75,11 @@ Collection: users
 
 ```json
 {
-  "email": "23n31a6645@mrcet.ac.in",  // ✅ ALWAYS use this
-  "id": "23N31A6645",                   // ⚠️ Roll number - display only!
+  "email": "23n31a6645@mrcet.ac.in",  //  ALWAYS use this
+  "id": "23N31A6645",                   //  Roll number - display only!
   "role": "student",
   "name": "BalaSeetharamanjaneyulu",
-  "firebase_uid": "abc123..."             // ⚠️ Internal only!
+  "firebase_uid": "abc123..."             //  Internal only!
 }
 ```
 
@@ -89,8 +89,8 @@ async def get_current_user(token: str = Depends(security)):
     decoded = jwt.decode(token, options={"verify_signature": False})
     
     return UserProfile(
-        email=decoded["email"],  # ✅ This is the canonical identifier
-        id=decoded.get("id"),      # Roll number (display only)
+        email=decoded["email"],  //  This is the canonical identifier
+        id=decoded.get("id"),      // Roll number (display only)
         role=decoded.get("role")
     )
 ```
@@ -99,13 +99,13 @@ async def get_current_user(token: str = Depends(security)):
 
 ## API Endpoint Reference
 
-### ✅ Correct Usage
+###  Correct Usage
 
 #### Student Endpoints
 ```dart
 // Flutter - Student Attendance
 await dio.post('/api/v2/attendance/scan', data: {
-  'student_id': firebaseUser.email,  // ✅ "23n31a6645@mrcet.ac.in"
+  'student_id': firebaseUser.email,  //  "23n31a6645@mrcet.ac.in"
   'session_id': sessionId,
   // ...
 });
@@ -124,14 +124,14 @@ await dio.post('/api/v1/faculty/start_session', data: {
 });
 
 // Server-side (faculty.py:169)
-faculty_id = current_user.email  # ✅ "fac03@mrcet.ac.in"
+faculty_id = current_user.email  //  "fac03@mrcet.ac.in"
 ```
 
 ---
 
 ## Code Inconsistencies to Fix
 
-### ⚠️ Known Issues in Codebase
+###  Known Issues in Codebase
 
 | File | Line | Issue | Fix |
 |------|------|-------|-----|
@@ -148,11 +148,11 @@ faculty_id = current_user.email  # ✅ "fac03@mrcet.ac.in"
 ### 1. Always Extract Email from Firebase Token
 
 ```dart
-// ✅ CORRECT
+//  CORRECT
 final firebaseUser = FirebaseAuth.instance.currentUser!;
 final userEmail = firebaseUser.email;  // 23n31a6645@mrcet.ac.in
 
-// ❌ WRONG
+//  WRONG
 final rollNumber = userEmail.split('@')[0].toUpperCase();  // 23N31A6645
 ```
 
@@ -173,18 +173,18 @@ class UserIdentifier {
 
 // Usage
 final email = UserIdentifier.getEmail(firebaseUser);
-await api.verifyAttendance(studentId: email);  // ✅
+await api.verifyAttendance(studentId: email);  // 
 ```
 
 ### 3. Never Use Roll Number in API Calls
 
 ```dart
-// ❌ WRONG - Causes 403
+//  WRONG - Causes 403
 await dio.post('/api/v2/attendance/scan', data: {
   'student_id': '23N31A6645',  // Roll number - WRONG!
 });
 
-// ✅ CORRECT
+//  CORRECT
 await dio.post('/api/v2/attendance/scan', data: {
   'student_id': '23n31a6645@mrcet.ac.in',  // Email - CORRECT!
 });
@@ -198,20 +198,18 @@ await dio.post('/api/v2/attendance/scan', data: {
 
 **Students:** Schedule is by section, not email
 ```python
-# 1. Get student's section from students/{email}
-student_doc = await db.collection("students").document(email).get()
-section_id = student_doc.to_dict()["section_id"]  # "CSE-AIML-A_2025"
+# 1. Get student's section from students table
+SELECT section_id FROM students WHERE email = %s
+section_id = "CSE-AIML-A_2025"
 
 # 2. Query timetable_slots by section_id
-slots = db.collection("timetable_slots").where("section_id", "==", section_id)
+SELECT * FROM timetable_slots WHERE section_id = %s
 ```
 
 **Faculty:** Schedule is by email (faculty_emails array)
 ```python
 # Query timetable_slots by faculty_emails array
-slots = db.collection("timetable_slots").where(
-    filter=FieldFilter("faculty_emails", "array_contains", faculty_email)
-)
+SELECT * FROM timetable_slots WHERE %s = ANY(faculty_emails)
 ```
 
 ---
@@ -244,15 +242,12 @@ slots = db.collection("timetable_slots").where(
 ## Quick Reference Card
 
 ```
-┌─────────────────────────────────────────────────────────┐
-│  IDENTIFIER QUICK REFERENCE                       │
-├─────────────────────────────────────────────────────────┤
-│  ✅ Database Document ID:  user@mrcet.ac.in       │
-│  ✅ JWT Token Claim:     email                     │
-│  ✅ API Parameter:       student_id / faculty_id  │
-│  ❌ Roll Number:          23N31A6645 (display only)│
-│  ❌ Firebase UID:         abc123... (internal)     │
-└─────────────────────────────────────────────────────────┘
+    IDENTIFIER QUICK REFERENCE                       
+  DB Primary Key:    user@mrcet.ac.in         
+  JWT Token Claim:     email                     
+  API Parameter:       student_id / faculty_id  
+  Roll Number:          23N31A6645 (display only)
+  Firebase UID:         abc123... (internal)     
 ```
 
 ---
@@ -264,7 +259,7 @@ When working with user identifiers:
 - [ ] Am I using email (user@mrcet.ac.in) as the identifier?
 - [ ] Am I avoiding roll numbers in API calls?
 - [ ] Does the JWT token extraction use `email` field?
-- [ ] Are Firestore document IDs emails, not roll numbers?
+- [ ] Are DB primary keys emails, not roll numbers?
 - [ ] Is the Flutter app sending email, not roll number?
 - [ ] Did I check `current_user.email` vs `current_user.id` usage?
 
@@ -307,4 +302,4 @@ grep "Student ID mismatch" logs/app.log
 
 ---
 
-**Remember: When in doubt, use the email! 📧**
+**Remember: When in doubt, use the email!**

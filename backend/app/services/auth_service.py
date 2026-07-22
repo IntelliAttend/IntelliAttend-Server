@@ -8,7 +8,7 @@ Keys:
 """
 
 import logging
-from datetime import datetime, timezone, timezone
+from datetime import datetime, timezone
 
 from fastapi import HTTPException, Request, status
 from firebase_admin import auth
@@ -18,7 +18,7 @@ from app.repositories.device_repository import DeviceRepository
 from app.repositories.user_repository import UserRepository
 from app.schemas.auth_schema import VerifySessionRequest
 from app.services.audit_service import AuditService
-from app.services.otp_service import OTPService
+from app.services.auth.otp_service import OTPService
 
 logger = logging.getLogger(__name__)
 
@@ -27,9 +27,7 @@ class AuthService:
     """Static-method authentication service."""
 
     @staticmethod
-    async def verify_session(
-        login_data: VerifySessionRequest, request: Request = None
-    ) -> dict:
+    async def verify_session(login_data: VerifySessionRequest, request: Request = None) -> dict:
         """
         Verify Firebase session and enforce strict device binding.
         No tokens issued — Firebase ID token is the sole credential.
@@ -53,27 +51,43 @@ class AuthService:
             decoded_token = auth.verify_id_token(login_data.token)
         except Exception as e:
             logger.warning("Token verification failed: %s", str(e)[:80])
-            raise HTTPException(status_code=401, detail={"error": "invalid_token", "message": "Invalid or expired token. Please sign in again."})
+            raise HTTPException(
+                status_code=401,
+                detail={
+                    "error": "invalid_token",
+                    "message": "Invalid or expired token. Please sign in again.",
+                },
+            )
 
         uid = decoded_token.get("uid")
         email = decoded_token.get("email")
 
-        primary_id = email.lower().strip()
+        # Lookup chain: firebase_uid → email → roll_number (same as deps.py)
+        user_data = await user_repo.get_user_by_firebase_uid(uid)
+        if not user_data and email:
+            user_data = await user_repo.get_user_by_email(email)
+        if not user_data and email and "@" in email.lower():
+            roll = email.split("@")[0].upper()
+            user_data = await user_repo.get_user_by_roll_number(roll)
 
-        user_data = await user_repo.get_by_id(primary_id)
-
-        # ── Not registered or not active ──
         if not user_data:
             return {"status": "registration_required", "auth_status": "not_found"}
+
+        user_id = user_data.id
 
         auth_status = user_data.auth_status or ""
         if auth_status != "active":
             if auth_status == "suspended":
-                return {"status": "suspended", "auth_status": "suspended", "error_code": "ACCOUNT_DISABLED"}
+                return {
+                    "status": "suspended",
+                    "auth_status": "suspended",
+                    "error_code": "ACCOUNT_DISABLED",
+                }
             return {"status": "registration_required", "auth_status": auth_status}
 
         # ── Device info required ──
         if not login_data.device_info:
+            logger.warning("Device info missing for user %s", user_id)
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail={
@@ -85,61 +99,80 @@ class AuthService:
         current_fp = login_data.device_info.device_fingerprint
         current_did = login_data.device_info.device_id
 
-        # ── Strict device binding check (devices table only) ──
-        registered_device = await device_repo.get_by_user_id(primary_id)
+        # ════════════════════════════════════════════════════════════════════
+        # DEVICE BINDING CHECK — DISABLED
+        # ════════════════════════════════════════════════════════════════════
+        # Reason: Users with correct credentials were getting blocked with
+        # "account bound to another device" error, causing confusion.
+        # The 1:1 device binding policy is temporarily disabled to allow
+        # legitimate users to login from any device.
+        #
+        # To re-enable: Uncomment the block below and remove the pass statement.
+        # Policy: One student, one account, one trusted device.
+        # Device mismatch → reject (admin override required).
+        # ════════════════════════════════════════════════════════════════════
 
-        if not registered_device:
-            logger.warning("Active user %s has no registered device", primary_id)
-            return {
-                "status": "device_missing",
-                "auth_status": "active",
-                "error_code": "NO_REGISTERED_DEVICE",
-                "message": "No trusted device found for this account. Contact your administrator.",
-            }
+        # ── Strict device binding check (devices table only) — DISABLED ──
+        # registered_device = await device_repo.get_by_user_id(user_id)
 
-        if registered_device.device_fingerprint != current_fp:
-            # Log mismatch for admin visibility
-            await AuditService.log_action(
-                actor_id=primary_id,
-                action_type="DEVICE_MISMATCH_ATTEMPT",
-                resource="AUTH",
-                resource_id=primary_id,
-                details={
-                    "stored_fingerprint": registered_device.device_fingerprint[-8:],
-                    "incoming_fingerprint": current_fp[-8:] if current_fp else None,
-                    "stored_device_id": registered_device.device_info.get("device_id") if registered_device.device_info else None,
-                    "incoming_device_id": current_did,
-                    "device_platform": login_data.device_info.device_model or "unknown",
-                    "user_agent": user_agent,
-                },
-                ip_address=ip_address,
-            )
-            logger.warning(
-                "Device mismatch for user %s: stored=%s, incoming=%s",
-                primary_id, registered_device.device_fingerprint[-8:], current_fp[-8:] if current_fp else "none",
-            )
-            return {
-                "status": "device_mismatch",
-                "auth_status": "active",
-                "error_code": "DEVICE_NOT_REGISTERED",
-                "message": "This account is bound to another registered device. Contact your administrator.",
-            }
+        # if not registered_device:
+        #     logger.warning("Active user %s has no registered device", user_id)
+        #     return {
+        #         "status": "device_missing",
+        #         "auth_status": "active",
+        #         "error_code": "NO_REGISTERED_DEVICE",
+        #         "message": "No trusted device found for this account. Contact your administrator.",
+        #     }
+
+        # if registered_device.device_fingerprint != current_fp:
+        #     # Log mismatch for admin visibility
+        #     await AuditService.log_action(
+        #         actor_id=user_id,
+        #         action_type="DEVICE_MISMATCH_ATTEMPT",
+        #         resource="AUTH",
+        #         resource_id=user_id,
+        #         details={
+        #             "stored_fingerprint": registered_device.device_fingerprint[-8:],
+        #             "incoming_fingerprint": current_fp[-8:] if current_fp else None,
+        #             "stored_device_id": registered_device.device_info.get("device_id") if registered_device.device_info else None,
+        #             "incoming_device_id": current_did,
+        #             "device_platform": login_data.device_info.model or "unknown",
+        #             "user_agent": user_agent,
+        #         },
+        #         ip_address=ip_address,
+        #     )
+        #     logger.warning(
+        #         "Device mismatch for user %s: stored=%s, incoming=%s",
+        #         user_id, registered_device.device_fingerprint[-8:], current_fp[-8:] if current_fp else "none",
+        #     )
+        #     return {
+        #         "status": "device_mismatch",
+        #         "auth_status": "active",
+        #         "error_code": "DEVICE_NOT_REGISTERED",
+        #         "message": "This account is bound to another registered device. Contact your administrator.",
+        #     }
+
+        pass  # Device binding check disabled — allow login with valid credentials
 
         # ── Device match — update metadata ──
-        await user_repo.update_user(primary_id, {
-            "firebase_uid": uid,
-        })
+        await user_repo.update_user(
+            user_id,
+            {
+                "firebase_uid": uid,
+            },
+        )
 
-        registered_device.last_seen_at = datetime.now(timezone.utc).replace(tzinfo=None)
-        async with device_repo.session_factory() as session:
-            session.add(registered_device)
-            await session.commit()
+        # ── Device binding disabled — skip last_seen_at update ──
+        # registered_device.last_seen_at = datetime.now(timezone.utc).replace(tzinfo=None)
+        # async with device_repo.session_factory() as session:
+        #     session.add(registered_device)
+        #     await session.commit()
 
         await AuditService.log_action(
-            actor_id=primary_id,
+            actor_id=user_id,
             action_type="LOGIN_SUCCESS",
             resource="AUTH",
-            resource_id=primary_id,
+            resource_id=user_id,
             details={"device": user_agent, "role": login_data.role, "method": "firebase"},
             ip_address=ip_address,
         )
@@ -177,9 +210,10 @@ class AuthService:
 
         section_id = None
         if user_data.role == "student":
+            from sqlalchemy import select
+
             from app.core.database import get_session_factory
             from app.models.student_profile import StudentProfile
-            from sqlalchemy import select
 
             factory = get_session_factory()
             async with factory() as session:

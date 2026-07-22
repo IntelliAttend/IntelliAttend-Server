@@ -1,0 +1,48 @@
+# IntelliAttend — Caddy reverse proxy configuration
+# Auto TLS via Let's Encrypt (requires public DNS + ports 80/443 open)
+#
+# Usage:
+#   Set CADDY_DOMAIN env var, e.g.:
+#     export CADDY_DOMAIN=attendance.mrcet.ac.in
+#   Or omit for IP-only local deployment (no TLS):
+#     docker compose -f docker-compose.prod.yml up -d
+
+{$CADDY_DOMAIN:localhost:8000} {
+    # Redirect HTTP → HTTPS (Caddy does this automatically when a domain is set)
+    tls {
+        issuer acme
+    }
+
+    # Reverse proxy to backend
+    reverse_proxy spatial-auth-backend:8000 {
+        # WebSocket support (required for SmartBoard WS connections)
+        header_up Host {host}
+        header_up X-Real-IP {remote_host}
+        header_up X-Forwarded-For {remote_host}
+        header_up X-Forwarded-Proto {scheme}
+
+        # Health check
+        health_uri /api/v1/health/live
+        health_interval 30s
+        health_timeout 5s
+    }
+
+    # Security headers
+    header {
+        X-Content-Type-Options "nosniff"
+        X-Frame-Options "DENY"
+        X-XSS-Protection "1; mode=block"
+        Referrer-Policy "strict-origin-when-cross-origin"
+        -Server
+    }
+
+    # Logs
+    log {
+        output file /data/logs/access.log {
+            roll_size 100mb
+            roll_keep 5
+            roll_keep_for 720h
+        }
+        format json
+    }
+}

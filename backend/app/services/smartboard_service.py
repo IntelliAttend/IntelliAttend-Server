@@ -1,7 +1,6 @@
 import hashlib
 import logging
-from datetime import datetime
-from typing import Any, Optional
+from datetime import datetime, timezone
 
 from app.schemas.smartboard_schema import SmartBoardHardwareInfo
 
@@ -12,9 +11,8 @@ class SmartBoardService:
     """
     Service for managing SmartBoard hardware registration and security binding.
     Protects classroom sessions from unauthorized laptop/BYOD access.
+    All operations use PostgreSQL via BoardProfile model.
     """
-
-    COLLECTION_NAME = "smart_boards"
 
     @staticmethod
     def _generate_fingerprint(hardware: SmartBoardHardwareInfo) -> str:
@@ -39,64 +37,32 @@ class SmartBoardService:
     async def verify_device_binding(room_id: str, device_id: str) -> bool:
         """
         Security check: Ensures the requesting device is the AUTHORIZED hardware for this room.
-        Used by ReactiveAttendanceService and Session Service.
+        Uses PostgreSQL BoardProfile model.
         """
-        from app.schemas.security_schema import SecurityEventCreate
-        from app.services.security_alert_service import SecurityAlertService
+        from app.core.database import get_session
+        from app.models.board_profile import BoardProfile
+        from sqlalchemy import select
 
-        doc_ref = db.collection(SmartBoardService.COLLECTION_NAME).document(device_id)
-        doc = await doc_ref.get()
+        async for session in get_session():
+            stmt = select(BoardProfile).where(
+                BoardProfile.user_id == device_id,
+                BoardProfile.room_id == room_id,
+                BoardProfile.status == "active",
+                BoardProfile.deleted_at.is_(None),
+            )
+            result = await session.execute(stmt)
+            board = result.scalar_one_or_none()
+            break
 
-        if not doc.exists:
+        if not board:
             logger.error(
-                "🛑 Unregistered Hardware Access: Device %s tried to access Room %s",
+                "Unregistered Hardware Access: Device %s tried to access Room %s",
                 device_id,
                 room_id,
             )
-
-            # Security Audit: Potential Spoof attempt from a laptop/BYOD
-            await SecurityAlertService.log_and_notify(
-                SecurityEventCreate(
-                    event_type="SMARTBOARD_SPOOF",
-                    description=f"Unregistered hardware tried to access Room {room_id}.",
-                    severity="HIGH",
-                    metadata={"attempted_device_hash": device_id, "room_id": room_id},
-                )
-            )
             return False
 
-        data = doc.to_dict()
-        if data.get("room_id") != room_id:
-            logger.warning(
-                "🛑 Room Mismatch: Device %s is registered for %s but tried to access %s",
-                device_id,
-                data.get("room_id"),
-                room_id,
-            )
-
-            # Security Audit: Hardware stolen or moved without authorization
-            await SecurityAlertService.log_and_notify(
-                SecurityEventCreate(
-                    event_type="SMARTBOARD_SPOOF",
-                    description=f"Hardware mismatch: Device registered for {data.get('room_id')} tried to access {room_id}.",
-                    severity="HIGH",
-                    metadata={
-                        "device_id": device_id,
-                        "registered_room": data.get("room_id"),
-                        "attempted_room": room_id,
-                    },
-                )
-            )
-            return False
-
-        if data.get("status") != "ACTIVE":
-            logger.warning(
-                "🛑 Board Disabled: Device %s status is %s", device_id, data.get("status")
-            )
-            return False
-
-        # Update heartbeat
-        await doc_ref.update({"last_seen_at": SERVER_TIMESTAMP})
+        logger.info("Device %s verified for room %s", device_id, room_id)
         return True
 
     @staticmethod

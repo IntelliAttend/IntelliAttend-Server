@@ -5,11 +5,11 @@ User Repository — PostgreSQL queries for user identity + profile lookups.
 import logging
 from typing import Any
 
-from sqlalchemy import select, or_
+from sqlalchemy import or_, select
 
-from app.models.user import User
-from app.models.student_profile import StudentProfile
 from app.models.department import Section
+from app.models.student_profile import StudentProfile
+from app.models.user import User
 from app.repositories.base_repository import BaseRepository
 
 logger = logging.getLogger(__name__)
@@ -28,6 +28,7 @@ class UserRepository(BaseRepository[User]):
         """Lookup by email (case-insensitive)."""
         async with self.session_factory() as session:
             from sqlalchemy import func
+
             stmt = select(User).where(func.lower(User.email) == email.strip().lower()).limit(1)
             result = await session.execute(stmt)
             return result.scalar_one_or_none()
@@ -36,6 +37,7 @@ class UserRepository(BaseRepository[User]):
         """Lookup by roll number via student_profiles join (case-insensitive)."""
         async with self.session_factory() as session:
             from sqlalchemy import func
+
             stmt = (
                 select(User)
                 .join(StudentProfile, User.id == StudentProfile.user_id)
@@ -63,6 +65,7 @@ class UserRepository(BaseRepository[User]):
             # Eager-load profile based on role
             if user.role == "student":
                 from app.models.student_profile import StudentProfile as SP
+
                 sp = await session.get(SP, user.id)
                 if sp:
                     data["roll_number"] = sp.roll_number
@@ -71,6 +74,7 @@ class UserRepository(BaseRepository[User]):
                     data["program_id"] = sp.program_id
             elif user.role == "faculty":
                 from app.models.faculty_profile import FacultyProfile as FP
+
                 fp = await session.get(FP, user.id)
                 if fp:
                     data["employee_id"] = fp.employee_id
@@ -87,10 +91,18 @@ class UserRepository(BaseRepository[User]):
                 await session.commit()
                 logger.info("Backfilled firebase_uid=%s for user=%s", firebase_uid, user_id)
 
-    ALLOWED_UPDATE_FIELDS = frozenset({
-        "name", "phone", "email", "firebase_uid", "auth_status",
-        "first_login_completed", "is_test_account", "is_active",
-    })
+    ALLOWED_UPDATE_FIELDS = frozenset(
+        {
+            "name",
+            "phone",
+            "email",
+            "firebase_uid",
+            "auth_status",
+            "first_login_completed",
+            "is_test_account",
+            "is_active",
+        }
+    )
 
     async def update_user(self, user_id: str, updates: dict[str, Any]) -> None:
         """Update user fields. Only whitelisted fields are accepted."""
@@ -101,7 +113,8 @@ class UserRepository(BaseRepository[User]):
                     if key not in self.ALLOWED_UPDATE_FIELDS:
                         logger.warning(
                             "Blocked attempt to update unpermitted field '%s' on user=%s",
-                            key, user_id,
+                            key,
+                            user_id,
                         )
                         continue
                     setattr(user, key, value)
@@ -117,7 +130,10 @@ class StudentRepository(BaseRepository[StudentProfile]):
         """Get student profile by roll number."""
         async with self.session_factory() as session:
             from sqlalchemy import select
-            stmt = select(StudentProfile).where(StudentProfile.roll_number == roll_number.strip().upper())
+
+            stmt = select(StudentProfile).where(
+                StudentProfile.roll_number == roll_number.strip().upper()
+            )
             result = await session.execute(stmt)
             return result.scalar_one_or_none()
 

@@ -1,9 +1,0 @@
-{
-  "functions": {
-    "source": "functions",
-    "runtime": "nodejs20"
-  },
-  "firestore": {
-    "rules": "../docs/technical/firestore_security_rules.rules"
-  }
-}

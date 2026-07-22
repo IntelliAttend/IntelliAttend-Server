@@ -5,8 +5,9 @@ Standardized HTTP client configuration for the IntelliAttend Server.
 Implements remediation Gap 2.3: Explicit timeouts on all HTTP calls.
 """
 
-import httpx
 import logging
+
+import httpx
 
 logger = logging.getLogger(__name__)
 
@@ -15,6 +16,7 @@ DEFAULT_TIMEOUT = 10.0
 
 # Standard limits to prevent resource exhaustion
 DEFAULT_LIMITS = httpx.Limits(max_keepalive_connections=10, max_connections=50)
+
 
 def get_async_client() -> httpx.AsyncClient:
     """
@@ -26,8 +28,9 @@ def get_async_client() -> httpx.AsyncClient:
     return httpx.AsyncClient(
         timeout=DEFAULT_TIMEOUT,
         limits=DEFAULT_LIMITS,
-        headers={"User-Agent": "IntelliAttend-Server/2.1.1"}
+        headers={"User-Agent": "IntelliAttend-Server/2.1.1"},
     )
+
 
 # Global shared client (optional, use with care in FastAPI)
 # _client = httpx.AsyncClient(timeout=DEFAULT_TIMEOUT, limits=DEFAULT_LIMITS)

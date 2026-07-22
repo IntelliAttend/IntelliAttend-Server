@@ -91,7 +91,7 @@ await FirebaseAuth.instance.createUserWithEmailAndPassword(
 );
 ```
 
-Then store the email in the board's `smart_boards` Firestore document:
+Then store the email in the `smart_boards` PostgreSQL table:
 ```javascript
 // Firestore: smart_boards/IASB-4208
 {

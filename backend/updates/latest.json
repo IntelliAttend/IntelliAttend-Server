@@ -1,0 +1,9 @@
+{
+  "minimum_version": "5.5.0+12",
+  "download_url": "/api/v1/board/download-update/intelliattend_smartboard-5.5.0+12.msi",
+  "sha256": "",
+  "force": true,
+  "rollout_percentage": 100,
+  "release_notes": "Production self-update: GPU fallback, DLL validation, Intel Arc support",
+  "published_at": "2026-07-21T21:00:00.000000+00:00"
+}

@@ -8,7 +8,7 @@
 ## Table of Contents
 
 1. [Infrastructure Overview](#1-infrastructure-overview)
-2. [Firestore Collections & Data Model](#2-firestore-collections--data-model)
+2. [Database Schema & Data Model](#2-database-schema--data-model)
 3. [Registration Flow (3-Step)](#3-registration-flow-3-step)
 4. [Login Flows (3 Paths)](#4-login-flows-3-paths)
 5. [Password Reset Flow](#5-password-reset-flow)
@@ -21,60 +21,42 @@
 ## 1. Infrastructure Overview
 
 ```
-┌─────────────────────────────────────────────────────────────────────────────┐
-│                              MOBILE APP                                      │
-│  ┌─────────────────────┐   ┌─────────────────────┐   ┌───────────────────┐  │
-│  │  Firebase Auth SDK  │   │  IntelliAttend App  │   │  Device Security  │  │
-│  │  (email/password    │   │  (Flutter)           │   │  - device_id      │  │
-│  │   + ID token gen)   │   │                     │   │  - fingerprint     │  │
-│  └────────┬────────────┘   └────────┬────────────┘   │  - OS version     │  │
-│           │                         │                 │  - rooted check   │  │
-│           ▼                         ▼                 └───────────────────┘  │
-│  ┌──────────────────────────────────────────────────────────────────────┐   │
-│  │  Outbound: POST /api/v1/auth/*  +  Firebase ID Token in Bearer     │   │
-│  │            X-Device-ID header on every request                     │   │
-│  └──────────────────────────────────────────────────────────────────────┘   │
-└─────────────────────────────────────────────────────────────────────────────┘
-                                    │ HTTPS
-                                    ▼
-┌─────────────────────────────────────────────────────────────────────────────┐
-│                          BACKEND (FastAPI + Uvicorn)                         │
-│                                                                             │
-│  ┌─────────────────────────────────────────────────────────────────────────┐│
-│  │  Middleware Stack                                                        ││
-│  │  ┌────────────┐ ┌──────────────┐ ┌──────────────┐ ┌──────────────────┐ ││
-│  │  │ Security   │ │ SlowAPI      │ │ CORS         │ │ Exception        │ ││
-│  │  │ Headers    │ │ Rate Limiter │ │ (allowlist)  │ │ Handler          │ ││
-│  │  └────────────┘ └──────────────┘ └──────────────┘ └──────────────────┘ ││
-│  └─────────────────────────────────────────────────────────────────────────┘│
-│                                                                             │
-│  ┌─────────────────────────────────────────────────────────────────────────┐│
-│  │  Auth Guard (get_current_user) - on every protected route               ││
-│  │  1. Cache lookup (TTLCache, 300s)                                        ││
-│  │  2. Firebase ID token verification                                       ││
-│  │  3. User resolution (firebase_uid → email → roll_number)                ││
-│  │  4. JTI blacklist check (Redis → Firestore)                             ││
-│  │  5. User-level kill switch (Redis)                                      ││
-│  │  6. Account status (BLOCKED/ACTIVE)                                     ││
-│  │  7. Zero-Trust Hardware Binding (X-Device-ID header)                    ││
-│  └─────────────────────────────────────────────────────────────────────────┘│
-│                                                                             │
-│  ┌─────────────────────────────────────────────────────────────────────────┐│
-│  │  Data Stores                                                             ││
-│  │  ┌──────────────────────┐  ┌──────────────────┐  ┌──────────────────┐  ││
-│  │  │  Firestore (primary) │  │  Redis (fast)    │  │  In-Memory       │  ││
-│  │  │  - users/{email}     │  │  - OTPs (30s TTL)│  │  Auth cache      │  ││
-│  │  │  - students/{email}  │  │  - JTI blacklist  │  │  (1000 entries,  │  ││
-│  │  │  - faculties/{email} │  │  - Kill switches  │  │   300s TTL)      │  ││
-│  │  │  - token_blacklist   │  │                   │  │                  │  ││
-│  │  │  - smart_boards      │  └──────────────────┘  └──────────────────┘  ││
-│  │  └──────────────────────┘                                              ││
-│  └─────────────────────────────────────────────────────────────────────────┘│
-│                                                                             │
-│  ┌─────────────────────────────────────────────────────────────────────────┐│
-│  │  External: Firebase Admin SDK (Auth create/update, ID token verify)     ││
-│  └─────────────────────────────────────────────────────────────────────────┘│
-└─────────────────────────────────────────────────────────────────────────────┘
+                              MOBILE APP                                      
+    Firebase Auth SDK            IntelliAttend App              Device Security  
+   (email/password               (Flutter)                     - device_id      
+    + ID token gen)                                             - fingerprint    
+        |                            |                         - OS version     
+        |                            |                         - rooted check   
+        v                            v                         
+    Outbound: POST /api/v1/auth/*  +  Firebase ID Token in Bearer     
+              X-Device-ID header on every request                     
+                                                                     
+                                     HTTPS
+                                     v
+                           BACKEND (FastAPI + Uvicorn)                        
+
+   Middleware Stack                                                        
+   Security          SlowAPI            CORS               Exception        
+   Headers          Rate Limiter      (allowlist)         Handler           
+
+   Auth Guard (get_current_user) - on every protected route              
+   1. Cache lookup (TTLCache, 300s)                                        
+   2. Firebase ID token verification                                       
+   3. User resolution (firebase_uid → email → roll_number)                
+   4. JTI blacklist check (Redis → PostgreSQL)                             
+   5. User-level kill switch (Redis)                                      
+   6. Account status (BLOCKED/ACTIVE)                                     
+   7. Zero-Trust Hardware Binding (X-Device-ID header)                    
+
+   Data Stores                                                             
+   PostgreSQL (primary)      Redis (fast)           In-Memory       
+   - users                   - OTPs (30s TTL)       Auth cache      
+   - students                - JTI blacklist        (1000 entries,  
+   - faculties               - Kill switches        300s TTL)       
+   - token_blacklist                                                   
+   - smart_boards                                                    
+
+   External: Firebase Admin SDK (Auth create/update, ID token verify)     
 ```
 
 ### Dependencies
@@ -82,57 +64,57 @@
 | Component | Purpose | Critical? |
 |-----------|---------|-----------|
 | Firebase Admin SDK | ID token verification, Auth account CRUD | Yes |
-| Firestore (AsyncClient) | User data, profiles, blacklist | Yes |
+| PostgreSQL (asyncpg) | User data, profiles, blacklist | Yes |
 | Redis | OTP storage (30s TTL), JTI blacklist, kill switches | Yes (auth) |
 | Mailtrap/SMTP | OTP email delivery | No (fallback: debug OTP) |
 
 ---
 
-## 2. Firestore Collections & Data Model
+## 2. Database Schema & Data Model
 
-### `users/{email}` (Primary Auth Collection)
+### `users` (Primary Auth Table)
 
-| Field | Type | Description |
-|-------|------|-------------|
-| `email` | `string` | Normalized email (doc ID) |
-| `role` | `string` | `student`, `faculty`, `admin`, `super_admin` |
-| `password_hash` | `string` | pbkdf2_sha256 hash (local auth fallback) |
-| `firebase_uid` | `string` | Firebase Auth UID (for token revocation) |
-| `account_status` | `string` | `PENDING_REGISTRATION`, `ACTIVE`, `BLOCKED` |
-| `is_registered` | `boolean` | Device binding complete |
-| `device_id` | `string` | Bound device ID |
-| `device_fingerprint` | `string` | SHA-256 device fingerprint |
-| `device_brand` | `string` | e.g. `Realme` |
-| `device_model` | `string` | e.g. `RMX3471` |
-| `os_version` | `string` | e.g. `14` |
-| `is_rooted` | `boolean` | Root/jailbreak detection flag |
-| `biometrics_enabled` | `boolean` | Device biometric capability |
-| `pin_verified_at` | `timestamp` | When OTP was verified |
-| `last_device_registration_at` | `timestamp` | Last device binding time |
-| `bypass_cooldown_until` | `timestamp` | Admin bypass expiry |
-| `section_id` | `string` | e.g. `CSE-AIML-A_2025` |
-| `name` | `string` | Display name |
-| `last_login` | `timestamp` | Last login timestamp |
-| `account_locked` | `boolean` | Admin lock flag |
+| Column | Type | Description |
+|--------|------|-------------|
+| `email` | `VARCHAR(255) PK` | Normalized email (primary key) |
+| `role` | `VARCHAR(50)` | `student`, `faculty`, `admin`, `super_admin` |
+| `password_hash` | `VARCHAR(255)` | pbkdf2_sha256 hash (local auth fallback) |
+| `firebase_uid` | `VARCHAR(255)` | Firebase Auth UID (for token revocation) |
+| `account_status` | `VARCHAR(50)` | `PENDING_REGISTRATION`, `ACTIVE`, `BLOCKED` |
+| `is_registered` | `BOOLEAN` | Device binding complete |
+| `device_id` | `VARCHAR(255)` | Bound device ID |
+| `device_fingerprint` | `VARCHAR(255)` | SHA-256 device fingerprint |
+| `device_brand` | `VARCHAR(100)` | e.g. `Realme` |
+| `device_model` | `VARCHAR(100)` | e.g. `RMX3471` |
+| `os_version` | `VARCHAR(50)` | e.g. `14` |
+| `is_rooted` | `BOOLEAN` | Root/jailbreak detection flag |
+| `biometrics_enabled` | `BOOLEAN` | Device biometric capability |
+| `pin_verified_at` | `TIMESTAMP` | When OTP was verified |
+| `last_device_registration_at` | `TIMESTAMP` | Last device binding time |
+| `bypass_cooldown_until` | `TIMESTAMP` | Admin bypass expiry |
+| `section_id` | `VARCHAR(100)` | e.g. `CSE-AIML-A_2025` |
+| `name` | `VARCHAR(255)` | Display name |
+| `last_login` | `TIMESTAMP` | Last login timestamp |
+| `account_locked` | `BOOLEAN` | Admin lock flag |
 
-### `students/{email}` (Canonical Student Profile)
+### `students` (Canonical Student Profile)
 
-Same fields as `users/{email}` + student-specific academic fields. Dual-written during registration alongside `users/{email}`.
+Same columns as `users` + student-specific academic fields. Dual-written during registration alongside `users`.
 
-### `token_blacklist/{jti}` (Durable Blacklist)
+### `token_blacklist` (Durable Blacklist)
 
-| Field | Type | Description |
-|-------|------|-------------|
-| `jti` | `string` | JWT ID (doc ID) |
-| `blacklisted_at` | `timestamp` | When revoked |
-| `expires_at` | `timestamp` | Natural token expiry |
+| Column | Type | Description |
+|--------|------|-------------|
+| `jti` | `VARCHAR(255) PK` | JWT ID (primary key) |
+| `blacklisted_at` | `TIMESTAMP` | When revoked |
+| `expires_at` | `TIMESTAMP` | Natural token expiry |
 
-### `smart_boards/{id}` (Board Registry)
+### `smart_boards` (Board Registry)
 
-| Field | Type | Description |
-|-------|------|-------------|
-| `email` | `string` | Board email (for Firebase auth) |
-| `device_id` | `string` | Board hardware ID |
+| Column | Type | Description |
+|--------|------|-------------|
+| `email` | `VARCHAR(255) PK` | Board email (for Firebase auth) |
+| `device_id` | `VARCHAR(255)` | Board hardware ID |
 
 ---
 
@@ -158,7 +140,7 @@ Response: { "status": "success", "debug_otp": "594990", "id": "23n31a6645@mrcet.
 ```
 
 1. **`resolve_identifier(email)`** — validates `@mrcet.ac.in` domain against tenant config
-2. Creates/updates `users/{email}` doc with `account_status: PENDING_REGISTRATION`
+2. Creates/upserts `users` row with `account_status: PENDING_REGISTRATION`
 3. **Device cooldown check** — if already registered, checks `last_device_registration_at` against `device_registration_cooldown_hours` (default **48h**). Can be bypassed by `bypass_cooldown_until` timestamp (admin override)
 4. Generates 6-digit OTP via `OTPService`, stored in Redis with **30s TTL**
 5. Sends email via `send_otp_email` (async, fire-and-forget)
@@ -174,7 +156,7 @@ Response: { "status": "success", "message": "PIN verified.", "email": "23n31a664
 
 1. Calls `OTPService.verify_otp()` — checks Redis for matching OTP
 2. **Max 3 attempts** — auto-deletes Redis key after 3 failures
-3. On success: sets `pin_verified_at` on `users/{email}`
+3. On success: sets `pin_verified_at` on `users` row
 
 ### Step 3: Complete (`POST /student/register/complete`)
 
@@ -205,12 +187,12 @@ Headers: Authorization: Bearer <Firebase ID Token> (optional — bypasses PIN ga
 | 3 | **Rooted device** — `is_rooted=true` rejected | `ROOTED_DEVICE_REJECTED` (logged as CRITICAL security event) | Critical |
 | 4 | **Duplicate device** — `device_id` already bound to another email | `DEVICE_ALREADY_BOUND` | High |
 | 5 | **Firebase Auth sync** — create/update Firebase Auth account, set custom `role` claim | Logged as warning (non-blocking) | Medium |
-| 6 | **Password hash** — pbkdf2_sha256 stored in Firestore as local fallback | — | Info |
+| 6 | **Password hash** — pbkdf2_sha256 stored in PostgreSQL as local fallback | — | Info |
 
-**Dual-write:** Atomically writes to all three collections:
-- `users/{email}` — primary auth record
-- `students/{email}` — canonical profile
-- `student_profiles/{email}` — legacy (migration bridge)
+**Dual-write:** Atomically writes to all three tables:
+- `users` — primary auth record
+- `students` — canonical profile
+- `student_profiles` — legacy (migration bridge)
 
 Returns Firebase **custom token** so the app can sign in immediately without re-entering password.
 
@@ -236,21 +218,15 @@ Request: {
 **Decision tree:**
 
 ```
-                    ┌──────────────────────┐
-                    │  Password valid?      │
-                    │  (pbkdf2_sha256)      │
-                    └──────────┬───────────┘
-                               │
-                    ┌──────────▼───────────┐
-                    │  Account locked?      │──→ 403 ACCOUNT_LOCKED
-                    └──────────┬───────────┘
-                               │
-                    ┌──────────▼───────────┐
-                    │  is_registered?       │
-                    └──────────┬───────────┘
-                               │
+                    Password valid?
+                    (pbkdf2_sha256)
+                            │
+                    Account locked?──→ 403 ACCOUNT_LOCKED
+                            │
+                    is_registered?
+                            │
               ┌────────────────┼────────────────┐
-              ▼                ▼                ▼
+              v                v                v
         YES, SAME FP     YES, DIFF FP       NO
         ────────────     ────────────     ──────────
         Normal login     Last-Login-Wins  needs_registration: true
@@ -277,7 +253,7 @@ Request: {
 1. Verifies Firebase ID token via Admin SDK
 2. **Domain enforcement** — only `@mrcet.ac.in` emails
 3. Resolves `primary_id` (roll number for students)
-4. If no `users/{id}` doc → `REGISTRATION_REQUIRED`
+4. If no `users` row → `REGISTRATION_REQUIRED`
 5. **Hardware binding gate:**
    - Same device → normal login
    - Different device → **Last-Login-Wins**: revoke old session via Redis kill switch, rebind device, audit `LAST_LOGIN_WINS_KICK_OLD`
@@ -306,8 +282,8 @@ Returns a **reset token** (JWT, 15-min TTL, unique `jti`) — not the actual pas
 
 **Rate limited:** 5/min per IP
 
-- If user has `firebase_uid` → updates password in Firebase Auth directly, **deletes** `password_hash` from Firestore
-- If no `firebase_uid` → updates `password_hash` in Firestore
+- If user has `firebase_uid` → updates password in Firebase Auth directly, **deletes** `password_hash` from PostgreSQL
+- If no `firebase_uid` → updates `password_hash` in PostgreSQL
 - **Reset token JTI blacklisted** — prevents token replay even within the 15-min window
 
 ---
@@ -359,12 +335,12 @@ Request with Bearer token + X-Device-ID header
   │     └─ Extracts uid, email, jti
   │
   ├─ 2. User resolution (3 fallbacks):
-  │     a. firebase_uid → users/{uid}
-  │     b. email → users/{email}
-  │     c. roll_number → users/{roll} (legacy)
-  │     └─ Backfills firebase_uid on users doc if missing
+  │     a. firebase_uid → users table
+  │     b. email → users table
+  │     c. roll_number → users table (legacy)
+  │     └─ Backfills firebase_uid on users row if missing
   │
-  ├─ 3. JTI blacklist check (Redis → Firestore failover)
+  ├─ 3. JTI blacklist check (Redis → PostgreSQL failover)
   │     └─ Fail-closed: if both backends down, treat as blacklisted
   │
   ├─ 4. User-level kill switch (Redis)
@@ -406,7 +382,7 @@ Request with Bearer token + X-Device-ID header
 
 **Token Rotation:** Each refresh token request:
 1. Decodes old refresh token, extracts `jti`
-2. Blacklists old `jti` in Redis + Firestore
+2. Blacklists old `jti` in Redis + PostgreSQL
 3. Issues new access + refresh tokens (new `jti`)
 
 **User-Level Kill Switch (Redis):**
@@ -476,27 +452,27 @@ MOBILE APP                    BACKEND                          FIREBASE         
     │                            │                                │               │
     │  POST /login-or-onboard    │                                │               │
     │  {email, password}         │                                │               │
-    │ ──────────────────────────▶│                                │               │
+    │ ──────────────────────────│                                │               │
     │                            │  Verify password hash          │               │
-    │                            │  _ensure_firebase_uid() ──────▶│               │
-    │                            │  ←──── created/reused ────────│               │
-    │  ←── needs_registration: true                              │               │
+    │                            │  _ensure_firebase_uid() ──────│               │
+    │                            │  <──── created/reused ────────│               │
+    │  <── needs_registration: true                              │               │
     │       firebase_uid, email                                   │               │
     │                            │                                │               │
     │  POST /register/initiate   │                                │               │
     │  {email}                   │                                │               │
-    │ ──────────────────────────▶│                                │               │
-    │                            │  Generate OTP ───────────────────────────────▶│
+    │ ──────────────────────────│                                │               │
+    │                            │  Generate OTP ───────────────────────────────│
     │                            │                                │               │
-    │  ←── success              │                                │               │
+    │  <── success              │                                │               │
     │                            │                                │               │
     │  POST /register/verify     │                                │               │
     │  {email, otp}              │                                │               │
-    │ ──────────────────────────▶│                                │               │
-    │                            │  Verify OTP ◀────────────────────────────────│
+    │ ──────────────────────────│                                │               │
+    │                            │  Verify OTP <────────────────────────────────│
     │                            │  (max 3 attempts)              │               │
-    │                            │  Set pin_verified_at           │               │
-    │  ←── success               │                                │               │
+    │                            │  Set pin_verified_at (SQL)     │               │
+    │  <── success               │                                │               │
     │                            │                                │               │
     │  Phone signs in via        │                                │               │
     │  Firebase Auth SDK (gets   │                                │               │
@@ -506,21 +482,21 @@ MOBILE APP                    BACKEND                          FIREBASE         
     │  {email, password,         │                                │               │
     │   device_info}             │                                │               │
     │  Authorization: Bearer ID  │                                │               │
-    │ ──────────────────────────▶│                                │               │
-    │                            │  Verify Firebase ID token ────▶│               │
-    │                            │  ←──── decoded ──────────────│               │
+    │ ──────────────────────────│                                │               │
+    │                            │  Verify Firebase ID token ────│               │
+    │                            │  <──── decoded ──────────────│               │
     │                            │  Validate device fields        │               │
     │                            │  Check is_rooted              │               │
     │                            │  Check device_id uniqueness    │               │
-    │                            │  Sync Firebase Auth ──────────▶│               │
+    │                            │  Sync Firebase Auth ──────────│               │
     │                            │  (create/update + claims)     │               │
-    │                            │  Dual-write to Firestore       │               │
+    │                            │  Dual-write to PostgreSQL      │               │
     │                            │  Generate custom token         │               │
-    │  ←── custom_token + profile│                                │               │
+    │  <── custom_token + profile│                                │               │
     │                            │                                │               │
     │  Phone calls                │                                │               │
     │  signInWithCustomToken()   │                                │               │
-    │  ── fully authenticated ──▶│                                │               │
+    │  ── fully authenticated ──│                                │               │
 ```
 
 ---
@@ -530,7 +506,7 @@ MOBILE APP                    BACKEND                          FIREBASE         
 | Route | Method | Purpose |
 |-------|--------|---------|
 | `GET /api/v1/dev` | HTML | Pilot dashboard — OTP watch, check user, reset user |
-| `GET /api/v1/dev/user-state?identifier=` | JSON | Fetch full state of a user across all collections |
+| `GET /api/v1/dev/user-state?identifier=` | JSON | Fetch full state of a user across all tables |
 | `POST /api/v1/dev/reset-user` | JSON | Factory-reset a user to `PENDING_REGISTRATION` |
 | `GET /api/v1/dev/otp/events` | JSON | Recent OTP events (polling) |
 | `GET /api/v1/dev/otp/stream` | SSE | Real-time OTP event stream |
@@ -543,7 +519,7 @@ All routes return 404 if `ENVIRONMENT != "development"`.
 |------|---------|
 | `backend/app/core/security.py` | JWT, password hashing, auth guard (`get_current_user`), RBAC |
 | `backend/app/core/limiter.py` | Rate limiting (token-hash key, IP fallback) |
-| `backend/app/core/firebase.py` | Firebase Admin SDK + Firestore AsyncClient init |
+| `backend/app/core/firebase.py` | Firebase Admin SDK init (Auth only) |
 | `backend/app/core/redis.py` | Redis async client init |
 | `backend/app/core/config.py` | All configuration parameters |
 | `backend/app/core/security_headers.py` | HTTP security headers middleware |
@@ -553,6 +529,6 @@ All routes return 404 if `ENVIRONMENT != "development"`.
 | `backend/app/services/auth/token_blacklist_service.py` | JTI blacklist + user-level kill switch |
 | `backend/app/services/security/security_alert_service.py` | CRITICAL alerts (rooted devices, etc.) |
 | `backend/app/services/monitoring/audit_service.py` | Audit event logging |
-| `backend/app/repositories/user_repository.py` | Firestore CRUD for `users`, `students` |
+| `backend/app/repositories/user_repository.py` | PostgreSQL CRUD for `users`, `students` |
 | `backend/app/schemas/auth_schema.py` | Request/response schemas |
 | `backend/app/api/v1/auth.py` | Route definitions + rate limit decorators |

@@ -1,3 +1,13 @@
+# IntelliAttend School OS
+
+This is a **K-12 school attendance system** running on `school-dev` (development) and `school-main` (production) branches.
+Teachers mark attendance per period; SmartBoards display live status; parents receive notifications.
+Students do NOT use phones. The original college model (QR scanning, GPS, trust scoring) does not apply.
+
+Key docs: `docs/school/FEATURE_COMPARISON.md`, `docs/product/PRODUCT_REQUIREMENTS_DOC.md`
+
+---
+
 ## graphify
 
 This project has a knowledge graph at graphify-out/ with god nodes, community structure, and cross-file relationships.

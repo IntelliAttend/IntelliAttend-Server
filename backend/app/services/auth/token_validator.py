@@ -57,11 +57,11 @@ class QRComponents:
 class QRComponentsV7:
     """Parsed QR token components (Protocol v7.0 — binary packed)"""
 
-    session_id_hash: bytes       # 6 bytes — SHA256(sessionId)[:6]
-    timestamp_sec: int           # Unix epoch seconds (uint32 BE)
-    nonce: bytes                 # 2 bytes — random 16-bit value
-    hmac_64: bytes               # 8 bytes — truncated HMAC-SHA256
-    raw_token: str               # Full token string for logging
+    session_id_hash: bytes  # 6 bytes — SHA256(sessionId)[:6]
+    timestamp_sec: int  # Unix epoch seconds (uint32 BE)
+    nonce: bytes  # 2 bytes — random 16-bit value
+    hmac_64: bytes  # 8 bytes — truncated HMAC-SHA256
+    raw_token: str  # Full token string for logging
     version: str = "7.0"
 
 
@@ -88,19 +88,24 @@ class TokenValidator:
         except Exception as e:
             logger.warning(f"Redis secret fetch failed for {session_id}: {e}")
 
-        # Fallback to Firestore (Slow Path)
+        # Fallback to PostgreSQL (Slow Path)
         try:
+            from app.core.database import get_session_factory
+            from sqlalchemy import select
+            from app.models.attendance_session import AttendanceSession
 
-            session_ref = db.collection("sessions").document(session_id)
-            doc = await session_ref.get()
-            if doc.exists:
-                data = doc.to_dict()
-                return {
-                    "secret": data.get("session_secret"),
-                    "room_id": data.get("classroom_id") or data.get("room_id"),
-                }
+            factory = get_session_factory()
+            async with factory() as session:
+                stmt = select(AttendanceSession).where(AttendanceSession.id == session_id)
+                result = await session.execute(stmt)
+                att_session = result.scalar_one_or_none()
+                if att_session:
+                    return {
+                        "secret": att_session.qr_secret,
+                        "room_id": att_session.room_id,
+                    }
         except Exception as e:
-            logger.error(f"Firestore fallback failed for {session_id}: {e}")
+            logger.error(f"PostgreSQL fallback failed for {session_id}: {e}")
 
         return None
 
@@ -234,13 +239,14 @@ class TokenValidator:
             if len(raw) != V7_RAW_BYTES:
                 logger.error(
                     "v7.0 token has wrong byte length: expected %d, got %d",
-                    V7_RAW_BYTES, len(raw),
+                    V7_RAW_BYTES,
+                    len(raw),
                 )
                 return None
 
             sid_hash = raw[0:V7_SID_HASH_LEN]
-            ts = struct.unpack(">I", raw[V7_SID_HASH_LEN:V7_SID_HASH_LEN + V7_TIMESTAMP_LEN])[0]
-            nonce = raw[V7_SID_HASH_LEN + V7_TIMESTAMP_LEN:V7_HEADER_LEN]
+            ts = struct.unpack(">I", raw[V7_SID_HASH_LEN : V7_SID_HASH_LEN + V7_TIMESTAMP_LEN])[0]
+            nonce = raw[V7_SID_HASH_LEN + V7_TIMESTAMP_LEN : V7_HEADER_LEN]
             provided_hmac = raw[V7_HEADER_LEN:]
 
             return QRComponentsV7(
@@ -330,7 +336,9 @@ class TokenValidator:
                 return True
 
             # 3. Fallback to Base64 match (Mobile App/Legacy)
-            computed_b64 = base64.urlsafe_b64encode(computed_digest).decode("utf-8").rstrip("=")[:16]
+            computed_b64 = (
+                base64.urlsafe_b64encode(computed_digest).decode("utf-8").rstrip("=")[:16]
+            )
             return hmac.compare_digest(signature, computed_b64)
 
         except Exception as e:
@@ -467,6 +475,3 @@ class TokenValidator:
                 "decoded_timestamp": components.timestamp,
             },
         )
-
-
-

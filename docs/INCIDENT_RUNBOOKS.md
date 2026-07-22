@@ -6,7 +6,7 @@ Step-by-step procedures for responding to alerts on the Linux PC Docker producti
 
 ## 1. Alert: `BackendServiceDown`
 
-**Severity:** 🔴 Critical
+**Severity:**  Critical
 
 **Action:**
 
@@ -39,7 +39,7 @@ Step-by-step procedures for responding to alerts on the Linux PC Docker producti
 
 ## 2. Alert: `HighErrorRate` / `ErrorBudgetFastBurn`
 
-**Severity:** 🔴 Critical
+**Severity:**  Critical
 
 **Action:**
 
@@ -50,24 +50,22 @@ Step-by-step procedures for responding to alerts on the Linux PC Docker producti
    docker compose -f docker-compose.prod.yml logs --tail 200 spatial-auth-backend | grep "ERROR"
    ```
 
-3. **Check Firestore quota:** Ensure Firestore read/write limits haven't been hit (Firebase Console → Usage).
-
-4. **Rollback if recent deploy caused the spike:**
+3. **Rollback if recent deploy caused the spike:**
    ```bash
    git log --oneline -5
    git checkout <previous-stable-sha>
    docker compose -f docker-compose.prod.yml up -d --build spatial-auth-backend
    ```
 
-5. **Verify rollback:** Check error rates return to baseline in Grafana (monitor for 2-3 minutes).
+4. **Verify rollback:** Check error rates return to baseline in Grafana (monitor for 2-3 minutes).
 
-6. **Post-mortem:** After resolution, identify root cause and add regression test before re-deploying.
+5. **Post-mortem:** After resolution, identify root cause and add regression test before re-deploying.
 
 ---
 
 ## 3. Alert: `HighApiLatency`
 
-**Severity:** 🟠 Warning
+**Severity:**  Warning
 
 **Action:**
 
@@ -77,7 +75,10 @@ Step-by-step procedures for responding to alerts on the Linux PC Docker producti
    ```
    High latency often means Redis is overloaded or disk-heavy (AOF on HDD).
 
-2. **Check Firestore slow queries:** Firebase Console → Firestore → Monitoring.
+2. **Check PostgreSQL slow queries:**
+   ```bash
+   docker exec postgres-db psql -U intelliattend -c "SELECT * FROM pg_stat_activity WHERE state = 'active' AND now() - query_start > interval '1 second';"
+   ```
 
 3. **If Disk I/O is the bottleneck** (HDD): Consider disabling Redis AOF:
    ```bash
@@ -91,7 +92,7 @@ Step-by-step procedures for responding to alerts on the Linux PC Docker producti
 
 ## 4. Alert: `HighCpuUsage`
 
-**Severity:** 🟠 Warning
+**Severity:**  Warning
 
 **Action:**
 
@@ -114,7 +115,7 @@ Step-by-step procedures for responding to alerts on the Linux PC Docker producti
 
 ## 5. Alert: `LowDiskSpace`
 
-**Severity:** 🔴 Critical
+**Severity:**  Critical
 
 **Action:**
 

@@ -24,6 +24,14 @@ from typing import Any, Dict, Set
 
 from fastapi import WebSocket
 
+from app.core.observability.metrics import (
+    record_ws_connect,
+    record_ws_disconnect,
+    record_ws_error,
+    record_ws_message,
+    set_active_websockets,
+)
+
 logger = logging.getLogger(__name__)
 
 WS_INSTANCE_ID = uuid.uuid4().hex[:8]
@@ -34,11 +42,26 @@ ROOM_PREFIX_SECTION = "section:"
 ROOM_PREFIX_ATTENDANCE = "attendance:"
 ROOM_PREFIX_USER = "user:"
 ROOM_PREFIX_FACULTY = "faculty:"
+ROOM_PREFIX_BOARD = "board:"
+
+
+def _room_type(room_id: str) -> str:
+    if room_id.startswith("board:"):
+        return "board"
+    if room_id.startswith("attendance:"):
+        return "attendance"
+    if room_id.startswith("section:"):
+        return "section"
+    if room_id.startswith("faculty:"):
+        return "faculty"
+    if room_id.startswith("user:"):
+        return "user"
+    return "unknown"
 
 
 class ConnectionManager:
     """
-    Manages WebSocket connections with 4 room types + global channel.
+    Manages WebSocket connections with 5 room types + global channel.
     """
 
     def __init__(self):
@@ -48,10 +71,12 @@ class ConnectionManager:
         self._backplane_task: asyncio.Task | None = None
         self._heartbeat_task: asyncio.Task | None = None
 
-    async def connect(self, websocket: WebSocket):
+    async def connect(self, websocket: WebSocket, room_type: str = "unknown"):
         """Accept a WebSocket connection and track it."""
         await websocket.accept()
         self.active_sockets.add(websocket)
+        set_active_websockets(len(self.active_sockets), len(self.rooms))
+        record_ws_connect(room_type)
         logger.info("WS CONNECT")
 
     def join_room(self, websocket: WebSocket, room_id: str):
@@ -75,10 +100,12 @@ class ConnectionManager:
             self.global_channels[channel].add(websocket)
             logger.debug("Socket joined global channel: %s", channel)
 
-    def disconnect(self, websocket: WebSocket):
+    def disconnect(self, websocket: WebSocket, room_type: str = "unknown"):
         """Remove socket from all rooms, channels, and tracking."""
         if websocket in self.active_sockets:
             self.active_sockets.remove(websocket)
+            set_active_websockets(len(self.active_sockets), len(self.rooms))
+        record_ws_disconnect(room_type)
         logger.info("WS DISCONNECT")
 
         for room_id, sockets in list(self.rooms.items()):
@@ -93,7 +120,10 @@ class ConnectionManager:
 
     async def broadcast_to_room(self, room_id: str, message: Any):
         """
-        Publish a message to a room via Redis backplane, falling back to local.
+        Publish a message to a room via Redis backplane AND local broadcast.
+
+        Always delivers locally to avoid depending on the Redis backplane listener
+        (which only runs in the main server process).
         """
         payload = message if isinstance(message, str) else json.dumps(message)
 
@@ -105,14 +135,13 @@ class ConnectionManager:
                     f"{ROOM_PUBSUB_PREFIX}{room_id}",
                     payload,
                 )
-                return
         except Exception:
             logger.debug("Redis backplane unavailable, falling back to local broadcast")
 
         await self._local_broadcast_to_room(room_id, payload)
 
     async def broadcast_to_global(self, channel: str, message: Any):
-        """Publish to a global channel via Redis backplane."""
+        """Publish to a global channel via Redis backplane AND local broadcast."""
         payload = message if isinstance(message, str) else json.dumps(message)
 
         try:
@@ -123,7 +152,6 @@ class ConnectionManager:
                     f"{GLOBAL_PUBSUB_PREFIX}{channel}",
                     payload,
                 )
-                return
         except Exception:
             logger.debug("Redis backplane unavailable, falling back to local broadcast")
 
@@ -145,17 +173,58 @@ class ConnectionManager:
         """Broadcast to a faculty room (private faculty notification)."""
         await self.broadcast_to_room(f"{ROOM_PREFIX_FACULTY}{faculty_id}", message)
 
+    def get_board_subscriber_count(self, board_id: str) -> int:
+        """Return the number of local WebSocket subscribers in a board room."""
+        room_id = f"{ROOM_PREFIX_BOARD}{board_id}"
+        if room_id not in self.rooms:
+            return 0
+        return len(self.rooms[room_id])
+
+    async def broadcast_to_board(self, board_id: str, message: Any) -> dict:
+        """Broadcast to a SmartBoard room (private board notification).
+
+        Always publishes to the Redis backplane so other Cloud Run instances
+        can deliver the message to boards connected there.  Locally delivers
+        to any subscribers on this instance as well.
+
+        Returns delivery status dict:
+          - subscriber_count: local WS connections the message was sent to
+          - method: 'redis_backplane' | 'local' | 'no_subscribers'
+        """
+        room_id = f"{ROOM_PREFIX_BOARD}{board_id}"
+        subscriber_count = self.get_board_subscriber_count(board_id)
+        payload = message if isinstance(message, str) else json.dumps(message)
+
+        # Always publish to Redis backplane so other instances can deliver
+        try:
+            from app.core.redis import redis_client
+
+            if redis_client:
+                await redis_client.publish(f"{ROOM_PUBSUB_PREFIX}{room_id}", payload)
+        except Exception:
+            logger.debug("Redis backplane unavailable, falling back to local broadcast")
+
+        # Also deliver locally if we have subscribers on this instance
+        if subscriber_count > 0:
+            await self._local_broadcast_to_room(room_id, payload)
+
+        method = "redis_backplane" if subscriber_count > 0 else "no_subscribers"
+        return {"subscriber_count": subscriber_count, "method": method}
+
     async def _local_broadcast_to_room(self, room_id: str, payload: str) -> None:
         """Send payload to all local WebSocket connections in a room."""
         if room_id not in self.rooms:
             return
 
+        rtype = _room_type(room_id)
         dead_sockets = set()
         for socket in self.rooms[room_id]:
             try:
                 await socket.send_text(payload)
+                record_ws_message(rtype)
             except Exception:
                 dead_sockets.add(socket)
+                record_ws_error(rtype)
 
         for socket in dead_sockets:
             self.disconnect(socket)
@@ -169,8 +238,10 @@ class ConnectionManager:
         for socket in self.global_channels[channel]:
             try:
                 await socket.send_text(payload)
+                record_ws_message("global")
             except Exception:
                 dead_sockets.add(socket)
+                record_ws_error("global")
 
         for socket in dead_sockets:
             self.disconnect(socket)
@@ -228,6 +299,7 @@ class ConnectionManager:
 async def _redis_backplane_listener(manager: ConnectionManager) -> None:
     """Background daemon: subscribe to ws:room:* and ws:global:* and re-broadcast locally."""
     import redis.asyncio as aioredis
+
     from app.core.config import settings
 
     backoff = 1
@@ -250,7 +322,9 @@ async def _redis_backplane_listener(manager: ConnectionManager) -> None:
             await pubsub.psubscribe(f"{GLOBAL_PUBSUB_PREFIX}*")
             logger.info(
                 "Redis backplane listener: subscribed to %s* and %s* (%s)",
-                ROOM_PUBSUB_PREFIX, GLOBAL_PUBSUB_PREFIX, WS_INSTANCE_ID,
+                ROOM_PUBSUB_PREFIX,
+                GLOBAL_PUBSUB_PREFIX,
+                WS_INSTANCE_ID,
             )
             backoff = 1
             async for message in pubsub.listen():
@@ -263,10 +337,10 @@ async def _redis_backplane_listener(manager: ConnectionManager) -> None:
                     payload = payload.decode()
 
                 if channel.startswith(ROOM_PUBSUB_PREFIX):
-                    room_id = channel[len(ROOM_PUBSUB_PREFIX):]
+                    room_id = channel[len(ROOM_PUBSUB_PREFIX) :]
                     await manager._local_broadcast_to_room(room_id, payload)
                 elif channel.startswith(GLOBAL_PUBSUB_PREFIX):
-                    global_ch = channel[len(GLOBAL_PUBSUB_PREFIX):]
+                    global_ch = channel[len(GLOBAL_PUBSUB_PREFIX) :]
                     await manager._local_broadcast_to_global(global_ch, payload)
         except asyncio.CancelledError:
             logger.debug("Redis backplane listener: cancelled (%s)", WS_INSTANCE_ID)
@@ -278,7 +352,9 @@ async def _redis_backplane_listener(manager: ConnectionManager) -> None:
         except Exception as e:
             logger.warning(
                 "Redis backplane listener: (%s) reconnecting in %ds: %s",
-                WS_INSTANCE_ID, backoff, e,
+                WS_INSTANCE_ID,
+                backoff,
+                e,
             )
             if pubsub:
                 try:

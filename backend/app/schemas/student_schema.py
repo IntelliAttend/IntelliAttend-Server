@@ -8,7 +8,7 @@ from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
 class StudentProfile(BaseModel):
     """
     Unified Student Profile Schema
-    Ensures consistent data mapping from Firestore to Mobile App
+    Ensures consistent data mapping from PostgreSQL to Mobile App
     """
 
     student_id: str = Field(..., alias="roll_number")
@@ -70,14 +70,6 @@ class TimetableResponse(BaseModel):
     timetable: StudentTimetableResponse
 
 
-class RoomData(BaseModel):
-    """Room sensor configuration for student app"""
-
-    latitude: float
-    longitude: float
-    geofence_radius: int
-
-
 class DeviceRegistrationRequest(BaseModel):
     """Request schema for GPay-style device binding"""
 
@@ -101,22 +93,11 @@ class DeviceInfo(BaseModel):
     firebase_fid: str | None = None
 
 
-class GPSData(BaseModel):
-    latitude: float
-    longitude: float
-    accuracy: float
-
-
-class LocationData(BaseModel):
-    gps: GPSData | None = None
-
-
 class AttendanceSubmissionRequest(BaseModel):
     """Request for marking attendance via QR scan (Legacy/Internal)"""
 
     session_id: str
     qr_token: str
-    location_data: LocationData
     device_info: DeviceInfo
     is_offline: bool = False
 

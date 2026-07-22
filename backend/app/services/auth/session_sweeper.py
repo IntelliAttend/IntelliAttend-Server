@@ -34,7 +34,6 @@ GRACE_AFTER_END_MINUTES = 10  # grace period after timetable end_time
 
 
 class SessionSweeper:
-
     @staticmethod
     async def run_forever():
         """Main loop — runs sweeps at SCAN_INTERVAL_SECONDS."""
@@ -84,7 +83,14 @@ class SessionSweeper:
         Tries all known timestamp fields set by different session creation paths.
         Returns the parsed datetime or None if no timestamp found.
         """
-        for field in ("activated_at", "ignited_at", "scheduled_at", "preflighted_at", "server_time", "created_at"):
+        for field in (
+            "activated_at",
+            "ignited_at",
+            "scheduled_at",
+            "preflighted_at",
+            "server_time",
+            "created_at",
+        ):
             raw = data.get(field)
             if raw:
                 try:

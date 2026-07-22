@@ -8,11 +8,13 @@ router = APIRouter(prefix="/v2/admin/subjects", tags=["Admin: Subjects"])
 
 @router.get("")
 async def list_subjects(
-    ctx: ClearanceContext = Depends(verify_clearance_axis(
-        required_axis=["academic", "infra"],
-        required_scopes=["timetable:read"],
-        min_clearance=1,
-    )),
+    ctx: ClearanceContext = Depends(
+        verify_clearance_axis(
+            required_axis=["academic", "infra"],
+            required_scopes=["timetable:read"],
+            min_clearance=1,
+        )
+    ),
 ):
     return await SubjectService.list_subjects()
 
@@ -20,11 +22,13 @@ async def list_subjects(
 @router.get("/{code}")
 async def get_subject(
     code: str,
-    ctx: ClearanceContext = Depends(verify_clearance_axis(
-        required_axis=["academic", "infra"],
-        required_scopes=["timetable:read"],
-        min_clearance=1,
-    )),
+    ctx: ClearanceContext = Depends(
+        verify_clearance_axis(
+            required_axis=["academic", "infra"],
+            required_scopes=["timetable:read"],
+            min_clearance=1,
+        )
+    ),
 ):
     result = await SubjectService.get_subject(code)
     if not result:
@@ -36,11 +40,13 @@ async def get_subject(
 async def update_subject(
     code: str,
     body: dict,
-    ctx: ClearanceContext = Depends(verify_clearance_axis(
-        required_axis=["academic", "infra"],
-        required_scopes=["timetable:write"],
-        min_clearance=2,
-    )),
+    ctx: ClearanceContext = Depends(
+        verify_clearance_axis(
+            required_axis=["academic", "infra"],
+            required_scopes=["timetable:write"],
+            min_clearance=2,
+        )
+    ),
 ):
     try:
         await SubjectService.update_subject(code, body)
@@ -54,11 +60,13 @@ async def update_subject(
 @router.delete("/{code}")
 async def delete_subject(
     code: str,
-    ctx: ClearanceContext = Depends(verify_clearance_axis(
-        required_axis=["academic", "infra"],
-        required_scopes=["timetable:write"],
-        min_clearance=2,
-    )),
+    ctx: ClearanceContext = Depends(
+        verify_clearance_axis(
+            required_axis=["academic", "infra"],
+            required_scopes=["timetable:write"],
+            min_clearance=2,
+        )
+    ),
 ):
     try:
         await SubjectService.delete_subject(code)

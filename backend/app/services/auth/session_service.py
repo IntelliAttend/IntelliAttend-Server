@@ -33,7 +33,11 @@ class SessionService:
     session_repo is only for historical data and end-of-class archival.
     """
 
-    def __init__(self, session_repo: SessionRepository = None, active_session_repo: ActiveSessionRepository = None):
+    def __init__(
+        self,
+        session_repo: SessionRepository = None,
+        active_session_repo: ActiveSessionRepository = None,
+    ):
         self.session_repo = session_repo or SessionRepository()
         self.active_session_repo = active_session_repo or ActiveSessionRepository()
 
@@ -96,7 +100,11 @@ class SessionService:
         expires_at = now + timedelta(seconds=settings.OTP_EXPIRY_SECONDS)
 
         # and also persist to sessions collection (archival copy with merge)
-        otp_update = {"otp": otp, "otp_expires_at": expires_at, "otp_updated_at": datetime.now(UTC).isoformat()}
+        otp_update = {
+            "otp": otp,
+            "otp_expires_at": expires_at,
+            "otp_updated_at": datetime.now(UTC).isoformat(),
+        }
         try:
             await self.active_session_repo.update(session_id, otp_update)
         except Exception as e:
@@ -122,9 +130,7 @@ class SessionService:
         """
         from app.services.board.smartboard_service import SmartBoardService
 
-        session = await self.active_session_repo.find_one(
-            room_id=room_id, status="active"
-        )
+        session = await self.active_session_repo.find_one(room_id=room_id, status="active")
         if not session:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
@@ -135,7 +141,10 @@ class SessionService:
             if not await SmartBoardService.verify_device_binding(room_id, board_id):
                 raise HTTPException(
                     status_code=status.HTTP_403_FORBIDDEN,
-                    detail={"error_code": "UNAUTHORIZED_HARDWARE", "message": "Device not authorized for this room"},
+                    detail={
+                        "error_code": "UNAUTHORIZED_HARDWARE",
+                        "message": "Device not authorized for this room",
+                    },
                 )
 
         # 2. Query for active sessions in this room from ActiveSessions
@@ -164,6 +173,7 @@ class SessionService:
         )
 
         from app.core.config import settings
+
         ws_url = f"{settings.WS_BASE_URL}/ws/board?session_id={session_id}&token={access_token}"
 
         return {
@@ -248,22 +258,11 @@ class SessionService:
 
         await ActiveSessionsService.end_active_session(session_id, completion_status="ended")
 
-        # Final reconciliation pass for any remaining orphaned scans
-        try:
-            from app.services.attendance.pending_scans_service import PendingScansService
-
-            pending_service = PendingScansService()
-            reconciled = await pending_service.reconcile_session(session_id)
-            if reconciled > 0:
-                logger.info(
-                    "Reconciled %d orphaned scans on session end %s", reconciled, session_id
-                )
-        except Exception as e:
-            logger.warning("Failed to reconcile pending scans on session end: %s", e)
-
         return {"success": True, "message": "Session ended"}
 
-    async def update_session_status(self, session_id: str, status: str, device_info: dict | None = None):
+    async def update_session_status(
+        self, session_id: str, status: str, device_info: dict | None = None
+    ):
         """Update session status (active/paused/ended).
 
         Live sessions are read from ActiveSessions.
@@ -273,9 +272,7 @@ class SessionService:
 
         session = await self.active_session_repo.get_live_session(session_id)
         if not session:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND, detail="Session not found"
-            )
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Session not found")
 
         if status not in ("active", "paused", "ended"):
             raise HTTPException(
@@ -285,7 +282,9 @@ class SessionService:
 
         # Guard: verify legal state transition
         current_normalized = SessionStatus.normalize(
-            session.status if hasattr(session, "status") else getattr(session, "get", lambda _: None)("status")
+            session.status
+            if hasattr(session, "status")
+            else getattr(session, "get", lambda _: None)("status")
         )
         target_normalized = SessionStatus.normalize(status)
         SessionStatus.assert_can_transition(current_normalized, target_normalized)
@@ -294,20 +293,22 @@ class SessionService:
 
         if status == "ended":
             try:
-                await ActiveSessionsService.end_active_session(session_id, completion_status="ended")
+                await ActiveSessionsService.end_active_session(
+                    session_id, completion_status="ended"
+                )
             except Exception as e:
                 logger.warning("Failed to end ActiveSession: %s", e)
 
         return {"success": True, "message": f"Session status updated to {status}", "status": status}
 
-    async def generate_rescue_seed(self, session_id: str, seed: str, device_info: dict | None = None):
+    async def generate_rescue_seed(
+        self, session_id: str, seed: str, device_info: dict | None = None
+    ):
         """Generate and store a rescue seed for faculty device recovery"""
 
         session = await self.active_session_repo.get_live_session(session_id)
         if not session:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND, detail="Session not found"
-            )
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Session not found")
 
         if session.get("status") != "active":
             raise HTTPException(
@@ -448,7 +449,10 @@ class SessionService:
             )
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
-                detail={"error_code": "ENROLLMENT_MISMATCH", "message": "You are not enrolled in this section"},
+                detail={
+                    "error_code": "ENROLLMENT_MISMATCH",
+                    "message": "You are not enrolled in this section",
+                },
             )
 
         return True

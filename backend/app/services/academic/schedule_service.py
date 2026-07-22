@@ -13,7 +13,6 @@ from zoneinfo import ZoneInfo
 
 from fastapi import HTTPException, status
 
-
 logger = logging.getLogger(__name__)
 
 
@@ -62,9 +61,109 @@ class ScheduleService:
     async def get_faculty_schedule(faculty_id: str, date: str = None):
         """
         Get faculty schedule for a specific date with Dynamic Overrides and Configurable Windows.
-        Uses timetable_assignments (new schema) with legacy fallback.
+        Queries timetable_slots directly from PostgreSQL.
         """
-        raise NotImplementedError("PostgreSQL migration pending")
+        from zoneinfo import ZoneInfo
+        from app.core.database import get_session_factory
+        from app.models.enrollment import TimetableSlot, TimetableOverride
+        from app.models.department import Course, Section, Room
+        from app.models.user import User
+        from sqlalchemy import select
+
+        now = datetime.now(ZoneInfo("Asia/Kolkata"))
+        target_date = now.date()
+        day_of_week = now.isoweekday()  # 1=Mon..7=Sun
+
+        if date:
+            from datetime import date as date_type
+
+            target_date = date_type.fromisoformat(date)
+            day_of_week = target_date.isoweekday()
+
+        factory = get_session_factory()
+        async with factory() as session:
+            # Fetch all timetable slots for this faculty on this day
+            stmt = (
+                select(
+                    TimetableSlot,
+                    Course.name,
+                    Course.short_name,
+                    Section.name,
+                    Room.room_number,
+                    User.name,
+                )
+                .join(Course, TimetableSlot.course_code == Course.code)
+                .join(Section, TimetableSlot.section_id == Section.id)
+                .outerjoin(Room, TimetableSlot.room_id == Room.id)
+                .join(User, TimetableSlot.faculty_id == User.id)
+                .where(
+                    TimetableSlot.faculty_id == faculty_id,
+                    TimetableSlot.day_of_week == day_of_week,
+                )
+                .order_by(TimetableSlot.start_time)
+            )
+            result = await session.execute(stmt)
+            rows = result.all()
+
+            # Check for overrides on this date
+            override_stmt = select(TimetableOverride).where(
+                TimetableOverride.date == target_date,
+            )
+            override_result = await session.execute(override_stmt)
+            overrides = {o.slot_id: o for o in override_result.scalars().all()}
+
+            current_time = now.strftime("%H:%M:%S")
+            classes = []
+
+            for slot, course_name, short_name, section_name, room_number, faculty_name in rows:
+                # Check if this slot has an override
+                override = overrides.get(slot.id)
+
+                # If override exists and it's for a different faculty, skip this slot
+                # (the substitute faculty will see it in their schedule)
+                if override and override.faculty_id != faculty_id:
+                    continue
+
+                slot_start = (
+                    slot.start_time.strftime("%H:%M")
+                    if hasattr(slot.start_time, "strftime")
+                    else str(slot.start_time)[:5]
+                )
+                slot_end = (
+                    slot.end_time.strftime("%H:%M")
+                    if hasattr(slot.end_time, "strftime")
+                    else str(slot.end_time)[:5]
+                )
+
+                status_val = ScheduleService._calculate_status(
+                    slot_start, slot_end, current_time[:5]
+                )
+
+                classes.append(
+                    {
+                        "slot_id": str(slot.id),
+                        "course_code": slot.course_code,
+                        "subject_name": course_name,
+                        "subject_short_name": short_name,
+                        "section_id": slot.section_id,
+                        "section_name": section_name,
+                        "room_id": slot.room_id,
+                        "room_number": room_number or "",
+                        "start_time": slot_start,
+                        "end_time": slot_end,
+                        "status": status_val,
+                        "faculty_id": faculty_id,
+                        "faculty_name": faculty_name,
+                        "slot_type": slot.slot_type,
+                    }
+                )
+
+            return {
+                "faculty_id": faculty_id,
+                "date": target_date.isoformat(),
+                "day_of_week": day_of_week,
+                "classes": classes,
+            }
 
     @staticmethod
     async def validate_session_start(faculty_id: str, slot_id: str) -> dict:
@@ -83,21 +182,45 @@ class ScheduleService:
             slot_data = assignment
             slot_data["id"] = slot_id
         else:
-            from app.core.config import settings
-            if not settings.LEGACY_FALLBACK_ENABLED:
-                raise HTTPException(
-                    status_code=status.HTTP_404_NOT_FOUND,
-                    detail="Schedule slot not found.",
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Schedule slot not found.",
+            )
+
+        # Check for date-specific overrides (today)
+        from sqlalchemy import select
+        from app.models.enrollment import TimetableOverride
+        from app.models.user import User
+        from app.core.database import get_session_factory
+        from zoneinfo import ZoneInfo
+
+        try:
+            target_date = datetime.now(ZoneInfo("Asia/Kolkata"))
+            today = target_date.date()
+            factory = get_session_factory()
+            async with factory() as session:
+                override_stmt = (
+                    select(TimetableOverride, User.name, User.email)
+                    .join(User, TimetableOverride.faculty_id == User.id)
+                    .where(TimetableOverride.slot_id == int(slot_id))
+                    .where(TimetableOverride.date == today)
+                    .limit(1)
                 )
-            slot_ref = db.collection("timetable_slots").document(slot_id)
-            slot_doc = await slot_ref.get()
-            if not slot_doc.exists:
-                raise HTTPException(
-                    status_code=status.HTTP_404_NOT_FOUND,
-                    detail="Schedule slot not found in database.",
-                )
-            slot_data = slot_doc.to_dict()
-            slot_data["id"] = slot_doc.id
+                o_result = await session.execute(override_stmt)
+                o_row = o_result.one_or_none()
+                if o_row:
+                    slot_data["faculty_id"] = o_row[0].faculty_id
+                    slot_data["faculty_emails"] = [o_row[2]] if o_row[2] else []
+                    slot_data["faculty_name"] = o_row[1] or ""
+                    if o_row[0].room_id:
+                        slot_data["classroom_id"] = o_row[0].room_id
+                    logger.info(
+                        "Applied ad-hoc faculty override for slot %s today: %s",
+                        slot_id,
+                        slot_data["faculty_id"],
+                    )
+        except Exception as e:
+            logger.warning("Failed to check timetable overrides for slot %s: %s", slot_id, e)
 
         # 2. Verify Faculty Authorization (Email array)
         if faculty_id not in slot_data.get("faculty_emails", []):
@@ -108,17 +231,34 @@ class ScheduleService:
                 )
 
         # 3. Check for existing ACTIVE session for this slot
-        existing_query = (
-            db.collection("sessions")
-            .where(filter=FieldFilter("slot_id", "==", slot_id))
-            .where(filter=FieldFilter("status", "==", "active"))
-            .limit(1)
-        )
-        existing_stream = existing_query.stream()
-        async for doc in existing_stream:
-            data = doc.to_dict()
-            data["id"] = doc.id
-            return {"existing_session": data, "slot_data": slot_data}
+        try:
+            from app.core.database import get_session_factory
+            from sqlalchemy import select
+            from app.models.attendance_session import AttendanceSession
+
+            factory = get_session_factory()
+            async with factory() as session:
+                stmt = (
+                    select(AttendanceSession)
+                    .where(AttendanceSession.slot_id == int(slot_id))
+                    .where(AttendanceSession.status == "active")
+                    .limit(1)
+                )
+                result = await session.execute(stmt)
+                existing = result.scalar_one_or_none()
+                if existing:
+                    return {
+                        "existing_session": {
+                            "id": existing.id,
+                            "status": existing.status,
+                            "faculty_id": existing.faculty_id,
+                            "room_id": existing.room_id,
+                            "section_id": existing.section_id,
+                        },
+                        "slot_data": slot_data,
+                    }
+        except Exception as e:
+            logger.warning("Failed to check existing session for slot %s: %s", slot_id, e)
 
         # 4. Verify Day of Week
         target_date = datetime.now(ZoneInfo("Asia/Kolkata"))
@@ -143,10 +283,9 @@ class ScheduleService:
         if not slot_start and assignment:
             # Try resolving from slot_definitions
             from app.services.academic.slot_definition_service import SlotDefinitionService
+
             defs = await SlotDefinitionService.get_definitions(tenant_id)
-            slot_def = SlotDefinitionService.resolve_slot(
-                assignment.get("slot_id", ""), defs or {}
-            )
+            slot_def = SlotDefinitionService.resolve_slot(assignment.get("slot_id", ""), defs or {})
             if slot_def:
                 slot_start = slot_def.get("start", "")
 
@@ -185,8 +324,8 @@ class ScheduleService:
 
     @staticmethod
     async def get_master_timetable():
-        from app.core.redis import redis_client
         from app.core.json_serializer import safe_json_dumps
+        from app.core.redis import redis_client
 
         # Try to get from Redis first
         if redis_client:
@@ -206,32 +345,25 @@ class ScheduleService:
                 defs = await SlotDefinitionService.get_definitions()
                 if defs:
                     for a in assignments:
-                        slot_def = SlotDefinitionService.resolve_slot(
-                            a.get("slot_id", ""), defs
-                        )
+                        slot_def = SlotDefinitionService.resolve_slot(a.get("slot_id", ""), defs)
                         if slot_def:
                             a["start_time"] = slot_def.get("start", "")
                             a["end_time"] = slot_def.get("end", "")
-                
+
                 # Cache the master timetable in Redis for 1 hour
                 if redis_client:
                     try:
-                        await redis_client.set("timetable:master", safe_json_dumps(assignments), ex=3600)
+                        await redis_client.set(
+                            "timetable:master", safe_json_dumps(assignments), ex=3600
+                        )
                     except Exception as e:
                         logger.error("Redis write error in get_master_timetable: %s", e)
                 return assignments
         except Exception as e:
             logger.debug("New schema master timetable failed: %s", e)
 
-        # Legacy fallback
-        from app.core.config import settings
-        if not settings.LEGACY_FALLBACK_ENABLED:
-            return []
-        docs = db.collection("timetable_slots").stream()
-        slots = []
-        async for doc in docs:
-            slots.append({"id": doc.id, **doc.to_dict()})
-        return slots
+        # Legacy fallback removed — use PG timetable_assignments
+        return []
 
 
 async def _build_weekly_from_raw(raw: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -255,9 +387,7 @@ async def _build_weekly_from_raw(raw: list[dict[str, Any]]) -> list[dict[str, An
 
     results = await asyncio.gather(*tasks, return_exceptions=True)
     lookup = {}
-    for doc_id, r in zip(
-        list(subject_ids) + list(section_ids) + list(classroom_ids), results
-    ):
+    for doc_id, r in zip(list(subject_ids) + list(section_ids) + list(classroom_ids), results):
         if isinstance(r, Exception) or r is None:
             continue
         lookup[doc_id] = r
@@ -272,20 +402,22 @@ async def _build_weekly_from_raw(raw: list[dict[str, Any]]) -> list[dict[str, An
         sub = lookup.get(s.get("subject_id", ""), {})
         sec = lookup.get(s.get("section_id", ""), {})
         cls_room = lookup.get(s.get("classroom_id", ""), {})
-        grouped[day].append({
-            "slot_id": s.get("id") or s.get("slot_id", ""),
-            "subject_id": s.get("subject_id", ""),
-            "subject_name": sub.get("subject_name") or sub.get("name", "Unknown"),
-            "subject_code": sub.get("subject_code", ""),
-            "section_id": s.get("section_id", ""),
-            "section_name": sec.get("section_name", "Unknown"),
-            "classroom_id": s.get("classroom_id", ""),
-            "room_number": cls_room.get("room_number", ""),
-            "start_time": s.get("start_time", ""),
-            "end_time": s.get("end_time", ""),
-            "status": "upcoming",
-            "can_start": False,
-        })
+        grouped[day].append(
+            {
+                "slot_id": s.get("id") or s.get("slot_id", ""),
+                "subject_id": s.get("subject_id", ""),
+                "subject_name": sub.get("subject_name") or sub.get("name", "Unknown"),
+                "subject_code": sub.get("subject_code", ""),
+                "section_id": s.get("section_id", ""),
+                "section_name": sec.get("section_name", "Unknown"),
+                "classroom_id": s.get("classroom_id", ""),
+                "room_number": cls_room.get("room_number", ""),
+                "start_time": s.get("start_time", ""),
+                "end_time": s.get("end_time", ""),
+                "status": "upcoming",
+                "can_start": False,
+            }
+        )
 
     weekly = []
     for day in days_order:
@@ -294,4 +426,3 @@ async def _build_weekly_from_raw(raw: list[dict[str, Any]]) -> list[dict[str, An
             weekly.append({"day": day, "classes": grouped[day]})
 
     return weekly
-

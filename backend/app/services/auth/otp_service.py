@@ -5,9 +5,9 @@ Zero Firestore cost. Auto-expires via TTL.
 
 import json
 import logging
-from datetime import datetime
 import secrets
 import string
+from datetime import datetime
 
 from app.core import redis as redis_module
 from app.utils.email_utils import send_otp_email
@@ -30,7 +30,7 @@ class OTPService:
 
     @staticmethod
     async def generate_otp(user_id: str, email: str, purpose: str = "password_reset") -> str:
-        otp = "".join(secrets.choice(string.digits) for _ in range(6))
+        otp = "".join(secrets.choice(string.digits) for _ in range(4))
 
         redis_key = f"{OTPService.REDIS_PREFIX}{purpose}:{user_id}"
         payload = json.dumps({"otp": otp, "attempts": 0})
@@ -47,14 +47,16 @@ class OTPService:
         subject = subject_map.get(purpose, "IntelliAttend - Security PIN")
 
         import asyncio
+
         asyncio.create_task(send_otp_email(email, otp, subject))
 
         logger.info("OTP generated for %s (%s, purpose=%s)", user_id, email, purpose)
         return otp
 
     @staticmethod
-    async def verify_otp(user_id: str, otp: str, purpose: str = "password_reset",
-                         consume: bool = True) -> bool:
+    async def verify_otp(
+        user_id: str, otp: str, purpose: str = "password_reset", consume: bool = True
+    ) -> bool:
         redis_key = f"{OTPService.REDIS_PREFIX}{purpose}:{user_id}"
         client = OTPService._get_client()
         raw = await client.get(redis_key)

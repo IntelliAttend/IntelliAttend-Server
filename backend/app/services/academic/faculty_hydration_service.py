@@ -21,15 +21,19 @@ from app.services.common.hydration_base import (
 logger = logging.getLogger(__name__)
 
 DAY_NAMES = {
-    1: "monday", 2: "tuesday", 3: "wednesday",
-    4: "thursday", 5: "friday", 6: "saturday", 7: "sunday",
+    1: "monday",
+    2: "tuesday",
+    3: "wednesday",
+    4: "thursday",
+    5: "friday",
+    6: "saturday",
+    7: "sunday",
 }
 
 CACHE_ROLE = "faculty"
 
 
 class FacultyHydrationService:
-
     @staticmethod
     async def get_hydration_data(faculty_id: str) -> dict[str, Any]:
         cached = await get_cached(f"{CACHE_ROLE}:{faculty_id}")
@@ -101,6 +105,8 @@ class FacultyHydrationService:
                     Section.academic_year,
                     Section.semester,
                     Course.name.label("course_name"),
+                    Course.short_name,
+                    Course.regulation_code,
                 )
                 .join(Section, TimetableSlot.section_id == Section.id)
                 .join(Course, TimetableSlot.course_code == Course.code)
@@ -117,14 +123,18 @@ class FacultyHydrationService:
                 if key in seen:
                     continue
                 seen.add(key)
-                cohorts.append({
-                    "section_id": row.section_id,
-                    "section_name": row.section_name,
-                    "course_code": row.course_code,
-                    "course_name": row.course_name,
-                    "academic_year": row.academic_year,
-                    "semester": row.semester,
-                })
+                cohorts.append(
+                    {
+                        "section_id": row.section_id,
+                        "section_name": row.section_name,
+                        "course_code": row.course_code,
+                        "course_name": row.course_name,
+                        "short_name": row.short_name or "NA",
+                        "regulation_code": row.regulation_code,
+                        "academic_year": row.academic_year,
+                        "semester": row.semester,
+                    }
+                )
             return cohorts
 
     @staticmethod
@@ -201,11 +211,13 @@ class FacultyHydrationService:
                 key = f"{row.section_id}_{row.course_code}"
                 if key not in rosters:
                     rosters[key] = []
-                rosters[key].append({
-                    "student_id": row.student_id,
-                    "name": row.name,
-                    "roll_number": row.roll_number,
-                })
+                rosters[key].append(
+                    {
+                        "student_id": row.student_id,
+                        "name": row.name,
+                        "roll_number": row.roll_number,
+                    }
+                )
 
             for key in cohort_keys:
                 rosters.setdefault(key, [])
@@ -213,10 +225,17 @@ class FacultyHydrationService:
         return rosters
 
     @staticmethod
-    def _build_schedule_flat_list(schedule: dict[str, list[dict[str, Any]]]) -> list[dict[str, Any]]:
+    def _build_schedule_flat_list(
+        schedule: dict[str, list[dict[str, Any]]],
+    ) -> list[dict[str, Any]]:
         day_to_int = {
-            "monday": 1, "tuesday": 2, "wednesday": 3,
-            "thursday": 4, "friday": 5, "saturday": 6, "sunday": 7,
+            "monday": 1,
+            "tuesday": 2,
+            "wednesday": 3,
+            "thursday": 4,
+            "friday": 5,
+            "saturday": 6,
+            "sunday": 7,
         }
         flat: list[dict[str, Any]] = []
         for day_name, slots in schedule.items():
@@ -224,7 +243,9 @@ class FacultyHydrationService:
             for slot in slots:
                 slot_copy = dict(slot)
                 slot_copy["id"] = slot_copy.get("slot_id", "")
-                slot_copy["subject_name"] = slot_copy.get("course_name", slot_copy.get("course_code", ""))
+                slot_copy["subject_name"] = slot_copy.get(
+                    "course_name", slot_copy.get("course_code", "")
+                )
                 slot_copy["subject_code"] = slot_copy.get("course_code", "")
                 slot_copy["day_of_week"] = day_int
                 flat.append(slot_copy)

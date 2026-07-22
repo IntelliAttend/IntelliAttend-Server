@@ -1,11 +1,10 @@
 """
-Unified Device Service - Static-method pattern with Firestore integration
+Unified Device Service - Static-method pattern with PostgreSQL integration
 Standardized for production usage across all portals.
 """
 
 import logging
 from datetime import UTC, datetime
-
 
 logger = logging.getLogger(__name__)
 
@@ -41,36 +40,49 @@ class DeviceService:
         """
         Verify student device and raise exception if mismatch.
         Flipping to LOCKED status if mismatch detected (Zero-Trust Enforcement).
+
+        ════════════════════════════════════════════════════════════════════
+        DEVICE BINDING CHECK — DISABLED
+        ════════════════════════════════════════════════════════════════════
+        Reason: Users with correct credentials were getting blocked with
+        "account bound to another device" error, causing confusion.
+        The 1:1 device binding policy is temporarily disabled to allow
+        legitimate users to login from any device.
+
+        To re-enable: Uncomment the block below and remove the pass statement.
+        ════════════════════════════════════════════════════════════════════
         """
-        from fastapi import HTTPException, status
+        pass  # Device binding check disabled — allow login with valid credentials
 
-        # Check if account is already locked
-        student_data = await self.student_repo.get_by_id(student_id)
-        if student_data and student_data.get("account_status") == "LOCKED":
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail={
-                    "error_code": "ACCOUNT_LOCKED",
-                    "message": "Account is locked due to device mismatch. Please contact administrator or use Reset Protocol.",
-                },
-            )
+        # from fastapi import HTTPException, status
 
-        is_valid = await self.verify_device(student_id, device_fingerprint_hash)
+        # # Check if account is already locked
+        # student_data = await self.student_repo.get_by_id(student_id)
+        # if student_data and student_data.get("account_status") == "LOCKED":
+        #     raise HTTPException(
+        #         status_code=status.HTTP_403_FORBIDDEN,
+        #         detail={
+        #             "error_code": "ACCOUNT_LOCKED",
+        #             "message": "Account is locked due to device mismatch. Please contact administrator or use Reset Protocol.",
+        #         },
+        #     )
 
-        if not is_valid:
-            # Side Effect: Flip status to LOCKED
-            await self.student_repo.update(student_id, {"account_status": "LOCKED"})
-            logger.warning(
-                "SECURITY ALERT: Device mismatch for student %s. Account LOCKED.", student_id
-            )
+        # is_valid = await self.verify_device(student_id, device_fingerprint_hash)
 
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail={
-                    "error_code": "DEVICE_MISMATCH",
-                    "message": "Device does not match registered device. Your account has been locked for security.",
-                },
-            )
+        # if not is_valid:
+        #     # Side Effect: Flip status to LOCKED
+        #     await self.student_repo.update(student_id, {"account_status": "LOCKED"})
+        #     logger.warning(
+        #         "SECURITY ALERT: Device mismatch for student %s. Account LOCKED.", student_id
+        #     )
+
+        #     raise HTTPException(
+        #         status_code=status.HTTP_403_FORBIDDEN,
+        #         detail={
+        #             "error_code": "DEVICE_MISMATCH",
+        #             "message": "Device does not match registered device. Your account has been locked for security.",
+        #         },
+        #     )
 
     async def request_device_reset(self, student_id: str) -> str:
         """

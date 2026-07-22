@@ -1,8 +1,6 @@
 import logging
 from datetime import datetime
 
-
-
 logger = logging.getLogger(__name__)
 
 
@@ -34,8 +32,15 @@ class AuditService:
             details (dict): Structured details of the change (e.g., diffs).
             ip_address (str): IP address of the actor.
         """
-        logger.info("AUDIT: actor=%s action=%s resource=%s/%s details=%s ip=%s",
-                     actor_id, action_type, resource, resource_id, details, ip_address)
+        logger.info(
+            "AUDIT: actor=%s action=%s resource=%s/%s details=%s ip=%s",
+            actor_id,
+            action_type,
+            resource,
+            resource_id,
+            details,
+            ip_address,
+        )
 
     @staticmethod
     async def get_logs(limit: int = 100, actor_id: str = None, resource: str = None) -> list[dict]:

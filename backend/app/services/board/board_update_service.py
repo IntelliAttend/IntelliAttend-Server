@@ -1,0 +1,143 @@
+import json
+import logging
+import os
+import shutil
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Optional
+
+from sqlalchemy import select
+
+from app.core.database import get_session_factory
+from app.core.redis import redis_client
+from app.models.board_config import BoardConfig
+
+logger = logging.getLogger(__name__)
+
+UPDATE_DIR = Path("updates")
+STATIC_SMARTBOARD_DIR = Path(os.environ.get("SMARTBOARD_STATIC_DIR", "/app/static/smartboard"))
+LATEST_JSON = UPDATE_DIR / "latest.json"
+
+
+class BoardUpdateService:
+    @staticmethod
+    async def get_latest_manifest() -> Optional[dict]:
+        """Get the latest update manifest — DB is canonical, filesystem is fallback."""
+        try:
+            factory = get_session_factory()
+            async with factory() as session:
+                stmt = (
+                    select(BoardConfig)
+                    .where(
+                        BoardConfig.board_id.is_(None),
+                        BoardConfig.institution_id.is_(None),
+                        BoardConfig.force_update.isnot(None),
+                    )
+                    .order_by(BoardConfig.config_version.desc())
+                    .limit(1)
+                )
+                row = (await session.execute(stmt)).scalar_one_or_none()
+                if row and row.force_update:
+                    return row.force_update
+        except Exception as e:
+            logger.warning("Failed to read manifest from DB: %s", e)
+
+        if LATEST_JSON.exists():
+            try:
+                with open(LATEST_JSON, "r") as f:
+                    return json.load(f)
+            except Exception as e:
+                logger.error("Failed to read update manifest: %s", e)
+
+        return None
+
+    @staticmethod
+    async def upload_update(
+        version: str,
+        msi_content: bytes,
+        sha256: str,
+        release_notes: str = "",
+        commit_hash: str = "",
+        force: bool = True,
+        rollout_percentage: int = 100,
+    ) -> dict:
+        """Upload a new update version. Stores MSI on disk and manifest in DB."""
+        UPDATE_DIR.mkdir(exist_ok=True)
+
+        msi_filename = f"intelliattend_smartboard-{version}.msi"
+        msi_path = UPDATE_DIR / msi_filename
+        with open(msi_path, "wb") as f:
+            f.write(msi_content)
+
+        # Also copy to static/smartboard/ so the Admin Panel download page
+        # always serves the latest version.
+        try:
+            STATIC_SMARTBOARD_DIR.mkdir(parents=True, exist_ok=True)
+            static_path = STATIC_SMARTBOARD_DIR / msi_filename
+            shutil.copy2(msi_path, static_path)
+            logger.info("Copied MSI to %s", static_path)
+        except Exception as e:
+            logger.warning("Failed to copy MSI to static dir: %s", e)
+
+        now = datetime.now(UTC)
+        base_url = os.environ.get("SERVER_PUBLIC_URL", "https://api.intelliattend.app")
+        download_url = f"{base_url}/api/v1/board/download/latest"
+
+        manifest = {
+            "minimum_version": version,
+            "download_url": download_url,
+            "sha256": sha256,
+            "commit_hash": commit_hash,
+            "force": force,
+            "rollout_percentage": rollout_percentage,
+            "release_notes": release_notes,
+            "published_at": now.isoformat(),
+        }
+
+        from app.services.board.board_config_service import BoardConfigService
+
+        await BoardConfigService.set_force_update(
+            institution_id=None,
+            board_id=None,
+            update=manifest,
+        )
+
+        if redis_client:
+            try:
+                keys = await redis_client.keys("board:config:*")
+                if keys:
+                    await redis_client.delete(*keys)
+                    logger.info("Busted %d board config cache entries", len(keys))
+            except Exception as e:
+                logger.warning("Failed to bust Redis cache: %s", e)
+
+        with open(LATEST_JSON, "w") as f:
+            json.dump(manifest, f, indent=2)
+
+        logger.info("Update uploaded: v%s (sha256=%s)", version, sha256[:16])
+        return manifest
+
+    @staticmethod
+    async def get_update_file(filename: str) -> Optional[Path]:
+        """Get path to an uploaded MSI file."""
+        file_path = UPDATE_DIR / filename
+        if file_path.exists():
+            return file_path
+        return None
+
+    @staticmethod
+    async def list_versions() -> list[dict]:
+        """List all uploaded MSI versions on disk."""
+        if not UPDATE_DIR.exists():
+            return []
+
+        versions = []
+        for f in UPDATE_DIR.glob("*.msi"):
+            versions.append(
+                {
+                    "filename": f.name,
+                    "size": f.stat().st_size,
+                    "uploaded_at": datetime.fromtimestamp(f.stat().st_mtime, UTC).isoformat(),
+                }
+            )
+        return versions

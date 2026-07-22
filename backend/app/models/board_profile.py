@@ -1,6 +1,18 @@
-from sqlalchemy import BigInteger, Boolean, DateTime, Float, Integer, SmallInteger, String, JSON, ForeignKey
-from sqlalchemy.orm import Mapped, mapped_column, relationship
 from datetime import datetime, timezone
+
+from sqlalchemy import (
+    JSON,
+    BigInteger,
+    Boolean,
+    DateTime,
+    Float,
+    ForeignKey,
+    Integer,
+    SmallInteger,
+    String,
+)
+from sqlalchemy.orm import Mapped, mapped_column, relationship
+
 from app.models.base import Base
 
 
@@ -8,8 +20,12 @@ class BoardProfile(Base):
     __tablename__ = "board_profiles"
 
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
-    user_id: Mapped[str] = mapped_column(String(128), ForeignKey("users.id", ondelete="CASCADE"), unique=True, nullable=False)
-    room_id: Mapped[str] = mapped_column(String(50), ForeignKey("rooms.id", ondelete="SET NULL"), nullable=True)
+    user_id: Mapped[str] = mapped_column(
+        String(128), ForeignKey("users.id", ondelete="CASCADE"), unique=True, nullable=False
+    )
+    room_id: Mapped[str] = mapped_column(
+        String(50), ForeignKey("rooms.id", ondelete="SET NULL"), nullable=True
+    )
     device_name: Mapped[str] = mapped_column(String(150), nullable=True)
     hardware_fingerprint: Mapped[str] = mapped_column(String(255), nullable=True)
     status: Mapped[str] = mapped_column(String(20), nullable=False, default="active")
@@ -62,8 +78,12 @@ class BoardProfile(Base):
     network_latency_ms: Mapped[int | None] = mapped_column(Integer, nullable=True)
 
     deleted_at: Mapped[datetime] = mapped_column(nullable=True)
-    created_at: Mapped[datetime] = mapped_column(nullable=False, default=lambda: datetime.now(timezone.utc).replace(tzinfo=None))
-    updated_at: Mapped[datetime] = mapped_column(nullable=False, default=lambda: datetime.now(timezone.utc).replace(tzinfo=None))
+    created_at: Mapped[datetime] = mapped_column(
+        nullable=False, default=lambda: datetime.now(timezone.utc).replace(tzinfo=None)
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        nullable=False, default=lambda: datetime.now(timezone.utc).replace(tzinfo=None)
+    )
 
     user = relationship("User", back_populates="board_profile")
     room = relationship("Room", back_populates="boards")

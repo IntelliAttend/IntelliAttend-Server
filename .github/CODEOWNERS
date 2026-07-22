@@ -1,0 +1,12 @@
+# Default owners for everything in the repo
+* @BalaSeethaRamanjaneyulu
+
+# Backend
+/backend/ @BalaSeethaRamanjaneyulu
+
+# CI/CD
+/.github/ @BalaSeethaRamanjaneyulu
+
+# Docker
+Dockerfile* @BalaSeethaRamanjaneyulu
+docker-compose*.yml @BalaSeethaRamanjaneyulu

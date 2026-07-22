@@ -18,7 +18,6 @@ import logging
 import time
 from collections import defaultdict
 
-
 logger = logging.getLogger(__name__)
 
 ACCEPT_THRESHOLD = 0.75  # 75 % attendance floor
@@ -26,7 +25,6 @@ CONSECUTIVE_ABSENCE_WARNING = 3  # warn if ≥ 3 consecutive morning sessions ab
 
 
 class ReportGenerationService:
-
     @staticmethod
     async def generate_report(student_id: str) -> dict:
         """Generate the full attendance report for a student.
@@ -45,7 +43,11 @@ class ReportGenerationService:
                 "generated_at_ms": now_ms,
                 "horizon": {"subjects": []},
                 "offline_sync": {"present_count": 0, "pending_audit_count": 0, "records": []},
-                "behavioral": {"absent_by_slot": [], "absentee_rate": 0.0, "behavioral_insights": []},
+                "behavioral": {
+                    "absent_by_slot": [],
+                    "absentee_rate": 0.0,
+                    "behavioral_insights": [],
+                },
             }
 
         # 2. Fetch ALL sessions for the student's section
@@ -53,7 +55,9 @@ class ReportGenerationService:
         session_subject_map = {s["session_id"]: s for s in all_sessions}
 
         # 3. Fetch the student's attendance records
-        attendance_map = await _fetch_student_attendance(student_id, list(session_subject_map.keys()))
+        attendance_map = await _fetch_student_attendance(
+            student_id, list(session_subject_map.keys())
+        )
 
         # ── Horizon Aggregator ────────────────────────────────────────────
         subject_horizons = []
@@ -64,7 +68,8 @@ class ReportGenerationService:
             subject_sessions = [s for s in all_sessions if s.get("subject_id") == subject_id]
             s_total = len(subject_sessions)
             s_present = sum(
-                1 for s in subject_sessions
+                1
+                for s in subject_sessions
                 if attendance_map.get(s["session_id"], {}).get("status") == "present"
             )
             s_absent = s_total - s_present
@@ -86,16 +91,18 @@ class ReportGenerationService:
 
             total_present += s_present
 
-            subject_horizons.append({
-                "subject_id": subject_id,
-                "subject_name": subj_info.get("name", ""),
-                "total_sessions": s_total,
-                "present_count": s_present,
-                "absent_count": s_absent,
-                "attendance_ratio": round(ratio, 4),
-                "bunk_buffer": bunk_buffer,
-                "recovery_streak": recovery_streak,
-            })
+            subject_horizons.append(
+                {
+                    "subject_id": subject_id,
+                    "subject_name": subj_info.get("name", ""),
+                    "total_sessions": s_total,
+                    "present_count": s_present,
+                    "absent_count": s_absent,
+                    "attendance_ratio": round(ratio, 4),
+                    "bunk_buffer": bunk_buffer,
+                    "recovery_streak": recovery_streak,
+                }
+            )
 
         # ── Offline Sync Integrity Channel ────────────────────────────────
         sync_records = []
@@ -107,14 +114,16 @@ class ReportGenerationService:
             session_info = session_subject_map.get(session_id, {})
             subj_info = subjects_map.get(session_info.get("subject_id", ""), {})
 
-            sync_records.append({
-                "session_id": session_id,
-                "status": status,
-                "subject_id": session_info.get("subject_id", ""),
-                "subject_name": subj_info.get("name", ""),
-                "recorded_at_ms": att.get("recorded_at_ms", 0),
-                "trust_score": att.get("trust_score", 0),
-            })
+            sync_records.append(
+                {
+                    "session_id": session_id,
+                    "status": status,
+                    "subject_id": session_info.get("subject_id", ""),
+                    "subject_name": subj_info.get("name", ""),
+                    "recorded_at_ms": att.get("recorded_at_ms", 0),
+                    "trust_score": att.get("trust_score", 0),
+                }
+            )
 
             if status == "present":
                 present_count += 1
@@ -123,12 +132,20 @@ class ReportGenerationService:
 
         # ── Chrono-Behavioral Pattern Evaluator ───────────────────────────
         absent_slots = await _build_absent_slot_clusters(
-            student_id, attendance_map, session_subject_map, subjects_map,
+            student_id,
+            attendance_map,
+            session_subject_map,
+            subjects_map,
         )
-        absentee_rate = (total_planned - total_present) / total_planned if total_planned > 0 else 0.0
+        absentee_rate = (
+            (total_planned - total_present) / total_planned if total_planned > 0 else 0.0
+        )
 
         insights = await _evaluate_behavioral_insights(
-            student_id, absent_slots, attendance_map, session_subject_map,
+            student_id,
+            absent_slots,
+            attendance_map,
+            session_subject_map,
         )
 
         return {
@@ -251,8 +268,7 @@ async def _evaluate_behavioral_insights(
 
     # 3. Pending audit quarantine warning
     pending_count = sum(
-        1 for att in attendance_map.values()
-        if att.get("status") == "pending_audit"
+        1 for att in attendance_map.values() if att.get("status") == "pending_audit"
     )
     if pending_count > 0:
         insights.append(
@@ -266,7 +282,12 @@ async def _evaluate_behavioral_insights(
 def _day_order(day_name: str) -> int:
     """Sort day names chronologically."""
     order = {
-        "Monday": 0, "Tuesday": 1, "Wednesday": 2, "Thursday": 3,
-        "Friday": 4, "Saturday": 5, "Sunday": 6,
+        "Monday": 0,
+        "Tuesday": 1,
+        "Wednesday": 2,
+        "Thursday": 3,
+        "Friday": 4,
+        "Saturday": 5,
+        "Sunday": 6,
     }
     return order.get(day_name, 99)

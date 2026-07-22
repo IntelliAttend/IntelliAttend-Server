@@ -1,6 +1,8 @@
-from sqlalchemy import BigInteger, String, ForeignKey, UniqueConstraint, Time
-from sqlalchemy.orm import Mapped, mapped_column, relationship
 from datetime import datetime, timezone
+
+from sqlalchemy import BigInteger, Date, ForeignKey, Index, String, Time, UniqueConstraint
+from sqlalchemy.orm import Mapped, mapped_column, relationship
+
 from app.models.base import Base
 
 
@@ -8,18 +10,37 @@ class Enrollment(Base):
     __tablename__ = "enrollments"
 
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
-    student_id: Mapped[str] = mapped_column(String(128), ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
-    course_code: Mapped[str] = mapped_column(String(20), ForeignKey("courses.code", ondelete="RESTRICT"), nullable=False)
-    section_id: Mapped[str] = mapped_column(String(50), ForeignKey("sections.id", ondelete="RESTRICT"), nullable=False)
+    student_id: Mapped[str] = mapped_column(
+        String(128), ForeignKey("users.id", ondelete="CASCADE"), nullable=False
+    )
+    course_code: Mapped[str] = mapped_column(
+        String(20), ForeignKey("courses.code", ondelete="RESTRICT"), nullable=False
+    )
+    section_id: Mapped[str] = mapped_column(
+        String(50), ForeignKey("sections.id", ondelete="RESTRICT"), nullable=False
+    )
     academic_year: Mapped[str] = mapped_column(String(9), nullable=False)
     semester: Mapped[str] = mapped_column(String(20), nullable=False)
     status: Mapped[str] = mapped_column(String(20), nullable=False, default="active")
-    enrolled_at: Mapped[datetime] = mapped_column(nullable=False, default=lambda: datetime.now(timezone.utc).replace(tzinfo=None))
+    enrolled_at: Mapped[datetime] = mapped_column(
+        nullable=False, default=lambda: datetime.now(timezone.utc).replace(tzinfo=None)
+    )
     dropped_at: Mapped[datetime] = mapped_column(nullable=True)
 
     __table_args__ = (
-        UniqueConstraint("student_id", "course_code", "section_id", "academic_year", "semester", name="uq_enrollments"),
+        UniqueConstraint(
+            "student_id",
+            "course_code",
+            "section_id",
+            "academic_year",
+            "semester",
+            name="uq_enrollments",
+        ),
         UniqueConstraint("id"),
+        # Hot-path index: roster counts / board hydration filter enrollments by
+        # (section_id, status='active'); the unique constraint above only helps
+        # student_id-leading lookups, so this WHERE was a full table scan.
+        Index("ix_enrollments_section_status", "section_id", "status"),
     )
 
     student = relationship("User", back_populates="enrollments")
@@ -29,13 +50,44 @@ class TimetableSlot(Base):
     __tablename__ = "timetable_slots"
 
     id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
-    course_code: Mapped[str] = mapped_column(String(20), ForeignKey("courses.code", ondelete="RESTRICT"), nullable=False)
-    faculty_id: Mapped[str] = mapped_column(String(128), ForeignKey("users.id", ondelete="RESTRICT"), nullable=False)
-    section_id: Mapped[str] = mapped_column(String(50), ForeignKey("sections.id", ondelete="CASCADE"), nullable=False)
-    room_id: Mapped[str] = mapped_column(String(50), ForeignKey("rooms.id", ondelete="SET NULL"), nullable=True)
+    course_code: Mapped[str] = mapped_column(
+        String(20), ForeignKey("courses.code", ondelete="RESTRICT"), nullable=False
+    )
+    faculty_id: Mapped[str] = mapped_column(
+        String(128), ForeignKey("users.id", ondelete="RESTRICT"), nullable=False
+    )
+    section_id: Mapped[str] = mapped_column(
+        String(50), ForeignKey("sections.id", ondelete="CASCADE"), nullable=False
+    )
+    room_id: Mapped[str] = mapped_column(
+        String(50), ForeignKey("rooms.id", ondelete="SET NULL"), nullable=True
+    )
     slot_type: Mapped[str] = mapped_column(String(30), nullable=False, default="regular")
     day_of_week: Mapped[int] = mapped_column(nullable=False)
     start_time: Mapped[str] = mapped_column(Time, nullable=False)
     end_time: Mapped[str] = mapped_column(Time, nullable=False)
-    created_at: Mapped[datetime] = mapped_column(nullable=False, default=lambda: datetime.now(timezone.utc).replace(tzinfo=None))
-    updated_at: Mapped[datetime] = mapped_column(nullable=False, default=lambda: datetime.now(timezone.utc).replace(tzinfo=None))
+    created_at: Mapped[datetime] = mapped_column(
+        nullable=False, default=lambda: datetime.now(timezone.utc).replace(tzinfo=None)
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        nullable=False, default=lambda: datetime.now(timezone.utc).replace(tzinfo=None)
+    )
+
+
+class TimetableOverride(Base):
+    __tablename__ = "timetable_overrides"
+
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
+    slot_id: Mapped[int] = mapped_column(
+        ForeignKey("timetable_slots.id", ondelete="CASCADE"), nullable=False
+    )
+    date: Mapped[datetime] = mapped_column(Date, nullable=False)
+    faculty_id: Mapped[str] = mapped_column(
+        String(128), ForeignKey("users.id", ondelete="CASCADE"), nullable=False
+    )
+    room_id: Mapped[str] = mapped_column(
+        String(50), ForeignKey("rooms.id", ondelete="SET NULL"), nullable=True
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        nullable=False, default=lambda: datetime.now(timezone.utc).replace(tzinfo=None)
+    )

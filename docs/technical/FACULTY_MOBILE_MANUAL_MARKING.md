@@ -28,7 +28,7 @@ Faculty App                            Server                           SmartBoa
     │                                    │                                │
     │                                    │  3. Verify session ownership   │
     │                                    │  4. Check for duplicates       │
-    │                                    │  5. Write to Firestore:        │
+    │                                    │  5. Write to PostgreSQL:        │
     │                                    │     student_attendance/        │
     │                                    │     manual_faculty_audit/      │
     │                                    │                                │

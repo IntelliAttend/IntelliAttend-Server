@@ -4,7 +4,7 @@ OTP Repository — one-time password verification records.
 
 import hashlib
 import secrets
-from datetime import datetime, timezone, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from sqlalchemy import select, text
@@ -60,7 +60,7 @@ class OTPVerification:
         """Generate a 6-digit OTP, store its SHA-256 hash, return the plaintext OTP."""
         otp = "".join(str(secrets.randbelow(10)) for _ in range(6))
         otp_hash = hashlib.sha256(otp.encode()).hexdigest()
-        expires_at = datetime.now(timezone.utc).replace(tzinfo=None) + timedelta(seconds=OTP_TTL_SECONDS)
+        expires_at = datetime.now(timezone.utc) + timedelta(seconds=OTP_TTL_SECONDS)
 
         async with self.session_factory() as session:
             await session.execute(
@@ -72,12 +72,16 @@ class OTPVerification:
 
         return otp
 
-    async def verify(self, user_id: str, otp: str) -> bool:
+    async def verify(self, user_id: str, otp: str, consume: bool = True) -> bool:
         """Check if any unexpired, unverified OTP matches the given code.
 
         Includes rate-limit: blocks after OTP_MAX_ATTEMPTS failures within the
         OTP validity window. Attempt counter is stored in Redis and resets on
         successful verification or OTP expiry.
+
+        When consume=True (default), marks the OTP as verified (consumed).
+        When consume=False, validates without consuming — useful for pre-check
+        before password entry.
         """
         # Check attempt lockout before verifying
         attempts = await self._get_attempt_count(user_id)
@@ -102,12 +106,13 @@ class OTPVerification:
                 await self._increment_attempts(user_id)
                 return False
 
-            # Mark as verified
-            await session.execute(
-                text("UPDATE otp_verifications SET verified_at = NOW() WHERE id = :id"),
-                {"id": row[0]},
-            )
-            await session.commit()
+            if consume:
+                # Mark as verified (consumed)
+                await session.execute(
+                    text("UPDATE otp_verifications SET verified_at = NOW() WHERE id = :id"),
+                    {"id": row[0]},
+                )
+                await session.commit()
 
         # Clear attempt counter on success
         await self._clear_attempts(user_id)

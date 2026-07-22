@@ -1,7 +1,8 @@
+import logging
 import os
 import sys
 from unittest.mock import MagicMock
-import logging
+
 
 # Monkey-patch Logger to support event logging
 def logger_event(self, event_name: str, **kwargs):
@@ -11,6 +12,7 @@ def logger_event(self, event_name: str, **kwargs):
 logging.Logger.event = logger_event
 
 # Mock Environment Variables for all tests
+os.environ["QR_SECRET_KEY"] = "test_qr_secret_key_for_unit_tests"
 os.environ["JWT_SECRET"] = "test_secret_key_for_unit_tests"
 os.environ["DATABASE_URL"] = "sqlite:///:memory:"
 os.environ["FIREBASE_PROJECT_ID"] = "intelliattend-a2564"
@@ -18,47 +20,19 @@ os.environ["FIREBASE_PROJECT_ID"] = "intelliattend-a2564"
 # but we will mock the actual client calls.
 os.environ["GOOGLE_APPLICATION_CREDENTIALS"] = "/tmp/fake-creds.json"
 
-# --- GLOBAL FIREBASE MOCKING (v5.3.3) ---
-from unittest.mock import AsyncMock
-
-
-# Helper to create an AsyncMock chain for Firestore
-def create_firestore_mock():
-    # A mock that returns itself for common chainable methods
-    # and returns an AsyncMock for terminal methods.
-    mock = MagicMock()
-
-    # Terminal awaitable methods
-    mock.get = AsyncMock(return_value=MagicMock(exists=False, to_dict=lambda: {}))
-    mock.set = AsyncMock()
-    mock.update = AsyncMock()
-    mock.delete = AsyncMock()
-
-    # Chainable methods return the same mock structure
-    mock.collection.return_value = mock
-    mock.document.return_value = mock
-    mock.where.return_value = mock
-    mock.limit.return_value = mock
-
-    # Support for async for in stream
-    async def mock_stream_iterator(*args, **kwargs):
-        if False:
-            yield  # Generator
-
-    mock.stream.return_value.__aiter__ = mock_stream_iterator
-
-    return mock
-
-
-mock_firestore = MagicMock()
-mock_db = create_firestore_mock()
-mock_firestore.AsyncClient.return_value = mock_db
-
-# Patch sys.modules to intercept firestore before any app code imports it
-sys.modules["google.cloud.firestore"] = mock_firestore
-sys.modules["firebase_admin"] = MagicMock()
-sys.modules["firebase_admin.credentials"] = MagicMock()
-sys.modules["firebase_admin.firestore"] = MagicMock()
+# --- GLOBAL FIREBASE AUTH MOCKING ---
+_fb = MagicMock()
+_fb.credentials = MagicMock()
+_fb.auth = MagicMock()
+_fb.messaging = MagicMock()
+_fb.exceptions = MagicMock()
+_fb._auth_utils = MagicMock()
+sys.modules["firebase_admin"] = _fb
+sys.modules["firebase_admin.credentials"] = _fb.credentials
+sys.modules["firebase_admin.auth"] = _fb.auth
+sys.modules["firebase_admin.messaging"] = _fb.messaging
+sys.modules["firebase_admin.exceptions"] = _fb.exceptions
+sys.modules["firebase_admin._auth_utils"] = _fb._auth_utils
 
 
 import pytest

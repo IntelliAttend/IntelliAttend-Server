@@ -33,16 +33,15 @@ Architecture:
   Only live (was_offline=False) requests can safely establish a new anchor.
 """
 
+import json
 import logging
 import time
 from typing import Any
 
-from app.core.config import settings
 from app.core import redis as redis_core
+from app.core.config import settings
 
 logger = logging.getLogger(__name__)
-
-KEYSTORE_COLLECTION = "keystores"
 MONOTONIC_CACHE_PREFIX = "monotonic:anchor:"
 DRIFT_HISTORY_PREFIX = "monotonic:drift:"
 DRIFT_HISTORY_MAX_SAMPLES = 20
@@ -50,7 +49,6 @@ DRIFT_TREND_MIN_SAMPLES = 5
 
 
 class MonotonicService:
-
     @staticmethod
     def _tolerance_ms(platform: str, was_offline: bool = False) -> float:
         if platform == "ios":
@@ -76,7 +74,8 @@ class MonotonicService:
 
     @staticmethod
     async def _analyze_drift_trend(
-        roll_number: str, current_drift_ms: float,
+        roll_number: str,
+        current_drift_ms: float,
     ) -> dict[str, Any]:
         result: dict[str, Any] = {
             "mean_ms": 0.0,
@@ -95,11 +94,11 @@ class MonotonicService:
             n = len(drifts)
             mean = sum(drifts) / n
             variance = sum((d - mean) ** 2 for d in drifts) / n
-            std = variance ** 0.5
+            std = variance**0.5
             result["mean_ms"] = round(mean, 1)
             result["std_ms"] = round(std, 1)
 
-            recent = drifts[-min(5, n):]
+            recent = drifts[-min(5, n) :]
             if len(recent) >= 3:
                 x = list(range(len(recent)))
                 y = recent
@@ -110,7 +109,9 @@ class MonotonicService:
                 slope = num / den if den != 0 else 0.0
                 result["slope_ms_per_scan"] = round(slope, 2)
 
-                if len(recent) >= 3 and all(recent[i] < recent[i + 1] for i in range(len(recent) - 1)):
+                if len(recent) >= 3 and all(
+                    recent[i] < recent[i + 1] for i in range(len(recent) - 1)
+                ):
                     result["flags"].append("drift_increasing")
 
             if mean > 100 and current_drift_ms > 2 * mean:
@@ -129,38 +130,22 @@ class MonotonicService:
         if redis_core.redis_client:
             try:
                 from app.core.json_serializer import safe_json_dumps
+
                 cached = await redis_core.redis_client.get(key)
                 if cached:
                     return json.loads(cached)
             except Exception:
                 pass
 
-        doc = await db.collection(KEYSTORE_COLLECTION).document(roll_number).get()
-        if not doc.exists:
-            return None
-
-        data = doc.to_dict()
-        anchor = data.get("monotonic_anchor")
-        if not anchor:
-            return None
-
-        if redis_core.redis_client:
-            try:
-                from app.core.json_serializer import safe_json_dumps
-                await redis_core.redis_client.set(key, safe_json_dumps(anchor), ex=86400)
-            except Exception:
-                pass
-
-        return anchor
+        # Anchor stored in Redis only — Firestore keystore was removed
+        return None
 
     @staticmethod
     async def update_anchor(roll_number: str, anchor: dict[str, Any]) -> None:
-        await db.collection(KEYSTORE_COLLECTION).document(roll_number).update(
-            {"monotonic_anchor": anchor}
-        )
         if redis_core.redis_client:
             try:
                 from app.core.json_serializer import safe_json_dumps
+
                 await redis_core.redis_client.set(
                     f"{MONOTONIC_CACHE_PREFIX}{roll_number}",
                     safe_json_dumps(anchor),

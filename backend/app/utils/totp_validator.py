@@ -44,7 +44,9 @@ class TOTPValidator:
         is what every QR HMAC is keyed on, by both parties.
         """
         SECRET_HALF2_HEX_CHARS = 16
-        digest = hmac.new(hardware_id.encode("utf-8"), half1.encode("utf-8"), hashlib.sha256).hexdigest()
+        digest = hmac.new(
+            hardware_id.encode("utf-8"), half1.encode("utf-8"), hashlib.sha256
+        ).hexdigest()
         return half1 + digest[:SECRET_HALF2_HEX_CHARS]
 
     @staticmethod
@@ -95,11 +97,15 @@ class TOTPValidator:
 
         if "|" in token:
             return TOTPValidator._validate_signed_timestamp(
-                secret, token, current_timestamp_ms // 1000,
+                secret,
+                token,
+                current_timestamp_ms // 1000,
             )
 
         return TOTPValidator._validate_epoch_window(
-            secret, token, current_timestamp_ms,
+            secret,
+            token,
+            current_timestamp_ms,
         )
 
     @staticmethod
@@ -133,7 +139,10 @@ class TOTPValidator:
             except ValueError:
                 return False
 
-        age = abs(server_time_s - (qr_timestamp // 1000 if qr_timestamp > 10_000_000_000 else qr_timestamp))
+        age = abs(
+            server_time_s
+            - (qr_timestamp // 1000 if qr_timestamp > 10_000_000_000 else qr_timestamp)
+        )
         if age > TOTPValidator.MAX_QR_AGE_SECONDS:
             return False
 
@@ -161,4 +170,3 @@ class TOTPValidator:
                 return True
 
         return False
-

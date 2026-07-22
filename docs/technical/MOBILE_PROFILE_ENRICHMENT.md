@@ -45,7 +45,7 @@ The `profile` (or `user` in login) object follows this structure:
 ## 4. Implementation Logic
 The enrichment is handled by `backend/app/services/student_service.py`. It performs the following steps:
 1.  **Normalization**: Converts roll numbers to lowercase to match system standards.
-2.  **Document Recovery**: Fetches the base student document from Firestore.
+2.  **Document Recovery**: Fetches the base student profile from PostgreSQL.
 3.  **Section Enrichment**: Joins with the `sections` collection to get classroom numbers and section names.
 4.  **Timetable Aggregation**: Joins with `timetable_slots`, `subjects`, and `faculty` to build a human-readable schedule for the current day.
 5.  **State Calculation**: Identifies which class is currently active based on the server's time.

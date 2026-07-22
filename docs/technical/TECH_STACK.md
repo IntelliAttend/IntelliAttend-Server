@@ -1,41 +1,32 @@
-# IntelliAttend — Tech Stack
+# IntelliAttend School OS — Tech Stack
 
 ---
 
 ## Architecture Style
 
-**Cloud-native, multi-tenant SaaS, event-driven**
-
-Core principles: zero-trust security, tenant isolation, mobile-first, fail-safe design.
+**K-12 school attendance system**, teacher-driven, real-time SmartBoard display, parent notifications.
 
 ---
 
 ## Frontend Stack
-
-### Student Mobile App
-
-**Platform:** Android (Primary), iOS (Phase 2)  
-**Framework:** Flutter  
-**Key APIs:** Camera, GPS/Location, Biometric (local_auth), Google Play Integrity  
-**Security:** Device integrity check, biometric auth, root/emulator detection
-
-### Faculty Mobile App
-
-**Platform:** Android / iOS  
-**Framework:** Flutter  
-**Key features:** Session initiation, OTP generation, live attendance view
 
 ### SmartBoard Web App
 
 **Platform:** Web (Chrome / Edge kiosk mode)  
 **Framework:** Vanilla JavaScript (ES6+) + HTML5 Canvas  
 **Communication:** WebSocket client (`/ws/board/{room_id}`)  
-**Purpose:** Display rotating QR (pushed every 5s via WebSocket), live seating grid
+**Purpose:** Live attendance grid, period display, teacher authentication
 
-### Admin Dashboards
+### Faculty Mobile App (optional)
+
+**Platform:** Android / iOS  
+**Framework:** Flutter  
+**Key features:** Session initiation, attendance marking, live roster view
+
+### Admin Dashboard
 
 **Framework:** Vanilla JavaScript (ES6+) + HTML5 CSS3  
-**Roles:** Super Admin (full system control), College Admin (per-college management)
+**Roles:** Super Admin, School Admin
 
 ---
 
@@ -50,18 +41,17 @@ Core principles: zero-trust security, tenant isolation, mobile-first, fail-safe 
 **Key components:**
 | Service | Path | Responsibility |
 |---------|------|----------------|
-| Auth Service | `services/auth/` | Registration, login, OTP, device binding |
-| Attendance | `services/attendance/` | Trust scoring, scan validation, pending audit |
-| Academic | `services/academic/` | Timetable hydration, schedule lookup |
-| Monitoring | `services/monitoring/` | Redis warming cron, health checks |
+| Auth Service | `services/auth/` | Registration, login, OTP |
+| Attendance | `services/attendance/` | Teacher session management, record keeping |
+| Academic | `services/academic/` | Period timetable, room assignment |
+| System | `services/system/` | WebSocket manager, heartbeat monitoring |
 
 ### Real-Time Engine
 
 | Tech | Purpose |
 |------|---------|
-| WebSockets (`/ws/`) | QR rotation push (every 5s), live broadcast to SmartBoards |
+| WebSockets (`/ws/`) | Live roster push to SmartBoards, faculty session status |
 | Redis Pub/Sub | WebSocket backplane for multi-worker broadcast |
-| Firestore listeners | Seating grid updates, session status changes (client-side) |
 
 ---
 
@@ -71,10 +61,9 @@ Core principles: zero-trust security, tenant isolation, mobile-first, fail-safe 
 |-------|------------|
 | Identity Provider | Firebase Authentication |
 | Session Auth | JWT (short-lived) + Firebase ID tokens |
-| Device Trust | Device fingerprint (SHA-256), Play Integrity (fail-open) |
 | RBAC | `role_checker` dependency on every protected route |
 
-**Roles:** Super Admin → College Admin → Faculty → Student
+**Roles:** Super Admin → School Admin → Teacher → Board
 
 ---
 
@@ -82,52 +71,26 @@ Core principles: zero-trust security, tenant isolation, mobile-first, fail-safe 
 
 | System | Purpose |
 |--------|---------|
-| Firestore | Primary database — sessions, attendance, users, profiles, audit logs |
-| Redis | Fast cache — session seeds, device rosters, TOTP validation, timetable cache |
-| Cloud Storage | Student photos, faculty images, reports (PDF/CSV) |
-
-**Redis-first reads:** Timetable hydration at 8:30 AM IST daily via `WarmingService`. Firestore fallback on cache miss.
+| PostgreSQL | Primary database — all attendance, timetable, user data |
+| Redis | Fast cache — session state, WebSocket backplane |
+| Cloud Storage | Student photos, teacher images, reports (PDF/CSV) |
 
 ---
 
 ## Deployment & Infrastructure
 
-### Production (Current)
-
 | Component | Technology |
 |-----------|------------|
-| Host | Linux PC (Ubuntu 24.04), Docker Compose |
-| Exposure | Cloudflare tunnel (`intelliattend` → `localhost:8000`) |
-| Backend container | Python FastAPI + Uvicorn (4 workers) |
-| Cache | Redis container (sidecar) |
-| Monitoring | Prometheus + Grafana + Loki + Promtail + GlitchTip (self-hosted Docker) |
-| Domain | `intelliattend.balaseetharamanjaneyulu.com` |
-
-### CI/CD
-
-- **Current:** Manual `git pull` + `docker compose up -d --build` on Linux server
-- **Future:** GitHub Actions workflows exist (`deploy-backend.yml`, `deploy-presence.yml`) targeting GCP Cloud Run (blocked by missing secrets)
-
----
-
-## Monitoring & Observability
-
-| Tool | Role |
-|------|------|
-| Prometheus | Metrics collection (request count, latency, active WebSockets, CPU/RAM) |
-| Grafana | Dashboards (port 3000) |
-| Loki + Promtail | Docker log aggregation |
-| GlitchTip | Error tracking (Sentry-compatible, port 9000) |
-| Jaeger | Distributed tracing |
+| Backend | Python FastAPI + Uvicorn |
+| Database | PostgreSQL 16 (local MacBook for dev) |
+| Cache | Redis (optional, local) |
+| Monitoring | Prometheus + Grafana |
+| Notifications | Firebase Cloud Messaging (FCM) |
 
 ---
 
 ## Key Security Features
 
-- Rotating QR (pushed every 5s via WebSocket, HMAC-SHA256)
-- TOTP with asymmetric window (client 3s, server 10s)
-- Device binding via SHA-256 fingerprint
-- GPS geofencing (default 50m radius)
-- Nonce-based replay protection
+- JWT + Firebase Auth for all API access
 - RBAC on every protected route
-- Audit logging for all sensitive operations
+- Audit logging for all attendance operations

@@ -7,7 +7,6 @@ import secrets
 from datetime import datetime, timedelta
 from typing import Any
 
-
 from app.schemas.super_admin_schema import AdminUserCreate
 from app.services.audit_service import AuditService
 

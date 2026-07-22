@@ -19,7 +19,6 @@ import logging
 from datetime import datetime, timezone
 from typing import Any
 
-
 from app.core.config import settings
 from app.services.academic.schedule_service import ScheduleService
 
@@ -66,28 +65,8 @@ class FacultyService:
             except Exception as e:
                 logger.error("Redis cache read error: %s", e)
 
-        # 2. Tier 2: Meta doc + subcollections assembled in parallel
-        try:
-            meta_doc = (
-                await db.collection(FacultyService.COLLECTION_VIEWS).document(faculty_id).get()
-            )
-            if meta_doc.exists:
-                logger.info("🚀 Tier 2 Hit: Assembling view for %s from subcollections", faculty_id)
-                meta_data = meta_doc.to_dict()
-                full = await FacultyService._assemble_full_view(faculty_id, meta_data)
-
-                # Re-hydrate Redis in background
-                if redis_client:
-                    asyncio.create_task(
-                        redis_client.set(
-                            cache_key,
-                            json.dumps(full),
-                            ex=settings.REDIS_CACHE_TTL_HOURS * 3600,
-                        )
-                    )
-                return full
-        except Exception as e:
-            logger.error("Firestore subcollection assembly error: %s", e)
+        # 2. Tier 2: Redis only — Firestore subcollections removed
+        # Fall through to Tier 3 which rebuilds from PG
 
         # 3. Tier 3: Full rebuild
         logger.warning("⚠️ Tier 3 Fallback: Rebuilding view for %s on the fly", faculty_id)
@@ -120,31 +99,39 @@ class FacultyService:
         except Exception:
             new_assignments = []
 
-        tasks = {
-            "profile": db.collection("faculties").document(faculty_id).get(),
-            "adhoc_sessions": ScheduleService.get_adhoc_sessions(faculty_id),
-        }
+        try:
+            from app.core.database import get_session_factory
+            from sqlalchemy import select
+            from app.models.user import User
+            from app.models.faculty_profile import FacultyProfile as FP
+            from app.models.department import Department
 
-        if not new_assignments and settings.LEGACY_FALLBACK_ENABLED:
-            tasks["slots"] = db.collection("timetable_slots").where(
-                filter=FieldFilter("faculty_emails", "array_contains", faculty_id)
-            ).get()
+            factory = get_session_factory()
+            async with factory() as session:
+                f_stmt = (
+                    select(User, FP, Department.name)
+                    .outerjoin(FP, User.id == FP.user_id)
+                    .outerjoin(Department, FP.department_id == Department.id)
+                    .where(User.id == faculty_id)
+                )
+                f_result = await session.execute(f_stmt)
+                f_row = f_result.one_or_none()
 
-        results = await asyncio.gather(*tasks.values(), return_exceptions=True)
-        mapped = dict(zip(tasks.keys(), results))
+                if not f_row:
+                    return {"error": "FACULTY_NOT_FOUND"}
 
-        if not new_assignments and settings.LEGACY_FALLBACK_ENABLED:
-            for key in ["profile", "slots"]:
-                if isinstance(mapped[key], Exception):
-                    logger.error(f"Error fetching stage 1/{key} for {faculty_id}: {mapped[key]}")
-                    return {"error": "FETCH_ERROR"}
+                user, fp, dept_name = f_row
+                faculty_data = {
+                    "name": user.name,
+                    "email": user.email,
+                    "department_id": fp.department_id if fp else "",
+                    "designation": fp.designation if fp else "",
+                }
+        except Exception as e:
+            logger.error(f"Error fetching faculty {faculty_id}: {e}")
+            return {"error": "FETCH_ERROR"}
 
-        profile_doc = mapped["profile"]
-        if not profile_doc.exists:
-            return {"error": "FACULTY_NOT_FOUND"}
-
-        faculty_data = profile_doc.to_dict()
-        prefetched_slots = new_assignments if new_assignments else mapped.get("slots", [])
+        prefetched_slots = new_assignments if new_assignments else []
         adhoc_sessions = (
             mapped["adhoc_sessions"] if not isinstance(mapped["adhoc_sessions"], Exception) else []
         )
@@ -173,7 +160,7 @@ class FacultyService:
 
         now_iso = datetime.now(timezone.utc).isoformat()
 
-        # ── Meta doc: profile + cohorts + timestamps (small, ~5KB) ──
+        # ── Meta doc: profile + cohorts + timestamps ──
         meta_data = {
             "faculty_id": faculty_id,
             "name": faculty_data.get("name", "Unknown"),
@@ -208,58 +195,6 @@ class FacultyService:
         }
 
         if persist:
-            view_ref = db.collection(FacultyService.COLLECTION_VIEWS).document(faculty_id)
-
-            # Write meta doc
-            await view_ref.set(meta_data)
-
-            # Write schedule subcollection (one doc per day)
-            sched_col = view_ref.collection("schedule")
-            existing_sched = [d async for d in sched_col.list_documents()]
-            batch_size = 400
-            if existing_sched:
-                for i in range(0, len(existing_sched), batch_size):
-                    await asyncio.gather(*[d.delete() for d in existing_sched[i:i+batch_size]])
-            for day_entry in weekly_schedule:
-                day_key = day_entry.get("day", "").lower()
-                if day_key:
-                    await sched_col.document(day_key).set(day_entry)
-
-            # Write roster subcollection (one doc per cohort)
-            rost_col = view_ref.collection("rosters")
-            existing_rost = [d async for d in rost_col.list_documents()]
-            if existing_rost:
-                for i in range(0, len(existing_rost), batch_size):
-                    await asyncio.gather(*[d.delete() for d in existing_rost[i:i+batch_size]])
-            for cohort_key, students in student_rosters.items():
-                cohort_info = {}
-                for c in cohorts:
-                    ck = f"{c['section_id']}_{c['subject_id']}"
-                    if ck == cohort_key:
-                        cohort_info = c
-                        break
-                await rost_col.document(cohort_key).set({
-                    "cohort_key": cohort_key,
-                    "section_id": cohort_info.get("section_id", ""),
-                    "subject_id": cohort_info.get("subject_id", ""),
-                    "students": students,
-                })
-
-            # Write adhoc subcollection (one doc per session)
-            adhoc_col = view_ref.collection("adhoc")
-            existing_adhoc = [d async for d in adhoc_col.list_documents()]
-            if existing_adhoc:
-                for i in range(0, len(existing_adhoc), batch_size):
-                    await asyncio.gather(*[d.delete() for d in existing_adhoc[i:i+batch_size]])
-            for session in adhoc_sessions:
-                session_id = session.get("slot_id") or session.get("id", str(hash(str(session))))
-                await adhoc_col.document(session_id).set(session)
-
-            logger.info(
-                "📀 Subcollection View Persisted: Timetable for %s (meta + %d schedule + %d rosters + %d adhoc)",
-                faculty_id, len(weekly_schedule), len(student_rosters), len(adhoc_sessions)
-            )
-
             # Update Redis Cache (full payload for Tier 1)
             if redis_client:
                 try:
@@ -270,6 +205,14 @@ class FacultyService:
                     )
                 except Exception as e:
                     logger.error("Redis cache write during rebuild error: %s", e)
+
+            logger.info(
+                "Timetable view rebuilt for %s (meta + %d schedule + %d rosters + %d adhoc) — cached in Redis",
+                faculty_id,
+                len(weekly_schedule),
+                len(student_rosters),
+                len(adhoc_sessions),
+            )
 
         return full_payload
 
@@ -312,7 +255,11 @@ class FacultyService:
         except Exception as e:
             logger.error("Failed to send silent sync ping for %s: %s", faculty_id, e)
 
-        return {"success": True, "faculty_id": faculty_id, "action": "manifest_rebuilt_and_fcm_sent"}
+        return {
+            "success": True,
+            "faculty_id": faculty_id,
+            "action": "manifest_rebuilt_and_fcm_sent",
+        }
 
     @staticmethod
     async def rebuild_manifest(faculty_email: str) -> dict[str, Any]:
@@ -328,7 +275,9 @@ class FacultyService:
         from app.core.redis import redis_client
 
         try:
-            from app.services.academic.timetable_assignment_service import TimetableAssignmentService
+            from app.services.academic.timetable_assignment_service import (
+                TimetableAssignmentService,
+            )
 
             assignments = await TimetableAssignmentService.get_all_by_faculty(faculty_email)
 
@@ -343,43 +292,77 @@ class FacultyService:
                     continue
                 cohort_key = f"{section_id}_{subject_id}"
                 unique_sections.add(section_id)
-                cohorts.append({
-                    "cohort_key": cohort_key,
-                    "section_id": section_id,
-                    "section_name": assignment.get("section_name", ""),
-                    "subject_id": subject_id,
-                    "subject_name": assignment.get("subject_name", ""),
-                    "subject_code": assignment.get("subject_code", ""),
-                    "classroom_id": assignment.get("classroom_id"),
-                    "day_of_week": assignment.get("day_of_week"),
-                    "slot_id": assignment.get("slot_id"),
-                    "start_time": assignment.get("start_time", ""),
-                    "end_time": assignment.get("end_time", ""),
-                })
+                cohorts.append(
+                    {
+                        "cohort_key": cohort_key,
+                        "section_id": section_id,
+                        "section_name": assignment.get("section_name", ""),
+                        "subject_id": subject_id,
+                        "subject_name": assignment.get("subject_name", ""),
+                        "subject_code": assignment.get("subject_code", ""),
+                        "classroom_id": assignment.get("classroom_id"),
+                        "day_of_week": assignment.get("day_of_week"),
+                        "slot_id": assignment.get("slot_id"),
+                        "start_time": assignment.get("start_time", ""),
+                        "end_time": assignment.get("end_time", ""),
+                    }
+                )
 
             for section_id in unique_sections:
-                students_query = db.collection("students").where(
-                    filter=FieldFilter("section_id", "==", section_id)
-                )
-                student_docs = [doc async for doc in students_query.stream()]
+                from app.core.database import get_session_factory
+                from sqlalchemy import select
+                from app.models.user import User
+                from app.models.student_profile import StudentProfile
 
+                factory = get_session_factory()
                 student_list = []
-                for s_doc in student_docs:
-                    s_data = s_doc.to_dict() or {}
-                    student_list.append({
-                        "student_id": s_doc.id,
-                        "name": s_data.get("name", "Unknown"),
-                        "roll_number": s_data.get("roll_number", ""),
-                        "email": s_data.get("email", ""),
-                        "attendance_percentage": s_data.get("attendance_percentage", 0.0),
-                    })
+                async with factory() as session:
+                    stmt = (
+                        select(User.id, User.name, User.email, StudentProfile.roll_number)
+                        .join(StudentProfile, User.id == StudentProfile.user_id)
+                        .where(StudentProfile.section_id == section_id)
+                    )
+                    rows = await session.execute(stmt)
+                    for row in rows.all():
+                        student_list.append(
+                            {
+                                "student_id": row.id,
+                                "name": row.name or "Unknown",
+                                "roll_number": row.roll_number or "",
+                                "email": row.email or "",
+                                "attendance_percentage": 0.0,
+                            }
+                        )
 
                 for cohort in cohorts:
                     if cohort["section_id"] == section_id:
                         rosters[cohort["cohort_key"]] = student_list
 
-            faculty_doc = await db.collection("faculties").document(faculty_email).get()
-            profile_meta = faculty_doc.to_dict() if faculty_doc.exists else {}
+            from app.core.database import get_session_factory
+            from sqlalchemy import select
+            from app.models.user import User
+            from app.models.faculty_profile import FacultyProfile as FP
+
+            factory = get_session_factory()
+            profile_meta = {}
+            async with factory() as session:
+                stmt = (
+                    select(User, FP)
+                    .outerjoin(FP, User.id == FP.user_id)
+                    .where(User.id == faculty_email)
+                )
+                f_result = await session.execute(stmt)
+                f_row = f_result.one_or_none()
+                if f_row:
+                    user, fp = f_row
+                    profile_meta = {
+                        "name": user.name,
+                        "email": user.email,
+                        "department": "",
+                        "department_id": fp.department_id if fp else "",
+                        "designation": fp.designation if fp else "",
+                        "profileImage": None,
+                    }
 
             manifest_payload: dict[str, Any] = {
                 "faculty_profile": {
@@ -398,7 +381,10 @@ class FacultyService:
                 {
                     "faculty_profile": manifest_payload["faculty_profile"],
                     "cohorts": sorted(manifest_payload["cohorts"], key=lambda c: c["cohort_key"]),
-                    "rosters": {k: sorted(v, key=lambda s: s["student_id"]) for k, v in manifest_payload["rosters"].items()},
+                    "rosters": {
+                        k: sorted(v, key=lambda s: s["student_id"])
+                        for k, v in manifest_payload["rosters"].items()
+                    },
                 },
                 sort_keys=True,
                 default=str,
@@ -407,18 +393,29 @@ class FacultyService:
             generated_hash = hashlib.sha256(serialized.encode("utf-8")).hexdigest()
             manifest_payload["manifest_hash"] = f"sha256:{generated_hash}"
             manifest_payload["manifest_version"] = 1
-            manifest_payload["updated_at"] = firestore.SERVER_TIMESTAMP
+            manifest_payload["updated_at"] = datetime.now(timezone.utc).isoformat()
 
-            old_doc = await db.collection(FacultyService.COLLECTION_MANIFESTS).document(faculty_email).get()
-            if old_doc.exists:
-                old_data = old_doc.to_dict()
-                manifest_payload["manifest_version"] = (old_data.get("manifest_version") or 0) + 1
-                old_hash = old_data.get("manifest_hash")
-                if old_hash == manifest_payload["manifest_hash"]:
-                    logger.info("⏭️ Manifest unchanged for %s (hash identical)", faculty_email)
-                    return manifest_payload
+            old_hash = None
+            from app.core.redis import redis_client as _rc
 
-            await db.collection(FacultyService.COLLECTION_MANIFESTS).document(faculty_email).set(manifest_payload)
+            if _rc:
+                try:
+                    old_raw = await _rc.get(f"manifest:{faculty_email}")
+                    if old_raw:
+                        old_data = json.loads(old_raw)
+                        manifest_payload["manifest_version"] = (
+                            old_data.get("manifest_version") or 0
+                        ) + 1
+                        old_hash = old_data.get("manifest_hash")
+                except Exception:
+                    pass
+
+            if manifest_payload.get("manifest_version") is None:
+                manifest_payload["manifest_version"] = 1
+
+            if old_hash == manifest_payload["manifest_hash"]:
+                logger.info("Manifest unchanged for %s (hash identical)", faculty_email)
+                return manifest_payload
 
             logger.info(
                 "✅ Manifest rebuilt for %s: %d cohorts, %d unique sections, %d total students, hash=%s",
@@ -468,7 +465,9 @@ class FacultyService:
         raise NotImplementedError("PostgreSQL migration pending")
 
     @staticmethod
-    async def _get_student_rosters(cohorts: list[dict[str, Any]]) -> dict[str, list[dict[str, Any]]]:
+    async def _get_student_rosters(
+        cohorts: list[dict[str, Any]],
+    ) -> dict[str, list[dict[str, Any]]]:
         """
         Fetch students enrolled in each cohort (section + subject combination).
         Returns a dict keyed by "{section_id}_{subject_id}" mapping to list of students.

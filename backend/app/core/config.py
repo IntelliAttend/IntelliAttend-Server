@@ -1,7 +1,7 @@
-from pydantic_settings import BaseSettings
 from typing import List, Optional
 
 from pydantic import field_validator
+from pydantic_settings import BaseSettings
 
 
 class Settings(BaseSettings):
@@ -12,28 +12,28 @@ class Settings(BaseSettings):
     VERSION: str = "4.1.0"
     HOST: str = "0.0.0.0"
     PORT: int = 8000
-    
+
     # Security
     JWT_SECRET: str = ""
     JWT_ALGORITHM: str = "HS256"
     JWT_EXPIRES_IN: int = 7200
     JWT_REFRESH_EXPIRES_IN: int = 604800
-    
+
     # Firebase
     GOOGLE_APPLICATION_CREDENTIALS: Optional[str] = "serviceAccountKey.json"
     FIREBASE_PROJECT_ID: str = ""
-    
+
     # Logging & Observability
     LOG_LEVEL: str = "INFO"
     OTEL_ENABLED: bool = False
-    
+
     # CORS
     CORS_ORIGINS: List[str] = ["http://localhost:5173", "http://localhost:3000"]
-    
+
     # OTP & Registration
     OTP_LENGTH: int = 6
     OTP_EXPIRY_SECONDS: int = 300
-    
+
     # Attendance & QR (Handshake Engine)
     QR_SECRET_KEY: str = ""
     QR_TOKEN_EXPIRY_SECONDS: int = 30
@@ -41,25 +41,23 @@ class Settings(BaseSettings):
     QR_MAX_NETWORK_DELAY_SECONDS: int = 15
     QR_MAX_OFFLINE_DELAY_SECONDS: int = 3600
     PENDING_SCAN_TTL_HOURS: int = 24
-    
-    # Trust Engine & Geofencing
-    GPS_GEOFENCE_RADIUS_METERS: int = 100
-    GPS_MAX_ACCURACY_METERS: int = 50
+
+    # Trust Engine
     TRUST_SCORE_ACCEPT: float = 70.0
     TRUST_SCORE_FLAG: float = 40.0
     ROOTED_DEVICE_POLICY: str = "BLOCK"
     PLAY_INTEGRITY_ENABLED: bool = False
-    
+
     # Monotonic parameters
     MONOTONIC_DRIFT_TOLERANCE_IOS_SECONDS: int = 15
     MONOTONIC_DRIFT_TOLERANCE_ANDROID_SECONDS: int = 5
     MONOTONIC_OFFLINE_DRIFT_MULTIPLIER: float = 24.0
     MONOTONIC_DRIFT_SOFT_FAIL_MULTIPLIER: float = 1.5
-    
+
     # Rewards / Gamification
     POINTS_QR: int = 50
     POINTS_GPS: int = 40
-    
+
     # PostgreSQL
     DATABASE_URL: str = ""
 
@@ -67,10 +65,10 @@ class Settings(BaseSettings):
     REDIS_ENABLED: bool = False
     REDIS_URL: str = "redis://localhost:6379"
     REDIS_CACHE_TTL_HOURS: int = 24
-    
+
     # Administrative
     ADMIN_NOTIFICATION_EMAIL: str = "admin@mrcet.ac.in"
-    
+
     # Email
     EMAIL_ENABLED: bool = False
     OTP_DEBUG_EMAIL: str = ""
@@ -85,7 +83,19 @@ class Settings(BaseSettings):
     SMTP_USER: Optional[str] = None
     SMTP_PASSWORD: Optional[str] = None
     SMTP_PORT: int = 587
-    
+
+    # R2 Cloud Object Storage
+    R2_ACCOUNT_ID: str = ""
+    R2_ACCESS_KEY_ID: str = ""
+    R2_SECRET_ACCESS_KEY: str = ""
+    R2_BUCKET_NAME: str = "intelliattend-assets"
+
+    # ClamAV
+    CLAMAV_ENABLED: bool = False
+    CLAMAV_HOST: str = "127.0.0.1"
+    CLAMAV_PORT: int = 3310
+    CLAMAV_TIMEOUT_SECONDS: int = 30
+
     # WebSocket
     WS_BASE_URL: str = "ws://localhost:8000"
     WS_RECONNECT_DELAY_SECONDS: int = 3
@@ -122,8 +132,7 @@ class Settings(BaseSettings):
     def reject_empty_db_url(cls, v: str) -> str:
         if not v or v.strip() == "":
             raise ValueError(
-                "DATABASE_URL is not set. "
-                "Provide a valid PostgreSQL connection string via .env."
+                "DATABASE_URL is not set. Provide a valid PostgreSQL connection string via .env."
             )
         return v
 
@@ -132,8 +141,7 @@ class Settings(BaseSettings):
     def reject_empty_firebase_project(cls, v: str) -> str:
         if not v or v.strip() == "":
             raise ValueError(
-                "FIREBASE_PROJECT_ID is not set. "
-                "Provide your Firebase project ID via .env."
+                "FIREBASE_PROJECT_ID is not set. Provide your Firebase project ID via .env."
             )
         return v
 
@@ -141,5 +149,6 @@ class Settings(BaseSettings):
         env_file = ".env"
         case_sensitive = True
         extra = "ignore"
+
 
 settings = Settings()
