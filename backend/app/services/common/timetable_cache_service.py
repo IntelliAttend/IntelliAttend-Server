@@ -32,7 +32,7 @@ class TimetableCacheService:
         from app.core.redis import get_redis
         from app.core.database import get_session_factory
 
-        redis = get_redis()
+        redis = await get_redis()
         if not redis:
             logger.warning("Redis unavailable, skipping timetable warming")
             return
@@ -140,7 +140,7 @@ class TimetableCacheService:
         """Get today's slots for a specific room from cache."""
         from app.core.redis import get_redis
 
-        redis = get_redis()
+        redis = await get_redis()
         if not redis:
             return None
 
@@ -158,7 +158,7 @@ class TimetableCacheService:
         """Get today's slots for a specific section from cache."""
         from app.core.redis import get_redis
 
-        redis = get_redis()
+        redis = await get_redis()
         if not redis:
             return None
 
@@ -183,7 +183,7 @@ class TimetableCacheService:
         """Invalidate today's timetable cache (called on slot changes)."""
         from app.core.redis import get_redis
 
-        redis = get_redis()
+        redis = await get_redis()
         if not redis:
             return
 
@@ -207,7 +207,7 @@ class TimetableCacheService:
         """Invalidate a specific section's cache."""
         from app.core.redis import get_redis
 
-        redis = get_redis()
+        redis = await get_redis()
         if not redis:
             return
 
