@@ -87,6 +87,20 @@ class AttendanceSubmitRequest(BaseModel):
     absent_emails: list[str] = []
 
 
+class OfflineAttendanceEntry(BaseModel):
+    """Single attendance tap recorded while offline."""
+    student_id: str
+    status: str = "present"  # "present" or "absent"
+    tapped_at_ms: int  # Board's local timestamp (Unix milliseconds)
+
+
+class OfflineSyncRequest(BaseModel):
+    """Batch of offline attendance entries to sync when connectivity returns."""
+    session_id: str
+    entries: list[OfflineAttendanceEntry]
+    board_id: str | None = None  # Fallback if header not available
+
+
 class TimeSyncRequest(BaseModel):
     client_timestamp_ms: int | None = None
 
@@ -785,22 +799,23 @@ async def sync_vault(
     from app.services.board.board_mark_service import BoardMarkService
     from app.services.session_service import SessionService
 
-    present_emails = [
+    board_id = getattr(current_user, "board_id", None) or current_user.id
+    present_ids = [
         scan.get("student_id", "") for scan in request.queued_scans if scan.get("student_id")
     ]
-    absent_emails = []
 
     try:
         await BoardMarkService.mark_students(
             session_id=request.session_id,
-            present_emails=present_emails,
-            absent_emails=absent_emails,
+            present_student_ids=present_ids,
+            absent_student_ids=[],
+            board_id=board_id,
             finalize=False,
         )
-        results = [{"student_id": sid, "status": "success"} for sid in present_emails]
+        results = [{"student_id": sid, "status": "success"} for sid in present_ids]
     except Exception as e:
         results = [
-            {"student_id": sid, "status": "failed", "error": str(e)} for sid in present_emails
+            {"student_id": sid, "status": "failed", "error": str(e)} for sid in present_ids
         ]
 
     now = datetime.now(UTC)
@@ -869,6 +884,135 @@ async def submit_attendance(
     except Exception as e:
         logger.error("REST attendance submit failed: %s", e)
         raise HTTPException(status_code=500, detail="Internal server error")
+
+
+@router.post("/session/attendance/offline-sync")
+async def offline_sync_attendance(
+    request: OfflineSyncRequest,
+    current_user: UserProfile = Depends(role_checker(["board"])),
+):
+    """
+    Offline queue sync — processes timestamped attendance entries recorded
+    while the board was offline.
+
+    The board stores each tap locally with a timestamp. When connectivity
+    returns, it sends all queued entries via this endpoint. Each entry is
+    processed idempotently (ON CONFLICT DO NOTHING).
+
+    Returns per-student results so the board knows which entries succeeded
+    and can clean up its local queue.
+
+    Auth: Firebase ID Token (Bearer token).
+    """
+    from app.repositories.attendance_repository import AttendanceRepository
+    from app.repositories.session_repository import SessionRepository
+
+    board_id = request.board_id or getattr(current_user, "board_id", None) or current_user.id
+
+    # 1. Validate session exists and is ACTIVE
+    session = await SessionRepository().find_one(id=request.session_id)
+    if not session:
+        raise HTTPException(status_code=404, detail="Session not found")
+    if session.status not in ("active", "ACTIVE"):
+        raise HTTPException(status_code=400, detail="Session is not active")
+
+    repo = AttendanceRepository()
+    results = []
+    synced_present = 0
+    synced_absent = 0
+    skipped = 0
+
+    # 2. Process each entry idempotently
+    for entry in request.entries:
+        try:
+            record_id = await repo.create_attendance_record_pg(
+                session_id=request.session_id,
+                student_id=entry.student_id,
+                status=entry.status,
+                confidence_score=1.0,
+                device_id=f"SMARTBOARD_OFFLINE_{board_id}",
+            )
+            if record_id:
+                results.append({
+                    "student_id": entry.student_id,
+                    "status": "synced",
+                    "server_status": entry.status,
+                })
+                if entry.status == "present":
+                    synced_present += 1
+                else:
+                    synced_absent += 1
+            else:
+                # Record already existed (idempotent skip)
+                results.append({
+                    "student_id": entry.student_id,
+                    "status": "already_exists",
+                    "server_status": entry.status,
+                })
+                skipped += 1
+        except Exception as e:
+            results.append({
+                "student_id": entry.student_id,
+                "status": "error",
+                "error": str(e),
+            })
+
+    # 3. Broadcast events for synced students (so faculty phone updates)
+    try:
+        from app.services.system.broadcast_helper import (
+            build_count_update_payload,
+            build_student_verified_payload,
+        )
+        from app.services.system.websocket_manager import manager
+
+        synced_ids = [
+            r["student_id"] for r in results if r["status"] == "synced"
+        ]
+        for sid in synced_ids:
+            try:
+                from app.repositories.user_repository import UserRepository
+
+                user = await UserRepository().get_by_id(sid)
+                name = user.name if user and hasattr(user, "name") else sid
+            except Exception:
+                name = sid
+
+            payload = build_student_verified_payload(
+                student_id=sid,
+                student_name=name,
+                source="smartboard_offline",
+            )
+            await manager.broadcast_to_attendance(request.session_id, payload)
+
+        if synced_ids:
+            count_payload = build_count_update_payload(
+                present=synced_present,
+                absent=synced_absent,
+                pending=0,
+            )
+            await manager.broadcast_to_attendance(request.session_id, count_payload)
+    except Exception as e:
+        logger.warning("Offline sync broadcast failed: %s", e)
+
+    logger.info(
+        "Offline sync: session=%s present=%d absent=%d skipped=%d total=%d",
+        request.session_id,
+        synced_present,
+        synced_absent,
+        skipped,
+        len(request.entries),
+    )
+
+    return {
+        "status": "success",
+        "session_id": request.session_id,
+        "synced_present": synced_present,
+        "synced_absent": synced_absent,
+        "skipped": skipped,
+        "total": len(request.entries),
+        "results": results,
+        "server_time": datetime.now(UTC).isoformat(),
+    }
 
 
 @router.post("/session/terminate")
