@@ -596,6 +596,13 @@ class SessionService:
                         "message": "Attendance must be submitted before ending the session. Please tap 'Submit' on the SmartBoard first.",
                     },
                 )
+        else:
+            session = await self.session_repo.get_by_id(session_id)
+            if session and session.submitted_at is None:
+                logger.warning(
+                    "Force-closing session %s without submitted_at — attendance may be incomplete",
+                    session_id,
+                )
 
         result = await self.transition(session_id, SessionStatus.CLOSED)
 

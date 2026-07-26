@@ -41,7 +41,6 @@ class OTPService:
         subject_map = {
             "password_reset": "IntelliAttend - Password Reset PIN",
             "registration": "IntelliAttend - Device Registration PIN",
-            "board_registration": "IntelliAttend - SmartBoard Hardware Registration PIN",
             "mfa": "IntelliAttend - Security Login PIN",
         }
         subject = subject_map.get(purpose, "IntelliAttend - Security PIN")
@@ -82,10 +81,3 @@ class OTPService:
             data["verified_at"] = datetime.utcnow().isoformat()
             await client.set(redis_key, json.dumps(data), keepttl=True)
         return True
-
-    @staticmethod
-    async def consume_otp(user_id: str, purpose: str = "board_registration") -> bool:
-        redis_key = f"{OTPService.REDIS_PREFIX}{purpose}:{user_id}"
-        client = OTPService._get_client()
-        deleted = await client.delete(redis_key)
-        return deleted > 0

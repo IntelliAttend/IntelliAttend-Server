@@ -24,11 +24,9 @@ class AttendanceSummaryService:
     async def recompute_for_session(session_id: str) -> int:
         """Recompute attendance_summary for all students enrolled in the session's course+section.
 
-        This is called after a session ends. It:
-        1. Fetches the session to get course_code, section_id, academic_year, semester
-        2. Finds all active enrollments for that course+section
-        3. For each student, counts total_sessions and attended_sessions
-        4. Upserts attendance_summary rows
+        Scoped to the current academic_year + semester (from the session record).
+        Only counts sessions within the same semester to avoid diluting percentages
+        across years.
 
         Returns the number of summary rows updated.
         """
@@ -41,36 +39,43 @@ class AttendanceSummaryService:
 
         course_code = session.course_code
         section_id = session.section_id
+        academic_year = getattr(session, "academic_year", None)
+        semester = getattr(session, "semester", None)
 
         if not course_code or not section_id:
             logger.warning("recompute_for_session: session %s missing course/section", session_id)
             return 0
 
+        # Fallback: resolve from enrollment if session doesn't have academic_year/semester
+        if not academic_year or not semester:
+            from app.models.enrollment import Enrollment
+
+            factory = get_session_factory()
+            async with factory() as db:
+                enrollment_result = await db.execute(
+                    select(Enrollment).where(
+                        Enrollment.section_id == section_id,
+                        Enrollment.course_code == course_code,
+                        Enrollment.status == "active",
+                    ).limit(1)
+                )
+                sample_enrollment = enrollment_result.scalar_one_or_none()
+                if sample_enrollment:
+                    academic_year = sample_enrollment.academic_year
+                    semester = sample_enrollment.semester
+
+            if not academic_year or not semester:
+                logger.warning(
+                    "recompute_for_session: session %s missing academic_year/semester",
+                    session_id,
+                )
+                return 0
+
         factory = get_session_factory()
         updated_count = 0
 
         async with factory() as db:
-            # 1. Get academic_year and semester from the session or enrollment
-            enrollment_result = await db.execute(
-                select(Enrollment).where(
-                    Enrollment.section_id == section_id,
-                    Enrollment.course_code == course_code,
-                    Enrollment.status == "active",
-                ).limit(1)
-            )
-            sample_enrollment = enrollment_result.scalar_one_or_none()
-            if not sample_enrollment:
-                logger.warning(
-                    "recompute_for_session: no enrollments for section=%s course=%s",
-                    section_id,
-                    course_code,
-                )
-                return 0
-
-            academic_year = sample_enrollment.academic_year
-            semester = sample_enrollment.semester
-
-            # 2. Get all active enrollments for this course+section
+            # 1. Get all active enrollments for this course+section in this semester
             enrollments_result = await db.execute(
                 select(Enrollment.student_id).where(
                     Enrollment.section_id == section_id,
@@ -85,11 +90,13 @@ class AttendanceSummaryService:
             if not student_ids:
                 return 0
 
-            # 3. Get all session IDs for this course+section (same academic year+semester)
+            # 2. Get all session IDs for this course+section in this semester
             sessions_result = await db.execute(
                 select(AttendanceSession.id).where(
                     AttendanceSession.course_code == course_code,
                     AttendanceSession.section_id == section_id,
+                    AttendanceSession.academic_year == academic_year,
+                    AttendanceSession.semester == semester,
                     AttendanceSession.status == "closed",
                 )
             )
@@ -99,7 +106,7 @@ class AttendanceSummaryService:
             if total_sessions == 0:
                 return 0
 
-            # 4. For each student, count attended sessions and upsert summary
+            # 3. For each student, count attended sessions and upsert summary
             for student_id in student_ids:
                 attended_result = await db.execute(
                     select(func.count(AttendanceRecord.id)).where(
@@ -153,10 +160,12 @@ class AttendanceSummaryService:
             await db.commit()
 
         logger.info(
-            "recompute_for_session: session=%s course=%s section=%s updated=%d students",
+            "recompute_for_session: session=%s course=%s section=%s year=%s sem=%s updated=%d students",
             session_id,
             course_code,
             section_id,
+            academic_year,
+            semester,
             updated_count,
         )
         return updated_count

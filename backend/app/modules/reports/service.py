@@ -14,10 +14,23 @@ logger = logging.getLogger(__name__)
 
 class ReportsService:
     @staticmethod
-    async def get_overview(faculty_id: str) -> dict[str, Any]:
-        """Aggregate stats across all courses taught by this faculty."""
+    async def get_overview(
+        faculty_id: str,
+        academic_year: str | None = None,
+        semester: str | None = None,
+    ) -> dict[str, Any]:
+        """Aggregate stats across all courses taught by this faculty.
+
+        Optionally scoped by academic_year + semester.
+        """
         factory = get_session_factory()
         async with factory() as session:
+            filters = [AttendanceSession.faculty_id == faculty_id]
+            if academic_year:
+                filters.append(AttendanceSession.academic_year == academic_year)
+            if semester:
+                filters.append(AttendanceSession.semester == semester)
+
             # Get all sessions conducted by this faculty
             sessions_result = await session.execute(
                 select(
@@ -31,7 +44,7 @@ class ReportsService:
                     ).label("avg_attendance"),
                 )
                 .join(AttendanceRecord, AttendanceRecord.session_id == AttendanceSession.id)
-                .where(AttendanceSession.faculty_id == faculty_id)
+                .where(and_(*filters))
                 .group_by(AttendanceSession.course_code)
             )
             course_stats = {}
@@ -188,10 +201,20 @@ class ReportsService:
         }
 
     @staticmethod
-    async def get_at_risk_students(faculty_id: str) -> list[dict[str, Any]]:
+    async def get_at_risk_students(
+        faculty_id: str,
+        academic_year: str | None = None,
+        semester: str | None = None,
+    ) -> list[dict[str, Any]]:
         """Students with attendance trending downward or below threshold."""
         factory = get_session_factory()
         async with factory() as session:
+            filters = [AttendanceSession.faculty_id == faculty_id]
+            if academic_year:
+                filters.append(AttendanceSession.academic_year == academic_year)
+            if semester:
+                filters.append(AttendanceSession.semester == semester)
+
             result = await session.execute(
                 select(
                     AttendanceRecord.student_id,
@@ -201,7 +224,7 @@ class ReportsService:
                     ),
                 )
                 .join(AttendanceSession, AttendanceSession.id == AttendanceRecord.session_id)
-                .where(AttendanceSession.faculty_id == faculty_id)
+                .where(and_(*filters))
                 .group_by(AttendanceRecord.student_id)
             )
 
@@ -231,10 +254,20 @@ class ReportsService:
         return students
 
     @staticmethod
-    async def get_top_performers(faculty_id: str) -> list[dict[str, Any]]:
+    async def get_top_performers(
+        faculty_id: str,
+        academic_year: str | None = None,
+        semester: str | None = None,
+    ) -> list[dict[str, Any]]:
         """Students with attendance above 90%."""
         factory = get_session_factory()
         async with factory() as session:
+            filters = [AttendanceSession.faculty_id == faculty_id]
+            if academic_year:
+                filters.append(AttendanceSession.academic_year == academic_year)
+            if semester:
+                filters.append(AttendanceSession.semester == semester)
+
             result = await session.execute(
                 select(
                     AttendanceRecord.student_id,
@@ -244,7 +277,7 @@ class ReportsService:
                     ),
                 )
                 .join(AttendanceSession, AttendanceSession.id == AttendanceRecord.session_id)
-                .where(AttendanceSession.faculty_id == faculty_id)
+                .where(and_(*filters))
                 .group_by(AttendanceRecord.student_id)
                 .having(
                     func.sum(case((AttendanceRecord.status == "present", 1), else_=0))

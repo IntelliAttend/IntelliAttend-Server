@@ -524,7 +524,6 @@ async def _build_state_response(session) -> dict:
         except Exception:
             pass
 
-    session_secret_half1 = None
     websocket_token = None
     if session_id:
         try:
@@ -534,13 +533,7 @@ async def _build_state_response(session) -> dict:
                 raw = await redis_client.get(f"session:auth:{session_id}")
                 if raw:
                     auth_data = json.loads(raw)
-                    session_secret_half1 = auth_data.get("session_secret_half1")
                     websocket_token = auth_data.get("websocket_token")
-                if not session_secret_half1:
-                    raw = await redis_client.get(f"session:context:{session_id}")
-                    if raw:
-                        ctx = json.loads(raw)
-                        session_secret_half1 = ctx.get("session_secret_half1")
         except Exception:
             pass
 
@@ -558,7 +551,6 @@ async def _build_state_response(session) -> dict:
         "total_students": total,
         "server_time": now.isoformat(),
         "version": version_val,
-        "session_secret_half1": session_secret_half1,
         "websocket_token": websocket_token,
     }
 

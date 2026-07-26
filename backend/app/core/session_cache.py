@@ -1,23 +1,12 @@
 """
 L1 in-memory cache for session:{id} HSET reads.
 
-Every student scan does an HGETALL session:{id} to read
-session_secret_half1 + hardware_id — the split-knowledge crypto
-material that never changes mid-session.
+Every student scan does an HGETALL session:{id} to read session metadata
+(hardware_id, expected_count, geofence) that doesn't change mid-session.
 
 In a 60-student class this means 60 identical HGETALL calls.
 This L1 cache eliminates 59 of them: the first scan fetches
 from Redis, the next 59 read from process-local RAM.
-
-Security design (The Architect's Cache Theory):
-  - Micro-TTL of 15s: the scan wave is 2-3 seconds, not 5 minutes.
-    15s is enough to absorb the thundering herd but short enough
-    that a "ghost scan" exploit window is negligible.
-  - Redis Pub/Sub invalidator: when end_active_session() fires,
-    a message is broadcast to ALL FastAPI instances so they
-    instantly purge their L1 cache. Zero inconsistency window.
-  - Together, Micro-TTL + Pub/Sub kill switch eliminate the
-    stale-state vulnerability entirely.
 
 Thread-safety: asyncio runs one coroutine at a time per event
 loop. No locks needed.

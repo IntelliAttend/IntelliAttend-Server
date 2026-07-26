@@ -179,8 +179,6 @@ class AccountableDeviceService:
                         department = dept.name if dept else None
             await session.commit()
 
-        await OTPService.consume_otp(board_id, purpose="board_registration")
-
         from app.core import redis as redis_core
 
         redis_client = redis_core.redis_client

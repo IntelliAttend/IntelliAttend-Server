@@ -12,6 +12,8 @@ router = APIRouter(prefix="/api/v1/faculty/reports", tags=["Faculty: Reports"])
 
 @router.get("/overview")
 async def get_overview(
+    academic_year: str | None = Query(None),
+    semester: str | None = Query(None),
     ctx: ClearanceContext = Depends(
         verify_clearance_axis(
             required_axis=["academic", "faculty"],
@@ -20,12 +22,14 @@ async def get_overview(
         )
     ),
 ):
-    return await ReportsService.get_overview(ctx.uid)
+    return await ReportsService.get_overview(ctx.uid, academic_year, semester)
 
 
 @router.get("/course/{course_code}")
 async def get_course_report(
     course_code: str,
+    academic_year: str | None = Query(None),
+    semester: str | None = Query(None),
     ctx: ClearanceContext = Depends(
         verify_clearance_axis(
             required_axis=["academic", "faculty"],
@@ -39,6 +43,8 @@ async def get_course_report(
 
 @router.get("/students/at-risk")
 async def get_at_risk_students(
+    academic_year: str | None = Query(None),
+    semester: str | None = Query(None),
     ctx: ClearanceContext = Depends(
         verify_clearance_axis(
             required_axis=["academic", "faculty"],
@@ -47,11 +53,13 @@ async def get_at_risk_students(
         )
     ),
 ):
-    return await ReportsService.get_at_risk_students(ctx.uid)
+    return await ReportsService.get_at_risk_students(ctx.uid, academic_year, semester)
 
 
 @router.get("/students/top")
 async def get_top_performers(
+    academic_year: str | None = Query(None),
+    semester: str | None = Query(None),
     ctx: ClearanceContext = Depends(
         verify_clearance_axis(
             required_axis=["academic", "faculty"],
@@ -60,7 +68,7 @@ async def get_top_performers(
         )
     ),
 ):
-    return await ReportsService.get_top_performers(ctx.uid)
+    return await ReportsService.get_top_performers(ctx.uid, academic_year, semester)
 
 
 @router.get("/sessions")

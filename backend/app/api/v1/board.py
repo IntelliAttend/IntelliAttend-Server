@@ -703,7 +703,6 @@ async def initiate_session(
             "state": SessionStatus.ACTIVE,
             "version": version,
             "server_time": datetime.now(UTC).isoformat(),
-            "session_secret_half1": inner.get("session_secret_half1"),
             "access_token": inner.get("access_token"),
             "websocket_url": inner.get("websocket_url"),
             "websocket_protocol": inner.get("websocket_protocol", "v3.1"),
