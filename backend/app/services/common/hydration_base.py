@@ -1,6 +1,7 @@
 import hashlib
 import json
 import logging
+import time
 from typing import Any
 
 from app.core.database import get_session_factory
@@ -10,6 +11,7 @@ logger = logging.getLogger(__name__)
 
 HYDRATION_CACHE_TTL = 300
 CACHE_PREFIX = "hydrate:"
+VERSION_PREFIX = "hydrate:version:"
 
 
 def compute_manifest_hash(payload: dict) -> str:
@@ -17,6 +19,17 @@ def compute_manifest_hash(payload: dict) -> str:
     filtered = {k: v for k, v in payload.items() if k not in exclude}
     raw = json.dumps(filtered, sort_keys=True, default=str)
     return hashlib.sha256(raw.encode()).hexdigest()
+
+
+def compute_hydration_version(room_id: str, timetable_hash: str, roster_count: int) -> str:
+    """Compute a stable version string for a room's hydration package.
+
+    The version changes when timetable or roster data changes.
+    Format: "{room_id}:{timetable_hash_first_12}:{roster_count}:{timestamp}"
+    """
+    short_hash = timetable_hash[:12]
+    ts = int(time.time())
+    return f"{room_id}:{short_hash}:{roster_count}:{ts}"
 
 
 async def get_cached(key: str) -> dict[str, Any] | None:
@@ -46,6 +59,38 @@ async def invalidate_hydration_cache(role: str, user_id: str) -> None:
             await redis_client.delete(key)
         except Exception as e:
             logger.warning("Redis cache invalidation error: %s", e)
+
+
+async def get_hydration_version(room_id: str) -> dict[str, Any] | None:
+    """Get the current hydration version for a room."""
+    if not redis_client:
+        return None
+    try:
+        data = await redis_client.get(f"{VERSION_PREFIX}{room_id}")
+        return json.loads(data) if data else None
+    except Exception as e:
+        logger.warning("Hydration version read error: %s", e)
+        return None
+
+
+async def set_hydration_version(room_id: str, version_data: dict) -> None:
+    """Store hydration version for a room (no TTL — persists until invalidated)."""
+    if not redis_client:
+        return
+    try:
+        await redis_client.set(f"{VERSION_PREFIX}{room_id}", json.dumps(version_data, default=str))
+    except Exception as e:
+        logger.warning("Hydration version write error: %s", e)
+
+
+async def invalidate_hydration_version(room_id: str) -> None:
+    """Invalidate hydration version — forces board to re-download on next boot."""
+    if not redis_client:
+        return
+    try:
+        await redis_client.delete(f"{VERSION_PREFIX}{room_id}")
+    except Exception as e:
+        logger.warning("Hydration version invalidation error: %s", e)
 
 
 def get_session():

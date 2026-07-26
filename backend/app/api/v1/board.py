@@ -616,6 +616,60 @@ async def hydrate_board(current_user: UserProfile = Depends(role_checker(["board
         raise HTTPException(status_code=404, detail=str(e))
 
 
+@router.get("/hydration-version")
+async def get_hydration_version(current_user: UserProfile = Depends(role_checker(["board"]))):
+    """
+    Lightweight version check — board calls on every boot.
+
+    If the version hasn't changed since last hydration, the board uses
+    its local data. If changed, it downloads the full package via
+    GET /board/hydration-package.
+
+    Auth: Firebase ID Token (Bearer token).
+    """
+    room_id = current_user.room_id or current_user.classroom_id
+    if not room_id:
+        raise HTTPException(status_code=400, detail="Board not bound to a room")
+
+    version_info = await BoardHydrationService.get_hydration_version_info(room_id)
+    if not version_info:
+        raise HTTPException(status_code=404, detail="No hydration version found. Call /hydration-package first.")
+
+    return version_info
+
+
+@router.get("/hydration-package")
+async def get_hydration_package(current_user: UserProfile = Depends(role_checker(["board"]))):
+    """
+    Full hydration package — board downloads this once and stores locally.
+
+    Contains everything needed for a class period:
+    - Board profile (identity, room info)
+    - Weekly timetable (grouped by day)
+    - Student rosters per section+course
+    - Section metadata (academic_year, semester)
+    - Slot definitions
+    - Version info for cache validation
+
+    Board should:
+    1. On boot: call GET /hydration-version
+    2. If version changed: call this endpoint to download new package
+    3. If version same: use local data
+
+    Auth: Firebase ID Token (Bearer token).
+    """
+    room_id = current_user.room_id or current_user.classroom_id
+    if not room_id:
+        raise HTTPException(status_code=400, detail="Board not bound to a room")
+    try:
+        return await BoardHydrationService.get_hydration_package(
+            board_user_id=current_user.id,
+            room_id=room_id,
+        )
+    except ValueError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+
+
 @router.post("/session/initiate")
 async def initiate_session(
     request: dict,

@@ -16,10 +16,14 @@ from app.models.student_profile import StudentProfile
 from app.models.user import User
 from app.services.common.hydration_base import (
     compute_manifest_hash,
+    compute_hydration_version,
     get_cached,
+    get_hydration_version,
     get_session,
     invalidate_hydration_cache,
+    invalidate_hydration_version,
     set_cache,
+    set_hydration_version,
 )
 
 logger = logging.getLogger(__name__)
@@ -505,3 +509,69 @@ class BoardHydrationService:
     @staticmethod
     async def invalidate(room_id: str) -> None:
         await invalidate_hydration_cache(CACHE_ROLE, room_id)
+        await invalidate_hydration_version(room_id)
+
+    @staticmethod
+    async def get_hydration_version_info(room_id: str) -> dict[str, Any] | None:
+        """Return the current hydration version for a room.
+
+        The board calls this on every boot. If the version hasn't changed,
+        it uses its local data. If changed, it downloads the full package.
+        """
+        return await get_hydration_version(room_id)
+
+    @staticmethod
+    async def get_hydration_package(board_user_id: str, room_id: str) -> dict[str, Any]:
+        """Build the full hydration package for a SmartBoard.
+
+        Contains everything the board needs for one class period:
+        - Profile (board identity, room info)
+        - Timetable (all slots for this room, grouped by day)
+        - Rosters (students per section+course)
+        - Sections (metadata: name, academic_year, semester)
+        - Slot definitions
+        - Version info for cache validation
+
+        This reuses the existing _get_schedule, _get_rosters, _get_profile methods
+        but packages them with version tracking for the board's local cache.
+        """
+        profile = await BoardHydrationService._get_profile(board_user_id, room_id)
+        schedule = await BoardHydrationService._get_schedule(room_id)
+        schedule_list = BoardHydrationService._build_schedule_flat_list(schedule)
+        rosters, section_meta = await BoardHydrationService._get_rosters(schedule_list)
+
+        # Compute version from content hash
+        content_for_hash = {
+            "schedule": schedule,
+            "rosters": {k: len(v) for k, v in rosters.items()},
+            "room_id": room_id,
+        }
+        timetable_hash = compute_manifest_hash(content_for_hash)
+        total_students = sum(len(v) for v in rosters.values())
+
+        version_info = compute_hydration_version(room_id, timetable_hash, total_students)
+        checksum = compute_manifest_hash(content_for_hash)
+
+        # Store version in Redis for future version checks
+        version_data = {
+            "version": version_info,
+            "checksum": checksum,
+            "generated_at": datetime.now(timezone.utc).isoformat(),
+            "room_id": room_id,
+        }
+        await set_hydration_version(room_id, version_data)
+
+        return {
+            "version": version_info,
+            "generated_at": datetime.now(timezone.utc).isoformat(),
+            "checksum": checksum,
+            "board_id": board_user_id,
+            "room_id": room_id,
+            "profile": profile,
+            "timetable": schedule,
+            "rosters": rosters,
+            "sections": section_meta,
+            "slot_definitions": {},
+            "current_server_time": datetime.now(timezone.utc).isoformat(),
+            "timezone": "Asia/Kolkata",
+        }
