@@ -1,5 +1,6 @@
 import asyncio
 import logging
+import re
 import uuid
 from datetime import datetime, timezone
 from typing import Any
@@ -33,9 +34,25 @@ DAY_NAMES = {
     7: "sunday",
 }
 
+YEAR_LABELS = {
+    1: "1st Year",
+    2: "2nd Year",
+    3: "3rd Year",
+    4: "4th Year",
+}
+
 CACHE_ROLE = "board"
 LOCK_PREFIX = "lock:hydrate:"
 LOCK_TTL_SECONDS = 30  # max time to recompute hydration payload
+
+
+def _extract_year_group(section_name: str) -> str | None:
+    """Extract year group from section name like 'CSE_AIML_4A' -> '4th Year'."""
+    match = re.search(r"(\d)[A-Za-z]$", section_name)
+    if match:
+        year_num = int(match.group(1))
+        return YEAR_LABELS.get(year_num, f"{year_num}th Year")
+    return None
 
 
 class BoardHydrationService:
@@ -69,13 +86,16 @@ class BoardHydrationService:
             profile = await BoardHydrationService._get_profile(board_user_id, room_id)
             schedule = await BoardHydrationService._get_schedule(room_id)
             schedule_list = BoardHydrationService._build_schedule_flat_list(schedule)
-            rosters = await BoardHydrationService._get_rosters(schedule_list)
+            rosters, section_meta = await BoardHydrationService._get_rosters(
+                schedule_list
+            )
 
             payload: dict[str, Any] = {
                 "profile": profile,
                 "schedule": schedule,
                 "schedule_list": schedule_list,
                 "rosters": rosters,
+                "sections": section_meta,
                 "slot_definitions": {},
                 "current_server_time": datetime.now(timezone.utc).isoformat(),
                 "timezone": "Asia/Kolkata",
@@ -258,8 +278,139 @@ class BoardHydrationService:
         return flat
 
     @staticmethod
-    async def _get_rosters(schedule_list: list[dict[str, Any]]) -> dict[str, list[dict[str, Any]]]:
-        pairs = set()
+    async def _ensure_section_enrollments(
+        session: Any, pairs_list: list[tuple[str, str]]
+    ) -> None:
+        """Auto-enroll students who are in a section's student_profiles but
+        missing from the enrollments table for courses in the timetable.
+
+        This is idempotent — uses INSERT ... ON CONFLICT DO NOTHING.
+        """
+        from sqlalchemy import text as sa_text
+
+        # Build a map of section_id -> set of course_codes from timetable pairs
+        section_courses: dict[str, set[str]] = {}
+        for sid, cc in pairs_list:
+            section_courses.setdefault(sid, set()).add(cc)
+
+        if not section_courses:
+            return
+
+        section_ids = list(section_courses.keys())
+
+        # Find students in student_profiles for these sections who are
+        # missing enrollments for any of the section's courses.
+        rows_result = await session.execute(
+            sa_text(
+                """
+                SELECT sp.user_id, sp.section_id
+                FROM student_profiles sp
+                WHERE sp.section_id = ANY(:section_ids)
+                AND sp.user_id NOT IN (
+                    SELECT e.student_id FROM enrollments e
+                    WHERE e.section_id = sp.section_id
+                    AND e.status = 'active'
+                )
+                """
+            ),
+            {"section_ids": section_ids},
+        )
+        missing = rows_result.all()
+
+        if not missing:
+            return
+
+        # Get academic_year and semester from existing enrollments for these sections
+        info_result = await session.execute(
+            sa_text(
+                """
+                SELECT DISTINCT section_id, academic_year, semester
+                FROM enrollments
+                WHERE section_id = ANY(:section_ids) AND status = 'active'
+                """
+            ),
+            {"section_ids": section_ids},
+        )
+        section_info: dict[str, tuple[str, str]] = {}
+        for row in info_result.all():
+            section_info[row[0]] = (row[1], row[2])
+
+        # Get courses from timetable for these sections (fallback if no
+        # existing enrollments to derive academic_year from)
+        timetable_result = await session.execute(
+            sa_text(
+                """
+                SELECT DISTINCT section_id, course_code
+                FROM timetable_slots
+                WHERE section_id = ANY(:section_ids)
+                """
+            ),
+            {"section_ids": section_ids},
+        )
+        timetable_courses: dict[str, set[str]] = {}
+        for row in timetable_result.all():
+            timetable_courses.setdefault(row[0], set()).add(row[1])
+
+        # Merge timetable courses with pairs_list courses
+        for sid, cc in pairs_list:
+            timetable_courses.setdefault(sid, set()).add(cc)
+
+        created = 0
+        for user_id, section_id in missing:
+            courses = timetable_courses.get(section_id, set())
+            year_sem = section_info.get(section_id)
+            if not year_sem:
+                # Fallback: derive from section table
+                sec_result = await session.execute(
+                    sa_text(
+                        "SELECT academic_year, semester FROM sections WHERE id = :sid"
+                    ),
+                    {"sid": section_id},
+                )
+                sec_row = sec_result.first()
+                if sec_row:
+                    year_sem = (sec_row[0], sec_row[1])
+                else:
+                    year_sem = ("2026-27", "I-Sem")
+
+            academic_year, semester = year_sem
+
+            for course_code in courses:
+                await session.execute(
+                    sa_text(
+                        """
+                        INSERT INTO enrollments
+                            (student_id, course_code, section_id,
+                             academic_year, semester, status, enrolled_at)
+                        VALUES
+                            (:student_id, :course_code, :section_id,
+                             :academic_year, :semester, 'active', NOW())
+                        ON CONFLICT DO NOTHING
+                        """
+                    ),
+                    {
+                        "student_id": user_id,
+                        "course_code": course_code,
+                        "section_id": section_id,
+                        "academic_year": academic_year,
+                        "semester": semester,
+                    },
+                )
+                created += 1
+
+        if created:
+            await session.commit()
+            logger.info(
+                "Auto-enrolled %d missing section enrollments across %d students",
+                created,
+                len(missing),
+            )
+
+    @staticmethod
+    async def _get_rosters(
+        schedule_list: list[dict[str, Any]],
+    ) -> tuple[dict[str, list[dict[str, Any]]], dict[str, dict[str, Any]]]:
+        pairs: set[tuple[str, str]] = set()
         for slot in schedule_list:
             sid = slot.get("section_id")
             cc = slot.get("course_code")
@@ -267,12 +418,42 @@ class BoardHydrationService:
                 pairs.add((sid, cc))
 
         if not pairs:
-            return {}
+            return {}, {}
 
         pairs_list = list(pairs)
         rosters: dict[str, list[dict[str, Any]]] = {}
+        section_meta: dict[str, dict[str, Any]] = {}
 
         async with get_session()() as session:
+            # Auto-enroll: ensure every student in the section has enrollments
+            # for all courses in the timetable. This handles students added to
+            # a section after the initial enrollment import.
+            await BoardHydrationService._ensure_section_enrollments(
+                session, pairs_list
+            )
+
+            # Fetch section metadata for all sections in the schedule
+            section_ids = {sid for sid, _ in pairs_list}
+            sec_stmt = (
+                select(
+                    Section.id,
+                    Section.name,
+                    Section.academic_year,
+                    Section.semester,
+                )
+                .where(Section.id.in_(section_ids))
+            )
+            sec_result = await session.execute(sec_stmt)
+            for sec_row in sec_result.all():
+                sid, name, year, sem = sec_row
+                section_meta[sid] = {
+                    "section_id": sid,
+                    "section_name": name,
+                    "academic_year": year,
+                    "semester": sem,
+                    "year_group": _extract_year_group(name),
+                }
+
             stmt = (
                 select(
                     User.id.label("student_id"),
@@ -280,19 +461,24 @@ class BoardHydrationService:
                     StudentProfile.roll_number,
                     StudentProfile.section_id,
                     Enrollment.course_code,
+                    Section.name.label("section_name"),
+                    Section.academic_year,
                 )
                 .join(Enrollment, User.id == Enrollment.student_id)
                 .join(StudentProfile, User.id == StudentProfile.user_id)
+                .join(Section, StudentProfile.section_id == Section.id)
                 .where(
                     Enrollment.status == "active",
-                    tuple_(StudentProfile.section_id, Enrollment.course_code).in_(pairs_list),
+                    tuple_(
+                        StudentProfile.section_id, Enrollment.course_code
+                    ).in_(pairs_list),
                 )
                 .order_by(User.name)
             )
             result = await session.execute(stmt)
 
             for row in result.all():
-                key = f"{row.section_id}_{row.course_code}"
+                key = f"{row.section_name}_{row.course_code}"
                 if key not in rosters:
                     rosters[key] = []
                 rosters[key].append(
@@ -300,14 +486,21 @@ class BoardHydrationService:
                         "student_id": row.student_id,
                         "name": row.name,
                         "roll_number": row.roll_number,
+                        "section_id": row.section_id,
+                        "section_name": row.section_name,
+                        "academic_year": row.academic_year,
+                        "year_group": section_meta.get(
+                            row.section_id, {}
+                        ).get("year_group"),
                     }
                 )
 
             for sid, cc in pairs_list:
-                key = f"{sid}_{cc}"
+                sec = section_meta.get(sid, {})
+                key = f"{sec.get('section_name', sid)}_{cc}"
                 rosters.setdefault(key, [])
 
-        return rosters
+        return rosters, section_meta
 
     @staticmethod
     async def invalidate(room_id: str) -> None:

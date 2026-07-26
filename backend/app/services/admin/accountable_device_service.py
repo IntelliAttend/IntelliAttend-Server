@@ -14,7 +14,6 @@ from app.schemas.device_schema import (
     DeviceVerifyOTPRequest,
 )
 from app.services.audit_service import AuditService
-from app.services.auth.otp_service import OTPService
 
 logger = logging.getLogger(__name__)
 
@@ -34,36 +33,28 @@ class AccountableDeviceService:
                 is_registered = True
                 classroom_id = bp.room_id
 
-        otp_required = False
+        verification_token = None
         if not is_registered:
-            it_admin_email = board_data.get("it_admin_email")
-            if not it_admin_email:
-                from app.core.config import settings
-
-                it_admin_email = settings.ADMIN_NOTIFICATION_EMAIL
-
-            await OTPService.generate_otp(
-                user_id=board_id,
-                email=it_admin_email,
-                purpose="board_registration",
+            verification_token = create_access_token(
+                data={"sub": board_id, "type": "board_verification"},
+                expires_delta=timedelta(minutes=15),
             )
-            otp_required = True
-            logger.info("OTP Sent to %s for board %s registration.", it_admin_email, board_id)
+            logger.info("Board %s not registered — verification token issued.", board_id)
 
             await AuditService.log_action(
                 actor_id=board_id,
-                action_type="BOARD_LOGIN_SUCCESS_IGNITION",
+                action_type="BOARD_LOGIN_IGNITION",
                 resource="INFRASTRUCTURE",
                 resource_id=board_id,
-                details={"otp_sent_to": it_admin_email},
+                details={"registered": False},
             )
 
         return DeviceLoginResponse(
             is_registered=is_registered,
-            otp_required=otp_required,
             smart_board_id=board_id,
             classroom_id=classroom_id,
-            message="OTP sent to admin email" if otp_required else None,
+            verification_token=verification_token,
+            message=None,
         )
 
     @staticmethod
