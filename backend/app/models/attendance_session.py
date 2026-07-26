@@ -29,7 +29,7 @@ class AttendanceSession(Base):
     room_id: Mapped[str] = mapped_column(
         String(50), ForeignKey("rooms.id", ondelete="SET NULL"), nullable=True
     )
-    slot_id: Mapped[str] = mapped_column(String(50), nullable=True)
+    slot_id: Mapped[int] = mapped_column(nullable=True)
     session_type: Mapped[str] = mapped_column(String(20), nullable=False, default="regular")
     academic_year: Mapped[str] = mapped_column(String(9), nullable=True)
     semester: Mapped[str] = mapped_column(String(20), nullable=True)
