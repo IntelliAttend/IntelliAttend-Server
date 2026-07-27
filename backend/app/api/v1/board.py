@@ -1294,33 +1294,33 @@ async def get_latest_release():
     import os as _os
 
     static_dir = _os.environ.get("SMARTBOARD_STATIC_DIR", "/app/static/smartboard")
-    fallback_version = "5.5.0+11"
-    fallback_name = "intelliattend_smartboard-5.5.0.11.msi"
-    fallback_size = 19697664
+    fallback_version = "5.5.0+12"
+    fallback_name = "IntelliAttendSmartBoard-5.5.0.12-Setup.exe"
+    fallback_size = 20971520
 
-    msi_name = fallback_name
-    msi_size = fallback_size
-    msi_version = fallback_version
+    installer_name = fallback_name
+    installer_size = fallback_size
+    installer_version = fallback_version
 
     try:
         search_dirs = [static_dir, "updates"]
         for search_dir in search_dirs:
             if _os.path.exists(search_dir):
-                msis = sorted(
-                    [f for f in _os.listdir(search_dir) if f.endswith(".msi")],
+                installers = sorted(
+                    [f for f in _os.listdir(search_dir) if f.endswith(".exe") and f.startswith("IntelliAttendSmartBoard-")],
                     key=lambda f: _os.path.getmtime(_os.path.join(search_dir, f)),
                     reverse=True,
                 )
-                if msis:
-                    msi_name = msis[0]
-                    msi_size = _os.path.getsize(_os.path.join(search_dir, msis[0]))
-                    parts = msi_name.replace(".msi", "").replace("intelliattend_smartboard-", "")
-                    msi_version = parts
+                if installers:
+                    installer_name = installers[0]
+                    installer_size = _os.path.getsize(_os.path.join(search_dir, installers[0]))
+                    parts = installer_name.replace("-Setup.exe", "").replace("IntelliAttendSmartBoard-", "")
+                    installer_version = parts
                     break
     except Exception:
         pass
 
-    tag = f"v{msi_version}"
+    tag = f"v{installer_version}"
     published = datetime.now(UTC).isoformat()
     body = "Latest stable release"
     commit_hash = ""
@@ -1349,9 +1349,9 @@ async def get_latest_release():
                 published = data.get("published_at", published)
                 body = data.get("body", body)
                 for asset in data.get("assets", []):
-                    if asset.get("name", "").endswith(".msi"):
-                        msi_name = asset.get("name", msi_name)
-                        msi_size = asset.get("size", msi_size)
+                    if asset.get("name", "").endswith("-Setup.exe"):
+                        installer_name = asset.get("name", installer_name)
+                        installer_size = asset.get("size", installer_size)
                         break
     except Exception:
         pass
@@ -1367,8 +1367,8 @@ async def get_latest_release():
         "commit_hash": commit_hash,
         "assets": [
             {
-                "name": msi_name,
-                "size": msi_size,
+                "name": installer_name,
+                "size": installer_size,
                 "download_url": f"{base_url}/api/v1/board/download/latest",
                 "content_type": "application/x-msdownload",
             }
@@ -1377,7 +1377,7 @@ async def get_latest_release():
 
 
 # ── SmartBoard Download ──────────────────────────────────────────────────────
-# Serves the latest MSI installer directly from the server.
+# Serves the latest installer directly from the server.
 # The file is always the most recent upload (CI or manual).
 
 import os
@@ -1389,23 +1389,23 @@ STATIC_DIR = os.environ.get("SMARTBOARD_STATIC_DIR", "/app/static/smartboard")
 @router.get("/download/latest")
 async def download_latest_installer():
     """
-    Download the latest SmartBoard MSI installer.
-    Serves the newest .msi file found in the static/smartboard or updates directory.
+    Download the latest SmartBoard installer (.exe).
+    Serves the newest installer file found in the static/smartboard or updates directory.
     """
     search_dirs = [STATIC_DIR, "updates"]
     for search_dir in search_dirs:
         if os.path.exists(search_dir):
-            msi_files = sorted(
-                [f for f in os.listdir(search_dir) if f.endswith(".msi")],
+            installer_files = sorted(
+                [f for f in os.listdir(search_dir) if f.endswith(".exe") and f.startswith("IntelliAttendSmartBoard-")],
                 key=lambda f: os.path.getmtime(os.path.join(search_dir, f)),
                 reverse=True,
             )
-            if msi_files:
-                latest = msi_files[0]
+            if installer_files:
+                latest = installer_files[0]
                 return FileResponse(
                     path=os.path.join(search_dir, latest),
                     filename=latest,
-                    media_type="application/x-msdownload",
+                    media_type="application/octet-stream",
                 )
 
     raise HTTPException(status_code=404, detail="No installer found")

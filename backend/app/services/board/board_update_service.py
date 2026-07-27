@@ -54,30 +54,30 @@ class BoardUpdateService:
     @staticmethod
     async def upload_update(
         version: str,
-        msi_content: bytes,
+        installer_content: bytes,
         sha256: str,
         release_notes: str = "",
         commit_hash: str = "",
         force: bool = True,
         rollout_percentage: int = 100,
     ) -> dict:
-        """Upload a new update version. Stores MSI on disk and manifest in DB."""
+        """Upload a new update version. Stores installer on disk and manifest in DB."""
         UPDATE_DIR.mkdir(exist_ok=True)
 
-        msi_filename = f"intelliattend_smartboard-{version}.msi"
-        msi_path = UPDATE_DIR / msi_filename
-        with open(msi_path, "wb") as f:
-            f.write(msi_content)
+        installer_filename = f"IntelliAttendSmartBoard-{version}-Setup.exe"
+        installer_path = UPDATE_DIR / installer_filename
+        with open(installer_path, "wb") as f:
+            f.write(installer_content)
 
         # Also copy to static/smartboard/ so the Admin Panel download page
         # always serves the latest version.
         try:
             STATIC_SMARTBOARD_DIR.mkdir(parents=True, exist_ok=True)
-            static_path = STATIC_SMARTBOARD_DIR / msi_filename
-            shutil.copy2(msi_path, static_path)
-            logger.info("Copied MSI to %s", static_path)
+            static_path = STATIC_SMARTBOARD_DIR / installer_filename
+            shutil.copy2(installer_path, static_path)
+            logger.info("Copied installer to %s", static_path)
         except Exception as e:
-            logger.warning("Failed to copy MSI to static dir: %s", e)
+            logger.warning("Failed to copy installer to static dir: %s", e)
 
         now = datetime.now(UTC)
         base_url = os.environ.get("SERVER_PUBLIC_URL", "https://api.intelliattend.app")
@@ -119,7 +119,7 @@ class BoardUpdateService:
 
     @staticmethod
     async def get_update_file(filename: str) -> Optional[Path]:
-        """Get path to an uploaded MSI file."""
+        """Get path to an uploaded installer file."""
         file_path = UPDATE_DIR / filename
         if file_path.exists():
             return file_path
@@ -127,17 +127,18 @@ class BoardUpdateService:
 
     @staticmethod
     async def list_versions() -> list[dict]:
-        """List all uploaded MSI versions on disk."""
+        """List all uploaded installer versions on disk."""
         if not UPDATE_DIR.exists():
             return []
 
         versions = []
-        for f in UPDATE_DIR.glob("*.msi"):
-            versions.append(
-                {
-                    "filename": f.name,
-                    "size": f.stat().st_size,
-                    "uploaded_at": datetime.fromtimestamp(f.stat().st_mtime, UTC).isoformat(),
-                }
-            )
+        for f in UPDATE_DIR.glob("*.exe"):
+            if f.name.startswith("IntelliAttendSmartBoard-"):
+                versions.append(
+                    {
+                        "filename": f.name,
+                        "size": f.stat().st_size,
+                        "uploaded_at": datetime.fromtimestamp(f.stat().st_mtime, UTC).isoformat(),
+                    }
+                )
         return versions

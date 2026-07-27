@@ -25,7 +25,7 @@ async def check_update():
 
 @router.get("/download-update/{filename}")
 async def download_update(filename: str):
-    """Download an MSI update file. Unauthenticated (boards download without token)."""
+    """Download an installer update file. Unauthenticated (boards download without token)."""
     file_path = await BoardUpdateService.get_update_file(filename)
     if not file_path:
         raise HTTPException(status_code=404, detail="Update file not found")
@@ -45,23 +45,23 @@ async def upload_update(
     file: UploadFile = File(...),
     current_user: UserProfile = Depends(role_checker(["admin", "super_admin"])),
 ):
-    """Admin uploads a new SmartBoard MSI update. Requires admin/super_admin role.
+    """Admin uploads a new SmartBoard installer update. Requires admin/super_admin role.
 
     CI usage:
       curl -X POST ${SERVER_URL}/api/v1/board/upload-update \\
         -H "Authorization: Bearer <admin-token>" \\
-        -F "version=5.5.0+2" \\
+        -F "version=5.5.0+12" \\
         -F "release_notes=Auto-deploy from commit abc123" \\
         -F "force=true" \\
         -F "rollout_percentage=100" \\
-        -F "file=@IntelliAttend-SmartBoard.msi"
+        -F "file=@IntelliAttendSmartBoard-5.5.0.12-Setup.exe"
     """
     content = await file.read()
     sha256 = hashlib.sha256(content).hexdigest()
 
     await BoardUpdateService.upload_update(
         version=version,
-        msi_content=content,
+        installer_content=content,
         sha256=sha256,
         release_notes=release_notes,
         force=force,
@@ -85,7 +85,7 @@ async def upload_update(
 
 @router.get("/versions")
 async def list_versions():
-    """List all uploaded update MSI files."""
+    """List all uploaded installer files."""
     return await BoardUpdateService.list_versions()
 
 
@@ -117,7 +117,7 @@ async def ci_upload_update(
 
         await BoardUpdateService.upload_update(
             version=version,
-            msi_content=content,
+            installer_content=content,
             sha256=sha256,
             release_notes=release_notes,
             commit_hash=commit_hash,
