@@ -596,6 +596,13 @@ class SessionService:
                         "message": "Attendance must be submitted before ending the session. Please tap 'Submit' on the SmartBoard first.",
                     },
                 )
+        else:
+            session = await self.session_repo.get_by_id(session_id)
+            if session and session.submitted_at is None:
+                logger.warning(
+                    "Force-closing session %s without submitted_at — attendance may be incomplete",
+                    session_id,
+                )
 
         result = await self.transition(session_id, SessionStatus.CLOSED)
 
@@ -604,6 +611,15 @@ class SessionService:
             await ActiveSessionsService.end_active_session(session_id)
         except Exception as e:
             logger.warning("Failed to end ActiveSession: %s", e)
+
+        # Recompute attendance_summary for all students in this session
+        try:
+            from app.services.attendance.summary_service import AttendanceSummaryService
+
+            updated = await AttendanceSummaryService.recompute_for_session(session_id)
+            logger.info("Session %s ended. Recomputed attendance_summary for %d students.", session_id, updated)
+        except Exception as e:
+            logger.warning("Failed to recompute attendance_summary for session %s: %s", session_id, e)
 
         return result
 
@@ -631,6 +647,15 @@ class SessionService:
                 await ActiveSessionsService.end_active_session(session_id)
             except Exception as e:
                 logger.warning("Failed to end ActiveSession: %s", e)
+
+            # Recompute attendance_summary for all students in this session
+            try:
+                from app.services.attendance.summary_service import AttendanceSummaryService
+
+                updated = await AttendanceSummaryService.recompute_for_session(session_id)
+                logger.info("Session %s ended via status update. Recomputed summary for %d students.", session_id, updated)
+            except Exception as e:
+                logger.warning("Failed to recompute attendance_summary for session %s: %s", session_id, e)
 
         return result
 

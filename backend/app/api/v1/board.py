@@ -87,6 +87,20 @@ class AttendanceSubmitRequest(BaseModel):
     absent_emails: list[str] = []
 
 
+class OfflineAttendanceEntry(BaseModel):
+    """Single attendance tap recorded while offline."""
+    student_id: str
+    status: str = "present"  # "present" or "absent"
+    tapped_at_ms: int  # Board's local timestamp (Unix milliseconds)
+
+
+class OfflineSyncRequest(BaseModel):
+    """Batch of offline attendance entries to sync when connectivity returns."""
+    session_id: str
+    entries: list[OfflineAttendanceEntry]
+    board_id: str | None = None  # Fallback if header not available
+
+
 class TimeSyncRequest(BaseModel):
     client_timestamp_ms: int | None = None
 
@@ -616,6 +630,60 @@ async def hydrate_board(current_user: UserProfile = Depends(role_checker(["board
         raise HTTPException(status_code=404, detail=str(e))
 
 
+@router.get("/hydration-version")
+async def get_hydration_version(current_user: UserProfile = Depends(role_checker(["board"]))):
+    """
+    Lightweight version check — board calls on every boot.
+
+    If the version hasn't changed since last hydration, the board uses
+    its local data. If changed, it downloads the full package via
+    GET /board/hydration-package.
+
+    Auth: Firebase ID Token (Bearer token).
+    """
+    room_id = current_user.room_id or current_user.classroom_id
+    if not room_id:
+        raise HTTPException(status_code=400, detail="Board not bound to a room")
+
+    version_info = await BoardHydrationService.get_hydration_version_info(room_id)
+    if not version_info:
+        raise HTTPException(status_code=404, detail="No hydration version found. Call /hydration-package first.")
+
+    return version_info
+
+
+@router.get("/hydration-package")
+async def get_hydration_package(current_user: UserProfile = Depends(role_checker(["board"]))):
+    """
+    Full hydration package — board downloads this once and stores locally.
+
+    Contains everything needed for a class period:
+    - Board profile (identity, room info)
+    - Weekly timetable (grouped by day)
+    - Student rosters per section+course
+    - Section metadata (academic_year, semester)
+    - Slot definitions
+    - Version info for cache validation
+
+    Board should:
+    1. On boot: call GET /hydration-version
+    2. If version changed: call this endpoint to download new package
+    3. If version same: use local data
+
+    Auth: Firebase ID Token (Bearer token).
+    """
+    room_id = current_user.room_id or current_user.classroom_id
+    if not room_id:
+        raise HTTPException(status_code=400, detail="Board not bound to a room")
+    try:
+        return await BoardHydrationService.get_hydration_package(
+            board_user_id=current_user.id,
+            room_id=room_id,
+        )
+    except ValueError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+
+
 @router.post("/session/initiate")
 async def initiate_session(
     request: dict,
@@ -703,7 +771,6 @@ async def initiate_session(
             "state": SessionStatus.ACTIVE,
             "version": version,
             "server_time": datetime.now(UTC).isoformat(),
-            "session_secret_half1": inner.get("session_secret_half1"),
             "access_token": inner.get("access_token"),
             "websocket_url": inner.get("websocket_url"),
             "websocket_protocol": inner.get("websocket_protocol", "v3.1"),
@@ -732,22 +799,23 @@ async def sync_vault(
     from app.services.board.board_mark_service import BoardMarkService
     from app.services.session_service import SessionService
 
-    present_emails = [
+    board_id = getattr(current_user, "board_id", None) or current_user.id
+    present_ids = [
         scan.get("student_id", "") for scan in request.queued_scans if scan.get("student_id")
     ]
-    absent_emails = []
 
     try:
         await BoardMarkService.mark_students(
             session_id=request.session_id,
-            present_emails=present_emails,
-            absent_emails=absent_emails,
+            present_student_ids=present_ids,
+            absent_student_ids=[],
+            board_id=board_id,
             finalize=False,
         )
-        results = [{"student_id": sid, "status": "success"} for sid in present_emails]
+        results = [{"student_id": sid, "status": "success"} for sid in present_ids]
     except Exception as e:
         results = [
-            {"student_id": sid, "status": "failed", "error": str(e)} for sid in present_emails
+            {"student_id": sid, "status": "failed", "error": str(e)} for sid in present_ids
         ]
 
     now = datetime.now(UTC)
@@ -816,6 +884,135 @@ async def submit_attendance(
     except Exception as e:
         logger.error("REST attendance submit failed: %s", e)
         raise HTTPException(status_code=500, detail="Internal server error")
+
+
+@router.post("/session/attendance/offline-sync")
+async def offline_sync_attendance(
+    request: OfflineSyncRequest,
+    current_user: UserProfile = Depends(role_checker(["board"])),
+):
+    """
+    Offline queue sync — processes timestamped attendance entries recorded
+    while the board was offline.
+
+    The board stores each tap locally with a timestamp. When connectivity
+    returns, it sends all queued entries via this endpoint. Each entry is
+    processed idempotently (ON CONFLICT DO NOTHING).
+
+    Returns per-student results so the board knows which entries succeeded
+    and can clean up its local queue.
+
+    Auth: Firebase ID Token (Bearer token).
+    """
+    from app.repositories.attendance_repository import AttendanceRepository
+    from app.repositories.session_repository import SessionRepository
+
+    board_id = request.board_id or getattr(current_user, "board_id", None) or current_user.id
+
+    # 1. Validate session exists and is ACTIVE
+    session = await SessionRepository().find_one(id=request.session_id)
+    if not session:
+        raise HTTPException(status_code=404, detail="Session not found")
+    if session.status not in ("active", "ACTIVE"):
+        raise HTTPException(status_code=400, detail="Session is not active")
+
+    repo = AttendanceRepository()
+    results = []
+    synced_present = 0
+    synced_absent = 0
+    skipped = 0
+
+    # 2. Process each entry idempotently
+    for entry in request.entries:
+        try:
+            record_id = await repo.create_attendance_record_pg(
+                session_id=request.session_id,
+                student_id=entry.student_id,
+                status=entry.status,
+                confidence_score=1.0,
+                device_id=f"SMARTBOARD_OFFLINE_{board_id}",
+            )
+            if record_id:
+                results.append({
+                    "student_id": entry.student_id,
+                    "status": "synced",
+                    "server_status": entry.status,
+                })
+                if entry.status == "present":
+                    synced_present += 1
+                else:
+                    synced_absent += 1
+            else:
+                # Record already existed (idempotent skip)
+                results.append({
+                    "student_id": entry.student_id,
+                    "status": "already_exists",
+                    "server_status": entry.status,
+                })
+                skipped += 1
+        except Exception as e:
+            results.append({
+                "student_id": entry.student_id,
+                "status": "error",
+                "error": str(e),
+            })
+
+    # 3. Broadcast events for synced students (so faculty phone updates)
+    try:
+        from app.services.system.broadcast_helper import (
+            build_count_update_payload,
+            build_student_verified_payload,
+        )
+        from app.services.system.websocket_manager import manager
+
+        synced_ids = [
+            r["student_id"] for r in results if r["status"] == "synced"
+        ]
+        for sid in synced_ids:
+            try:
+                from app.repositories.user_repository import UserRepository
+
+                user = await UserRepository().get_by_id(sid)
+                name = user.name if user and hasattr(user, "name") else sid
+            except Exception:
+                name = sid
+
+            payload = build_student_verified_payload(
+                student_id=sid,
+                student_name=name,
+                source="smartboard_offline",
+            )
+            await manager.broadcast_to_attendance(request.session_id, payload)
+
+        if synced_ids:
+            count_payload = build_count_update_payload(
+                present=synced_present,
+                absent=synced_absent,
+                pending=0,
+            )
+            await manager.broadcast_to_attendance(request.session_id, count_payload)
+    except Exception as e:
+        logger.warning("Offline sync broadcast failed: %s", e)
+
+    logger.info(
+        "Offline sync: session=%s present=%d absent=%d skipped=%d total=%d",
+        request.session_id,
+        synced_present,
+        synced_absent,
+        skipped,
+        len(request.entries),
+    )
+
+    return {
+        "status": "success",
+        "session_id": request.session_id,
+        "synced_present": synced_present,
+        "synced_absent": synced_absent,
+        "skipped": skipped,
+        "total": len(request.entries),
+        "results": results,
+        "server_time": datetime.now(UTC).isoformat(),
+    }
 
 
 @router.post("/session/terminate")
@@ -1097,33 +1294,33 @@ async def get_latest_release():
     import os as _os
 
     static_dir = _os.environ.get("SMARTBOARD_STATIC_DIR", "/app/static/smartboard")
-    fallback_version = "5.5.0+11"
-    fallback_name = "intelliattend_smartboard-5.5.0.11.msi"
-    fallback_size = 19697664
+    fallback_version = "5.5.0+12"
+    fallback_name = "IntelliAttendSmartBoard-5.5.0.12-Setup.exe"
+    fallback_size = 20971520
 
-    msi_name = fallback_name
-    msi_size = fallback_size
-    msi_version = fallback_version
+    installer_name = fallback_name
+    installer_size = fallback_size
+    installer_version = fallback_version
 
     try:
         search_dirs = [static_dir, "updates"]
         for search_dir in search_dirs:
             if _os.path.exists(search_dir):
-                msis = sorted(
-                    [f for f in _os.listdir(search_dir) if f.endswith(".msi")],
+                installers = sorted(
+                    [f for f in _os.listdir(search_dir) if f.endswith(".exe") and f.startswith("IntelliAttendSmartBoard-")],
                     key=lambda f: _os.path.getmtime(_os.path.join(search_dir, f)),
                     reverse=True,
                 )
-                if msis:
-                    msi_name = msis[0]
-                    msi_size = _os.path.getsize(_os.path.join(search_dir, msis[0]))
-                    parts = msi_name.replace(".msi", "").replace("intelliattend_smartboard-", "")
-                    msi_version = parts
+                if installers:
+                    installer_name = installers[0]
+                    installer_size = _os.path.getsize(_os.path.join(search_dir, installers[0]))
+                    parts = installer_name.replace("-Setup.exe", "").replace("IntelliAttendSmartBoard-", "")
+                    installer_version = parts
                     break
     except Exception:
         pass
 
-    tag = f"v{msi_version}"
+    tag = f"v{installer_version}"
     published = datetime.now(UTC).isoformat()
     body = "Latest stable release"
     commit_hash = ""
@@ -1152,9 +1349,9 @@ async def get_latest_release():
                 published = data.get("published_at", published)
                 body = data.get("body", body)
                 for asset in data.get("assets", []):
-                    if asset.get("name", "").endswith(".msi"):
-                        msi_name = asset.get("name", msi_name)
-                        msi_size = asset.get("size", msi_size)
+                    if asset.get("name", "").endswith("-Setup.exe"):
+                        installer_name = asset.get("name", installer_name)
+                        installer_size = asset.get("size", installer_size)
                         break
     except Exception:
         pass
@@ -1170,8 +1367,8 @@ async def get_latest_release():
         "commit_hash": commit_hash,
         "assets": [
             {
-                "name": msi_name,
-                "size": msi_size,
+                "name": installer_name,
+                "size": installer_size,
                 "download_url": f"{base_url}/api/v1/board/download/latest",
                 "content_type": "application/x-msdownload",
             }
@@ -1180,7 +1377,7 @@ async def get_latest_release():
 
 
 # ── SmartBoard Download ──────────────────────────────────────────────────────
-# Serves the latest MSI installer directly from the server.
+# Serves the latest installer directly from the server.
 # The file is always the most recent upload (CI or manual).
 
 import os
@@ -1192,23 +1389,23 @@ STATIC_DIR = os.environ.get("SMARTBOARD_STATIC_DIR", "/app/static/smartboard")
 @router.get("/download/latest")
 async def download_latest_installer():
     """
-    Download the latest SmartBoard MSI installer.
-    Serves the newest .msi file found in the static/smartboard or updates directory.
+    Download the latest SmartBoard installer (.exe).
+    Serves the newest installer file found in the static/smartboard or updates directory.
     """
     search_dirs = [STATIC_DIR, "updates"]
     for search_dir in search_dirs:
         if os.path.exists(search_dir):
-            msi_files = sorted(
-                [f for f in os.listdir(search_dir) if f.endswith(".msi")],
+            installer_files = sorted(
+                [f for f in os.listdir(search_dir) if f.endswith(".exe") and f.startswith("IntelliAttendSmartBoard-")],
                 key=lambda f: os.path.getmtime(os.path.join(search_dir, f)),
                 reverse=True,
             )
-            if msi_files:
-                latest = msi_files[0]
+            if installer_files:
+                latest = installer_files[0]
                 return FileResponse(
                     path=os.path.join(search_dir, latest),
                     filename=latest,
-                    media_type="application/x-msdownload",
+                    media_type="application/octet-stream",
                 )
 
     raise HTTPException(status_code=404, detail="No installer found")

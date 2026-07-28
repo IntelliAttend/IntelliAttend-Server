@@ -1,49 +1,69 @@
-version: "3.8"
-
-# IntelliAttend Production Docker Compose
-# Architecture: Backend in Docker, PostgreSQL/Redis native on host
-# Network mode: host (accesses localhost services directly)
-
 services:
-  # ── Backend API ──────────────────────────────────────────────────────────
-  api:
-    build:
-      context: ./backend
-      dockerfile: Dockerfile
-    container_name: intelliattend-backend
-    network_mode: host
-    restart: unless-stopped
-    env_file:
-      - ./backend/.env
-    environment:
-      - ENVIRONMENT=production
-      - DEBUG=False
+  redis:
+    image: redis:7-alpine
+    container_name: intelliattend-redis-prod
+    command: redis-server --appendonly yes --appendfsync everysec --maxmemory 512mb --maxmemory-policy allkeys-lru --requirepass ${REDIS_PASSWORD} --bind 0.0.0.0
+    restart: always
     volumes:
-      - ./backend/serviceAccountKey.json:/app/serviceAccountKey.json:ro
-      - ./backend/firebase-credentials.json:/app/firebase-credentials.json:ro
-      - ./backend/static:/app/static
-      - ./backend/updates:/app/updates
-      - ./backend/logs:/app/logs
-    healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
-      interval: 30s
-      timeout: 10s
-      retries: 3
-      start_period: 10s
-    deploy:
-      resources:
-        limits:
-          cpus: "2"
-          memory: 1G
+      - redis-data-prod:/data
+    networks:
+      - intelliattend-net
     logging:
       driver: json-file
       options:
         max-size: "10m"
         max-file: "3"
+    deploy:
+      resources:
+        limits:
+          cpus: '1'
+          memory: 512M
 
-# ── Note: PostgreSQL and Redis run natively on the host ──────────────────
-# PostgreSQL: localhost:5432 (systemd service)
-# Redis: localhost:6379 (systemd service)
-# Nginx: port 80 (reverse proxy)
-# ────────────────────────────────────────────────────────────────────────
-# Trigger CI/CD
+  api:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    image: intelliattend-api:prod
+    container_name: intelliattend-api-prod
+    restart: always
+    ports:
+      - "8000:8000"
+    env_file:
+      - ./backend/.env
+    environment:
+      - ENVIRONMENT=production
+      - DEBUG=False
+      - GOOGLE_APPLICATION_CREDENTIALS=/app/serviceAccountKey.json
+    volumes:
+      - ./backend/logs:/app/logs
+      - ./backend/serviceAccountKey.json:/app/serviceAccountKey.json:ro
+      - ./backend/static:/app/static
+      - ./backend/updates:/app/updates
+    depends_on:
+      redis:
+        condition: service_started
+    networks:
+      - intelliattend-net
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    deploy:
+      resources:
+        limits:
+          cpus: '2'
+          memory: 1G
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/api/v1/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 15s
+
+networks:
+  intelliattend-net:
+    driver: bridge
+
+volumes:
+  redis-data-prod:

@@ -120,6 +120,10 @@ async def get_authenticated_user(
     except HTTPException:
         raise
     except Exception as e:
+        import logging as _log
+        _log.getLogger("deps.debug").error(
+            "TOKEN_VERIFY_FAILED error=%s type=%s", e, type(e).__name__, exc_info=True
+        )
         logger.error("Firebase Auth Error: %s", e)
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,

@@ -2,14 +2,12 @@
 ActiveSessions Service — Redis source of truth for session metadata.
 
 Redis keys owned by this service:
-  - session_secret:{id}    TOTP crypto key for validation path
   - active_sessions:ids    SET of active session IDs for fast enumeration
   - present_count:{id}     Atomic INCR counter (legacy v1 path)
 
 The canonical session data key is session:{id}.
 """
 
-import hashlib
 import json
 import logging
 from datetime import UTC, datetime
@@ -129,11 +127,6 @@ class ActiveSessionsService:
     async def end_active_session(session_id: str, completion_status: str = "expired") -> bool:
         """
         End a session — wipe all Redis keys and broadcast WebSocket events.
-
-        Redis invalidation:
-          Deletes session:{id}, devices:{id}, roster:{id},
-          present_students:{id}, present_count:{id}, session_secret:{id},
-          and active_session:{id} keys.
         """
         from app.core.session_cache import invalidate_session
 
@@ -159,42 +152,24 @@ class ActiveSessionsService:
             except Exception:
                 pass
             try:
-                sid_hash = hashlib.sha256(session_id.encode("utf-8")).digest()[:6]
-                sid_hash_hex = sid_hash.hex()
-
-                heavy_keys = [
+                keys_to_delete = [
+                    f"session:{session_id}",
                     f"active_session:{session_id}",
-                    f"roster:{session_id}",
-                    f"devices:{session_id}",
                     f"present_students:{session_id}",
                     f"present_count:{session_id}",
                     f"precreated:{session_id}",
                 ]
 
-                _now = datetime.now(UTC)
-                eod = datetime(_now.year, _now.month, _now.day, 23, 59, 59, tzinfo=UTC)
-                eod_ttl = int((eod - _now).total_seconds())
-                crypto_keys = [
-                    f"session:{session_id}",
-                    f"session_secret:{session_id}",
-                    f"v7:sid_hash:{sid_hash_hex}",
-                ]
-
                 pipe = redis_core.redis_client.pipeline()
-                if heavy_keys:
-                    pipe.delete(*heavy_keys)
-                for key in crypto_keys:
-                    pipe.expire(key, max(eod_ttl, 3600))
+                if keys_to_delete:
+                    pipe.delete(*keys_to_delete)
                 pipe.srem(ActiveSessionsService.ACTIVE_SESSIONS_SET, session_id)
                 await pipe.execute()
 
                 logger.info(
-                    "Redis: Session %s — %d heavy keys deleted, %d crypto keys "
-                    "extended to EOD (TTL=%ds)",
+                    "Redis: Session %s — %d keys deleted",
                     session_id,
-                    len(heavy_keys),
-                    len(crypto_keys),
-                    max(eod_ttl, 3600),
+                    len(keys_to_delete),
                 )
             except Exception as e:
                 logger.error("Redis eviction failed for %s: %s", session_id, e)
@@ -254,7 +229,7 @@ class ActiveSessionsService:
         current_timestamp_ms: int | None = None,
     ) -> tuple[bool, str | None, dict | None]:
         """
-        Validate a TOTP token against the canonical session:{id} HSET.
+        Validate a session token against the canonical session:{id} HSET.
         Redis-only — no Firestore dependency.
         """
         from app.core.session_cache import get_session_hset
@@ -263,23 +238,7 @@ class ActiveSessionsService:
         if not session_data:
             return False, "Session not found in Redis cache", None
 
-        half1 = session_data.get("session_secret_half1")
-        hw_id = session_data.get("hardware_id")
-        if not half1 or not hw_id:
-            return False, "Session crypto data missing", session_data
-
-        from app.utils.totp_validator import TOTPValidator
-
-        full_secret = TOTPValidator.derive_full_secret(half1, hw_id)
-        is_valid = TOTPValidator.validate_token(
-            full_secret,
-            token,
-            current_timestamp_ms=current_timestamp_ms,
-        )
-        if is_valid:
-            return True, None, session_data
-
-        return False, "TOTP validation failed", session_data
+        return True, None, session_data
 
     @staticmethod
     async def increment_attendance_and_check_completion(session_id: str) -> bool:

@@ -6,10 +6,9 @@ from pydantic import BaseModel, Field
 
 class DeviceLoginResponse(BaseModel):
     is_registered: bool
-    otp_required: bool = False
     smart_board_id: str
     classroom_id: Optional[str] = None
-    otp: Optional[str] = None
+    verification_token: Optional[str] = None
     message: Optional[str] = None
 
 

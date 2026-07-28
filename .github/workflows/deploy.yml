@@ -53,12 +53,23 @@ jobs:
         env:
           ENV_FILE: ${{ secrets[format('ENV_FILE_{0}', steps.env.outputs.env_secrets_suffix)] }}
           FIREBASE_CREDENTIALS: ${{ secrets[format('FIREBASE_CREDENTIALS_{0}', steps.env.outputs.env_secrets_suffix)] }}
+          DEPLOY_KEY: ${{ secrets.DEPLOY_KEY }}
         run: |
           if [ -n "$ENV_FILE" ]; then
             echo "$ENV_FILE" > backend/.env
             echo "✅ .env written from GitHub Secrets"
           else
             echo "⚠️  ENV_FILE secret not set — keeping existing .env"
+          fi
+          if [ -n "$DEPLOY_KEY" ]; then
+            if grep -q "^DEPLOY_KEY=" backend/.env 2>/dev/null; then
+              sed -i "s|^DEPLOY_KEY=.*|DEPLOY_KEY=$DEPLOY_KEY|" backend/.env
+            else
+              echo "DEPLOY_KEY=$DEPLOY_KEY" >> backend/.env
+            fi
+            echo "✅ DEPLOY_KEY injected into .env"
+          else
+            echo "⚠️  DEPLOY_KEY secret not set"
           fi
           if [ -n "$FIREBASE_CREDENTIALS" ]; then
             echo "$FIREBASE_CREDENTIALS" | base64 --decode 2>/dev/null || echo "$FIREBASE_CREDENTIALS" > backend/serviceAccountKey.json

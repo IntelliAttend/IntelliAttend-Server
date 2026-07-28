@@ -2,7 +2,7 @@
 Integration test for the self-update flow.
 
 Tests the complete chain:
-  1. Admin uploads MSI → server stores manifest
+  1. Admin uploads installer → server stores manifest
   2. Admin triggers update → server sets force_update + broadcasts WS
   3. Admin pushes to all → server iterates boards + broadcasts WS
   4. Board receives WS message → triggers AutoUpdater
@@ -44,7 +44,7 @@ def mock_ws_manager():
 def sample_manifest():
     return {
         "minimum_version": "5.5.0+1",
-        "download_url": "https://server.example.com/api/v1/board/download-update/intelliattend_smartboard-5.5.0.1.msi",
+        "download_url": "https://server.example.com/api/v1/board/download-update/IntelliAttendSmartBoard-5.5.0.1-Setup.exe",
         "sha256": "abc123def456",
         "force": True,
         "rollout_percentage": 100,
@@ -173,7 +173,7 @@ def test_auto_deploy_manifest_matches_server_schema():
     # This is what auto-deploy.yml creates
     manifest = {
         "latest_version": "5.5.0+1",
-        "download_url": "https://github.com/user/repo/releases/download/v5.5.0.1/intelliattend_smartboard-5.5.0.1.msi",
+        "download_url": "https://github.com/user/repo/releases/download/v5.5.0.1/IntelliAttendSmartBoard-5.5.0.1-Setup.exe",
         "sha256": "abc123def456",
         "force": True,
         "rollout_percentage": 100,
@@ -240,7 +240,7 @@ def test_rollout_cohort_is_deterministic():
 
 def test_sha256_verification():
     """Verify SHA-256 hash comparison works correctly."""
-    content = b"test MSI content"
+    content = b"test installer content"
     expected_hash = hashlib.sha256(content).hexdigest()
 
     # Correct hash

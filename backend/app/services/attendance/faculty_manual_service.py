@@ -66,21 +66,6 @@ class FacultyManualAttendanceService:
         doc_id = f"{student_id}_{session_id}"
 
         now = datetime.now(UTC)
-        attendance_payload = {
-            "student_id": student_id,
-            "session_id": session_id,
-            "faculty_id": session.get("faculty_id"),
-            "status": "present",
-            "trust_score": 100,
-            "trust_flags": ["MANUAL_FACULTY", f"BY_{faculty_id}"],
-            "device_fid": device_info or f"FACULTY_MANUAL_{faculty_id}",
-            "marked_by": self.MARKED_BY,
-            "marked_at": now.isoformat(),
-            "is_offline": False,
-        }
-        if notes:
-            attendance_payload["faculty_notes"] = notes
-
         attendance_record_id = await self.attendance_repo.create_attendance_record_pg(
             session_id=session_id,
             student_id=student_id,
@@ -207,21 +192,6 @@ class FacultyManualAttendanceService:
         doc_id = f"{student_id}_{session_id}"
 
         now = datetime.now(UTC)
-        attendance_payload = {
-            "student_id": student_id,
-            "session_id": session_id,
-            "faculty_id": session.get("faculty_id"),
-            "status": "present",
-            "trust_score": 90,
-            "trust_flags": ["CORRECTION", f"REASON_{reason.upper()}", f"BY_{faculty_id}"],
-            "device_fid": f"FACULTY_CORRECTION_{faculty_id}",
-            "marked_by": self.CORRECTION_BY,
-            "marked_at": now.isoformat(),
-            "is_offline": False,
-        }
-        if notes:
-            attendance_payload["faculty_notes"] = notes
-
         attendance_record_id = await self.attendance_repo.create_attendance_record_pg(
             session_id=session_id,
             student_id=student_id,

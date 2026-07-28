@@ -31,10 +31,11 @@ class AttendanceSession(Base):
     )
     slot_id: Mapped[int] = mapped_column(nullable=True)
     session_type: Mapped[str] = mapped_column(String(20), nullable=False, default="regular")
+    academic_year: Mapped[str] = mapped_column(String(9), nullable=True)
+    semester: Mapped[str] = mapped_column(String(20), nullable=True)
     status: Mapped[str] = mapped_column(String(20), nullable=False, default="scheduled")
     verification_policy: Mapped[dict] = mapped_column(JSON, nullable=True)
     otp_hash: Mapped[str] = mapped_column(String(64), nullable=True)
-    qr_secret: Mapped[str] = mapped_column(String(128), nullable=True)
     qr_expires_at: Mapped[datetime] = mapped_column(nullable=True)
     started_at: Mapped[datetime] = mapped_column(nullable=True)
     ended_at: Mapped[datetime] = mapped_column(nullable=True)
@@ -55,6 +56,7 @@ class AttendanceSession(Base):
         Index("ix_sessions_room_status", "room_id", "status"),
         Index("ix_sessions_faculty_status", "faculty_id", "status"),
         Index("ix_sessions_status_created", "status", "created_at"),
+        Index("ix_sessions_academic_semester", "academic_year", "semester"),
     )
 
 

@@ -42,21 +42,38 @@ async def verify_board_otp(
     return await AccountableDeviceService.verify_registration_otp(otp_request)
 
 
+async def _optional_board_auth(
+    request: Request,
+) -> UserProfile | None:
+    """Try Firebase board auth; return None if it fails (no header / bad token)."""
+    from app.api.deps import get_authenticated_user
+
+    try:
+        return await get_authenticated_user(request)
+    except Exception:
+        return None
+
+
 @router.post("/register/complete")
 async def complete_hardware_binding(
     request: DeviceRegisterCompleteRequest,
-    current_user: UserProfile = Depends(role_checker(["board"])),
+    current_user: UserProfile | None = Depends(_optional_board_auth),
 ):
     """
     Step 3: Hardware Binding with comprehensive device specs.
-    Validates smart_board_id in body matches authenticated board from Firebase token.
+    Validates smart_board_id in body matches the board from the verification_token.
+    Works with or without Firebase auth — the verification_token proves identity.
     """
-    board_id = current_user.board_id or current_user.id
-    if request.smart_board_id != board_id:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Board ID in request body does not match authenticated board.",
-        )
+    if current_user:
+        board_id = current_user.board_id or current_user.id
+        if request.smart_board_id != board_id:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Board ID in request body does not match authenticated board.",
+            )
+    else:
+        board_id = request.smart_board_id
+
     return await AccountableDeviceService.complete_registration(
         board_id=board_id,
         hardware_id=request.hardware_id,

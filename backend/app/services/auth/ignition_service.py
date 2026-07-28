@@ -15,7 +15,6 @@ Phase 2 (activate_session):
 """
 
 import hashlib
-import hmac
 import json
 import logging
 import secrets
@@ -40,34 +39,9 @@ SESSION_AUTH_TTL_SECONDS = 180
 OTP_ATTEMPT_PREFIX = "otp_attempt:"
 OTP_MAX_ATTEMPTS = 5
 
-# Split-knowledge layout: the backend retains half1, the SmartBoard derives
-# half2 = HMAC-SHA256(board_hardware_id, half1) and concatenates. The final
-# secret used for QR HMAC is half1 + half2 — neither party alone holds it.
-SECRET_HALF1_BYTES = 16  # 22 url-safe chars after base64
-SECRET_HALF2_HEX_CHARS = 16  # leading hex chars of the HMAC digest
-
-
 def _generate_otp() -> str:
     """4-digit numeric OTP suitable for human entry."""
     return "".join(secrets.choice("0123456789") for _ in range(4))
-
-
-def _generate_secret_half1() -> str:
-    """Random half1 — the only piece of the session secret the backend stores."""
-    return secrets.token_urlsafe(SECRET_HALF1_BYTES)
-
-
-def _derive_full_secret(half1: str, hardware_id: str) -> str:
-    """Reconstruct the full session secret from half1 + board hardware id.
-
-    Must mirror SmartBoard `idle_screen._deriveSecret`: half2 is the first
-    16 hex chars of HMAC-SHA256(hardware_id, half1). The full secret = half1+half2
-    is what every QR HMAC is keyed on, by both parties.
-    """
-    digest = hmac.new(
-        hardware_id.encode("utf-8"), half1.encode("utf-8"), hashlib.sha256
-    ).hexdigest()
-    return half1 + digest[:SECRET_HALF2_HEX_CHARS]
 
 
 def _auth_key(session_id: str) -> str:
@@ -146,9 +120,6 @@ class IgnitionService:
         )
         is_precreated = precreated_raw is not None
 
-        # half1 is ALWAYS generated at ignition time — never pre-created
-        session_secret_half1 = _generate_secret_half1()
-
         # Extract geofence from precreated data if available
         precreated_geofence = None
         if is_precreated:
@@ -162,7 +133,6 @@ class IgnitionService:
         otp_hash = hashlib.sha256(otp.encode()).hexdigest()
         auth_payload = {
             "otp_hash": otp_hash,
-            "session_secret_half1": session_secret_half1,
             "smartboard_id": smartboard_id,
             "faculty_id": faculty_id,
             "classroom_id": classroom_id,
@@ -211,12 +181,27 @@ class IgnitionService:
         # Must complete before returning the OTP to eliminate the race:
         # if faculty types OTP before _instant_activation() finishes,
         # student scans would fail with "Session not found in Redis cache".
-        # This sets only the essential fields (half1, hardware_id, sid_hash).
         await _hydrate_critical_redis(
             session_id=session_id,
-            session_secret_half1=session_secret_half1,
             hardware_id=smartboard_id,
         )
+
+        # ── Resolve academic_year + semester from Section ────────────
+        academic_year = None
+        semester = None
+        try:
+            from app.core.database import get_session_factory as _gf
+            from app.models.department import Section as _Section
+            from sqlalchemy import select as _sel
+
+            _factory = _gf()
+            async with _factory() as _db:
+                _sec = (await _db.execute(_sel(_Section).where(_Section.id == section_id))).scalar_one_or_none()
+                if _sec:
+                    academic_year = _sec.academic_year
+                    semester = _sec.semester
+        except Exception as _e:
+            logger.warning("Failed to resolve academic_year/semester for section=%s: %s", section_id, _e)
 
         # ── Synchronous PostgreSQL write ──────────────────────────────
         # The _instant_activation background task also calls _pg_upsert_session,
@@ -232,6 +217,9 @@ class IgnitionService:
                 "section_id": section_id,
                 "faculty_id": faculty_id,
                 "room_id": classroom_id,
+                "slot_id": slot_id,
+                "academic_year": academic_year,
+                "semester": semester,
                 "status": SessionStatus.IGNITING,
             },
         )
@@ -250,11 +238,9 @@ class IgnitionService:
                     geofence = await fetch_room_geofence(classroom_id)
 
                 # 1. Enrich Thundering Bird (Redis) with roster, devices, geofence
-                # Critical fields (half1, hardware_id, sid_hash) were already set
-                # synchronously in request_ignition() before returning the OTP.
+                # Hardware_id and sid_hash were already set synchronously.
                 await _hydrate_thundering_bird(
                     session_id=session_id,
-                    session_secret_half1=session_secret_half1,
                     hardware_id=smartboard_id,
                     classroom_id=classroom_id,
                     section_id=section_id,
@@ -314,14 +300,15 @@ class IgnitionService:
                     "subject_id": subject_id,
                     "subject_name": course_name,
                     "smart_board_id": smartboard_id,
-                    "session_secret_half1": session_secret_half1,
-                    "hardware_id": smartboard_id,
                     "present_count": 0,
                     "expected_count": roster_count,
                     "ignited_at": datetime.now(UTC).isoformat(),
                     "board_connected": False,
                     "otp_verified": False,
                     "otp_attempt_count": 0,
+                    "slot_id": auth_payload.get("slot_id"),
+                    "academic_year": academic_year,
+                    "semester": semester,
                 }
 
                 if geofence.get("lat") is not None:
@@ -453,7 +440,6 @@ class IgnitionService:
 
         auth_payload = json.loads(raw)
 
-        half1 = auth_payload["session_secret_half1"]
         hw_id = hardware_id or board_id
         faculty_id = auth_payload["faculty_id"]
         classroom_id = auth_payload["classroom_id"]
@@ -718,7 +704,6 @@ class IgnitionService:
             "status": "success",
             "data": {
                 "session_id": session_id,
-                "session_secret_half1": half1,
                 "access_token": access_token,
                 "websocket_url": ws_url,
                 "websocket_protocol": "v3.1",
@@ -784,13 +769,6 @@ async def _resolve_session_metadata(
     async def _fetch_roster_count():
         nonlocal roster_count
         try:
-            from app.core.redis import redis_client
-
-            if redis_client:
-                cached = await redis_client.scard(f"roster_cache:{section_id}")
-                if cached:
-                    roster_count = int(cached)
-                    return
             factory = get_session_factory()
             async with factory() as session:
                 stmt = (
@@ -959,44 +937,28 @@ async def _mark_otp_verified(
 
 async def _hydrate_critical_redis(
     session_id: str,
-    session_secret_half1: str,
     hardware_id: str,
 ) -> None:
-    """Synchronously hydrate minimal Redis keys needed for scan validation.
+    """Synchronously hydrate minimal Redis keys needed for session lookup.
 
-    Sets only session_secret_half1 and hardware_id in the session:{id} HSET,
-    plus the sid_hash reverse index for v7.0 QR resolution. No PostgreSQL
-    reads — uses only data already available at request_ignition time.
-
+    Sets hardware_id in the session:{id} HSET. No PostgreSQL reads.
     Must be called before returning the OTP to eliminate the race between
-    OTP delivery and Redis hydration. Full enrichment (roster, devices,
-    geofence, expected_count) follows asynchronously via _hydrate_thundering_bird().
+    OTP delivery and Redis hydration.
     """
     if not redis_core.redis_client:
         return
 
     try:
-        pipeline = redis_core.redis_client.pipeline()
-
-        sid_hash = hashlib.sha256(session_id.encode("utf-8")).digest()[:6]
-        sid_hash_hex = sid_hash.hex()
-        pipeline.set(f"v7:sid_hash:{sid_hash_hex}", session_id, ex=7200)
-
         key = f"session:{session_id}"
-        pipeline.hset(
+        await redis_core.redis_client.hset(
             key,
-            mapping={
-                "session_secret_half1": session_secret_half1,
-                "hardware_id": hardware_id,
-            },
+            mapping={"hardware_id": hardware_id},
         )
-        pipeline.expire(key, 7200)
+        await redis_core.redis_client.expire(key, 7200)
 
-        await pipeline.execute()
         logger.info(
-            "Critical Redis hydrated: session=%s half1=%s... hw_id=%s...",
+            "Critical Redis hydrated: session=%s hw_id=%s...",
             session_id,
-            session_secret_half1[:8],
             hardware_id[:8],
         )
     except Exception as e:
@@ -1005,187 +967,42 @@ async def _hydrate_critical_redis(
 
 async def _hydrate_thundering_bird(
     session_id: str,
-    session_secret_half1: str,
     hardware_id: str,
     classroom_id: str,
     section_id: str,
     expected_count: int,
     geofence: dict | None = None,
 ) -> None:
-    """Hydrate Redis with only what the student-scan hot path needs.
+    """Hydrate Redis with essential session runtime fields only.
 
-    Stores the TWO split-knowledge pieces (half1 + hardware_id) instead of
-    the pre-computed full secret. The validation path reconstructs the full
-    secret at call time via HMAC — the full secret never persists anywhere.
+    With local hydration, the board already has the roster. Redis only needs:
+    - hardware_id: board identity for this session
+    - activated_at: timestamp for session age tracking
 
-    HSET fields (~100 bytes per session):
-      session_secret_half1 — server-generated random half (22 chars)
-      hardware_id          — board hardware fingerprint (64 hex chars)
-      lat                  — classroom latitude for GPS geofence
-      lng                  — classroom longitude for GPS geofence
-      radius               — geofence radius in meters
-      expected_count       — total enrolled students for auto-completion check
-
-    Non-hot-path metadata (faculty name, subject, etc.) stays in PostgreSQL
-    — never loaded during student scan.
-
-    When ``geofence`` is provided (pre-fetched by ``_post_activation_work``)
-    it is used directly, avoiding a redundant PostgreSQL read.  Otherwise the
-    collection is queried here as a fallback.
+    Roster, geofence, expected_count, and device fingerprints are NOT stored
+    in Redis — the board uses its local hydration data.
     """
     if not redis_core.redis_client:
         logger.warning("Thundering Bird unavailable — skipping hydration for %s", session_id)
         return
 
     try:
-        # ── Geofence resolution ───────────────────────────────────
-        # Accept pre-fetched data (caller in _post_activation_work
-        # classrooms here for any other caller.
-        lat: float | None = geofence.get("lat") if geofence else None
-        lng: float | None = geofence.get("lng") if geofence else None
-        radius: int = (geofence or {}).get("radius", 40)
-
-        if lat is None or lng is None:
-            try:
-                from app.core.database import get_session_factory
-                from sqlalchemy import select
-                from app.models.department import Room
-
-                factory = get_session_factory()
-                async with factory() as session:
-                    stmt = select(Room).where(Room.id == classroom_id)
-                    result = await session.execute(stmt)
-                    room = result.scalar_one_or_none()
-                    if room:
-                        lat = room.latitude
-                        lng = room.longitude
-                        if lat is not None and lng is not None:
-                            radius = room.geofence_radius or 40
-            except Exception:
-                logger.warning("Failed to fetch classroom geofence for %s", classroom_id)
-
-        pipeline = redis_core.redis_client.pipeline()
-
-        # ── v7.0: Reverse index — sid_hash → session_id ─────────────
-        # The v7.0 binary QR format embeds only SHA256(sessionId)[:6].
-        # This reverse index lets the server resolve the full session_id
-        # when a student submits a scan (without sending session_id in the request).
-        sid_hash = hashlib.sha256(session_id.encode("utf-8")).digest()[:6]
-        sid_hash_hex = sid_hash.hex()  # 12 hex chars
-        pipeline.set(f"v7:sid_hash:{sid_hash_hex}", session_id, ex=7200)
-
-        # ── Validation HSET: secret + geofence + count ─────────────
-        fields = {
-            "session_secret_half1": session_secret_half1,
-            "hardware_id": hardware_id,
-            "expected_count": str(expected_count),
-        }
-        if lat is not None and lng is not None:
-            fields["lat"] = str(lat)
-            fields["lng"] = str(lng)
-            fields["radius"] = str(radius)
-
         key = f"session:{session_id}"
-        pipeline.hset(key, mapping=fields)
-        pipeline.expire(key, 7200)
+        await redis_core.redis_client.hset(
+            key,
+            mapping={
+                "hardware_id": hardware_id,
+            },
+        )
+        await redis_core.redis_client.expire(key, 7200)
 
-        # ── Student roster (SET) for O(1) enrollment check ──────────
-        roster = set()
-        section_cache_key = f"roster_cache:{section_id}"
-
-        try:
-            cached_roster = await redis_core.redis_client.smembers(section_cache_key)
-            if cached_roster:
-                roster = set(cached_roster)
-                logger.debug("Roster for section %s fetched from Redis cache", section_id)
-        except Exception as e:
-            logger.warning("Redis roster cache lookup failed: %s", e)
-
-        if not roster:
-            try:
-                from app.core.database import get_session_factory
-                from sqlalchemy import select
-                from app.models.user import User
-                from app.models.student_profile import StudentProfile
-
-                factory = get_session_factory()
-                async with factory() as session:
-                    stmt = (
-                        select(User.id)
-                        .join(StudentProfile, User.id == StudentProfile.user_id)
-                        .where(StudentProfile.section_id == section_id)
-                    )
-                    result = await session.execute(stmt)
-                    roster = {row[0] for row in result.all()}
-            except Exception as e:
-                logger.warning("Failed to fetch roster from PG for section=%s: %s", section_id, e)
-
-            if roster:
-                try:
-                    await redis_core.redis_client.sadd(section_cache_key, *roster)
-                    await redis_core.redis_client.expire(section_cache_key, 86400)
-                except Exception as e:
-                    logger.warning("Failed to cache roster in Redis: %s", e)
-
-        if roster:
-            pipeline.sadd(f"roster:{session_id}", *roster)
-            pipeline.expire(f"roster:{session_id}", 7200)
-            # Overwrite expected_count with actual roster size
-            pipeline.hset(key, "expected_count", str(len(roster)))
-
-        # ── Device fingerprints (HASH) for O(1) hardware binding ────
-        device_map = {}
-        device_cache_key = f"devices_cache:{section_id}"
-
-        try:
-            cached_devices = await redis_core.redis_client.hgetall(device_cache_key)
-            if cached_devices:
-                device_map = cached_devices
-                logger.debug("Devices for section %s fetched from Redis cache", section_id)
-        except Exception as e:
-            logger.warning("Redis device cache lookup failed: %s", e)
-
-        if not device_map:
-            try:
-                from app.core.database import get_session_factory
-                from sqlalchemy import select
-                from app.models.user import User
-                from app.models.department import Device
-
-                factory = get_session_factory()
-                async with factory() as session:
-                    stmt = (
-                        select(User.firebase_uid, Device.device_fingerprint)
-                        .join(Device, User.id == Device.user_id)
-                        .where(Device.status == "active")
-                    )
-                    result = await session.execute(stmt)
-                    for fb_uid, fp in result.all():
-                        if fb_uid and fp:
-                            device_map[fb_uid] = fp
-            except Exception as e:
-                logger.warning("Failed to fetch devices from PG: %s", e)
-
-            if device_map:
-                try:
-                    await redis_core.redis_client.hset(device_cache_key, mapping=device_map)
-                    await redis_core.redis_client.expire(device_cache_key, 86400)
-                except Exception as e:
-                    logger.warning("Failed to cache devices in Redis: %s", e)
-
-        if device_map:
-            pipeline.hset(f"devices:{session_id}", mapping=device_map)
-            pipeline.expire(f"devices:{session_id}", 7200)
-
-        await pipeline.execute()
         logger.info(
-            "Thundering Bird hydrated: session=%s roster=%d devices=%d",
+            "Thundering Bird hydrated (minimal): session=%s hw_id=%s",
             session_id,
-            len(roster),
-            len(device_map),
+            hardware_id[:8],
         )
     except Exception as e:
-        logger.warning("State hydration failed for %s: %s", session_id, e)
+        logger.warning("Thundering Bird hydration failed for %s: %s", session_id, e)
 
 
 async def _pg_upsert_session(session_id: str, data: dict) -> None:
@@ -1205,6 +1022,9 @@ async def _pg_upsert_session(session_id: str, data: dict) -> None:
                     section_id=data.get("section_id", ""),
                     faculty_id=data.get("faculty_id", ""),
                     room_id=data.get("room_id", ""),
+                    slot_id=data.get("slot_id"),
+                    academic_year=data.get("academic_year"),
+                    semester=data.get("semester"),
                     status=data.get("status", "igniting"),
                 )
                 .on_conflict_do_update(
@@ -1213,6 +1033,9 @@ async def _pg_upsert_session(session_id: str, data: dict) -> None:
                         "status": data.get("status", "igniting"),
                         "started_at": datetime.now(UTC).replace(tzinfo=None),
                         "room_id": data.get("room_id"),
+                        "slot_id": data.get("slot_id"),
+                        "academic_year": data.get("academic_year"),
+                        "semester": data.get("semester"),
                     },
                 )
             )
