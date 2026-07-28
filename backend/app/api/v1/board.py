@@ -10,7 +10,7 @@ import logging
 import time
 from datetime import UTC, datetime
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, RedirectResponse, Request
 from pydantic import BaseModel
 
 from sqlalchemy import select
@@ -1391,6 +1391,10 @@ async def download_latest_installer():
     """
     Download the latest SmartBoard installer (.exe).
     Serves the newest installer file found in the static/smartboard or updates directory.
+
+    If no local installer is found, falls back to a 307 redirect to the latest
+    GitHub release asset (worst-case safety net so the admin download page never
+    dead-ends while a release exists on GitHub).
     """
     search_dirs = [STATIC_DIR, "updates"]
     for search_dir in search_dirs:
@@ -1407,5 +1411,29 @@ async def download_latest_installer():
                     filename=latest,
                     media_type="application/octet-stream",
                 )
+
+    # ── Worst-case fallback: redirect to the latest GitHub release asset ──────
+    try:
+        async with httpx.AsyncClient(timeout=10.0) as client:
+            gh_response = await client.get(
+                GITHUB_API_URL,
+                headers={
+                    "Accept": "application/vnd.github.v3+json",
+                    "User-Agent": "IntelliAttend-AdminPanel",
+                },
+            )
+            if gh_response.status_code == 200:
+                for asset in gh_response.json().get("assets", []):
+                    name = asset.get("name", "")
+                    if name.endswith("-Setup.exe"):
+                        url = asset.get("browser_download_url")
+                        if url:
+                            logger.warning(
+                                "No local installer found — redirecting to GitHub release asset %s",
+                                name,
+                            )
+                            return RedirectResponse(url=url, status_code=307)
+    except Exception:
+        logger.exception("GitHub fallback redirect failed")
 
     raise HTTPException(status_code=404, detail="No installer found")
