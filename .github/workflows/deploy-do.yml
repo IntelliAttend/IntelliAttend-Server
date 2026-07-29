@@ -171,14 +171,18 @@ jobs:
       - name: Verify deployment
         run: |
           ssh $SSH_OPTS ${{ env.DO_USER }}@${{ env.DO_HOST }} << 'VERIFY'
+            set -e
             echo "=== Container Status ==="
             docker ps --filter "name=intelliattend" --format "table {{.Names}}\t{{.Status}}\t{{.Ports}}"
             echo ""
-            echo "=== Recent Logs ==="
-            docker logs intelliattend-api-prod --tail 10 2>&1
+            echo "=== Recent Logs (last 50 lines) ==="
+            docker logs intelliattend-api-prod --tail 50 2>&1
             echo ""
             echo "=== Image Info ==="
             docker images intelliattend-api --format "table {{.Repository}}\t{{.Tag}}\t{{.CreatedAt}}"
+            echo ""
+            echo "=== API Health Check ==="
+            curl -sf http://localhost:8000/api/v1/health || echo "API health check FAILED"
           VERIFY
 
       - name: Rollback on failure
