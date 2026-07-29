@@ -58,12 +58,19 @@ jobs:
       - name: Tag current image for rollback
         run: |
           ssh $SSH_OPTS ${{ env.DO_USER }}@${{ env.DO_HOST }} << 'TAG'
+            set -e
             ROLLBACK_TAG="rollback-$(date +%Y%m%d_%H%M%S)"
-            if docker image inspect intelliattend-api:prod > /dev/null 2>&1; then
+            # Tag the image of the currently RUNNING container, not the :prod tag
+            # (which may have been overwritten by a previous broken build)
+            RUNNING_IMAGE=$(docker inspect intelliattend-api-prod --format '{{.Image}}' 2>/dev/null || echo "")
+            if [ -n "$RUNNING_IMAGE" ]; then
+              docker tag "$RUNNING_IMAGE" "intelliattend-api:${ROLLBACK_TAG}"
+              echo "Tagged running container image: intelliattend-api:${ROLLBACK_TAG}"
+            elif docker image inspect intelliattend-api:prod > /dev/null 2>&1; then
               docker tag intelliattend-api:prod "intelliattend-api:${ROLLBACK_TAG}"
-              echo "Tagged current image: intelliattend-api:${ROLLBACK_TAG}"
+              echo "Tagged :prod image: intelliattend-api:${ROLLBACK_TAG}"
             else
-              echo "No existing intelliattend-api:prod image to tag — first deploy"
+              echo "No existing image to tag — first deploy"
             fi
           TAG
 
@@ -118,6 +125,7 @@ jobs:
       - name: Build new image
         run: |
           ssh $SSH_OPTS ${{ env.DO_USER }}@${{ env.DO_HOST }} << 'BUILD'
+            set -e
             cd /opt/intelliattend
             export COMPOSE_PROJECT_NAME=intelliattend-prod
             export COMPOSE_FILE=docker-compose.prod.yml
@@ -146,15 +154,15 @@ jobs:
       - name: Deploy with health verification
         run: |
           ssh $SSH_OPTS ${{ env.DO_USER }}@${{ env.DO_HOST }} << 'DEPLOYAPI'
+            set -e
             cd /opt/intelliattend
             export COMPOSE_PROJECT_NAME=intelliattend-prod
             export COMPOSE_FILE=docker-compose.prod.yml
 
-            # docker compose up -d --wait:
-            #   - Replaces the old container atomically (stops old, starts new)
-            #   - --wait blocks until the container passes its HEALTHCHECK
-            #   - --wait-timeout 180: give up after 180 seconds
-            #   - Exits 0 if healthy, non-zero if not
+            echo "Starting containers..."
+            # --force-recreate ensures containers always use the latest image
+            # --wait blocks until all containers pass their HEALTHCHECK
+            # --wait-timeout 180: give up after 180 seconds
             docker compose up -d --force-recreate --wait --wait-timeout 180
 
             echo "Container healthy and serving traffic"
@@ -178,6 +186,7 @@ jobs:
         run: |
           echo "Deployment failed! Rolling back..."
           ssh $SSH_OPTS ${{ env.DO_USER }}@${{ env.DO_HOST }} << 'ROLLBACK'
+            set -e
             cd /opt/intelliattend
             export COMPOSE_PROJECT_NAME=intelliattend-prod
             export COMPOSE_FILE=docker-compose.prod.yml
