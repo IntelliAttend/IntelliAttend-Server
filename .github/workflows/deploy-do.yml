@@ -185,6 +185,24 @@ jobs:
             curl -sf http://localhost:8000/api/v1/health || echo "API health check FAILED"
           VERIFY
 
+      - name: Diagnose failure
+        if: failure()
+        run: |
+          ssh $SSH_OPTS ${{ env.DO_USER }}@${{ env.DO_HOST }} << 'DIAG'
+            set -e
+            echo "=== All Containers ==="
+            docker ps -a --filter "name=intelliattend" --format "table {{.Names}}\t{{.Status}}"
+            echo ""
+            echo "=== API Container Logs ==="
+            docker logs intelliattend-api-prod --tail 50 2>&1 || echo "No logs available"
+            echo ""
+            echo "=== Curl Health Check ==="
+            curl -v http://localhost:8000/api/v1/health 2>&1 || echo "Curl failed"
+            echo ""
+            echo "=== .env file (sensitive redacted) ==="
+            grep -v "SECRET\|PASSWORD\|TOKEN\|KEY" /opt/intelliattend/backend/.env 2>/dev/null | head -10
+          DIAG
+
       - name: Rollback on failure
         if: failure()
         run: |
