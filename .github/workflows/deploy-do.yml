@@ -155,7 +155,7 @@ jobs:
             #   - --wait blocks until the container passes its HEALTHCHECK
             #   - --wait-timeout 180: give up after 180 seconds
             #   - Exits 0 if healthy, non-zero if not
-            docker compose up -d --wait --wait-timeout 180
+            docker compose up -d --force-recreate --wait --wait-timeout 180
 
             echo "Container healthy and serving traffic"
           DEPLOYAPI

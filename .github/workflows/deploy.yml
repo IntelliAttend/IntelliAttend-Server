@@ -98,10 +98,23 @@ jobs:
         run: |
           docker compose -f ${{ steps.env.outputs.compose_file }} build
 
+      - name: Pre-clean orphan containers
+        working-directory: ${{ steps.env.outputs.working_dir }}
+        run: |
+          # Determine target container names from compose file
+          for c in $(grep 'container_name:' "${{ steps.env.outputs.compose_file }}" | awk '{print $2}'); do
+            PROJECT=$(docker inspect "$c" --format '{{index .Config.Labels "com.docker.compose.project"}}' 2>/dev/null || echo "")
+            COMPOSE_PROJECT=$(grep -m1 'COMPOSE_PROJECT_NAME' "${{ steps.env.outputs.compose_file }}" 2>/dev/null || echo "${{ github.ref_name }}" || echo "")
+            if [ -n "$c" ] && [ "$PROJECT" != "$COMPOSE_PROJECT" ]; then
+              echo "Removing orphan container: $c (project=$PROJECT)"
+              docker rm -f "$c" 2>/dev/null || true
+            fi
+          done
+
       - name: Deploy with health verification
         working-directory: ${{ steps.env.outputs.working_dir }}
         run: |
-          docker compose -f ${{ steps.env.outputs.compose_file }} up -d --wait --wait-timeout 180
+          docker compose -f ${{ steps.env.outputs.compose_file }} up -d --force-recreate --wait --wait-timeout 180
           echo "✅ Container healthy and serving traffic"
 
       - name: Verify API health
