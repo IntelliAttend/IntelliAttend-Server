@@ -103,6 +103,24 @@ Keeps only the **5 most recent backup images by tag name** (sorted alphabeticall
 
 ### 7. `Deploy Server` Workflow Has No Rollback At All
 
+### 8. `.gitignore` Patterns Wrong → `git clean -fd` Deletes Installer Files Every Deploy
+
+The `backend/.gitignore` had patterns like `backend/updates/*.exe` — but this file lives in `backend/`, so patterns are relative to `backend/`. The pattern should be `updates/*.exe`, not `backend/updates/*.exe`.
+
+**Effect:** The `updates/` directory is treated as **untracked** (not gitignored), so `git clean -fd` **deletes the entire directory** (including uploaded installer `.exe` files) on every deploy.
+
+**Evidence (confirmed):**
+```
+Pattern in file:  backend/updates/*.exe   → matches backend/backend/updates/*.exe (WRONG)
+Should be:        updates/*.exe           → matches backend/updates/*.exe (correct)
+```
+
+Additionally, `backend/static/smartboard/` had no gitignore entry at all.
+
+**DB survives but files are gone:** The `BoardConfig` manifest record (version, file size) persists in Redis/RDB after deploy, but `git clean -fd` deletes the actual `.exe` from disk. The `/download/latest` endpoint sees a manifest with `file_size: 16506167` but returns 404 because the file doesn't exist.
+
+**Fix:** Correct the `backend/.gitignore` patterns to `updates/` (ignore entire directory) and add `static/smartboard/`.
+
 The self-hosted runner workflow:
 ```yaml
 docker-compose -f compose.yml build
@@ -256,6 +274,12 @@ docker image prune --force --filter "until=168h" --filter "reference=intelliatte
 - [ ] 2.1 Add pre-tag step before build
 - [ ] 2.2 Use `docker compose up -d --wait` with timeout
 - [ ] 2.3 Add rollback on failure step
+
+### Phase 2.5: Fix `.gitignore` (Prevents Deletion of Installer Files)
+
+- [ ] 2.4 Fix `backend/.gitignore`: `backend/updates/*.exe` → `updates/` (was wrong relative path)
+- [ ] 2.5 Add `static/smartboard/` to `backend/.gitignore`
+- [ ] 2.6 Ensure `updates/` and `static/smartboard/` directories have `.gitkeep` or are gitignored properly
 
 ### Phase 3: Deploy & Verify
 
