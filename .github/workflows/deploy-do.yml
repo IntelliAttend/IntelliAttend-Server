@@ -195,7 +195,8 @@ jobs:
             export COMPOSE_PROJECT_NAME=intelliattend-prod
             export COMPOSE_FILE=docker-compose.prod.yml
 
-            ROLLBACK_TAG=$(docker images intelliattend-api --format '{{.Tag}}' | grep '^rollback-' | sort -r | head -1)
+            # Use the OLDEST rollback tag (first tagged image = most likely to be working)
+            ROLLBACK_TAG=$(docker images intelliattend-api --format '{{.Tag}}' | grep '^rollback-' | sort | head -1)
 
             if [ -n "$ROLLBACK_TAG" ]; then
               echo "Rolling back to: intelliattend-api:${ROLLBACK_TAG}"

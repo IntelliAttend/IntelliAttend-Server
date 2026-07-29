@@ -21,8 +21,14 @@ LATEST_JSON = UPDATE_DIR / "latest.json"
 
 def ensure_dirs() -> None:
     """Create required directories on startup."""
-    UPDATE_DIR.mkdir(parents=True, exist_ok=True)
-    STATIC_SMARTBOARD_DIR.mkdir(parents=True, exist_ok=True)
+    try:
+        UPDATE_DIR.mkdir(parents=True, exist_ok=True)
+        STATIC_SMARTBOARD_DIR.mkdir(parents=True, exist_ok=True)
+    except PermissionError:
+        logger.warning(
+            "Cannot create %s or %s — bind-mounted dirs owned by different user",
+            UPDATE_DIR, STATIC_SMARTBOARD_DIR,
+        )
 
 
 ensure_dirs()
