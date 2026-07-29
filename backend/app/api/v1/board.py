@@ -7,6 +7,7 @@ same as faculty and student mobile apps.
 import asyncio
 import json
 import logging
+import os
 import time
 from datetime import UTC, datetime
 
@@ -1276,95 +1277,59 @@ async def get_board_session_resources(
 
 
 # ── SmartBoard Release Info ──────────────────────────────────────────────────
-# Fetches latest release info from GitHub for admin panel download page.
-
-import httpx
-
-GITHUB_REPO = "IntelliAttend/IntelliAttend-SmartBoard"
-GITHUB_API_URL = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"
+# Fetches latest release info from the server's own storage (authoritative source).
+# No GitHub API dependency — version, commit, and release notes all come from
+# the manifest stored during CI upload or admin upload.
 
 
 @router.get("/release/latest")
 async def get_latest_release():
     """
     Get latest SmartBoard release info.
-    Serves from the server's own static directory (authoritative source)
-    with GitHub as optional enrichment.
+    Reads from the server's DB manifest + filesystem — no GitHub API call.
     """
-    import os as _os
-
-    static_dir = _os.environ.get("SMARTBOARD_STATIC_DIR", "/app/static/smartboard")
-    fallback_version = "5.5.0+12"
-    fallback_name = "IntelliAttendSmartBoard-5.5.0.12-Setup.exe"
-    fallback_size = 20971520
-
-    installer_name = fallback_name
-    installer_size = fallback_size
-    installer_version = fallback_version
-
-    try:
-        search_dirs = [static_dir, "updates"]
-        for search_dir in search_dirs:
-            if _os.path.exists(search_dir):
-                installers = sorted(
-                    [f for f in _os.listdir(search_dir) if f.endswith(".exe") and f.startswith("IntelliAttendSmartBoard-")],
-                    key=lambda f: _os.path.getmtime(_os.path.join(search_dir, f)),
-                    reverse=True,
-                )
-                if installers:
-                    installer_name = installers[0]
-                    installer_size = _os.path.getsize(_os.path.join(search_dir, installers[0]))
-                    parts = installer_name.replace("-Setup.exe", "").replace("IntelliAttendSmartBoard-", "")
-                    installer_version = parts
-                    break
-    except Exception:
-        pass
-
-    tag = f"v{installer_version}"
-    published = datetime.now(UTC).isoformat()
-    body = "Latest stable release"
-    commit_hash = ""
-
-    try:
-        from app.services.board.board_config_service import BoardConfigService
-
-        config = await BoardConfigService.resolve_config(board_id="__release__")
-        fu = config.get("force_update") or {}
-        commit_hash = fu.get("commit_hash", "")
-    except Exception:
-        pass
-
-    try:
-        async with httpx.AsyncClient(timeout=10.0) as client:
-            response = await client.get(
-                GITHUB_API_URL,
-                headers={
-                    "Accept": "application/vnd.github.v3+json",
-                    "User-Agent": "IntelliAttend-AdminPanel",
-                },
-            )
-            if response.status_code == 200:
-                data = response.json()
-                tag = data.get("tag_name", tag)
-                published = data.get("published_at", published)
-                body = data.get("body", body)
-                for asset in data.get("assets", []):
-                    if asset.get("name", "").endswith("-Setup.exe"):
-                        installer_name = asset.get("name", installer_name)
-                        installer_size = asset.get("size", installer_size)
-                        break
-    except Exception:
-        pass
-
     from app.core.config import settings
+    from app.services.board.board_update_service import BoardUpdateService
+
+    manifest = await BoardUpdateService.get_latest_manifest()
+    if not manifest:
+        raise HTTPException(status_code=404, detail="No releases available")
+
     base_url = os.environ.get("SERVER_PUBLIC_URL", settings.WS_BASE_URL.replace("wss://", "https://").replace("ws://", "http://"))
+
+    # Derive tag from minimum_version
+    minimum_version = manifest.get("minimum_version", "0.0.0")
+    tag = f"v{minimum_version}"
+
+    # Find installer on disk for accurate name + size
+    dots_version = minimum_version.replace("+", ".")
+    installer_name = f"IntelliAttendSmartBoard-{dots_version}-Setup.exe"
+    installer_size = 0
+    sha256 = manifest.get("sha256", "")
+
+    search_dirs = [
+        os.environ.get("SMARTBOARD_STATIC_DIR", "/app/static/smartboard"),
+        "updates",
+    ]
+    for search_dir in search_dirs:
+        if os.path.exists(search_dir):
+            installers = sorted(
+                [f for f in os.listdir(search_dir) if f.endswith(".exe") and f.startswith("IntelliAttendSmartBoard-")],
+                key=lambda f: os.path.getmtime(os.path.join(search_dir, f)),
+                reverse=True,
+            )
+            if installers:
+                installer_name = installers[0]
+                installer_size = os.path.getsize(os.path.join(search_dir, installers[0]))
+                break
 
     return {
         "tag_name": tag,
         "name": f"Release {tag}",
-        "published_at": published,
-        "body": body,
-        "commit_hash": commit_hash,
+        "published_at": manifest.get("published_at", datetime.now(UTC).isoformat()),
+        "body": manifest.get("release_notes", "Latest stable release"),
+        "commit_hash": manifest.get("commit_hash", ""),
+        "sha256": sha256,
         "assets": [
             {
                 "name": installer_name,
@@ -1380,10 +1345,12 @@ async def get_latest_release():
 # Serves the latest installer directly from the server.
 # The file is always the most recent upload (CI or manual).
 
-import os
+import httpx
 from fastapi.responses import FileResponse
 
 STATIC_DIR = os.environ.get("SMARTBOARD_STATIC_DIR", "/app/static/smartboard")
+GITHUB_REPO = "IntelliAttend/IntelliAttend-SmartBoard"
+GITHUB_API_URL = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"
 
 
 @router.get("/download/latest")
@@ -1406,9 +1373,10 @@ async def download_latest_installer():
             )
             if installer_files:
                 latest = installer_files[0]
+                download_filename = latest.replace("+", ".")
                 return FileResponse(
                     path=os.path.join(search_dir, latest),
-                    filename=latest,
+                    filename=download_filename,
                     media_type="application/octet-stream",
                 )
 
