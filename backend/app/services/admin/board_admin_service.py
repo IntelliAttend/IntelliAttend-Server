@@ -460,6 +460,7 @@ class BoardAdminService:
             firebase_uid = user.firebase_uid
             user.deleted_at = datetime.now(timezone.utc).replace(tzinfo=None)
             user.is_active = False
+            user.auth_status = "disabled"
             user.firebase_uid = None
 
             stmt = select(BoardProfile).where(BoardProfile.user_id == board_id)
@@ -478,6 +479,20 @@ class BoardAdminService:
                 logger.info("Deleted Firebase user %s for board %s", firebase_uid, board_id)
             except Exception as e:
                 logger.warning("Failed to delete Firebase user %s: %s", firebase_uid, e)
+
+        # Purge Redis state so heartbeat/presence cease immediately
+        try:
+            from app.core.redis import redis_client
+
+            if redis_client:
+                keys_to_delete = [
+                    f"board:heartbeat:{board_id}",
+                    f"presence:board:{board_id}",
+                    f"board:session:{board_id}",
+                ]
+                await redis_client.delete(*keys_to_delete)
+        except Exception as e:
+            logger.warning("Failed to purge Redis keys for board %s: %s", board_id, e)
 
         await BoardHydrationService.invalidate(board_id)
         return True
