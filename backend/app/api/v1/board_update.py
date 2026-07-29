@@ -44,13 +44,15 @@ async def upload_update(
     rollout_percentage: int = Form(100),
     file: UploadFile = File(...),
     current_user: UserProfile = Depends(role_checker(["admin", "super_admin"])),
+    flutter_version: str = Form(""),
 ):
     """Admin uploads a new SmartBoard installer update. Requires admin/super_admin role.
 
     CI usage:
       curl -X POST ${SERVER_URL}/api/v1/board/upload-update \\
         -H "Authorization: Bearer <admin-token>" \\
-        -F "version=5.5.0+12" \\
+        -F "version=5.5.0.12" \\
+        -F "flutter_version=5.5.0+12" \\
         -F "release_notes=Auto-deploy from commit abc123" \\
         -F "force=true" \\
         -F "rollout_percentage=100" \\
@@ -64,6 +66,7 @@ async def upload_update(
         installer_content=content,
         sha256=sha256,
         release_notes=release_notes,
+        flutter_version=flutter_version,
         force=force,
         rollout_percentage=rollout_percentage,
     )
@@ -98,6 +101,7 @@ async def ci_upload_update(
     rollout_percentage: int = Form(100),
     file: UploadFile = File(...),
     x_deploy_key: str = Header(None),
+    flutter_version: str = Form(""),
 ):
     """CI/CD upload endpoint — authenticated via deploy key (no Firebase needed).
 
@@ -121,6 +125,7 @@ async def ci_upload_update(
             sha256=sha256,
             release_notes=release_notes,
             commit_hash=commit_hash,
+            flutter_version=flutter_version,
             force=force,
             rollout_percentage=rollout_percentage,
         )

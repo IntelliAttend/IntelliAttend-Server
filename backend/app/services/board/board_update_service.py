@@ -19,6 +19,15 @@ STATIC_SMARTBOARD_DIR = Path(os.environ.get("SMARTBOARD_STATIC_DIR", "/app/stati
 LATEST_JSON = UPDATE_DIR / "latest.json"
 
 
+def ensure_dirs() -> None:
+    """Create required directories on startup."""
+    UPDATE_DIR.mkdir(parents=True, exist_ok=True)
+    STATIC_SMARTBOARD_DIR.mkdir(parents=True, exist_ok=True)
+
+
+ensure_dirs()
+
+
 class BoardUpdateService:
     @staticmethod
     async def get_latest_manifest() -> Optional[dict]:
@@ -52,6 +61,20 @@ class BoardUpdateService:
         return None
 
     @staticmethod
+    def _to_flutter_version(version: str, flutter_version: str = "") -> str:
+        """Convert a dots-version (5.5.0.12) to Flutter format (5.5.0+12).
+        If flutter_version is already provided, use it directly.
+        """
+        if flutter_version and "+" in flutter_version:
+            return flutter_version
+        if "+" in version:
+            return version
+        parts = version.rsplit(".", 1)
+        if len(parts) == 2 and parts[1].isdigit() and parts[0].count(".") >= 2:
+            return f"{parts[0]}+{parts[1]}"
+        return version
+
+    @staticmethod
     async def upload_update(
         version: str,
         installer_content: bytes,
@@ -60,8 +83,12 @@ class BoardUpdateService:
         commit_hash: str = "",
         force: bool = True,
         rollout_percentage: int = 100,
+        flutter_version: str = "",
     ) -> dict:
-        """Upload a new update version. Stores installer on disk and manifest in DB."""
+        """Upload a new update version. Stores installer on disk and manifest in DB.
+        `version` is the 4-part dots format (5.5.0.12) used for filenames.
+        `flutter_version` is the 3+1-part format (5.5.0+12) used for SmartBoard manifest.
+        """
         UPDATE_DIR.mkdir(exist_ok=True)
 
         installer_filename = f"IntelliAttendSmartBoard-{version}-Setup.exe"
@@ -83,8 +110,10 @@ class BoardUpdateService:
         base_url = os.environ.get("SERVER_PUBLIC_URL", "https://api.intelliattend.app")
         download_url = f"{base_url}/api/v1/board/download/latest"
 
+        minimum_version = BoardUpdateService._to_flutter_version(version, flutter_version)
+
         manifest = {
-            "minimum_version": version,
+            "minimum_version": minimum_version,
             "download_url": download_url,
             "sha256": sha256,
             "commit_hash": commit_hash,
