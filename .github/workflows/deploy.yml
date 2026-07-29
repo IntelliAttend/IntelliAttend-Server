@@ -79,12 +79,30 @@ jobs:
           fi
           chmod 600 backend/.env backend/serviceAccountKey.json 2>/dev/null || true
 
-      - name: Build and start containers
+      - name: Tag current image for rollback
         working-directory: ${{ steps.env.outputs.working_dir }}
         run: |
-          docker-compose -f ${{ steps.env.outputs.compose_file }} build
-          docker-compose -f ${{ steps.env.outputs.compose_file }} down --remove-orphans
-          docker-compose -f ${{ steps.env.outputs.compose_file }} up -d
+          SERVICE_NAME=$(grep -E '^    container_name:' ${{ steps.env.outputs.compose_file }} | head -1 | awk '{print $2}')
+          IMAGE_TAG="${SERVICE_NAME}:latest"
+
+          if docker image inspect "$IMAGE_TAG" > /dev/null 2>&1; then
+            ROLLBACK_TAG="rollback-$(date +%Y%m%d_%H%M%S)"
+            docker tag "$IMAGE_TAG" "${SERVICE_NAME}:${ROLLBACK_TAG}"
+            echo "✅ Tagged current image: ${SERVICE_NAME}:${ROLLBACK_TAG}"
+          else
+            echo "ℹ️  No existing image to tag"
+          fi
+
+      - name: Build new image
+        working-directory: ${{ steps.env.outputs.working_dir }}
+        run: |
+          docker compose -f ${{ steps.env.outputs.compose_file }} build
+
+      - name: Deploy with health verification
+        working-directory: ${{ steps.env.outputs.working_dir }}
+        run: |
+          docker compose -f ${{ steps.env.outputs.compose_file }} up -d --wait --wait-timeout 180
+          echo "✅ Container healthy and serving traffic"
 
       - name: Verify API health
         run: |
@@ -98,5 +116,32 @@ jobs:
           done
           echo "❌ API health check failed"
           cd ${{ steps.env.outputs.working_dir }}
-          docker-compose -f ${{ steps.env.outputs.compose_file }} logs spatial-auth-backend --tail 50
+          docker compose -f ${{ steps.env.outputs.compose_file }} logs --tail 50
           exit 1
+
+      - name: Rollback on failure
+        if: failure()
+        working-directory: ${{ steps.env.outputs.working_dir }}
+        run: |
+          echo "Deployment failed! Rolling back..."
+          SERVICE_NAME=$(grep -E '^    container_name:' ${{ steps.env.outputs.compose_file }} | head -1 | awk '{print $2}')
+          ROLLBACK_TAG=$(docker images "${SERVICE_NAME}" --format '{{.Tag}}' | grep '^rollback-' | sort -r | head -1)
+
+          if [ -n "$ROLLBACK_TAG" ]; then
+            echo "Rolling back to: ${SERVICE_NAME}:${ROLLBACK_TAG}"
+
+            docker compose -f ${{ steps.env.outputs.compose_file }} down --remove-orphans 2>/dev/null || true
+            docker tag "${SERVICE_NAME}:${ROLLBACK_TAG}" "${SERVICE_NAME}:latest"
+            docker compose -f ${{ steps.env.outputs.compose_file }} up -d --wait --wait-timeout 120
+
+            echo "✅ Rollback complete: ${SERVICE_NAME}:${ROLLBACK_TAG}"
+          else
+            echo "❌ No rollback image found! Manual intervention required."
+            echo "Last resort: re-run 'docker compose up -d' from ${{ steps.env.outputs.working_dir }}"
+            exit 1
+          fi
+
+      - name: Cleanup old rollback images
+        if: success()
+        run: |
+          docker image prune --force --filter "until=168h" --filter "reference=*/rollback-*" 2>/dev/null || true

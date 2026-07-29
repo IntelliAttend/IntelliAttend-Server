@@ -22,6 +22,7 @@ env:
   APP_DIR: /opt/intelliattend
   COMPOSE_FILE: docker-compose.prod.yml
   COMPOSE_PROJECT_NAME: intelliattend-prod
+  SSH_OPTS: -o ServerAliveInterval=15 -o ServerAliveCountMax=3 -o TCPKeepAlive=yes -i ~/.ssh/deploy_key
 
 jobs:
   deploy:
@@ -41,7 +42,7 @@ jobs:
 
       - name: Pre-deploy database backup
         run: |
-          ssh -i ~/.ssh/deploy_key ${{ env.DO_USER }}@${{ env.DO_HOST }} << 'BACKUP_DB'
+          ssh $SSH_OPTS ${{ env.DO_USER }}@${{ env.DO_HOST }} << 'BACKUP_DB'
             mkdir -p /opt/intelliattend/backups
             if command -v pg_dump &> /dev/null; then
               TIMESTAMP=$(date +%Y%m%d_%H%M%S)
@@ -54,20 +55,21 @@ jobs:
             fi
           BACKUP_DB
 
-      - name: Backup running container
+      - name: Tag current image for rollback
         run: |
-          ssh -i ~/.ssh/deploy_key ${{ env.DO_USER }}@${{ env.DO_HOST }} << 'BACKUP'
-            BACKUP_TAG=$(date +%Y%m%d_%H%M%S)
-            CONTAINER=$(docker ps --filter "name=intelliattend-api-prod" --format "{{.Names}}" | head -1)
-            if [ -n "$CONTAINER" ]; then
-              docker commit "$CONTAINER" "intelliattend-backup:${BACKUP_TAG}" 2>/dev/null || true
-              echo "Backup: intelliattend-backup:${BACKUP_TAG}"
+          ssh $SSH_OPTS ${{ env.DO_USER }}@${{ env.DO_HOST }} << 'TAG'
+            ROLLBACK_TAG="rollback-$(date +%Y%m%d_%H%M%S)"
+            if docker image inspect intelliattend-api:prod > /dev/null 2>&1; then
+              docker tag intelliattend-api:prod "intelliattend-api:${ROLLBACK_TAG}"
+              echo "Tagged current image: intelliattend-api:${ROLLBACK_TAG}"
+            else
+              echo "No existing intelliattend-api:prod image to tag — first deploy"
             fi
-          BACKUP
+          TAG
 
       - name: Pull latest code
         run: |
-          ssh -i ~/.ssh/deploy_key ${{ env.DO_USER }}@${{ env.DO_HOST }} << 'DEPLOY'
+          ssh $SSH_OPTS ${{ env.DO_USER }}@${{ env.DO_HOST }} << 'DEPLOY'
             cd /opt/intelliattend
             git fetch origin school-main
             git reset --hard origin/school-main
@@ -77,7 +79,7 @@ jobs:
 
       - name: Write environment variables
         run: |
-          ssh -i ~/.ssh/deploy_key ${{ env.DO_USER }}@${{ env.DO_HOST }} << 'ENVUPDATE'
+          ssh $SSH_OPTS ${{ env.DO_USER }}@${{ env.DO_HOST }} << 'ENVUPDATE'
             cd /opt/intelliattend
             cat > backend/.env << 'ENVEOF'
           ENVIRONMENT=production
@@ -113,74 +115,74 @@ jobs:
           ENVEOF
           ENVUPDATE
 
-      - name: Build and deploy
+      - name: Build new image
         run: |
-          ssh -i ~/.ssh/deploy_key ${{ env.DO_USER }}@${{ env.DO_HOST }} << 'BUILD'
+          ssh $SSH_OPTS ${{ env.DO_USER }}@${{ env.DO_HOST }} << 'BUILD'
             cd /opt/intelliattend
             export COMPOSE_PROJECT_NAME=intelliattend-prod
             export COMPOSE_FILE=docker-compose.prod.yml
 
             docker compose build
-            docker compose down --remove-orphans
-            docker compose up -d
-
-            echo "Deployed with docker-compose"
+            echo "Image built: intelliattend-api:prod"
           BUILD
 
-      - name: Health check
+      - name: Deploy with health verification
         run: |
-          echo "Waiting for API to be healthy..."
-          for i in $(seq 1 30); do
-            if curl -sf https://api.intelliattend.app/api/v1/health > /dev/null 2>&1; then
-              echo "API is healthy!"
-              curl -s https://api.intelliattend.app/api/v1/health
-              exit 0
-            fi
-            echo "Attempt $i/30..."
-            sleep 5
-          done
-          echo "Health check failed"
-          exit 1
+          ssh $SSH_OPTS ${{ env.DO_USER }}@${{ env.DO_HOST }} << 'DEPLOYAPI'
+            cd /opt/intelliattend
+            export COMPOSE_PROJECT_NAME=intelliattend-prod
+            export COMPOSE_FILE=docker-compose.prod.yml
+
+            # docker compose up -d --wait:
+            #   - Replaces the old container atomically (stops old, starts new)
+            #   - --wait blocks until the container passes its HEALTHCHECK
+            #   - --wait-timeout 180: give up after 180 seconds
+            #   - Exits 0 if healthy, non-zero if not
+            docker compose up -d --wait --wait-timeout 180
+
+            echo "Container healthy and serving traffic"
+          DEPLOYAPI
 
       - name: Verify deployment
         run: |
-          ssh -i ~/.ssh/deploy_key ${{ env.DO_USER }}@${{ env.DO_HOST }} << 'VERIFY'
+          ssh $SSH_OPTS ${{ env.DO_USER }}@${{ env.DO_HOST }} << 'VERIFY'
             echo "=== Container Status ==="
             docker ps --filter "name=intelliattend" --format "table {{.Names}}\t{{.Status}}\t{{.Ports}}"
             echo ""
             echo "=== Recent Logs ==="
             docker logs intelliattend-api-prod --tail 10 2>&1
             echo ""
-            echo "=== Environment Check ==="
-            docker exec intelliattend-api-prod env | grep -E "(ENVIRONMENT|DEBUG)" || echo "Could not check env"
+            echo "=== Image Info ==="
+            docker images intelliattend-api --format "table {{.Repository}}\t{{.Tag}}\t{{.CreatedAt}}"
           VERIFY
 
       - name: Rollback on failure
         if: failure()
         run: |
           echo "Deployment failed! Rolling back..."
-          ssh -i ~/.ssh/deploy_key ${{ env.DO_USER }}@${{ env.DO_HOST }} << 'ROLLBACK'
+          ssh $SSH_OPTS ${{ env.DO_USER }}@${{ env.DO_HOST }} << 'ROLLBACK'
             cd /opt/intelliattend
             export COMPOSE_PROJECT_NAME=intelliattend-prod
             export COMPOSE_FILE=docker-compose.prod.yml
-            docker compose down --remove-orphans 2>/dev/null || true
 
-            LATEST_BACKUP=$(docker images intelliattend-backup --format '{{.Tag}}' | sort -r | head -1)
-            if [ -n "$LATEST_BACKUP" ]; then
-              echo "Rolling back to: intelliattend-backup:${LATEST_BACKUP}"
-              docker run -d \
-                --name intelliattend-api-prod \
-                --restart unless-stopped \
-                --network intelliattend-prod_intelliattend-net \
-                --env-file /opt/intelliattend/backend/.env \
-                -v /opt/intelliattend/backend/serviceAccountKey.json:/app/serviceAccountKey.json:ro \
-                -v /opt/intelliattend/backend/logs:/app/logs \
-                --memory 1g \
-                --cpus 2 \
-                intelliattend-backup:${LATEST_BACKUP}
-              echo "Rollback complete"
+            ROLLBACK_TAG=$(docker images intelliattend-api --format '{{.Tag}}' | grep '^rollback-' | sort -r | head -1)
+
+            if [ -n "$ROLLBACK_TAG" ]; then
+              echo "Rolling back to: intelliattend-api:${ROLLBACK_TAG}"
+
+              # Stop any failed containers
+              docker compose down --remove-orphans 2>/dev/null || true
+
+              # Point the prod tag to the rollback image
+              docker tag "intelliattend-api:${ROLLBACK_TAG}" intelliattend-api:prod
+
+              # Start with compose — uses the rollback image, respects compose network/volumes
+              docker compose up -d --wait --wait-timeout 120
+
+              echo "Rollback complete: intelliattend-api:${ROLLBACK_TAG}"
             else
-              echo "No backup found! Manual intervention required."
+              echo "No rollback image found! Manual intervention required."
+              echo "Last resort: re-run 'docker compose up -d' from /opt/intelliattend"
               exit 1
             fi
           ROLLBACK
@@ -188,10 +190,15 @@ jobs:
       - name: Cleanup old backups
         if: success()
         run: |
-          ssh -i ~/.ssh/deploy_key ${{ env.DO_USER }}@${{ env.DO_HOST }} << 'CLEANUP'
-            docker images intelliattend-backup --format '{{.Tag}}' | sort -r | tail -n +6 | xargs -r -I {} docker rmi intelliattend-backup:{} 2>/dev/null || true
+          ssh $SSH_OPTS ${{ env.DO_USER }}@${{ env.DO_HOST }} << 'CLEANUP'
+            # Remove rollback images older than 7 days
+            docker image prune --force --filter "until=168h" --filter "reference=intelliattend-api:rollback-*" 2>/dev/null || true
+
+            # Remove database backups older than 7 days
             cd /opt/intelliattend/backups 2>/dev/null && \
               find . -name "pre_deploy_*.sql.gz" -mtime +7 -delete 2>/dev/null || true
+
+            echo "Old backups cleaned"
           CLEANUP
 
       - name: Notify deployment
