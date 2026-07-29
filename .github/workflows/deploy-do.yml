@@ -126,6 +126,23 @@ jobs:
             echo "Image built: intelliattend-api:prod"
           BUILD
 
+      - name: Pre-clean orphan containers
+        run: |
+          ssh $SSH_OPTS ${{ env.DO_USER }}@${{ env.DO_HOST }} << 'PRECLEAN'
+            # Remove containers that might have been created by old deploy pipelines
+            # (docker run, docker-compose v1 with different project name).
+            # Compose v2 won't manage containers it doesn't "own", causing name conflicts.
+            for c in intelliattend-api-prod intelliattend-redis-prod; do
+              if docker ps -a --format '{{.Names}}' | grep -qx "$c"; then
+                CONTAINER_PROJECT=$(docker inspect "$c" --format '{{index .Config.Labels "com.docker.compose.project"}}' 2>/dev/null || echo "")
+                if [ "$CONTAINER_PROJECT" != "intelliattend-prod" ]; then
+                  echo "Removing orphan container: $c (project=$CONTAINER_PROJECT)"
+                  docker rm -f "$c" 2>/dev/null || true
+                fi
+              fi
+            done
+          PRECLEAN
+
       - name: Deploy with health verification
         run: |
           ssh $SSH_OPTS ${{ env.DO_USER }}@${{ env.DO_HOST }} << 'DEPLOYAPI'
