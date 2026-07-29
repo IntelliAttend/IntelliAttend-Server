@@ -157,6 +157,5 @@ scratch/
 db_exploration_report.json
 
 # Installer binaries — managed by BoardUpdateService (upload/ci-upload endpoints)
-backend/updates/*.msi
-backend/updates/*.exe
-backend/updates/latest.json
+updates/
+static/smartboard/
