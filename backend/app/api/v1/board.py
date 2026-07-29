@@ -11,7 +11,8 @@ import os
 import time
 from datetime import UTC, datetime
 
-from fastapi import APIRouter, Depends, HTTPException, RedirectResponse, Request
+from fastapi import APIRouter, Depends, HTTPException, Request
+from starlette.responses import RedirectResponse
 from pydantic import BaseModel
 
 from sqlalchemy import select
