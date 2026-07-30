@@ -24,6 +24,7 @@ class AccountableDeviceService:
         board_id = board_data.get("board_id") or board_data.get("id")
         is_registered = False
         classroom_id = None
+        has_hardware = False
 
         async with get_session_factory()() as session:
             stmt = select(BoardProfile).where(BoardProfile.user_id == board_id).limit(1)
@@ -32,21 +33,25 @@ class AccountableDeviceService:
             if bp and bp.status == "active":
                 is_registered = True
                 classroom_id = bp.room_id
+                has_hardware = bool(bp.hardware_fingerprint)
 
         verification_token = None
-        if not is_registered:
+        if not is_registered or not has_hardware:
             verification_token = create_access_token(
                 data={"sub": board_id, "type": "board_verification"},
                 expires_delta=timedelta(minutes=15),
             )
-            logger.info("Board %s not registered — verification token issued.", board_id)
+            logger.info(
+                "Board %s: registered=%s has_hardware=%s — verification token issued.",
+                board_id, is_registered, has_hardware,
+            )
 
             await AuditService.log_action(
                 actor_id=board_id,
                 action_type="BOARD_LOGIN_IGNITION",
                 resource="INFRASTRUCTURE",
                 resource_id=board_id,
-                details={"registered": False},
+                details={"registered": is_registered, "has_hardware": has_hardware},
             )
 
         return DeviceLoginResponse(
