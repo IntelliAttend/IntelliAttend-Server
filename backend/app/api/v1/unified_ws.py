@@ -102,8 +102,8 @@ async def legacy_section_websocket(websocket: WebSocket, section_id: str):
                 await websocket.send_json({"type": "pong"})
             elif message.get("type") == "state_request":
                 await _send_current_session_state(websocket, section_id)
-    except WebSocketDisconnect:
-        logger.info("WS DISCONNECT: user=%s role=student mode=legacy", user_id)
+    except WebSocketDisconnect as e:
+        logger.info("WS DISCONNECT: user=%s role=student mode=legacy code=%d", user_id, e.code)
         manager.disconnect(websocket)
     except Exception as e:
         logger.error("WS(legacy) error for %s: %s", user_id, e)
@@ -367,8 +367,8 @@ async def unified_websocket(websocket: WebSocket):
             elif role in ("student", "smartboard", "board"):
                 logger.debug("WS: ignoring message type=%s from %s (read-only)", msg_type, role)
 
-    except WebSocketDisconnect:
-        logger.info("WS DISCONNECT: user=%s role=%s", user_id, role)
+    except WebSocketDisconnect as e:
+        logger.info("WS DISCONNECT: user=%s role=%s code=%d", user_id, role, e.code)
         manager.disconnect(websocket)
     except Exception as e:
         logger.error("WS error for %s: %s", user_id, e)
@@ -705,8 +705,8 @@ async def board_websocket(websocket: WebSocket, board_id: str):
                 elif msg_type == "UPDATE_VERIFIED":
                     await _handle_update_verified(websocket, message, board_id)
 
-        except WebSocketDisconnect:
-            logger.info("BOARD WS DISCONNECTED: board=%s", board_id)
+        except WebSocketDisconnect as e:
+            logger.info("BOARD WS DISCONNECTED: board=%s code=%d", board_id, e.code)
             # Broadcast board_offline to faculty room
             if session_id:
                 try:
@@ -1143,8 +1143,8 @@ async def session_websocket(websocket: WebSocket, session_id: str):
                 elif msg_type == "attendance_tap":
                     await _handle_attendance_tap(websocket, message, session_id)
 
-        except WebSocketDisconnect:
-            logger.info("SESSION WS DISCONNECTED: session=%s", session_id)
+        except WebSocketDisconnect as e:
+            logger.info("SESSION WS DISCONNECTED: session=%s code=%d", session_id, e.code)
         except Exception as e:
             logger.warning("SESSION WS ERROR: session=%s %s", session_id, e)
         finally:

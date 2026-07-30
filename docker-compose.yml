@@ -23,7 +23,7 @@ services:
       # Routes through SSH tunnel on host (see start.sh for tunnel setup)
       - DATABASE_URL=postgresql+asyncpg://intelliattend:intelliattend_dev@host.docker.internal:15433/intelliattend
       - REDIS_URL=redis://redis-cache:6379/0
-    command: uvicorn main:app --host 0.0.0.0 --port 8000 --workers 4
+    command: uvicorn main:app --host 0.0.0.0 --port 8000 --workers 4 --ws ping-interval 10 --ws ping-timeout 30
     volumes:
       - ./backend/firebase-credentials.json:/app/firebase-credentials.json:ro
       - ./backend/logs:/app/logs
