@@ -4,7 +4,8 @@ Session API routes
 
 import json
 import logging
-from datetime import UTC, datetime, timedelta, time as dt_time
+from datetime import UTC, datetime, timedelta
+from datetime import time as dt_time
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, status
 from pydantic import BaseModel
@@ -208,6 +209,11 @@ class SessionStatusUpdate(BaseModel):
     status: str
     device_info: dict | None = None
     updated_at: str | None = None
+
+
+class StartExistingSessionRequest(BaseModel):
+    session_id: str
+    force: bool = False
 
 
 class RescueSeedRequest(BaseModel):
@@ -487,10 +493,11 @@ async def get_current_session_state(
 
 async def _build_state_response(session) -> dict:
     """Build enriched state response from session ORM object with roster counts."""
-    from app.repositories.session_repository import SessionRepository
-    from app.models.user import User
-    from app.core.database import get_session_factory
     from sqlalchemy import select
+
+    from app.core.database import get_session_factory
+    from app.models.user import User
+    from app.repositories.session_repository import SessionRepository
 
     repo = SessionRepository()
     now = datetime.now(UTC)
@@ -594,6 +601,24 @@ async def update_session_status(
     return await SessionService().update_session_status(
         session_id, request.status, request.device_info
     )
+
+
+@router.post("/terminate")
+@limiter.limit("10/minute")
+async def terminate_session(
+    request: Request,
+    body: StartExistingSessionRequest,
+    current_user: UserProfile = Depends(get_current_user),
+):
+    """
+    Terminate an active session.
+
+    Faculty calls this from mobile app to end a session.
+    Delegates to SessionService.end_session().
+    If force=True, bypasses the submitted_at check (for error recovery).
+    """
+    await _verify_session_ownership(body.session_id, current_user)
+    return await SessionService().end_session(body.session_id, force=body.force)
 
 
 @router.post(

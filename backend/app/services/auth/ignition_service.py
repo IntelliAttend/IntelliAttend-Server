@@ -26,7 +26,6 @@ from fastapi import HTTPException, status
 from app.core import redis as redis_core
 from app.core.config import settings
 from app.core.constants import SessionStatus
-
 from app.core.geofence import fetch_room_geofence
 from app.core.security import create_access_token
 from app.core.session_id import generate_deterministic_session_id
@@ -38,6 +37,7 @@ OTP_INDEX_PREFIX = "session_auth:otp:"
 SESSION_AUTH_TTL_SECONDS = 180
 OTP_ATTEMPT_PREFIX = "otp_attempt:"
 OTP_MAX_ATTEMPTS = 5
+
 
 def _generate_otp() -> str:
     """4-digit numeric OTP suitable for human entry."""
@@ -56,6 +56,181 @@ class IgnitionService:
     """
     Orchestrates the Two-Phase Cryptographic Ignition.
     """
+
+    @staticmethod
+    async def activate_stored_session(
+        session_id: str,
+        faculty_id: str,
+        force: bool = False,
+    ) -> dict:
+        """
+        Transition a stored PREPARING session to IGNITING.
+
+        Called by the standalone POST /api/v1/start-session endpoint
+        when the Faculty Mobile App recovers a session in PREPARING state.
+
+        1. Looks up the session in PostgreSQL
+        2. If PREPARING → transitions to IGNITING with a fresh OTP
+        3. If IGNITING/ACTIVE → returns as-is (idempotent)
+        4. If CLOSED → re-ignites only if force=True
+
+        Returns the same response shape as request_ignition() for mobile compatibility.
+        """
+        from datetime import UTC, datetime, timedelta
+
+        from sqlalchemy import select
+
+        from app.core.database import get_session_factory
+        from app.models.attendance_session import AttendanceSession
+
+        factory = get_session_factory()
+        async with factory() as db:
+            stmt = select(AttendanceSession).where(AttendanceSession.id == session_id)
+            result = await db.execute(stmt)
+            session_record = result.scalar_one_or_none()
+
+        if not session_record:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail={
+                    "error_code": "SESSION_NOT_FOUND",
+                    "message": "Session not found. Please start a new session.",
+                },
+            )
+
+        if session_record.faculty_id != faculty_id:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail={
+                    "error_code": "SESSION_OWNERSHIP_MISMATCH",
+                    "message": "This session does not belong to the authenticated faculty.",
+                },
+            )
+
+        current_status = session_record.status
+
+        if current_status == SessionStatus.ACTIVE:
+            # Already active — return OTP-less response
+            now = datetime.now(UTC)
+            return {
+                "session_id": session_id,
+                "state": SessionStatus.ACTIVE,
+                "version": 1,
+                "server_time": now.isoformat(),
+                "otp": "000000",
+                "expires_at": (now + timedelta(seconds=180)).isoformat(),
+                "seconds_remaining": 0,
+            }
+
+        if current_status == SessionStatus.CLOSED and not force:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail={
+                    "error_code": "SESSION_TERMINATED",
+                    "message": "Session was already ended. Please start a new session.",
+                },
+            )
+
+        # Generate fresh OTP for the session
+        otp = _generate_otp()
+        now = datetime.now(UTC)
+        expires_at = now + timedelta(seconds=SESSION_AUTH_TTL_SECONDS)
+        otp_hash = hashlib.sha256(otp.encode()).hexdigest()
+
+        # Build auth payload from the stored session data
+        auth_payload = {
+            "otp_hash": otp_hash,
+            "faculty_id": session_record.faculty_id,
+            "section_id": session_record.section_id,
+            "subject_id": session_record.course_code or session_record.section_id,
+            "classroom_id": session_record.room_id or "",
+            "slot_id": session_record.slot_id,
+            "smartboard_id": "",
+            "created_at": now.timestamp(),
+            "_precreated": False,
+        }
+
+        redis_client = redis_core.redis_client
+        if redis_client:
+            try:
+                pipe = redis_client.pipeline()
+                pipe.set(
+                    _auth_key(session_id), json.dumps(auth_payload), ex=SESSION_AUTH_TTL_SECONDS
+                )
+                pipe.set(_otp_index_key(otp), session_id, ex=SESSION_AUTH_TTL_SECONDS)
+                await pipe.execute()
+                logger.info(
+                    "OTP re-generated for stored session=%s faculty=%s",
+                    session_id,
+                    faculty_id,
+                )
+            except Exception as e:
+                logger.error("Failed to store OTP for session %s: %s", session_id, e)
+                raise HTTPException(
+                    status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                    detail={
+                        "error_code": "CACHE_UNAVAILABLE",
+                        "message": "Failed to generate OTP. Please try again.",
+                    },
+                )
+        else:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail={
+                    "error_code": "CACHE_UNAVAILABLE",
+                    "message": "Session cache unavailable. Contact IT.",
+                },
+            )
+
+        # Update PostgreSQL status to IGNITING
+        try:
+            await _pg_upsert_session(
+                session_id,
+                {
+                    "session_id": session_id,
+                    "subject_id": session_record.course_code or session_record.section_id,
+                    "section_id": session_record.section_id,
+                    "faculty_id": session_record.faculty_id,
+                    "room_id": session_record.room_id,
+                    "slot_id": session_record.slot_id,
+                    "status": SessionStatus.IGNITING,
+                },
+            )
+
+            # Update Redis state:state:{section_id} to IGNITING
+            section_id = session_record.section_id
+            if redis_client and section_id:
+                await redis_client.set(
+                    f"session:state:{section_id}",
+                    json.dumps(
+                        {
+                            "state": SessionStatus.IGNITING,
+                            "session_id": session_id,
+                            "event": "session_igniting",
+                            "version": int(now.timestamp() * 1000),
+                        }
+                    ),
+                    ex=7200,
+                )
+
+            logger.info(
+                "Stored session %s transitioned to IGNITING (force=%s)",
+                session_id,
+                force,
+            )
+        except Exception as e:
+            logger.error("Failed to update session %s to IGNITING: %s", session_id, e)
+
+        seconds_remaining = SESSION_AUTH_TTL_SECONDS
+        return {
+            "session_id": session_id,
+            "state": SessionStatus.IGNITING,
+            "version": 1,
+            "server_time": now.isoformat(),
+            "otp": otp,
+            "expires_at": expires_at.isoformat(),
+            "seconds_remaining": seconds_remaining,
+        }
 
     @staticmethod
     async def request_ignition(
@@ -190,18 +365,23 @@ class IgnitionService:
         academic_year = None
         semester = None
         try:
+            from sqlalchemy import select as _sel
+
             from app.core.database import get_session_factory as _gf
             from app.models.department import Section as _Section
-            from sqlalchemy import select as _sel
 
             _factory = _gf()
             async with _factory() as _db:
-                _sec = (await _db.execute(_sel(_Section).where(_Section.id == section_id))).scalar_one_or_none()
+                _sec = (
+                    await _db.execute(_sel(_Section).where(_Section.id == section_id))
+                ).scalar_one_or_none()
                 if _sec:
                     academic_year = _sec.academic_year
                     semester = _sec.semester
         except Exception as _e:
-            logger.warning("Failed to resolve academic_year/semester for section=%s: %s", section_id, _e)
+            logger.warning(
+                "Failed to resolve academic_year/semester for section=%s: %s", section_id, _e
+            )
 
         # ── Synchronous PostgreSQL write ──────────────────────────────
         # The _instant_activation background task also calls _pg_upsert_session,
@@ -1008,6 +1188,7 @@ async def _hydrate_thundering_bird(
 async def _pg_upsert_session(session_id: str, data: dict) -> None:
     """Upsert session record in PostgreSQL."""
     from sqlalchemy.dialects.postgresql import insert as pg_insert
+
     from app.core.database import get_session_factory
     from app.models.attendance_session import AttendanceSession
 
@@ -1048,6 +1229,7 @@ async def _pg_upsert_session(session_id: str, data: dict) -> None:
 async def _pg_update_session(session_id: str, updates: dict) -> None:
     """Update session fields in PostgreSQL."""
     from sqlalchemy import update as sa_update
+
     from app.core.database import get_session_factory
     from app.models.attendance_session import AttendanceSession
 

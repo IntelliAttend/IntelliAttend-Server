@@ -100,9 +100,12 @@ async def lifespan(app: FastAPI):
                 if target <= now:
                     target += timedelta(days=1)
                 wait_seconds = (target - now).total_seconds()
-                logger.info("Timetable warming next run at %s (in %.0f seconds)", target, wait_seconds)
+                logger.info(
+                    "Timetable warming next run at %s (in %.0f seconds)", target, wait_seconds
+                )
                 await asyncio.sleep(wait_seconds)
                 from app.services.common.timetable_cache_service import TimetableCacheService
+
                 await TimetableCacheService.warm_today_schedule()
             except Exception as e:
                 logger.error("Timetable warming loop error: %s", e)
@@ -441,25 +444,25 @@ from app.api.v1 import (
     unified_ws,
     user_notifications,
 )
+from app.api.v1.board_update import router as board_update_router
+from app.modules.allocation.router import router as v2_allocation_router
 from app.modules.dashboard.router import router as v2_dashboard_router
+from app.modules.departments.router import router as v2_departments_router
 from app.modules.enrollments.router import router as v2_enrollments_router
 from app.modules.faculties.router import router as v2_faculties_router
+from app.modules.reports.router import router as v2_reports_router
+from app.modules.resources.router import router as resource_router
 from app.modules.rooms.router import router as v2_rooms_router
+from app.modules.sections.router import router as v2_sections_router
 from app.modules.sessions.router import router as v2_sessions_router
 from app.modules.settings.router import router as v2_settings_router
 from app.modules.smartboards.router import router as v2_smartboards_router
-from app.modules.reports.router import router as v2_reports_router
+from app.modules.student_resources.router import router as student_resource_router
 from app.modules.students.router import router as v2_students_router
 from app.modules.subjects.router import router as v2_subjects_router
-from app.modules.timetable.router import router as v2_timetable_router
-from app.modules.resources.router import router as resource_router
-from app.modules.sections.router import router as v2_sections_router
-from app.modules.departments.router import router as v2_departments_router
-from app.modules.student_resources.router import router as student_resource_router
-from app.modules.user_notifications.router import router as v2_user_notifications_router
 from app.modules.syllabus.router import router as v2_syllabus_router
-from app.modules.allocation.router import router as v2_allocation_router
-from app.api.v1.board_update import router as board_update_router
+from app.modules.timetable.router import router as v2_timetable_router
+from app.modules.user_notifications.router import router as v2_user_notifications_router
 
 
 # Phase 4.2: Zero-Cold-Start Health Heartbeat
@@ -549,6 +552,39 @@ async def create_ws_ticket_global(
 
     ws_url = f"{settings.WS_BASE_URL}/ws?ticket={ticket}"
     return {"ticket": ticket, "url": ws_url, "expires_in": 120}
+
+
+# ── Faculty Mobile: Start Existing Session (PREPARING→IGNITING transition) ──
+
+
+class _StartSessionBody(BaseModel):
+    session_id: str
+    force: bool = False
+
+
+@app.post("/api/v1/start-session")
+async def start_existing_session(
+    current_user: UserProfile = Depends(role_checker(["faculty"])),
+    body: _StartSessionBody | None = None,
+):
+    """
+    Transition an existing PREPARING session to IGNITING.
+    Called by Faculty Mobile App after session recovery.
+    If the session is already IGNITING/ACTIVE, returns as-is.
+    If force=True, re-ignites even terminated sessions.
+    """
+    from app.services.auth.ignition_service import IgnitionService
+
+    if body is None:
+        raise HTTPException(status_code=400, detail="Request body required")
+
+    service = IgnitionService()
+    result = await service.activate_stored_session(
+        session_id=body.session_id,
+        faculty_id=current_user.id,
+        force=body.force,
+    )
+    return result
 
 
 # V1 API Routes — School Operating System
