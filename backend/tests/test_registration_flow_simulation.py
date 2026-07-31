@@ -518,6 +518,35 @@ class TestCompleteRegistration:
         assert profile["brand"] == "Dell"
         print("  B8 PASS | profile created from scratch")
 
+    @pytest.mark.asyncio
+    async def test_b9_token_sub_uppercase_mismatched_board_id_case(self, db):
+        """B9: Case-insensitive board match (the 401 'credentials not working' bug).
+
+        The register/login route issues the token with the canonical (uppercase)
+        DB board_id, while the operator may type the ID in lowercase. The token
+        must still be accepted.
+        """
+        await db.create_user("IASB-CASE1")
+        await db.create_board_profile("IASB-CASE1", status="active")
+        token = _make_token("IASB-CASE1")
+
+        from app.services.admin.accountable_device_service import AccountableDeviceService
+
+        result = await AccountableDeviceService.complete_registration(
+            board_id="iasb-case1",
+            hardware_id=HW_ID_A,
+            verification_token=token,
+            metadata=METADATA,
+        )
+
+        assert result["status"] == "ACTIVE"
+        assert result["is_registered"] is True
+        assert result["hardware_id"] == HW_ID_A
+
+        profile = await db.get_board_profile("IASB-CASE1")
+        assert profile["hardware_fingerprint"] == HW_ID_A
+        print("  B9 PASS | lowercase smart_board_id accepted with uppercase token sub")
+
 
 # ═════════════════════════════════════════════════════════════════════
 # CATEGORY C — Heartbeat with binding states

@@ -66,7 +66,7 @@ async def complete_hardware_binding(
     """
     if current_user:
         board_id = current_user.board_id or current_user.id
-        if request.smart_board_id != board_id:
+        if (request.smart_board_id or "").strip().upper() != (board_id or "").strip().upper():
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="Board ID in request body does not match authenticated board.",

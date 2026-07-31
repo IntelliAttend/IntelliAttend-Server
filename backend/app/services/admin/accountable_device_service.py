@@ -76,7 +76,7 @@ class AccountableDeviceService:
             )
 
         verification_token = create_access_token(
-            data={"sub": board_id, "type": "board_verification"},
+            data={"sub": board_id.strip().upper(), "type": "board_verification"},
             expires_delta=timedelta(minutes=15),
         )
 
@@ -90,6 +90,7 @@ class AccountableDeviceService:
     async def complete_registration(
         board_id: str, hardware_id: str, verification_token: str, metadata: dict | None = None
     ) -> dict:
+        board_id = board_id.strip().upper()
         if metadata:
             logger.info(
                 "Device metadata received: brand=%s, model=%s, os=%s, cpu=%s",
@@ -104,7 +105,7 @@ class AccountableDeviceService:
             logger.info("No metadata received from device")
         try:
             payload = decode_token(verification_token)
-            if payload.get("type") != "board_verification" or payload.get("sub") != board_id:
+            if payload.get("type") != "board_verification" or str(payload.get("sub", "")).upper() != board_id:
                 raise HTTPException(status_code=401, detail="Invalid verification token")
         except HTTPException:
             raise
