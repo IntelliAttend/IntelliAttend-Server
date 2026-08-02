@@ -11,7 +11,6 @@ from app.models.user import User
 from app.schemas.device_schema import (
     DeviceHeartbeatRequest,
     DeviceLoginResponse,
-    DeviceVerifyOTPRequest,
 )
 from app.services.audit_service import AuditService
 
@@ -27,6 +26,22 @@ class AccountableDeviceService:
         has_hardware = False
 
         async with get_session_factory()() as session:
+            user_stmt = select(User).where(User.id == board_id).limit(1)
+            user_result = await session.execute(user_stmt)
+            user = user_result.scalar_one_or_none()
+            if user and (
+                user.auth_status == "disabled"
+                or not user.is_active
+                or user.deleted_at is not None
+            ):
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail={
+                        "error_code": "BOARD_DISABLED",
+                        "message": "This SmartBoard has been disabled. Contact administration.",
+                    },
+                )
+
             stmt = select(BoardProfile).where(BoardProfile.user_id == board_id).limit(1)
             result = await session.execute(stmt)
             bp = result.scalar_one_or_none()
@@ -34,11 +49,23 @@ class AccountableDeviceService:
                 is_registered = True
                 classroom_id = bp.room_id
                 has_hardware = bool(bp.hardware_fingerprint)
+            elif bp and bp.status in ("inactive", "deactivated"):
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail={
+                        "error_code": "BOARD_DEACTIVATED",
+                        "message": "This SmartBoard is deactivated. Contact administration.",
+                    },
+                )
 
         verification_token = None
         if not is_registered or not has_hardware:
             verification_token = create_access_token(
-                data={"sub": board_id, "type": "board_verification"},
+                data={
+                    "sub": board_id,
+                    "type": "board_verification",
+                    "method": "login_token",
+                },
                 expires_delta=timedelta(minutes=15),
             )
             logger.info(
@@ -61,30 +88,6 @@ class AccountableDeviceService:
             verification_token=verification_token,
             message=None,
         )
-
-    @staticmethod
-    async def verify_registration_otp(verify_data: DeviceVerifyOTPRequest) -> dict:
-        board_id = verify_data.smart_board_id
-        is_valid = await OTPService.verify_otp(
-            user_id=board_id, otp=verify_data.otp, purpose="board_registration", consume=False
-        )
-
-        if not is_valid:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="Invalid or expired OTP.",
-            )
-
-        verification_token = create_access_token(
-            data={"sub": board_id.strip().upper(), "type": "board_verification"},
-            expires_delta=timedelta(minutes=15),
-        )
-
-        return {
-            "status": "success",
-            "verification_token": verification_token,
-            "message": "OTP verified successfully.",
-        }
 
     @staticmethod
     async def complete_registration(
@@ -118,10 +121,25 @@ class AccountableDeviceService:
             user = user_result.scalar_one_or_none()
             if not user:
                 raise HTTPException(status_code=404, detail="Board user not found")
+            if (
+                user.auth_status == "disabled"
+                or not user.is_active
+                or user.deleted_at is not None
+            ):
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="Board disabled or deleted — cannot re-register.",
+                )
 
             bp_stmt = select(BoardProfile).where(BoardProfile.user_id == board_id).limit(1)
             bp_result = await session.execute(bp_stmt)
             bp = bp_result.scalar_one_or_none()
+
+            if bp and bp.status in ("inactive", "deactivated"):
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="Board deactivated — cannot re-register. Contact administration.",
+                )
 
             if bp:
                 bp.hardware_fingerprint = hardware_id
@@ -147,6 +165,9 @@ class AccountableDeviceService:
                     updated_at=datetime.utcnow(),
                 )
                 session.add(bp)
+
+            user.auth_status = "active"
+            user.updated_at = datetime.utcnow()
 
             if metadata:
                 bp.os_name = metadata.get("os_name")
@@ -194,12 +215,13 @@ class AccountableDeviceService:
             except Exception as e:
                 logger.debug("Failed to cache hardware_id for board %s: %s", board_id, e)
 
+        audit_method = payload.get("method") or "token"
         await AuditService.log_action(
             actor_id=board_id,
             action_type="BOARD_REGISTRATION_COMPLETED",
             resource="INFRASTRUCTURE",
             resource_id=board_id,
-            details={"hardware_id": hardware_id, "method": "otp_verified"},
+            details={"hardware_id": hardware_id, "method": audit_method},
         )
 
         firebase_uid = user.firebase_uid
@@ -247,10 +269,10 @@ class AccountableDeviceService:
             except Exception as e:
                 logger.debug("Heartbeat Redis cache miss for %s: %s", board_id, e)
 
-        if hardware_id_expected:
-            if hardware_id_expected != heartbeat.hardware_id:
-                raise HTTPException(status_code=401, detail="Hardware security binding violation.")
-
+        # Fast path: cache matches the presented hardware. Redis is advisory —
+        # a stale/mismatched cache must never block a device whose DB binding is
+        # valid, so ANY cache mismatch falls through to the authoritative DB path.
+        if hardware_id_expected and hardware_id_expected == heartbeat.hardware_id:
             async with get_session_factory()() as session:
                 stmt = select(BoardProfile).where(BoardProfile.user_id == board_id).limit(1)
                 result = await session.execute(stmt)

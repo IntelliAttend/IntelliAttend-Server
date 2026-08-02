@@ -22,6 +22,10 @@ class Settings(BaseSettings):
     # Firebase
     GOOGLE_APPLICATION_CREDENTIALS: Optional[str] = "serviceAccountKey.json"
     FIREBASE_PROJECT_ID: str = ""
+    # Firebase Web API key for Identity Toolkit REST calls (credential self-tests).
+    # Not a secret — shipped in every SmartBoard client. Also aliased as
+    # FIREBASE_API_KEY in the running container for backward compatibility.
+    FIREBASE_WEB_API_KEY: str = ""
 
     # Logging & Observability
     LOG_LEVEL: str = "INFO"

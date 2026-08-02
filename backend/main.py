@@ -53,169 +53,90 @@ logger = logging.getLogger(__name__)
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """
-    Lifecycle events for FastAPI app
+    Lifecycle events for FastAPI app — v2 architecture.
+    All background tasks managed by TaskSupervisor with proper shutdown.
     """
-    # Startup
+    # ── Startup ──
     logger.info("Starting IntelliAttend API Server")
     logger.info("Database: PostgreSQL")
 
-    # Initialize Firebase Admin SDK
     initialize_firebase()
-
-    # Initialize PostgreSQL
     await init_db()
-
-    # Initialize Redis
     await init_redis()
 
-    # Get WebSocket manager and start heartbeat + backplane listener
-    from app.services.system.websocket_manager import manager
+    # Wire v2 services
+    from app.services.attendance_engine import attendance_engine
+    from app.services.board_runtime import board_runtime
+    from app.services.ignition_engine import ignition_engine
+    from app.services.realtime_gateway import realtime_gateway
+    from app.services.runtime_state_store import runtime_state_store
+    from app.services.runtime_supervisor import supervisor
+    from app.services.session_engine import session_engine
 
-    heartbeat_task = asyncio.create_task(manager.heartbeat())
-    await manager.start_backplane_listener()
+    app.state.runtime_state = runtime_state_store
+    app.state.session_manager = session_engine
+    app.state.otp_service = ignition_engine
+    app.state.board_manager = board_runtime
+    app.state.attendance_service = attendance_engine
+    app.state.realtime = realtime_gateway
 
-    # Start system metrics sampling
+    # System metrics sampler
     async def sample_system_metrics():
         while True:
             try:
+                from app.services.system.websocket_manager import manager
+
                 update_system_stats()
                 set_active_websockets(len(manager.active_sockets), len(manager.rooms))
             except Exception as e:
-                logger.error(f"Error in system metrics loop: {e}")
+                logger.error("Error in system metrics loop: %s", e)
             await asyncio.sleep(settings.METRICS_SYSTEM_INTERVAL_SECONDS)
 
-    metrics_task = asyncio.create_task(sample_system_metrics())
+    # Register background tasks with supervisor
+    supervisor.register("heartbeat", realtime_gateway.heartbeat_loop, owner="RealtimeGateway")
+    supervisor.register("backplane", realtime_gateway.start_backplane, owner="RealtimeGateway")
+    supervisor.register(
+        "session_expiry", session_engine.expire_stale_sessions, interval=300, owner="SessionEngine"
+    )
+    supervisor.register(
+        "stale_board_monitor", board_runtime.check_stale_boards, interval=1800, owner="BoardRuntime"
+    )
 
-    # Start Resource Hydration Loop (8:30 AM IST daily)
-    from app.services.cron.resource_hydration import resource_hydration_loop
+    # Period alert scanner
+    try:
+        from app.services.notification.period_alert_service import PeriodAlertService
 
-    hydration_task = asyncio.create_task(resource_hydration_loop())
+        supervisor.register(
+            "period_alert", PeriodAlertService.run_periodic_check, interval=60, owner="NotificationService"
+        )
+    except Exception as e:
+        logger.warning("Period alert service not available: %s", e)
 
-    # Start Timetable Warming Loop (7:00 AM IST daily)
-    async def timetable_warming_loop():
-        while True:
-            try:
-                now = datetime.now(ZoneInfo("Asia/Kolkata"))
-                target = now.replace(hour=7, minute=0, second=0, microsecond=0)
-                if target <= now:
-                    target += timedelta(days=1)
-                wait_seconds = (target - now).total_seconds()
-                logger.info(
-                    "Timetable warming next run at %s (in %.0f seconds)", target, wait_seconds
-                )
-                await asyncio.sleep(wait_seconds)
-                from app.services.common.timetable_cache_service import TimetableCacheService
+    supervisor.register("metrics_sampler", sample_system_metrics, interval=15, owner="Observability")
 
-                await TimetableCacheService.warm_today_schedule()
-            except Exception as e:
-                logger.error("Timetable warming loop error: %s", e)
-                await asyncio.sleep(300)
+    await supervisor.start_all()
 
-    timetable_warming_task = asyncio.create_task(timetable_warming_loop())
+    # Start L1 session cache PubSub invalidator (was dead code before)
+    from app.core.session_cache import start_cache_invalidator
 
-    # Start Stale Board Monitor — every 30 min, auto-terminate sessions for offline boards
-    async def stale_board_monitor():
-        STALE_THRESHOLD_SECONDS = 2100
-        while True:
-            try:
-                from sqlalchemy import func, select
+    start_cache_invalidator()
 
-                from app.core.database import get_session_factory
-                from app.models.board_heartbeat import BoardHeartbeat
-                from app.services.session_service import SessionService
-
-                factory = get_session_factory()
-                async with factory() as session:
-                    latest_per_board = (
-                        select(
-                            BoardHeartbeat.board_id,
-                            func.max(BoardHeartbeat.last_heartbeat_at).label("last_hb"),
-                        )
-                        .group_by(BoardHeartbeat.board_id)
-                        .subquery()
-                    )
-                    q = select(BoardHeartbeat).join(
-                        latest_per_board,
-                        (BoardHeartbeat.board_id == latest_per_board.c.board_id)
-                        & (BoardHeartbeat.last_heartbeat_at == latest_per_board.c.last_hb),
-                    )
-                    rows = (await session.execute(q)).scalars().all()
-
-                now = datetime.now(UTC)
-                stale_ids = []
-                for hb in rows:
-                    age = (now - hb.last_heartbeat_at).total_seconds()
-                    if age > STALE_THRESHOLD_SECONDS:
-                        stale_ids.append(hb.board_id)
-
-                if stale_ids:
-                    for bid in stale_ids:
-                        try:
-                            from app.core.redis import redis_client as rc
-
-                            if rc:
-                                sess_raw = await rc.get(f"board:session:{bid}")
-                                if sess_raw:
-                                    sess = json.loads(sess_raw)
-                                    sid = sess.get("session_id")
-                                    if sid:
-                                        await SessionService().end_session(sid, force=True)
-                                        logger.warning(
-                                            "Stale board=%s auto-terminated session=%s (no heartbeat %ds)",
-                                            bid,
-                                            sid,
-                                            STALE_THRESHOLD_SECONDS,
-                                        )
-                        except Exception as inner_e:
-                            logger.error(
-                                "Failed to auto-terminate session for stale board=%s: %s",
-                                bid,
-                                str(inner_e)[:150],
-                            )
-            except Exception as outer_e:
-                logger.error("Stale board monitor error: %s", str(outer_e)[:200])
-            await asyncio.sleep(1800)
-
-    stale_monitor_task = asyncio.create_task(stale_board_monitor())
-    logger.info("✅ Stale board monitor started (every 30 min)")
-
-    # Start Session Expiry Scanner — every 5 minutes, auto-close stale sessions
-    async def session_expiry_loop():
-        while True:
-            try:
-                from app.services.session_service import SessionService
-
-                closed = await SessionService.expire_stale_sessions()
-                if closed > 0:
-                    logger.info("Session expiry: auto-closed %d stale session(s)", closed)
-            except Exception as e:
-                logger.error("Session expiry loop error: %s", str(e)[:200])
-            await asyncio.sleep(300)  # every 5 minutes
-
-    session_expiry_task = asyncio.create_task(session_expiry_loop())
-    logger.info("✅ Session expiry scanner started (every 5 min)")
-
-    # Start Period Alert Scanner — every 60s, alerts faculty about upcoming periods
-    from app.services.notification.period_alert_service import PeriodAlertService
-
-    period_alert_task = asyncio.create_task(PeriodAlertService.run_periodic_check())
-    logger.info("✅ Period alert scanner started (every 60s)")
+    logger.info("✅ All background tasks started (%d tasks)", supervisor.task_count)
 
     yield
 
-    # Shutdown
+    # ── Shutdown (order matters) ──
     logger.info("Shutting down IntelliAttend API Server")
+    await supervisor.stop_all()
+    await realtime_gateway.stop_backplane()
 
-    # Cancel background tasks
-    heartbeat_task.cancel()
-    metrics_task.cancel()
-    stale_monitor_task.cancel()
-    session_expiry_task.cancel()
-    period_alert_task.cancel()
+    # Stop L1 session cache invalidator
+    from app.core.session_cache import stop_cache_invalidator
+
+    await stop_cache_invalidator()
 
     await close_db()
     await close_redis()
-
     shutdown_observability()
 
 
@@ -573,18 +494,56 @@ async def start_existing_session(
     If the session is already IGNITING/ACTIVE, returns as-is.
     If force=True, re-ignites even terminated sessions.
     """
-    from app.services.auth.ignition_service import IgnitionService
+    from app.core.constants import SessionStatus
+    from app.services.ignition_engine import ignition_engine
+    from app.services.session_engine import session_engine
 
     if body is None:
         raise HTTPException(status_code=400, detail="Request body required")
 
-    service = IgnitionService()
-    result = await service.activate_stored_session(
-        session_id=body.session_id,
+    # Look up session in PostgreSQL
+    handle = await session_engine.get_session(body.session_id)
+    if not handle:
+        raise HTTPException(status_code=404, detail="Session not found")
+
+    if handle.faculty_id != current_user.id:
+        raise HTTPException(status_code=403, detail="Session does not belong to you")
+
+    if handle.status == SessionStatus.ACTIVE:
+        from datetime import UTC, datetime, timedelta
+
+        now = datetime.now(UTC)
+        return {
+            "session_id": body.session_id,
+            "state": SessionStatus.ACTIVE,
+            "version": 1,
+            "server_time": now.isoformat(),
+            "otp": "000000",
+            "expires_at": (now + timedelta(seconds=180)).isoformat(),
+            "seconds_remaining": 0,
+        }
+
+    if handle.status == SessionStatus.CLOSED and not body.force:
+        raise HTTPException(status_code=400, detail="Session was already ended.")
+
+    # Generate fresh OTP via IgnitionEngine
+    result = await ignition_engine.request_ignition(
+        smartboard_id="",
         faculty_id=current_user.id,
-        force=body.force,
+        classroom_id=handle.room_id,
+        section_id=handle.section_id,
+        subject_id=handle.course_code,
+        slot_id=str(handle.slot_id) if handle.slot_id else None,
     )
-    return result
+    return {
+        "session_id": result.session_id,
+        "state": SessionStatus.IGNITING,
+        "version": 1,
+        "server_time": datetime.now(UTC).isoformat(),
+        "otp": result.otp,
+        "expires_at": result.expires_at.isoformat(),
+        "seconds_remaining": result.seconds_remaining,
+    }
 
 
 # V1 API Routes — School Operating System

@@ -117,6 +117,8 @@ def db():
             board_id: str,
             email: str | None = None,
             firebase_uid: str | None = "sim_fb_uid",
+            auth_status: str | None = None,
+            is_active: bool = True,
         ) -> dict:
             from app.models.user import User
             async with factory() as session:
@@ -126,11 +128,29 @@ def db():
                     role="board",
                     name=f"Board {board_id}",
                     firebase_uid=firebase_uid,
-                    is_active=True,
+                    auth_status=auth_status,
+                    is_active=is_active,
                 )
                 session.add(user)
                 await session.commit()
             return {"id": board_id, "firebase_uid": firebase_uid}
+
+        @staticmethod
+        async def get_user(board_id: str) -> dict | None:
+            from app.models.user import User
+            from sqlalchemy import select
+            async with factory() as session:
+                stmt = select(User).where(User.id == board_id).limit(1)
+                result = await session.execute(stmt)
+                user = result.scalar_one_or_none()
+                if user is None:
+                    return None
+                return {
+                    "id": user.id,
+                    "auth_status": user.auth_status,
+                    "is_active": user.is_active,
+                    "deleted_at": user.deleted_at,
+                }
 
         @staticmethod
         async def create_board_profile(
@@ -184,6 +204,7 @@ def db():
             return await redis.get(f"board:hw:{board_id}")
 
     helpers = DbHelpers()
+    helpers._factory = factory
 
     with (
         patch("app.services.admin.accountable_device_service.get_session_factory", return_value=factory),
@@ -248,21 +269,26 @@ class TestAuthenticateBoard:
         print(f"  A1 PASS | token={result.verification_token[:20]}...")
 
     @pytest.mark.asyncio
-    async def test_a2_inactive_board_issues_token(self, db):
-        """A2: Board exists but inactive -> is_registered=False, token issued."""
+    async def test_a2_inactive_board_rejected(self, db):
+        """A2: Board exists but inactive/deactivated -> 403 BOARD_DEACTIVATED.
+
+        HARDENING: deactivation is now enforced at the device layer, not just
+        cosmetic in the admin panel.
+        """
         await db.create_user("IASB-INACTIVE")
         await db.create_board_profile("IASB-INACTIVE", status="inactive")
 
         from app.services.admin.accountable_device_service import AccountableDeviceService
+        from fastapi import HTTPException
 
-        result = await AccountableDeviceService.authenticate_board(
-            {"board_id": "IASB-INACTIVE"}
-        )
+        with pytest.raises(HTTPException) as exc_info:
+            await AccountableDeviceService.authenticate_board(
+                {"board_id": "IASB-INACTIVE"}
+            )
 
-        assert result.is_registered is False
-        assert result.verification_token is not None
-        assert len(result.verification_token) > 0
-        print(f"  A2 PASS | token={result.verification_token[:20]}...")
+        assert exc_info.value.status_code == 403
+        assert exc_info.value.detail["error_code"] == "BOARD_DEACTIVATED"
+        print("  A2 PASS | inactive board -> 403 BOARD_DEACTIVATED")
 
     @pytest.mark.asyncio
     async def test_a3_active_no_hardware_issues_token(self, db):
@@ -311,6 +337,64 @@ class TestAuthenticateBoard:
         assert r1.smart_board_id == "IASB-KEY1"
         assert r2.smart_board_id == "IASB-KEY2"
         print("  A5 PASS | both key forms accepted")
+
+    @pytest.mark.asyncio
+    async def test_a6_disabled_user_rejected(self, db):
+        """A6: User auth_status=disabled -> 403 BOARD_DISABLED."""
+        await db.create_user("IASB-DISABLED", auth_status="disabled")
+
+        from app.services.admin.accountable_device_service import AccountableDeviceService
+        from fastapi import HTTPException
+
+        with pytest.raises(HTTPException) as exc_info:
+            await AccountableDeviceService.authenticate_board(
+                {"board_id": "IASB-DISABLED"}
+            )
+
+        assert exc_info.value.status_code == 403
+        assert exc_info.value.detail["error_code"] == "BOARD_DISABLED"
+        print("  A6 PASS | disabled user -> 403 BOARD_DISABLED")
+
+    @pytest.mark.asyncio
+    async def test_a7_deleted_user_rejected(self, db):
+        """A7: User is_deleted -> 403 BOARD_DISABLED."""
+        from app.models.user import User
+        from sqlalchemy import select
+
+        await db.create_user("IASB-DELETED")
+        async with db._factory() as session:
+            stmt = select(User).where(User.id == "IASB-DELETED").limit(1)
+            user = (await session.execute(stmt)).scalar_one()
+            user.deleted_at = datetime.now(UTC)
+            await session.commit()
+
+        from app.services.admin.accountable_device_service import AccountableDeviceService
+        from fastapi import HTTPException
+
+        with pytest.raises(HTTPException) as exc_info:
+            await AccountableDeviceService.authenticate_board(
+                {"board_id": "IASB-DELETED"}
+            )
+
+        assert exc_info.value.status_code == 403
+        assert exc_info.value.detail["error_code"] == "BOARD_DISABLED"
+        print("  A7 PASS | deleted user -> 403 BOARD_DISABLED")
+
+    @pytest.mark.asyncio
+    async def test_a8_login_token_carries_method_claim(self, db):
+        """A8: Login-issued verification token embeds method=login_token (truthful audit)."""
+        from app.services.admin.accountable_device_service import AccountableDeviceService
+        from app.core.security import decode_token
+
+        result = await AccountableDeviceService.authenticate_board(
+            {"board_id": "IASB-METHOD"}
+        )
+
+        assert result.verification_token is not None
+        payload = decode_token(result.verification_token)
+        assert payload.get("type") == "board_verification"
+        assert payload.get("method") == "login_token"
+        print("  A8 PASS | token carries method=login_token")
 
 
 # ═════════════════════════════════════════════════════════════════════
@@ -547,6 +631,110 @@ class TestCompleteRegistration:
         assert profile["hardware_fingerprint"] == HW_ID_A
         print("  B9 PASS | lowercase smart_board_id accepted with uppercase token sub")
 
+    @pytest.mark.asyncio
+    async def test_b10_deactivated_profile_rejected(self, db):
+        """B10: Deactivated BoardProfile -> complete_registration 403."""
+        await db.create_user("IASB-DEACT")
+        await db.create_board_profile("IASB-DEACT", status="deactivated")
+        token = _make_token("IASB-DEACT")
+
+        from app.services.admin.accountable_device_service import AccountableDeviceService
+        from fastapi import HTTPException
+
+        with pytest.raises(HTTPException) as exc_info:
+            await AccountableDeviceService.complete_registration(
+                board_id="IASB-DEACT",
+                hardware_id=HW_ID_A,
+                verification_token=token,
+                metadata=None,
+            )
+
+        assert exc_info.value.status_code == 403
+        print("  B10 PASS | deactivated profile -> 403")
+
+    @pytest.mark.asyncio
+    async def test_b11_disabled_user_rejected(self, db):
+        """B11: Disabled/deleted user -> complete_registration 403."""
+        await db.create_user("IASB-DIS", auth_status="disabled")
+        token = _make_token("IASB-DIS")
+
+        from app.services.admin.accountable_device_service import AccountableDeviceService
+        from fastapi import HTTPException
+
+        with pytest.raises(HTTPException) as exc_info:
+            await AccountableDeviceService.complete_registration(
+                board_id="IASB-DIS",
+                hardware_id=HW_ID_A,
+                verification_token=token,
+                metadata=None,
+            )
+
+        assert exc_info.value.status_code == 403
+        print("  B11 PASS | disabled user -> 403")
+
+    @pytest.mark.asyncio
+    async def test_b12_reset_board_reregisters_and_reactivates(self, db):
+        """B12: Reset board (auth_status=pending) can re-register; becomes active.
+
+        The admin "reset password" / deregister flow sets auth_status=pending,
+        so the device must be able to log in and bind again — not be deadlocked.
+        """
+        await db.create_user("IASB-RESET", auth_status="pending")
+        await db.create_board_profile("IASB-RESET", status="active", hardware_fingerprint=None)
+
+        from app.services.admin.accountable_device_service import AccountableDeviceService
+
+        login_result = await AccountableDeviceService.authenticate_board(
+            {"board_id": "IASB-RESET"}
+        )
+        assert login_result.verification_token is not None
+
+        result = await AccountableDeviceService.complete_registration(
+            board_id="IASB-RESET",
+            hardware_id=HW_ID_B,
+            verification_token=login_result.verification_token,
+            metadata=None,
+        )
+
+        assert result["status"] == "ACTIVE"
+        assert result["hardware_id"] == HW_ID_B
+
+        user = await db.get_user("IASB-RESET")
+        assert user["auth_status"] == "active"
+        print("  B12 PASS | reset board re-registers + auth_status active")
+
+    @pytest.mark.asyncio
+    async def test_b13_audit_method_is_truthful(self, db):
+        """B13: Audit 'method' reflects how verification token was obtained (no fake OTP)."""
+        from app.services.audit_service import AuditService
+
+        AuditService.log_action.reset_mock()
+
+        await db.create_user("IASB-AUDIT")
+        await db.create_board_profile("IASB-AUDIT", status="active")
+
+        from app.services.admin.accountable_device_service import AccountableDeviceService
+
+        login_result = await AccountableDeviceService.authenticate_board(
+            {"board_id": "IASB-AUDIT"}
+        )
+        await AccountableDeviceService.complete_registration(
+            board_id="IASB-AUDIT",
+            hardware_id=HW_ID_A,
+            verification_token=login_result.verification_token,
+            metadata=None,
+        )
+
+        calls = [
+            c for c in AuditService.log_action.call_args_list
+            if c.kwargs.get("action_type") == "BOARD_REGISTRATION_COMPLETED"
+        ]
+        assert calls, "expected a BOARD_REGISTRATION_COMPLETED audit entry"
+        details = calls[0].kwargs.get("details", {})
+        assert details.get("method") == "login_token"
+        assert details.get("method") != "otp_verified"
+        print("  B13 PASS | audit method=login_token (not the hardcoded otp_verified)")
+
 
 # ═════════════════════════════════════════════════════════════════════
 # CATEGORY C — Heartbeat with binding states
@@ -662,6 +850,50 @@ class TestHeartbeatWithBinding:
         assert exc_info.value.status_code == 401
         assert "Hardware security binding violation" in exc_info.value.detail
         print("  C3 PASS | hardware mismatch -> 401")
+
+    @pytest.mark.asyncio
+    async def test_c4_stale_cache_valid_db_binding_ok(self, db):
+        """C4 (THE FIX): Stale/contradictory Redis cache, valid DB binding -> heartbeat OK.
+
+        Previously a leftover Redis 'board:hw:' entry for a DIFFERENT hardware ID
+        would 401 legitimately-bound devices for up to 24h. Redis is now advisory:
+        the DB is authoritative.
+        """
+        redis = InMemoryRedis()
+        await redis.setex(f"board:hw:IASB-HB4", 86400, "STALE-OTHER-DEVICE-HW")
+
+        await db.create_user("IASB-HB4")
+        await db.create_board_profile(
+            "IASB-HB4", status="active", hardware_fingerprint=HW_ID_A
+        )
+
+        from app.services.admin.accountable_device_service import AccountableDeviceService
+        from app.schemas.device_schema import (
+            DeviceHeartbeatRequest, DeviceSystemMetrics,
+        )
+
+        with patch("app.core.redis.redis_client", redis):
+            result = await AccountableDeviceService.record_heartbeat(
+                board_id="IASB-HB4",
+                heartbeat=DeviceHeartbeatRequest(
+                    smart_board_id="IASB-HB4",
+                    hardware_id=HW_ID_A,
+                    screen_state="idle",
+                    uptime_seconds=3600,
+                    app_version="4.1.0",
+                    system_metrics=DeviceSystemMetrics(
+                        memory_usage_mb=2048,
+                        cpu_load_percent=23.5,
+                        network_latency_ms=12,
+                    ),
+                    timestamp=datetime.now(UTC),
+                ),
+            )
+
+        assert result["status"] == "ok"
+        cached = await db.get_redis_hw(redis, "IASB-HB4")
+        assert cached == HW_ID_A
+        print("  C4 PASS | stale cache + valid DB -> heartbeat OK, cache corrected")
 
 
 # ═════════════════════════════════════════════════════════════════════

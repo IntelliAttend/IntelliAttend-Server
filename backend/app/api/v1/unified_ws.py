@@ -429,15 +429,13 @@ async def _resolve_faculty_session(faculty_id: str) -> str | None:
 async def _send_current_session_state(websocket: WebSocket, section_id: str) -> None:
     """Reply to a student's state_request with the current session state."""
     try:
-        from app.core.redis import redis_client
+        from app.services.runtime_state_store import runtime_state_store
 
-        if redis_client:
-            session_state = await redis_client.get(f"session:state:{section_id}")
-            if session_state:
-                payload = json.loads(session_state)
-                payload["event"] = "STATE_RECOVERED"
-                await websocket.send_json(payload)
-                return
+        session_state = await runtime_state_store.get(f"session:state:{section_id}")
+        if session_state:
+            session_state["event"] = "STATE_RECOVERED"
+            await websocket.send_json(session_state)
+            return
     except Exception:
         logger.debug("Redis state lookup failed for section %s", section_id)
 
@@ -447,9 +445,10 @@ async def _send_current_session_state(websocket: WebSocket, section_id: str) -> 
 async def _send_faculty_sync(websocket: WebSocket, session_id: str) -> None:
     """Send initial attendance sync to a faculty client."""
     try:
+        from sqlalchemy import select
+
         from app.core.database import get_session_factory
         from app.models.attendance_session import AttendanceRecord
-        from sqlalchemy import select
 
         factory = get_session_factory()
         async with factory() as db:
@@ -461,12 +460,11 @@ async def _send_faculty_sync(websocket: WebSocket, session_id: str) -> None:
 
         total_students = 0
         try:
-            from app.core.redis import redis_client
+            from app.services.runtime_state_store import runtime_state_store
 
-            if redis_client:
-                cached = await redis_client.hget(f"session:{session_id}", "expected_count")
-                if cached:
-                    total_students = int(cached)
+            cached = await runtime_state_store.get(f"session:{session_id}")
+            if cached and "expected_count" in cached:
+                total_students = int(cached["expected_count"])
         except Exception:
             pass
 
@@ -505,9 +503,10 @@ async def _send_faculty_sync(websocket: WebSocket, session_id: str) -> None:
 async def _send_board_sync(websocket: WebSocket, session_id: str) -> None:
     """Send full state sync to a SmartBoard client."""
     try:
+        from sqlalchemy import select
+
         from app.core.database import get_session_factory
         from app.models.attendance_session import AttendanceRecord
-        from sqlalchemy import select
 
         factory = get_session_factory()
         async with factory() as db:
@@ -519,12 +518,11 @@ async def _send_board_sync(websocket: WebSocket, session_id: str) -> None:
 
         total_students = 0
         try:
-            from app.core.redis import redis_client
+            from app.services.runtime_state_store import runtime_state_store
 
-            if redis_client:
-                cached = await redis_client.hget(f"session:{session_id}", "expected_count")
-                if cached:
-                    total_students = int(cached)
+            cached = await runtime_state_store.get(f"session:{session_id}")
+            if cached and "expected_count" in cached:
+                total_students = int(cached["expected_count"])
         except Exception:
             pass
 
@@ -1000,10 +998,11 @@ async def _handle_update_verified(
     authenticated_board_id: str | None,
 ) -> None:
     """Persist and fan out SmartBoard first-boot update verification."""
+    from sqlalchemy import select
+
     from app.core.database import get_session_factory
     from app.models.board_profile import BoardProfile
     from app.models.board_update_log import BoardUpdateLog
-    from sqlalchemy import select
 
     board_id = authenticated_board_id or message.get("board_id")
     current_version = str(

@@ -40,15 +40,16 @@ from app.schemas.faculty_schema import (
     LiveStatusResponse,
     OTPRefreshRequest,
     OTPResponse,
-    QRGenerateRequest,
-    QRTokenResponse,
     SessionCreateRequest,
 )
 from app.services.academic.faculty_hydration_service import FacultyHydrationService
-from app.services.active_sessions_service import ActiveSessionsService
 from app.services.faculty_service import FacultyService
+
+# New architecture engines
+from app.services.ignition_engine import ignition_engine
+from app.services.runtime_state_store import runtime_state_store
 from app.services.schedule_service import ScheduleService
-from app.services.session_service import SessionService
+from app.services.session_engine import session_engine
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -337,9 +338,7 @@ async def start_session(
             },
         )
 
-    from app.services.auth.ignition_service import IgnitionService
-
-    result = await IgnitionService.request_ignition(
+    result = await ignition_engine.request_ignition(
         smartboard_id=smartboard_id,
         faculty_id=faculty_id,
         classroom_id=classroom_id,
@@ -348,18 +347,18 @@ async def start_session(
         slot_id=session_data.slot_id,
     )
 
-    expires_at = result["expires_at"]
+    expires_at = result.expires_at
     now = datetime.now(UTC)
     seconds_remaining = max(0, int((expires_at - now).total_seconds()))
 
-    ws_url = f"{settings.WS_BASE_URL}/ws?session_id={result['session_id']}"
+    ws_url = f"{settings.WS_BASE_URL}/ws?session_id={result.session_id}"
 
     return {
-        "session_id": result["session_id"],
+        "session_id": result.session_id,
         "state": SessionStatus.IGNITING,
         "version": 1,
         "server_time": now.isoformat(),
-        "otp": result["otp"],
+        "otp": result.otp,
         "expires_at": expires_at,
         "seconds_remaining": seconds_remaining,
         "websocket_url": ws_url,
@@ -374,44 +373,7 @@ async def refresh_otp(
     """
     Generate a new 30-second OTP for an active session (Body-based for SPEC alignment)
     """
-    session_service = SessionService()
-    return await session_service.refresh_otp(refresh_data.session_id)
-
-
-@router.post("/generate_qr", response_model=QRTokenResponse)
-async def generate_qr_token(
-    qr_request: QRGenerateRequest,
-    current_user: UserProfile = Depends(role_checker(["faculty", "admin", "super_admin"])),
-):
-    """
-    Generate dynamic QR token after OTP verification
-    """
-    # Verify OTP and Link SmartBoard
-    session_service = SessionService()
-    verification_result = await session_service.verify_otp_and_mark_faculty(qr_request.otp)
-
-    session_id = verification_result["session_id"]
-
-    # Get current active token from ActiveSessionsService
-    token_data = await ActiveSessionsService.get_active_session(session_id)
-
-    if not token_data:
-        token_data = await ActiveSessionsService.rotate_token(session_id)
-
-    if not token_data:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Session not active or failed to generate token",
-        )
-
-    expires_ts = token_data.get("currentExpiry", 0)
-    expires_at = datetime.fromtimestamp(expires_ts)
-
-    return QRTokenResponse(
-        qr_token=token_data.get("currentToken"),
-        sequence_number=token_data.get("sequence"),
-        expires_at=expires_at,
-    )
+    return await session_engine.refresh_otp(refresh_data.session_id)
 
 
 @router.get("/live_status/{session_id}", response_model=LiveStatusResponse)
@@ -423,8 +385,7 @@ async def get_live_status(
     Get live attendance status for active session
     """
     try:
-        session_service = SessionService()
-        session = await session_service.get_session_details(session_id)
+        session = await session_engine.get_session(session_id)
 
         stats = {
             "total_students": 0,
@@ -438,7 +399,7 @@ async def get_live_status(
 
         return LiveStatusResponse(
             session_id=session_id,
-            status=session.get("status", "unknown"),
+            status=session.status if session else "unknown",
             stats=stats,
             students=student_statuses,
         )
@@ -483,12 +444,10 @@ async def correction_attendance(
 
     from datetime import UTC, datetime
 
-    from app.services.session_service import SessionService
-
     now = datetime.now(UTC)
     state_version = 0
     try:
-        session_obj = await SessionService().session_repo.get_by_id(correction.session_id)
+        session_obj = await session_engine.get_session(correction.session_id)
         if session_obj:
             state_version = getattr(session_obj, "version", 0)
     except Exception:
@@ -702,10 +661,12 @@ async def faculty_timetable(
     current_user: UserProfile = Depends(role_checker(["faculty", "admin", "super_admin"])),
 ):
     from datetime import date, timedelta
-    from app.models.enrollment import TimetableSlot
-    from app.models.department import Course
+
+    from sqlalchemy import outerjoin, select
+
     from app.core.database import get_session_factory
-    from sqlalchemy import select, outerjoin
+    from app.models.department import Course
+    from app.models.enrollment import TimetableSlot
 
     if week_start:
         try:
@@ -760,6 +721,7 @@ async def faculty_attendance_summary(
     current_user: UserProfile = Depends(role_checker(["faculty", "admin", "super_admin"])),
 ):
     from sqlalchemy import func, select
+
     from app.core.database import get_session_factory
     from app.models.attendance_session import AttendanceRecord, AttendanceSession
 
@@ -814,6 +776,7 @@ async def faculty_session_history(
     current_user: UserProfile = Depends(role_checker(["faculty", "admin", "super_admin"])),
 ):
     from sqlalchemy import func, select
+
     from app.core.database import get_session_factory
     from app.models.attendance_session import AttendanceRecord, AttendanceSession
 

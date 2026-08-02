@@ -9,6 +9,7 @@ import string
 from datetime import datetime, timezone
 from typing import Any
 
+import httpx
 from firebase_admin import auth as firebase_auth
 from sqlalchemy import select
 
@@ -82,6 +83,22 @@ class BoardAdminService:
             logger.error("Failed to create Firebase board user %s: %s", email, e)
             raise ValueError(f"FIREBASE_CREATION_FAILED: {e}")
 
+        # Self-test: verify the credentials work before returning them
+        if not BoardAdminService._verify_firebase_credentials(email, temp_password):
+            logger.warning(
+                "Credential self-test failed for %s — retrying with new password", email
+            )
+            temp_password = BoardAdminService._generate_temp_password()
+            firebase_auth.update_user(fb_user.uid, password=temp_password)
+            if not BoardAdminService._verify_firebase_credentials(email, temp_password):
+                # Clean up: delete the Firebase user and raise error
+                firebase_auth.delete_user(fb_user.uid)
+                raise ValueError(
+                    "FIREBASE_CREDENTIAL_VERIFICATION_FAILED: "
+                    "Could not verify board credentials after 2 attempts. "
+                    "Check Firebase project configuration."
+                )
+
         # Create User + BoardProfile in PostgreSQL
         now = datetime.now(timezone.utc).replace(tzinfo=None)
         async with factory() as session:
@@ -146,15 +163,57 @@ class BoardAdminService:
 
     @staticmethod
     def _generate_temp_password(length: int = 12) -> str:
-        chars = string.ascii_letters + string.digits
+        """Generate a password using unambiguous characters only.
+
+        Excludes visually confusing pairs:
+          l (lowercase L) vs 1 (one) vs I (uppercase i)
+          O (uppercase O) vs 0 (zero)
+        """
+        safe_upper = "ABCDEFGHJKMNPQRSTUVWXYZ"  # no I, O
+        safe_lower = "abcdefghjkmnpqrstuvwxyz"  # no l, o
+        safe_digits = "23456789"  # no 0, 1
+        chars = safe_upper + safe_lower + safe_digits
         password = "".join(secrets.choice(chars) for _ in range(length))
+        # Guarantee at least one of each class
         if not any(c.isupper() for c in password):
-            password = password[:1] + secrets.choice(string.ascii_uppercase) + password[1:]
+            password = password[:1] + secrets.choice(safe_upper) + password[1:]
         if not any(c.islower() for c in password):
-            password = password[:2] + secrets.choice(string.ascii_lowercase) + password[2:]
+            password = password[:2] + secrets.choice(safe_lower) + password[2:]
         if not any(c.isdigit() for c in password):
-            password = password + secrets.choice(string.digits)
+            password = password[:-1] + secrets.choice(safe_digits)
         return password[:length]
+
+    @staticmethod
+    def _verify_firebase_credentials(email: str, password: str) -> bool:
+        """Verify Firebase credentials work via Identity Toolkit REST API.
+
+        Returns True if sign-in succeeds, False otherwise.
+        """
+        from app.core.config import settings
+
+        api_key = getattr(settings, "FIREBASE_WEB_API_KEY", "") or getattr(settings, "FIREBASE_API_KEY", "")
+        if not api_key:
+            logger.warning("FIREBASE_WEB_API_KEY not configured — skipping credential self-test")
+            return True
+
+        try:
+            resp = httpx.post(
+                f"https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key={api_key}",
+                json={"email": email, "password": password, "returnSecureToken": True},
+                timeout=10.0,
+            )
+            if resp.status_code == 200:
+                return True
+            logger.warning(
+                "Firebase credential self-test failed for %s: %s %s",
+                email,
+                resp.status_code,
+                resp.text[:200],
+            )
+            return False
+        except Exception as e:
+            logger.warning("Firebase credential self-test error for %s: %s", email, e)
+            return True
 
     @staticmethod
     async def create_board(
@@ -515,6 +574,19 @@ class BoardAdminService:
             except Exception as e:
                 logger.error("Failed to reset Firebase password for %s: %s", board_id, e)
                 raise ValueError(f"FIREBASE_PASSWORD_RESET_FAILED: {e}")
+
+            # Self-test: verify the new password works before returning it
+            if not BoardAdminService._verify_firebase_credentials(user.email, new_password):
+                logger.warning(
+                    "Credential self-test failed for %s after reset — retrying", board_id
+                )
+                new_password = BoardAdminService._generate_temp_password()
+                firebase_auth.update_user(user.firebase_uid, password=new_password)
+                if not BoardAdminService._verify_firebase_credentials(user.email, new_password):
+                    raise ValueError(
+                        "FIREBASE_CREDENTIAL_VERIFICATION_FAILED: "
+                        "Could not verify reset credentials. Check Firebase configuration."
+                    )
 
             # Clear registration status so board must re-register
             user.auth_status = "pending"

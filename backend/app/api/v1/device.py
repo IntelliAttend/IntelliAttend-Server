@@ -2,14 +2,12 @@ import logging
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 
-from app.core.limiter import get_ip_key, limiter
 from app.core.security import role_checker
 from app.schemas.auth_schema import UserProfile
 from app.schemas.device_schema import (
     DeviceHeartbeatRequest,
     DeviceLoginResponse,
     DeviceRegisterCompleteRequest,
-    DeviceVerifyOTPRequest,
 )
 from app.services.admin.accountable_device_service import AccountableDeviceService
 
@@ -17,29 +15,39 @@ router = APIRouter()
 logger = logging.getLogger(__name__)
 
 
+async def _board_auth(request: Request) -> UserProfile:
+    """Tier-1 board auth: Firebase token valid + user exists + role == board.
+
+    Deliberately does NOT enforce auth_status == "active" here — that lets a
+    reset/deregistered board re-register (the tier-2 gate would otherwise deadlock
+    re-registration). Disabled/deleted boards are rejected inside the service layer.
+    """
+    from app.api.deps import get_authenticated_user
+
+    user = await get_authenticated_user(request)
+    if user.role != "board":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail={
+                "error_code": "NOT_A_BOARD",
+                "message": "Only SmartBoard accounts can use this endpoint.",
+            },
+        )
+    return user
+
+
 @router.post("/register/login", response_model=DeviceLoginResponse)
-async def ignition_login(current_user: UserProfile = Depends(role_checker(["board"]))):
+async def ignition_login(current_user: UserProfile = Depends(_board_auth)):
     """
     Step 1: Ignition Login.
     SmartBoard authenticates with Firebase Auth directly (email + password),
     presents the Firebase ID Token in Authorization header.
-    Server verifies the token, checks registration status,
-    and triggers OTP to IT Admin if not registered.
+    Server verifies the token and checks registration status.
     """
     board_id = current_user.board_id or current_user.id
 
     board_data = {"board_id": board_id, "id": current_user.id}
     return await AccountableDeviceService.authenticate_board(board_data)
-
-
-@router.post("/register/verify")
-@limiter.limit("5/minute", key_func=get_ip_key)
-async def verify_board_otp(
-    request: Request,
-    otp_request: DeviceVerifyOTPRequest,
-):
-    """Phase 3 (A): OTP Verification. Rate-limited to 5 attempts/minute per IP."""
-    return await AccountableDeviceService.verify_registration_otp(otp_request)
 
 
 async def _optional_board_auth(

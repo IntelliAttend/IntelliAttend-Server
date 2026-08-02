@@ -14,7 +14,10 @@ from app.core.constants import SessionStatus
 from app.core.limiter import limiter
 from app.core.security import get_current_user, role_checker
 from app.schemas.auth_schema import UserProfile
-from app.services.session_service import SessionService
+from app.services.runtime_state_store import runtime_state_store
+
+# New architecture engines
+from app.services.session_engine import session_engine
 
 logger = logging.getLogger(__name__)
 
@@ -181,7 +184,7 @@ async def _validate_session_freshness(session, repo) -> object:
                 slot_id,
             )
             try:
-                await SessionService().end_session(session.id)
+                await session_engine.end_session(session.id)
             except Exception as e:
                 logger.warning("Failed to auto-close stale session %s: %s", session.id, e)
             return None
@@ -262,7 +265,7 @@ async def get_active_sessions(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Only faculty and admins can view active sessions.",
         )
-    return await SessionService().get_active_sessions()
+    return await session_engine.get_active_sessions()
 
 
 @router.get("/active/{room_id}")
@@ -276,7 +279,7 @@ async def get_active_session_by_room(
     Returns session context if an active session exists for this room.
     Verifies hardware binding if device_hash is provided.
     """
-    return await SessionService().get_active_session_by_room(room_id, device_hash)
+    return await session_engine.get_active_session_by_room(room_id, device_hash)
 
 
 @router.post("/sync/vault")
@@ -290,7 +293,6 @@ async def sync_offline_vault(
     from datetime import datetime
 
     from app.services.board.board_mark_service import BoardMarkService
-    from app.services.session_service import SessionService
 
     if current_user.role not in ("faculty", "admin", "super_admin"):
         raise HTTPException(
@@ -323,7 +325,7 @@ async def sync_offline_vault(
     state_info = {"state": SessionStatus.ACTIVE, "version": 0}
     if session_id:
         try:
-            session_obj = await SessionService().session_repo.get_by_id(session_id)
+            session_obj = await session_engine.get_session(session_id)
             if session_obj:
                 state_info["state"] = getattr(session_obj, "status", SessionStatus.ACTIVE)
                 state_info["version"] = getattr(session_obj, "version", 0)
@@ -342,7 +344,7 @@ async def sync_offline_vault(
 
 async def _verify_session_ownership(session_id: str, current_user: UserProfile):
     """Verify that the current user owns the session or is an admin."""
-    session = await SessionService().get_session_details(session_id)
+    session = await session_engine.get_session(session_id)
     if not session:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -381,7 +383,7 @@ async def verify_otp(
     # Prefer header if present, otherwise use payload
     board_mac = x_board_mac or otp_request.board_mac
 
-    return await SessionService().verify_otp_and_mark_faculty(
+    return await session_engine.verify_otp_and_mark_faculty(
         otp=otp_request.otp, board_mac=board_mac
     )
 
@@ -401,7 +403,7 @@ async def create_session(
 
     If slot_id is provided, validates schedule and time window.
     """
-    return await SessionService().create_session(
+    return await session_engine.create_session_from_mobile(
         request.faculty_id,
         request.course_id,
         request.slot_id,
@@ -493,10 +495,6 @@ async def get_current_session_state(
 
 async def _build_state_response(session) -> dict:
     """Build enriched state response from session ORM object with roster counts."""
-    from sqlalchemy import select
-
-    from app.core.database import get_session_factory
-    from app.models.user import User
     from app.repositories.session_repository import SessionRepository
 
     repo = SessionRepository()
@@ -518,29 +516,26 @@ async def _build_state_response(session) -> dict:
     session_id = session.id if hasattr(session, "id") else None
     faculty_id = getattr(session, "faculty_id", None)
 
+    # Get faculty name from doc_cache (Firestore) instead of direct SQL
     faculty_name = None
     if faculty_id:
         try:
-            factory = get_session_factory()
-            async with factory() as db:
-                stmt = select(User.name).where(User.id == faculty_id)
-                result = await db.execute(stmt)
-                row = result.scalar_one_or_none()
-                if row:
-                    faculty_name = row
+            from app.core.doc_cache import get_cached_doc
+
+            faculty_data = await get_cached_doc("faculties", faculty_id)
+            if faculty_data:
+                faculty_name = faculty_data.get("name")
         except Exception:
             pass
 
     websocket_token = None
     if session_id:
         try:
-            from app.core.redis import redis_client
+            from app.services.runtime_state_store import runtime_state_store
 
-            if redis_client:
-                raw = await redis_client.get(f"session:auth:{session_id}")
-                if raw:
-                    auth_data = json.loads(raw)
-                    websocket_token = auth_data.get("websocket_token")
+            auth_data = await runtime_state_store.get(f"session:auth:{session_id}")
+            if auth_data:
+                websocket_token = auth_data.get("websocket_token")
         except Exception:
             pass
 
@@ -574,7 +569,23 @@ async def get_session(
 ):
     """Get session details"""
     await _verify_session_ownership(session_id, current_user)
-    return await SessionService().get_session_details(session_id)
+    session = await session_engine.get_session(session_id)
+    if not session:
+        raise HTTPException(status_code=404, detail="Session not found")
+    return {
+        "session_id": session.id,
+        "faculty_id": session.faculty_id,
+        "section_id": session.section_id,
+        "course_code": session.course_code,
+        "room_id": session.room_id,
+        "slot_id": session.slot_id,
+        "status": session.status,
+        "version": session.version,
+        "created_at": session.created_at.isoformat() if session.created_at else None,
+        "started_at": session.started_at.isoformat() if session.started_at else None,
+        "ended_at": session.ended_at.isoformat() if session.ended_at else None,
+        "submitted_at": session.submitted_at.isoformat() if session.submitted_at else None,
+    }
 
 
 @router.post("/{session_id}/end")
@@ -586,7 +597,13 @@ async def end_session(
 ):
     """End an active session"""
     await _verify_session_ownership(session_id, current_user)
-    return await SessionService().end_session(session_id)
+    result = await session_engine.end_session(session_id)
+    return {
+        "session_id": result.id,
+        "status": result.status,
+        "version": result.version,
+        "ended_at": result.ended_at.isoformat() if result.ended_at else None,
+    }
 
 
 @router.patch("/{session_id}/status", dependencies=[Depends(role_checker(["faculty", "admin"]))])
@@ -598,7 +615,7 @@ async def update_session_status(
 ):
     """Update session status (active/paused/ended)"""
     await _verify_session_ownership(session_id, current_user)
-    return await SessionService().update_session_status(
+    return await session_engine.update_session_status(
         session_id, request.status, request.device_info
     )
 
@@ -614,11 +631,17 @@ async def terminate_session(
     Terminate an active session.
 
     Faculty calls this from mobile app to end a session.
-    Delegates to SessionService.end_session().
+    Delegates to session_engine.end_session().
     If force=True, bypasses the submitted_at check (for error recovery).
     """
     await _verify_session_ownership(body.session_id, current_user)
-    return await SessionService().end_session(body.session_id, force=body.force)
+    result = await session_engine.end_session(body.session_id, force=body.force)
+    return {
+        "session_id": result.id,
+        "status": result.status,
+        "version": result.version,
+        "ended_at": result.ended_at.isoformat() if result.ended_at else None,
+    }
 
 
 @router.post(
@@ -631,6 +654,6 @@ async def generate_rescue_seed(
 ):
     """Generate a rescue seed for faculty device recovery"""
     await _verify_session_ownership(session_id, current_user)
-    return await SessionService().generate_rescue_seed(
+    return await session_engine.generate_rescue_seed(
         session_id, request.seed, request.device_info
     )

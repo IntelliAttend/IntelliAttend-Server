@@ -1,0 +1,405 @@
+"""
+RuntimeStateManager — Single owner of all Redis ephemeral state.
+
+Every Redis key pattern is documented here. No other service
+writes to Redis directly — they call RuntimeStateManager methods.
+
+Redis Key Patterns Owned:
+  - session:{session_id}          HSET — session metadata
+  - session:state:{section_id}    STRING — section-level session state
+  - present_count:{session_id}    STRING (INCR) — atomic attendance counter
+  - board:session:{board_id}      STRING — board → session binding
+  - active_sessions:ids           SET — set of active session IDs
+  - session_auth:{session_id}     STRING — OTP auth payload (Phase 1)
+  - session_auth:otp:{otp}        STRING — OTP → session_id reverse index
+  - otp_attempt:{session_id}      STRING (INCR) — OTP attempt counter
+  - ws_ticket:{ticket}            STRING — short-lived WebSocket auth ticket
+  - presence:board:{board_id}     STRING — board presence heartbeat
+"""
+
+import json
+import logging
+from datetime import UTC, datetime
+from typing import Any
+
+from app.core import redis as redis_core
+
+logger = logging.getLogger(__name__)
+
+SESSION_AUTH_PREFIX = "session_auth:"
+OTP_INDEX_PREFIX = "session_auth:otp:"
+OTP_ATTEMPT_PREFIX = "otp_attempt:"
+ACTIVE_SESSIONS_SET = "active_sessions:ids"
+
+
+class RuntimeStateStore:
+    """Single owner of all Redis runtime state."""
+
+    # ── Session State ────────────────────────────────────────────────
+
+    async def get_session_state(self, session_id: str) -> dict[str, str] | None:
+        """Read session:{id} HSET. Returns decoded dict or None."""
+        r = redis_core.redis_client
+        if not r:
+            return None
+        try:
+            data = await r.hgetall(f"session:{session_id}")
+            if not data:
+                return None
+            return {
+                k.decode() if isinstance(k, bytes) else k: v.decode()
+                if isinstance(v, bytes)
+                else v
+                for k, v in data.items()
+            }
+        except Exception as e:
+            logger.warning("RuntimeStateStore.get_session_state failed for %s: %s", session_id, e)
+            return None
+
+    async def set_session_state(self, session_id: str, state: dict, ttl: int = 7200) -> None:
+        """Write session:{id} HSET with TTL."""
+        r = redis_core.redis_client
+        if not r:
+            return
+        try:
+            await r.hset(f"session:{session_id}", mapping=state)
+            await r.expire(f"session:{session_id}", ttl)
+        except Exception as e:
+            logger.warning("RuntimeStateStore.set_session_state failed for %s: %s", session_id, e)
+
+    async def update_session_fields(self, session_id: str, mapping: dict) -> None:
+        """HSET individual fields on session:{id} without overwriting the whole hash."""
+        r = redis_core.redis_client
+        if not r:
+            return
+        try:
+            await r.hset(f"session:{session_id}", mapping=mapping)
+        except Exception as e:
+            logger.warning("RuntimeStateStore.update_session_fields failed for %s: %s", session_id, e)
+
+    async def get_section_state(self, section_id: str) -> dict | None:
+        """Read session:state:{section_id} for student lifecycle events."""
+        r = redis_core.redis_client
+        if not r:
+            return None
+        try:
+            raw = await r.get(f"session:state:{section_id}")
+            if raw:
+                return json.loads(raw)
+        except Exception as e:
+            logger.debug("RuntimeStateStore.get_section_state failed for %s: %s", section_id, e)
+        return None
+
+    async def set_section_state(self, section_id: str, state: dict, ttl: int = 7200) -> None:
+        """Write session:state:{section_id}."""
+        r = redis_core.redis_client
+        if not r:
+            return
+        try:
+            await r.set(f"session:state:{section_id}", json.dumps(state), ex=ttl)
+        except Exception as e:
+            logger.warning("RuntimeStateStore.set_section_state failed for %s: %s", section_id, e)
+
+    # ── Live Counters ────────────────────────────────────────────────
+
+    async def increment_present_count(self, session_id: str) -> int:
+        """Atomic INCR on present_count:{session_id}. Returns new count."""
+        r = redis_core.redis_client
+        if not r:
+            return 0
+        try:
+            count = await r.incr(f"present_count:{session_id}")
+            if count == 1:
+                await r.expire(f"present_count:{session_id}", 14400)
+            return count
+        except Exception as e:
+            logger.warning("RuntimeStateStore.increment_present_count failed for %s: %s", session_id, e)
+            return 0
+
+    async def get_present_count(self, session_id: str) -> int:
+        """Read present_count:{session_id}."""
+        r = redis_core.redis_client
+        if not r:
+            return 0
+        try:
+            raw = await r.get(f"present_count:{session_id}")
+            if raw:
+                return int(raw.decode() if isinstance(raw, bytes) else raw)
+        except Exception as e:
+            logger.debug("RuntimeStateStore.get_present_count failed for %s: %s", session_id, e)
+        return 0
+
+    async def rebuild_present_count(self, session_id: str) -> int:
+        """Rebuild present_count from PostgreSQL COUNT(*). Returns count."""
+        try:
+            from sqlalchemy import func, select
+
+            from app.core.database import get_session_factory
+            from app.models.attendance_session import AttendanceRecord
+
+            factory = get_session_factory()
+            async with factory() as db:
+                stmt = select(func.count()).select_from(AttendanceRecord).where(
+                    AttendanceRecord.session_id == session_id,
+                    AttendanceRecord.status == "present",
+                )
+                result = await db.execute(stmt)
+                count = result.scalar() or 0
+
+            r = redis_core.redis_client
+            if r:
+                await r.set(f"present_count:{session_id}", count, ex=14400)
+
+            return count
+        except Exception as e:
+            logger.warning("RuntimeStateStore.rebuild_present_count failed for %s: %s", session_id, e)
+            return 0
+
+    # ── Board Bindings ───────────────────────────────────────────────
+
+    async def set_board_binding(self, board_id: str, session_id: str, ttl: int = 7200) -> None:
+        """Write board:session:{board_id} → {session_id}."""
+        r = redis_core.redis_client
+        if not r:
+            return
+        try:
+            await r.set(
+                f"board:session:{board_id}",
+                json.dumps({"session_id": session_id, "status": "active"}),
+                ex=ttl,
+            )
+        except Exception as e:
+            logger.warning("RuntimeStateStore.set_board_binding failed for %s: %s", board_id, e)
+
+    async def get_board_binding(self, board_id: str) -> str | None:
+        """Read board:session:{board_id}. Returns session_id or None."""
+        r = redis_core.redis_client
+        if not r:
+            return None
+        try:
+            raw = await r.get(f"board:session:{board_id}")
+            if raw:
+                data = json.loads(raw)
+                return data.get("session_id")
+        except Exception as e:
+            logger.debug("RuntimeStateStore.get_board_binding failed for %s: %s", board_id, e)
+        return None
+
+    async def remove_board_binding(self, board_id: str) -> None:
+        """Delete board:session:{board_id}."""
+        r = redis_core.redis_client
+        if not r:
+            return
+        try:
+            await r.delete(f"board:session:{board_id}")
+        except Exception as e:
+            logger.warning("RuntimeStateStore.remove_board_binding failed for %s: %s", board_id, e)
+
+    # ── Active Sessions SET ──────────────────────────────────────────
+
+    async def add_active_session(self, session_id: str) -> None:
+        """SADD to active_sessions:ids."""
+        r = redis_core.redis_client
+        if not r:
+            return
+        try:
+            await r.sadd(ACTIVE_SESSIONS_SET, session_id)
+            await r.expire(ACTIVE_SESSIONS_SET, 14400)
+        except Exception as e:
+            logger.warning("RuntimeStateStore.add_active_session failed for %s: %s", session_id, e)
+
+    async def remove_active_session(self, session_id: str) -> None:
+        """SREM from active_sessions:ids."""
+        r = redis_core.redis_client
+        if not r:
+            return
+        try:
+            await r.srem(ACTIVE_SESSIONS_SET, session_id)
+        except Exception as e:
+            logger.warning("RuntimeStateStore.remove_active_session failed for %s: %s", session_id, e)
+
+    async def get_all_active_session_ids(self) -> list[str]:
+        """SMEMBERS of active_sessions:ids."""
+        r = redis_core.redis_client
+        if not r:
+            return []
+        try:
+            members = await r.smembers(ACTIVE_SESSIONS_SET)
+            if members:
+                return [m.decode() if isinstance(m, bytes) else m for m in members]
+        except Exception as e:
+            logger.warning("RuntimeStateStore.get_all_active_session_ids failed: %s", e)
+        return []
+
+    # ── OTP Keys ─────────────────────────────────────────────────────
+
+    async def store_otp_auth(
+        self, session_id: str, auth_payload: dict, otp: str, ttl: int = 180
+    ) -> None:
+        """Store session_auth:{id} + session_auth:otp:{otp} atomically."""
+        r = redis_core.redis_client
+        if not r:
+            return
+        try:
+            pipe = r.pipeline()
+            pipe.set(f"{SESSION_AUTH_PREFIX}{session_id}", json.dumps(auth_payload), ex=ttl)
+            pipe.set(f"{OTP_INDEX_PREFIX}{otp}", session_id, ex=ttl)
+            await pipe.execute()
+        except Exception as e:
+            logger.warning("RuntimeStateStore.store_otp_auth failed for %s: %s", session_id, e)
+
+    async def get_otp_auth(self, session_id: str) -> dict | None:
+        """Read session_auth:{session_id}."""
+        r = redis_core.redis_client
+        if not r:
+            return None
+        try:
+            raw = await r.get(f"{SESSION_AUTH_PREFIX}{session_id}")
+            if raw:
+                return json.loads(raw)
+        except Exception as e:
+            logger.debug("RuntimeStateStore.get_otp_auth failed for %s: %s", session_id, e)
+        return None
+
+    async def lookup_otp(self, otp: str) -> str | None:
+        """Read session_auth:otp:{otp} → session_id."""
+        r = redis_core.redis_client
+        if not r:
+            return None
+        try:
+            raw = await r.get(f"{OTP_INDEX_PREFIX}{otp}")
+            if raw:
+                return raw.decode() if isinstance(raw, bytes) else raw
+        except Exception as e:
+            logger.debug("RuntimeStateStore.lookup_otp failed: %s", e)
+        return None
+
+    async def delete_otp_auth(self, session_id: str, otp: str) -> None:
+        """Delete both session_auth:{id} and session_auth:otp:{otp}."""
+        r = redis_core.redis_client
+        if not r:
+            return
+        try:
+            pipe = r.pipeline()
+            pipe.delete(f"{SESSION_AUTH_PREFIX}{session_id}")
+            pipe.delete(f"{OTP_INDEX_PREFIX}{otp}")
+            await pipe.execute()
+        except Exception as e:
+            logger.warning("RuntimeStateStore.delete_otp_auth failed for %s: %s", session_id, e)
+
+    async def increment_otp_attempt(self, session_id: str) -> int:
+        """INCR on otp_attempt:{session_id}. Returns attempt count."""
+        r = redis_core.redis_client
+        if not r:
+            return 0
+        try:
+            count = await r.incr(f"{OTP_ATTEMPT_PREFIX}{session_id}")
+            if count == 1:
+                await r.expire(f"{OTP_ATTEMPT_PREFIX}{session_id}", 180)
+            return count
+        except Exception as e:
+            logger.warning("RuntimeStateStore.increment_otp_attempt failed for %s: %s", session_id, e)
+            return 0
+
+    # ── Cleanup ──────────────────────────────────────────────────────
+
+    async def cleanup_session(self, session_id: str) -> None:
+        """Delete all Redis keys for a session."""
+        r = redis_core.redis_client
+        if not r:
+            return
+        try:
+            keys_to_delete = [
+                f"session:{session_id}",
+                f"present_count:{session_id}",
+                f"active_session:{session_id}",
+                f"precreated:{session_id}",
+            ]
+            pipe = r.pipeline()
+            pipe.delete(*keys_to_delete)
+            pipe.srem(ACTIVE_SESSIONS_SET, session_id)
+            await pipe.execute()
+            logger.info("RuntimeStateStore.cleanup_session: %d keys deleted for %s", len(keys_to_delete), session_id)
+        except Exception as e:
+            logger.warning("RuntimeStateStore.cleanup_session failed for %s: %s", session_id, e)
+
+    async def cleanup_all_expired(self) -> int:
+        """Scan and remove all expired session keys. Placeholder for future implementation."""
+        return 0
+
+    # ═══════════════════════════════════════════════════════════════════
+    # GENERIC KEY-VALUE OPERATIONS
+    # For board heartbeat, telemetry, drift, and other non-session state.
+    # ═══════════════════════════════════════════════════════════════════
+
+    async def get(self, key: str) -> dict | None:
+        """Get any key from Redis. Returns parsed dict or None."""
+        if not redis_client:
+            return None
+        try:
+            raw = await redis_client.get(key)
+            if raw:
+                return json.loads(raw)
+        except Exception as e:
+            logger.warning("RuntimeStateStore.get(%s): %s", key, e)
+        return None
+
+    async def set(self, key: str, value: dict, ttl: int = 7200) -> None:
+        """Set any key in Redis with TTL."""
+        if not redis_client:
+            return
+        try:
+            await redis_client.setex(key, ttl, json.dumps(value, default=str))
+        except Exception as e:
+            logger.warning("RuntimeStateStore.set(%s): %s", key, e)
+
+    async def set_raw(self, key: str, value: str, ttl: int = 7200) -> None:
+        """Set a raw string value in Redis with TTL."""
+        if not redis_client:
+            return
+        try:
+            await redis_client.setex(key, ttl, value)
+        except Exception as e:
+            logger.warning("RuntimeStateStore.set_raw(%s): %s", key, e)
+
+    async def zadd(self, key: str, mapping: dict, ttl: int = 86400) -> None:
+        """Add to a sorted set and set expiry."""
+        if not redis_client:
+            return
+        try:
+            await redis_client.zadd(key, mapping)
+            await redis_client.expire(key, ttl)
+        except Exception as e:
+            logger.warning("RuntimeStateStore.zadd(%s): %s", key, e)
+
+    async def zremrangebyrank(self, key: str, start: int, end: int) -> None:
+        """Remove items from a sorted set by rank."""
+        if not redis_client:
+            return
+        try:
+            await redis_client.zremrangebyrank(key, start, end)
+        except Exception as e:
+            logger.warning("RuntimeStateStore.zremrangebyrank(%s): %s", key, e)
+
+    async def hset(self, key: str, mapping: dict, ttl: int = 86400) -> None:
+        """Set hash fields and expiry."""
+        if not redis_client:
+            return
+        try:
+            await redis_client.hset(key, mapping=mapping)
+            await redis_client.expire(key, ttl)
+        except Exception as e:
+            logger.warning("RuntimeStateStore.hset(%s): %s", key, e)
+
+    async def delete(self, key: str) -> None:
+        """Delete a key."""
+        if not redis_client:
+            return
+        try:
+            await redis_client.delete(key)
+        except Exception as e:
+            logger.warning("RuntimeStateStore.delete(%s): %s", key, e)
+
+
+# Module-level singleton
+runtime_state_store = RuntimeStateStore()
