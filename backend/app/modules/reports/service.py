@@ -2,12 +2,12 @@ import logging
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
-from sqlalchemy import select, func, case, and_
+from sqlalchemy import and_, case, func, select
 
 from app.core.database import get_session_factory
 from app.models.attendance_session import AttendanceRecord, AttendanceSession
-from app.models.enrollment import TimetableSlot, Enrollment
 from app.models.department import Course
+from app.models.enrollment import Enrollment, TimetableSlot
 
 logger = logging.getLogger(__name__)
 
@@ -231,7 +231,7 @@ class ReportsService:
                 if pct < 75:
                     is_critical = pct < 60
                     classes_needed = (
-                        max(0, int(((0.75 * total - attended) / 0.25))) if total > 0 else 0
+                        max(0, int((0.75 * total - attended) / 0.25)) if total > 0 else 0
                     )
                     students.append(
                         {

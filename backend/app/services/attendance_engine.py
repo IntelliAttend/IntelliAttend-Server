@@ -178,9 +178,13 @@ class AttendanceEngine:
 
         factory = get_session_factory()
         async with factory() as db:
-            stmt = select(func.count()).select_from(AttendanceRecord).where(
-                AttendanceRecord.session_id == session_id,
-                AttendanceRecord.status == "present",
+            stmt = (
+                select(func.count())
+                .select_from(AttendanceRecord)
+                .where(
+                    AttendanceRecord.session_id == session_id,
+                    AttendanceRecord.status == "present",
+                )
             )
             result = await db.execute(stmt)
             return result.scalar() or 0
@@ -214,8 +218,8 @@ class AttendanceEngine:
                         resolved_names[sid] = user.name if hasattr(user, "name") else sid
                 except Exception:
                     resolved_names[sid] = sid
-        except Exception:
-            pass
+        except Exception as e:
+            logger.warning("Failed to resolve student names for broadcast: %s", e)
 
         # Broadcast student_verified for each present student
         for sid in present_student_ids:
@@ -227,7 +231,9 @@ class AttendanceEngine:
                 )
                 await manager.broadcast_to_attendance(session_id, payload)
             except Exception as e:
-                logger.warning("AttendanceService: broadcast student_verified failed for %s: %s", sid, e)
+                logger.warning(
+                    "AttendanceService: broadcast student_verified failed for %s: %s", sid, e
+                )
 
         # Broadcast count update
         try:
@@ -242,25 +248,31 @@ class AttendanceEngine:
 
         # Broadcast ATTENDANCE_MARKED for backward-compat
         try:
-            await manager.broadcast_to_attendance(session_id, {
-                "type": "ATTENDANCE_MARKED",
-                "session_id": session_id,
-                "present_count": marked_present,
-                "absent_count": marked_absent,
-                "timestamp": datetime.now(UTC).isoformat(),
-            })
+            await manager.broadcast_to_attendance(
+                session_id,
+                {
+                    "type": "ATTENDANCE_MARKED",
+                    "session_id": session_id,
+                    "present_count": marked_present,
+                    "absent_count": marked_absent,
+                    "timestamp": datetime.now(UTC).isoformat(),
+                },
+            )
         except Exception as e:
             logger.warning("AttendanceService: broadcast ATTENDANCE_MARKED failed: %s", e)
 
         if finalized:
             try:
-                await manager.broadcast_to_attendance(session_id, {
-                    "type": "attendance_submitted",
-                    "session_id": session_id,
-                    "present": marked_present,
-                    "absent": marked_absent,
-                    "timestamp": datetime.now(UTC).isoformat(),
-                })
+                await manager.broadcast_to_attendance(
+                    session_id,
+                    {
+                        "type": "attendance_submitted",
+                        "session_id": session_id,
+                        "present": marked_present,
+                        "absent": marked_absent,
+                        "timestamp": datetime.now(UTC).isoformat(),
+                    },
+                )
             except Exception as e:
                 logger.warning("AttendanceService: broadcast attendance_submitted failed: %s", e)
 

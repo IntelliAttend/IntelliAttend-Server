@@ -46,10 +46,11 @@ class AcademicAssignmentService:
         Utility to verify if a Section fits within a Classroom.
         Returns { "is_safe": bool, "section_size": int, "room_capacity": int }
         """
+        from sqlalchemy import func, select
+
         from app.core.database import get_session_factory
-        from sqlalchemy import select, func
-        from app.models.enrollment import Enrollment
         from app.models.department import Room
+        from app.models.enrollment import Enrollment
 
         factory = get_session_factory()
         async with factory() as session:
@@ -99,11 +100,11 @@ class AcademicAssignmentService:
         Creates a date-specific override for a timetable slot.
         Now generates a deterministic alphanumeric ignition code (v4.1).
         """
-        from app.utils.handshake_engine import HandshakeEngine
+        from sqlalchemy import select
 
         from app.core.database import get_session_factory
-        from sqlalchemy import select
         from app.models.enrollment import TimetableSlot
+        from app.utils.handshake_engine import HandshakeEngine
 
         # 1. Fetch the Slot Context from PG
         factory = get_session_factory()

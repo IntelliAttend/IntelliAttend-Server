@@ -18,37 +18,37 @@ class FeatureFlags(BaseModel):
 class ForceUpdate(BaseModel):
     minimum_version: str
     download_url: str
-    sha256: Optional[str] = None
+    sha256: str | None = None
     force: bool = False
     rollout_percentage: int = 100
-    release_notes: Optional[str] = None
-    published_at: Optional[str] = None
+    release_notes: str | None = None
+    published_at: str | None = None
 
 
 class BoardConfigResponse(BaseModel):
     config_version: int
     issued_at: str
-    flags: Optional[FeatureFlags] = None
-    ui: Optional[dict[str, Any]] = None
-    force_update: Optional[ForceUpdate] = None
+    flags: FeatureFlags | None = None
+    ui: dict[str, Any] | None = None
+    force_update: ForceUpdate | None = None
 
 
 class BoardConfigSetFlagsRequest(BaseModel):
     institution_id: str
-    board_ids: Optional[list[str]] = None
+    board_ids: list[str] | None = None
     flags: dict[str, Any]
 
 
 class BoardConfigForceUpdateRequest(BaseModel):
     institution_id: str
-    board_ids: Optional[list[str]] = None
+    board_ids: list[str] | None = None
     update: ForceUpdate
 
 
 class BoardVersionInfo(BaseModel):
     board_id: str
-    current_version: Optional[str] = None
-    status: Optional[str] = None
-    last_update_at: Optional[str] = None
+    current_version: str | None = None
+    status: str | None = None
+    last_update_at: str | None = None
     rollback_count: int = 0
     stable_startups: int = 0

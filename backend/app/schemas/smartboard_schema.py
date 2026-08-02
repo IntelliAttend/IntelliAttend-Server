@@ -10,7 +10,7 @@ class SmartBoardHardwareInfo(BaseModel):
     os_name: str = "Windows"
     os_version: str
     ram_gb: int
-    disk_serial: Optional[str] = None
+    disk_serial: str | None = None
 
 
 class SmartBoardRegistrationRequest(BaseModel):
@@ -26,7 +26,7 @@ class SmartBoardVerificationRequest(BaseModel):
 
 class SmartBoardStatusUpdate(BaseModel):
     status: str  # ACTIVE, FLAGGED, MAINTENANCE
-    reason: Optional[str] = None
+    reason: str | None = None
 
 
 class SmartBoardTelemetry(BaseModel):
@@ -35,7 +35,7 @@ class SmartBoardTelemetry(BaseModel):
     ram_available_mb: int
     uptime_seconds: int
     app_version: str
-    network_latency_ms: Optional[float] = None
+    network_latency_ms: float | None = None
 
 
 class SmartBoardLiveScanRequest(BaseModel):

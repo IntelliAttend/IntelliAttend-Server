@@ -4,7 +4,7 @@ Handles queueing of offline sync payloads and resolution state.
 """
 
 import logging
-from datetime import datetime, timezone
+from datetime import UTC, datetime, timezone
 from typing import Any
 
 from app.repositories.base_repository import BaseRepository
@@ -21,7 +21,7 @@ class SyncQueueRepository(BaseRepository):
         doc_data = {
             **data,
             "payload_type": payload_type,
-            "ingested_at": datetime.now(timezone.utc),
+            "ingested_at": datetime.now(UTC),
             "processing_status": "queued",
         }
         return await self.create(doc_data, doc_id=local_id)
@@ -52,5 +52,5 @@ class ResolutionAuditRepository(BaseRepository):
 
     async def log_event(self, event_type: str, details: dict[str, Any]) -> None:
         await self.create(
-            {"event_type": event_type, "details": details, "timestamp": datetime.now(timezone.utc)}
+            {"event_type": event_type, "details": details, "timestamp": datetime.now(UTC)}
         )

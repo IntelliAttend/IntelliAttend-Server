@@ -64,12 +64,12 @@ class ScheduleService:
         Get faculty schedule for a specific date with Dynamic Overrides and Configurable Windows.
         Queries timetable_slots directly from PostgreSQL.
         """
-        from zoneinfo import ZoneInfo
-        from app.core.database import get_session_factory
-        from app.models.enrollment import TimetableSlot, TimetableOverride
-        from app.models.department import Course, Section, Room
-        from app.models.user import User
         from sqlalchemy import select
+
+        from app.core.database import get_session_factory
+        from app.models.department import Course, Room, Section
+        from app.models.enrollment import TimetableOverride, TimetableSlot
+        from app.models.user import User
 
         now = datetime.now(ZoneInfo("Asia/Kolkata"))
         target_date = now.date()
@@ -190,10 +190,10 @@ class ScheduleService:
 
         # Check for date-specific overrides (today)
         from sqlalchemy import select
+
+        from app.core.database import get_session_factory
         from app.models.enrollment import TimetableOverride
         from app.models.user import User
-        from app.core.database import get_session_factory
-        from zoneinfo import ZoneInfo
 
         try:
             target_date = datetime.now(ZoneInfo("Asia/Kolkata"))
@@ -233,8 +233,9 @@ class ScheduleService:
 
         # 3. Check for existing ACTIVE session for this slot
         try:
-            from app.core.database import get_session_factory
             from sqlalchemy import select
+
+            from app.core.database import get_session_factory
             from app.models.attendance_session import AttendanceSession
 
             factory = get_session_factory()

@@ -4,7 +4,7 @@ Handles Institutions (Campuses), Departments, and User Onboarding
 """
 
 import logging
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Any
 
 from app.schemas.admin_schema import (
@@ -96,7 +96,7 @@ class AdminService:
             if not dept.scalar_one_or_none():
                 raise ValueError(f"Department {data.department_id} does not exist.")
 
-            now = datetime.now(timezone.utc)
+            now = datetime.now(UTC)
             user = User(
                 id=data.email,
                 email=data.email,

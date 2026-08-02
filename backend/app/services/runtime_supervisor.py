@@ -12,9 +12,10 @@ Rules:
 import asyncio
 import logging
 import time
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
-from typing import Any, Awaitable, Callable
+from typing import Any
 
 logger = logging.getLogger(__name__)
 
@@ -59,7 +60,9 @@ class RuntimeSupervisor:
             interval=interval,
             owner=owner,
         )
-        logger.info("TaskSupervisor: registered task '%s' (owner=%s, interval=%s)", name, owner, interval)
+        logger.info(
+            "TaskSupervisor: registered task '%s' (owner=%s, interval=%s)", name, owner, interval
+        )
 
     async def start_all(self) -> None:
         """Start all registered tasks as asyncio.Task objects."""
@@ -91,7 +94,9 @@ class RuntimeSupervisor:
                     self._tasks[name].status = "STOPPED"
                 elif isinstance(result, Exception):
                     self._tasks[name].status = "CRASHED"
-                    logger.error("TaskSupervisor: task '%s' raised %s during shutdown", name, result)
+                    logger.error(
+                        "TaskSupervisor: task '%s' raised %s during shutdown", name, result
+                    )
                 else:
                     self._tasks[name].status = "STOPPED"
             logger.info("TaskSupervisor: all tasks stopped")
@@ -135,7 +140,9 @@ class RuntimeSupervisor:
                 "owner": entry.owner,
                 "interval": entry.interval,
                 "crash_count": entry.crash_count,
-                "last_run": datetime.fromtimestamp(entry.last_run, UTC).isoformat() if entry.last_run else None,
+                "last_run": datetime.fromtimestamp(entry.last_run, UTC).isoformat()
+                if entry.last_run
+                else None,
             }
         return result
 
@@ -150,7 +157,9 @@ class RuntimeSupervisor:
             "owner": entry.owner,
             "interval": entry.interval,
             "crash_count": entry.crash_count,
-            "last_run": datetime.fromtimestamp(entry.last_run, UTC).isoformat() if entry.last_run else None,
+            "last_run": datetime.fromtimestamp(entry.last_run, UTC).isoformat()
+            if entry.last_run
+            else None,
         }
 
     @property

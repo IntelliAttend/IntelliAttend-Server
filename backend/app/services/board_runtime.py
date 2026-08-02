@@ -74,11 +74,13 @@ class BoardRuntime:
         try:
             await r.set(
                 f"presence:board:{board_id}",
-                json.dumps({
-                    "board_id": board_id,
-                    "session_id": session_id,
-                    "timestamp": datetime.now(UTC).isoformat(),
-                }),
+                json.dumps(
+                    {
+                        "board_id": board_id,
+                        "session_id": session_id,
+                        "timestamp": datetime.now(UTC).isoformat(),
+                    }
+                ),
                 ex=300,
             )
         except Exception as e:
@@ -135,7 +137,11 @@ class BoardRuntime:
                                 STALE_THRESHOLD_SECONDS,
                             )
                     except Exception as inner_e:
-                        logger.error("BoardManager: failed to terminate session for stale board=%s: %s", bid, inner_e)
+                        logger.error(
+                            "BoardManager: failed to terminate session for stale board=%s: %s",
+                            bid,
+                            inner_e,
+                        )
         except Exception as e:
             logger.error("BoardRuntime.check_stale_boards failed: %s", e)
 
@@ -218,9 +224,7 @@ class BoardRuntime:
 
         await runtime_state_store.remove_board_binding(board_id)
 
-    async def sync_pending_marks(
-        self, board_id: str, marks: list[AttendanceMark]
-    ) -> SyncResult:
+    async def sync_pending_marks(self, board_id: str, marks: list[AttendanceMark]) -> SyncResult:
         """Accept offline marks from board, write to PostgreSQL."""
         from app.repositories.attendance_repository import AttendanceRepository
 
@@ -243,7 +247,9 @@ class BoardRuntime:
                 )
                 accepted += 1
             except Exception as e:
-                logger.warning("BoardRuntime.sync_pending_marks failed for %s: %s", mark.student_id, e)
+                logger.warning(
+                    "BoardRuntime.sync_pending_marks failed for %s: %s", mark.student_id, e
+                )
                 rejected += 1
 
         return SyncResult(accepted=accepted, rejected=rejected, session_id=session_id)

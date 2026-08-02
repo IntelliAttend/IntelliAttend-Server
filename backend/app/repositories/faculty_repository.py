@@ -3,7 +3,7 @@ Faculty Repository - Handles faculty-specific database operations
 """
 
 import logging
-from datetime import datetime, timezone
+from datetime import UTC, datetime, timezone
 from typing import Any
 
 from app.repositories.base_repository import BaseRepository
@@ -21,5 +21,5 @@ class FacultyRepository(BaseRepository):
         return await self.find_one({"firebase_uid": uid})
 
     async def update_faculty(self, faculty_id: str, updates: dict[str, Any]) -> None:
-        updates["updated_at"] = datetime.now(timezone.utc).replace(tzinfo=None)
+        updates["updated_at"] = datetime.now(UTC).replace(tzinfo=None)
         await self.update(faculty_id, updates)

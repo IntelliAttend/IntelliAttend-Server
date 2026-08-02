@@ -1,6 +1,7 @@
+from typing import List, Optional
+
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel
-from typing import Optional, List
 
 from app.core.rbac.clearance import ClearanceContext, verify_clearance_axis
 from app.modules.syllabus.service import SyllabusService
@@ -14,8 +15,8 @@ class TopicCompletionRequest(BaseModel):
     faculty_id: str
     section_id: str
     is_completed: bool = True
-    session_id: Optional[str] = None
-    notes: Optional[str] = None
+    session_id: str | None = None
+    notes: str | None = None
 
 
 @router.get("/regulations")

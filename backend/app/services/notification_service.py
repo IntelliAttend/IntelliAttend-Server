@@ -10,8 +10,8 @@ from functools import partial
 from firebase_admin import messaging
 from firebase_admin.exceptions import FirebaseError
 
-from app.core.database import get_session_factory
 from app.core import redis as redis_core
+from app.core.database import get_session_factory
 from app.models.device_token import DeviceToken
 from app.services.common.hydration_base import invalidate_hydration_cache
 

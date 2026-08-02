@@ -21,6 +21,7 @@ router = APIRouter(prefix="/api/v1/resources", tags=["Faculty: Resources"])
 
 async def _resolve_institution(faculty_id: str) -> str:
     from sqlalchemy import select
+
     from app.core.database import get_session_factory
     from app.models.user import User
 
@@ -40,6 +41,7 @@ async def _resolve_institution(faculty_id: str) -> str:
 async def _resolve_institution_for_admin(uid: str) -> str:
     """Resolve institution_id from firebase_uid or email (for admin users)."""
     from sqlalchemy import select
+
     from app.core.database import get_session_factory
     from app.models.user import User
 
@@ -80,6 +82,7 @@ async def upload_resource(
 
     if is_admin:
         from sqlalchemy import select
+
         from app.core.database import get_session_factory
         from app.models.user import User
 

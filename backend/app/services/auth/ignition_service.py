@@ -438,8 +438,8 @@ class IgnitionService:
                     room_doc = await _g("classrooms", classroom_id)
                     if room_doc:
                         room_number = room_doc.get("room_number")
-                except Exception:
-                    pass
+                except Exception as e:
+                    logger.warning("Failed to resolve room_number for %s: %s", classroom_id, e)
 
                 # --- Persist PREPARING in Redis for recoverability ---
                 # This must exist before the IGNITING write so that any late-joining

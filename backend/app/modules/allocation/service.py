@@ -1,14 +1,14 @@
 import logging
-from datetime import datetime, timezone
+from datetime import UTC, datetime, timezone
 
-from sqlalchemy import select, func
+from sqlalchemy import func, select
 from sqlalchemy.orm import selectinload
 
 from app.core.database import get_session_factory
-from app.models.faculty_allocation import FacultyAllocation
-from app.models.user import User
 from app.models.department import Course, Section
+from app.models.faculty_allocation import FacultyAllocation
 from app.models.syllabus import Regulation
+from app.models.user import User
 
 logger = logging.getLogger(__name__)
 
@@ -137,7 +137,7 @@ class AllocationService:
                     "DUPLICATE: Allocation already exists for this faculty/course/section/semester"
                 )
 
-            now = datetime.now(timezone.utc).replace(tzinfo=None)
+            now = datetime.now(UTC).replace(tzinfo=None)
             alloc = FacultyAllocation(
                 institution_id=data["institution_id"],
                 faculty_id=data["faculty_id"],
@@ -194,7 +194,7 @@ class AllocationService:
                 if value is not None and hasattr(alloc, key):
                     setattr(alloc, key, value)
 
-            alloc.updated_at = datetime.now(timezone.utc).replace(tzinfo=None)
+            alloc.updated_at = datetime.now(UTC).replace(tzinfo=None)
             await session.commit()
             await session.refresh(alloc)
 
@@ -212,7 +212,7 @@ class AllocationService:
                 raise ValueError("Allocation not found")
 
             alloc.is_active = False
-            alloc.updated_at = datetime.now(timezone.utc).replace(tzinfo=None)
+            alloc.updated_at = datetime.now(UTC).replace(tzinfo=None)
             await session.commit()
             return True
 

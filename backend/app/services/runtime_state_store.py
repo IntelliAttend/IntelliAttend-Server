@@ -47,9 +47,7 @@ class RuntimeStateStore:
             if not data:
                 return None
             return {
-                k.decode() if isinstance(k, bytes) else k: v.decode()
-                if isinstance(v, bytes)
-                else v
+                k.decode() if isinstance(k, bytes) else k: v.decode() if isinstance(v, bytes) else v
                 for k, v in data.items()
             }
         except Exception as e:
@@ -75,7 +73,9 @@ class RuntimeStateStore:
         try:
             await r.hset(f"session:{session_id}", mapping=mapping)
         except Exception as e:
-            logger.warning("RuntimeStateStore.update_session_fields failed for %s: %s", session_id, e)
+            logger.warning(
+                "RuntimeStateStore.update_session_fields failed for %s: %s", session_id, e
+            )
 
     async def get_section_state(self, section_id: str) -> dict | None:
         """Read session:state:{section_id} for student lifecycle events."""
@@ -113,7 +113,9 @@ class RuntimeStateStore:
                 await r.expire(f"present_count:{session_id}", 14400)
             return count
         except Exception as e:
-            logger.warning("RuntimeStateStore.increment_present_count failed for %s: %s", session_id, e)
+            logger.warning(
+                "RuntimeStateStore.increment_present_count failed for %s: %s", session_id, e
+            )
             return 0
 
     async def get_present_count(self, session_id: str) -> int:
@@ -139,9 +141,13 @@ class RuntimeStateStore:
 
             factory = get_session_factory()
             async with factory() as db:
-                stmt = select(func.count()).select_from(AttendanceRecord).where(
-                    AttendanceRecord.session_id == session_id,
-                    AttendanceRecord.status == "present",
+                stmt = (
+                    select(func.count())
+                    .select_from(AttendanceRecord)
+                    .where(
+                        AttendanceRecord.session_id == session_id,
+                        AttendanceRecord.status == "present",
+                    )
                 )
                 result = await db.execute(stmt)
                 count = result.scalar() or 0
@@ -152,7 +158,9 @@ class RuntimeStateStore:
 
             return count
         except Exception as e:
-            logger.warning("RuntimeStateStore.rebuild_present_count failed for %s: %s", session_id, e)
+            logger.warning(
+                "RuntimeStateStore.rebuild_present_count failed for %s: %s", session_id, e
+            )
             return 0
 
     # ── Board Bindings ───────────────────────────────────────────────
@@ -216,7 +224,9 @@ class RuntimeStateStore:
         try:
             await r.srem(ACTIVE_SESSIONS_SET, session_id)
         except Exception as e:
-            logger.warning("RuntimeStateStore.remove_active_session failed for %s: %s", session_id, e)
+            logger.warning(
+                "RuntimeStateStore.remove_active_session failed for %s: %s", session_id, e
+            )
 
     async def get_all_active_session_ids(self) -> list[str]:
         """SMEMBERS of active_sessions:ids."""
@@ -298,7 +308,9 @@ class RuntimeStateStore:
                 await r.expire(f"{OTP_ATTEMPT_PREFIX}{session_id}", 180)
             return count
         except Exception as e:
-            logger.warning("RuntimeStateStore.increment_otp_attempt failed for %s: %s", session_id, e)
+            logger.warning(
+                "RuntimeStateStore.increment_otp_attempt failed for %s: %s", session_id, e
+            )
             return 0
 
     # ── Cleanup ──────────────────────────────────────────────────────
@@ -319,7 +331,11 @@ class RuntimeStateStore:
             pipe.delete(*keys_to_delete)
             pipe.srem(ACTIVE_SESSIONS_SET, session_id)
             await pipe.execute()
-            logger.info("RuntimeStateStore.cleanup_session: %d keys deleted for %s", len(keys_to_delete), session_id)
+            logger.info(
+                "RuntimeStateStore.cleanup_session: %d keys deleted for %s",
+                len(keys_to_delete),
+                session_id,
+            )
         except Exception as e:
             logger.warning("RuntimeStateStore.cleanup_session failed for %s: %s", session_id, e)
 

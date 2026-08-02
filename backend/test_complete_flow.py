@@ -69,9 +69,9 @@ def test_complete_flow():
     print("   ✅ Faculty logged in successfully")
 
     # Start session with slot_id
-    session_headers = {"Content-Type": "application/json", "Authorization": f"Bearer {jwt_token}"}
+    _session_headers = {"Content-Type": "application/json", "Authorization": f"Bearer {jwt_token}"}
 
-    session_data = {"slot_id": "fac03_friday_0939"}
+    _session_data = {"slot_id": "fac03_friday_0939"}
 
     # Note: This requires Firebase Auth in production
     # For testing, we'll use the OTP we already created
@@ -105,7 +105,7 @@ def test_complete_flow():
         print(f"      Faculty: {init_result.get('faculty_name')}")
         print(f"      Access Token: {init_result.get('access_token')[:30]}...")
 
-        session_id = init_result.get("session_id")
+        session_id = init_result.get("session_id")  # noqa: F841
         session_secret = init_result.get("session_secret")
     else:
         print(f"   ❌ Failed: {init_response.text}")

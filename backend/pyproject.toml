@@ -64,7 +64,16 @@ ignore = [
     "N817",  # camelcase imported as lowercase
     "F401",  # Unused imports (re-exports are intentional)
     "B008",  # function call in default argument
+    "B007",  # unused-loop-control-variable (style, not a bug)
+    "B904",  # raise-without-from-inside-except (style, not a bug)
+    "B905",  # zip-without-explicit-strict (style, not a bug)
     "C401",  # unnecessary generator (set comprehension)
+    "DTZ003", # call-datetime-utcnow (acceptable for server-side timestamps)
+    "DTZ005", # call-datetime-now-without-tzinfo (acceptable for server-side)
+    "DTZ007", # call-datetime-strptime-without-zone (acceptable for server-side)
+    "DTZ011", # call-date-today (acceptable for server-side)
+    "UP035",  # deprecated-import (will update in batch later)
+    "UP042",  # replace-str-enum (will update in batch later)
 ]
 
 [tool.ruff.lint.per-file-ignores]

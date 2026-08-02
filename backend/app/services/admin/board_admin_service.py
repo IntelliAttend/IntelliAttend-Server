@@ -6,7 +6,7 @@ Manages board user records in PostgreSQL (User + BoardProfile).
 import logging
 import secrets
 import string
-from datetime import datetime, timezone
+from datetime import UTC, datetime, timezone
 from typing import Any
 
 import httpx
@@ -85,9 +85,7 @@ class BoardAdminService:
 
         # Self-test: verify the credentials work before returning them
         if not BoardAdminService._verify_firebase_credentials(email, temp_password):
-            logger.warning(
-                "Credential self-test failed for %s — retrying with new password", email
-            )
+            logger.warning("Credential self-test failed for %s — retrying with new password", email)
             temp_password = BoardAdminService._generate_temp_password()
             firebase_auth.update_user(fb_user.uid, password=temp_password)
             if not BoardAdminService._verify_firebase_credentials(email, temp_password):
@@ -100,7 +98,7 @@ class BoardAdminService:
                 )
 
         # Create User + BoardProfile in PostgreSQL
-        now = datetime.now(timezone.utc).replace(tzinfo=None)
+        now = datetime.now(UTC).replace(tzinfo=None)
         async with factory() as session:
             user = User(
                 id=board_id,
@@ -191,7 +189,9 @@ class BoardAdminService:
         """
         from app.core.config import settings
 
-        api_key = getattr(settings, "FIREBASE_WEB_API_KEY", "") or getattr(settings, "FIREBASE_API_KEY", "")
+        api_key = getattr(settings, "FIREBASE_WEB_API_KEY", "") or getattr(
+            settings, "FIREBASE_API_KEY", ""
+        )
         if not api_key:
             logger.warning("FIREBASE_WEB_API_KEY not configured — skipping credential self-test")
             return True
@@ -488,7 +488,7 @@ class BoardAdminService:
                     bp.room_id = room_id
                 if device_name is not None:
                     bp.device_name = device_name
-                bp.updated_at = datetime.now(timezone.utc).replace(tzinfo=None)
+                bp.updated_at = datetime.now(UTC).replace(tzinfo=None)
 
             await session.commit()
 
@@ -517,7 +517,7 @@ class BoardAdminService:
                 return False
 
             firebase_uid = user.firebase_uid
-            user.deleted_at = datetime.now(timezone.utc).replace(tzinfo=None)
+            user.deleted_at = datetime.now(UTC).replace(tzinfo=None)
             user.is_active = False
             user.auth_status = "disabled"
             user.firebase_uid = None
@@ -527,7 +527,7 @@ class BoardAdminService:
             bp = result.scalar_one_or_none()
             if bp:
                 bp.status = "deactivated"
-                bp.updated_at = datetime.now(timezone.utc).replace(tzinfo=None)
+                bp.updated_at = datetime.now(UTC).replace(tzinfo=None)
 
             await session.commit()
 
@@ -590,14 +590,14 @@ class BoardAdminService:
 
             # Clear registration status so board must re-register
             user.auth_status = "pending"
-            user.updated_at = datetime.now(timezone.utc).replace(tzinfo=None)
+            user.updated_at = datetime.now(UTC).replace(tzinfo=None)
 
             stmt = select(BoardProfile).where(BoardProfile.user_id == board_id)
             result = await session.execute(stmt)
             bp = result.scalar_one_or_none()
             if bp:
                 bp.status = "reset"
-                bp.updated_at = datetime.now(timezone.utc).replace(tzinfo=None)
+                bp.updated_at = datetime.now(UTC).replace(tzinfo=None)
 
             await session.commit()
 
@@ -622,14 +622,14 @@ class BoardAdminService:
 
             user.firebase_uid = None
             user.auth_status = "pending"
-            user.updated_at = datetime.now(timezone.utc).replace(tzinfo=None)
+            user.updated_at = datetime.now(UTC).replace(tzinfo=None)
 
             stmt = select(BoardProfile).where(BoardProfile.user_id == board_id)
             result = await session.execute(stmt)
             bp = result.scalar_one_or_none()
             if bp:
                 bp.status = "reset"
-                bp.updated_at = datetime.now(timezone.utc).replace(tzinfo=None)
+                bp.updated_at = datetime.now(UTC).replace(tzinfo=None)
 
             await session.commit()
 
@@ -638,6 +638,7 @@ class BoardAdminService:
         # Notify board via WebSocket
         try:
             from app.services.board.board_notification_service import BoardNotificationService
+
             await BoardNotificationService.send_to_board(
                 board_id=board_id,
                 notification_type="system",
@@ -678,7 +679,7 @@ class BoardAdminService:
                 session.add(bp)
             else:
                 bp.room_id = room_id
-                bp.updated_at = datetime.now(timezone.utc).replace(tzinfo=None)
+                bp.updated_at = datetime.now(UTC).replace(tzinfo=None)
 
             await session.commit()
 

@@ -8,8 +8,8 @@ from typing import Optional
 
 from sqlalchemy import select
 
-from app.core.database import get_session_factory
 from app.core import redis as redis_core
+from app.core.database import get_session_factory
 from app.models.board_config import BoardConfig
 
 logger = logging.getLogger(__name__)
@@ -27,7 +27,8 @@ def ensure_dirs() -> None:
     except PermissionError:
         logger.warning(
             "Cannot create %s or %s — bind-mounted dirs owned by different user",
-            UPDATE_DIR, STATIC_SMARTBOARD_DIR,
+            UPDATE_DIR,
+            STATIC_SMARTBOARD_DIR,
         )
 
 
@@ -36,7 +37,7 @@ ensure_dirs()
 
 class BoardUpdateService:
     @staticmethod
-    async def get_latest_manifest() -> Optional[dict]:
+    async def get_latest_manifest() -> dict | None:
         """Get the latest update manifest — DB is canonical, filesystem is fallback."""
         try:
             factory = get_session_factory()
@@ -59,7 +60,7 @@ class BoardUpdateService:
 
         if LATEST_JSON.exists():
             try:
-                with open(LATEST_JSON, "r") as f:
+                with open(LATEST_JSON) as f:
                     return json.load(f)
             except Exception as e:
                 logger.error("Failed to read update manifest: %s", e)
@@ -153,7 +154,7 @@ class BoardUpdateService:
         return manifest
 
     @staticmethod
-    async def get_update_file(filename: str) -> Optional[Path]:
+    async def get_update_file(filename: str) -> Path | None:
         """Get path to an uploaded installer file."""
         file_path = UPDATE_DIR / filename
         if file_path.exists():

@@ -22,8 +22,8 @@ logger = logging.getLogger(__name__)
 
 async def _validate_faculty_teaches_course(faculty_id: str, subject_code: str) -> bool:
     """Verify faculty is allocated to teach this course (via faculty_allocations or timetable_slots)."""
-    from app.models.faculty_allocation import FacultyAllocation
     from app.models.enrollment import TimetableSlot
+    from app.models.faculty_allocation import FacultyAllocation
 
     factory = get_session_factory()
     async with factory() as session:
@@ -56,8 +56,8 @@ async def _validate_faculty_teaches_course(faculty_id: str, subject_code: str) -
 
 async def _validate_faculty_teaches_section(faculty_id: str, section_id: str) -> bool:
     """Verify faculty is allocated to teach in this section (via faculty_allocations or timetable_slots)."""
-    from app.models.faculty_allocation import FacultyAllocation
     from app.models.enrollment import TimetableSlot
+    from app.models.faculty_allocation import FacultyAllocation
 
     factory = get_session_factory()
     async with factory() as session:
@@ -514,8 +514,9 @@ async def push_resource_to_current_smartboard(
 
     # Fallback: look up current timetable slot from DB
     if not room_id:
-        from app.models.enrollment import TimetableSlot
         from datetime import datetime as dt_type
+
+        from app.models.enrollment import TimetableSlot
 
         now = dt_type.utcnow()
         day_of_week = now.isoweekday()  # 1=Monday, 7=Sunday
@@ -662,8 +663,6 @@ async def hard_delete_resource(resource_id: str) -> dict[str, Any]:
     resource = await _get_resource_by_id(resource_id)
     if not resource:
         return {"success": False, "error": "RESOURCE_NOT_FOUND"}
-
-    from app.services.storage.r2_client import delete_from_r2
 
     if resource.storage_path:
         await delete_from_r2(resource.storage_path)

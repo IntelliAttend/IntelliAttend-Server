@@ -48,8 +48,8 @@ def _parse_time_to_minutes(time_val) -> int:
                 if meridian == "AM" and hour == 12:
                     hour = 0
             return hour * 60 + minute
-    except Exception:
-        pass
+    except Exception as e:
+        logger.warning("Failed to parse time value: %s", e)
     return 0
 
 
@@ -516,8 +516,8 @@ async def _build_state_response(session) -> dict:
             faculty_data = await get_cached_doc("faculties", faculty_id)
             if faculty_data:
                 faculty_name = faculty_data.get("name")
-        except Exception:
-            pass
+        except Exception as e:
+            logger.warning("Failed to fetch faculty info for %s: %s", faculty_id, e)
 
     websocket_token = None
     if session_id:
@@ -645,6 +645,4 @@ async def generate_rescue_seed(
 ):
     """Generate a rescue seed for faculty device recovery"""
     await _verify_session_ownership(session_id, current_user)
-    return await session_engine.generate_rescue_seed(
-        session_id, request.seed, request.device_info
-    )
+    return await session_engine.generate_rescue_seed(session_id, request.seed, request.device_info)

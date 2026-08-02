@@ -91,6 +91,7 @@ class AttendanceSubmitRequest(BaseModel):
 
 class OfflineAttendanceEntry(BaseModel):
     """Single attendance tap recorded while offline."""
+
     student_id: str
     status: str = "present"  # "present" or "absent"
     tapped_at_ms: int  # Board's local timestamp (Unix milliseconds)
@@ -98,6 +99,7 @@ class OfflineAttendanceEntry(BaseModel):
 
 class OfflineSyncRequest(BaseModel):
     """Batch of offline attendance entries to sync when connectivity returns."""
+
     session_id: str
     entries: list[OfflineAttendanceEntry]
     board_id: str | None = None  # Fallback if header not available
@@ -136,14 +138,14 @@ async def _log_heartbeat_to_db(
                 screen_state=screen_state,
                 uptime_seconds=uptime_seconds,
                 app_version=app_version,
-                last_heartbeat_at=datetime.now(timezone.utc),
+                last_heartbeat_at=datetime.now(UTC),
             )
             session.add(hb)
 
             stmt = select(BoardProfile).where(BoardProfile.user_id == board_id)
             bp = (await session.execute(stmt)).scalar_one_or_none()
             if bp:
-                bp.last_heartbeat_at = datetime.now(timezone.utc)
+                bp.last_heartbeat_at = datetime.now(UTC)
                 bp.app_version = app_version
                 bp.screen_state = screen_state
                 if system_metrics:
@@ -189,7 +191,7 @@ async def _log_drift_to_db(
                 app_version=app_version,
                 screen_state=screen_state,
                 drift_detected=drift_detected,
-                recorded_at=datetime.now(timezone.utc),
+                recorded_at=datetime.now(UTC),
             )
             session.add(log)
             await session.commit()
@@ -322,8 +324,8 @@ async def board_preflight(
                 "server_timestamp_ms": int(time.time() * 1000),
                 "session_id": session_id,
             }
-    except Exception:
-        pass
+    except Exception as e:
+        logger.warning("board_preflight precreated check failed: %s", e)
 
     return {
         "status": "armed",
@@ -420,8 +422,8 @@ async def board_heartbeat(
     session_context = None
     try:
         session_context = await runtime_state_store.get(f"board:session:{board_id}")
-    except Exception:
-        pass
+    except Exception as e:
+        logger.warning("board_heartbeat session context lookup failed: %s", e)
 
     config = None
     try:
@@ -519,7 +521,7 @@ async def _log_telemetry_to_db(
             stmt = select(BoardProfile).where(BoardProfile.user_id == board_id)
             bp = (await session.execute(stmt)).scalar_one_or_none()
             if bp:
-                bp.last_telemetry_at = datetime.now(timezone.utc)
+                bp.last_telemetry_at = datetime.now(UTC)
                 bp.app_version = app_version
                 if cpu_load_percent is not None:
                     bp.cpu_load_percent = cpu_load_percent
@@ -589,7 +591,7 @@ async def _log_update_to_db(
                 status=status,
                 stable_startups=stable_startups,
                 rollback_count=rollback_count,
-                recorded_at=datetime.now(timezone.utc),
+                recorded_at=datetime.now(UTC),
             )
             session.add(log)
             await session.commit()
@@ -640,7 +642,9 @@ async def get_hydration_version(current_user: UserProfile = Depends(role_checker
 
     version_info = await BoardHydrationService.get_hydration_version_info(room_id)
     if not version_info:
-        raise HTTPException(status_code=404, detail="No hydration version found. Call /hydration-package first.")
+        raise HTTPException(
+            status_code=404, detail="No hydration version found. Call /hydration-package first."
+        )
 
     return version_info
 
@@ -718,7 +722,7 @@ async def initiate_session(
         # Fetch student roster for the board's seat map
         roster = []
         try:
-            ctx = otp_result.context_ids if hasattr(otp_result, 'context_ids') else {}
+            ctx = otp_result.context_ids if hasattr(otp_result, "context_ids") else {}
             section_id = ctx.get("section_id") if ctx else None
             course_code = ctx.get("subject_id") if ctx else None
             if section_id and course_code:
@@ -802,9 +806,7 @@ async def sync_vault(
         )
         results = [{"student_id": sid, "status": "success"} for sid in present_ids]
     except Exception as e:
-        results = [
-            {"student_id": sid, "status": "failed", "error": str(e)} for sid in present_ids
-        ]
+        results = [{"student_id": sid, "status": "failed", "error": str(e)} for sid in present_ids]
 
     now = datetime.now(UTC)
     state_version = 0
@@ -812,8 +814,8 @@ async def sync_vault(
         session_obj = await session_engine.get_session(request.session_id)
         if session_obj:
             state_version = getattr(session_obj, "version", 0)
-    except Exception:
-        pass
+    except Exception as e:
+        logger.warning("sync_vault session version lookup failed: %s", e)
 
     return {
         "session_id": request.session_id,
@@ -921,29 +923,35 @@ async def offline_sync_attendance(
                 device_id=f"SMARTBOARD_OFFLINE_{board_id}",
             )
             if record_id:
-                results.append({
-                    "student_id": entry.student_id,
-                    "status": "synced",
-                    "server_status": entry.status,
-                })
+                results.append(
+                    {
+                        "student_id": entry.student_id,
+                        "status": "synced",
+                        "server_status": entry.status,
+                    }
+                )
                 if entry.status == "present":
                     synced_present += 1
                 else:
                     synced_absent += 1
             else:
                 # Record already existed (idempotent skip)
-                results.append({
-                    "student_id": entry.student_id,
-                    "status": "already_exists",
-                    "server_status": entry.status,
-                })
+                results.append(
+                    {
+                        "student_id": entry.student_id,
+                        "status": "already_exists",
+                        "server_status": entry.status,
+                    }
+                )
                 skipped += 1
         except Exception as e:
-            results.append({
-                "student_id": entry.student_id,
-                "status": "error",
-                "error": str(e),
-            })
+            results.append(
+                {
+                    "student_id": entry.student_id,
+                    "status": "error",
+                    "error": str(e),
+                }
+            )
 
     # 3. Broadcast events for synced students (so faculty phone updates)
     try:
@@ -953,16 +961,15 @@ async def offline_sync_attendance(
         )
         from app.services.system.websocket_manager import manager
 
-        synced_ids = [
-            r["student_id"] for r in results if r["status"] == "synced"
-        ]
+        synced_ids = [r["student_id"] for r in results if r["status"] == "synced"]
         for sid in synced_ids:
             try:
                 from app.repositories.user_repository import UserRepository
 
                 user = await UserRepository().get_by_id(sid)
                 name = user.name if user and hasattr(user, "name") else sid
-            except Exception:
+            except Exception as e:
+                logger.warning("offline_sync name resolution failed for %s: %s", sid, e)
                 name = sid
 
             payload = build_student_verified_payload(
@@ -1267,7 +1274,10 @@ async def get_latest_release():
     if not manifest:
         raise HTTPException(status_code=404, detail="No releases available")
 
-    base_url = os.environ.get("SERVER_PUBLIC_URL", settings.WS_BASE_URL.replace("wss://", "https://").replace("ws://", "http://"))
+    base_url = os.environ.get(
+        "SERVER_PUBLIC_URL",
+        settings.WS_BASE_URL.replace("wss://", "https://").replace("ws://", "http://"),
+    )
 
     # Derive tag from minimum_version
     minimum_version = manifest.get("minimum_version", "0.0.0")
@@ -1286,7 +1296,11 @@ async def get_latest_release():
     for search_dir in search_dirs:
         if os.path.exists(search_dir):
             installers = sorted(
-                [f for f in os.listdir(search_dir) if f.endswith(".exe") and f.startswith("IntelliAttendSmartBoard-")],
+                [
+                    f
+                    for f in os.listdir(search_dir)
+                    if f.endswith(".exe") and f.startswith("IntelliAttendSmartBoard-")
+                ],
                 key=lambda f: os.path.getmtime(os.path.join(search_dir, f)),
                 reverse=True,
             )
@@ -1339,7 +1353,11 @@ async def download_latest_installer():
     for search_dir in search_dirs:
         if os.path.exists(search_dir):
             installer_files = sorted(
-                [f for f in os.listdir(search_dir) if f.endswith(".exe") and f.startswith("IntelliAttendSmartBoard-")],
+                [
+                    f
+                    for f in os.listdir(search_dir)
+                    if f.endswith(".exe") and f.startswith("IntelliAttendSmartBoard-")
+                ],
                 key=lambda f: os.path.getmtime(os.path.join(search_dir, f)),
                 reverse=True,
             )

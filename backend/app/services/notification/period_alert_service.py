@@ -1,6 +1,6 @@
 import asyncio
 import logging
-from datetime import date, datetime, time, timezone
+from datetime import UTC, date, datetime, time, timezone
 from functools import partial
 from typing import Any
 from uuid import uuid4
@@ -52,7 +52,7 @@ class PeriodAlertService:
     async def _scan_upcoming_periods() -> None:
         today = date.today()
         day_of_week = today.weekday()
-        now_time = datetime.now(timezone.utc).time().replace(microsecond=0)
+        now_time = datetime.now(UTC).time().replace(microsecond=0)
 
         if day_of_week >= 5:
             return
@@ -116,7 +116,7 @@ class PeriodAlertService:
     async def _scan_late_starting_periods() -> None:
         today = date.today()
         day_of_week = today.weekday()
-        now_time = datetime.now(timezone.utc).time().replace(microsecond=0)
+        now_time = datetime.now(UTC).time().replace(microsecond=0)
 
         if day_of_week >= 5:
             return
@@ -360,12 +360,12 @@ class PeriodAlertService:
                     or "",
                     alert_type=alert_type,
                     trigger_minutes=trigger_minutes,
-                    sent_at=datetime.now(timezone.utc),
+                    sent_at=datetime.now(UTC),
                     delivery_status=delivery_status,
                     error_message=error_message,
                     session_exists=session_exists,
                     context_data=context_data,
-                    created_at=datetime.now(timezone.utc),
+                    created_at=datetime.now(UTC),
                 )
                 db_session.add(record)
                 await db_session.commit()

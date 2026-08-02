@@ -32,8 +32,8 @@ from firebase_admin import auth as firebase_auth
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 
-from app.core.database import get_db, get_session_factory
 from app.core import redis as redis_core
+from app.core.database import get_db, get_session_factory
 from app.models.user import User
 
 logger = logging.getLogger(__name__)

@@ -9,8 +9,8 @@ class UpdateManifestResponse(BaseModel):
     sha256: str
     force: bool = False
     rollout_percentage: int = 100
-    release_notes: Optional[str] = None
-    published_at: Optional[str] = None
+    release_notes: str | None = None
+    published_at: str | None = None
 
 
 class UpdateUploadResponse(BaseModel):

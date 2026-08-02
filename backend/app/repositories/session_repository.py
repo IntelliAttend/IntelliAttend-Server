@@ -3,7 +3,7 @@ Session Repository - Handles all session-related database operations
 """
 
 import logging
-from datetime import datetime, timezone
+from datetime import UTC, datetime, timezone
 from typing import Any
 
 from app.core.constants import SessionStatus
@@ -84,7 +84,7 @@ class SessionRepository(BaseRepository):
             stmt = (
                 sa_update(AttendanceSession)
                 .where(AttendanceSession.id == session_id)
-                .values(status=SessionStatus.CLOSED, ended_at=datetime.now(timezone.utc))
+                .values(status=SessionStatus.CLOSED, ended_at=datetime.now(UTC))
             )
             await session.execute(stmt)
             await session.commit()
@@ -139,5 +139,5 @@ class ActiveSessionRepository(BaseRepository):
 
     async def expire_session(self, session_id: str) -> None:
         await self.update(
-            session_id, {"status": SessionStatus.CLOSED, "endedAt": datetime.now(timezone.utc)}
+            session_id, {"status": SessionStatus.CLOSED, "endedAt": datetime.now(UTC)}
         )

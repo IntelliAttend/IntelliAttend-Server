@@ -16,9 +16,9 @@ from typing import Any
 
 from fastapi import HTTPException, status
 
+from app.core import redis as redis_core
 from app.core.constants import SessionStatus
 from app.core.database import get_session_factory
-from app.core import redis as redis_core
 from app.models.attendance_session import AttendanceSession
 from app.repositories.session_repository import SessionRepository
 
@@ -205,7 +205,8 @@ class SessionEngine:
                 return {
                     "session_id": existing["id"],
                     "otp": existing.get("otp"),
-                    "expires_at": expires_at or (now + timedelta(seconds=settings.OTP_EXPIRY_SECONDS)),
+                    "expires_at": expires_at
+                    or (now + timedelta(seconds=settings.OTP_EXPIRY_SECONDS)),
                     "current_time": now,
                     "seconds_remaining": seconds_remaining,
                     "classroom_id": existing.get("classroom_id"),
@@ -271,7 +272,9 @@ class SessionEngine:
                 students = await StudentService.get_students_by_section(section_id)
                 expected_count = len(students)
 
-            faculty_name = faculty_profile.get("name", faculty_id) if faculty_profile else faculty_id
+            faculty_name = (
+                faculty_profile.get("name", faculty_id) if faculty_profile else faculty_id
+            )
 
             await ActiveSessionsService.create_active_session(
                 session_id=session_id,
@@ -307,7 +310,9 @@ class SessionEngine:
             "expires_at": expires_at,
             "seconds_remaining": settings.OTP_EXPIRY_SECONDS,
             "classroom_id": classroom_id,
-            "faculty_name": faculty_profile.get("name", faculty_id) if faculty_profile else faculty_id,
+            "faculty_name": faculty_profile.get("name", faculty_id)
+            if faculty_profile
+            else faculty_id,
             "course_name": course_id,
         }
 
@@ -351,7 +356,9 @@ class SessionEngine:
                 },
             )
         except Exception as e:
-            logger.warning("SessionManager: failed to update Redis section state for %s: %s", session_id, e)
+            logger.warning(
+                "SessionManager: failed to update Redis section state for %s: %s", session_id, e
+            )
 
         logger.info(
             "SessionManager: transitioned session %s → %s (v=%d)",
@@ -410,7 +417,11 @@ class SessionEngine:
             from app.services.attendance.summary_service import AttendanceSummaryService
 
             updated = await AttendanceSummaryService.recompute_for_session(session_id)
-            logger.info("SessionManager: recomputed summary for %d students (session=%s)", updated, session_id)
+            logger.info(
+                "SessionManager: recomputed summary for %d students (session=%s)",
+                updated,
+                session_id,
+            )
         except Exception as e:
             logger.warning("SessionManager: summary recomputation failed for %s: %s", session_id, e)
 
@@ -445,7 +456,9 @@ class SessionEngine:
                         await self.end_session(session.id, force=True)
                         closed_count += 1
                     except Exception as e:
-                        logger.warning("SessionManager: failed to close session %s: %s", session.id, e)
+                        logger.warning(
+                            "SessionManager: failed to close session %s: %s", session.id, e
+                        )
         except Exception as e:
             logger.error("SessionManager: expire_stale_sessions failed: %s", e)
 
@@ -556,8 +569,10 @@ class SessionEngine:
 
                 factory = get_session_factory()
                 async with factory() as db:
-                    stmt = select(func.count()).select_from(Enrollment).where(
-                        Enrollment.section_id == section_id
+                    stmt = (
+                        select(func.count())
+                        .select_from(Enrollment)
+                        .where(Enrollment.section_id == section_id)
                     )
                     result = await db.execute(stmt)
                     roster_count = result.scalar() or 0
@@ -566,7 +581,6 @@ class SessionEngine:
 
         await asyncio.gather(_fetch_subject(), _fetch_faculty(), _fetch_roster())
         return course_name, faculty_name, roster_count
-
 
     async def get_active_sessions(self) -> list[dict]:
         """Get all active sessions. Used by faculty/admin dashboard."""
@@ -636,9 +650,7 @@ class SessionEngine:
             },
         }
 
-    async def verify_otp_and_mark_faculty(
-        self, otp: str, board_mac: str | None = None
-    ) -> dict:
+    async def verify_otp_and_mark_faculty(self, otp: str, board_mac: str | None = None) -> dict:
         """Verify OTP, mark faculty attendance, and trigger SmartBoard ignition.
 
         Requires hardware signature for Zero-Trust ignition.
@@ -701,10 +713,13 @@ class SessionEngine:
                 )
 
         # 3. Mark faculty as present
-        await self._repo.update(session_id, {
-            "smartboard_linked": True,
-            "linked_board_mac": board_mac,
-        })
+        await self._repo.update(
+            session_id,
+            {
+                "smartboard_linked": True,
+                "linked_board_mac": board_mac,
+            },
+        )
 
         # 4. Transition session to ACTIVE
         await self.transition(session_id, SessionStatus.ACTIVE)

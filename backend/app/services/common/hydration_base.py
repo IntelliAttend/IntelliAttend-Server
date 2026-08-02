@@ -4,8 +4,8 @@ import logging
 import time
 from typing import Any
 
-from app.core.database import get_session_factory
 from app.core import redis as redis_core
+from app.core.database import get_session_factory
 
 logger = logging.getLogger(__name__)
 
@@ -47,7 +47,9 @@ async def set_cache(key: str, data: dict, ttl: int = HYDRATION_CACHE_TTL) -> Non
     if not redis_core.redis_client:
         return
     try:
-        await redis_core.redis_client.setex(f"{CACHE_PREFIX}{key}", ttl, json.dumps(data, default=str))
+        await redis_core.redis_client.setex(
+            f"{CACHE_PREFIX}{key}", ttl, json.dumps(data, default=str)
+        )
     except Exception as e:
         logger.warning("Redis cache write error: %s", e)
 
@@ -78,7 +80,9 @@ async def set_hydration_version(room_id: str, version_data: dict) -> None:
     if not redis_core.redis_client:
         return
     try:
-        await redis_core.redis_client.set(f"{VERSION_PREFIX}{room_id}", json.dumps(version_data, default=str))
+        await redis_core.redis_client.set(
+            f"{VERSION_PREFIX}{room_id}", json.dumps(version_data, default=str)
+        )
     except Exception as e:
         logger.warning("Hydration version write error: %s", e)
 

@@ -3,15 +3,18 @@ OTP Repository — one-time password verification records.
 """
 
 import hashlib
+import logging
 import secrets
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta, timezone
 from typing import Any
 
 from sqlalchemy import select, text
 
-from app.core.database import get_session_factory
 from app.core import redis as redis_core
+from app.core.database import get_session_factory
 from app.repositories.base_repository import BaseRepository
+
+logger = logging.getLogger(__name__)
 
 OTP_TTL_SECONDS = 300  # 5 minutes
 OTP_MAX_ATTEMPTS = 5  # lockout after 5 failed attempts
@@ -53,14 +56,14 @@ class OTPVerification:
             return
         try:
             await redis_core.redis_client.delete(f"{ATTEMPT_KEY_PREFIX}{user_id}")
-        except Exception:
-            pass
+        except Exception as e:
+            logger.warning("Failed to clear OTP attempt counter for %s: %s", user_id, e)
 
     async def generate_and_store(self, user_id: str) -> str:
         """Generate a 6-digit OTP, store its SHA-256 hash, return the plaintext OTP."""
         otp = "".join(str(secrets.randbelow(10)) for _ in range(6))
         otp_hash = hashlib.sha256(otp.encode()).hexdigest()
-        expires_at = datetime.now(timezone.utc) + timedelta(seconds=OTP_TTL_SECONDS)
+        expires_at = datetime.now(UTC) + timedelta(seconds=OTP_TTL_SECONDS)
 
         async with self.session_factory() as session:
             await session.execute(

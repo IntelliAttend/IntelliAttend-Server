@@ -107,12 +107,17 @@ async def lifespan(app: FastAPI):
         from app.services.notification.period_alert_service import PeriodAlertService
 
         supervisor.register(
-            "period_alert", PeriodAlertService.run_periodic_check, interval=60, owner="NotificationService"
+            "period_alert",
+            PeriodAlertService.run_periodic_check,
+            interval=60,
+            owner="NotificationService",
         )
     except Exception as e:
         logger.warning("Period alert service not available: %s", e)
 
-    supervisor.register("metrics_sampler", sample_system_metrics, interval=15, owner="Observability")
+    supervisor.register(
+        "metrics_sampler", sample_system_metrics, interval=15, owner="Observability"
+    )
 
     await supervisor.start_all()
 
@@ -216,7 +221,7 @@ class ServiceUnavailableMiddleware(BaseHTTPMiddleware):
     async def dispatch(self, request: Request, call_next):
         try:
             return await call_next(request)
-        except (ConnectionError, TimeoutError, asyncio.TimeoutError, OSError) as exc:
+        except (ConnectionError, TimeoutError, OSError) as exc:
             logger.error("Service unavailable — dependency error: %s", exc)
             return JSONResponse(
                 status_code=status.HTTP_503_SERVICE_UNAVAILABLE,

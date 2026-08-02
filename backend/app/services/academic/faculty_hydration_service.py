@@ -1,5 +1,5 @@
 import logging
-from datetime import datetime, timezone
+from datetime import UTC, datetime, timezone
 from typing import Any
 
 from sqlalchemy import select, tuple_
@@ -55,7 +55,7 @@ class FacultyHydrationService:
             "schedule_list": schedule_list,
             "rosters": rosters,
             "adhoc_sessions": [],
-            "current_server_time": datetime.now(timezone.utc).isoformat(),
+            "current_server_time": datetime.now(UTC).isoformat(),
             "timezone": "Asia/Kolkata",
         }
 

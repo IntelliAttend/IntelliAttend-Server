@@ -35,7 +35,7 @@ async def scan_bytes(data: bytes) -> tuple[bool, str]:
                 sock.sendall((0).to_bytes(4, byteorder="big"))
                 response = sock.recv(4096).decode("utf-8", errors="replace").strip()
                 return response
-            except socket.timeout:
+            except TimeoutError:
                 return "ERROR: ClamAV connection timed out"
             except ConnectionRefusedError:
                 return "ERROR: ClamAV connection refused"

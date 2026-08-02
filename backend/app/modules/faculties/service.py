@@ -1,7 +1,7 @@
 import logging
 import secrets
 import string
-from datetime import datetime, timezone
+from datetime import UTC, datetime, timezone
 
 from firebase_admin import auth as firebase_auth
 from sqlalchemy import select
@@ -106,7 +106,7 @@ class FacultyService:
     @staticmethod
     async def create_faculty(data: dict) -> dict:
         factory = get_session_factory()
-        now = datetime.now(timezone.utc).replace(tzinfo=None)
+        now = datetime.now(UTC).replace(tzinfo=None)
 
         async with factory() as session:
             existing = await session.execute(select(User).where(User.email == data["email"]))
@@ -236,12 +236,12 @@ class FacultyService:
                 raise ValueError("FACULTY_NOT_FOUND")
 
             user.is_active = False
-            user.deleted_at = datetime.now(timezone.utc).replace(tzinfo=None)
+            user.deleted_at = datetime.now(UTC).replace(tzinfo=None)
 
             fp_stmt = select(FacultyProfile).where(FacultyProfile.user_id == faculty_id)
             fp = (await session.execute(fp_stmt)).scalar_one_or_none()
             if fp:
-                fp.deleted_at = datetime.now(timezone.utc).replace(tzinfo=None)
+                fp.deleted_at = datetime.now(UTC).replace(tzinfo=None)
 
             await session.commit()
 

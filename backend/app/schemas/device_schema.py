@@ -7,16 +7,16 @@ from pydantic import BaseModel, Field
 class DeviceLoginResponse(BaseModel):
     is_registered: bool
     smart_board_id: str
-    classroom_id: Optional[str] = None
-    verification_token: Optional[str] = None
-    message: Optional[str] = None
+    classroom_id: str | None = None
+    verification_token: str | None = None
+    message: str | None = None
 
 
 class DeviceRegisterCompleteRequest(BaseModel):
     smart_board_id: str
     hardware_id: str = Field(..., description="Hashed hardware ID (e.g., BIOS serial hash)")
     verification_token: str = Field(..., description="Token received from ignition login")
-    metadata: Optional[dict] = Field(
+    metadata: dict | None = Field(
         None,
         description="Comprehensive hardware specs: brand, model, OS, storage, RAM, CPU, screen, firmware, app_version, network, storage_type",
     )
@@ -40,10 +40,10 @@ class DeviceHeartbeatRequest(BaseModel):
 
 class DeviceRegistration(BaseModel):
     smart_board_id: str
-    hardware_id: Optional[str] = None
+    hardware_id: str | None = None
     room_name: str
     building: str
     department: str
     status: str
     is_registered: bool = False
-    registered_at: Optional[datetime] = None
+    registered_at: datetime | None = None

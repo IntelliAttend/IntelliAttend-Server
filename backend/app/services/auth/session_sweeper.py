@@ -55,7 +55,9 @@ class SessionSweeper:
             logger.warning("SessionSweeper skipped — Redis unavailable")
             return
 
-        locked = await redis_core.redis_client.set(SWEEPER_LOCK_KEY, "1", nx=True, ex=SWEEPER_LOCK_TTL)
+        locked = await redis_core.redis_client.set(
+            SWEEPER_LOCK_KEY, "1", nx=True, ex=SWEEPER_LOCK_TTL
+        )
         if not locked:
             logger.debug("SessionSweeper lock held by another instance")
             return
@@ -73,8 +75,8 @@ class SessionSweeper:
             if redis_core.redis_client:
                 try:
                     await redis_core.redis_client.delete(SWEEPER_LOCK_KEY)
-                except Exception:
-                    pass
+                except Exception as e:
+                    logger.warning("Failed to release sweeper lock: %s", e)
 
     @staticmethod
     async def _get_timestamp_field(data: dict) -> datetime | None:

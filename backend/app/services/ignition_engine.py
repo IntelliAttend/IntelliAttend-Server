@@ -161,12 +161,18 @@ class IgnitionEngine:
 
             _factory = _gf()
             async with _factory() as _db:
-                _sec = (await _db.execute(_sel(_Section).where(_Section.id == section_id))).scalar_one_or_none()
+                _sec = (
+                    await _db.execute(_sel(_Section).where(_Section.id == section_id))
+                ).scalar_one_or_none()
                 if _sec:
                     academic_year = _sec.academic_year
                     semester = _sec.semester
         except Exception as _e:
-            logger.warning("OtpService: failed to resolve academic_year/semester for section=%s: %s", section_id, _e)
+            logger.warning(
+                "OtpService: failed to resolve academic_year/semester for section=%s: %s",
+                section_id,
+                _e,
+            )
 
         # Create session in PostgreSQL
         await session_engine.create_session(
@@ -183,17 +189,19 @@ class IgnitionEngine:
         await session_engine.transition(session_id, SessionStatus.IGNITING)
 
         # Background: hydrate Thundering Bird with metadata
-        asyncio.create_task(self._background_hydrate(
-            session_id=session_id,
-            smartboard_id=smartboard_id,
-            classroom_id=classroom_id,
-            section_id=section_id,
-            faculty_id=faculty_id,
-            subject_id=subject_id,
-            precreated_geofence=precreated_geofence,
-            academic_year=academic_year,
-            semester=semester,
-        ))
+        asyncio.create_task(
+            self._background_hydrate(
+                session_id=session_id,
+                smartboard_id=smartboard_id,
+                classroom_id=classroom_id,
+                section_id=section_id,
+                faculty_id=faculty_id,
+                subject_id=subject_id,
+                precreated_geofence=precreated_geofence,
+                academic_year=academic_year,
+                semester=semester,
+            )
+        )
 
         logger.info(
             "OtpService: ignition requested session=%s board=%s faculty=%s TTL=%ds",
@@ -228,13 +236,19 @@ class IgnitionEngine:
         if not r:
             raise HTTPException(
                 status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-                detail={"error_code": "CACHE_UNAVAILABLE", "message": "Session cache is not available."},
+                detail={
+                    "error_code": "CACHE_UNAVAILABLE",
+                    "message": "Session cache is not available.",
+                },
             )
 
         if not board_id:
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
-                detail={"error_code": "MISSING_BOARD_ID", "message": "X-Board-ID header is required."},
+                detail={
+                    "error_code": "MISSING_BOARD_ID",
+                    "message": "X-Board-ID header is required.",
+                },
             )
 
         # Lookup OTP → session_id
@@ -242,7 +256,10 @@ class IgnitionEngine:
         if not session_id:
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
-                detail={"error_code": "OTP_INVALID_OR_EXPIRED", "message": "Invalid OTP. Ask the faculty to start a new session."},
+                detail={
+                    "error_code": "OTP_INVALID_OR_EXPIRED",
+                    "message": "Invalid OTP. Ask the faculty to start a new session.",
+                },
             )
 
         # Get auth payload
@@ -251,7 +268,10 @@ class IgnitionEngine:
             await runtime_state_store.delete_otp_auth(session_id, otp)
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
-                detail={"error_code": "SESSION_EXPIRED", "message": "Session expired. Ask the faculty to start a new session."},
+                detail={
+                    "error_code": "SESSION_EXPIRED",
+                    "message": "Session expired. Ask the faculty to start a new session.",
+                },
             )
 
         hw_id = hardware_id or board_id
@@ -264,13 +284,23 @@ class IgnitionEngine:
         stored_hash = auth_payload.get("otp_hash")
         if not stored_hash or stored_hash != hashlib.sha256(otp.encode()).hexdigest():
             attempt_count = await runtime_state_store.increment_otp_attempt(session_id)
-            logger.warning("OtpService: OTP mismatch session=%s board=%s attempt=%d/%d", session_id, board_id, attempt_count, OTP_MAX_ATTEMPTS)
+            logger.warning(
+                "OtpService: OTP mismatch session=%s board=%s attempt=%d/%d",
+                session_id,
+                board_id,
+                attempt_count,
+                OTP_MAX_ATTEMPTS,
+            )
 
             if attempt_count >= OTP_MAX_ATTEMPTS:
                 await runtime_state_store.delete_otp_auth(session_id, otp)
                 raise HTTPException(
                     status_code=status.HTTP_401_UNAUTHORIZED,
-                    detail={"error_code": "OTP_EXHAUSTED", "message": "Maximum OTP attempts exceeded.", "retries_remaining": 0},
+                    detail={
+                        "error_code": "OTP_EXHAUSTED",
+                        "message": "Maximum OTP attempts exceeded.",
+                        "retries_remaining": 0,
+                    },
                 )
 
             raise HTTPException(
@@ -287,7 +317,10 @@ class IgnitionEngine:
         if expected_board and expected_board != board_id:
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
-                detail={"error_code": "BOARD_MISMATCH", "message": "This SmartBoard is not bound to the classroom for this session."},
+                detail={
+                    "error_code": "BOARD_MISMATCH",
+                    "message": "This SmartBoard is not bound to the classroom for this session.",
+                },
             )
 
         # Delete OTP keys (one-time use)
@@ -297,13 +330,16 @@ class IgnitionEngine:
         await session_engine.transition(session_id, SessionStatus.ACTIVE)
 
         # Update Redis session state
-        await runtime_state_store.update_session_fields(session_id, {
-            "status": SessionStatus.ACTIVE,
-            "smart_board_id": board_id,
-            "board_connected": "1",
-            "hardware_id": hw_id,
-            "activated_at": str(datetime.now(UTC).timestamp()),
-        })
+        await runtime_state_store.update_session_fields(
+            session_id,
+            {
+                "status": SessionStatus.ACTIVE,
+                "smart_board_id": board_id,
+                "board_connected": "1",
+                "hardware_id": hw_id,
+                "activated_at": str(datetime.now(UTC).timestamp()),
+            },
+        )
 
         # Set board binding
         await runtime_state_store.set_board_binding(board_id, session_id)
@@ -319,31 +355,40 @@ class IgnitionEngine:
             if r:
                 await r.publish(
                     "student:events",
-                    json.dumps({
-                        "event": "session_activated",
-                        "session_id": session_id,
-                        "section_id": section_id,
-                        "status": SessionStatus.ACTIVE,
-                        "subject_id": subject_id,
-                        "timestamp": datetime.now(UTC).isoformat(),
-                    }),
+                    json.dumps(
+                        {
+                            "event": "session_activated",
+                            "session_id": session_id,
+                            "section_id": section_id,
+                            "status": SessionStatus.ACTIVE,
+                            "subject_id": subject_id,
+                            "timestamp": datetime.now(UTC).isoformat(),
+                        }
+                    ),
                 )
         except Exception as pub_err:
             logger.warning("OtpService: Redis publish failed: %s", pub_err)
 
         # Background post-activation tasks
-        asyncio.create_task(self._background_post_activation(
-            session_id=session_id,
-            faculty_id=faculty_id,
-            classroom_id=classroom_id,
-            board_id=board_id,
-            section_id=section_id,
-            hw_id=hw_id,
-        ))
+        asyncio.create_task(
+            self._background_post_activation(
+                session_id=session_id,
+                faculty_id=faculty_id,
+                classroom_id=classroom_id,
+                board_id=board_id,
+                section_id=section_id,
+                hw_id=hw_id,
+            )
+        )
 
         # Generate access token
         access_token = create_access_token(
-            data={"sub": session_id, "role": "smartboard", "room_id": classroom_id, "type": "smartboard_access"},
+            data={
+                "sub": session_id,
+                "role": "smartboard",
+                "room_id": classroom_id,
+                "type": "smartboard_access",
+            },
             expires_delta=timedelta(hours=settings.BOARD_TOKEN_EXPIRY_HOURS),
         )
         ws_url = f"{settings.WS_BASE_URL}/ws?session_id={session_id}"
@@ -404,6 +449,7 @@ class IgnitionEngine:
             if not geofence:
                 try:
                     from app.core.geofence import fetch_room_geofence
+
                     geofence = await fetch_room_geofence(classroom_id)
                 except Exception:
                     geofence = {"lat": None, "lng": None, "radius": 200}
@@ -426,11 +472,13 @@ class IgnitionEngine:
                 "semester": semester or "",
             }
             if geofence and geofence.get("lat") is not None:
-                state["geofence"] = json.dumps({
-                    "lat": geofence["lat"],
-                    "lng": geofence["lng"],
-                    "radius_meters": geofence["radius"],
-                })
+                state["geofence"] = json.dumps(
+                    {
+                        "lat": geofence["lat"],
+                        "lng": geofence["lng"],
+                        "radius_meters": geofence["radius"],
+                    }
+                )
 
             await runtime_state_store.set_session_state(session_id, state)
         except Exception as e:
@@ -450,35 +498,48 @@ class IgnitionEngine:
             from app.services.runtime_state_store import runtime_state_store
 
             # Mark faculty present
-            await runtime_state_store.update_session_fields(session_id, {
-                "faculty_present_at": datetime.now(UTC).isoformat(),
-            })
+            await runtime_state_store.update_session_fields(
+                session_id,
+                {
+                    "faculty_present_at": datetime.now(UTC).isoformat(),
+                },
+            )
 
             # Broadcast events
             from app.services.system.websocket_manager import manager
 
-            await manager.broadcast_to_attendance(session_id, {
-                "event": "session_activated",
-                "session_id": session_id,
-                "status": SessionStatus.ACTIVE,
-                "timestamp": datetime.now(UTC).isoformat(),
-            })
+            await manager.broadcast_to_attendance(
+                session_id,
+                {
+                    "event": "session_activated",
+                    "session_id": session_id,
+                    "status": SessionStatus.ACTIVE,
+                    "timestamp": datetime.now(UTC).isoformat(),
+                },
+            )
 
-            await manager.broadcast_to_faculty(faculty_id, {
-                "event": "session_activated",
-                "session_id": session_id,
-                "status": SessionStatus.ACTIVE,
-                "timestamp": datetime.now(UTC).isoformat(),
-            })
+            await manager.broadcast_to_faculty(
+                faculty_id,
+                {
+                    "event": "session_activated",
+                    "session_id": session_id,
+                    "status": SessionStatus.ACTIVE,
+                    "timestamp": datetime.now(UTC).isoformat(),
+                },
+            )
 
-            await manager.broadcast_to_board(board_id, {
-                "event": "session_activated",
-                "session_id": session_id,
-                "status": SessionStatus.ACTIVE,
-                "timestamp": datetime.now(UTC).isoformat(),
-            })
+            await manager.broadcast_to_board(
+                board_id,
+                {
+                    "event": "session_activated",
+                    "session_id": session_id,
+                    "status": SessionStatus.ACTIVE,
+                    "timestamp": datetime.now(UTC).isoformat(),
+                },
+            )
 
             from app.services.system.broadcast_helper import build_section_event
+
             section_payload = build_section_event("attendance_open", expires_in=120)
             await manager.broadcast_to_section(section_id, section_payload)
 

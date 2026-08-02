@@ -167,8 +167,8 @@ class BoardMarkService:
                         resolved_names[sid] = user.name if hasattr(user, "name") else sid
                 except Exception:
                     resolved_names[sid] = sid
-        except Exception:
-            pass
+        except Exception as e:
+            logger.warning("Failed to resolve student names for broadcast: %s", e)
 
         # Broadcast student_verified for each present student
         for sid in present_student_ids:

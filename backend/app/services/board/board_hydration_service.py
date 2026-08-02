@@ -2,7 +2,7 @@ import asyncio
 import logging
 import re
 import uuid
-from datetime import datetime, timezone
+from datetime import UTC, datetime, timezone
 from typing import Any
 
 from sqlalchemy import select, tuple_
@@ -15,8 +15,8 @@ from app.models.institution import Institution
 from app.models.student_profile import StudentProfile
 from app.models.user import User
 from app.services.common.hydration_base import (
-    compute_manifest_hash,
     compute_hydration_version,
+    compute_manifest_hash,
     get_cached,
     get_hydration_version,
     get_session,
@@ -73,9 +73,11 @@ class BoardHydrationService:
         acquired = False
         if redis_core.redis_client:
             try:
-                acquired = await redis_core.redis_client.set(lock_key, lock_id, nx=True, ex=LOCK_TTL_SECONDS)
-            except Exception:
-                pass
+                acquired = await redis_core.redis_client.set(
+                    lock_key, lock_id, nx=True, ex=LOCK_TTL_SECONDS
+                )
+            except Exception as e:
+                logger.warning("Failed to acquire hydration lock for %s: %s", cache_key, e)
 
         if not acquired and redis_core.redis_client:
             # Another request holds the lock — wait briefly for it to populate cache
@@ -90,9 +92,7 @@ class BoardHydrationService:
             profile = await BoardHydrationService._get_profile(board_user_id, room_id)
             schedule = await BoardHydrationService._get_schedule(room_id)
             schedule_list = BoardHydrationService._build_schedule_flat_list(schedule)
-            rosters, section_meta = await BoardHydrationService._get_rosters(
-                schedule_list
-            )
+            rosters, section_meta = await BoardHydrationService._get_rosters(schedule_list)
 
             payload: dict[str, Any] = {
                 "profile": profile,
@@ -101,7 +101,7 @@ class BoardHydrationService:
                 "rosters": rosters,
                 "sections": section_meta,
                 "slot_definitions": {},
-                "current_server_time": datetime.now(timezone.utc).isoformat(),
+                "current_server_time": datetime.now(UTC).isoformat(),
                 "timezone": "Asia/Kolkata",
             }
 
@@ -114,8 +114,8 @@ class BoardHydrationService:
             if acquired and redis_core.redis_client:
                 try:
                     await redis_core.redis_client.delete(lock_key)
-                except Exception:
-                    pass
+                except Exception as e:
+                    logger.warning("Failed to release hydration lock for %s: %s", cache_key, e)
 
         return payload
 
@@ -282,9 +282,7 @@ class BoardHydrationService:
         return flat
 
     @staticmethod
-    async def _ensure_section_enrollments(
-        session: Any, pairs_list: list[tuple[str, str]]
-    ) -> None:
+    async def _ensure_section_enrollments(session: Any, pairs_list: list[tuple[str, str]]) -> None:
         """Auto-enroll students who are in a section's student_profiles but
         missing from the enrollments table for courses in the timetable.
 
@@ -366,9 +364,7 @@ class BoardHydrationService:
             if not year_sem:
                 # Fallback: derive from section table
                 sec_result = await session.execute(
-                    sa_text(
-                        "SELECT academic_year, semester FROM sections WHERE id = :sid"
-                    ),
+                    sa_text("SELECT academic_year, semester FROM sections WHERE id = :sid"),
                     {"sid": section_id},
                 )
                 sec_row = sec_result.first()
@@ -432,21 +428,16 @@ class BoardHydrationService:
             # Auto-enroll: ensure every student in the section has enrollments
             # for all courses in the timetable. This handles students added to
             # a section after the initial enrollment import.
-            await BoardHydrationService._ensure_section_enrollments(
-                session, pairs_list
-            )
+            await BoardHydrationService._ensure_section_enrollments(session, pairs_list)
 
             # Fetch section metadata for all sections in the schedule
             section_ids = {sid for sid, _ in pairs_list}
-            sec_stmt = (
-                select(
-                    Section.id,
-                    Section.name,
-                    Section.academic_year,
-                    Section.semester,
-                )
-                .where(Section.id.in_(section_ids))
-            )
+            sec_stmt = select(
+                Section.id,
+                Section.name,
+                Section.academic_year,
+                Section.semester,
+            ).where(Section.id.in_(section_ids))
             sec_result = await session.execute(sec_stmt)
             for sec_row in sec_result.all():
                 sid, name, year, sem = sec_row
@@ -473,9 +464,7 @@ class BoardHydrationService:
                 .join(Section, StudentProfile.section_id == Section.id)
                 .where(
                     Enrollment.status == "active",
-                    tuple_(
-                        StudentProfile.section_id, Enrollment.course_code
-                    ).in_(pairs_list),
+                    tuple_(StudentProfile.section_id, Enrollment.course_code).in_(pairs_list),
                 )
                 .order_by(User.name)
             )
@@ -493,9 +482,7 @@ class BoardHydrationService:
                         "section_id": row.section_id,
                         "section_name": row.section_name,
                         "academic_year": row.academic_year,
-                        "year_group": section_meta.get(
-                            row.section_id, {}
-                        ).get("year_group"),
+                        "year_group": section_meta.get(row.section_id, {}).get("year_group"),
                     }
                 )
 
@@ -556,14 +543,14 @@ class BoardHydrationService:
         version_data = {
             "version": version_info,
             "checksum": checksum,
-            "generated_at": datetime.now(timezone.utc).isoformat(),
+            "generated_at": datetime.now(UTC).isoformat(),
             "room_id": room_id,
         }
         await set_hydration_version(room_id, version_data)
 
         return {
             "version": version_info,
-            "generated_at": datetime.now(timezone.utc).isoformat(),
+            "generated_at": datetime.now(UTC).isoformat(),
             "checksum": checksum,
             "board_id": board_user_id,
             "room_id": room_id,
@@ -572,6 +559,6 @@ class BoardHydrationService:
             "rosters": rosters,
             "sections": section_meta,
             "slot_definitions": {},
-            "current_server_time": datetime.now(timezone.utc).isoformat(),
+            "current_server_time": datetime.now(UTC).isoformat(),
             "timezone": "Asia/Kolkata",
         }

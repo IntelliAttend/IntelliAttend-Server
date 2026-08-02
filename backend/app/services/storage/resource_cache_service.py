@@ -1,9 +1,10 @@
 import json
 import logging
+from datetime import UTC
 from datetime import date as DateType
 
-from app.core.config import settings
 from app.core import redis as redis_core
+from app.core.config import settings
 
 logger = logging.getLogger(__name__)
 
@@ -51,7 +52,7 @@ async def invalidate_resource_cache(target_date: DateType | None = None) -> None
         else:
             from datetime import datetime, timezone
 
-            today = datetime.now(timezone.utc).date()
+            today = datetime.now(UTC).date()
             await redis_core.redis_client.delete(_key(today.isoformat()))
             logger.info("Invalidated today's resource cache")
     except Exception as e:

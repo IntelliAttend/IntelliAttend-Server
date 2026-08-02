@@ -1,5 +1,6 @@
-from pydantic import BaseModel, Field
 from typing import Optional
+
+from pydantic import BaseModel, Field
 
 
 class AllocationCreate(BaseModel):
@@ -25,26 +26,26 @@ class AllocationBulkCreate(BaseModel):
 
 
 class AllocationUpdate(BaseModel):
-    faculty_id: Optional[str] = None
-    is_primary: Optional[bool] = None
-    is_active: Optional[bool] = None
+    faculty_id: str | None = None
+    is_primary: bool | None = None
+    is_active: bool | None = None
 
 
 class AllocationResponse(BaseModel):
     id: str
     institution_id: str
     faculty_id: str
-    faculty_name: Optional[str] = None
-    faculty_email: Optional[str] = None
+    faculty_name: str | None = None
+    faculty_email: str | None = None
     course_code: str
-    course_name: Optional[str] = None
+    course_name: str | None = None
     section_id: str
-    section_name: Optional[str] = None
+    section_name: str | None = None
     academic_year: str
     semester: int
     regulation_id: str
-    regulation_code: Optional[str] = None
+    regulation_code: str | None = None
     is_primary: bool
     is_active: bool
-    created_at: Optional[str] = None
-    updated_at: Optional[str] = None
+    created_at: str | None = None
+    updated_at: str | None = None

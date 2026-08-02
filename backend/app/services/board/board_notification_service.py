@@ -122,8 +122,10 @@ class BoardNotificationService:
                 if redis_client:
                     presence = await redis_client.get(f"presence:board:{data.smart_board_id}")
                     ws_delivered = presence is not None
-            except Exception:
-                pass
+            except Exception as e:
+                logger.warning(
+                    "Failed to check Redis presence for board=%s: %s", data.smart_board_id, e
+                )
 
         logger.info(
             "Board notification %s stored for board=%s (priority=%s display_mode=%s ws_delivered=%s local=%s)",

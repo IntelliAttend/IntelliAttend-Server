@@ -15,16 +15,6 @@ from app.models.enrollment import Enrollment, TimetableSlot
 from app.models.faculty_allocation import FacultyAllocation
 from app.models.faculty_period_alert import FacultyPeriodAlert
 from app.models.faculty_profile import FacultyProfile
-from app.models.resource import Resource
-from app.models.syllabus import (
-    Regulation,
-    SubjectSyllabus,
-    SyllabusUnit,
-    LabExperiment,
-    SubjectTextbook,
-    CourseOutcome,
-    TopicCompletion,
-)
 from app.models.institution import Institution
 from app.models.notification import StoredNotification
 from app.models.notification_audience import NotificationAudience, NotificationAudienceMember
@@ -32,7 +22,17 @@ from app.models.notification_delivery import NotificationDelivery
 from app.models.notification_master import NotificationMaster
 from app.models.notification_metric import NotificationMetric
 from app.models.notification_preference import NotificationPreference
+from app.models.resource import Resource
 from app.models.student_profile import StudentProfile
+from app.models.syllabus import (
+    CourseOutcome,
+    LabExperiment,
+    Regulation,
+    SubjectSyllabus,
+    SubjectTextbook,
+    SyllabusUnit,
+    TopicCompletion,
+)
 from app.models.user import User
 
 __all__ = [

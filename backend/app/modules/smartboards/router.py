@@ -62,8 +62,8 @@ async def trigger_board_update(
     if redis_client:
         try:
             await redis_client.delete(cache_key)
-        except Exception:
-            pass
+        except Exception as e:
+            logger.warning("Failed to delete board config cache for %s: %s", board_id, e)
 
     ws_result = {"subscriber_count": 0, "method": "no_subscribers"}
     try:
@@ -147,8 +147,8 @@ async def push_update_all(
             if redis_client:
                 try:
                     await redis_client.delete(cache_key)
-                except Exception:
-                    pass
+                except Exception as e:
+                    logger.warning("Failed to delete board config cache for %s: %s", bid, e)
 
             targeted_count += 1
 
@@ -210,8 +210,8 @@ async def list_smartboards(
                 if raw:
                     try:
                         hb_map[bid] = json.loads(raw)
-                    except Exception:
-                        pass
+                    except Exception as e:
+                        logger.warning("Failed to parse heartbeat JSON for %s: %s", bid, e)
 
             # Also check WebSocket presence keys — boards connected via WS
             # skip HTTP heartbeats, so heartbeat keys may have expired.
@@ -240,8 +240,8 @@ async def list_smartboards(
                     b["live"] = True
                 else:
                     b["live"] = False
-        except Exception:
-            pass
+        except Exception as e:
+            logger.warning("Failed to fetch board live status: %s", e)
 
     return boards
 
@@ -313,7 +313,8 @@ async def get_smartboard(
                 board["live"] = True
             else:
                 board["live"] = False
-        except Exception:
+        except Exception as e:
+            logger.warning("Failed to fetch board heartbeat/presence for %s: %s", board_id, e)
             board["live"] = False
     else:
         board["live"] = False
@@ -478,8 +479,8 @@ async def send_board_command(
             if redis_client:
                 presence = await redis_client.get(f"presence:board:{board_id}")
                 ws_delivered = presence is not None
-        except Exception:
-            pass
+        except Exception as e:
+            logger.warning("Failed to check Redis presence for board=%s: %s", board_id, e)
 
     logger.info(
         "Board command %s sent to board=%s (cmd=%s delay=%ds) by admin=%s ws=%s",

@@ -1,5 +1,5 @@
 import logging
-from datetime import datetime, timezone
+from datetime import UTC, datetime, timezone
 
 logger = logging.getLogger(__name__)
 
@@ -43,7 +43,7 @@ class SecurityEventService:
             "blocked": blocked,
             "rule_triggered": rule_triggered,
             "metadata": metadata or {},
-            "timestamp_utc": datetime.now(timezone.utc).isoformat(),
+            "timestamp_utc": datetime.now(UTC).isoformat(),
         }
 
         log_fn = logger.warning if severity in ("WARNING", "ERROR", "CRITICAL") else logger.info

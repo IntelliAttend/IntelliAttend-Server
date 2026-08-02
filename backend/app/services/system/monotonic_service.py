@@ -69,8 +69,8 @@ class MonotonicService:
             await redis_core.redis_client.zadd(key, {drift_ms: score})
             await redis_core.redis_client.zremrangebyrank(key, 0, -(DRIFT_HISTORY_MAX_SAMPLES + 1))
             await redis_core.redis_client.expire(key, 86400)
-        except Exception:
-            pass
+        except Exception as e:
+            logger.warning("Failed to record drift for roll=%s: %s", roll_number, e)
 
     @staticmethod
     async def _analyze_drift_trend(
@@ -120,8 +120,8 @@ class MonotonicService:
             if mean > 50 and std > 0.3 * mean:
                 result["flags"].append("drift_noisy")
 
-        except Exception:
-            pass
+        except Exception as e:
+            logger.warning("Failed to analyze drift trend for roll=%s: %s", roll_number, e)
         return result
 
     @staticmethod
@@ -134,8 +134,10 @@ class MonotonicService:
                 cached = await redis_core.redis_client.get(key)
                 if cached:
                     return json.loads(cached)
-            except Exception:
-                pass
+            except Exception as e:
+                logger.warning(
+                    "Failed to read monotonic anchor from Redis for roll=%s: %s", roll_number, e
+                )
 
         # Anchor stored in Redis only — Firestore keystore was removed
         return None
@@ -151,8 +153,10 @@ class MonotonicService:
                     safe_json_dumps(anchor),
                     ex=86400,
                 )
-            except Exception:
-                pass
+            except Exception as e:
+                logger.warning(
+                    "Failed to update monotonic anchor in Redis for roll=%s: %s", roll_number, e
+                )
 
     @staticmethod
     async def verify(

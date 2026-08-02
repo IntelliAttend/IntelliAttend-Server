@@ -3,6 +3,7 @@ Attendance Repository - Handles all attendance-related database operations
 """
 
 import logging
+from datetime import UTC
 from typing import Any
 
 from sqlalchemy import select
@@ -96,7 +97,7 @@ class AttendanceRepository(BaseRepository[AttendanceRecord]):
         from datetime import datetime, timezone
 
         async with self.session_factory() as session:
-            now = datetime.now(timezone.utc).replace(tzinfo=None)
+            now = datetime.now(UTC).replace(tzinfo=None)
 
             stmt = (
                 pg_insert(AttendanceRecord)

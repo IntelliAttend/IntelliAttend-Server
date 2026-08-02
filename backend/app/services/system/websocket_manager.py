@@ -65,9 +65,9 @@ class ConnectionManager:
     """
 
     def __init__(self):
-        self.rooms: Dict[str, Set[WebSocket]] = {}
-        self.global_channels: Dict[str, Set[WebSocket]] = {"admin_heatmap": set()}
-        self.active_sockets: Set[WebSocket] = set()
+        self.rooms: dict[str, set[WebSocket]] = {}
+        self.global_channels: dict[str, set[WebSocket]] = {"admin_heatmap": set()}
+        self.active_sockets: set[WebSocket] = set()
         self._backplane_task: asyncio.Task | None = None
         self._heartbeat_task: asyncio.Task | None = None
 
@@ -359,13 +359,13 @@ async def _redis_backplane_listener(manager: ConnectionManager) -> None:
             if pubsub:
                 try:
                     await pubsub.close()
-                except Exception:
-                    pass
+                except Exception as e:
+                    logger.warning("Failed to close pubsub: %s", e)
             if conn:
                 try:
                     await conn.aclose()
-                except Exception:
-                    pass
+                except Exception as e:
+                    logger.warning("Failed to close Redis connection: %s", e)
             await asyncio.sleep(backoff)
             backoff = min(backoff * 2, 60)
 

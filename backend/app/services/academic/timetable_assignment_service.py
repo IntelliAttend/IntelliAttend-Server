@@ -405,8 +405,8 @@ class TimetableAssignmentService:
                 cached = await redis_client.smembers("distinct:faculty_ids")
                 if cached:
                     return list(cached)
-            except Exception:
-                pass
+            except Exception as e:
+                logger.warning("Failed to read distinct:faculty_ids from Redis: %s", e)
 
         # Scoped fallback query (current day in IST to avoid full scan)
         from datetime import datetime, timedelta, timezone
@@ -435,8 +435,8 @@ class TimetableAssignmentService:
                 cached = await redis_client.smembers("distinct:section_ids")
                 if cached:
                     return list(cached)
-            except Exception:
-                pass
+            except Exception as e:
+                logger.warning("Failed to read distinct:section_ids from Redis: %s", e)
 
         # Scoped fallback query (current day in IST to avoid full scan)
         from datetime import datetime, timedelta, timezone
@@ -462,8 +462,8 @@ class TimetableAssignmentService:
                 cached = await redis_client.smembers("distinct:classroom_ids")
                 if cached:
                     return list(cached)
-            except Exception:
-                pass
+            except Exception as e:
+                logger.warning("Failed to read distinct:classroom_ids from Redis: %s", e)
 
         # Scoped fallback query (current day in IST to avoid full scan)
         from datetime import datetime, timedelta, timezone

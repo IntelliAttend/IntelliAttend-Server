@@ -1,5 +1,5 @@
 import logging
-from datetime import datetime, timezone
+from datetime import UTC, datetime, timezone
 
 from sqlalchemy import func, select
 
@@ -67,7 +67,7 @@ class SectionService:
                 raise ValueError("SECTION_EXISTS")
 
             section_id = f"{data['academic_year']}-{data['semester'][:3].upper()}-{data['name'].replace(' ', '').upper()[:10]}"
-            now = datetime.now(timezone.utc).replace(tzinfo=None)
+            now = datetime.now(UTC).replace(tzinfo=None)
             section = Section(
                 id=section_id,
                 program_id=data.get("program_id"),
@@ -101,7 +101,7 @@ class SectionService:
             for key, value in data.items():
                 if value is not None and hasattr(section, key):
                     setattr(section, key, value)
-            section.updated_at = datetime.now(timezone.utc).replace(tzinfo=None)
+            section.updated_at = datetime.now(UTC).replace(tzinfo=None)
             await session.commit()
 
     @staticmethod

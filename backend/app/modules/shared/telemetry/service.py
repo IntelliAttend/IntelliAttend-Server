@@ -20,14 +20,14 @@ class TelemetryService:
 
     def __init__(self):
         # Micro-level: session_id -> student_count
-        self.session_counters: Dict[str, int] = {}
+        self.session_counters: dict[str, int] = {}
 
         # Macro-level: Global stats
         self.total_verified_students = 0
         self.active_sessions_count = 0
 
         # Zone-level: zone_name -> occupancy
-        self.zone_occupancy: Dict[str, int] = {
+        self.zone_occupancy: dict[str, int] = {
             "Engineering Block": 0,
             "Science Block": 0,
             "Library": 0,
@@ -37,7 +37,7 @@ class TelemetryService:
 
         # Zone Mapping: classroom_id -> zone_name
         # In a real system, this would be fetched from the Infrastructure DB
-        self.zone_map: Dict[str, str] = {
+        self.zone_map: dict[str, str] = {
             "4114": "Science Block",
             "4115": "Science Block",
             "LH-1": "Engineering Block",

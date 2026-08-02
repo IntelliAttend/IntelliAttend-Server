@@ -77,30 +77,42 @@ class RealtimeGateway:
         await self.manager.broadcast_to_room(room_id, message)
         return BroadcastResult(
             room_id=room_id,
-            subscriber_count=self.manager.get_board_subscriber_count(room_id.split(":")[-1]) if "board:" in room_id else 0,
+            subscriber_count=self.manager.get_board_subscriber_count(room_id.split(":")[-1])
+            if "board:" in room_id
+            else 0,
             method="redis_backplane",
         )
 
-    async def broadcast_to_section(self, section_id: str, event: str, payload: dict) -> BroadcastResult:
+    async def broadcast_to_section(
+        self, section_id: str, event: str, payload: dict
+    ) -> BroadcastResult:
         """Broadcast to a section room (students)."""
         message = {"type": event, "event": event}
         message.update(payload)
         await self.manager.broadcast_to_section(section_id, message)
-        return BroadcastResult(room_id=f"section:{section_id}", subscriber_count=0, method="redis_backplane")
+        return BroadcastResult(
+            room_id=f"section:{section_id}", subscriber_count=0, method="redis_backplane"
+        )
 
-    async def broadcast_to_attendance(self, session_id: str, event: str, payload: dict) -> BroadcastResult:
+    async def broadcast_to_attendance(
+        self, session_id: str, event: str, payload: dict
+    ) -> BroadcastResult:
         """Broadcast to an attendance room (faculty + SmartBoard)."""
         message = {"type": event, "event": event}
         message.update(payload)
         await self.manager.broadcast_to_attendance(session_id, message)
-        return BroadcastResult(room_id=f"attendance:{session_id}", subscriber_count=0, method="redis_backplane")
+        return BroadcastResult(
+            room_id=f"attendance:{session_id}", subscriber_count=0, method="redis_backplane"
+        )
 
     async def send_personal(self, user_id: str, event: str, payload: dict) -> BroadcastResult:
         """Send to user:{user_id} room."""
         message = {"type": event, "event": event}
         message.update(payload)
         await self.manager.broadcast_to_user(user_id, message)
-        return BroadcastResult(room_id=f"user:{user_id}", subscriber_count=0, method="redis_backplane")
+        return BroadcastResult(
+            room_id=f"user:{user_id}", subscriber_count=0, method="redis_backplane"
+        )
 
     async def send_to_board(self, board_id: str, event: str, payload: dict) -> BroadcastResult:
         """Send to board:{board_id} room."""
@@ -118,7 +130,9 @@ class RealtimeGateway:
         message = {"type": event, "event": event}
         message.update(payload)
         await self.manager.broadcast_to_faculty(faculty_id, message)
-        return BroadcastResult(room_id=f"faculty:{faculty_id}", subscriber_count=0, method="redis_backplane")
+        return BroadcastResult(
+            room_id=f"faculty:{faculty_id}", subscriber_count=0, method="redis_backplane"
+        )
 
     async def start_backplane(self) -> None:
         """Start Redis PubSub listener for cross-instance sync."""

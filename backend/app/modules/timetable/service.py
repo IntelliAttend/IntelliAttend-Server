@@ -17,13 +17,14 @@ DAY_NAMES = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday",
 class TimetableService:
     @staticmethod
     async def list_slots() -> list[dict]:
+        from datetime import datetime
+        from zoneinfo import ZoneInfo
+
         from app.models.enrollment import TimetableOverride
         from app.services.common.timetable_override_cache import (
             get_cached_overrides,
             set_cached_overrides,
         )
-        from zoneinfo import ZoneInfo
-        from datetime import datetime
 
         target_date = datetime.now(ZoneInfo("Asia/Kolkata"))
         today = target_date.date()
@@ -129,10 +130,14 @@ class TimetableService:
             return cached
 
         # Cache miss — query PostgreSQL
-        from app.models.enrollment import TimetableOverride
-        from app.services.common.timetable_override_cache import get_cached_overrides, set_cached_overrides
-        from zoneinfo import ZoneInfo
         from datetime import datetime
+        from zoneinfo import ZoneInfo
+
+        from app.models.enrollment import TimetableOverride
+        from app.services.common.timetable_override_cache import (
+            get_cached_overrides,
+            set_cached_overrides,
+        )
 
         target_date = datetime.now(ZoneInfo("Asia/Kolkata"))
         today = target_date.date()
@@ -194,11 +199,16 @@ class TimetableService:
 
             # Cache the result
             from app.core.redis import get_redis
+
             redis = await get_redis()
             if redis:
                 import json
+
                 from app.services.common.timetable_cache_service import SECTION_KEY
-                await redis.set(SECTION_KEY.format(section_id=section_id), json.dumps(slots), ex=300)
+
+                await redis.set(
+                    SECTION_KEY.format(section_id=section_id), json.dumps(slots), ex=300
+                )
 
             return slots
 
@@ -309,9 +319,10 @@ class TimetableService:
     async def create_or_update_override(
         slot_id: str, date_str: str, faculty_id: str, room_id: str | None = None
     ) -> None:
+        from datetime import datetime
+
         from app.models.enrollment import TimetableOverride
         from app.services.common.cache_invalidator import invalidate_timetable_slot
-        from datetime import datetime
 
         parsed_date = datetime.strptime(date_str, "%Y-%m-%d").date()
         room_db_id = f"room_{room_id}" if room_id and not room_id.startswith("room_") else room_id

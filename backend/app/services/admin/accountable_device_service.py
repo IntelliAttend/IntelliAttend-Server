@@ -30,9 +30,7 @@ class AccountableDeviceService:
             user_result = await session.execute(user_stmt)
             user = user_result.scalar_one_or_none()
             if user and (
-                user.auth_status == "disabled"
-                or not user.is_active
-                or user.deleted_at is not None
+                user.auth_status == "disabled" or not user.is_active or user.deleted_at is not None
             ):
                 raise HTTPException(
                     status_code=status.HTTP_403_FORBIDDEN,
@@ -70,7 +68,9 @@ class AccountableDeviceService:
             )
             logger.info(
                 "Board %s: registered=%s has_hardware=%s — verification token issued.",
-                board_id, is_registered, has_hardware,
+                board_id,
+                is_registered,
+                has_hardware,
             )
 
             await AuditService.log_action(
@@ -108,7 +108,10 @@ class AccountableDeviceService:
             logger.info("No metadata received from device")
         try:
             payload = decode_token(verification_token)
-            if payload.get("type") != "board_verification" or str(payload.get("sub", "")).upper() != board_id:
+            if (
+                payload.get("type") != "board_verification"
+                or str(payload.get("sub", "")).upper() != board_id
+            ):
                 raise HTTPException(status_code=401, detail="Invalid verification token")
         except HTTPException:
             raise
@@ -121,11 +124,7 @@ class AccountableDeviceService:
             user = user_result.scalar_one_or_none()
             if not user:
                 raise HTTPException(status_code=404, detail="Board user not found")
-            if (
-                user.auth_status == "disabled"
-                or not user.is_active
-                or user.deleted_at is not None
-            ):
+            if user.auth_status == "disabled" or not user.is_active or user.deleted_at is not None:
                 raise HTTPException(
                     status_code=status.HTTP_403_FORBIDDEN,
                     detail="Board disabled or deleted — cannot re-register.",
@@ -196,7 +195,7 @@ class AccountableDeviceService:
             building = None
             department = None
             if bp.room_id:
-                from app.models.department import Room, Department
+                from app.models.department import Department, Room
 
                 room = await session.get(Room, bp.room_id)
                 if room:

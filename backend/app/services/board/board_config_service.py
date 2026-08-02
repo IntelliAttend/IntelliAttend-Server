@@ -6,8 +6,8 @@ from typing import Any
 
 from sqlalchemy import func, select
 
-from app.core.database import get_session_factory
 from app.core import redis as redis_core
+from app.core.database import get_session_factory
 from app.models.board_config import BoardConfig
 from app.schemas.board_config_schema import (
     BoardConfigResponse,
@@ -77,16 +77,16 @@ class BoardConfigService:
                 cached = await redis_core.redis_client.get(cache_key)
                 if cached:
                     return json.loads(cached)
-            except Exception:
-                pass
+            except Exception as e:
+                logger.warning("Failed to read board config cache for %s: %s", board_id, e)
 
         config = await BoardConfigService._build_config(board_id, institution_id)
 
         if redis_core.redis_client and config:
             try:
                 await redis_core.redis_client.setex(cache_key, CACHE_TTL, json.dumps(config))
-            except Exception:
-                pass
+            except Exception as e:
+                logger.warning("Failed to write board config cache for %s: %s", board_id, e)
 
         return config
 
@@ -192,16 +192,16 @@ class BoardConfigService:
         if cache_key and redis_core.redis_client:
             try:
                 await redis_core.redis_client.delete(cache_key)
-            except Exception:
-                pass
+            except Exception as e:
+                logger.warning("Failed to invalidate board config cache for %s: %s", board_id, e)
 
         if board_id is None and redis_core.redis_client:
             try:
                 keys = await redis_core.redis_client.keys("board:config:*")
                 if keys:
                     await redis_core.redis_client.delete(*keys)
-            except Exception:
-                pass
+            except Exception as e:
+                logger.warning("Failed to flush all board config caches: %s", e)
 
         return config
 
@@ -230,15 +230,17 @@ class BoardConfigService:
                 keys = await redis_core.redis_client.keys("board:config:*")
                 if keys:
                     await redis_core.redis_client.delete(*keys)
-            except Exception:
-                pass
+            except Exception as e:
+                logger.warning("Failed to flush all board config caches: %s", e)
         else:
             cache_key = f"board:config:{board_id}" if board_id else None
             if cache_key and redis_core.redis_client:
                 try:
                     await redis_core.redis_client.delete(cache_key)
-                except Exception:
-                    pass
+                except Exception as e:
+                    logger.warning(
+                        "Failed to invalidate board config cache for %s: %s", board_id, e
+                    )
 
         return config
 

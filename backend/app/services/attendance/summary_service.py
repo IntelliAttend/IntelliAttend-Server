@@ -53,11 +53,13 @@ class AttendanceSummaryService:
             factory = get_session_factory()
             async with factory() as db:
                 enrollment_result = await db.execute(
-                    select(Enrollment).where(
+                    select(Enrollment)
+                    .where(
                         Enrollment.section_id == section_id,
                         Enrollment.course_code == course_code,
                         Enrollment.status == "active",
-                    ).limit(1)
+                    )
+                    .limit(1)
                 )
                 sample_enrollment = enrollment_result.scalar_one_or_none()
                 if sample_enrollment:

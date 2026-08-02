@@ -9,8 +9,8 @@ def init_error_tracking():
         from app.core.config import settings
 
         dsn = getattr(settings, "SENTRY_DSN", None) or getattr(settings, "GLITCHTIP_DSN", None)
-    except Exception:
-        pass
+    except Exception as e:
+        logger.warning("Failed to read error tracking DSN from settings: %s", e)
 
     if not dsn:
         logger.info("Error tracking: no DSN configured, skipping")

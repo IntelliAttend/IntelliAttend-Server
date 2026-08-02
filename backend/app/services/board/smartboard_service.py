@@ -38,9 +38,10 @@ class SmartBoardService:
         Security check: Ensures the requesting device is the AUTHORIZED hardware for this room.
         Uses PostgreSQL BoardProfile model.
         """
+        from sqlalchemy import select
+
         from app.core.database import get_session
         from app.models.board_profile import BoardProfile
-        from sqlalchemy import select
 
         async for session in get_session():
             stmt = select(BoardProfile).where(

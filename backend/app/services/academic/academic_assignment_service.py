@@ -64,8 +64,9 @@ class AcademicAssignmentService:
         room_id = slot_data.get("classroom_id")
 
         # 2. Fetch the Room Secret
-        from app.core.database import get_session_factory
         from sqlalchemy import select
+
+        from app.core.database import get_session_factory
         from app.models.department import Room
 
         factory = get_session_factory()

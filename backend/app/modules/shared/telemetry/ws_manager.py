@@ -21,13 +21,13 @@ class ConnectionManager:
 
     def __init__(self):
         # session_id -> set of WebSockets (The Rooms)
-        self.rooms: Dict[str, Set[WebSocket]] = {}
+        self.rooms: dict[str, set[WebSocket]] = {}
 
         # global_channel -> set of WebSockets (For Deans/Admins)
-        self.global_channels: Dict[str, Set[WebSocket]] = {"admin_heatmap": set()}
+        self.global_channels: dict[str, set[WebSocket]] = {"admin_heatmap": set()}
 
         # Track all active sockets for health monitoring
-        self.active_sockets: Set[WebSocket] = set()
+        self.active_sockets: set[WebSocket] = set()
 
     async def connect(self, websocket: WebSocket, room_id: str = None, global_channel: str = None):
         """

@@ -15,9 +15,10 @@ Usage:
 """
 
 import logging
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
-from typing import Any, Awaitable, Callable
+from typing import Any
 
 logger = logging.getLogger(__name__)
 
@@ -90,6 +91,7 @@ event_bus = EventBus()
 
 # ── Domain Event Names ────────────────────────────────────────────────
 # Central registry of all event names. Import from here to avoid typos.
+
 
 class Events:
     SESSION_CREATED = "SessionCreated"

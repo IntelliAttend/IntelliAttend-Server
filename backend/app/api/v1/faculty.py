@@ -450,8 +450,8 @@ async def correction_attendance(
         session_obj = await session_engine.get_session(correction.session_id)
         if session_obj:
             state_version = getattr(session_obj, "version", 0)
-    except Exception:
-        pass
+    except Exception as e:
+        logger.warning("correction_attendance session version lookup failed: %s", e)
 
     return {
         "session_id": correction.session_id,

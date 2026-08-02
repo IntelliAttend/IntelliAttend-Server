@@ -12,11 +12,11 @@ class BoardRegisterRequest(BaseModel):
     """SmartBoard registration with OTP verification"""
 
     fingerprint: str = Field(..., description="Hardware fingerprint (SHA-256)")
-    hardware_fingerprint: Optional[str] = Field(None, description="Legacy alias for fingerprint")
+    hardware_fingerprint: str | None = Field(None, description="Legacy alias for fingerprint")
     otp: str = Field(..., description="One-time PIN from IT Admin")
-    device_name: Optional[str] = Field(None, description="Human-readable device name")
+    device_name: str | None = Field(None, description="Human-readable device name")
     classroom_id: str = Field(..., description="Target classroom ID")
-    metadata: Optional[dict] = Field(default_factory=dict, description="Additional device metadata")
+    metadata: dict | None = Field(default_factory=dict, description="Additional device metadata")
 
 
 class BoardRegisterResponse(BaseModel):
@@ -40,9 +40,7 @@ class BoardRefreshResponse(BaseModel):
 
     status: str = "success"
     access_token: str = Field(..., description="New short-lived JWT")
-    refresh_token: Optional[str] = Field(
-        None, description="New refresh token (if rotation enabled)"
-    )
+    refresh_token: str | None = Field(None, description="New refresh token (if rotation enabled)")
     expires_in: int = Field(900, description="Token validity in seconds (default 15 min)")
 
 
@@ -50,8 +48,8 @@ class BoardTokenData(BaseModel):
     """JWT payload for SmartBoard"""
 
     board_id: str
-    fingerprint: Optional[str] = None
-    room_id: Optional[str] = None
+    fingerprint: str | None = None
+    room_id: str | None = None
     type: str = "board_access"
-    exp: Optional[int] = None
-    jti: Optional[str] = None
+    exp: int | None = None
+    jti: str | None = None

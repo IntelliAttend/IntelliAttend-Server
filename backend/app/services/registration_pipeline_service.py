@@ -21,7 +21,7 @@ from app.models.department import Device
 from app.models.user import User
 from app.repositories.device_repository import DeviceRepository
 from app.repositories.otp_repository import OTPVerification
-from app.repositories.user_repository import UserRepository, StudentRepository
+from app.repositories.user_repository import StudentRepository, UserRepository
 from app.schemas.auth_schema import UserProfile
 from app.utils.email_utils import send_otp_email
 

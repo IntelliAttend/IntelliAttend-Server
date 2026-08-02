@@ -88,8 +88,8 @@ async def legacy_section_websocket(websocket: WebSocket, section_id: str):
     except Exception as e:
         try:
             await websocket.accept()
-        except Exception:
-            pass
+        except Exception as inner_e:
+            logger.warning("WS(legacy) failed to accept before close: %s", inner_e)
         await websocket.close(code=1008, reason=f"Auth failed: {str(e)}")
         logger.warning("WS(legacy) AUTH FAILED: %s", str(e))
         return
@@ -685,8 +685,8 @@ async def board_websocket(websocket: WebSocket, board_id: str):
                     try:
                         presence_key = f"presence:board:{board_id}"
                         await ws_redis.expire(presence_key, 300)
-                    except Exception:
-                        pass
+                    except Exception as e:
+                        logger.warning("BOARD WS presence TTL refresh failed: %s", e)
 
                 elif msg_type == "attendance_submit":
                     sess_id = session_id or message.get("session_id")
@@ -735,8 +735,8 @@ async def board_websocket(websocket: WebSocket, board_id: str):
         try:
             await websocket.accept()
             await websocket.close(code=1008, reason=f"Auth error: {str(e)}")
-        except Exception:
-            pass
+        except Exception as inner_e:
+            logger.warning("BOARD WS failed to accept before close: %s", inner_e)
 
 
 async def _handle_attendance_submit(
@@ -1154,5 +1154,5 @@ async def session_websocket(websocket: WebSocket, session_id: str):
         try:
             await websocket.accept()
             await websocket.close(code=1008, reason=f"Auth error: {str(e)}")
-        except Exception:
-            pass
+        except Exception as inner_e:
+            logger.warning("SESSION WS failed to accept before close: %s", inner_e)

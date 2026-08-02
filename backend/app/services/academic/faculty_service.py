@@ -16,7 +16,7 @@ import asyncio
 import hashlib
 import json as json_lib
 import logging
-from datetime import datetime, timezone
+from datetime import UTC, datetime, timezone
 from typing import Any
 
 from app.core.config import settings
@@ -60,7 +60,7 @@ class FacultyService:
                 if cached_data:
                     logger.info("⚡ Tier 1 Hit: Returning timetable for %s from Redis", faculty_id)
                     data = json.loads(cached_data)
-                    data["current_server_time"] = datetime.now(timezone.utc).isoformat()
+                    data["current_server_time"] = datetime.now(UTC).isoformat()
                     return data
             except Exception as e:
                 logger.error("Redis cache read error: %s", e)
@@ -100,11 +100,12 @@ class FacultyService:
             new_assignments = []
 
         try:
-            from app.core.database import get_session_factory
             from sqlalchemy import select
-            from app.models.user import User
-            from app.models.faculty_profile import FacultyProfile as FP
+
+            from app.core.database import get_session_factory
             from app.models.department import Department
+            from app.models.faculty_profile import FacultyProfile as FP
+            from app.models.user import User
 
             factory = get_session_factory()
             async with factory() as session:
@@ -156,7 +157,7 @@ class FacultyService:
         # Stage 3: Student Rosters (depends on cohorts from Stage 2)
         student_rosters = await FacultyService._get_student_rosters(cohorts)
 
-        now_iso = datetime.now(timezone.utc).isoformat()
+        now_iso = datetime.now(UTC).isoformat()
 
         # ── Meta doc: profile + cohorts + timestamps ──
         meta_data = {
@@ -307,10 +308,11 @@ class FacultyService:
                 )
 
             for section_id in unique_sections:
-                from app.core.database import get_session_factory
                 from sqlalchemy import select
-                from app.models.user import User
+
+                from app.core.database import get_session_factory
                 from app.models.student_profile import StudentProfile
+                from app.models.user import User
 
                 factory = get_session_factory()
                 student_list = []
@@ -336,10 +338,11 @@ class FacultyService:
                     if cohort["section_id"] == section_id:
                         rosters[cohort["cohort_key"]] = student_list
 
-            from app.core.database import get_session_factory
             from sqlalchemy import select
-            from app.models.user import User
+
+            from app.core.database import get_session_factory
             from app.models.faculty_profile import FacultyProfile as FP
+            from app.models.user import User
 
             factory = get_session_factory()
             profile_meta = {}
@@ -391,7 +394,7 @@ class FacultyService:
             generated_hash = hashlib.sha256(serialized.encode("utf-8")).hexdigest()
             manifest_payload["manifest_hash"] = f"sha256:{generated_hash}"
             manifest_payload["manifest_version"] = 1
-            manifest_payload["updated_at"] = datetime.now(timezone.utc).isoformat()
+            manifest_payload["updated_at"] = datetime.now(UTC).isoformat()
 
             old_hash = None
             from app.core.redis import redis_client as _rc
@@ -405,8 +408,8 @@ class FacultyService:
                             old_data.get("manifest_version") or 0
                         ) + 1
                         old_hash = old_data.get("manifest_hash")
-                except Exception:
-                    pass
+                except Exception as e:
+                    logger.warning("Failed to read old manifest hash for %s: %s", faculty_email, e)
 
             if manifest_payload.get("manifest_version") is None:
                 manifest_payload["manifest_version"] = 1
@@ -430,7 +433,7 @@ class FacultyService:
                     cache_data = {
                         "manifest_hash": manifest_payload["manifest_hash"],
                         "manifest_version": manifest_payload["manifest_version"],
-                        "updated_at": datetime.now(timezone.utc).isoformat(),
+                        "updated_at": datetime.now(UTC).isoformat(),
                     }
                     await redis_client.set(redis_key, json_lib.dumps(cache_data), ex=3600 * 24)
                 except Exception as e:
