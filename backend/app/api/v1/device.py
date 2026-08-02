@@ -20,7 +20,14 @@ logger = logging.getLogger(__name__)
 async def _extract_bearer_token(request: Request) -> str:
     """Extract Bearer token from Authorization header."""
     auth_header = request.headers.get("authorization", "")
+    if not auth_header:
+        logger.warning("device_login: No Authorization header at all. Headers: %s", dict(request.headers))
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail={"message": "Missing or invalid Authorization header"},
+        )
     if not auth_header.startswith("Bearer "):
+        logger.warning("device_login: Auth header does not start with 'Bearer ': %s", auth_header[:50])
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail={"message": "Missing or invalid Authorization header"},
@@ -30,7 +37,14 @@ async def _extract_bearer_token(request: Request) -> str:
 
 async def _verify_firebase_and_get_user(id_token: str) -> UserProfile:
     """Verify Firebase token and return UserProfile from DB."""
-    decoded = firebase_auth.verify_id_token(id_token)
+    try:
+        decoded = firebase_auth.verify_id_token(id_token)
+    except Exception as e:
+        logger.warning("device_login: Firebase verify_id_token failed: %s (%s)", e, type(e).__name__)
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail={"message": f"Invalid Firebase token: {type(e).__name__}"},
+        )
     uid = decoded.get("uid")
     email = decoded.get("email")
 
