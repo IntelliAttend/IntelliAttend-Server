@@ -334,10 +334,11 @@ class RuntimeStateStore:
 
     async def get(self, key: str) -> dict | None:
         """Get any key from Redis. Returns parsed dict or None."""
-        if not redis_client:
+        r = redis_core.redis_client
+        if not r:
             return None
         try:
-            raw = await redis_client.get(key)
+            raw = await r.get(key)
             if raw:
                 return json.loads(raw)
         except Exception as e:
@@ -346,57 +347,63 @@ class RuntimeStateStore:
 
     async def set(self, key: str, value: dict, ttl: int = 7200) -> None:
         """Set any key in Redis with TTL."""
-        if not redis_client:
+        r = redis_core.redis_client
+        if not r:
             return
         try:
-            await redis_client.setex(key, ttl, json.dumps(value, default=str))
+            await r.setex(key, ttl, json.dumps(value, default=str))
         except Exception as e:
             logger.warning("RuntimeStateStore.set(%s): %s", key, e)
 
     async def set_raw(self, key: str, value: str, ttl: int = 7200) -> None:
         """Set a raw string value in Redis with TTL."""
-        if not redis_client:
+        r = redis_core.redis_client
+        if not r:
             return
         try:
-            await redis_client.setex(key, ttl, value)
+            await r.setex(key, ttl, value)
         except Exception as e:
             logger.warning("RuntimeStateStore.set_raw(%s): %s", key, e)
 
     async def zadd(self, key: str, mapping: dict, ttl: int = 86400) -> None:
         """Add to a sorted set and set expiry."""
-        if not redis_client:
+        r = redis_core.redis_client
+        if not r:
             return
         try:
-            await redis_client.zadd(key, mapping)
-            await redis_client.expire(key, ttl)
+            await r.zadd(key, mapping)
+            await r.expire(key, ttl)
         except Exception as e:
             logger.warning("RuntimeStateStore.zadd(%s): %s", key, e)
 
     async def zremrangebyrank(self, key: str, start: int, end: int) -> None:
         """Remove items from a sorted set by rank."""
-        if not redis_client:
+        r = redis_core.redis_client
+        if not r:
             return
         try:
-            await redis_client.zremrangebyrank(key, start, end)
+            await r.zremrangebyrank(key, start, end)
         except Exception as e:
             logger.warning("RuntimeStateStore.zremrangebyrank(%s): %s", key, e)
 
     async def hset(self, key: str, mapping: dict, ttl: int = 86400) -> None:
         """Set hash fields and expiry."""
-        if not redis_client:
+        r = redis_core.redis_client
+        if not r:
             return
         try:
-            await redis_client.hset(key, mapping=mapping)
-            await redis_client.expire(key, ttl)
+            await r.hset(key, mapping=mapping)
+            await r.expire(key, ttl)
         except Exception as e:
             logger.warning("RuntimeStateStore.hset(%s): %s", key, e)
 
     async def delete(self, key: str) -> None:
         """Delete a key."""
-        if not redis_client:
+        r = redis_core.redis_client
+        if not r:
             return
         try:
-            await redis_client.delete(key)
+            await r.delete(key)
         except Exception as e:
             logger.warning("RuntimeStateStore.delete(%s): %s", key, e)
 
