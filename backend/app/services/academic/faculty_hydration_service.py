@@ -326,7 +326,7 @@ class FacultyHydrationService:
                 if not students:
                     continue
 
-                parts = roster_key.split("_", 1)
+                parts = roster_key.rsplit("_", 1)
                 if len(parts) != 2:
                     continue
                 section_id, course_code = parts
