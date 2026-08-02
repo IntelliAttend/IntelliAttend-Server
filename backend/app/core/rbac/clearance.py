@@ -33,7 +33,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 
 from app.core.database import get_db, get_session_factory
-from app.core.redis import redis_client
+from app.core import redis as redis_core
 from app.models.user import User
 
 logger = logging.getLogger(__name__)
@@ -132,9 +132,9 @@ def verify_clearance_axis(
             logger.error("DB fallback lookup failed for uid=%s: %s", uid, exc)
 
         # ── Step 2: Redis blacklist check (instant revocation) ─────────────
-        if redis_client:
+        if redis_core.redis_client:
             try:
-                blacklisted = await redis_client.exists(f"{REDIS_BLACKLIST_PREFIX}{uid}")
+                blacklisted = await redis_core.redis_client.exists(f"{REDIS_BLACKLIST_PREFIX}{uid}")
                 if blacklisted:
                     logger.warning("Blacklisted token rejected for uid=%s", uid)
                     raise HTTPException(

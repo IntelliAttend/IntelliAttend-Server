@@ -96,6 +96,16 @@ class AcademicAssignmentService:
             handshake_code,
         )
 
+        override_data = {
+            "override_id": override_id,
+            "slot_id": slot_id,
+            "substitute_id": substitute_id,
+            "handshake_code": handshake_code,
+            "reason": reason,
+            "date": date_str,
+            "message": f"Substitution: {substitute_id} for slot {slot_id} on {date_str}",
+        }
+
         # Broadcast to active session if it exists for this room/slot
         await AcademicAssignmentService._broadcast_to_smartboard(slot_id, override_data["message"])
 

@@ -194,7 +194,7 @@ class TimetableService:
 
             # Cache the result
             from app.core.redis import get_redis
-            redis = get_redis()
+            redis = await get_redis()
             if redis:
                 import json
                 from app.services.common.timetable_cache_service import SECTION_KEY

@@ -114,7 +114,7 @@ class AttendanceRepository(BaseRepository[AttendanceRecord]):
                 .on_conflict_do_nothing()
             )  # Idempotency: if (session_id, student_id) already exists, skip
 
-            result = await session.execute(stmt)
+            await session.execute(stmt)
             await session.commit()
 
             # Fetch the record to return the ID

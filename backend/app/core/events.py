@@ -61,7 +61,7 @@ class EventBus:
 
     async def emit(self, event_name: str, payload: dict, source: str = "") -> None:
         """Emit a domain event. All listeners are called sequentially."""
-        event = DomainEvent(name=event_name, payload=payload, source=source)
+        _event = DomainEvent(name=event_name, payload=payload, source=source)
         handlers = self._listeners.get(event_name, [])
 
         for handler in handlers:

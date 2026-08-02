@@ -169,7 +169,7 @@ class IgnitionEngine:
             logger.warning("OtpService: failed to resolve academic_year/semester for section=%s: %s", section_id, _e)
 
         # Create session in PostgreSQL
-        session_handle = await session_engine.create_session(
+        await session_engine.create_session(
             faculty_id=faculty_id,
             section_id=section_id,
             course_code=subject_id,

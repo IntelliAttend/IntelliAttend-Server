@@ -132,9 +132,7 @@ class FacultyService:
             return {"error": "FETCH_ERROR"}
 
         prefetched_slots = new_assignments if new_assignments else []
-        adhoc_sessions = (
-            mapped["adhoc_sessions"] if not isinstance(mapped["adhoc_sessions"], Exception) else []
-        )
+        adhoc_sessions = []
 
         # Stage 2: Deep Parallel Fetch
         enrichment_tasks = {
@@ -402,7 +400,7 @@ class FacultyService:
                 try:
                     old_raw = await _rc.get(f"manifest:{faculty_email}")
                     if old_raw:
-                        old_data = json.loads(old_raw)
+                        old_data = json_lib.loads(old_raw)
                         manifest_payload["manifest_version"] = (
                             old_data.get("manifest_version") or 0
                         ) + 1

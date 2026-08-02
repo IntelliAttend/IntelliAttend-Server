@@ -63,8 +63,7 @@ class AcademicAssignmentService:
 
             # Get room capacity (using geofence_radius as a proxy, or default to 60)
             room_stmt = select(Room).where(Room.id == classroom_id)
-            room_res = await session.execute(room_stmt)
-            room = room_res.scalar_one_or_none()
+            await session.execute(room_stmt)
             room_capacity = 60  # default
 
             return {
@@ -116,8 +115,6 @@ class AcademicAssignmentService:
                 logger.error("Substitution Failed: Slot %s not found.", slot_id)
                 return None
 
-        room_id = slot_data.room_id or ""
-
         # 2. Handshake code using slot data
         handshake_code = HandshakeEngine.generate_ignition_code(slot_id, date_str, slot_id)
 
@@ -130,6 +127,16 @@ class AcademicAssignmentService:
             substitute_id,
             handshake_code,
         )
+
+        override_data = {
+            "override_id": override_id,
+            "slot_id": slot_id,
+            "substitute_id": substitute_id,
+            "handshake_code": handshake_code,
+            "reason": reason,
+            "date": date_str,
+            "message": f"Substitution: {substitute_id} for slot {slot_id} on {date_str}",
+        }
 
         # Broadcast to active session if it exists for this room/slot
         await AcademicAssignmentService._broadcast_to_smartboard(slot_id, override_data["message"])

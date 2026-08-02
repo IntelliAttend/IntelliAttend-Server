@@ -465,8 +465,8 @@ async def _send_faculty_sync(websocket: WebSocket, session_id: str) -> None:
             cached = await runtime_state_store.get(f"session:{session_id}")
             if cached and "expected_count" in cached:
                 total_students = int(cached["expected_count"])
-        except Exception:
-            pass
+        except Exception as e:
+            logger.warning("Failed to get expected count for session %s: %s", session_id, e)
 
         present_students = []
         for r in present_records:
@@ -523,8 +523,8 @@ async def _send_board_sync(websocket: WebSocket, session_id: str) -> None:
             cached = await runtime_state_store.get(f"session:{session_id}")
             if cached and "expected_count" in cached:
                 total_students = int(cached["expected_count"])
-        except Exception:
-            pass
+        except Exception as e:
+            logger.warning("Failed to get expected count for session %s: %s", session_id, e)
 
         present_students = []
         for r in present_records:

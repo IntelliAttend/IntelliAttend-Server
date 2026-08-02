@@ -18,7 +18,7 @@ from fastapi import HTTPException, status
 
 from app.core.constants import SessionStatus
 from app.core.database import get_session_factory
-from app.core.redis import redis_client
+from app.core import redis as redis_core
 from app.models.attendance_session import AttendanceSession
 from app.repositories.session_repository import SessionRepository
 
@@ -533,8 +533,8 @@ class SessionEngine:
                 data = await get_cached_doc("subjects", subject_id)
                 if data:
                     course_name = data.get("subject_name") or course_name
-            except Exception:
-                pass
+            except Exception as e:
+                logger.warning("_fetch_subject failed for %s: %s", subject_id, e)
 
         async def _fetch_faculty():
             nonlocal faculty_name
@@ -544,8 +544,8 @@ class SessionEngine:
                 data = await get_cached_doc("faculties", faculty_id)
                 if data:
                     faculty_name = data.get("name") or faculty_name
-            except Exception:
-                pass
+            except Exception as e:
+                logger.warning("_fetch_faculty failed for %s: %s", faculty_id, e)
 
         async def _fetch_roster():
             nonlocal roster_count
@@ -561,8 +561,8 @@ class SessionEngine:
                     )
                     result = await db.execute(stmt)
                     roster_count = result.scalar() or 0
-            except Exception:
-                pass
+            except Exception as e:
+                logger.warning("_fetch_roster failed for %s: %s", section_id, e)
 
         await asyncio.gather(_fetch_subject(), _fetch_faculty(), _fetch_roster())
         return course_name, faculty_name, roster_count
@@ -707,7 +707,7 @@ class SessionEngine:
         })
 
         # 4. Transition session to ACTIVE
-        transition_result = await self.transition(session_id, SessionStatus.ACTIVE)
+        await self.transition(session_id, SessionStatus.ACTIVE)
 
         # 5. Generate Auth Token
         access_token = create_access_token(

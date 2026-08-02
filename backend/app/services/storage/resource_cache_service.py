@@ -3,7 +3,7 @@ import logging
 from datetime import date as DateType
 
 from app.core.config import settings
-from app.core.redis import redis_client
+from app.core import redis as redis_core
 
 logger = logging.getLogger(__name__)
 
@@ -16,10 +16,10 @@ def _key(iso_date: str) -> str:
 
 
 async def get_cached_resources(target_date: DateType) -> list[dict] | None:
-    if not redis_client:
+    if not redis_core.redis_client:
         return None
     try:
-        data = await redis_client.get(_key(target_date.isoformat()))
+        data = await redis_core.redis_client.get(_key(target_date.isoformat()))
         if data is None:
             return None
         return json.loads(data) if isinstance(data, str) else json.loads(data.decode())
@@ -29,10 +29,10 @@ async def get_cached_resources(target_date: DateType) -> list[dict] | None:
 
 
 async def set_cached_resources(target_date: DateType, resources: list[dict]) -> None:
-    if not redis_client:
+    if not redis_core.redis_client:
         return
     try:
-        await redis_client.setex(
+        await redis_core.redis_client.setex(
             _key(target_date.isoformat()),
             RESOURCE_CACHE_TTL,
             json.dumps(resources, default=str),
@@ -42,17 +42,17 @@ async def set_cached_resources(target_date: DateType, resources: list[dict]) -> 
 
 
 async def invalidate_resource_cache(target_date: DateType | None = None) -> None:
-    if not redis_client:
+    if not redis_core.redis_client:
         return
     try:
         if target_date:
-            await redis_client.delete(_key(target_date.isoformat()))
+            await redis_core.redis_client.delete(_key(target_date.isoformat()))
             logger.info("Invalidated resource cache for %s", target_date)
         else:
             from datetime import datetime, timezone
 
             today = datetime.now(timezone.utc).date()
-            await redis_client.delete(_key(today.isoformat()))
+            await redis_core.redis_client.delete(_key(today.isoformat()))
             logger.info("Invalidated today's resource cache")
     except Exception as e:
         logger.warning("Failed to invalidate resource cache: %s", e)
@@ -60,10 +60,10 @@ async def invalidate_resource_cache(target_date: DateType | None = None) -> None
 
 async def get_day_resource_ids(target_date: DateType) -> list[str]:
     key = f"resources:day:{target_date.isoformat()}"
-    if not redis_client:
+    if not redis_core.redis_client:
         return []
     try:
-        ids = await redis_client.smembers(key)
+        ids = await redis_core.redis_client.smembers(key)
         return list(ids) if ids else []
     except Exception as e:
         logger.warning("Failed to get day resource IDs: %s", e)

@@ -10,7 +10,7 @@ from typing import Any
 from sqlalchemy import select, text
 
 from app.core.database import get_session_factory
-from app.core.redis import redis_client
+from app.core import redis as redis_core
 from app.repositories.base_repository import BaseRepository
 
 OTP_TTL_SECONDS = 300  # 5 minutes
@@ -26,33 +26,33 @@ class OTPVerification:
 
     async def _get_attempt_count(self, user_id: str) -> int:
         """Check Redis for failed OTP attempt count."""
-        if not redis_client:
+        if not redis_core.redis_client:
             return 0
         try:
-            val = await redis_client.get(f"{ATTEMPT_KEY_PREFIX}{user_id}")
+            val = await redis_core.redis_client.get(f"{ATTEMPT_KEY_PREFIX}{user_id}")
             return int(val) if val else 0
         except Exception:
             return 0
 
     async def _increment_attempts(self, user_id: str) -> int:
         """Increment failed attempt counter in Redis with OTP-window TTL."""
-        if not redis_client:
+        if not redis_core.redis_client:
             return 1
         try:
             key = f"{ATTEMPT_KEY_PREFIX}{user_id}"
-            count = await redis_client.incr(key)
+            count = await redis_core.redis_client.incr(key)
             if count == 1:
-                await redis_client.expire(key, OTP_TTL_SECONDS)
+                await redis_core.redis_client.expire(key, OTP_TTL_SECONDS)
             return count
         except Exception:
             return 1
 
     async def _clear_attempts(self, user_id: str) -> None:
         """Remove failed attempt counter on successful verification."""
-        if not redis_client:
+        if not redis_core.redis_client:
             return
         try:
-            await redis_client.delete(f"{ATTEMPT_KEY_PREFIX}{user_id}")
+            await redis_core.redis_client.delete(f"{ATTEMPT_KEY_PREFIX}{user_id}")
         except Exception:
             pass
 

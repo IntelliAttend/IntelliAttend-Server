@@ -6,6 +6,7 @@ Falls back to legacy timetable_slots if new collections are empty.
 """
 
 import asyncio
+import json
 import logging
 from datetime import datetime
 from typing import Any

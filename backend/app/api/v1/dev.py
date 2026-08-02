@@ -4,7 +4,7 @@ import logging
 import time
 from datetime import datetime
 
-from fastapi import APIRouter, Body, HTTPException, Request
+from fastapi import APIRouter, Body, HTTPException, Request, status
 from fastapi.responses import HTMLResponse, StreamingResponse
 from passlib.context import CryptContext
 

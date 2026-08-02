@@ -52,7 +52,7 @@ async def create_enrollment(
         code = str(e)
         status_code = status.HTTP_409_CONFLICT if "DUPLICATE" in code else status.HTTP_404_NOT_FOUND
         raise HTTPException(status_code=status_code, detail=code)
-    except Exception as e:
+    except Exception:
         raise HTTPException(status_code=500, detail="Failed to create enrollment.")
 
 
@@ -73,7 +73,7 @@ async def update_enrollment(
         return {"success": True, "message": "Enrollment updated."}
     except ValueError as e:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e))
-    except Exception as e:
+    except Exception:
         raise HTTPException(status_code=500, detail="Failed to update enrollment.")
 
 
@@ -93,5 +93,5 @@ async def delete_enrollment(
         return {"success": True, "message": "Enrollment deleted."}
     except ValueError as e:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e))
-    except Exception as e:
+    except Exception:
         raise HTTPException(status_code=500, detail="Failed to delete enrollment.")

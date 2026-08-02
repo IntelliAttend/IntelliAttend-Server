@@ -164,8 +164,6 @@ class SessionService:
         # Ensure ignition metadata is set
         from datetime import UTC, datetime
 
-        now_iso = datetime.now(UTC).isoformat().replace("+00:00", "Z")
-
         # 5. State Change: Transition session to ACTIVE via single authority
         transition_result = await self.transition(session_id, SessionStatus.ACTIVE)
 

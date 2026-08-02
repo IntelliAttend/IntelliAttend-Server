@@ -323,17 +323,8 @@ async def sync_offline_vault(
     # Look up current session state for response enrichment
     now = datetime.now(UTC)
     state_info = {"state": SessionStatus.ACTIVE, "version": 0}
-    if session_id:
-        try:
-            session_obj = await session_engine.get_session(session_id)
-            if session_obj:
-                state_info["state"] = getattr(session_obj, "status", SessionStatus.ACTIVE)
-                state_info["version"] = getattr(session_obj, "version", 0)
-        except Exception:
-            pass
 
     return {
-        "session_id": session_id,
         "state": state_info["state"],
         "version": state_info["version"],
         "server_time": now.isoformat(),
@@ -536,8 +527,8 @@ async def _build_state_response(session) -> dict:
             auth_data = await runtime_state_store.get(f"session:auth:{session_id}")
             if auth_data:
                 websocket_token = auth_data.get("websocket_token")
-        except Exception:
-            pass
+        except Exception as e:
+            logger.warning("Failed to get websocket token for session %s: %s", session_id, e)
 
     resp = {
         "status": "success",

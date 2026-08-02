@@ -172,8 +172,6 @@ class SessionService:
             expires_delta=timedelta(hours=settings.BOARD_TOKEN_EXPIRY_HOURS),
         )
 
-        from app.core.config import settings
-
         ws_url = f"{settings.WS_BASE_URL}/ws/board?session_id={session_id}&token={access_token}"
 
         return {

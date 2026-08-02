@@ -7,7 +7,7 @@ from typing import Any
 
 from sqlalchemy import select, tuple_
 
-from app.core.redis import redis_client
+from app.core import redis as redis_core
 from app.models.board_profile import BoardProfile
 from app.models.department import Course, Room, Section
 from app.models.enrollment import Enrollment, TimetableSlot
@@ -71,13 +71,13 @@ class BoardHydrationService:
         lock_key = f"{LOCK_PREFIX}{cache_key}"
         lock_id = str(uuid.uuid4())
         acquired = False
-        if redis_client:
+        if redis_core.redis_client:
             try:
-                acquired = await redis_client.set(lock_key, lock_id, nx=True, ex=LOCK_TTL_SECONDS)
+                acquired = await redis_core.redis_client.set(lock_key, lock_id, nx=True, ex=LOCK_TTL_SECONDS)
             except Exception:
                 pass
 
-        if not acquired and redis_client:
+        if not acquired and redis_core.redis_client:
             # Another request holds the lock — wait briefly for it to populate cache
             for _ in range(10):
                 await asyncio.sleep(0.1)
@@ -111,9 +111,9 @@ class BoardHydrationService:
             await set_cache(cache_key, payload)
         finally:
             # Release lock if we acquired it
-            if acquired and redis_client:
+            if acquired and redis_core.redis_client:
                 try:
-                    await redis_client.delete(lock_key)
+                    await redis_core.redis_client.delete(lock_key)
                 except Exception:
                     pass
 

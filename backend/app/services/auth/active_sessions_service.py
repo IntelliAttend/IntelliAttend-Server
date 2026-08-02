@@ -149,8 +149,8 @@ class ActiveSessionsService:
                         }
                     ),
                 )
-            except Exception:
-                pass
+            except Exception as e:
+                logger.warning("Failed to publish session_ended for %s: %s", session_id, e)
             try:
                 keys_to_delete = [
                     f"session:{session_id}",

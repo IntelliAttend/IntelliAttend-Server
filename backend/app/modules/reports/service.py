@@ -2,7 +2,7 @@ import logging
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
-from sqlalchemy import select, func, case, and_, extract
+from sqlalchemy import select, func, case, and_
 
 from app.core.database import get_session_factory
 from app.models.attendance_session import AttendanceRecord, AttendanceSession
@@ -167,11 +167,6 @@ class ReportsService:
                 )
 
             # Day-of-week distribution
-            day_result = await session.execute(
-                extract("dow", AttendanceSession.started_at).label("dow"),
-                func.count(AttendanceSession.id).label("count"),
-                func.avg(case((AttendanceRecord.status == "present", 1), else_=0)).label("avg"),
-            )
             # Simplified: just return session counts by day
             day_data = []
             day_names = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]

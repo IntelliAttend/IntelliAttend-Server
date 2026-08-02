@@ -5,7 +5,7 @@ import time
 from typing import Any
 
 from app.core.database import get_session_factory
-from app.core.redis import redis_client
+from app.core import redis as redis_core
 
 logger = logging.getLogger(__name__)
 
@@ -33,10 +33,10 @@ def compute_hydration_version(room_id: str, timetable_hash: str, roster_count: i
 
 
 async def get_cached(key: str) -> dict[str, Any] | None:
-    if not redis_client:
+    if not redis_core.redis_client:
         return None
     try:
-        data = await redis_client.get(f"{CACHE_PREFIX}{key}")
+        data = await redis_core.redis_client.get(f"{CACHE_PREFIX}{key}")
         return json.loads(data) if data else None
     except Exception as e:
         logger.warning("Redis cache read error: %s", e)
@@ -44,29 +44,29 @@ async def get_cached(key: str) -> dict[str, Any] | None:
 
 
 async def set_cache(key: str, data: dict, ttl: int = HYDRATION_CACHE_TTL) -> None:
-    if not redis_client:
+    if not redis_core.redis_client:
         return
     try:
-        await redis_client.setex(f"{CACHE_PREFIX}{key}", ttl, json.dumps(data, default=str))
+        await redis_core.redis_client.setex(f"{CACHE_PREFIX}{key}", ttl, json.dumps(data, default=str))
     except Exception as e:
         logger.warning("Redis cache write error: %s", e)
 
 
 async def invalidate_hydration_cache(role: str, user_id: str) -> None:
     key = f"{CACHE_PREFIX}{role}:{user_id}"
-    if redis_client:
+    if redis_core.redis_client:
         try:
-            await redis_client.delete(key)
+            await redis_core.redis_client.delete(key)
         except Exception as e:
             logger.warning("Redis cache invalidation error: %s", e)
 
 
 async def get_hydration_version(room_id: str) -> dict[str, Any] | None:
     """Get the current hydration version for a room."""
-    if not redis_client:
+    if not redis_core.redis_client:
         return None
     try:
-        data = await redis_client.get(f"{VERSION_PREFIX}{room_id}")
+        data = await redis_core.redis_client.get(f"{VERSION_PREFIX}{room_id}")
         return json.loads(data) if data else None
     except Exception as e:
         logger.warning("Hydration version read error: %s", e)
@@ -75,20 +75,20 @@ async def get_hydration_version(room_id: str) -> dict[str, Any] | None:
 
 async def set_hydration_version(room_id: str, version_data: dict) -> None:
     """Store hydration version for a room (no TTL — persists until invalidated)."""
-    if not redis_client:
+    if not redis_core.redis_client:
         return
     try:
-        await redis_client.set(f"{VERSION_PREFIX}{room_id}", json.dumps(version_data, default=str))
+        await redis_core.redis_client.set(f"{VERSION_PREFIX}{room_id}", json.dumps(version_data, default=str))
     except Exception as e:
         logger.warning("Hydration version write error: %s", e)
 
 
 async def invalidate_hydration_version(room_id: str) -> None:
     """Invalidate hydration version — forces board to re-download on next boot."""
-    if not redis_client:
+    if not redis_core.redis_client:
         return
     try:
-        await redis_client.delete(f"{VERSION_PREFIX}{room_id}")
+        await redis_core.redis_client.delete(f"{VERSION_PREFIX}{room_id}")
     except Exception as e:
         logger.warning("Hydration version invalidation error: %s", e)
 

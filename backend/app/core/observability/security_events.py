@@ -32,7 +32,7 @@ class SecurityEventService:
         rule_triggered: str | None = None,
         metadata: dict | None = None,
     ):
-        log_data = {
+        _log_data = {
             "event_type": event_type,
             "user_id": user_id,
             "ip_address": ip_address,

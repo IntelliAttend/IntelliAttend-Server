@@ -307,7 +307,6 @@ async def board_preflight(
         raise HTTPException(status_code=404, detail="Timetable slot not found")
 
     slot_data = assignment
-    board_id = current_user.board_id or current_user.id
     slot_classroom = slot_data.get("classroom_id")
     board_classroom = current_user.classroom_id or current_user.room_id
     if slot_classroom and board_classroom and slot_classroom != board_classroom:

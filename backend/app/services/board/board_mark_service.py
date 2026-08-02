@@ -59,7 +59,6 @@ class BoardMarkService:
             raise ValueError("SESSION_INACTIVE")
 
         repo = AttendanceRepository()
-        now = datetime.now(UTC)
         marked_present = 0
         marked_absent = 0
 
@@ -185,7 +184,6 @@ class BoardMarkService:
 
         # Broadcast attendance_updated with final counts
         try:
-            total = marked_present + marked_absent
             count_payload = build_count_update_payload(
                 present=marked_present,
                 absent=marked_absent,

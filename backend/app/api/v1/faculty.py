@@ -100,7 +100,7 @@ async def register_faculty_device(
             success=True,
             message="Device already registered. Metadata updated.",
             device_id=device_data.device_id,
-            registered_at=datetime.now(timezone.utc),
+            registered_at=datetime.now(UTC),
         )
 
     # 2. First-time registration: create device record in PostgreSQL
@@ -137,7 +137,7 @@ async def register_faculty_device(
         success=True,
         message="Device successfully bound to account.",
         device_id=device_data.device_id,
-        registered_at=datetime.now(timezone.utc),
+        registered_at=datetime.now(UTC),
     )
 
 

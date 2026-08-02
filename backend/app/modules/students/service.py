@@ -340,7 +340,6 @@ class StudentService:
             if not user:
                 raise ValueError("USER_NOT_FOUND")
 
-            new_status = "inactive" if user.is_active else "active"
             user.is_active = not user.is_active
             await session.commit()
 

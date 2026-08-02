@@ -9,7 +9,7 @@ from typing import Optional
 from sqlalchemy import select
 
 from app.core.database import get_session_factory
-from app.core.redis import redis_client
+from app.core import redis as redis_core
 from app.models.board_config import BoardConfig
 
 logger = logging.getLogger(__name__)
@@ -137,11 +137,11 @@ class BoardUpdateService:
             update=manifest,
         )
 
-        if redis_client:
+        if redis_core.redis_client:
             try:
-                keys = await redis_client.keys("board:config:*")
+                keys = await redis_core.redis_client.keys("board:config:*")
                 if keys:
-                    await redis_client.delete(*keys)
+                    await redis_core.redis_client.delete(*keys)
                     logger.info("Busted %d board config cache entries", len(keys))
             except Exception as e:
                 logger.warning("Failed to bust Redis cache: %s", e)

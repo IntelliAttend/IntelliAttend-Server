@@ -10,7 +10,7 @@ import json
 import logging
 from datetime import date
 
-from app.core.redis import redis_client
+from app.core import redis as redis_core
 
 logger = logging.getLogger(__name__)
 
@@ -23,10 +23,10 @@ def _cache_key(today: date) -> str:
 
 
 async def get_cached_overrides(today: date) -> dict | None:
-    if not redis_client:
+    if not redis_core.redis_client:
         return None
     try:
-        data = await redis_client.get(_cache_key(today))
+        data = await redis_core.redis_client.get(_cache_key(today))
         if data:
             return json.loads(data)
     except Exception as e:
@@ -35,28 +35,28 @@ async def get_cached_overrides(today: date) -> dict | None:
 
 
 async def set_cached_overrides(today: date, overrides: dict) -> None:
-    if not redis_client:
+    if not redis_core.redis_client:
         return
     try:
-        await redis_client.setex(_cache_key(today), CACHE_TTL, json.dumps(overrides))
+        await redis_core.redis_client.setex(_cache_key(today), CACHE_TTL, json.dumps(overrides))
     except Exception as e:
         logger.warning("Failed to set override cache: %s", e)
 
 
 async def invalidate_override_cache(today: date | None = None) -> None:
-    if not redis_client:
+    if not redis_core.redis_client:
         return
     try:
         if today:
-            await redis_client.delete(_cache_key(today))
+            await redis_core.redis_client.delete(_cache_key(today))
         else:
             cursor = 0
             while True:
-                cursor, keys = await redis_client.scan(
+                cursor, keys = await redis_core.redis_client.scan(
                     cursor=cursor, match=f"{CACHE_PREFIX}*", count=100
                 )
                 if keys:
-                    await redis_client.delete(*keys)
+                    await redis_core.redis_client.delete(*keys)
                 if cursor == 0:
                     break
     except Exception as e:

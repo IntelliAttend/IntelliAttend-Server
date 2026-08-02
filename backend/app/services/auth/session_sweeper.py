@@ -20,7 +20,7 @@ import logging
 import time
 from datetime import UTC, datetime, timedelta
 
-from app.core.redis import redis_client
+from app.core import redis as redis_core
 
 logger = logging.getLogger(__name__)
 
@@ -51,11 +51,11 @@ class SessionSweeper:
     @staticmethod
     async def _sweep_once():
         """Single sweep cycle — acquire distributed lock, then sweep."""
-        if not redis_client:
+        if not redis_core.redis_client:
             logger.warning("SessionSweeper skipped — Redis unavailable")
             return
 
-        locked = await redis_client.set(SWEEPER_LOCK_KEY, "1", nx=True, ex=SWEEPER_LOCK_TTL)
+        locked = await redis_core.redis_client.set(SWEEPER_LOCK_KEY, "1", nx=True, ex=SWEEPER_LOCK_TTL)
         if not locked:
             logger.debug("SessionSweeper lock held by another instance")
             return
@@ -70,9 +70,9 @@ class SessionSweeper:
         except Exception as e:
             logger.error("SessionSweeper sweep failed: %s", e)
         finally:
-            if redis_client:
+            if redis_core.redis_client:
                 try:
-                    await redis_client.delete(SWEEPER_LOCK_KEY)
+                    await redis_core.redis_client.delete(SWEEPER_LOCK_KEY)
                 except Exception:
                     pass
 

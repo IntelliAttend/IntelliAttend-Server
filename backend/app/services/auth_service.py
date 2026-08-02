@@ -14,7 +14,6 @@ from fastapi import HTTPException, Request, status
 from firebase_admin import auth
 
 from app.core.config import settings
-from app.repositories.device_repository import DeviceRepository
 from app.repositories.user_repository import UserRepository
 from app.schemas.auth_schema import VerifySessionRequest
 from app.services.audit_service import AuditService
@@ -42,7 +41,6 @@ class AuthService:
           {"status": "device_missing", "error_code": "NO_REGISTERED_DEVICE"} — no device bound
         """
         user_repo = UserRepository()
-        device_repo = DeviceRepository()
 
         ip_address = request.client.host if request and request.client else "Unknown"
         user_agent = request.headers.get("User-Agent", "Unknown") if request else "Unknown"
@@ -95,9 +93,6 @@ class AuthService:
                     "message": "Security policy requires device identification.",
                 },
             )
-
-        current_fp = login_data.device_info.device_fingerprint
-        current_did = login_data.device_info.device_id
 
         # ════════════════════════════════════════════════════════════════════
         # DEVICE BINDING CHECK — DISABLED
@@ -236,7 +231,7 @@ class AuthService:
     async def initiate_password_reset(email: str) -> bool:
         """Send password reset email via Firebase."""
         try:
-            link = auth.generate_password_reset_link(email)
+            auth.generate_password_reset_link(email)
             logger.info("Password reset link generated for %s", email)
         except Exception as e:
             logger.error("Failed to generate password reset link for %s: %s", email, e)
