@@ -1,8 +1,10 @@
 import logging
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
+from firebase_admin import auth as firebase_auth
 
 from app.core.security import role_checker
+from app.repositories.user_repository import UserRepository
 from app.schemas.auth_schema import UserProfile
 from app.schemas.device_schema import (
     DeviceHeartbeatRequest,
@@ -15,6 +17,44 @@ router = APIRouter()
 logger = logging.getLogger(__name__)
 
 
+async def _extract_bearer_token(request: Request) -> str:
+    """Extract Bearer token from Authorization header."""
+    auth_header = request.headers.get("authorization", "")
+    if not auth_header.startswith("Bearer "):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail={"message": "Missing or invalid Authorization header"},
+        )
+    return auth_header[7:]
+
+
+async def _verify_firebase_and_get_user(id_token: str) -> UserProfile:
+    """Verify Firebase token and return UserProfile from DB."""
+    decoded = firebase_auth.verify_id_token(id_token)
+    uid = decoded.get("uid")
+    email = decoded.get("email")
+
+    if not uid:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail={"message": "Invalid Firebase token: UID missing"},
+        )
+
+    repo = UserRepository()
+    user = await repo.get_user_by_firebase_uid(uid)
+
+    if not user and email:
+        user = await repo.get_user_by_email(email)
+
+    if not user:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail={"message": "User not found for this Firebase token"},
+        )
+
+    return UserProfile.model_validate(user)
+
+
 async def _board_auth(request: Request) -> UserProfile:
     """Tier-1 board auth: Firebase token valid + user exists + role == board.
 
@@ -22,9 +62,8 @@ async def _board_auth(request: Request) -> UserProfile:
     reset/deregistered board re-register (the tier-2 gate would otherwise deadlock
     re-registration). Disabled/deleted boards are rejected inside the service layer.
     """
-    from app.api.deps import get_authenticated_user
-
-    user = await get_authenticated_user(request)
+    id_token = await _extract_bearer_token(request)
+    user = await _verify_firebase_and_get_user(id_token)
     if user.role != "board":
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
@@ -54,11 +93,10 @@ async def _optional_board_auth(
     request: Request,
 ) -> UserProfile | None:
     """Try Firebase board auth; return None if it fails (no header / bad token)."""
-    from app.api.deps import get_authenticated_user
-
     try:
-        return await get_authenticated_user(request)
-    except Exception:
+        id_token = await _extract_bearer_token(request)
+        return await _verify_firebase_and_get_user(id_token)
+    except HTTPException:
         return None
 
 
