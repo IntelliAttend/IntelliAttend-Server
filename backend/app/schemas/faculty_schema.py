@@ -5,7 +5,7 @@ Pydantic schemas for faculty endpoints
 import enum
 from datetime import datetime
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 
 class CorrectionReason(str, enum.Enum):
