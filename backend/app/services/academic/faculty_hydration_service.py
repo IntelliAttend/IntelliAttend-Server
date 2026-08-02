@@ -316,9 +316,9 @@ class FacultyHydrationService:
         if not rosters:
             return {}
 
-        from sqlalchemy import func, tuple_
+        from sqlalchemy import func
 
-        from app.models.attendance_session import AttendanceRecord, AttendanceSession
+        from app.models.attendance_session import AttendanceSummary
 
         stats_map: dict[str, dict[str, Any]] = {}
         async with get_session()() as session:
@@ -335,22 +335,16 @@ class FacultyHydrationService:
 
                 stmt = (
                     select(
-                        AttendanceRecord.student_id,
-                        func.count(AttendanceRecord.id).label("total_sessions"),
-                        func.sum(
-                            func.cast(AttendanceRecord.status == "present", type_=func.count().type)
-                        ).label("attended_sessions"),
-                    )
-                    .join(
-                        AttendanceSession,
-                        AttendanceRecord.session_id == AttendanceSession.id,
+                        AttendanceSummary.student_id,
+                        AttendanceSummary.total_sessions,
+                        AttendanceSummary.attended_sessions,
+                        AttendanceSummary.attendance_percentage,
                     )
                     .where(
-                        AttendanceSession.section_id == section_id,
-                        AttendanceSession.course_code == course_code,
-                        AttendanceRecord.student_id.in_(student_ids),
+                        AttendanceSummary.section_id == section_id,
+                        AttendanceSummary.course_code == "OVERALL",
+                        AttendanceSummary.student_id.in_(student_ids),
                     )
-                    .group_by(AttendanceRecord.student_id)
                 )
                 result = await session.execute(stmt)
                 rows = result.all()
@@ -359,7 +353,7 @@ class FacultyHydrationService:
                 for row in rows:
                     total = row.total_sessions or 0
                     attended = row.attended_sessions or 0
-                    pct = (attended / total * 100) if total > 0 else 0.0
+                    pct = row.attendance_percentage or 0.0
                     student_stats[row.student_id] = {
                         "total_sessions": total,
                         "attended_sessions": attended,
