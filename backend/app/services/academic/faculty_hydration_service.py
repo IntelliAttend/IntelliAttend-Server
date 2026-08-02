@@ -198,7 +198,11 @@ class FacultyHydrationService:
                 select(
                     User.id.label("student_id"),
                     User.name,
+                    User.email,
+                    User.phone,
                     StudentProfile.roll_number,
+                    StudentProfile.gender,
+                    StudentProfile.department_id,
                     Enrollment.section_id,
                     Enrollment.course_code,
                 )
@@ -220,6 +224,10 @@ class FacultyHydrationService:
                         "student_id": row.student_id,
                         "name": row.name,
                         "roll_number": row.roll_number,
+                        "email": row.email,
+                        "phone": row.phone,
+                        "gender": row.gender,
+                        "department_id": row.department_id,
                     }
                 )
 
