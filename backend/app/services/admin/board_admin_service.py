@@ -61,7 +61,9 @@ class BoardAdminService:
 
         # Auto-generate email from board_id (matches SmartBoard app's boardIdToEmail)
         board_email_domain = getattr(settings, "BOARD_EMAIL_DOMAIN", "smartboard.intelliattend.com")
-        email = f"{board_id.lower()}@{board_email_domain}"
+        # SmartBoard device maps 'O' → '0' in email to avoid letter/number confusion
+        device_email_id = board_id.lower().replace("o", "0")
+        email = f"{device_email_id}@{board_email_domain}"
 
         # Check email uniqueness
         async with factory() as session:
