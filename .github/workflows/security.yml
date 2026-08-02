@@ -30,7 +30,7 @@ jobs:
           pip install -r backend/requirements.txt
 
       - name: Run pip-audit
-        run: pip-audit -r backend/requirements.txt --output json --output-file audit-results.json
+        run: pip-audit -r backend/requirements.txt --output-file audit-results.json
 
       - name: Upload scan results
         uses: actions/upload-artifact@v4
