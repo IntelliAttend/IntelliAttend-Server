@@ -23,6 +23,7 @@ from app.core.security import role_checker
 from app.schemas.auth_schema import UserProfile
 from app.schemas.board_hydration_schema import BoardHydrateResponse
 from app.services.board.board_hydration_service import BoardHydrationService
+from app.services.runtime_state_store import runtime_state_store
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
