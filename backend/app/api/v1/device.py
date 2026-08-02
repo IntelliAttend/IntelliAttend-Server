@@ -103,6 +103,8 @@ async def _board_auth(request: Request) -> UserProfile:
     reset/deregistered board re-register (the tier-2 gate would otherwise deadlock
     re-registration). Disabled/deleted boards are rejected inside the service layer.
     """
+    import sys
+    print(f"DEBUG_BOARD_AUTH: called, path={request.url.path}, headers={dict(request.headers)}", file=sys.stderr, flush=True)
     id_token = await _extract_bearer_token(request)
     user = await _verify_firebase_and_get_user(id_token)
     if user.role != "board":
