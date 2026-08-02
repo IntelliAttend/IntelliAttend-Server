@@ -290,3 +290,24 @@ class CorrectionResponse(BaseModel):
     session_id: str
     reason: CorrectionReason
     marked_by: str = "faculty_correction"
+
+
+class BatchAttendanceRecord(BaseModel):
+    student_id: str
+    status: str = Field(..., pattern="^(present|absent|late|leave)$")
+
+
+class BatchAttendanceRequest(BaseModel):
+    session_id: str
+    section_id: str
+    course_code: str
+    records: list[BatchAttendanceRecord] = Field(..., min_length=1)
+    notes: str | None = None
+
+
+class BatchAttendanceResponse(BaseModel):
+    success: bool
+    session_id: str
+    marked_count: int
+    skipped_count: int
+    errors: list[dict] = []

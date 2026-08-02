@@ -28,6 +28,8 @@ from app.schemas.faculty_manual_schema import (
 )
 from app.schemas.faculty_schema import (
     AdhocAssignmentRequest,
+    BatchAttendanceRequest,
+    BatchAttendanceResponse,
     CorrectionRequest,
     CorrectionResponse,
     DeviceRegisterRequest,
@@ -845,3 +847,78 @@ async def notify_students_after_attendance(
     except Exception as e:
         logger.error("Failed to trigger attendance invalidation: %s", str(e)[:200])
         raise HTTPException(status_code=500, detail="Failed to trigger invalidation.")
+
+
+@router.post("/attendance/mark", response_model=BatchAttendanceResponse)
+async def mark_batch_attendance(
+    request: BatchAttendanceRequest,
+    current_user: UserProfile = Depends(role_checker(["faculty", "admin"])),
+):
+    """
+    Batch attendance marking from mobile app.
+
+    Faculty marks students present/absent/late/leave from the Mark Attendance screen.
+    Creates a session if needed, then writes attendance records in bulk.
+    """
+    from app.repositories.attendance_repository import AttendanceRepository
+    from app.models.attendance_session import AttendanceSession as AttendanceSessionModel
+    from app.core.database import get_session_factory
+
+    repo = AttendanceRepository()
+    marked = 0
+    skipped = 0
+    errors = []
+
+    session_id = request.session_id
+
+    factory = get_session_factory()
+    async with factory() as db_session:
+        existing = await db_session.get(AttendanceSessionModel, session_id)
+        if not existing:
+            new_session = AttendanceSessionModel(
+                id=session_id,
+                section_id=request.section_id,
+                course_code=request.course_code,
+                faculty_id=current_user.id,
+                status="completed",
+                session_type="manual",
+                started_at=datetime.now(UTC),
+                ended_at=datetime.now(UTC),
+            )
+            db_session.add(new_session)
+            await db_session.commit()
+
+    for record in request.records:
+        try:
+            existing_att = await repo.get_student_attendance_for_session(
+                record.student_id, session_id
+            )
+            if existing_att:
+                skipped += 1
+                continue
+
+            await repo.create_attendance_record_pg(
+                session_id=session_id,
+                student_id=record.student_id,
+                status=record.status,
+                confidence_score=1.0,
+                device_id=f"FACULTY_MANUAL_{current_user.id}",
+            )
+            marked += 1
+        except Exception as e:
+            errors.append({"student_id": record.student_id, "error": str(e)[:200]})
+
+    try:
+        from app.services.common.cache_invalidator import invalidate_attendance_students
+        import asyncio
+        asyncio.create_task(invalidate_attendance_students(request.course_code, request.section_id))
+    except Exception:
+        pass
+
+    return BatchAttendanceResponse(
+        success=True,
+        session_id=session_id,
+        marked_count=marked,
+        skipped_count=skipped,
+        errors=errors,
+    )
