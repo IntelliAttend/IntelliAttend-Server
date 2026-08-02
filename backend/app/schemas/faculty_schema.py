@@ -159,6 +159,8 @@ class FacultyHydrateResponse(BaseModel):
     schedule: dict[str, list[dict]]
     schedule_list: list[dict]
     rosters: dict[str, list[dict]]
+    topics: dict[str, list[dict]] = {}
+    attendance_stats: dict[str, dict] = {}
     adhoc_sessions: list[dict]
     manifest_hash: str
     manifest_version: int = 1

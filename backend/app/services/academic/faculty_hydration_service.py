@@ -44,6 +44,8 @@ class FacultyHydrationService:
         cohorts = await FacultyHydrationService._get_cohorts(faculty_id)
         schedule = await FacultyHydrationService._get_schedule(faculty_id)
         rosters = await FacultyHydrationService._get_rosters(cohorts)
+        topics = await FacultyHydrationService._get_topics(cohorts)
+        attendance_stats = await FacultyHydrationService._get_attendance_stats(rosters)
 
         schedule_list = FacultyHydrationService._build_schedule_flat_list(schedule)
 
@@ -54,6 +56,8 @@ class FacultyHydrationService:
             "schedule": schedule,
             "schedule_list": schedule_list,
             "rosters": rosters,
+            "topics": topics,
+            "attendance_stats": attendance_stats,
             "adhoc_sessions": [],
             "current_server_time": datetime.now(UTC).isoformat(),
             "timezone": "Asia/Kolkata",
@@ -223,6 +227,161 @@ class FacultyHydrationService:
                 rosters.setdefault(key, [])
 
         return rosters
+
+    @staticmethod
+    async def _get_topics(cohorts: list[dict[str, Any]]) -> dict[str, list[dict[str, Any]]]:
+        if not cohorts:
+            return {}
+
+        from app.models.syllabus import SyllabusUnit, TopicCompletion
+
+        topics_map: dict[str, list[dict[str, Any]]] = {}
+        async with get_session()() as session:
+            course_codes = list({c["course_code"] for c in cohorts})
+            if not course_codes:
+                return {}
+
+            units_stmt = select(SyllabusUnit).where(
+                SyllabusUnit.course_code.in_(course_codes)
+            )
+            units_res = await session.execute(units_stmt)
+            units = units_res.scalars().all()
+
+            unit_map: dict[str, list[dict[str, Any]]] = {}
+            for u in units:
+                key = u.course_code
+                if key not in unit_map:
+                    unit_map[key] = []
+                unit_map[key].append({
+                    "unit_id": u.id,
+                    "unit_number": u.unit_number,
+                    "title": u.title,
+                    "topics": u.topics or [],
+                })
+
+            section_course_pairs = [(c["section_id"], c["course_code"]) for c in cohorts]
+            if section_course_pairs:
+                comp_stmt = select(TopicCompletion).where(
+                    TopicCompletion.is_completed.is_(True)
+                )
+                from sqlalchemy import tuple_
+                comp_stmt = comp_stmt.where(
+                    tuple_(TopicCompletion.section_id, TopicCompletion.course_code).in_(
+                        section_course_pairs
+                    )
+                )
+                comp_res = await session.execute(comp_stmt)
+                completions = comp_res.scalars().all()
+
+                completed_set: dict[str, set[int]] = {}
+                for c in completions:
+                    pair_key = f"{c.section_id}_{c.course_code}"
+                    if pair_key not in completed_set:
+                        completed_set[pair_key] = set()
+                    completed_set[pair_key].add(c.topic_index)
+
+            for cohort in cohorts:
+                section_id = cohort["section_id"]
+                course_code = cohort["course_code"]
+                roster_key = f"{section_id}_{course_code}"
+
+                course_units = unit_map.get(course_code, [])
+                completed_indices = completed_set.get(roster_key, set())
+
+                cohort_topics = []
+                for unit in course_units:
+                    for idx, topic_name in enumerate(unit["topics"]):
+                        is_completed = idx in completed_indices
+                        cohort_topics.append({
+                            "name": topic_name,
+                            "unit_number": unit["unit_number"],
+                            "unit_title": unit["title"],
+                            "is_completed": is_completed,
+                        })
+
+                topics_map[roster_key] = cohort_topics
+
+        return topics_map
+
+    @staticmethod
+    async def _get_attendance_stats(rosters: dict[str, list[dict[str, Any]]]) -> dict[str, dict[str, Any]]:
+        if not rosters:
+            return {}
+
+        from sqlalchemy import func, tuple_
+
+        from app.models.attendance_session import AttendanceRecord, AttendanceSession
+
+        stats_map: dict[str, dict[str, Any]] = {}
+        async with get_session()() as session:
+            for roster_key, students in rosters.items():
+                if not students:
+                    continue
+
+                parts = roster_key.split("_", 1)
+                if len(parts) != 2:
+                    continue
+                section_id, course_code = parts
+
+                student_ids = [s["student_id"] for s in students]
+
+                stmt = (
+                    select(
+                        AttendanceRecord.student_id,
+                        func.count(AttendanceRecord.id).label("total_sessions"),
+                        func.sum(
+                            func.cast(AttendanceRecord.status == "present", type_=func.count().type)
+                        ).label("attended_sessions"),
+                    )
+                    .join(
+                        AttendanceSession,
+                        AttendanceRecord.session_id == AttendanceSession.id,
+                    )
+                    .where(
+                        AttendanceSession.section_id == section_id,
+                        AttendanceSession.course_code == course_code,
+                        AttendanceRecord.student_id.in_(student_ids),
+                    )
+                    .group_by(AttendanceRecord.student_id)
+                )
+                result = await session.execute(stmt)
+                rows = result.all()
+
+                student_stats = {}
+                for row in rows:
+                    total = row.total_sessions or 0
+                    attended = row.attended_sessions or 0
+                    pct = (attended / total * 100) if total > 0 else 0.0
+                    student_stats[row.student_id] = {
+                        "total_sessions": total,
+                        "attended_sessions": attended,
+                        "attendance_pct": round(pct, 2),
+                    }
+
+                for student in students:
+                    sid = student["student_id"]
+                    if sid in student_stats:
+                        student["attended"] = student_stats[sid]["attended_sessions"]
+                        student["total"] = student_stats[sid]["total_sessions"]
+                        student["attendance_pct"] = student_stats[sid]["attendance_pct"]
+
+                total_present = sum(
+                    1 for s in students if s.get("attendance_pct", 0) >= 75
+                )
+                total_at_risk = sum(
+                    1 for s in students
+                    if 0 < s.get("attendance_pct", 0) < 75
+                )
+                total_students = len(students)
+
+                stats_map[roster_key] = {
+                    "total_students": total_students,
+                    "present_count": total_present,
+                    "at_risk_count": total_at_risk,
+                    "absent_count": total_students - total_present - total_at_risk,
+                }
+
+        return stats_map
 
     @staticmethod
     def _build_schedule_flat_list(
