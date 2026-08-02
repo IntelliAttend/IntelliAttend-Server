@@ -52,7 +52,34 @@ async def _verify_firebase_and_get_user(id_token: str) -> UserProfile:
             detail={"message": "User not found for this Firebase token"},
         )
 
-    return UserProfile.model_validate(user)
+    user_profile = UserProfile(
+        id=user.id,
+        user_id=user.id,
+        name=user.name,
+        email=user.email,
+        role=user.role,
+        auth_status=user.auth_status or "pending",
+        institution_id=user.institution_id,
+    )
+
+    if user.role == "board":
+        from sqlalchemy import select
+
+        from app.core.database import get_session_factory
+        from app.models.board_profile import BoardProfile
+
+        factory = get_session_factory()
+        async with factory() as session:
+            result = await session.execute(
+                select(BoardProfile).where(BoardProfile.user_id == user.id)
+            )
+            bp = result.scalar_one_or_none()
+            if bp and bp.room_id:
+                user_profile.board_id = user.id
+                user_profile.room_id = bp.room_id
+                user_profile.classroom_id = bp.room_id
+
+    return user_profile
 
 
 async def _board_auth(request: Request) -> UserProfile:
