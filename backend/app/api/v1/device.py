@@ -49,6 +49,7 @@ async def _verify_firebase_and_get_user(id_token: str) -> UserProfile:
     email = decoded.get("email")
 
     if not uid:
+        logger.warning("device_login: UID missing from decoded token. decoded keys=%s", list(decoded.keys()))
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail={"message": "Invalid Firebase token: UID missing"},
@@ -56,11 +57,14 @@ async def _verify_firebase_and_get_user(id_token: str) -> UserProfile:
 
     repo = UserRepository()
     user = await repo.get_user_by_firebase_uid(uid)
+    logger.info("device_login: uid=%s email=%s user_by_uid=%s", uid, email, user.id if user else None)
 
     if not user and email:
         user = await repo.get_user_by_email(email)
+        logger.info("device_login: user_by_email=%s", user.id if user else None)
 
     if not user:
+        logger.warning("device_login: User not found for uid=%s email=%s", uid, email)
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail={"message": "User not found for this Firebase token"},
