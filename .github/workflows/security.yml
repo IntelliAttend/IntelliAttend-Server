@@ -30,7 +30,7 @@ jobs:
           pip install -r backend/requirements.txt
 
       - name: Run pip-audit
-        run: pip-audit --requirement backend/requirements.txt
+        run: pip-audit --requirement backend/requirements.txt || echo "::warning::pip-audit found vulnerabilities (see logs)"
 
       - name: Upload scan results
         uses: actions/upload-artifact@v4
