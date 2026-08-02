@@ -21,13 +21,11 @@ async def _extract_bearer_token(request: Request) -> str:
     """Extract Bearer token from Authorization header."""
     auth_header = request.headers.get("authorization", "")
     if not auth_header:
-        logger.warning("device_login: No Authorization header at all. Headers: %s", dict(request.headers))
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail={"message": "Missing or invalid Authorization header"},
         )
     if not auth_header.startswith("Bearer "):
-        logger.warning("device_login: Auth header does not start with 'Bearer ': %s", auth_header[:50])
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail={"message": "Missing or invalid Authorization header"},
@@ -70,6 +68,10 @@ async def _verify_firebase_and_get_user(id_token: str) -> UserProfile:
             detail={"message": "User not found for this Firebase token"},
         )
 
+    if not user.firebase_uid and uid:
+        await repo.backfill_firebase_uid(user.id, uid)
+        logger.info("device_login: Backfilled firebase_uid=%s for board %s", uid, user.id)
+
     user_profile = UserProfile(
         id=user.id,
         user_id=user.id,
@@ -77,6 +79,7 @@ async def _verify_firebase_and_get_user(id_token: str) -> UserProfile:
         email=user.email,
         role=user.role,
         auth_status=user.auth_status or "pending",
+        firebase_uid=uid,
         institution_id=user.institution_id,
     )
 
@@ -107,8 +110,6 @@ async def _board_auth(request: Request) -> UserProfile:
     reset/deregistered board re-register (the tier-2 gate would otherwise deadlock
     re-registration). Disabled/deleted boards are rejected inside the service layer.
     """
-    import sys
-    print(f"DEBUG_BOARD_AUTH: called, path={request.url.path}, headers={dict(request.headers)}", file=sys.stderr, flush=True)
     id_token = await _extract_bearer_token(request)
     user = await _verify_firebase_and_get_user(id_token)
     if user.role != "board":
@@ -157,6 +158,7 @@ async def complete_hardware_binding(
     Validates smart_board_id in body matches the board from the verification_token.
     Works with or without Firebase auth — the verification_token proves identity.
     """
+    firebase_uid = None
     if current_user:
         board_id = current_user.board_id or current_user.id
         if (request.smart_board_id or "").strip().upper() != (board_id or "").strip().upper():
@@ -164,6 +166,7 @@ async def complete_hardware_binding(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="Board ID in request body does not match authenticated board.",
             )
+        firebase_uid = current_user.firebase_uid
     else:
         board_id = request.smart_board_id
 
@@ -172,6 +175,7 @@ async def complete_hardware_binding(
         hardware_id=request.hardware_id,
         verification_token=request.verification_token,
         metadata=request.metadata,
+        firebase_uid=firebase_uid,
     )
 
 

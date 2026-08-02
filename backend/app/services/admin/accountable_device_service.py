@@ -91,7 +91,8 @@ class AccountableDeviceService:
 
     @staticmethod
     async def complete_registration(
-        board_id: str, hardware_id: str, verification_token: str, metadata: dict | None = None
+        board_id: str, hardware_id: str, verification_token: str,
+        metadata: dict | None = None, firebase_uid: str | None = None,
     ) -> dict:
         board_id = board_id.strip().upper()
         if metadata:
@@ -167,6 +168,10 @@ class AccountableDeviceService:
 
             user.auth_status = "active"
             user.updated_at = datetime.utcnow()
+
+            if firebase_uid and not user.firebase_uid:
+                user.firebase_uid = firebase_uid
+                logger.info("Re-linked firebase_uid=%s for board %s during re-registration", firebase_uid, board_id)
 
             if metadata:
                 bp.os_name = metadata.get("os_name")
