@@ -94,6 +94,19 @@ class BoardHydrationService:
             schedule_list = BoardHydrationService._build_schedule_flat_list(schedule)
             rosters, section_meta = await BoardHydrationService._get_rosters(schedule_list)
 
+            # Compute actual roster count (unique students across all sections
+            # in this room). This is the real student count, not a static room
+            # capacity — the SmartBoard displays this as "Capacity" in settings.
+            all_student_ids: set[str] = set()
+            for students in rosters.values():
+                for s in students:
+                    sid = s.get("student_id")
+                    if sid:
+                        all_student_ids.add(sid)
+            profile["capacity"] = len(all_student_ids) if all_student_ids else (
+                profile.get("capacity") or 60
+            )
+
             payload: dict[str, Any] = {
                 "profile": profile,
                 "schedule": schedule,
@@ -143,6 +156,7 @@ class BoardHydrationService:
                 "room_number": room.room_number if room else None,
                 "building": room.building if room else None,
                 "floor": room.floor if room else None,
+                "capacity": room.capacity if room else 60,
                 "institution_id": user.institution_id if user else None,
                 "institution_name": institution.name if institution else None,
                 "is_registered": user.auth_status == "active" if user else True,

@@ -100,6 +100,7 @@ class Room(Base):
     latitude: Mapped[float] = mapped_column(nullable=True)
     longitude: Mapped[float] = mapped_column(nullable=True)
     geofence_radius: Mapped[int] = mapped_column(nullable=False, default=100)
+    capacity: Mapped[int] = mapped_column(nullable=False, default=60)
     status: Mapped[str] = mapped_column(String(20), nullable=False, default="active")
     created_at: Mapped[datetime] = mapped_column(
         nullable=False, default=lambda: datetime.now(UTC).replace(tzinfo=None)

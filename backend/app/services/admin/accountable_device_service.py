@@ -254,7 +254,7 @@ class AccountableDeviceService:
             "room_name": room.room_number if room else None,
             "building": building,
             "department": department,
-            "capacity": None,
+            "capacity": room.capacity if room else 60,
             "firebase_uid": firebase_uid,
             "custom_token": fresh_custom_token,
         }
