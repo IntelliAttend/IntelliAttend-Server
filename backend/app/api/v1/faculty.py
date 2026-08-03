@@ -860,9 +860,9 @@ async def mark_batch_attendance(
     Faculty marks students present/absent/late/leave from the Mark Attendance screen.
     Creates a session if needed, then writes attendance records in bulk.
     """
-    from app.repositories.attendance_repository import AttendanceRepository
-    from app.models.attendance_session import AttendanceSession as AttendanceSessionModel
     from app.core.database import get_session_factory
+    from app.models.attendance_session import AttendanceSession as AttendanceSessionModel
+    from app.repositories.attendance_repository import AttendanceRepository
 
     repo = AttendanceRepository()
     marked = 0
@@ -909,8 +909,9 @@ async def mark_batch_attendance(
             errors.append({"student_id": record.student_id, "error": str(e)[:200]})
 
     try:
-        from app.services.common.cache_invalidator import invalidate_attendance_students
         import asyncio
+
+        from app.services.common.cache_invalidator import invalidate_attendance_students
         asyncio.create_task(invalidate_attendance_students(request.course_code, request.section_id))
     except Exception:
         pass
