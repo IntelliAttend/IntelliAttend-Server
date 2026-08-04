@@ -123,6 +123,23 @@ class SessionRepository(BaseRepository):
             result = await session.execute(stmt, {"sid": session_id})
             return result.scalar() or 0
 
+    async def find_by_otp_hash(self, otp_hash: str, status: str) -> AttendanceSession | None:
+        """Find a session by OTP hash and status. Used as PostgreSQL fallback when Redis is unavailable."""
+        from sqlalchemy import select
+
+        async with self.session_factory() as session:
+            stmt = (
+                select(AttendanceSession)
+                .where(
+                    AttendanceSession.otp_hash == otp_hash,
+                    AttendanceSession.status == status,
+                )
+                .order_by(AttendanceSession.created_at.desc())
+                .limit(1)
+            )
+            result = await session.execute(stmt)
+            return result.scalar_one_or_none()
+
 
 class ActiveSessionRepository(BaseRepository):
     """Repository for active session token management"""

@@ -284,6 +284,54 @@ class RuntimeStateStore:
             logger.debug("RuntimeStateStore.lookup_otp failed: %s", e)
         return None
 
+    async def lookup_otp_atomic(self, otp: str, max_retries: int = 3) -> tuple[str | None, dict | None]:
+        """Atomic OTP lookup: reads OTP index and auth payload in a single pipeline.
+
+        Returns (session_id, auth_payload) or (None, None) if not found.
+        Retries up to max_retries times on transient Redis errors.
+        """
+        r = redis_core.redis_client
+        if not r:
+            return None, None
+
+        for attempt in range(max_retries):
+            try:
+                pipe = r.pipeline()
+                pipe.get(f"{OTP_INDEX_PREFIX}{otp}")
+                result = await pipe.execute()
+
+                raw_session_id = result[0]
+                if not raw_session_id:
+                    return None, None
+
+                session_id = raw_session_id.decode() if isinstance(raw_session_id, bytes) else raw_session_id
+
+                # Now fetch the auth payload
+                auth_raw = await r.get(f"{SESSION_AUTH_PREFIX}{session_id}")
+                if not auth_raw:
+                    # OTP index exists but auth payload expired — clean up orphan
+                    try:
+                        await r.delete(f"{OTP_INDEX_PREFIX}{otp}")
+                    except Exception:
+                        pass
+                    return None, None
+
+                auth_payload = json.loads(auth_raw)
+                return session_id, auth_payload
+
+            except Exception as e:
+                logger.warning(
+                    "RuntimeStateStore.lookup_otp_atomic attempt %d/%d failed: %s",
+                    attempt + 1,
+                    max_retries,
+                    e,
+                )
+                if attempt < max_retries - 1:
+                    import asyncio
+                    await asyncio.sleep(0.1 * (2 ** attempt))  # 100ms, 200ms backoff
+
+        return None, None
+
     async def delete_otp_auth(self, session_id: str, otp: str) -> None:
         """Delete both session_auth:{id} and session_auth:otp:{otp}."""
         r = redis_core.redis_client

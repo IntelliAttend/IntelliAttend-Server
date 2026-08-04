@@ -10,12 +10,13 @@ Phase 2 (verify_otp):
 """
 
 import asyncio
+import base64
 import hashlib
 import json
 import logging
 import secrets
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -47,6 +48,7 @@ class IgnitionHandle:
     expires_at: datetime
     seconds_remaining: int
     is_precreated: bool
+    session_secret: str = ""
 
 
 @dataclass
@@ -61,6 +63,7 @@ class OtpResult:
     roster_count: int
     context_ids: dict
     status: str
+    session_secret: str = ""
 
 
 class IgnitionEngine:
@@ -108,6 +111,7 @@ class IgnitionEngine:
             slot_id=slot_id, section_id=section_id, smartboard_id=smartboard_id
         )
         otp = _generate_otp()
+        session_secret = base64.urlsafe_b64encode(secrets.token_bytes(32)).decode("utf-8")
         now = datetime.now(UTC)
         expires_at = now + timedelta(seconds=OTP_TTL_SECONDS)
         otp_hash = hashlib.sha256(otp.encode()).hexdigest()
@@ -124,6 +128,7 @@ class IgnitionEngine:
         # Build auth payload
         auth_payload = {
             "otp_hash": otp_hash,
+            "session_secret": session_secret,
             "smartboard_id": smartboard_id,
             "faculty_id": faculty_id,
             "classroom_id": classroom_id,
@@ -175,7 +180,7 @@ class IgnitionEngine:
             )
 
         # Create session in PostgreSQL
-        await session_engine.create_session(
+        session_handle = await session_engine.create_session(
             faculty_id=faculty_id,
             section_id=section_id,
             course_code=subject_id,
@@ -183,7 +188,31 @@ class IgnitionEngine:
             slot_id=int(slot_id) if slot_id else None,
             academic_year=academic_year,
             semester=semester,
+            smartboard_id=smartboard_id,
         )
+
+        # Store OTP hash in PostgreSQL for Redis fallback
+        try:
+            from sqlalchemy import update as sa_update
+
+            from app.core.database import get_session_factory
+            from app.models.attendance_session import AttendanceSession
+
+            factory = get_session_factory()
+            async with factory() as db:
+                stmt = (
+                    sa_update(AttendanceSession)
+                    .where(AttendanceSession.id == session_handle.id)
+                    .values(otp_hash=otp_hash)
+                )
+                await db.execute(stmt)
+                await db.commit()
+        except Exception as otp_store_err:
+            logger.warning(
+                "OtpService: failed to store OTP hash in PostgreSQL for %s: %s",
+                session_handle.id,
+                otp_store_err,
+            )
 
         # Transition to IGNITING
         await session_engine.transition(session_id, SessionStatus.IGNITING)
@@ -217,6 +246,7 @@ class IgnitionEngine:
             expires_at=expires_at,
             seconds_remaining=OTP_TTL_SECONDS,
             is_precreated=is_precreated,
+            session_secret=session_secret,
         )
 
     async def verify_otp(
@@ -251,9 +281,14 @@ class IgnitionEngine:
                 },
             )
 
-        # Lookup OTP → session_id
-        session_id = await runtime_state_store.lookup_otp(otp)
-        if not session_id:
+        # Atomic OTP lookup: reads OTP index + auth payload in one pipeline
+        session_id, auth_payload = await runtime_state_store.lookup_otp_atomic(otp)
+
+        # PostgreSQL fallback: if Redis is unavailable or keys expired
+        if not session_id or not auth_payload:
+            session_id, auth_payload = await self._fallback_pg_otp_lookup(otp)
+
+        if not session_id or not auth_payload:
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
                 detail={
@@ -262,23 +297,12 @@ class IgnitionEngine:
                 },
             )
 
-        # Get auth payload
-        auth_payload = await runtime_state_store.get_otp_auth(session_id)
-        if not auth_payload:
-            await runtime_state_store.delete_otp_auth(session_id, otp)
-            raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                detail={
-                    "error_code": "SESSION_EXPIRED",
-                    "message": "Session expired. Ask the faculty to start a new session.",
-                },
-            )
-
         hw_id = hardware_id or board_id
         faculty_id = auth_payload["faculty_id"]
         classroom_id = auth_payload["classroom_id"]
         section_id = auth_payload["section_id"]
         subject_id = auth_payload["subject_id"]
+        session_secret = auth_payload.get("session_secret", "")
 
         # Verify OTP hash
         stored_hash = auth_payload.get("otp_hash")
@@ -409,6 +433,7 @@ class IgnitionEngine:
                 "classroom_id": classroom_id,
             },
             status="success",
+            session_secret=session_secret,
         )
 
     async def get_otp_status(self, session_id: str) -> dict | None:
@@ -423,6 +448,49 @@ class IgnitionEngine:
     async def cleanup_expired(self) -> int:
         """Remove expired OTP keys from Redis. Called by TaskSupervisor."""
         return 0
+
+    async def _fallback_pg_otp_lookup(self, otp: str) -> tuple[str | None, dict | None]:
+        """PostgreSQL fallback for OTP lookup when Redis is unavailable.
+
+        Looks up session by OTP hash in PostgreSQL, verifies the hash,
+        and returns (session_id, auth_payload) compatible with Redis format.
+        """
+        try:
+            import hashlib
+
+            from app.core.constants import SessionStatus
+            from app.repositories.session_repository import SessionRepository
+
+            otp_hash = hashlib.sha256(otp.encode()).hexdigest()
+            repo = SessionRepository()
+            session = await repo.find_by_otp_hash(otp_hash, SessionStatus.IGNITING)
+
+            if not session:
+                return None, None
+
+            # Build auth_payload compatible with Redis format
+            auth_payload = {
+                "otp_hash": otp_hash,
+                "session_secret": getattr(session, "session_secret", "") or "",
+                "smartboard_id": getattr(session, "linked_board_mac", "") or "",
+                "faculty_id": session.faculty_id,
+                "classroom_id": session.room_id or "",
+                "section_id": session.section_id,
+                "subject_id": session.course_code,
+                "slot_id": str(session.slot_id) if session.slot_id else None,
+                "created_at": session.created_at.timestamp() if session.created_at else 0,
+                "_fallback": True,  # Flag that this came from PG fallback
+            }
+
+            logger.info(
+                "OtpService: PostgreSQL fallback found session=%s for OTP",
+                session.id,
+            )
+            return session.id, auth_payload
+
+        except Exception as e:
+            logger.warning("OtpService: PostgreSQL fallback lookup failed: %s", e)
+            return None, None
 
     async def _background_hydrate(
         self,

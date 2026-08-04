@@ -195,19 +195,6 @@ async def _validate_session_freshness(session, repo) -> object:
 router = APIRouter()
 
 
-class OTPVerifyRequest(BaseModel):
-    otp: str
-    board_mac: str | None = None
-
-
-class SessionCreateRequest(BaseModel):
-    faculty_id: str
-    course_id: str
-    slot_id: str | None = None
-    device_id: str | None = None
-    biometric_verified: bool = False
-
-
 class SessionStatusUpdate(BaseModel):
     status: str
     device_info: dict | None = None
@@ -356,51 +343,12 @@ async def _verify_session_ownership(session_id: str, current_user: UserProfile):
     return session
 
 
-@router.post("/verify-otp")
-@limiter.limit("5/minute")
-async def verify_otp(
-    request: Request,
-    otp_request: OTPVerifyRequest,
-    x_board_mac: str | None = Header(None, alias="X-Board-MAC"),
-):
-    """
-    Verify OTP entered on SmartBoard
-
-    This endpoint:
-    1. Validates the OTP against active sessions
-    2. Marks faculty as PRESENT (attendance logging)
-    3. Authorizes SmartBoard to display QR code (Identity Pinning)
-    """
-    # Prefer header if present, otherwise use payload
-    board_mac = x_board_mac or otp_request.board_mac
-
-    return await session_engine.verify_otp_and_mark_faculty(
-        otp=otp_request.otp, board_mac=board_mac
-    )
+# REMOVED: POST /verify-otp — broken legacy endpoint (searched wrong status).
+# Use POST /board/session/initiate instead (via ignition_engine.verify_otp()).
 
 
-@router.post("/create", dependencies=[Depends(role_checker(["faculty", "admin"]))])
-@limiter.limit("5/minute")
-async def create_session(
-    http_request: Request,
-    request: SessionCreateRequest,
-    current_user: UserProfile = Depends(role_checker(["faculty", "admin"])),
-):
-    """
-    Create a new attendance session
-
-    Faculty calls this from mobile app to start a session.
-    Returns OTP that faculty must enter on SmartBoard.
-
-    If slot_id is provided, validates schedule and time window.
-    """
-    return await session_engine.create_session_from_mobile(
-        request.faculty_id,
-        request.course_id,
-        request.slot_id,
-        request.device_id,
-        request.biometric_verified,
-    )
+# REMOVED: POST /create — broken legacy endpoint (6-digit OTP, no Redis storage).
+# Use POST /faculty/start_session instead (via ignition_engine.request_ignition()).
 
 
 @router.get("/current-state")
