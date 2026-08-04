@@ -313,7 +313,9 @@ async def start_session(
             )
 
         bp_result = await session.execute(
-            select(BoardProfile).where(BoardProfile.room_id == classroom_id).limit(1)
+            select(BoardProfile)
+            .where(BoardProfile.room_id == classroom_id, BoardProfile.status == "active")
+            .limit(1)
         )
         board_profile = bp_result.scalar_one_or_none()
         smartboard_id = board_profile.user_id if board_profile else None
