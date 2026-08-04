@@ -81,6 +81,7 @@ async def _is_slot_current(slot_id) -> bool:
     """
     try:
         from sqlalchemy import text
+
         from app.core.database import get_session_factory
 
         factory = get_session_factory()
