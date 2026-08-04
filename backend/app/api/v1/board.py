@@ -718,6 +718,16 @@ async def initiate_session(
                 )
             else:
                 raise
+        except Exception as e:
+            if "ACTIVE -> ACTIVE" in str(e):
+                logger.info("Session %s already ACTIVE — using current version", session_id)
+                try:
+                    current = await session_engine._repo.get_by_id(session_id)
+                    version = current.version if current else 0
+                except Exception:
+                    version = 0
+            else:
+                raise
 
         # Fetch student roster for the board's seat map
         roster = []
