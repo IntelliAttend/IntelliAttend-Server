@@ -73,37 +73,47 @@ async def _is_slot_current(slot_id) -> bool:
     Returns True if the current IST time falls within:
         [slot.start_time - START_GRACE, slot.end_time + END_GRACE]
 
+    Uses PostgreSQL timetable_slots as the source of truth (not Firestore)
+    to avoid day_of_week mismatches between the two data stores.
+
     Falls back to True on errors (fail-open for slot validation — the
     day-of-week / created-at checks are the harder gates).
     """
     try:
-        from app.services.academic.timetable_assignment_service import TimetableAssignmentService
+        from sqlalchemy import text
+        from app.core.database import get_session_factory
 
-        slot = await TimetableAssignmentService.get_by_id(str(slot_id))
-        if not slot:
-            logger.debug("Slot %s not found — treating as stale", slot_id)
+        factory = get_session_factory()
+        async with factory() as session:
+            result = await session.execute(
+                text(
+                    "SELECT day_of_week, start_time, end_time "
+                    "FROM timetable_slots WHERE id = :id"
+                ),
+                {"id": int(slot_id)},
+            )
+            row = result.fetchone()
+
+        if not row:
+            logger.debug("Slot %s not found in PG — treating as stale", slot_id)
             return False
 
-        # Validate day of week
-        slot_day_name = slot.get("day_of_week", "")
-        DAY_MAP = {
-            "Monday": 1,
-            "Tuesday": 2,
-            "Wednesday": 3,
-            "Thursday": 4,
-            "Friday": 5,
-            "Saturday": 6,
-            "Sunday": 7,
-        }
-        slot_day = DAY_MAP.get(slot_day_name)
+        slot_day_int, start_time_raw, end_time_raw = row
+
+        # Validate day of week (PG stores 1=Monday..7=Sunday)
         current_day = _get_ist_now_day_of_week()
-        if slot_day is not None and slot_day != current_day:
-            logger.debug("Slot %s day=%s but today=%s — stale", slot_id, slot_day_name, current_day)
+        if slot_day_int is not None and int(slot_day_int) != current_day:
+            logger.debug("Slot %s day=%s but today=%s — stale", slot_id, slot_day_int, current_day)
             return False
 
         # Validate time window with grace periods
-        start_str = slot.get("start_time", "")
-        end_str = slot.get("end_time", "")
+        def _fmt_time(t) -> str:
+            if hasattr(t, "strftime"):
+                return t.strftime("%H:%M")
+            return str(t)[:5]
+
+        start_str = _fmt_time(start_time_raw) if start_time_raw else ""
+        end_str = _fmt_time(end_time_raw) if end_time_raw else ""
         if not start_str or not end_str:
             return True  # Can't validate — allow
 
