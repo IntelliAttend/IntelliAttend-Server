@@ -43,7 +43,7 @@ class SessionStatus:
     VALID_TRANSITIONS = {
         IDLE: [PREPARING],
         PREPARING: [IGNITING],
-        IGNITING: [ACTIVE],
+        IGNITING: [ACTIVE, CLOSED],
         ACTIVE: [CLOSED, PAUSED],
         PAUSED: [ACTIVE, CLOSED],
         CLOSED: [],
