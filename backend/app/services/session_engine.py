@@ -389,7 +389,11 @@ class SessionEngine:
                     stmt = (
                         select(func.count())
                         .select_from(Enrollment)
-                        .where(Enrollment.section_id == section_id)
+                        .where(
+                            Enrollment.section_id == section_id,
+                            Enrollment.course_code == subject_id,
+                            Enrollment.status == "active",
+                        )
                     )
                     result = await db.execute(stmt)
                     roster_count = result.scalar() or 0

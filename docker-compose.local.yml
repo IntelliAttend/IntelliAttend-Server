@@ -1,0 +1,90 @@
+# ============================================================
+# IntelliAttend - Complete Local Development Environment
+# This file sets up a fully self-contained local environment
+# that mirrors the production setup
+# ============================================================
+
+services:
+  # ── PostgreSQL ─────────────────────────────────────────────────────────────
+  postgres:
+    image: postgres:16-alpine
+    container_name: intelliattend-postgres-local
+    environment:
+      POSTGRES_USER: intelliattend
+      POSTGRES_PASSWORD: intelliattend_local_dev
+      POSTGRES_DB: intelliattend_school
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_local_data:/var/lib/postgresql/data
+      - ./backup/intelliattend_school.dump:/docker-entrypoint-initdb.d/01-restore.dump
+      - ./backup/init-db.sh:/docker-entrypoint-initdb.d/02-init-db.sh
+    networks:
+      - intelliattend-local-net
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U intelliattend -d intelliattend_school"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # ── Redis ──────────────────────────────────────────────────────────────────
+  redis-cache:
+    image: redis:7-alpine
+    container_name: intelliattend-redis-local
+    command: redis-server --appendonly yes --appendfsync everysec --maxmemory 256mb --maxmemory-policy allkeys-lru
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_local_data:/data
+    networks:
+      - intelliattend-local-net
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # ── Backend API ────────────────────────────────────────────────────────────
+  api:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: intelliattend-api-local
+    ports:
+      - "8000:8000"
+    env_file:
+      - ./backend/.env.local
+    environment:
+      - ENVIRONMENT=development
+      - DEBUG=True
+      - DATABASE_URL=postgresql+asyncpg://intelliattend:intelliattend_local_dev@postgres:5432/intelliattend_school
+      - REDIS_URL=redis://redis-cache:6379/0
+      - GOOGLE_APPLICATION_CREDENTIALS=/app/serviceAccountKey.json
+    volumes:
+      - ./backend/logs:/app/logs
+      - ./backend/serviceAccountKey.json:/app/serviceAccountKey.json:ro
+      - ./backend/static:/app/static
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis-cache:
+        condition: service_healthy
+    networks:
+      - intelliattend-local-net
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/api/v1/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 15s
+
+networks:
+  intelliattend-local-net:
+    driver: bridge
+
+volumes:
+  postgres_local_data:
+  redis_local_data:

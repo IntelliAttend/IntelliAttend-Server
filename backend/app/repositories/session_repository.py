@@ -117,6 +117,9 @@ class SessionRepository(BaseRepository):
                     text(
                         "enrollments.section_id = (SELECT section_id FROM attendance_sessions WHERE id = :sid)"
                     ),
+                    text(
+                        "enrollments.course_code = (SELECT course_code FROM attendance_sessions WHERE id = :sid)"
+                    ),
                     text("enrollments.status = 'active'"),
                 )
             )

@@ -951,16 +951,14 @@ async def _resolve_session_metadata(
         try:
             factory = get_session_factory()
             async with factory() as session:
+                Enrollment = __import__("app.models.enrollment", fromlist=["Enrollment"]).Enrollment
                 stmt = (
                     select(func.count())
-                    .select_from(
-                        __import__("app.models.enrollment", fromlist=["Enrollment"]).Enrollment
-                    )
+                    .select_from(Enrollment)
                     .where(
-                        __import__(
-                            "app.models.enrollment", fromlist=["Enrollment"]
-                        ).Enrollment.section_id
-                        == section_id
+                        Enrollment.section_id == section_id,
+                        Enrollment.course_code == subject_id,
+                        Enrollment.status == "active",
                     )
                 )
                 result = await session.execute(stmt)
