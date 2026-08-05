@@ -44,7 +44,7 @@ class SessionStatus:
         IDLE: [PREPARING],
         PREPARING: [IGNITING],
         IGNITING: [ACTIVE, CLOSED],
-        ACTIVE: [CLOSED, PAUSED],
+        ACTIVE: [CLOSED, PAUSED, IGNITING],  # Allow re-ignition for new OTP
         PAUSED: [ACTIVE, CLOSED],
         CLOSED: [],
     }

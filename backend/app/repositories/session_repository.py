@@ -191,8 +191,43 @@ class SessionRepository(BaseRepository):
                     ).scalar_one_or_none()
                     logger.info("Session %s reopened from CLOSED → PREPARING", session_id)
                     return refreshed
+                elif existing.status in (SessionStatus.ACTIVE, SessionStatus.IGNITING):
+                    # Session is ACTIVE/IGNITING — reset to PREPARING for new OTP
+                    now = datetime.now(UTC).replace(tzinfo=None)
+                    await db.execute(
+                        sa_update(AttendanceSession)
+                        .where(AttendanceSession.id == session_id)
+                        .values(
+                            status=SessionStatus.PREPARING,
+                            version=existing.version + 1,
+                            created_at=now,
+                            started_at=now,
+                            ended_at=None,
+                            submitted_at=None,
+                            otp_hash=data.get("otp_hash"),
+                            faculty_id=data.get("faculty_id", existing.faculty_id),
+                            section_id=data.get("section_id", existing.section_id),
+                            course_code=data.get("course_code", existing.course_code),
+                            room_id=data.get("room_id", existing.room_id),
+                            slot_id=data.get("slot_id", existing.slot_id),
+                        )
+                    )
+                    await db.commit()
+                    refreshed = (
+                        await db.execute(
+                            select(AttendanceSession).where(
+                                AttendanceSession.id == session_id
+                            )
+                        )
+                    ).scalar_one_or_none()
+                    logger.info(
+                        "Session %s reset from %s → PREPARING for new OTP",
+                        session_id,
+                        existing.status,
+                    )
+                    return refreshed
                 else:
-                    # Session exists in non-CLOSED state — return it as-is
+                    # Session exists in other state (IDLE, PREPARING, PAUSED) — return as-is
                     logger.info(
                         "Session %s already exists (status=%s) — returning existing",
                         session_id,
