@@ -140,6 +140,80 @@ class SessionRepository(BaseRepository):
             result = await session.execute(stmt)
             return result.scalar_one_or_none()
 
+    async def create_or_reopen(self, data: dict[str, Any]) -> AttendanceSession:
+        """Create a new session, or reopen a CLOSED one with the same ID.
+
+        Deterministic session IDs mean re-starting the same slot on the same day
+        produces the same ID. If a previous session is CLOSED, reset it to PREPARING
+        instead of failing with a unique constraint violation.
+        """
+        from sqlalchemy import select
+        from sqlalchemy import update as sa_update
+
+        session_id = data["id"]
+        async with self.session_factory() as db:
+            # Try to find existing session
+            existing = (
+                await db.execute(
+                    select(AttendanceSession).where(AttendanceSession.id == session_id)
+                )
+            ).scalar_one_or_none()
+
+            if existing:
+                if existing.status == SessionStatus.CLOSED:
+                    # Reopen: reset to PREPARING with fresh metadata
+                    now = datetime.now(UTC).replace(tzinfo=None)
+                    await db.execute(
+                        sa_update(AttendanceSession)
+                        .where(AttendanceSession.id == session_id)
+                        .values(
+                            status=SessionStatus.PREPARING,
+                            version=1,
+                            created_at=now,
+                            started_at=now,
+                            ended_at=None,
+                            submitted_at=None,
+                            otp_hash=data.get("otp_hash"),
+                            faculty_id=data.get("faculty_id", existing.faculty_id),
+                            section_id=data.get("section_id", existing.section_id),
+                            course_code=data.get("course_code", existing.course_code),
+                            room_id=data.get("room_id", existing.room_id),
+                            slot_id=data.get("slot_id", existing.slot_id),
+                        )
+                    )
+                    await db.commit()
+                    refreshed = (
+                        await db.execute(
+                            select(AttendanceSession).where(
+                                AttendanceSession.id == session_id
+                            )
+                        )
+                    ).scalar_one_or_none()
+                    logger.info("Session %s reopened from CLOSED → PREPARING", session_id)
+                    return refreshed
+                else:
+                    # Session exists in non-CLOSED state — return it as-is
+                    logger.info(
+                        "Session %s already exists (status=%s) — returning existing",
+                        session_id,
+                        existing.status,
+                    )
+                    return existing
+
+            # No existing session — create new
+            session = AttendanceSession(**data)
+            db.add(session)
+            await db.commit()
+            await db.refresh(session)
+            logger.info(
+                "SessionManager: created session %s (faculty=%s, section=%s, status=%s)",
+                session_id,
+                data.get("faculty_id"),
+                data.get("section_id"),
+                SessionStatus.PREPARING,
+            )
+            return session
+
 
 class ActiveSessionRepository(BaseRepository):
     """Repository for active session token management"""

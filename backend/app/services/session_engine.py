@@ -123,7 +123,7 @@ class SessionEngine:
             "started_at": now,
         }
 
-        session = await self._repo.create(data)
+        session = await self._repo.create_or_reopen(data)
         logger.info(
             "SessionManager: created session %s (faculty=%s, section=%s, status=%s)",
             session_id,
