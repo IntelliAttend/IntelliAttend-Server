@@ -888,6 +888,89 @@ async def submit_attendance(
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
+class AttendanceTapRequest(BaseModel):
+    """Single attendance tap via REST — reliable alternative to WebSocket."""
+    session_id: str
+    student_id: str
+    status: str = "present"  # "present" or "absent"
+
+
+@router.post("/session/attendance/tap")
+async def tap_attendance(
+    request: AttendanceTapRequest,
+    current_user: UserProfile = Depends(role_checker(["board"])),
+):
+    """
+    REST endpoint for individual student attendance tap.
+
+    This is the PRIMARY mechanism for marking attendance from SmartBoard.
+    Uses PostgreSQL with ON CONFLICT DO NOTHING for idempotency.
+    Broadcasts to faculty app via WebSocket for real-time updates.
+
+    Fallback: If this fails, the tap is queued locally and synced via
+    /session/attendance/offline-sync when connectivity returns.
+    """
+    from app.repositories.attendance_repository import AttendanceRepository
+    from app.repositories.session_repository import SessionRepository
+    from app.services.system.broadcast_helper import build_student_verified_payload
+    from app.services.system.websocket_manager import manager
+
+    board_id = getattr(current_user, "board_id", None) or current_user.id
+
+    # Validate session exists and is ACTIVE
+    session = await SessionRepository().find_one(id=request.session_id)
+    if not session:
+        raise HTTPException(status_code=404, detail="Session not found")
+    if session.status not in ("active", "ACTIVE"):
+        raise HTTPException(status_code=400, detail="Session is not active")
+
+    # Write attendance record (idempotent — ON CONFLICT DO NOTHING)
+    repo = AttendanceRepository()
+    try:
+        record_id = await repo.create_attendance_record_pg(
+            session_id=request.session_id,
+            student_id=request.student_id,
+            status=request.status,
+            confidence_score=1.0,
+            device_id=f"SMARTBOARD_{board_id}",
+        )
+    except Exception as e:
+        logger.error("REST tap failed for %s: %s", request.student_id, e)
+        raise HTTPException(status_code=500, detail="Failed to record attendance")
+
+    # Broadcast to faculty app for real-time update
+    try:
+        from app.repositories.user_repository import UserRepository
+
+        user = await UserRepository().get_by_id(request.student_id)
+        resolved_name = user.name if hasattr(user, "name") and user.name else request.student_id
+    except Exception:
+        resolved_name = request.student_id
+
+    try:
+        payload = build_student_verified_payload(
+            student_id=request.student_id,
+            student_name=resolved_name,
+            source="smartboard_tap",
+            status=request.status.upper() if isinstance(request.status, str) else "PRESENT",
+        )
+        await manager.broadcast_to_attendance(request.session_id, payload)
+    except Exception as e:
+        logger.warning("Broadcast failed for tap %s: %s", request.student_id, e)
+        # Broadcast failure is non-fatal — attendance is already saved
+
+    logger.debug("REST tap: student=%s session=%s status=%s record=%s",
+                 request.student_id, request.session_id, request.status, record_id)
+
+    return {
+        "status": "success",
+        "student_id": request.student_id,
+        "attendance_status": request.status,
+        "record_id": record_id,
+        "already_exists": record_id is None,  # True if ON CONFLICT DO NOTHING fired
+    }
+
+
 @router.post("/session/attendance/offline-sync")
 async def offline_sync_attendance(
     request: OfflineSyncRequest,

@@ -243,7 +243,7 @@ class ScheduleService:
                 stmt = (
                     select(AttendanceSession)
                     .where(AttendanceSession.slot_id == int(slot_id))
-                    .where(AttendanceSession.status == "active")
+                    .where(AttendanceSession.status == "ACTIVE")
                     .limit(1)
                 )
                 result = await session.execute(stmt)

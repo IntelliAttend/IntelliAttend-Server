@@ -73,4 +73,5 @@ class SessionService:
 
     @staticmethod
     async def list_active_sessions() -> list[dict]:
-        return await SessionService.list_sessions(status_filter="active")
+        # Status is stored as uppercase in database (ACTIVE, not active)
+        return await SessionService.list_sessions(status_filter="ACTIVE")

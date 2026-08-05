@@ -44,7 +44,7 @@ class DashboardService:
             active_sessions = (
                 await session.scalar(
                     select(func.count(AttendanceSession.id)).where(
-                        AttendanceSession.status == "active"
+                        AttendanceSession.status == "ACTIVE"
                     )
                 )
                 or 0
