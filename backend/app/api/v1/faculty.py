@@ -246,6 +246,25 @@ async def start_session(
     OTP, session_secret, and Redis state — the SmartBoard's `/session/initiate`
     consumes the same secret.
     """
+    try:
+        return await _start_session_inner(session_data, request, current_user)
+    except HTTPException as e:
+        if e.status_code in (400, 403, 404, 409):
+            error_code = e.detail.get("error_code", "UNKNOWN") if isinstance(e.detail, dict) else "UNKNOWN"
+            logger.warning(
+                "start_session rejected: %s (slot=%s, faculty=%s)",
+                error_code,
+                session_data.slot_id,
+                current_user.email,
+            )
+        raise
+
+
+async def _start_session_inner(
+    session_data: SessionCreateRequest,
+    request: Request,
+    current_user: UserProfile,
+):
     if not session_data.slot_id:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
