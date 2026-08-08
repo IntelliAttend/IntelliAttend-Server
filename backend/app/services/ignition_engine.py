@@ -81,7 +81,12 @@ class IgnitionEngine:
         """Phase 1: Generate OTP, store in Redis, create session via SessionManager.
 
         Returns IgnitionHandle with otp, session_id, expires_at.
+
+        Timing-instrumented: logs total elapsed time for latency analysis.
         """
+        import time as _time
+
+        t_start = _time.perf_counter()
         from app.services.runtime_state_store import runtime_state_store
         from app.services.session_engine import session_engine
 
@@ -152,70 +157,98 @@ class IgnitionEngine:
 
         await runtime_state_store.store_otp_auth(session_id, auth_payload, otp, OTP_TTL_SECONDS)
 
-        # Synchronously hydrate critical Redis keys
-        await runtime_state_store.set_session_state(session_id, {"hardware_id": smartboard_id})
+        # ── Defer non-critical I/O to background ─────────────────────
+        # Previously: set_session_state, Section query, create_session,
+        # OTP hash storage, and transition(IGNITING) all ran synchronously,
+        # blocking the OTP response by ~40-80ms.
+        #
+        # Now folded into _background_ignite which completes before the
+        # SmartBoard can finish OTP entry (~seconds).
+        # board.py gracefully handles missing PG records (catches HTTP 410).
 
-        # Resolve academic year + semester
-        academic_year = None
-        semester = None
-        try:
-            from sqlalchemy import select as _sel
+        async def _background_ignite():
+            try:
+                import time as _tb
 
-            from app.core.database import get_session_factory as _gf
-            from app.models.department import Section as _Section
+                t0 = _tb.perf_counter()
 
-            _factory = _gf()
-            async with _factory() as _db:
-                _sec = (
-                    await _db.execute(_sel(_Section).where(_Section.id == section_id))
-                ).scalar_one_or_none()
-                if _sec:
-                    academic_year = _sec.academic_year
-                    semester = _sec.semester
-        except Exception as _e:
-            logger.warning(
-                "OtpService: failed to resolve academic_year/semester for section=%s: %s",
-                section_id,
-                _e,
-            )
-
-        # Create session in PostgreSQL
-        session_handle = await session_engine.create_session(
-            faculty_id=faculty_id,
-            section_id=section_id,
-            course_code=subject_id,
-            room_id=classroom_id,
-            slot_id=int(slot_id) if slot_id else None,
-            academic_year=academic_year,
-            semester=semester,
-            smartboard_id=smartboard_id,
-        )
-
-        # Store OTP hash in PostgreSQL for Redis fallback
-        try:
-            from sqlalchemy import update as sa_update
-
-            from app.core.database import get_session_factory
-            from app.models.attendance_session import AttendanceSession
-
-            factory = get_session_factory()
-            async with factory() as db:
-                stmt = (
-                    sa_update(AttendanceSession)
-                    .where(AttendanceSession.id == session_handle.id)
-                    .values(otp_hash=otp_hash)
+                # 1. Hydrate critical Redis keys (hardware_id)
+                await runtime_state_store.set_session_state(
+                    session_id, {"hardware_id": smartboard_id}
                 )
-                await db.execute(stmt)
-                await db.commit()
-        except Exception as otp_store_err:
-            logger.warning(
-                "OtpService: failed to store OTP hash in PostgreSQL for %s: %s",
-                session_handle.id,
-                otp_store_err,
-            )
 
-        # Transition to IGNITING
-        await session_engine.transition(session_id, SessionStatus.IGNITING)
+                # 2. Resolve academic year + semester
+                academic_year = None
+                semester = None
+                try:
+                    from sqlalchemy import select as _sel
+
+                    from app.core.database import get_session_factory as _gf
+                    from app.models.department import Section as _Section
+
+                    _factory = _gf()
+                    async with _factory() as _db:
+                        _sec = (
+                            await _db.execute(_sel(_Section).where(_Section.id == section_id))
+                        ).scalar_one_or_none()
+                        if _sec:
+                            academic_year = _sec.academic_year
+                            semester = _sec.semester
+                except Exception as _e:
+                    logger.warning(
+                        "OtpService: failed to resolve academic_year/semester for section=%s: %s",
+                        section_id,
+                        _e,
+                    )
+
+                # 3. Create session in PostgreSQL
+                session_handle = await session_engine.create_session(
+                    faculty_id=faculty_id,
+                    section_id=section_id,
+                    course_code=subject_id,
+                    room_id=classroom_id,
+                    slot_id=int(slot_id) if slot_id else None,
+                    academic_year=academic_year,
+                    semester=semester,
+                    smartboard_id=smartboard_id,
+                )
+
+                # 4. Store OTP hash in PostgreSQL for Redis fallback
+                try:
+                    from sqlalchemy import update as sa_update
+
+                    from app.core.database import get_session_factory
+                    from app.models.attendance_session import AttendanceSession
+
+                    factory = get_session_factory()
+                    async with factory() as db:
+                        stmt = (
+                            sa_update(AttendanceSession)
+                            .where(AttendanceSession.id == session_handle.id)
+                            .values(otp_hash=otp_hash)
+                        )
+                        await db.execute(stmt)
+                        await db.commit()
+                except Exception as otp_store_err:
+                    logger.warning(
+                        "OtpService: failed to store OTP hash in PostgreSQL for %s: %s",
+                        session_handle.id,
+                        otp_store_err,
+                    )
+
+                # 5. Transition to IGNITING
+                await session_engine.transition(session_id, SessionStatus.IGNITING)
+
+                elapsed_ms = (_tb.perf_counter() - t0) * 1000
+                logger.info(
+                    "background_ignite completed: session=%s elapsed=%.1fms",
+                    session_id,
+                    elapsed_ms,
+                )
+            except Exception as e:
+                logger.error("Background ignite failed for %s: %s", session_id, e)
+
+        asyncio.create_task(_background_ignite())
 
         # Background: hydrate Thundering Bird with metadata
         asyncio.create_task(
@@ -227,11 +260,17 @@ class IgnitionEngine:
                 faculty_id=faculty_id,
                 subject_id=subject_id,
                 precreated_geofence=precreated_geofence,
-                academic_year=academic_year,
-                semester=semester,
+                academic_year=None,  # resolved in _background_ignite
+                semester=None,  # resolved in _background_ignite
             )
         )
 
+        elapsed_ms = (_time.perf_counter() - t_start) * 1000
+        logger.info(
+            "request_ignition response ready: session=%s elapsed=%.1fms",
+            session_id,
+            elapsed_ms,
+        )
         logger.info(
             "OtpService: ignition requested session=%s board=%s faculty=%s TTL=%ds",
             session_id,

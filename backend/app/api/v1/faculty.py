@@ -265,6 +265,9 @@ async def _start_session_inner(
     request: Request,
     current_user: UserProfile,
 ):
+    import time as _time
+
+    t_start = _time.perf_counter()
     if not session_data.slot_id:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -313,6 +316,8 @@ async def _start_session_inner(
             },
         )
 
+    import asyncio
+
     from sqlalchemy import select
 
     from app.core.database import get_session_factory
@@ -321,7 +326,14 @@ async def _start_session_inner(
 
     factory = get_session_factory()
     async with factory() as session:
-        room = await session.get(Room, classroom_id)
+        room_task = session.get(Room, classroom_id)
+        bp_task = session.execute(
+            select(BoardProfile)
+            .where(BoardProfile.room_id == classroom_id, BoardProfile.status == "active")
+            .limit(1)
+        )
+        room, bp_result = await asyncio.gather(room_task, bp_task)
+
         if not room:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
@@ -331,11 +343,6 @@ async def _start_session_inner(
                 },
             )
 
-        bp_result = await session.execute(
-            select(BoardProfile)
-            .where(BoardProfile.room_id == classroom_id, BoardProfile.status == "active")
-            .limit(1)
-        )
         board_profile = bp_result.scalar_one_or_none()
         smartboard_id = board_profile.user_id if board_profile else None
 
@@ -376,6 +383,12 @@ async def _start_session_inner(
 
     ws_url = f"{settings.WS_BASE_URL}/ws?session_id={result.session_id}"
 
+    elapsed_ms = (_time.perf_counter() - t_start) * 1000
+    logger.info(
+        "_start_session_inner response ready: slot=%s elapsed=%.1fms",
+        session_data.slot_id,
+        elapsed_ms,
+    )
     return {
         "session_id": result.session_id,
         "state": SessionStatus.IGNITING,

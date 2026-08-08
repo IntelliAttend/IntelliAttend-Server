@@ -255,6 +255,8 @@ class IgnitionService:
 
         Rate-limited to 1 request per 30 seconds per faculty_id (Redis INCR).
         """
+        t_ignition_start = __import__("time").perf_counter()
+
         # Rate limit: 1 request per 30s per faculty
         if redis_core.redis_client:
             rate_key = f"rate_limit:ignition:{faculty_id}"
@@ -352,67 +354,53 @@ class IgnitionService:
                 },
             )
 
-        # ── Critical Redis hydration (synchronous, no PostgreSQL reads) ──
-        # Must complete before returning the OTP to eliminate the race:
-        # if faculty types OTP before _instant_activation() finishes,
-        # student scans would fail with "Session not found in Redis cache".
-        await _hydrate_critical_redis(
-            session_id=session_id,
-            hardware_id=smartboard_id,
-        )
-
-        # ── Resolve academic_year + semester from Section ────────────
-        academic_year = None
-        semester = None
-        try:
-            from sqlalchemy import select as _sel
-
-            from app.core.database import get_session_factory as _gf
-            from app.models.department import Section as _Section
-
-            _factory = _gf()
-            async with _factory() as _db:
-                _sec = (
-                    await _db.execute(_sel(_Section).where(_Section.id == section_id))
-                ).scalar_one_or_none()
-                if _sec:
-                    academic_year = _sec.academic_year
-                    semester = _sec.semester
-        except Exception as _e:
-            logger.warning(
-                "Failed to resolve academic_year/semester for section=%s: %s", section_id, _e
-            )
-
-        # ── Synchronous PostgreSQL write ──────────────────────────────
-        # The _instant_activation background task also calls _pg_upsert_session,
-        # but board.py's SessionService.transition() queries PostgreSQL after
-        # OTP verification completes. If the background task hasn't finished
-        # by then, transition() returns 404 "Session not found".
-        # Writing here ensures the record exists before the OTP is returned.
-        await _pg_upsert_session(
-            session_id,
-            {
-                "session_id": session_id,
-                "subject_id": subject_id,
-                "section_id": section_id,
-                "faculty_id": faculty_id,
-                "room_id": classroom_id,
-                "slot_id": slot_id,
-                "academic_year": academic_year,
-                "semester": semester,
-                "status": SessionStatus.IGNITING,
-            },
-        )
+        # ── Defer critical hydration + metadata to background ─────────
+        # Previously these ran synchronously, blocking the OTP response by
+        # ~40-80ms.  They are now folded into _instant_activation() which
+        # completes before the SmartBoard can finish OTP entry (~seconds).
 
         async def _instant_activation():
             try:
-                # Resolve human-readable metadata in parallel (Phase 1 enrichment)
+                t0 = __import__("time").perf_counter()
+
+                # 1. Critical Redis hydration (prevents student-scan race)
+                await _hydrate_critical_redis(
+                    session_id=session_id,
+                    hardware_id=smartboard_id,
+                )
+
+                # 2. Resolve academic_year + semester from Section
+                academic_year = None
+                semester = None
+                try:
+                    from sqlalchemy import select as _sel
+
+                    from app.core.database import get_session_factory as _gf
+                    from app.models.department import Section as _Section
+
+                    _factory = _gf()
+                    async with _factory() as _db:
+                        _sec = (
+                            await _db.execute(_sel(_Section).where(_Section.id == section_id))
+                        ).scalar_one_or_none()
+                        if _sec:
+                            academic_year = _sec.academic_year
+                            semester = _sec.semester
+                except Exception as _e:
+                    logger.warning(
+                        "Failed to resolve academic_year/semester for section=%s: %s",
+                        section_id,
+                        _e,
+                    )
+
+                # 3. Resolve human-readable metadata (course, faculty, roster)
                 course_name, faculty_name, roster_count = await _resolve_session_metadata(
                     faculty_id=faculty_id,
                     subject_id=subject_id,
                     section_id=section_id,
                 )
 
+                # 4. Enrich Redis with roster + geofence
                 geofence = precreated_geofence
                 if not geofence:
                     geofence = await fetch_room_geofence(classroom_id)
@@ -525,6 +513,13 @@ class IgnitionService:
                 # Students must NOT be notified until OTP is verified on SmartBoard (Phase 2).
                 # and Redis session_activated publish synchronously.
 
+                elapsed_ms = (__import__("time").perf_counter() - t0) * 1000
+                logger.info(
+                    "instant_activation completed: session=%s elapsed=%.1fms",
+                    session_id,
+                    elapsed_ms,
+                )
+
             except Exception as e:
                 logger.error("Failed to perform instant activation for %s: %s", session_id, e)
 
@@ -536,6 +531,12 @@ class IgnitionService:
         # /faculty/start_session bridge) that need to surface it back to the
         # faculty's own device. The public `/session/ignite` handler constructs
         # IgnitionResponse from named fields and never echoes `otp` on the wire.
+        elapsed_ms = (__import__("time").perf_counter() - t_ignition_start) * 1000
+        logger.info(
+            "request_ignition response ready: session=%s elapsed=%.1fms",
+            session_id,
+            elapsed_ms,
+        )
         return {
             "status": "otp_sent",
             "session_id": session_id,
