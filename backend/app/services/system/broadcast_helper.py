@@ -14,6 +14,7 @@ import json
 import logging
 from datetime import UTC, datetime
 from typing import Any
+from uuid import uuid4
 
 logger = logging.getLogger(__name__)
 
@@ -26,8 +27,11 @@ def _event_payload(event_name: str, **kwargs) -> dict[str, Any]:
     Some IntelliAttend clients read `type`; others still read `event`.
     During the migration, every live event must carry both fields with the
     same value so no actor silently ignores a valid update.
+
+    Every payload now carries an ``event_id`` for client-side dedup on
+    reconnect (previously only notification payloads had one).
     """
-    payload = {"type": event_name, "event": event_name}
+    payload = {"type": event_name, "event": event_name, "event_id": str(uuid4())}
     payload.update(kwargs)
     return payload
 

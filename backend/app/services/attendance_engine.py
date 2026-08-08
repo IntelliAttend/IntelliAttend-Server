@@ -74,7 +74,12 @@ class AttendanceEngine:
             source="smartboard_tap",
             status=status_val.upper() if isinstance(status_val, str) else "PRESENT",
         )
-        await manager.broadcast_to_attendance(session_id, payload)
+        try:
+            await manager.broadcast_to_attendance(session_id, payload)
+        except Exception as e:
+            logger.warning(
+                "AttendanceService: broadcast student_verified failed for %s: %s", student_id, e
+            )
 
         return {"student_id": student_id, "status": status_val, "success": True}
 

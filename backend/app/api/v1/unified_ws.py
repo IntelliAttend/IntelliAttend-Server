@@ -500,7 +500,7 @@ async def _send_faculty_sync(websocket: WebSocket, session_id: str) -> None:
         logger.warning("Faculty sync failed for session %s: %s", session_id, e)
 
 
-async def _send_board_sync(websocket: WebSocket, session_id: str) -> None:
+async def _send_board_sync(websocket: WebSocket, session_id: str, board_id: str | None = None) -> None:
     """Send full state sync to a SmartBoard client."""
     try:
         from sqlalchemy import select
@@ -554,6 +554,19 @@ async def _send_board_sync(websocket: WebSocket, session_id: str) -> None:
             state=state,
             version=version,
         )
+
+        # Include the current board event sequence so the client can detect gaps.
+        if board_id:
+            try:
+                from app.core.redis import redis_client
+
+                if redis_client:
+                    board_seq_raw = await redis_client.get(f"ws:seq:{board_id}")
+                    if board_seq_raw:
+                        sync_payload["event_seq"] = int(board_seq_raw)
+            except Exception:
+                pass
+
         await websocket.send_json(sync_payload)
         logger.info(
             "full_state_sync sent to board for session %s (%d present) state=%s v=%d",
@@ -628,7 +641,7 @@ async def board_websocket(websocket: WebSocket, board_id: str):
                 board_id,
                 session_id,
             )
-            await _send_board_sync(websocket, session_id)
+            await _send_board_sync(websocket, session_id, board_id=board_id)
             # Broadcast board_online to faculty room
             try:
                 from app.repositories.session_repository import SessionRepository
@@ -663,7 +676,7 @@ async def board_websocket(websocket: WebSocket, board_id: str):
                         logger.info(
                             "BOARD WS AUTO-JOINED: board=%s attendance:%s", board_id, session_id
                         )
-                        await _send_board_sync(websocket, session_id)
+                        await _send_board_sync(websocket, session_id, board_id=board_id)
             except Exception as e:
                 logger.warning("BOARD WS auto-join failed for board=%s: %s", board_id, e)
 
