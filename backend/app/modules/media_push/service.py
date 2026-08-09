@@ -161,7 +161,7 @@ class MediaPushService:
                 elif config.timetable_condition == "has_class_in_X_min":
                     minutes = config.timetable_minutes or 5
                     future_time = (
-                        datetime.combine(datetime.today(), current_time)
+                        datetime.combine(datetime.now(tz=UTC).date(), current_time)
                         + timedelta(minutes=minutes)
                     ).time()
 
