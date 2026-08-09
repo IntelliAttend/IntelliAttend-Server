@@ -16,6 +16,7 @@ from app.models.faculty_allocation import FacultyAllocation
 from app.models.faculty_period_alert import FacultyPeriodAlert
 from app.models.faculty_profile import FacultyProfile
 from app.models.institution import Institution
+from app.models.media_push import MediaPushSession
 from app.models.notification import StoredNotification
 from app.models.notification_audience import NotificationAudience, NotificationAudienceMember
 from app.models.notification_delivery import NotificationDelivery
@@ -33,7 +34,6 @@ from app.models.syllabus import (
     SyllabusUnit,
     TopicCompletion,
 )
-from app.models.media_push import MediaPushSession
 from app.models.user import User
 
 __all__ = [
