@@ -30,7 +30,7 @@ class SectionService:
             out = []
             for sec in sections:
                 count_result = await session.execute(
-                    select(func.count())
+                    select(func.count(func.distinct(Enrollment.student_id)))
                     .select_from(Enrollment)
                     .where(
                         Enrollment.section_id == sec.id,

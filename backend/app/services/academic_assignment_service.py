@@ -55,7 +55,7 @@ class AcademicAssignmentService:
         factory = get_session_factory()
         async with factory() as session:
             # Count active students in section
-            count_stmt = select(func.count(Enrollment.id)).where(
+            count_stmt = select(func.count(func.distinct(Enrollment.student_id))).where(
                 Enrollment.section_id == section_id,
                 Enrollment.status == "active",
             )
