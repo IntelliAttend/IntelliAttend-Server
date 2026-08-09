@@ -7,6 +7,7 @@ from uuid import uuid4
 from sqlalchemy import and_, select, text
 
 from app.core.database import get_session_factory
+from app.core.redis import redis_client as _redis_client
 from app.models.board_profile import BoardProfile
 from app.models.department import Room
 from app.models.enrollment import TimetableSlot
@@ -271,7 +272,13 @@ class MediaPushService:
         for bid in target_ids:
             try:
                 ws_result = await manager.broadcast_to_board(bid, ws_payload)
-                if ws_result.get("subscriber_count", 0) > 0:
+                ws_delivered = ws_result.get("subscriber_count", 0) > 0
+                if not ws_delivered and _redis_client:
+                    try:
+                        ws_delivered = await _redis_client.exists(f"presence:board:{bid}")
+                    except Exception:
+                        pass
+                if ws_delivered:
                     ws_delivered_count += 1
             except Exception as e:
                 logger.warning("Failed to push media to board=%s: %s", bid, str(e)[:150])
@@ -322,7 +329,13 @@ class MediaPushService:
         for bid in target_ids:
             try:
                 ws_result = await manager.broadcast_to_board(bid, ws_payload)
-                if ws_result.get("subscriber_count", 0) > 0:
+                ws_delivered = ws_result.get("subscriber_count", 0) > 0
+                if not ws_delivered and _redis_client:
+                    try:
+                        ws_delivered = await _redis_client.exists(f"presence:board:{bid}")
+                    except Exception:
+                        pass
+                if ws_delivered:
                     ws_delivered_count += 1
             except Exception as e:
                 logger.warning("Failed to clear media on board=%s: %s", bid, str(e)[:150])

@@ -87,12 +87,19 @@ async def trigger_board_update(
         ws_result.get("method"),
     )
 
+    ws_delivered = ws_result.get("subscriber_count", 0) > 0
+    if not ws_delivered and redis_client:
+        try:
+            ws_delivered = await redis_client.exists(f"presence:board:{board_id}")
+        except Exception:
+            pass
+
     return {
         "status": "ok",
         "board_id": board_id,
         "version": manifest.get("minimum_version"),
         "triggered": True,
-        "ws_delivered": ws_result.get("subscriber_count", 0) > 0,
+        "ws_delivered": ws_delivered,
     }
 
 
@@ -159,7 +166,13 @@ async def push_update_all(
                     "manifest": board_override,
                 },
             )
-            if ws_result.get("subscriber_count", 0) > 0:
+            ws_delivered = ws_result.get("subscriber_count", 0) > 0
+            if not ws_delivered and redis_client:
+                try:
+                    ws_delivered = await redis_client.exists(f"presence:board:{bid}")
+                except Exception:
+                    pass
+            if ws_delivered:
                 ws_delivered_count += 1
         except Exception as e:
             errors += 1

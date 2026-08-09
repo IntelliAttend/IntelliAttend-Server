@@ -129,7 +129,7 @@ async def unified_websocket(websocket: WebSocket):
             from app.core.redis import redis_client as ws_redis
 
             if ws_redis:
-                raw = await ws_redis.get(f"ws_ticket:{ticket}")
+                raw = await ws_redis.getdel(f"ws_ticket:{ticket}")
                 if raw:
                     ticket_data = json.loads(raw)
                     role = ticket_data.get("role", "board")
@@ -137,7 +137,6 @@ async def unified_websocket(websocket: WebSocket):
                     sess = ticket_data.get("session_id", "")
                     if sess:
                         query_session_id = sess
-                    await ws_redis.delete(f"ws_ticket:{ticket}")
                     logger.info("WS AUTH OK via ticket: user=%s role=%s", user_id, role)
                     # Ticket auth: set faculty_id for faculty role (Firebase path does this below)
                     if role == "faculty" and user_id:
@@ -598,7 +597,7 @@ async def board_websocket(websocket: WebSocket, board_id: str):
             logger.warning("BOARD WS AUTH FAILED: board=%s Redis unavailable", board_id)
             return
 
-        raw = await ws_redis.get(f"ws_ticket:{ticket}")
+        raw = await ws_redis.getdel(f"ws_ticket:{ticket}")
         if not raw:
             await websocket.accept()
             await websocket.close(code=1008, reason="Invalid or expired ticket")
@@ -610,12 +609,17 @@ async def board_websocket(websocket: WebSocket, board_id: str):
         user_id = ticket_data.get("user_id", "")
         session_id = ticket_data.get("session_id", "")
 
-        await ws_redis.delete(f"ws_ticket:{ticket}")
-
         if role not in ("board", "smartboard"):
             await websocket.accept()
             await websocket.close(code=1008, reason=f"Invalid role: {role}")
             logger.warning("BOARD WS AUTH FAILED: board=%s role=%s", board_id, role)
+            return
+
+        # Validate that URL board_id matches ticket user_id (prevents cross-board subscription)
+        if user_id and user_id != board_id:
+            await websocket.accept()
+            await websocket.close(code=1008, reason="Board ID mismatch")
+            logger.warning("BOARD WS AUTH FAILED: board=%s user_id=%s mismatch", board_id, user_id)
             return
 
         logger.info("BOARD WS AUTH OK: board=%s user=%s role=%s", board_id, user_id, role)
@@ -742,6 +746,11 @@ async def board_websocket(websocket: WebSocket, board_id: str):
             logger.warning("BOARD WS ERROR: board=%s %s", board_id, e)
         finally:
             manager.disconnect(websocket)
+            # Remove presence key so the board is immediately marked offline
+            try:
+                await ws_redis.delete(f"presence:board:{board_id}")
+            except Exception:
+                pass
 
     except Exception as e:
         logger.error("BOARD WS AUTH FAILED: board=%s error=%s", board_id, e)
@@ -1108,7 +1117,7 @@ async def session_websocket(websocket: WebSocket, session_id: str):
             logger.warning("SESSION WS AUTH FAILED: Redis unavailable session=%s", session_id)
             return
 
-        raw = await ws_redis.get(f"ws_ticket:{ticket}")
+        raw = await ws_redis.getdel(f"ws_ticket:{ticket}")
         if not raw:
             await websocket.accept()
             await websocket.close(code=1008, reason="Invalid or expired ticket")
@@ -1118,8 +1127,6 @@ async def session_websocket(websocket: WebSocket, session_id: str):
         ticket_data = json.loads(raw)
         role = ticket_data.get("role", "board")
         user_id = ticket_data.get("user_id", "")
-
-        await ws_redis.delete(f"ws_ticket:{ticket}")
 
         if role not in ("board", "smartboard", "faculty"):
             await websocket.accept()
