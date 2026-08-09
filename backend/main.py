@@ -389,6 +389,7 @@ from app.modules.dashboard.router import router as v2_dashboard_router
 from app.modules.departments.router import router as v2_departments_router
 from app.modules.enrollments.router import router as v2_enrollments_router
 from app.modules.faculties.router import router as v2_faculties_router
+from app.modules.media_push.router import router as v2_media_push_router
 from app.modules.reports.router import router as v2_reports_router
 from app.modules.resources.router import router as resource_router
 from app.modules.rooms.router import router as v2_rooms_router
@@ -396,7 +397,6 @@ from app.modules.sections.router import router as v2_sections_router
 from app.modules.sessions.router import router as v2_sessions_router
 from app.modules.settings.router import router as v2_settings_router
 from app.modules.smartboards.router import router as v2_smartboards_router
-from app.modules.media_push.router import router as v2_media_push_router
 from app.modules.student_resources.router import router as student_resource_router
 from app.modules.students.router import router as v2_students_router
 from app.modules.subjects.router import router as v2_subjects_router
