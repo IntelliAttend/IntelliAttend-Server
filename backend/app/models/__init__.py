@@ -33,6 +33,7 @@ from app.models.syllabus import (
     SyllabusUnit,
     TopicCompletion,
 )
+from app.models.media_push import MediaPushSession
 from app.models.user import User
 
 __all__ = [
@@ -68,6 +69,7 @@ __all__ = [
     "BoardConfig",
     "BoardUpdateLog",
     "FacultyPeriodAlert",
+    "MediaPushSession",
     # Syllabus & Curriculum
     "Regulation",
     "SubjectSyllabus",

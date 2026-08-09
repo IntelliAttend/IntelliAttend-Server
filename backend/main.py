@@ -115,6 +115,19 @@ async def lifespan(app: FastAPI):
     except Exception as e:
         logger.warning("Period alert service not available: %s", e)
 
+    # Media push schedule checker
+    try:
+        from app.modules.media_push.service import MediaPushService
+
+        supervisor.register(
+            "media_push_schedule",
+            MediaPushService.run_schedule_check,
+            interval=60,
+            owner="MediaPushService",
+        )
+    except Exception as e:
+        logger.warning("Media push schedule service not available: %s", e)
+
     supervisor.register(
         "metrics_sampler", sample_system_metrics, interval=15, owner="Observability"
     )
@@ -383,6 +396,7 @@ from app.modules.sections.router import router as v2_sections_router
 from app.modules.sessions.router import router as v2_sessions_router
 from app.modules.settings.router import router as v2_settings_router
 from app.modules.smartboards.router import router as v2_smartboards_router
+from app.modules.media_push.router import router as v2_media_push_router
 from app.modules.student_resources.router import router as student_resource_router
 from app.modules.students.router import router as v2_students_router
 from app.modules.subjects.router import router as v2_subjects_router
@@ -576,6 +590,7 @@ app.include_router(v2_students_router, prefix="/api", tags=["V2 Admin: Students"
 app.include_router(v2_subjects_router, prefix="/api", tags=["V2 Admin: Subjects"])
 app.include_router(v2_timetable_router, prefix="/api", tags=["V2 Admin: Timetable"])
 app.include_router(v2_smartboards_router, prefix="/api", tags=["V2 Admin: SmartBoards"])
+app.include_router(v2_media_push_router, prefix="/api", tags=["V2 Admin: Media Push"])
 app.include_router(v2_sections_router, prefix="/api", tags=["V2 Admin: Sections"])
 app.include_router(v2_departments_router, prefix="/api", tags=["V2 Admin: Departments"])
 app.include_router(v2_syllabus_router, prefix="/api", tags=["Syllabus & Curriculum"])

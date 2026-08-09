@@ -338,3 +338,28 @@ def build_full_state_sync_payload(
         "state": state,
         "version": version,
     }
+
+
+# ── Media push payload ────────────────────────────────────────────────
+
+
+def build_media_push_payload(
+    session_id: str,
+    media_url: str,
+    media_type: str,
+    display_duration_seconds: int | None = None,
+) -> dict[str, Any]:
+    """Build a media_push event for SmartBoard full-screen display."""
+    payload: dict[str, Any] = {
+        "session_id": session_id,
+        "media_url": media_url,
+        "media_type": media_type,
+    }
+    if display_duration_seconds is not None:
+        payload["display_duration_seconds"] = display_duration_seconds
+    return _event_payload("media_push", **payload)
+
+
+def build_media_clear_payload(session_id: str) -> dict[str, Any]:
+    """Build a media_clear event to stop display on SmartBoards."""
+    return _event_payload("media_clear", session_id=session_id)
