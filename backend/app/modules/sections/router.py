@@ -25,6 +25,24 @@ async def list_sections(
     return await SectionService.list_sections(academic_year=academic_year, semester=semester)
 
 
+@router.get("/{section_id}")
+async def get_section(
+    section_id: str,
+    ctx: ClearanceContext = Depends(
+        verify_clearance_axis(
+            required_axis=["academic", "infra", "faculty", "student"],
+            min_clearance=1,
+        )
+    ),
+):
+    try:
+        return await SectionService.get_section_detail(section_id)
+    except ValueError as e:
+        if str(e) == "SECTION_NOT_FOUND":
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Section not found")
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
+
+
 @router.post("", status_code=status.HTTP_201_CREATED)
 async def create_section(
     body: CreateSectionRequest,
