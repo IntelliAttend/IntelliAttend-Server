@@ -316,8 +316,6 @@ async def _start_session_inner(
             },
         )
 
-    import asyncio
-
     from sqlalchemy import select
 
     from app.core.database import get_session_factory
@@ -326,13 +324,12 @@ async def _start_session_inner(
 
     factory = get_session_factory()
     async with factory() as session:
-        room_task = session.get(Room, classroom_id)
-        bp_task = session.execute(
+        room = await session.get(Room, classroom_id)
+        bp_result = await session.execute(
             select(BoardProfile)
             .where(BoardProfile.room_id == classroom_id, BoardProfile.status == "active")
             .limit(1)
         )
-        room, bp_result = await asyncio.gather(room_task, bp_task)
 
         if not room:
             raise HTTPException(
@@ -418,29 +415,63 @@ async def get_live_status(
     current_user: UserProfile = Depends(role_checker(["faculty", "admin", "super_admin"])),
 ):
     """
-    Get live attendance status for active session
+    Get live attendance status for active session with individual student statuses.
+    Used by the faculty mobile app's AttendanceGridScreen for REST-based polling.
     """
-    try:
-        session = await session_engine.get_session(session_id)
+    from sqlalchemy import select
+    from sqlalchemy.orm import selectinload
 
-        stats = {
-            "total_students": 0,
-            "present_count": 0,
-            "pending_count": 0,
-            "failed_count": 0,
-            "present_percentage": 0.0,
-        }
+    from app.core.database import get_session_factory
+    from app.models.attendance_session import AttendanceRecord
+    from app.models.user import User
 
-        student_statuses = []
-
-        return LiveStatusResponse(
-            session_id=session_id,
-            status=session.status if session else "unknown",
-            stats=stats,
-            students=student_statuses,
+    session = await session_engine.get_session(session_id)
+    if not session:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Session not found",
         )
-    except Exception:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Session not found")
+
+    factory = get_session_factory()
+    async with factory() as db:
+        result = await db.execute(
+            select(AttendanceRecord)
+            .options(selectinload(AttendanceRecord.student))
+            .where(AttendanceRecord.session_id == session_id)
+        )
+        records = result.scalars().all()
+
+    present_students = []
+    absent_students = []
+    for r in records:
+        student_name = r.student.name if r.student else r.student_id
+        entry = StudentAttendanceStatus(
+            student_id=r.student_id,
+            name=student_name,
+            status=r.status,
+            confidence_score=r.confidence_score,
+            submitted_at=r.scanned_at,
+        )
+        if r.status == "present":
+            present_students.append(entry)
+        else:
+            absent_students.append(entry)
+
+    total = len(records)
+    present_count = len(present_students)
+
+    return LiveStatusResponse(
+        session_id=session_id,
+        status=session.status if session else "unknown",
+        stats=AttendanceStats(
+            total_students=total,
+            present_count=present_count,
+            pending_count=0,
+            failed_count=0,
+            present_percentage=(present_count / total * 100) if total > 0 else 0.0,
+        ),
+        students=present_students + absent_students,
+    )
 
 
 @router.post("/attendance/correction", response_model=CorrectionResponse)
