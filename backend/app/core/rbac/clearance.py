@@ -128,6 +128,20 @@ def verify_clearance_axis(
                         user.role,
                         clearance_axis,
                     )
+                elif user and user.role == "board":
+                    if not clearance_axis:
+                        clearance_axis = "academic"
+                    if not scopes:
+                        scopes = ["resources:read"]
+                    if clearance < 1:
+                        clearance = 1
+                    is_staff = True
+                    logger.info(
+                        "DB board override for uid=%s (role=%s, axis=%s)",
+                        uid,
+                        user.role,
+                        clearance_axis,
+                    )
         except Exception as exc:
             logger.error("DB fallback lookup failed for uid=%s: %s", uid, exc)
 

@@ -136,6 +136,8 @@ async def get_active_user(
     current_user: UserProfile = Depends(get_authenticated_user),
 ) -> UserProfile:
     """Level 2: Inherits Level 1 + auth_status must be 'active', not soft-deleted, not disabled."""
+    import logging as _dbg
+    _dbg.getLogger("deps.debug").warning("get_active_user: uid=%s role=%s status=%s", current_user.id, current_user.role, current_user.auth_status)
     if current_user.auth_status != "active":
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,

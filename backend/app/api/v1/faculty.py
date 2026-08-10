@@ -246,6 +246,12 @@ async def start_session(
     OTP, session_secret, and Redis state — the SmartBoard's `/session/initiate`
     consumes the same secret.
     """
+    logger.warning(
+        "start_session ENTERED: slot=%s faculty=%s role=%s",
+        session_data.slot_id,
+        current_user.email,
+        current_user.role,
+    )
     try:
         return await _start_session_inner(session_data, request, current_user)
     except HTTPException as e:
