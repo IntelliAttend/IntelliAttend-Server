@@ -463,6 +463,7 @@ async def create_ws_ticket_global(
     ticket_data = json.dumps(
         {
             "user_id": current_user.id,
+            "board_id": current_user.board_id or current_user.id,
             "role": "board",
             "session_id": session_id,
         }

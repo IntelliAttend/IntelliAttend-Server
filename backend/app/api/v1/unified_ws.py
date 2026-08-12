@@ -607,6 +607,7 @@ async def board_websocket(websocket: WebSocket, board_id: str):
         ticket_data = json.loads(raw)
         role = ticket_data.get("role", "board")
         user_id = ticket_data.get("user_id", "")
+        ticket_board_id = ticket_data.get("board_id", "")
         session_id = ticket_data.get("session_id", "")
 
         if role not in ("board", "smartboard"):
@@ -615,11 +616,12 @@ async def board_websocket(websocket: WebSocket, board_id: str):
             logger.warning("BOARD WS AUTH FAILED: board=%s role=%s", board_id, role)
             return
 
-        # Validate that URL board_id matches ticket user_id (prevents cross-board subscription)
-        if user_id and user_id != board_id:
+        # Validate that URL board_id matches ticket board_id (prevents cross-board subscription)
+        effective_board_id = ticket_board_id or user_id
+        if effective_board_id and effective_board_id != board_id:
             await websocket.accept()
             await websocket.close(code=1008, reason="Board ID mismatch")
-            logger.warning("BOARD WS AUTH FAILED: board=%s user_id=%s mismatch", board_id, user_id)
+            logger.warning("BOARD WS AUTH FAILED: board=%s ticket_board_id=%s user_id=%s mismatch", board_id, ticket_board_id, user_id)
             return
 
         logger.info("BOARD WS AUTH OK: board=%s user=%s role=%s", board_id, user_id, role)

@@ -1211,6 +1211,7 @@ async def create_ws_ticket(
     ticket_data = json.dumps(
         {
             "user_id": current_user.id,
+            "board_id": current_user.board_id or current_user.id,
             "role": "board",
             "session_id": body.session_id or "",
         }
