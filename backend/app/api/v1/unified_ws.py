@@ -25,6 +25,7 @@ Access Matrix:
 import json
 import logging
 from datetime import UTC, datetime
+from uuid import uuid4
 
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 
@@ -629,11 +630,14 @@ async def board_websocket(websocket: WebSocket, board_id: str):
         await manager.connect(websocket)
         manager.join_room(websocket, f"board:{board_id}")
 
-        # Track board presence in Redis
+        # Track board presence in Redis with a unique connection token so
+        # the finally block only deletes THIS connection's key (not a newer
+        # connection's key from a reconnect race).
+        _presence_token = uuid4().hex[:12]
+        presence_key = f"presence:board:{board_id}"
         try:
-            presence_key = f"presence:board:{board_id}"
             presence_data = json.dumps(
-                {"board_id": board_id, "session_id": session_id or "", "role": role}
+                {"board_id": board_id, "session_id": session_id or "", "role": role, "token": _presence_token}
             )
             await ws_redis.setex(presence_key, 300, presence_data)
         except Exception as e:
@@ -748,9 +752,14 @@ async def board_websocket(websocket: WebSocket, board_id: str):
             logger.warning("BOARD WS ERROR: board=%s %s", board_id, e)
         finally:
             manager.disconnect(websocket)
-            # Remove presence key so the board is immediately marked offline
+            # Only remove presence key if this connection still owns it.
+            # A newer connection may have overwritten it with a different token.
             try:
-                await ws_redis.delete(f"presence:board:{board_id}")
+                raw_presence = await ws_redis.get(presence_key)
+                if raw_presence:
+                    pdata = json.loads(raw_presence.decode() if isinstance(raw_presence, bytes) else raw_presence)
+                    if pdata.get("token") == _presence_token:
+                        await ws_redis.delete(presence_key)
             except Exception:
                 pass
 
