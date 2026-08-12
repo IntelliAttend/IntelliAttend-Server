@@ -112,8 +112,18 @@ class AttendanceRepository(BaseRepository[AttendanceRecord]):
                     scanned_at=now,
                     created_at=now,
                 )
-                .on_conflict_do_nothing()
-            )  # Idempotency: if (session_id, student_id) already exists, skip
+                .on_conflict_do_update(
+                    index_elements=["session_id", "student_id"],
+                    set_={
+                        "status": status,
+                        "confidence_score": confidence_score,
+                        "device_id": device_id,
+                        "ip_address": ip_address,
+                        "user_agent": user_agent,
+                        "scanned_at": now,
+                    },
+                )
+            )  # Upsert: update status if (session_id, student_id) already exists
 
             await session.execute(stmt)
             await session.commit()
