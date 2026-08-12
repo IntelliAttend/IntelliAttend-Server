@@ -137,16 +137,14 @@ jobs:
       - name: Pre-clean orphan containers
         run: |
           ssh $SSH_OPTS ${{ env.DO_USER }}@${{ env.DO_HOST }} << 'PRECLEAN'
-            # Remove containers that might have been created by old deploy pipelines
-            # (docker run, docker-compose v1 with different project name).
-            # Compose v2 won't manage containers it doesn't "own", causing name conflicts.
+            # Force-remove any existing containers with these names.
+            # This handles: orphan containers from old pipelines, stuck containers
+            # from the same project, and any container in a bad state.
+            # --force-recreate in compose up would fail on name conflicts otherwise.
             for c in intelliattend-api-prod intelliattend-redis-prod; do
               if docker ps -a --format '{{.Names}}' | grep -qx "$c"; then
-                CONTAINER_PROJECT=$(docker inspect "$c" --format '{{index .Config.Labels "com.docker.compose.project"}}' 2>/dev/null || echo "")
-                if [ "$CONTAINER_PROJECT" != "intelliattend-prod" ]; then
-                  echo "Removing orphan container: $c (project=$CONTAINER_PROJECT)"
-                  docker rm -f "$c" 2>/dev/null || true
-                fi
+                echo "Removing existing container: $c"
+                docker rm -f "$c" 2>/dev/null || true
               fi
             done
           PRECLEAN
@@ -219,8 +217,10 @@ jobs:
             if [ -n "$ROLLBACK_TAG" ]; then
               echo "Rolling back to: intelliattend-api:${ROLLBACK_TAG}"
 
-              # Stop any failed containers
-              docker compose down --remove-orphans 2>/dev/null || true
+              # Force-remove any stuck containers before rollback
+              for c in intelliattend-api-prod intelliattend-redis-prod; do
+                docker rm -f "$c" 2>/dev/null || true
+              done
 
               # Point the prod tag to the rollback image
               docker tag "intelliattend-api:${ROLLBACK_TAG}" intelliattend-api:prod

@@ -28,6 +28,7 @@ from app.schemas.faculty_manual_schema import (
 )
 from app.schemas.faculty_schema import (
     AdhocAssignmentRequest,
+    AttendanceStats,
     BatchAttendanceRequest,
     BatchAttendanceResponse,
     CorrectionRequest,
@@ -43,6 +44,7 @@ from app.schemas.faculty_schema import (
     OTPRefreshRequest,
     OTPResponse,
     SessionCreateRequest,
+    StudentAttendanceStatus,
 )
 from app.services.academic.faculty_hydration_service import FacultyHydrationService
 from app.services.faculty_service import FacultyService
