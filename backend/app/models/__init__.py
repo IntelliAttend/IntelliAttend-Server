@@ -17,7 +17,6 @@ from app.models.faculty_period_alert import FacultyPeriodAlert
 from app.models.faculty_profile import FacultyProfile
 from app.models.institution import Institution
 from app.models.media_push import MediaPushSession
-from app.models.slot_definition import SlotDefinition
 from app.models.notification import StoredNotification
 from app.models.notification_audience import NotificationAudience, NotificationAudienceMember
 from app.models.notification_delivery import NotificationDelivery
@@ -25,6 +24,7 @@ from app.models.notification_master import NotificationMaster
 from app.models.notification_metric import NotificationMetric
 from app.models.notification_preference import NotificationPreference
 from app.models.resource import Resource
+from app.models.slot_definition import SlotDefinition
 from app.models.student_profile import StudentProfile
 from app.models.syllabus import (
     CourseOutcome,
