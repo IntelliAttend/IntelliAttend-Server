@@ -281,7 +281,8 @@ async def seed_slot_definitions(force: bool = False, config_path: str | None = N
                 )
                 inserted = True
             except Exception:
-                # Duplicate time range or period number — skip
+                # Duplicate time range or period number — rollback and skip
+                await session.rollback()
                 inserted = False
             
             slot_type_label = "BREAK" if slot["is_break"] else slot["slot_type"].upper()
