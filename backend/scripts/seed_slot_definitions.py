@@ -177,10 +177,9 @@ async def seed_slot_definitions(force: bool = False, config_path: str | None = N
                 SELECT DISTINCT
                     start_time,
                     end_time,
-                    slot_type,
-                    MIN(day_of_week) as min_day
+                    MIN(slot_type) as slot_type
                 FROM timetable_slots
-                GROUP BY start_time, end_time, slot_type
+                GROUP BY start_time, end_time
                 ORDER BY start_time
             """),
         )
