@@ -87,7 +87,6 @@ class FacultyHydrationService:
         schedule_list = FacultyHydrationService._build_schedule_flat_list(schedule)
 
         # Fetch slot definitions
-        from app.services.academic.slot_definition_service import SlotDefinitionService
         slot_definitions = await SlotDefinitionService.get_definitions(
             profile.get("institution_id")
         )
