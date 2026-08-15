@@ -257,7 +257,7 @@ async def seed_slot_definitions(force: bool = False, config_path: str | None = N
             else:
                 period_name = f"Period {period_number}"
 
-            # Insert slot definition
+            # Insert slot definition (skip if time range already exists)
             await session.execute(
                 text("""
                     INSERT INTO slot_definitions 
@@ -266,6 +266,7 @@ async def seed_slot_definitions(force: bool = False, config_path: str | None = N
                     VALUES 
                         (:inst, :period_num, :period_name, :start_time, :end_time,
                          :is_break, :slot_type, :sort_order, :now, :now)
+                    ON CONFLICT (institution_id, start_time, end_time) DO NOTHING
                 """),
                 {
                     "inst": INSTITUTION_ID,
