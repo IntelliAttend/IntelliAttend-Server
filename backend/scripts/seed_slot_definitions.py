@@ -180,11 +180,9 @@ async def seed_slot_definitions(force: bool = False, config_path: str | None = N
                     slot_type,
                     MIN(day_of_week) as min_day
                 FROM timetable_slots
-                WHERE institution_id = :inst OR institution_id IS NULL
                 GROUP BY start_time, end_time, slot_type
                 ORDER BY start_time
             """),
-            {"inst": INSTITUTION_ID},
         )
         existing_slots = result.all()
         print(f"  Found {len(existing_slots)} unique time pairs")
