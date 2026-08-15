@@ -9,6 +9,7 @@ from app.models.enrollment import Enrollment, TimetableSlot
 from app.models.faculty_profile import FacultyProfile
 from app.models.student_profile import StudentProfile
 from app.models.user import User
+from app.services.academic.slot_definition_service import SlotDefinitionService
 from app.services.common.hydration_base import (
     compute_manifest_hash,
     get_cached,
@@ -72,7 +73,6 @@ class FacultyHydrationService:
         cohorts = await FacultyHydrationService._get_cohorts(faculty_id)
 
         # Fetch slot definitions once, pass to schedule builder
-        from app.services.academic.slot_definition_service import SlotDefinitionService
         slot_definitions = await SlotDefinitionService.get_definitions(
             profile.get("institution_id")
         )
