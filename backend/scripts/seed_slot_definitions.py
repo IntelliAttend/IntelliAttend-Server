@@ -257,34 +257,39 @@ async def seed_slot_definitions(force: bool = False, config_path: str | None = N
                 period_name = f"Period {period_number}"
 
             # Insert slot definition (skip if time range already exists)
-            await session.execute(
-                text("""
-                    INSERT INTO slot_definitions 
-                        (institution_id, period_number, period_name, start_time, end_time, 
-                         is_break, slot_type, sort_order, created_at, updated_at)
-                    VALUES 
-                        (:inst, :period_num, :period_name, :start_time, :end_time,
-                         :is_break, :slot_type, :sort_order, :now, :now)
-                    ON CONFLICT (institution_id, start_time, end_time) DO NOTHING
-                """),
-                {
-                    "inst": INSTITUTION_ID,
-                    "period_num": period_number,
-                    "period_name": period_name,
-                    "start_time": slot["start_time"],
-                    "end_time": slot["end_time"],
-                    "is_break": slot["is_break"],
-                    "slot_type": slot["slot_type"],
-                    "sort_order": sort_order,
-                    "now": now,
-                },
-            )
+            try:
+                await session.execute(
+                    text("""
+                        INSERT INTO slot_definitions 
+                            (institution_id, period_number, period_name, start_time, end_time, 
+                             is_break, slot_type, sort_order, created_at, updated_at)
+                        VALUES 
+                            (:inst, :period_num, :period_name, :start_time, :end_time,
+                             :is_break, :slot_type, :sort_order, :now, :now)
+                    """),
+                    {
+                        "inst": INSTITUTION_ID,
+                        "period_num": period_number,
+                        "period_name": period_name,
+                        "start_time": slot["start_time"],
+                        "end_time": slot["end_time"],
+                        "is_break": slot["is_break"],
+                        "slot_type": slot["slot_type"],
+                        "sort_order": sort_order,
+                        "now": now,
+                    },
+                )
+                inserted = True
+            except Exception:
+                # Duplicate time range or period number — skip
+                inserted = False
             
             slot_type_label = "BREAK" if slot["is_break"] else slot["slot_type"].upper()
-            print(f"  ✅ {period_name:20s} | {time_to_str(slot['start_time'])} - {time_to_str(slot['end_time'])} | {slot_type_label}")
+            if inserted:
+                print(f"  ✅ {period_name:20s} | {time_to_str(slot['start_time'])} - {time_to_str(slot['end_time'])} | {slot_type_label}")
             
-            # Increment counters
-            if not slot["is_break"]:
+            # Increment counters only if inserted
+            if inserted and not slot["is_break"]:
                 period_number += 1
             sort_order += 1
 
