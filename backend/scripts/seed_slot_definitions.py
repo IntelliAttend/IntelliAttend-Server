@@ -42,23 +42,16 @@ DATABASE_URL = os.getenv(
     "postgresql+asyncpg://intelliattend:intelliattend_dev@localhost:5432/intelliattend_school"
 )
 
-INSTITUTION_ID = os.getenv("INSTITUTION_ID", "mrcet_001")
+INSTITUTION_ID = os.getenv("INSTITUTION_ID", "mrcet")
 
 # ─── Default Break Definitions ──────────────────────────────────────────────
 
 # Default breaks — overridden by --config file if provided.
 DEFAULT_BREAK_DEFINITIONS = [
     {
-        "start_time": time(10, 20),
-        "end_time": time(10, 30),
-        "period_name": "Short Break",
-        "is_break": True,
-        "slot_type": "break",
-    },
-    {
         "start_time": time(11, 10),
         "end_time": time(11, 20),
-        "period_name": "Short Break",
+        "period_name": "Bio Break",
         "is_break": True,
         "slot_type": "break",
     },
@@ -66,13 +59,6 @@ DEFAULT_BREAK_DEFINITIONS = [
         "start_time": time(12, 10),
         "end_time": time(12, 50),
         "period_name": "Lunch Break",
-        "is_break": True,
-        "slot_type": "break",
-    },
-    {
-        "start_time": time(14, 50),
-        "end_time": time(15, 0),
-        "period_name": "Tea Break",
         "is_break": True,
         "slot_type": "break",
     },
