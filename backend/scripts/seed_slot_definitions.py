@@ -192,7 +192,7 @@ async def seed_slot_definitions(force: bool = False, config_path: str | None = N
         # Collect all time pairs (periods)
         periods = []
         for row in existing_slots:
-            start_time, end_time, slot_type, _ = row
+            start_time, end_time, slot_type = row
             periods.append({
                 "start_time": start_time,
                 "end_time": end_time,
