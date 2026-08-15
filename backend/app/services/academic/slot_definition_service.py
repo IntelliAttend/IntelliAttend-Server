@@ -20,7 +20,7 @@ logger = logging.getLogger(__name__)
 REDIS_SLOT_DEF_KEY = "slot_definitions:{institution_id}"
 CACHE_TTL_SECONDS = 3600
 
-DEFAULT_INSTITUTION = "mrcet_001"
+DEFAULT_INSTITUTION = "mrcet"
 
 
 def _safe_json_dumps(data: Any) -> str:
