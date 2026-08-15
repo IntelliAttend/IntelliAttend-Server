@@ -1,6 +1,6 @@
-from datetime import UTC, datetime, timezone
+from datetime import UTC, datetime
 
-from sqlalchemy import Boolean, CheckConstraint, String
+from sqlalchemy import CheckConstraint, String
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.models.base import Base
@@ -31,3 +31,4 @@ class Institution(Base):
     departments = relationship("Department", back_populates="institution")
     courses = relationship("Course", back_populates="institution")
     rooms = relationship("Room", back_populates="institution")
+    slot_definitions = relationship("SlotDefinition", back_populates="institution")

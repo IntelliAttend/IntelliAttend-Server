@@ -139,6 +139,22 @@ async def lifespan(app: FastAPI):
 
     start_cache_invalidator()
 
+    # Check if slot_definitions are configured (critical for break timers)
+    try:
+        from app.services.academic.slot_definition_service import SlotDefinitionService
+        defs = await SlotDefinitionService.get_definitions()
+        if not defs or not defs.get("slots"):
+            logger.warning(
+                "⚠️  SLOT DEFINITIONS NOT CONFIGURED — break timers will use "
+                "gap detection fallback. Run: python scripts/seed_slot_definitions.py"
+            )
+        else:
+            slot_count = len(defs.get("slots", []))
+            break_count = sum(1 for s in defs.get("slots", []) if s.get("is_break"))
+            logger.info("✅ Slot definitions loaded: %d slots (%d breaks)", slot_count, break_count)
+    except Exception as e:
+        logger.warning("Could not check slot definitions: %s", e)
+
     logger.info("✅ All background tasks started (%d tasks)", supervisor.task_count)
 
     yield
@@ -616,6 +632,28 @@ app.include_router(student_resource_router, tags=["Student: Resources"])
 from app.core.rbac.clearance import verify_clearance_axis
 
 
+async def _resolve_institution_from_ctx(uid: str) -> str:
+    """Resolve institution_id from user's firebase_uid or email."""
+    from sqlalchemy import select
+
+    from app.core.database import get_session_factory
+    from app.models.user import User
+
+    factory = get_session_factory()
+    async with factory() as session:
+        # Try by firebase_uid first
+        stmt = select(User.institution_id).where(User.firebase_uid == uid)
+        result = await session.execute(stmt)
+        inst = result.scalar_one_or_none()
+        if inst:
+            return inst
+        # Try by email
+        stmt = select(User.institution_id).where(User.email == uid)
+        result = await session.execute(stmt)
+        inst = result.scalar_one_or_none()
+        return inst or "mrcet_001"  # fallback to default
+
+
 @app.get("/api/v1/admin/slot-definitions")
 async def get_slot_definitions(
     ctx=Depends(
@@ -628,9 +666,10 @@ async def get_slot_definitions(
 ):
     from app.services.academic.slot_definition_service import SlotDefinitionService
 
-    defs = await SlotDefinitionService.get_definitions("default")
+    institution_id = await _resolve_institution_from_ctx(ctx.uid)
+    defs = await SlotDefinitionService.get_definitions(institution_id)
     if not defs:
-        return {"slots": []}
+        return {"slots": [], "settings": {}}
     return defs
 
 
@@ -647,9 +686,136 @@ async def update_slot_definitions(
 ):
     from app.services.academic.slot_definition_service import SlotDefinitionService
 
+    institution_id = await _resolve_institution_from_ctx(ctx.uid)
     new_slots = body.get("slots", [])
-    updated_ids = await SlotDefinitionService.save_definitions("default", new_slots)
-    return {"message": "Blueprint saved", "updated_slot_ids": updated_ids}
+
+    # Validate slot structure
+    for i, slot in enumerate(new_slots):
+        if "period_number" not in slot:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Slot at index {i} missing required field 'period_number'"
+            )
+        if "start" not in slot or "end" not in slot:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Slot at index {i} missing required fields 'start' and/or 'end'"
+            )
+        # Validate time format
+        try:
+            sh, sm = map(int, slot["start"].split(":"))
+            eh, em = map(int, slot["end"].split(":"))
+            if not (0 <= sh <= 23 and 0 <= sm <= 59 and 0 <= eh <= 23 and 0 <= em <= 59):
+                raise ValueError
+        except (ValueError, AttributeError):
+            raise HTTPException(
+                status_code=400,
+                detail=f"Slot at index {i} has invalid time format. Use HH:MM"
+            )
+
+    updated_ids = await SlotDefinitionService.save_definitions(institution_id, new_slots)
+    return {"message": "Slot definitions saved", "updated_slot_ids": updated_ids}
+
+
+@app.post("/api/v1/admin/slot-definitions")
+async def create_slot_definition(
+    body: dict,
+    ctx=Depends(
+        verify_clearance_axis(
+            required_axis=["infra"],
+            required_scopes=["timetable:write"],
+            min_clearance=2,
+        )
+    ),
+):
+    from app.services.academic.slot_definition_service import SlotDefinitionService
+
+    institution_id = await _resolve_institution_from_ctx(ctx.uid)
+
+    # Validate required fields
+    required_fields = ["period_number", "period_name", "start", "end"]
+    for field in required_fields:
+        if field not in body:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Missing required field '{field}'"
+            )
+
+    # Validate time format
+    try:
+        sh, sm = map(int, body["start"].split(":"))
+        eh, em = map(int, body["end"].split(":"))
+        if not (0 <= sh <= 23 and 0 <= sm <= 59 and 0 <= eh <= 23 and 0 <= em <= 59):
+            raise ValueError
+    except (ValueError, AttributeError):
+        raise HTTPException(
+            status_code=400,
+            detail="Invalid time format. Use HH:MM"
+        )
+
+    # Add to existing definitions
+    existing = await SlotDefinitionService.get_definitions(institution_id)
+    existing_slots = existing.get("slots", []) if existing else []
+
+    # Check for duplicate period_number
+    for slot in existing_slots:
+        if slot.get("period_number") == body["period_number"]:
+            raise HTTPException(
+                status_code=409,
+                detail=f"Period number {body['period_number']} already exists"
+            )
+
+    # Add new slot
+    new_slot = {
+        "period_number": body["period_number"],
+        "period_name": body["period_name"],
+        "start": body["start"],
+        "end": body["end"],
+        "is_break": body.get("is_break", False),
+        "slot_type": body.get("slot_type", "break" if body.get("is_break") else "regular"),
+        "sort_order": body.get("sort_order", body["period_number"]),
+    }
+    existing_slots.append(new_slot)
+
+    # Sort by sort_order
+    existing_slots.sort(key=lambda s: s.get("sort_order", 0))
+
+    updated_ids = await SlotDefinitionService.save_definitions(institution_id, existing_slots)
+    return {"message": "Slot definition created", "updated_slot_ids": updated_ids}
+
+
+@app.delete("/api/v1/admin/slot-definitions/{period_number}")
+async def delete_slot_definition(
+    period_number: int,
+    ctx=Depends(
+        verify_clearance_axis(
+            required_axis=["infra"],
+            required_scopes=["timetable:write"],
+            min_clearance=2,
+        )
+    ),
+):
+    from app.services.academic.slot_definition_service import SlotDefinitionService
+
+    institution_id = await _resolve_institution_from_ctx(ctx.uid)
+
+    # Get existing definitions
+    existing = await SlotDefinitionService.get_definitions(institution_id)
+    if not existing:
+        raise HTTPException(status_code=404, detail="No slot definitions found")
+
+    existing_slots = existing.get("slots", [])
+
+    # Find and remove the slot with the given period_number
+    updated_slots = [s for s in existing_slots if s.get("period_number") != period_number]
+    if len(updated_slots) == len(existing_slots):
+        raise HTTPException(
+            status_code=404,
+            detail=f"Period number {period_number} not found"
+        )
+
+    updated_ids = await SlotDefinitionService.save_definitions(institution_id, updated_slots)
+    return {"message": "Slot definition deleted", "updated_slot_ids": updated_ids}
 
 
 @app.get("/", tags=["Root"])

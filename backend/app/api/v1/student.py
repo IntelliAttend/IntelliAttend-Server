@@ -304,11 +304,17 @@ async def hydrate_student_device(
     manifest_input = f"{current_user.id}:{section_id}:{len(timetable_data)}"
     manifest_hash = hashlib.sha256(manifest_input.encode()).hexdigest()[:16]
 
+    # Fetch slot definitions
+    from app.services.academic.slot_definition_service import SlotDefinitionService
+    slot_definitions = await SlotDefinitionService.get_definitions(
+        current_user.institution_id
+    )
+
     return {
         "manifest_hash": manifest_hash,
         "section_id": section_id,
         "timetable_slots": timetable_data,
-        "slot_definitions": {},
+        "slot_definitions": slot_definitions or {"slots": [], "settings": {}},
         "personal_metrics": personal_metrics,
         "section_info": {
             "section_id": section_id,

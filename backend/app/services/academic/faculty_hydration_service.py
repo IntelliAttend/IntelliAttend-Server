@@ -1,9 +1,8 @@
 import logging
-from datetime import UTC, datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
 from sqlalchemy import select, tuple_
-from sqlalchemy.orm import joinedload
 
 from app.models.department import Course, Department, Room, Section
 from app.models.enrollment import Enrollment, TimetableSlot
@@ -33,6 +32,35 @@ DAY_NAMES = {
 CACHE_ROLE = "faculty"
 
 
+def _time_to_str(t: Any) -> str:
+    """Convert time to HH:MM string."""
+    if t is None:
+        return ""
+    if isinstance(t, str):
+        return t
+    return t.strftime("%H:%M")
+
+
+def _time_to_minutes(t: Any) -> int:
+    """Convert time to minutes since midnight. Handles time objects, strings, and None."""
+    if t is None:
+        return -1
+    if isinstance(t, str):
+        # Normalize "10:20:00" to "10:20"
+        parts = t.split(":")
+        if len(parts) >= 2:
+            try:
+                return int(parts[0]) * 60 + int(parts[1])
+            except (ValueError, IndexError):
+                return -1
+        return -1
+    # Assume time object
+    try:
+        return t.hour * 60 + t.minute
+    except AttributeError:
+        return -1
+
+
 class FacultyHydrationService:
     @staticmethod
     async def get_hydration_data(faculty_id: str) -> dict[str, Any]:
@@ -42,12 +70,27 @@ class FacultyHydrationService:
 
         profile = await FacultyHydrationService._get_profile(faculty_id)
         cohorts = await FacultyHydrationService._get_cohorts(faculty_id)
-        schedule = await FacultyHydrationService._get_schedule(faculty_id)
+
+        # Fetch slot definitions once, pass to schedule builder
+        from app.services.academic.slot_definition_service import SlotDefinitionService
+        slot_definitions = await SlotDefinitionService.get_definitions(
+            profile.get("institution_id")
+        )
+
+        schedule = await FacultyHydrationService._get_schedule(
+            faculty_id, slot_definitions
+        )
         rosters = await FacultyHydrationService._get_rosters(cohorts)
         topics = await FacultyHydrationService._get_topics(cohorts)
         attendance_stats = await FacultyHydrationService._get_attendance_stats(rosters)
 
         schedule_list = FacultyHydrationService._build_schedule_flat_list(schedule)
+
+        # Fetch slot definitions
+        from app.services.academic.slot_definition_service import SlotDefinitionService
+        slot_definitions = await SlotDefinitionService.get_definitions(
+            profile.get("institution_id")
+        )
 
         payload: dict[str, Any] = {
             "profile": profile,
@@ -59,6 +102,7 @@ class FacultyHydrationService:
             "topics": topics,
             "attendance_stats": attendance_stats,
             "adhoc_sessions": [],
+            "slot_definitions": slot_definitions or {"slots": [], "settings": {}},
             "current_server_time": datetime.now(UTC).isoformat(),
             "timezone": "Asia/Kolkata",
         }
@@ -96,6 +140,7 @@ class FacultyHydrationService:
                 "employee_id": fp.employee_id if fp else None,
                 "is_registered": user.auth_status == "active",
                 "faculty_id": user.id,
+                "institution_id": user.institution_id,
             }
 
     @staticmethod
@@ -142,7 +187,15 @@ class FacultyHydrationService:
             return cohorts
 
     @staticmethod
-    async def _get_schedule(faculty_id: str) -> dict[str, list[dict[str, Any]]]:
+    async def _get_schedule(
+        faculty_id: str,
+        slot_definitions: dict[str, Any] | None = None,
+    ) -> dict[str, list[dict[str, Any]]]:
+        # Use pre-fetched slot definitions for break insertion
+        break_slots = []
+        if slot_definitions:
+            break_slots = [s for s in slot_definitions.get("slots", []) if s.get("is_break")]
+
         async with get_session()() as session:
             stmt = (
                 select(
@@ -173,14 +226,72 @@ class FacultyHydrationService:
                     "section_name": row.section_name,
                     "room_number": row.room_number or slot.room_id or "",
                     "room_id": slot.room_id,
-                    "start_time": str(slot.start_time) if slot.start_time else "",
-                    "end_time": str(slot.end_time) if slot.end_time else "",
+                    "start_time": _time_to_str(slot.start_time),
+                    "end_time": _time_to_str(slot.end_time),
                     "slot_type": slot.slot_type,
+                    "is_break": False,
+                    "period_number": None,
+                    "period_name": None,
+                    "slot_definition_id": slot.slot_definition_id,
                 }
+
+                # Enrich with slot definition data if available
+                if slot.slot_definition_id and slot_definitions:
+                    sd = SlotDefinitionService.resolve_slot(slot.slot_definition_id, slot_definitions)
+                    if sd:
+                        slot_data["period_number"] = sd.get("period_number")
+                        slot_data["period_name"] = sd.get("period_name")
 
                 if day_name not in schedule:
                     schedule[day_name] = []
                 schedule[day_name].append(slot_data)
+
+            # Insert break slots between class slots
+            if break_slots:
+                for day_name in list(schedule.keys()):
+                    day_slots = schedule[day_name]
+                    if len(day_slots) < 2:
+                        continue
+
+                    enriched_slots = []
+                    for i, slot in enumerate(day_slots):
+                        enriched_slots.append(slot)
+
+                        # Check if there's a gap to the next slot
+                        if i < len(day_slots) - 1:
+                            current_end = slot.get("end_time", "")
+                            next_start = day_slots[i + 1].get("start_time", "")
+                            current_end_mins = _time_to_minutes(current_end)
+                            next_start_mins = _time_to_minutes(next_start)
+
+                            # Find matching break slot using minute comparison
+                            for brk in break_slots:
+                                brk_start = brk.get("start", "")
+                                brk_end = brk.get("end", "")
+                                brk_start_mins = _time_to_minutes(brk_start)
+                                brk_end_mins = _time_to_minutes(brk_end)
+                                if brk_start_mins == current_end_mins and brk_end_mins == next_start_mins:
+                                    # Insert break slot
+                                    break_data = {
+                                        "slot_id": f"break-{brk.get('id')}",
+                                        "course_code": None,
+                                        "course_name": None,
+                                        "section_id": None,
+                                        "section_name": None,
+                                        "room_number": None,
+                                        "room_id": None,
+                                        "start_time": brk_start,
+                                        "end_time": brk_end,
+                                        "slot_type": "break",
+                                        "is_break": True,
+                                        "period_number": brk.get("period_number"),
+                                        "period_name": brk.get("period_name"),
+                                        "slot_definition_id": brk.get("id"),
+                                    }
+                                    enriched_slots.append(break_data)
+                                    break
+
+                    schedule[day_name] = enriched_slots
 
             return schedule
 
@@ -315,8 +426,6 @@ class FacultyHydrationService:
     async def _get_attendance_stats(rosters: dict[str, list[dict[str, Any]]]) -> dict[str, dict[str, Any]]:
         if not rosters:
             return {}
-
-        from sqlalchemy import func
 
         from app.models.attendance_session import AttendanceSummary
 
