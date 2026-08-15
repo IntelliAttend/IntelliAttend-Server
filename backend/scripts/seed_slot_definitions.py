@@ -318,7 +318,7 @@ async def seed_slot_definitions(force: bool = False, config_path: str | None = N
         # Update timetable_slots with slot_definition_id
         linked_count = 0
         for row in existing_slots:
-            start_time, end_time, slot_type, _ = row
+            start_time, end_time, slot_type = row
             sd_id = slot_def_lookup.get((start_time, end_time))
             if sd_id:
                 await session.execute(
