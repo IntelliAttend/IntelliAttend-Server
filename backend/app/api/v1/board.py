@@ -917,11 +917,11 @@ async def tap_attendance(
 
     board_id = getattr(current_user, "board_id", None) or current_user.id
 
-    # Validate session exists and is ACTIVE
+    # Validate session exists and is ACTIVE or IGNITING
     session = await SessionRepository().find_one(id=request.session_id)
     if not session:
         raise HTTPException(status_code=404, detail="Session not found")
-    if session.status not in ("active", "ACTIVE"):
+    if session.status not in ("active", "ACTIVE", "igniting", "IGNITING"):
         raise HTTPException(status_code=400, detail="Session is not active")
 
     # Write attendance record (idempotent — ON CONFLICT DO NOTHING)
@@ -994,11 +994,11 @@ async def offline_sync_attendance(
 
     board_id = request.board_id or getattr(current_user, "board_id", None) or current_user.id
 
-    # 1. Validate session exists and is ACTIVE
+    # 1. Validate session exists and is ACTIVE or IGNITING
     session = await SessionRepository().find_one(id=request.session_id)
     if not session:
         raise HTTPException(status_code=404, detail="Session not found")
-    if session.status not in ("active", "ACTIVE"):
+    if session.status not in ("active", "ACTIVE", "igniting", "IGNITING"):
         raise HTTPException(status_code=400, detail="Session is not active")
 
     repo = AttendanceRepository()
