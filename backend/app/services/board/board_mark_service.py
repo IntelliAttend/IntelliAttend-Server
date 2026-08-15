@@ -51,11 +51,11 @@ class BoardMarkService:
         from app.repositories.attendance_repository import AttendanceRepository
         from app.repositories.session_repository import SessionRepository
 
-        # 1. Validate session exists and is ACTIVE
+        # 1. Validate session exists and is ACTIVE or IGNITING
         session = await SessionRepository().find_one(id=session_id)
         if not session:
             raise ValueError("SESSION_NOT_FOUND")
-        if session.status not in ("active", "ACTIVE"):
+        if session.status not in ("active", "ACTIVE", "igniting", "IGNITING"):
             raise ValueError("SESSION_INACTIVE")
 
         repo = AttendanceRepository()
