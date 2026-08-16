@@ -32,6 +32,15 @@ class SessionService:
                 .subquery()
             )
 
+            total_subq = (
+                select(
+                    AttendanceRecord.session_id,
+                    func.count(AttendanceRecord.id).label("total_count"),
+                )
+                .group_by(AttendanceRecord.session_id)
+                .subquery()
+            )
+
             stmt = (
                 select(
                     AttendanceSession.id,
@@ -45,9 +54,11 @@ class SessionService:
                     AttendanceSession.created_at,
                     Course.name.label("subject_name"),
                     present_subq.c.present_count,
+                    total_subq.c.total_count,
                 )
                 .join(Course, AttendanceSession.course_code == Course.code)
                 .outerjoin(present_subq, AttendanceSession.id == present_subq.c.session_id)
+                .outerjoin(total_subq, AttendanceSession.id == total_subq.c.session_id)
                 .order_by(AttendanceSession.created_at.desc())
                 .offset(offset)
                 .limit(limit)
@@ -71,6 +82,7 @@ class SessionService:
                     "started_at": row.started_at.isoformat() if row.started_at else None,
                     "created_at": row.created_at.isoformat() if row.created_at else None,
                     "present_count": row.present_count or 0,
+                    "absent_count": (row.total_count or 0) - (row.present_count or 0),
                 }
                 for row in rows
             ]
