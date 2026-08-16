@@ -400,6 +400,7 @@ from app.api.v1 import (
     user_notifications,
 )
 from app.api.v1.board_update import router as board_update_router
+from app.modules.admin_reports.router import router as admin_reports_router
 from app.modules.allocation.router import router as v2_allocation_router
 from app.modules.dashboard.router import router as v2_dashboard_router
 from app.modules.departments.router import router as v2_departments_router
@@ -618,7 +619,6 @@ app.include_router(
     v2_user_notifications_router, prefix="/api", tags=["V2 Admin: User Notifications"]
 )
 
-from app.modules.admin_reports.router import router as admin_reports_router
 app.include_router(admin_reports_router, tags=["Admin: Reports"])
 
 # V1 Faculty Resources Router
