@@ -618,6 +618,9 @@ app.include_router(
     v2_user_notifications_router, prefix="/api", tags=["V2 Admin: User Notifications"]
 )
 
+from app.modules.admin_reports.router import router as admin_reports_router
+app.include_router(admin_reports_router, tags=["Admin: Reports"])
+
 # V1 Faculty Resources Router
 app.include_router(resource_router, tags=["Faculty: Resources"])
 

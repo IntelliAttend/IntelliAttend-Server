@@ -1,0 +1,312 @@
+"""
+Attendance Excel Export Service
+
+Generates attendance Excel files in the same format as the college's Q7 Excel files.
+Supports single section, multiple sections, year-based, and full export.
+"""
+
+import io
+import logging
+from datetime import date, datetime, timedelta
+
+from openpyxl import Workbook
+from openpyxl.styles import Alignment, Font, PatternFill, Border, Side
+from openpyxl.utils import get_column_letter
+from sqlalchemy import func, select
+
+from app.core.database import get_session_factory
+from app.models.department import Section
+from app.models.enrollment import Enrollment
+from app.models.student_profile import StudentProfile
+from app.models.user import User
+from app.models.attendance_session import AttendanceSession, AttendanceRecord
+
+logger = logging.getLogger(__name__)
+
+HOLIDAYS = {date(2026, 8, 10)}
+
+MONTH_NAMES = {
+    1: "JAN", 2: "FEB", 3: "MAR", 4: "APR", 5: "MAY", 6: "JUN",
+    7: "JULY", 8: "AUG", 9: "SEP", 10: "OCT", 11: "NOV", 12: "DEC",
+}
+
+
+def get_working_days(start: date, end: date) -> list[date]:
+    days = []
+    d = start
+    while d <= end:
+        if d.weekday() != 6 and d not in HOLIDAYS:
+            days.append(d)
+        d += timedelta(days=1)
+    return days
+
+
+def group_days_by_month(days: list[date]) -> dict[tuple[int, int], list[date]]:
+    groups: dict[tuple[int, int], list[date]] = {}
+    for d in days:
+        groups.setdefault((d.year, d.month), []).append(d)
+    return groups
+
+
+def _parse_date(val) -> date | None:
+    if val is None:
+        return None
+    if isinstance(val, datetime):
+        return val.date()
+    if isinstance(val, date):
+        return val
+    if isinstance(val, str):
+        return datetime.fromisoformat(val).date()
+    return None
+
+
+async def _get_section_students(session, section_id: str) -> list[dict]:
+    stmt = (
+        select(User, StudentProfile)
+        .join(StudentProfile, User.id == StudentProfile.user_id)
+        .join(Enrollment, Enrollment.student_id == User.id)
+        .where(
+            Enrollment.section_id == section_id,
+            Enrollment.status == "active",
+            User.is_active == True,
+            StudentProfile.deleted_at == None,
+        )
+        .distinct()
+        .order_by(StudentProfile.roll_number)
+    )
+    result = await session.execute(stmt)
+    students = []
+    seen = set()
+    for user, profile in result:
+        if user.id not in seen:
+            seen.add(user.id)
+            students.append({
+                "user_id": user.id,
+                "name": user.name or "",
+                "roll_number": profile.roll_number or "",
+            })
+    return students
+
+
+async def _get_attendance_map(
+    session, section_id: str, start_dt: datetime, end_dt: datetime
+) -> dict[str, dict[str, str]]:
+    session_stmt = (
+        select(AttendanceSession)
+        .where(
+            AttendanceSession.section_id == section_id,
+            AttendanceSession.started_at >= start_dt,
+            AttendanceSession.started_at < end_dt,
+            AttendanceSession.status == "CLOSED",
+        )
+    )
+    sessions_result = await session.execute(session_stmt)
+    all_sessions = sessions_result.scalars().all()
+
+    all_session_ids = [s.id for s in all_sessions]
+    attendance_map: dict[str, dict[str, str]] = {}
+
+    if not all_session_ids:
+        return attendance_map
+
+    record_stmt = select(AttendanceRecord).where(AttendanceRecord.session_id.in_(all_session_ids))
+    records_result = await session.execute(record_stmt)
+    all_records = records_result.scalars().all()
+
+    session_lookup = {s.id: s for s in all_sessions}
+    for rec in all_records:
+        s_obj = session_lookup.get(rec.session_id)
+        if s_obj and s_obj.started_at:
+            d = _parse_date(s_obj.started_at)
+            if d:
+                date_key = d.isoformat()
+                if date_key not in attendance_map:
+                    attendance_map[date_key] = {}
+                if attendance_map[date_key].get(rec.student_id) != "present":
+                    attendance_map[date_key][rec.student_id] = rec.status
+
+    return attendance_map
+
+
+def _build_sheet(
+    ws,
+    section_name: str,
+    students: list[dict],
+    working_days: list[date],
+    attendance_map: dict[str, dict[str, str]],
+):
+    month_groups = group_days_by_month(working_days)
+    sorted_months = sorted(month_groups.keys())
+
+    start_str = working_days[0].strftime("%d-%m-%Y") if working_days else ""
+    end_str = working_days[-1].strftime("%d-%m-%Y") if working_days else ""
+    title = f"{section_name} OVERALL ATTENDANCE REPORT({start_str} TO {end_str})"
+
+    total_cols = 3 + len(working_days) + len(sorted_months) + 2
+    ws.merge_cells(start_row=1, start_column=1, end_row=1, end_column=total_cols)
+    ws.cell(row=1, column=1, value=title).font = Font(bold=True, size=14)
+    ws.cell(row=1, column=1).alignment = Alignment(horizontal="center")
+
+    headers = ["S.NO", "ROLLNO", "STUDENT NAME"]
+    day_col_map = {}
+    for d in working_days:
+        headers.append(d.strftime("%Y-%m-%d"))
+        day_col_map[d] = len(headers)
+
+    month_col_map = {}
+    for key in sorted_months:
+        year, month = key
+        month_name = MONTH_NAMES.get(month, str(month))
+        count = len(month_groups[key])
+        headers.append(f"{month_name}\nTOTAL\n({count})")
+        month_col_map[key] = len(headers)
+
+    headers.append(f"TOTAL\n({len(working_days)})")
+    total_col = len(headers)
+    headers.append("%")
+    pct_col = len(headers)
+
+    header_fill = PatternFill(start_color="4472C4", end_color="4472C4", fill_type="solid")
+    header_font = Font(bold=True, color="FFFFFF", size=10)
+    thin = Border(left=Side(style='thin'), right=Side(style='thin'), top=Side(style='thin'), bottom=Side(style='thin'))
+
+    for ci, h in enumerate(headers, 1):
+        cell = ws.cell(row=2, column=ci, value=h)
+        cell.font = header_font
+        cell.fill = header_fill
+        cell.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
+        cell.border = thin
+
+    for idx, student in enumerate(students):
+        row = idx + 3
+        ws.cell(row=row, column=1, value=idx + 1).border = thin
+        ws.cell(row=row, column=2, value=student["roll_number"]).border = thin
+        ws.cell(row=row, column=3, value=student["name"]).border = thin
+
+        monthly_present = {}
+        total_present = 0
+
+        for d in working_days:
+            col = day_col_map[d]
+            date_key = d.isoformat()
+            day_att = attendance_map.get(date_key, {})
+            status = day_att.get(student["user_id"])
+
+            if status == "present":
+                mk = (d.year, d.month)
+                monthly_present[mk] = monthly_present.get(mk, 0) + 1
+                total_present += 1
+                val = monthly_present[mk]
+            else:
+                val = "AB"
+
+            cell = ws.cell(row=row, column=col, value=val)
+            cell.alignment = Alignment(horizontal="center")
+            cell.border = thin
+            if val == "AB":
+                cell.font = Font(color="FF0000")
+
+        for key in sorted_months:
+            cell = ws.cell(row=row, column=month_col_map[key], value=monthly_present.get(key, 0))
+            cell.alignment = Alignment(horizontal="center")
+            cell.border = thin
+            cell.font = Font(bold=True)
+
+        cell = ws.cell(row=row, column=total_col, value=total_present)
+        cell.alignment = Alignment(horizontal="center")
+        cell.border = thin
+        cell.font = Font(bold=True)
+
+        pct = round((total_present / len(working_days)) * 100, 3) if working_days else 0
+        cell = ws.cell(row=row, column=pct_col, value=pct)
+        cell.alignment = Alignment(horizontal="center")
+        cell.border = thin
+
+    ws.column_dimensions['A'].width = 6
+    ws.column_dimensions['B'].width = 15
+    ws.column_dimensions['C'].width = 30
+    for ci in range(4, pct_col + 1):
+        ws.column_dimensions[get_column_letter(ci)].width = 12
+
+
+async def generate_attendance_excel(
+    section_ids: list[str],
+    start_date: date,
+    end_date: date,
+) -> bytes:
+    """Generate attendance Excel for one or more sections.
+
+    If multiple sections, creates one sheet per section in the same workbook.
+    """
+    factory = get_session_factory()
+    async with factory() as session:
+        working_days = get_working_days(start_date, end_date)
+        if not working_days:
+            raise ValueError("No working days in the selected date range")
+
+        start_dt = datetime.combine(start_date, datetime.min.time())
+        end_dt = datetime.combine(end_date + timedelta(days=1), datetime.min.time())
+
+        wb = Workbook()
+        first = True
+
+        for section_id in section_ids:
+            section = await session.get(Section, section_id)
+            if not section:
+                logger.warning("Section %s not found, skipping", section_id)
+                continue
+
+            students = await _get_section_students(session, section_id)
+            if not students:
+                logger.warning("No students in section %s, skipping", section_id)
+                continue
+
+            attendance_map = await _get_attendance_map(session, section_id, start_dt, end_dt)
+
+            if first:
+                ws = wb.active
+                ws.title = section.name[:31]  # Excel sheet name max31 chars
+                first = False
+            else:
+                ws = wb.create_sheet(title=section.name[:31])
+
+            _build_sheet(ws, section.name, students, working_days, attendance_map)
+
+        if first:
+            raise ValueError("No valid sections found with students")
+
+        output = io.BytesIO()
+        wb.save(output)
+        output.seek(0)
+        return output.getvalue()
+
+
+async def list_sections_for_export(
+    year: str | None = None,
+) -> list[dict]:
+    """List sections available for export, optionally filtered by year."""
+    factory = get_session_factory()
+    async with factory() as session:
+        stmt = select(Section).order_by(Section.name)
+        if year:
+            stmt = stmt.where(Section.academic_year == year)
+        result = await session.execute(stmt)
+        sections = result.scalars().all()
+
+        out = []
+        for sec in sections:
+            count_stmt = (
+                select(func.count(func.distinct(Enrollment.student_id)))
+                .where(Enrollment.section_id == sec.id, Enrollment.status == "active")
+            )
+            count_result = await session.execute(count_stmt)
+            student_count = count_result.scalar() or 0
+
+            out.append({
+                "id": sec.id,
+                "name": sec.name,
+                "academic_year": sec.academic_year,
+                "semester": sec.semester,
+                "student_count": student_count,
+            })
+        return out
