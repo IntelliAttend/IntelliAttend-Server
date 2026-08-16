@@ -70,8 +70,14 @@ def _get_ist_now_day_of_week() -> int:
 async def _is_slot_current(slot_id) -> bool:
     """Check if a timetable slot's time window is currently active (with grace periods).
 
+    For lab groups (slots with lab_group_id), uses the full lab group time range
+    (min start_time → max end_time) so a session started in hour 1 remains valid
+    through hours 2-3.
+
     Returns True if the current IST time falls within:
         [slot.start_time - START_GRACE, slot.end_time + END_GRACE]
+    or for lab groups:
+        [group.start_time - START_GRACE, group.end_time + END_GRACE]
 
     Uses PostgreSQL timetable_slots as the source of truth (not Firestore)
     to avoid day_of_week mismatches between the two data stores.
@@ -88,7 +94,7 @@ async def _is_slot_current(slot_id) -> bool:
         async with factory() as session:
             result = await session.execute(
                 text(
-                    "SELECT day_of_week, start_time, end_time "
+                    "SELECT day_of_week, start_time, end_time, lab_group_id "
                     "FROM timetable_slots WHERE id = :id"
                 ),
                 {"id": int(slot_id)},
@@ -99,13 +105,30 @@ async def _is_slot_current(slot_id) -> bool:
             logger.debug("Slot %s not found in PG — treating as stale", slot_id)
             return False
 
-        slot_day_int, start_time_raw, end_time_raw = row
+        slot_day_int, start_time_raw, end_time_raw, lab_group_id = row
 
         # Validate day of week (PG stores 1=Monday..7=Sunday)
         current_day = _get_ist_now_day_of_week()
         if slot_day_int is not None and int(slot_day_int) != current_day:
             logger.debug("Slot %s day=%s but today=%s — stale", slot_id, slot_day_int, current_day)
             return False
+
+        # For lab groups, use the full group time range
+        if lab_group_id:
+            from sqlalchemy import text as _sql_text
+
+            factory2 = get_session_factory()
+            async with factory2() as grp_session:
+                grp_result = await grp_session.execute(
+                    _sql_text(
+                        "SELECT MIN(start_time), MAX(end_time) "
+                        "FROM timetable_slots WHERE lab_group_id = :gid"
+                    ),
+                    {"gid": lab_group_id},
+                )
+                grp_row = grp_result.fetchone()
+                if grp_row and grp_row[0] and grp_row[1]:
+                    start_time_raw, end_time_raw = grp_row[0], grp_row[1]
 
         # Validate time window with grace periods
         def _fmt_time(t) -> str:
