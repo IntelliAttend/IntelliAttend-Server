@@ -52,15 +52,15 @@ async def get_daily_summary(
         enrollment_status = ["active"] if student_filter == "active" else (["dropped"] if student_filter == "detained" else ["active", "dropped"])
 
         # Get students per section based on filter
-        student_counts = {}
+        student_sets: dict[str, set[str]] = {}
         stmt = (
-            select(Enrollment.section_id, func.count(func.distinct(Enrollment.student_id)))
+            select(Enrollment.section_id, Enrollment.student_id)
             .where(Enrollment.status.in_(enrollment_status))
-            .group_by(Enrollment.section_id)
+            .distinct()
         )
         result = await session.execute(stmt)
         for row in result:
-            student_counts[row[0]] = row[1]
+            student_sets.setdefault(row[0], set()).add(row[1])
 
         # Get attendance for the date
         session_stmt = (
@@ -77,7 +77,8 @@ async def get_daily_summary(
         if not all_sessions:
             # Return section list with zero attendance
             sections = []
-            for section_id, total in sorted(student_counts.items()):
+            for section_id, students in sorted(student_sets.items()):
+                total = len(students)
                 sec = await session.get(Section, section_id)
                 sections.append({
                     "section_id": section_id,
@@ -111,7 +112,7 @@ async def get_daily_summary(
         # Build per-section present set
         section_present: dict[str, set[str]] = {}
         for student_id, status, section_id in records:
-            if student_id not in student_counts.get(section_id, set()):
+            if student_id not in student_sets.get(section_id, set()):
                 continue  # Skip students not in filter
             section_present.setdefault(section_id, set())
             if status == "present":
@@ -119,7 +120,8 @@ async def get_daily_summary(
 
         # Build response
         sections = []
-        for section_id, total in sorted(student_counts.items()):
+        for section_id, students in sorted(student_sets.items()):
+            total = len(students)
             present = len(section_present.get(section_id, set()))
             sec = await session.get(Section, section_id)
             sections.append({
