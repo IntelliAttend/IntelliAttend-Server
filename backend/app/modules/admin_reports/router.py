@@ -5,17 +5,17 @@ Admin Reports Router — Attendance Reports & Excel Export
 import logging
 from datetime import date, datetime, timedelta
 
-from fastapi import APIRouter, Depends, Query, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import StreamingResponse
-from sqlalchemy import func, select, case
+from sqlalchemy import case, func, select
 
 from app.core.database import get_session_factory
 from app.core.security import get_active_user
+from app.models.attendance_session import AttendanceRecord, AttendanceSession
 from app.models.department import Section
 from app.models.enrollment import Enrollment
 from app.models.student_profile import StudentProfile
 from app.models.user import User
-from app.models.attendance_session import AttendanceSession, AttendanceRecord
 from app.services.academic.attendance_export_service import (
     generate_attendance_excel,
     list_sections_for_export,
@@ -176,7 +176,7 @@ async def get_student_details(
                 Enrollment.section_id == section_id,
                 Enrollment.status.in_(enrollment_status),
                 User.is_active == True,
-                StudentProfile.deleted_at == None,
+                StudentProfile.deleted_at.is_(None),
             )
             .distinct()
             .order_by(StudentProfile.roll_number)
@@ -277,7 +277,7 @@ async def export_attendance(
         excel_bytes = await generate_attendance_excel(ids, start, end, student_filter)
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
-    except Exception as e:
+    except Exception:
         logger.exception("Failed to generate attendance export")
         raise HTTPException(status_code=500, detail="Failed to generate attendance report")
 

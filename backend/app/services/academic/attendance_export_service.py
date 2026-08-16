@@ -10,16 +10,16 @@ import logging
 from datetime import date, datetime, timedelta
 
 from openpyxl import Workbook
-from openpyxl.styles import Alignment, Font, PatternFill, Border, Side
+from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.utils import get_column_letter
 from sqlalchemy import func, select
 
 from app.core.database import get_session_factory
+from app.models.attendance_session import AttendanceRecord, AttendanceSession
 from app.models.department import Section
 from app.models.enrollment import Enrollment
 from app.models.student_profile import StudentProfile
 from app.models.user import User
-from app.models.attendance_session import AttendanceSession, AttendanceRecord
 
 logger = logging.getLogger(__name__)
 
@@ -70,7 +70,7 @@ async def _get_section_students(session, section_id: str, student_filter: str = 
             Enrollment.section_id == section_id,
             Enrollment.status.in_(enrollment_status),
             User.is_active == True,
-            StudentProfile.deleted_at == None,
+            StudentProfile.deleted_at.is_(None),
         )
         .distinct()
         .order_by(StudentProfile.roll_number)
