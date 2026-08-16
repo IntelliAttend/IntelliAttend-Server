@@ -78,5 +78,5 @@ greenlet>=3.0
 psycopg2-binary>=2.9
 
 # Cloud Storage (R2 / S3 compatible)
-boto3>=1.28.0
+boto3>=1.43.70
 openpyxl>=3.1.0
