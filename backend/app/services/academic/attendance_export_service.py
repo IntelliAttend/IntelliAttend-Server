@@ -60,14 +60,15 @@ def _parse_date(val) -> date | None:
     return None
 
 
-async def _get_section_students(session, section_id: str) -> list[dict]:
+async def _get_section_students(session, section_id: str, student_filter: str = "active") -> list[dict]:
+    enrollment_status = ["active"] if student_filter == "active" else (["dropped"] if student_filter == "detained" else ["active", "dropped"])
     stmt = (
         select(User, StudentProfile)
         .join(StudentProfile, User.id == StudentProfile.user_id)
         .join(Enrollment, Enrollment.student_id == User.id)
         .where(
             Enrollment.section_id == section_id,
-            Enrollment.status == "active",
+            Enrollment.status.in_(enrollment_status),
             User.is_active == True,
             StudentProfile.deleted_at == None,
         )
@@ -233,6 +234,7 @@ async def generate_attendance_excel(
     section_ids: list[str],
     start_date: date,
     end_date: date,
+    student_filter: str = "active",
 ) -> bytes:
     """Generate attendance Excel for one or more sections.
 
@@ -256,7 +258,7 @@ async def generate_attendance_excel(
                 logger.warning("Section %s not found, skipping", section_id)
                 continue
 
-            students = await _get_section_students(session, section_id)
+            students = await _get_section_students(session, section_id, student_filter)
             if not students:
                 logger.warning("No students in section %s, skipping", section_id)
                 continue

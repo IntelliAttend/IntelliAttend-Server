@@ -1,14 +1,21 @@
 """
-Admin Reports Router — Attendance Excel Export
+Admin Reports Router — Attendance Reports & Excel Export
 """
 
 import logging
-from datetime import date
+from datetime import date, datetime, timedelta
 
 from fastapi import APIRouter, Depends, Query, HTTPException
 from fastapi.responses import StreamingResponse
+from sqlalchemy import func, select, case
 
+from app.core.database import get_session_factory
 from app.core.security import get_active_user
+from app.models.department import Section
+from app.models.enrollment import Enrollment
+from app.models.student_profile import StudentProfile
+from app.models.user import User
+from app.models.attendance_session import AttendanceSession, AttendanceRecord
 from app.services.academic.attendance_export_service import (
     generate_attendance_excel,
     list_sections_for_export,
@@ -21,11 +28,225 @@ router = APIRouter(prefix="/api/v2/admin/reports", tags=["Admin: Reports"])
 
 @router.get("/sections")
 async def get_available_sections(
-    year: str | None = Query(None, description="Filter by academic year (e.g. 2026-27)"),
+    year: str | None = Query(None, description="Filter by academic year"),
     _user=Depends(get_active_user),
 ):
-    """List sections available for attendance export."""
     return await list_sections_for_export(year)
+
+
+@router.get("/daily-summary")
+async def get_daily_summary(
+    target_date: str = Query(..., description="Date (YYYY-MM-DD)"),
+    student_filter: str = Query("active", description="active|detained|all"),
+    _user=Depends(get_active_user),
+):
+    """Get attendance summary for a specific date, section by section."""
+    try:
+        d = date.fromisoformat(target_date)
+    except ValueError:
+        raise HTTPException(status_code=400, detail="Invalid date format")
+
+    factory = get_session_factory()
+    async with factory() as session:
+        # Get all sections with enrollments
+        enrollment_status = ["active"] if student_filter == "active" else (["dropped"] if student_filter == "detained" else ["active", "dropped"])
+
+        # Get students per section based on filter
+        student_counts = {}
+        stmt = (
+            select(Enrollment.section_id, func.count(func.distinct(Enrollment.student_id)))
+            .where(Enrollment.status.in_(enrollment_status))
+            .group_by(Enrollment.section_id)
+        )
+        result = await session.execute(stmt)
+        for row in result:
+            student_counts[row[0]] = row[1]
+
+        # Get attendance for the date
+        session_stmt = (
+            select(AttendanceSession)
+            .where(
+                AttendanceSession.started_at >= datetime.combine(d, datetime.min.time()),
+                AttendanceSession.started_at < datetime.combine(d + timedelta(days=1), datetime.min.time()),
+                AttendanceSession.status == "CLOSED",
+            )
+        )
+        sessions_result = await session.execute(session_stmt)
+        all_sessions = sessions_result.scalars().all()
+
+        if not all_sessions:
+            # Return section list with zero attendance
+            sections = []
+            for section_id, total in sorted(student_counts.items()):
+                sec = await session.get(Section, section_id)
+                sections.append({
+                    "section_id": section_id,
+                    "section_name": sec.name if sec else section_id,
+                    "total_students": total,
+                    "present": 0,
+                    "absent": total,
+                    "percentage": 0.0,
+                    "sessions_count": 0,
+                })
+            return {
+                "date": target_date,
+                "student_filter": student_filter,
+                "total_students": sum(s["total_students"] for s in sections),
+                "total_present": 0,
+                "total_absent": sum(s["total_students"] for s in sections),
+                "overall_percentage": 0.0,
+                "sections": sections,
+            }
+
+        # Get all records for these sessions
+        session_ids = [s.id for s in all_sessions]
+        records_stmt = (
+            select(AttendanceRecord.student_id, AttendanceRecord.status, AttendanceSession.section_id)
+            .join(AttendanceSession, AttendanceRecord.session_id == AttendanceSession.id)
+            .where(AttendanceRecord.session_id.in_(session_ids))
+        )
+        records_result = await session.execute(records_stmt)
+        records = records_result.all()
+
+        # Build per-section present set
+        section_present: dict[str, set[str]] = {}
+        for student_id, status, section_id in records:
+            if student_id not in student_counts.get(section_id, set()):
+                continue  # Skip students not in filter
+            section_present.setdefault(section_id, set())
+            if status == "present":
+                section_present[section_id].add(student_id)
+
+        # Build response
+        sections = []
+        for section_id, total in sorted(student_counts.items()):
+            present = len(section_present.get(section_id, set()))
+            sec = await session.get(Section, section_id)
+            sections.append({
+                "section_id": section_id,
+                "section_name": sec.name if sec else section_id,
+                "total_students": total,
+                "present": present,
+                "absent": total - present,
+                "percentage": round((present / total) * 100, 1) if total > 0 else 0.0,
+                "sessions_count": len([s for s in all_sessions if s.section_id == section_id]),
+            })
+
+        total_students = sum(s["total_students"] for s in sections)
+        total_present = sum(s["present"] for s in sections)
+
+        return {
+            "date": target_date,
+            "student_filter": student_filter,
+            "total_students": total_students,
+            "total_present": total_present,
+            "total_absent": total_students - total_present,
+            "overall_percentage": round((total_present / total_students) * 100, 1) if total_students > 0 else 0.0,
+            "sections": sections,
+        }
+
+
+@router.get("/student-details")
+async def get_student_details(
+    section_id: str = Query(...),
+    start_date: str = Query(...),
+    end_date: str = Query(...),
+    student_filter: str = Query("active", description="active|detained|all"),
+    _user=Depends(get_active_user),
+):
+    """Get per-student attendance details for a section within a date range."""
+    try:
+        start = date.fromisoformat(start_date)
+        end = date.fromisoformat(end_date)
+    except ValueError:
+        raise HTTPException(status_code=400, detail="Invalid date format")
+
+    factory = get_session_factory()
+    async with factory() as session:
+        enrollment_status = ["active"] if student_filter == "active" else (["dropped"] if student_filter == "detained" else ["active", "dropped"])
+
+        # Get students
+        student_stmt = (
+            select(User, StudentProfile)
+            .join(StudentProfile, User.id == StudentProfile.user_id)
+            .join(Enrollment, Enrollment.student_id == User.id)
+            .where(
+                Enrollment.section_id == section_id,
+                Enrollment.status.in_(enrollment_status),
+                User.is_active == True,
+                StudentProfile.deleted_at == None,
+            )
+            .distinct()
+            .order_by(StudentProfile.roll_number)
+        )
+        result = await session.execute(student_stmt)
+        students = []
+        seen = set()
+        for user, profile in result:
+            if user.id not in seen:
+                seen.add(user.id)
+                students.append({"user_id": user.id, "name": user.name or "", "roll": profile.roll_number or ""})
+
+        # Get sessions in date range
+        session_stmt = (
+            select(AttendanceSession)
+            .where(
+                AttendanceSession.section_id == section_id,
+                AttendanceSession.started_at >= datetime.combine(start, datetime.min.time()),
+                AttendanceSession.started_at < datetime.combine(end + timedelta(days=1), datetime.min.time()),
+                AttendanceSession.status == "CLOSED",
+            )
+            .order_by(AttendanceSession.started_at)
+        )
+        sessions_result = await session.execute(session_stmt)
+        all_sessions = sessions_result.scalars().all()
+
+        # Get all records
+        session_ids = [s.id for s in all_sessions]
+        record_map: dict[str, dict[str, str]] = {}  # student_id -> {date_str: status}
+        if session_ids:
+            record_stmt = select(AttendanceRecord).where(AttendanceRecord.session_id.in_(session_ids))
+            records_result = await session.execute(record_stmt)
+            for rec in records_result.scalars().all():
+                s_obj = next((s for s in all_sessions if s.id == rec.session_id), None)
+                if s_obj and s_obj.started_at:
+                    d = s_obj.started_at.date() if hasattr(s_obj.started_at, 'date') else s_obj.started_at
+                    if isinstance(d, str):
+                        d = datetime.fromisoformat(d).date()
+                    dk = d.isoformat()
+                    record_map.setdefault(rec.student_id, {})
+                    if record_map[rec.student_id].get(dk) != "present":
+                        record_map[rec.student_id][dk] = rec.status
+
+        # Build per-student details
+        student_details = []
+        for s in students:
+            att = record_map.get(s["user_id"], {})
+            total_days = len(set(s.started_at.date().isoformat() for s in all_sessions if s.started_at))
+            present_days = sum(1 for v in att.values() if v == "present")
+            student_details.append({
+                "roll": s["roll"],
+                "name": s["name"],
+                "present_days": present_days,
+                "total_days": total_days,
+                "percentage": round((present_days / total_days) * 100, 1) if total_days > 0 else 0.0,
+                "daily": att,
+            })
+
+        # Get dates list
+        dates = sorted(set(
+            s.started_at.date().isoformat() for s in all_sessions
+            if s.started_at
+        ))
+
+        return {
+            "section_id": section_id,
+            "start_date": start_date,
+            "end_date": end_date,
+            "student_filter": student_filter,
+            "dates": dates,
+            "students": student_details,
+        }
 
 
 @router.get("/attendance-export")
@@ -33,17 +254,15 @@ async def export_attendance(
     section_ids: str = Query(..., description="Comma-separated section IDs"),
     start_date: str = Query(..., description="Start date (YYYY-MM-DD)"),
     end_date: str = Query(..., description="End date (YYYY-MM-DD)"),
+    student_filter: str = Query("active", description="active|detained|all"),
     _user=Depends(get_active_user),
 ):
-    """Generate and download attendance Excel for one or more sections.
-
-    For multiple sections, one sheet per section in the same workbook.
-    """
+    """Generate and download attendance Excel."""
     try:
         start = date.fromisoformat(start_date)
         end = date.fromisoformat(end_date)
     except ValueError:
-        raise HTTPException(status_code=400, detail="Invalid date format. Use YYYY-MM-DD")
+        raise HTTPException(status_code=400, detail="Invalid date format")
 
     if start > end:
         raise HTTPException(status_code=400, detail="start_date must be before end_date")
@@ -53,17 +272,14 @@ async def export_attendance(
         raise HTTPException(status_code=400, detail="At least one section_id is required")
 
     try:
-        excel_bytes = await generate_attendance_excel(ids, start, end)
+        excel_bytes = await generate_attendance_excel(ids, start, end, student_filter)
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
     except Exception as e:
         logger.exception("Failed to generate attendance export")
         raise HTTPException(status_code=500, detail="Failed to generate attendance report")
 
-    if len(ids) == 1:
-        filename = f"attendance_{ids[0]}_{start_date}_{end_date}.xlsx"
-    else:
-        filename = f"attendance_{len(ids)}_sections_{start_date}_{end_date}.xlsx"
+    filename = f"attendance_{len(ids)}_sections_{start_date}_{end_date}.xlsx" if len(ids) > 1 else f"attendance_{ids[0]}_{start_date}_{end_date}.xlsx"
 
     return StreamingResponse(
         iter([excel_bytes]),
