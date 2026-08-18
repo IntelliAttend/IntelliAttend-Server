@@ -683,72 +683,25 @@ async def get_hydration_package(current_user: UserProfile = Depends(role_checker
 
 async def _handle_pin_ignition(
     pin: str,
-    faculty_id: str,
-    slot_id: str,
     board_id: str,
     ignition_engine,
     session_engine,
 ):
-    """Handle the PIN-based ignition flow.
+    """Handle the PIN-based ignition flow (same as OTP, just 6-digit PIN with TTL).
 
-    1. Validate the PIN against the faculty
-    2. Look up the timetable slot and verify faculty owns it
-    3. Verify the board is in the correct room
+    1. Identify faculty from PIN (fast lookup via pin_lookup_hash)
+    2. Get board's room from BoardProfile
+    3. Find current timetable slot (faculty + room + current day/time)
     4. Internally run request_ignition (generates OTP + session)
     5. Internally run verify_otp (activates session)
     6. Return OtpResult (same shape as OTP flow)
     """
     from app.services.pin_service import pin_service
 
-    if not faculty_id or not slot_id:
-        raise HTTPException(
-            status_code=400,
-            detail={
-                "error_code": "MISSING_PIN_PARAMS",
-                "message": "PIN flow requires 'faculty_id' and 'slot_id'.",
-            },
-        )
+    # Step 1: Identify faculty from PIN
+    faculty_id = await pin_service.find_faculty_by_pin(pin=pin, board_id=board_id)
 
-    # Step 1: Validate PIN
-    await pin_service.validate_pin(pin=pin, faculty_id=faculty_id, board_id=board_id)
-
-    # Step 2: Look up timetable slot
-    from app.core.doc_cache import get_cached_doc
-    from app.services.academic.timetable_assignment_service import TimetableAssignmentService
-
-    assignment = await TimetableAssignmentService.get_by_id(slot_id)
-    slot = assignment or await get_cached_doc("timetable_slots", slot_id)
-
-    if not slot:
-        raise HTTPException(
-            status_code=404,
-            detail={"error_code": "SLOT_NOT_FOUND", "message": "Timetable slot not found."},
-        )
-
-    # Step 3: Verify faculty owns this slot
-    if faculty_id not in slot.get("faculty_emails", []) and slot.get("faculty_id") != faculty_id:
-        raise HTTPException(
-            status_code=403,
-            detail={
-                "error_code": "SLOT_OWNERSHIP_MISMATCH",
-                "message": "This timetable slot does not belong to this faculty.",
-            },
-        )
-
-    classroom_id = slot.get("classroom_id")
-    section_id = slot.get("section_id")
-    subject_id = slot.get("subject_id")
-
-    if not (classroom_id and section_id and subject_id):
-        raise HTTPException(
-            status_code=409,
-            detail={
-                "error_code": "SLOT_INCOMPLETE",
-                "message": "Slot is missing classroom_id, section_id, or subject_id.",
-            },
-        )
-
-    # Step 4: Verify board is in the correct room
+    # Step 2: Get board's room
     from sqlalchemy import select
 
     from app.core.database import get_session_factory
@@ -772,16 +725,77 @@ async def _handle_pin_ignition(
             },
         )
 
-    if board_profile.room_id != classroom_id:
+    classroom_id = board_profile.room_id
+    if not classroom_id:
         raise HTTPException(
-            status_code=403,
+            status_code=409,
             detail={
-                "error_code": "BOARD_ROOM_MISMATCH",
-                "message": "This SmartBoard is not in the correct room for this session.",
+                "error_code": "BOARD_NO_ROOM",
+                "message": "SmartBoard is not assigned to a room.",
             },
         )
 
-    # Step 5: Internally run request_ignition (generates OTP + creates session)
+    # Step 3: Find current timetable slot for this faculty in this room
+    from app.api.v1.session import _get_ist_now_day_of_week, _get_ist_now_minutes
+
+    current_day = _get_ist_now_day_of_week()
+    current_minutes = _get_ist_now_minutes()
+
+    async with factory() as db:
+        from app.models.enrollment import TimetableSlot
+
+        slot_result = await db.execute(
+            select(TimetableSlot).where(
+                TimetableSlot.faculty_id == faculty_id,
+                TimetableSlot.room_id == classroom_id,
+                TimetableSlot.day_of_week == current_day,
+            )
+        )
+        slots = slot_result.scalars().all()
+
+    if not slots:
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "error_code": "NO_ACTIVE_SLOT",
+                "message": "No timetable slot found for this faculty in this room at this time.",
+            },
+        )
+
+    # Find the slot whose time window includes now (with 30min grace)
+    matched_slot = None
+    for slot in slots:
+        start = slot.start_time
+        end = slot.end_time
+        start_min = start.hour * 60 + start.minute if hasattr(start, "hour") else 0
+        end_min = end.hour * 60 + end.minute if hasattr(end, "hour") else 0
+        if (start_min - 30) <= current_minutes <= (end_min + 30):
+            matched_slot = slot
+            break
+
+    if not matched_slot:
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "error_code": "SLOT_TIME_MISMATCH",
+                "message": "No active timetable slot at this time.",
+            },
+        )
+
+    section_id = matched_slot.section_id
+    subject_id = matched_slot.course_code
+    slot_id = str(matched_slot.id)
+
+    if not (section_id and subject_id):
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "error_code": "SLOT_INCOMPLETE",
+                "message": "Timetable slot is missing section or subject.",
+            },
+        )
+
+    # Step 4: Internally run request_ignition (generates OTP + creates session)
     ignition_handle = await ignition_engine.request_ignition(
         smartboard_id=board_id,
         faculty_id=faculty_id,
@@ -791,7 +805,7 @@ async def _handle_pin_ignition(
         slot_id=slot_id,
     )
 
-    # Step 6: Internally run verify_otp (activates session, returns OtpResult)
+    # Step 5: Internally run verify_otp (activates session, returns OtpResult)
     otp_result = await ignition_engine.verify_otp(
         otp=ignition_handle.otp,
         board_id=board_id,
@@ -836,8 +850,6 @@ async def initiate_session(
         if pin:
             otp_result = await _handle_pin_ignition(
                 pin=pin,
-                faculty_id=request.get("faculty_id", ""),
-                slot_id=request.get("slot_id", ""),
                 board_id=board_id,
                 ignition_engine=ignition_engine,
                 session_engine=session_engine,

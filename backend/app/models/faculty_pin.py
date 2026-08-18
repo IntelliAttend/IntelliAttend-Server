@@ -21,6 +21,7 @@ class FacultyPin(Base):
     )
     pin_hash: Mapped[str] = mapped_column(String(128), nullable=False)
     pin_salt: Mapped[str] = mapped_column(String(64), nullable=False)
+    pin_lookup_hash: Mapped[str] = mapped_column(String(64), nullable=True, index=True)
     expires_at: Mapped[datetime] = mapped_column(nullable=False)
     created_at: Mapped[datetime] = mapped_column(
         nullable=False, default=lambda: datetime.now(UTC).replace(tzinfo=None)

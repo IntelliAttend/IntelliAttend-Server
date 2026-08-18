@@ -47,6 +47,11 @@ def _hash_pin(pin: str, salt: str) -> str:
     return dk.hex()
 
 
+def _lookup_hash(pin: str) -> str:
+    """Fast SHA-256 hash for O(1) PIN lookup (no salt)."""
+    return hashlib.sha256(pin.encode()).hexdigest()
+
+
 def _verify_pin(pin: str, salt: str, stored_hash: str) -> bool:
     """Verify a PIN against its stored hash. Constant-time comparison."""
     computed = _hash_pin(pin, salt)
@@ -66,6 +71,7 @@ class PinService:
         pin = _generate_pin()
         salt = secrets.token_hex(16)  # 128-bit random salt
         pin_hash = _hash_pin(pin, salt)
+        lookup = _lookup_hash(pin)
         expires_at = datetime.now(UTC).replace(tzinfo=None) + timedelta(hours=PIN_TTL_HOURS)
 
         factory = get_session_factory()
@@ -80,6 +86,7 @@ class PinService:
             if existing:
                 existing.pin_hash = pin_hash
                 existing.pin_salt = salt
+                existing.pin_lookup_hash = lookup
                 existing.expires_at = expires_at
                 existing.updated_at = datetime.now(UTC).replace(tzinfo=None)
             else:
@@ -88,6 +95,7 @@ class PinService:
                         faculty_id=faculty_id,
                         pin_hash=pin_hash,
                         pin_salt=salt,
+                        pin_lookup_hash=lookup,
                         expires_at=expires_at,
                     )
                 )
@@ -134,9 +142,10 @@ class PinService:
                     },
                 )
 
-            # Check expiry
-            now = datetime.now(UTC).replace(tzinfo=None)
-            if record.expires_at < now:
+            # Check expiry — PG TIMESTAMPTZ returns timezone-aware datetime
+            now = datetime.now(UTC)
+            expires = record.expires_at.replace(tzinfo=UTC) if record.expires_at.tzinfo is None else record.expires_at
+            if expires < now:
                 raise HTTPException(
                     status_code=status.HTTP_401_UNAUTHORIZED,
                     detail={
@@ -173,6 +182,56 @@ class PinService:
         # Return success (caller will proceed with session ignition)
         return {"faculty_id": faculty_id, "pin_verified": True}
 
+    # ── Lookup faculty by PIN (no faculty_id required) ──────────────
+
+    async def find_faculty_by_pin(self, pin: str, board_id: str) -> str:
+        """Identify faculty from a 6-digit PIN. Fast O(1) lookup via pin_lookup_hash.
+
+        Returns faculty_id on success. Raises HTTPException on failure.
+        """
+        lookup = _lookup_hash(pin)
+
+        factory = get_session_factory()
+        async with factory() as db:
+            record = (
+                await db.execute(
+                    select(FacultyPin).where(FacultyPin.pin_lookup_hash == lookup)
+                )
+            ).scalar_one_or_none()
+
+            if not record:
+                raise HTTPException(
+                    status_code=status.HTTP_401_UNAUTHORIZED,
+                    detail={
+                        "error_code": "PIN_INVALID",
+                        "message": "Invalid PIN.",
+                    },
+                )
+
+            # Check expiry
+            now = datetime.now(UTC)
+            expires = record.expires_at.replace(tzinfo=UTC) if record.expires_at.tzinfo is None else record.expires_at
+            if expires < now:
+                raise HTTPException(
+                    status_code=status.HTTP_401_UNAUTHORIZED,
+                    detail={
+                        "error_code": "PIN_EXPIRED",
+                        "message": "PIN has expired. Generate a new one in the app.",
+                    },
+                )
+
+            # Verify with slow hash (defense in depth)
+            if not _verify_pin(pin, record.pin_salt, record.pin_hash):
+                raise HTTPException(
+                    status_code=status.HTTP_401_UNAUTHORIZED,
+                    detail={
+                        "error_code": "PIN_INVALID",
+                        "message": "Invalid PIN.",
+                    },
+                )
+
+        return record.faculty_id
+
     # ── View current PIN status (without revealing the PIN) ───────────
 
     async def get_pin_status(self, faculty_id: str) -> dict:
@@ -191,8 +250,9 @@ class PinService:
             if not record:
                 return {"has_pin": False, "expires_at": None, "ttl_hours": 0}
 
-            now = datetime.now(UTC).replace(tzinfo=None)
-            remaining = record.expires_at - now
+            now = datetime.now(UTC)
+            expires = record.expires_at.replace(tzinfo=UTC) if record.expires_at.tzinfo is None else record.expires_at
+            remaining = expires - now
             ttl_hours = max(0, int(remaining.total_seconds() / 3600))
 
             return {
