@@ -878,7 +878,7 @@ async def initiate_session(
         version = 0
         try:
             transition_result = await session_engine.transition(session_id, SessionStatus.ACTIVE)
-            version = transition_result["version"]
+            version = transition_result.version
         except HTTPException as e:
             if e.status_code == 410:
                 logger.info(
