@@ -417,6 +417,60 @@ async def refresh_otp(
     return await session_engine.refresh_otp(refresh_data.session_id)
 
 
+@router.get("/pin")
+async def get_faculty_pin(
+    current_user: UserProfile = Depends(role_checker(["faculty", "admin", "super_admin"])),
+):
+    """Get the faculty's current PIN, generating one if none exists.
+
+    Returns the PIN plaintext only on first generation.
+    Subsequent calls return status only (PIN is not re-revealed).
+    """
+    from app.services.pin_service import pin_service
+
+    faculty_id = current_user.email
+
+    # Check if PIN already exists
+    status_info = await pin_service.get_pin_status(faculty_id)
+    if status_info["has_pin"]:
+        return {
+            "has_pin": True,
+            "pin": None,
+            "expires_at": status_info["expires_at"],
+            "ttl_hours": status_info["ttl_hours"],
+            "message": "PIN already generated. Use POST /pin/regenerate to get a new one.",
+        }
+
+    # Generate new PIN
+    result = await pin_service.generate_pin(faculty_id)
+    return {
+        "has_pin": True,
+        "pin": result["pin"],
+        "expires_at": result["expires_at"],
+        "ttl_hours": result["ttl_hours"],
+        "message": "PIN generated. Memorize it — it won't be shown again.",
+    }
+
+
+@router.post("/pin/regenerate")
+async def regenerate_faculty_pin(
+    current_user: UserProfile = Depends(role_checker(["faculty", "admin", "super_admin"])),
+):
+    """Regenerate the faculty's PIN. Invalidates the old one immediately."""
+    from app.services.pin_service import pin_service
+
+    faculty_id = current_user.email
+    await pin_service.check_regeneration_rate_limit(faculty_id)
+    result = await pin_service.generate_pin(faculty_id)
+    return {
+        "has_pin": True,
+        "pin": result["pin"],
+        "expires_at": result["expires_at"],
+        "ttl_hours": result["ttl_hours"],
+        "message": "New PIN generated. Memorize it — it won't be shown again.",
+    }
+
+
 @router.get("/live_status/{session_id}", response_model=LiveStatusResponse)
 async def get_live_status(
     session_id: str,

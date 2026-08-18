@@ -38,6 +38,10 @@ class Settings(BaseSettings):
     OTP_LENGTH: int = 6
     OTP_EXPIRY_SECONDS: int = 300
 
+    # Faculty PIN
+    FACULTY_PIN_LENGTH: int = 6
+    FACULTY_PIN_TTL_HOURS: int = 72
+
     # Attendance & QR (Handshake Engine)
     QR_SECRET_KEY: str = ""
     QR_TOKEN_EXPIRY_SECONDS: int = 30

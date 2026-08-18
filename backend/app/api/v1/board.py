@@ -681,28 +681,175 @@ async def get_hydration_package(current_user: UserProfile = Depends(role_checker
         raise HTTPException(status_code=404, detail=str(e))
 
 
+async def _handle_pin_ignition(
+    pin: str,
+    faculty_id: str,
+    slot_id: str,
+    board_id: str,
+    ignition_engine,
+    session_engine,
+):
+    """Handle the PIN-based ignition flow.
+
+    1. Validate the PIN against the faculty
+    2. Look up the timetable slot and verify faculty owns it
+    3. Verify the board is in the correct room
+    4. Internally run request_ignition (generates OTP + session)
+    5. Internally run verify_otp (activates session)
+    6. Return OtpResult (same shape as OTP flow)
+    """
+    from app.services.pin_service import pin_service
+
+    if not faculty_id or not slot_id:
+        raise HTTPException(
+            status_code=400,
+            detail={
+                "error_code": "MISSING_PIN_PARAMS",
+                "message": "PIN flow requires 'faculty_id' and 'slot_id'.",
+            },
+        )
+
+    # Step 1: Validate PIN
+    await pin_service.validate_pin(pin=pin, faculty_id=faculty_id, board_id=board_id)
+
+    # Step 2: Look up timetable slot
+    from app.core.doc_cache import get_cached_doc
+    from app.services.academic.timetable_assignment_service import TimetableAssignmentService
+
+    assignment = await TimetableAssignmentService.get_by_id(slot_id)
+    slot = assignment or await get_cached_doc("timetable_slots", slot_id)
+
+    if not slot:
+        raise HTTPException(
+            status_code=404,
+            detail={"error_code": "SLOT_NOT_FOUND", "message": "Timetable slot not found."},
+        )
+
+    # Step 3: Verify faculty owns this slot
+    if faculty_id not in slot.get("faculty_emails", []) and slot.get("faculty_id") != faculty_id:
+        raise HTTPException(
+            status_code=403,
+            detail={
+                "error_code": "SLOT_OWNERSHIP_MISMATCH",
+                "message": "This timetable slot does not belong to this faculty.",
+            },
+        )
+
+    classroom_id = slot.get("classroom_id")
+    section_id = slot.get("section_id")
+    subject_id = slot.get("subject_id")
+
+    if not (classroom_id and section_id and subject_id):
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "error_code": "SLOT_INCOMPLETE",
+                "message": "Slot is missing classroom_id, section_id, or subject_id.",
+            },
+        )
+
+    # Step 4: Verify board is in the correct room
+    from sqlalchemy import select
+
+    from app.core.database import get_session_factory
+    from app.models.board_profile import BoardProfile
+
+    factory = get_session_factory()
+    async with factory() as db:
+        bp_result = await db.execute(
+            select(BoardProfile)
+            .where(BoardProfile.user_id == board_id, BoardProfile.status == "active")
+            .limit(1)
+        )
+        board_profile = bp_result.scalar_one_or_none()
+
+    if not board_profile:
+        raise HTTPException(
+            status_code=403,
+            detail={
+                "error_code": "BOARD_NOT_REGISTERED",
+                "message": "This SmartBoard is not registered.",
+            },
+        )
+
+    if board_profile.room_id != classroom_id:
+        raise HTTPException(
+            status_code=403,
+            detail={
+                "error_code": "BOARD_ROOM_MISMATCH",
+                "message": "This SmartBoard is not in the correct room for this session.",
+            },
+        )
+
+    # Step 5: Internally run request_ignition (generates OTP + creates session)
+    ignition_handle = await ignition_engine.request_ignition(
+        smartboard_id=board_id,
+        faculty_id=faculty_id,
+        classroom_id=classroom_id,
+        section_id=section_id,
+        subject_id=subject_id,
+        slot_id=slot_id,
+    )
+
+    # Step 6: Internally run verify_otp (activates session, returns OtpResult)
+    otp_result = await ignition_engine.verify_otp(
+        otp=ignition_handle.otp,
+        board_id=board_id,
+        hardware_id=board_id,
+    )
+
+    return otp_result
+
+
 @router.post("/session/initiate")
 async def initiate_session(
     request: dict,
     current_user: UserProfile = Depends(role_checker(["board"])),
 ):
     """
-    Session OTP verification and ignition.
+    Session ignition via OTP or faculty PIN.
+
     Auth: Firebase ID Token (Bearer token). Same as mobile apps.
 
-    Body: { "otp": "123456" }
+    OTP flow (existing):  { "otp": "1234" }
+    PIN flow (new):       { "pin": "482917", "faculty_id": "...", "slot_id": "..." }
     """
     from app.services.ignition_engine import ignition_engine
     from app.services.session_engine import session_engine
 
     board_id = current_user.board_id or current_user.id
 
-    try:
-        otp_result = await ignition_engine.verify_otp(
-            otp=request.get("otp", ""),
-            board_id=board_id,
-            hardware_id=board_id,
+    pin = request.get("pin")
+    otp = request.get("otp")
+
+    if not pin and not otp:
+        raise HTTPException(
+            status_code=400,
+            detail={
+                "error_code": "MISSING_CREDENTIAL",
+                "message": "Provide either 'otp' or 'pin' in the request body.",
+            },
         )
+
+    try:
+        # ── PIN flow ──────────────────────────────────────────────────
+        if pin:
+            otp_result = await _handle_pin_ignition(
+                pin=pin,
+                faculty_id=request.get("faculty_id", ""),
+                slot_id=request.get("slot_id", ""),
+                board_id=board_id,
+                ignition_engine=ignition_engine,
+                session_engine=session_engine,
+            )
+        # ── OTP flow (existing) ───────────────────────────────────────
+        else:
+            otp_result = await ignition_engine.verify_otp(
+                otp=otp,
+                board_id=board_id,
+                hardware_id=board_id,
+            )
+
         session_id = otp_result.session_id
 
         # Persist state transition via single authority
