@@ -363,7 +363,7 @@ async def _start_session_inner(
     # Validate time window: reject session start during breaks or outside slot time
     from app.api.v1.session import _is_slot_current
 
-    if not await _is_slot_current(session_data.slot_id):
+    if not await _is_slot_current(session_data.slot_id, grace_minutes=0):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail={

@@ -762,14 +762,14 @@ async def _handle_pin_ignition(
             },
         )
 
-    # Find the slot whose time window includes now (with 30min grace)
+    # Find the slot whose time window includes now (strict — no grace period)
     matched_slot = None
     for slot in slots:
         start = slot.start_time
         end = slot.end_time
         start_min = start.hour * 60 + start.minute if hasattr(start, "hour") else 0
         end_min = end.hour * 60 + end.minute if hasattr(end, "hour") else 0
-        if (start_min - 30) <= current_minutes <= (end_min + 30):
+        if start_min <= current_minutes <= end_min:
             matched_slot = slot
             break
 

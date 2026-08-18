@@ -295,9 +295,9 @@ class SessionEngine:
                             )
                         continue
 
-                # Pass 2: Slot-based expiry (slot time has passed)
+                # Pass 2: Slot-based expiry (slot time has passed — no grace period)
                 slot_id = getattr(session, "slot_id", None)
-                if slot_id and not await _is_slot_current(slot_id):
+                if slot_id and not await _is_slot_current(slot_id, grace_minutes=0):
                     logger.info(
                         "SessionManager: auto-closing stale session %s (slot %s, status=%s)",
                         session.id,

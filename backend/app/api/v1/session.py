@@ -74,11 +74,16 @@ def _get_ist_now_date():
     return ist_now.date()
 
 
-async def _is_slot_current(slot_id) -> bool:
-    """Check if a timetable slot's time window is currently active (with grace periods).
+async def _is_slot_current(slot_id, grace_minutes: int = _SLOT_END_GRACE_MINUTES) -> bool:
+    """Check if a timetable slot's time window is currently active.
 
     Returns True if the current IST time falls within:
-        [slot.start_time - START_GRACE, slot.end_time + END_GRACE]
+        [slot.start_time - START_GRACE, slot.end_time + grace_minutes]
+
+    Args:
+        slot_id: The timetable slot ID to check.
+        grace_minutes: Grace period after slot end (default=30 for freshness,
+            pass 0 for strict expiry/session-creation checks).
 
     Uses PostgreSQL timetable_slots as the source of truth (not Firestore)
     to avoid day_of_week mismatches between the two data stores.
@@ -130,7 +135,7 @@ async def _is_slot_current(slot_id) -> bool:
         current_minutes = _get_ist_now_minutes()
 
         window_start = start_minutes - _SLOT_START_GRACE_MINUTES
-        window_end = end_minutes + _SLOT_END_GRACE_MINUTES
+        window_end = end_minutes + grace_minutes
 
         is_current = window_start <= current_minutes <= window_end
         if not is_current:
