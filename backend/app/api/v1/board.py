@@ -805,6 +805,16 @@ async def _handle_pin_ignition(
         slot_id=slot_id,
     )
 
+    # Step 4.5: Wait for background task to create session in PG
+    # request_ignition fires _background_ignite which creates the session.
+    # verify_otp needs the session to exist in PG, so poll until it's ready.
+    import asyncio as _aio
+    for _attempt in range(10):
+        session_handle = await session_engine.get_session(ignition_handle.session_id)
+        if session_handle and session_handle.status in (SessionStatus.PREPARING, SessionStatus.IGNITING):
+            break
+        await _aio.sleep(0.1)
+
     # Step 5: Internally run verify_otp (activates session, returns OtpResult)
     otp_result = await ignition_engine.verify_otp(
         otp=ignition_handle.otp,
