@@ -185,12 +185,18 @@ async def _validate_session_freshness(session, repo) -> object:
         # Normalize: if created_at is naive, treat as UTC
         created_utc = created_at if created_at.tzinfo else created_at.replace(tzinfo=UTC)
         if created_utc.date() < now.date():
-            logger.info(
-                "CURRENT_STATE: stale session %s from %s (today=%s)",
-                session.id,
-                created_utc.date(),
-                now.date(),
-            )
+            status_val_early = SessionStatus.normalize(getattr(session, "status", None))
+            if status_val_early in (SessionStatus.ACTIVE, SessionStatus.IGNITING):
+                logger.info(
+                    "CURRENT_STATE: auto-closing stale session %s from %s (today=%s)",
+                    session.id,
+                    created_utc.date(),
+                    now.date(),
+                )
+                try:
+                    await session_engine.end_session(session.id, force=True)
+                except Exception as e:
+                    logger.warning("Failed to auto-close stale session %s: %s", session.id, e)
             return None
 
     # Check 2: If CLOSED, must be recent

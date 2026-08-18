@@ -248,10 +248,18 @@ class SessionEngine:
         """Close ACTIVE/IGNITING sessions whose timetable slot has expired.
 
         Called by TaskSupervisor every 5 minutes.
+
+        Two-pass approach:
+        1. Close sessions from previous days (regardless of slot_id).
+        2. Close sessions whose slot time has passed (slot-based expiry).
         """
         closed_count = 0
         try:
+            from datetime import UTC, datetime
+
             from app.api.v1.session import _is_slot_current
+
+            now = datetime.now(UTC)
 
             active_sessions = await self._repo.find_many(
                 filters={"status": SessionStatus.ACTIVE}, limit=50
@@ -261,6 +269,29 @@ class SessionEngine:
             )
 
             for session in active_sessions + igniting_sessions:
+                # Pass 1: Close sessions from previous days (covers slot_id=None too)
+                created_at = getattr(session, "created_at", None)
+                if created_at:
+                    created_utc = (
+                        created_at if created_at.tzinfo else created_at.replace(tzinfo=UTC)
+                    )
+                    if created_utc.date() < now.date():
+                        logger.info(
+                            "SessionManager: auto-closing stale session %s from %s (today=%s)",
+                            session.id,
+                            created_utc.date(),
+                            now.date(),
+                        )
+                        try:
+                            await self.end_session(session.id, force=True)
+                            closed_count += 1
+                        except Exception as e:
+                            logger.warning(
+                                "SessionManager: failed to close session %s: %s", session.id, e
+                            )
+                        continue
+
+                # Pass 2: Slot-based expiry (slot time has passed)
                 slot_id = getattr(session, "slot_id", None)
                 if slot_id and not await _is_slot_current(slot_id):
                     logger.info(
