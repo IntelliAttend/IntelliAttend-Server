@@ -341,7 +341,7 @@ async def board_heartbeat(
     current_user: UserProfile = Depends(role_checker(["board"])),
 ):
     """
-    Heartbeat — sent every 30 minutes from IdleScreen and AttendanceScreen.
+    Heartbeat — sent every 60 seconds from IdleScreen and AttendanceScreen.
     Auth: Firebase ID Token (Bearer token). Same as mobile apps.
 
     Clock drift monitoring:
@@ -856,6 +856,22 @@ async def initiate_session(
         )
 
     try:
+        # ── Session binding: close any existing active session on this board ──
+        try:
+            existing_data = await runtime_state_store.get(f"board:session:{board_id}")
+            if existing_data and existing_data.get("session_id"):
+                old_sid = existing_data["session_id"]
+                logger.info(
+                    "Board %s has existing session %s — closing before new initiation",
+                    board_id, old_sid,
+                )
+                try:
+                    await session_engine.end_session(old_sid, force=True)
+                except Exception as close_err:
+                    logger.warning("Failed to close old session %s: %s", old_sid, close_err)
+        except Exception:
+            pass  # Non-critical — proceed with new session
+
         # ── PIN flow ──────────────────────────────────────────────────
         if pin:
             otp_result = await _handle_pin_ignition(
