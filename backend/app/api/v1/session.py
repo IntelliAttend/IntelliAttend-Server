@@ -67,6 +67,13 @@ def _get_ist_now_day_of_week() -> int:
     return ist_now.isoweekday()
 
 
+def _get_ist_now_date():
+    """Get current date in IST (Asia/Kolkata = UTC+5:30)."""
+    utc_now = datetime.now(UTC)
+    ist_now = utc_now + timedelta(hours=5, minutes=30)
+    return ist_now.date()
+
+
 async def _is_slot_current(slot_id) -> bool:
     """Check if a timetable slot's time window is currently active (with grace periods).
 
@@ -148,7 +155,7 @@ async def _validate_session_freshness(session, repo) -> object:
     """Validate a session is still contextually relevant (not stale).
 
     Checks:
-    1. Session must be from today
+    1. Session must be from today (in IST)
     2. CLOSED sessions must have ended within the stale threshold
     3. ACTIVE/IGNITING sessions must have a slot that matches current time
 
@@ -156,19 +163,22 @@ async def _validate_session_freshness(session, repo) -> object:
     """
     now = datetime.now(UTC)
 
-    # Check 1: Session must be from today
+    # Check 1: Session must be from today (IST dates — the institution timezone)
     created_at = getattr(session, "created_at", None)
     if created_at:
         # Normalize: if created_at is naive, treat as UTC
         created_utc = created_at if created_at.tzinfo else created_at.replace(tzinfo=UTC)
-        if created_utc.date() < now.date():
+        # Convert both to IST dates for comparison
+        created_ist_date = (created_utc + timedelta(hours=5, minutes=30)).date()
+        today_ist_date = _get_ist_now_date()
+        if created_ist_date < today_ist_date:
             status_val_early = SessionStatus.normalize(getattr(session, "status", None))
             if status_val_early in (SessionStatus.ACTIVE, SessionStatus.IGNITING):
                 logger.info(
-                    "CURRENT_STATE: auto-closing stale session %s from %s (today=%s)",
+                    "CURRENT_STATE: auto-closing stale session %s from %s (today IST=%s)",
                     session.id,
-                    created_utc.date(),
-                    now.date(),
+                    created_ist_date,
+                    today_ist_date,
                 )
                 try:
                     await session_engine.end_session(session.id, force=True)

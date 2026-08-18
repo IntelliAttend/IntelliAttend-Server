@@ -255,11 +255,13 @@ class SessionEngine:
         """
         closed_count = 0
         try:
-            from datetime import UTC, datetime
+            from datetime import UTC, datetime, timedelta
 
             from app.api.v1.session import _is_slot_current
 
             now = datetime.now(UTC)
+            # Use IST dates for comparison (institution timezone)
+            today_ist_date = (now + timedelta(hours=5, minutes=30)).date()
 
             active_sessions = await self._repo.find_many(
                 filters={"status": SessionStatus.ACTIVE}, limit=50
@@ -275,12 +277,14 @@ class SessionEngine:
                     created_utc = (
                         created_at if created_at.tzinfo else created_at.replace(tzinfo=UTC)
                     )
-                    if created_utc.date() < now.date():
+                    # Convert to IST date for comparison
+                    created_ist_date = (created_utc + timedelta(hours=5, minutes=30)).date()
+                    if created_ist_date < today_ist_date:
                         logger.info(
-                            "SessionManager: auto-closing stale session %s from %s (today=%s)",
+                            "SessionManager: auto-closing stale session %s from %s (today IST=%s)",
                             session.id,
-                            created_utc.date(),
-                            now.date(),
+                            created_ist_date,
+                            today_ist_date,
                         )
                         try:
                             await self.end_session(session.id, force=True)
