@@ -1536,14 +1536,14 @@ async def get_board_active_session(
         from sqlalchemy import select as _sel
 
         from app.core.database import get_session_factory as _gf
-        from app.models.attendance_session import AttendanceSession as _attendance_session
+        from app.models.attendance_session import AttendanceSession as AttendanceSessionModel
 
         _factory = _gf()
         async with _factory() as _db:
             result = await _db.execute(
-                _sel(_attendance_session).where(
-                    _attendance_session.board_id == board_id,
-                    _attendance_session.status.in_(["active", "ACTIVE", "igniting", "IGNITING"]),
+                _sel(AttendanceSessionModel).where(
+                    AttendanceSessionModel.board_id == board_id,
+                    AttendanceSessionModel.status.in_(["active", "ACTIVE", "igniting", "IGNITING"]),
                 )
             )
             session = result.scalar_one_or_none()
