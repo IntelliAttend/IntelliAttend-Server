@@ -40,6 +40,7 @@ class AttendanceSession(Base):
     started_at: Mapped[datetime] = mapped_column(nullable=True)
     ended_at: Mapped[datetime] = mapped_column(nullable=True)
     submitted_at: Mapped[datetime] = mapped_column(nullable=True)
+    board_id: Mapped[str] = mapped_column(String(128), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         nullable=False, default=lambda: datetime.now(UTC).replace(tzinfo=None)
     )

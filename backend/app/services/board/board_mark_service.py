@@ -51,11 +51,29 @@ class BoardMarkService:
         from app.repositories.attendance_repository import AttendanceRepository
         from app.repositories.session_repository import SessionRepository
 
-        # 1. Validate session exists and is ACTIVE or IGNITING
+        # 1. Validate session exists and is ACTIVE/IGNITING, or CLOSED within grace period
         session = await SessionRepository().find_one(id=session_id)
         if not session:
             raise ValueError("SESSION_NOT_FOUND")
-        if session.status not in ("active", "ACTIVE", "igniting", "IGNITING"):
+
+        is_active = session.status in ("active", "ACTIVE", "igniting", "IGNITING")
+        is_recently_closed = False
+        if not is_active and session.status in ("closed", "CLOSED") and session.ended_at:
+            from datetime import UTC, datetime, timedelta
+            now = datetime.now(UTC)
+            ended = session.ended_at
+            if ended.tzinfo is None:
+                ended = ended.replace(tzinfo=UTC)
+            grace_window = ended + timedelta(minutes=120)
+            if now <= grace_window:
+                is_recently_closed = True
+                logger.info(
+                    "BoardMark: accepting submission for recently-closed session %s "
+                    "(ended %s, grace until %s)",
+                    session_id, ended.isoformat(), grace_window.isoformat(),
+                )
+
+        if not is_active and not is_recently_closed:
             raise ValueError("SESSION_INACTIVE")
 
         repo = AttendanceRepository()

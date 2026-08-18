@@ -121,6 +121,7 @@ class SessionEngine:
             "version": 1,
             "created_at": now,
             "started_at": now,
+            "board_id": smartboard_id,
         }
 
         session = await self._repo.create_or_reopen(data)

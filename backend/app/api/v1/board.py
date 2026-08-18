@@ -762,14 +762,18 @@ async def _handle_pin_ignition(
             },
         )
 
-    # Find the slot whose time window includes now (strict — no grace period)
+    # Find the slot whose time window includes now
+    # Allow ±3 minute grace period for board clock drift
+    CLOCK_DRIFT_TOLERANCE_MINUTES = 3
     matched_slot = None
     for slot in slots:
         start = slot.start_time
         end = slot.end_time
         start_min = start.hour * 60 + start.minute if hasattr(start, "hour") else 0
         end_min = end.hour * 60 + end.minute if hasattr(end, "hour") else 0
-        if start_min <= current_minutes <= end_min:
+        if (start_min - CLOCK_DRIFT_TOLERANCE_MINUTES) <= current_minutes <= (
+            end_min + CLOCK_DRIFT_TOLERANCE_MINUTES
+        ):
             matched_slot = slot
             break
 
@@ -1102,11 +1106,23 @@ async def tap_attendance(
 
     board_id = getattr(current_user, "board_id", None) or current_user.id
 
-    # Validate session exists and is ACTIVE or IGNITING
+    # Validate session exists and is ACTIVE/IGNITING, or CLOSED within grace period
     session = await SessionRepository().find_one(id=request.session_id)
     if not session:
         raise HTTPException(status_code=404, detail="Session not found")
-    if session.status not in ("active", "ACTIVE", "igniting", "IGNITING"):
+
+    is_active = session.status in ("active", "ACTIVE", "igniting", "IGNITING")
+    is_recently_closed = False
+    if not is_active and session.status in ("closed", "CLOSED") and session.ended_at:
+        from datetime import timedelta as _td
+        ended = session.ended_at
+        if ended.tzinfo is None:
+            ended = ended.replace(tzinfo=UTC)
+        grace_window = ended + _td(minutes=120)
+        if datetime.now(UTC) <= grace_window:
+            is_recently_closed = True
+
+    if not is_active and not is_recently_closed:
         raise HTTPException(status_code=400, detail="Session is not active")
 
     # Write attendance record (idempotent — ON CONFLICT DO NOTHING)
@@ -1179,11 +1195,27 @@ async def offline_sync_attendance(
 
     board_id = request.board_id or getattr(current_user, "board_id", None) or current_user.id
 
-    # 1. Validate session exists and is ACTIVE or IGNITING
+    # 1. Validate session exists and is ACTIVE/IGNITING, or CLOSED within grace period
     session = await SessionRepository().find_one(id=request.session_id)
     if not session:
         raise HTTPException(status_code=404, detail="Session not found")
-    if session.status not in ("active", "ACTIVE", "igniting", "IGNITING"):
+
+    is_active = session.status in ("active", "ACTIVE", "igniting", "IGNITING")
+    is_recently_closed = False
+    if not is_active and session.status in ("closed", "CLOSED") and session.ended_at:
+        from datetime import timedelta as _td
+        ended = session.ended_at
+        if ended.tzinfo is None:
+            ended = ended.replace(tzinfo=UTC)
+        grace_window = ended + _td(minutes=120)
+        if datetime.now(UTC) <= grace_window:
+            is_recently_closed = True
+            logger.info(
+                "Offline sync: accepting submission for recently-closed session %s",
+                request.session_id,
+            )
+
+    if not is_active and not is_recently_closed:
         raise HTTPException(status_code=400, detail="Session is not active")
 
     repo = AttendanceRepository()
@@ -1476,20 +1508,73 @@ async def get_board_active_session(
 ):
     """Return the currently active session for this board, if any.
 
-    The server stores board:session:{board_id} in Redis when a session
-    is activated on this board. TTL is 2 hours.
+    Checks Redis first (fast path). If Redis is empty (e.g. after server
+    restart), falls back to PostgreSQL by querying for any active session
+    linked to this board_id. Re-populates Redis so subsequent calls are fast.
     """
     board_id = getattr(current_user, "board_id", None) or current_user.id
+
+    # Fast path: check Redis
     try:
         data = await runtime_state_store.get(f"board:session:{board_id}")
         if data:
-            return {
+            result = {
                 "active": True,
                 "session_id": data["session_id"],
                 "status": data.get("status", "active"),
             }
+            # Include extra fields if available (set during activation)
+            for key in ("section_id", "course_code", "faculty_id", "room_id", "slot_id"):
+                if key in data:
+                    result[key] = data[key]
+            return result
     except Exception as e:
         logger.warning("Failed to check active session for board=%s: %s", board_id, e)
+
+    # Slow path: Redis empty — check PostgreSQL for active session on this board
+    try:
+        from datetime import UTC as _UTC, datetime as _dt
+        from sqlalchemy import select as _sel
+
+        from app.core.database import get_session_factory as _gf
+        from app.models.attendance_session import AttendanceSession as _AS
+
+        _factory = _gf()
+        async with _factory() as _db:
+            now = _dt.now(_UTC).replace(tzinfo=None)
+            result = await _db.execute(
+                _sel(_AS).where(
+                    _AS.board_id == board_id,
+                    _AS.status.in_(["active", "ACTIVE", "igniting", "IGNITING"]),
+                )
+            )
+            session = result.scalar_one_or_none()
+            if session:
+                # Re-populate Redis so next call is fast
+                try:
+                    await runtime_state_store.set(
+                        f"board:session:{board_id}",
+                        {"session_id": session.id, "status": session.status},
+                    )
+                except Exception:
+                    pass
+                logger.info(
+                    "Board %s: recovered active session %s from PostgreSQL after Redis miss",
+                    board_id,
+                    session.id,
+                )
+                return {
+                    "active": True,
+                    "session_id": session.id,
+                    "status": session.status,
+                    "section_id": session.section_id,
+                    "course_code": session.course_code,
+                    "faculty_id": session.faculty_id,
+                    "room_id": session.room_id,
+                    "slot_id": session.slot_id,
+                }
+    except Exception as e:
+        logger.warning("PG fallback failed for board=%s: %s", board_id, e)
 
     return {"active": False, "session_id": None, "status": None}
 
