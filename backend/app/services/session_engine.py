@@ -155,6 +155,7 @@ class SessionEngine:
         session.status = target_status
         if target_status == SessionStatus.CLOSED:
             session.ended_at = datetime.now(UTC).replace(tzinfo=None)
+            session.board_id = None  # Clear binding — no longer active on any board
         elif target_status == SessionStatus.ACTIVE and session.started_at is None:
             session.started_at = datetime.now(UTC).replace(tzinfo=None)
 
@@ -227,6 +228,10 @@ class SessionEngine:
             from app.services.runtime_state_store import runtime_state_store
 
             await runtime_state_store.cleanup_session(session_id)
+
+            # Also clear the board:session binding so heartbeat stops returning stale data
+            if session.board_id:
+                await runtime_state_store.remove_board_binding(session.board_id)
         except Exception as e:
             logger.warning("SessionManager: Redis cleanup failed for %s: %s", session_id, e)
 

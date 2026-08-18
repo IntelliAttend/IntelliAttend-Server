@@ -861,18 +861,26 @@ async def initiate_session(
 
     try:
         # ── Session binding: close any existing active session on this board ──
+        # Atomic GETDEL: only one concurrent request will get the value,
+        # preventing the race where two PINs on the same board both see the
+        # old session and both try to close it.
         try:
-            existing_data = await runtime_state_store.get(f"board:session:{board_id}")
-            if existing_data and existing_data.get("session_id"):
-                old_sid = existing_data["session_id"]
-                logger.info(
-                    "Board %s has existing session %s — closing before new initiation",
-                    board_id, old_sid,
-                )
-                try:
-                    await session_engine.end_session(old_sid, force=True)
-                except Exception as close_err:
-                    logger.warning("Failed to close old session %s: %s", old_sid, close_err)
+            from app.core.redis import redis_client as _redis
+
+            if _redis:
+                old_data_raw = await _redis.getdelete(f"board:session:{board_id}")
+                if old_data_raw:
+                    old_data = json.loads(old_data_raw)
+                    old_sid = old_data.get("session_id")
+                    if old_sid:
+                        logger.info(
+                            "Board %s has existing session %s — closing before new initiation",
+                            board_id, old_sid,
+                        )
+                        try:
+                            await session_engine.end_session(old_sid, force=True)
+                        except Exception as close_err:
+                            logger.warning("Failed to close old session %s: %s", old_sid, close_err)
         except Exception:
             pass  # Non-critical — proceed with new session
 
