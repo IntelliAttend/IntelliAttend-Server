@@ -868,7 +868,7 @@ async def initiate_session(
             from app.core.redis import redis_client as _redis
 
             if _redis:
-                old_data_raw = await _redis.getdelete(f"board:session:{board_id}")
+                old_data_raw = await _redis.getdel(f"board:session:{board_id}")
                 if old_data_raw:
                     old_data = json.loads(old_data_raw)
                     old_sid = old_data.get("session_id")

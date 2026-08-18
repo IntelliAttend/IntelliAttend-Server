@@ -221,6 +221,9 @@ class SessionEngine:
                 "SessionManager: force-closing session %s without submitted_at", session_id
             )
 
+        # Capture board_id before transition() clears it on the ORM object
+        board_id_to_cleanup = session.board_id
+
         handle = await self.transition(session_id, SessionStatus.CLOSED)
 
         # Cleanup Redis
@@ -230,8 +233,8 @@ class SessionEngine:
             await runtime_state_store.cleanup_session(session_id)
 
             # Also clear the board:session binding so heartbeat stops returning stale data
-            if session.board_id:
-                await runtime_state_store.remove_board_binding(session.board_id)
+            if board_id_to_cleanup:
+                await runtime_state_store.remove_board_binding(board_id_to_cleanup)
         except Exception as e:
             logger.warning("SessionManager: Redis cleanup failed for %s: %s", session_id, e)
 
