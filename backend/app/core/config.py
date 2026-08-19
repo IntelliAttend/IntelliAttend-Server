@@ -104,6 +104,12 @@ class Settings(BaseSettings):
     CLAMAV_PORT: int = 3310
     CLAMAV_TIMEOUT_SECONDS: int = 30
 
+    # WhatsApp (OpenWA Gateway)
+    OPENWA_ENABLED: bool = False
+    OPENWA_API_URL: str = "http://localhost:2785"
+    OPENWA_API_KEY: str = ""
+    OPENWA_SESSION_ID: str = "intelliattend"
+
     # WebSocket
     WS_BASE_URL: str = "ws://localhost:8000"
     WS_RECONNECT_DELAY_SECONDS: int = 3

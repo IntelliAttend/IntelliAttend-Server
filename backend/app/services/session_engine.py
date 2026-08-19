@@ -251,7 +251,120 @@ class SessionEngine:
         except Exception as e:
             logger.warning("SessionManager: summary recomputation failed for %s: %s", session_id, e)
 
+        # Send WhatsApp attendance report (fire-and-forget)
+        try:
+            await self._send_whatsapp_report(handle)
+        except Exception as e:
+            logger.warning("SessionManager: WhatsApp report failed for %s: %s", session_id, e)
+
         return handle
+
+    async def _send_whatsapp_report(self, handle: "SessionHandle") -> None:
+        """Send attendance report to WhatsApp group if mapping exists."""
+        from app.core.config import settings
+
+        if not settings.OPENWA_ENABLED:
+            return
+
+        from sqlalchemy import select
+
+        from app.core.database import get_session_factory
+        from app.models.whatsapp_group_mapping import WhatsAppGroupMapping
+
+        factory = get_session_factory()
+        async with factory() as db:
+            result = await db.execute(
+                select(WhatsAppGroupMapping).where(
+                    WhatsAppGroupMapping.course_code == handle.course_code,
+                    WhatsAppGroupMapping.section_id == handle.section_id,
+                    WhatsAppGroupMapping.enabled == True,
+                )
+            )
+            mapping = result.scalar_one_or_none()
+            if not mapping:
+                return
+
+        # Count present/absent from attendance records
+        from app.core.database import get_session_factory as _gsf
+        from app.models.attendance_session import AttendanceRecord
+
+        factory2 = _gsf()
+        async with factory2 as db:
+            from sqlalchemy import func
+
+            present_result = await db.execute(
+                select(func.count()).select_from(AttendanceRecord).where(
+                    AttendanceRecord.session_id == handle.id,
+                    AttendanceRecord.status == "present",
+                )
+            )
+            present_count = present_result.scalar() or 0
+
+            # Get total enrolled students for this section
+            from app.models.enrollment import Enrollment
+
+            total_result = await db.execute(
+                select(func.count()).select_from(Enrollment).where(
+                    Enrollment.section_id == handle.section_id,
+                )
+            )
+            total_students = total_result.scalar() or 0
+
+            # Get absent student names
+            absent_names = []
+            if total_students > present_count:
+                from app.models.user import User
+
+                enrolled_ids = await db.execute(
+                    select(Enrollment.student_id).where(
+                        Enrollment.section_id == handle.section_id,
+                    )
+                )
+                all_students = set(r[0] for r in enrolled_ids.fetchall())
+
+                present_ids = await db.execute(
+                    select(AttendanceRecord.student_id).where(
+                        AttendanceRecord.session_id == handle.id,
+                        AttendanceRecord.status == "present",
+                    )
+                )
+                present_students = set(r[0] for r in present_ids.fetchall())
+
+                absent_ids = all_students - present_students
+                if absent_ids:
+                    users_result = await db.execute(
+                        select(User).where(User.id.in_(absent_ids))
+                    )
+                    absent_names = [u.name for u in users_result.scalars().all()]
+
+        # Fetch course name
+        course_name = handle.course_code
+        try:
+            from app.models.department import Course
+
+            async with _gsf() as db:
+                course_result = await db.execute(
+                    select(Course).where(Course.code == handle.course_code)
+                )
+                course = course_result.scalar_one_or_none()
+                if course:
+                    course_name = course.name
+        except Exception:
+            pass
+
+        from app.services.whatsapp_service import send_attendance_report
+
+        await send_attendance_report(
+            group_jid=mapping.group_jid,
+            course_code=handle.course_code,
+            course_name=course_name,
+            section_id=handle.section_id,
+            room_id=handle.room_id or "N/A",
+            total_students=total_students,
+            present_count=present_count,
+            absent_count=total_students - present_count,
+            absent_names=absent_names if absent_names else None,
+        )
 
     async def expire_stale_sessions(self) -> int:
         """Close ACTIVE/IGNITING sessions whose timetable slot has expired.

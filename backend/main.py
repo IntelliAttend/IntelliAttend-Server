@@ -398,6 +398,7 @@ from app.api.v1 import (
     student,
     unified_ws,
     user_notifications,
+    whatsapp,
 )
 from app.api.v1.board_update import router as board_update_router
 from app.modules.admin_reports.router import router as admin_reports_router
@@ -626,6 +627,7 @@ app.include_router(resource_router, tags=["Faculty: Resources"])
 
 # V1 Admin Board Config Router
 app.include_router(admin_config.router, prefix="/api/v1/admin", tags=["Admin: Board Config"])
+app.include_router(whatsapp.router, prefix="/api/v1", tags=["WhatsApp"])
 
 # V1 Student Resources Router
 app.include_router(student_resource_router, tags=["Student: Resources"])
