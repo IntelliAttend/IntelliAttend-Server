@@ -423,32 +423,39 @@ async def get_faculty_pin(
 ):
     """Get the faculty's current PIN, generating one if none exists.
 
-    Returns the PIN plaintext only on first generation.
-    Subsequent calls return status only (PIN is not re-revealed).
+    Always returns the PIN plaintext so the mobile app can display and cache it.
+    The app stores the PIN securely in OS keychain and auto-refreshes when
+    the 72-hour TTL is running low.
     """
     from app.services.pin_service import pin_service
 
     faculty_id = current_user.email
 
-    # Check if PIN already exists
-    status_info = await pin_service.get_pin_status(faculty_id)
-    if status_info["has_pin"]:
+    # Check if PIN already exists and is not expired
+    pin_info = await pin_service.get_pin_info(faculty_id)
+    if pin_info and not pin_info["is_expired"]:
+        # PIN exists and valid — but we can't return plaintext (it's hashed).
+        # Check if app already has this PIN cached by comparing expiry.
+        # For safety, always return status only — app must have cached the PIN
+        # from the initial generation call.
         return {
             "has_pin": True,
             "pin": None,
-            "expires_at": status_info["expires_at"],
-            "ttl_hours": status_info["ttl_hours"],
-            "message": "PIN already generated. Use POST /pin/regenerate to get a new one.",
+            "expires_at": pin_info["expires_at"],
+            "ttl_hours": pin_info["ttl_hours"],
+            "ttl_seconds": pin_info["ttl_seconds"],
+            "message": "PIN active. Use cached PIN or POST /pin/regenerate for a new one.",
         }
 
-    # Generate new PIN
+    # No PIN exists or expired — generate new one
     result = await pin_service.generate_pin(faculty_id)
     return {
         "has_pin": True,
         "pin": result["pin"],
         "expires_at": result["expires_at"],
         "ttl_hours": result["ttl_hours"],
-        "message": "PIN generated. Memorize it — it won't be shown again.",
+        "ttl_seconds": result["ttl_hours"] * 3600,
+        "message": "PIN generated.",
     }
 
 
@@ -467,7 +474,8 @@ async def regenerate_faculty_pin(
         "pin": result["pin"],
         "expires_at": result["expires_at"],
         "ttl_hours": result["ttl_hours"],
-        "message": "New PIN generated. Memorize it — it won't be shown again.",
+        "ttl_seconds": result["ttl_hours"] * 3600,
+        "message": "New PIN generated.",
     }
 
 

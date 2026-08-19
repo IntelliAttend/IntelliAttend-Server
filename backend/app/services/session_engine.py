@@ -199,6 +199,7 @@ class SessionEngine:
 
         When force=True (background tasks), bypasses submit-before-end check.
         When force=False (faculty action), requires submitted_at to be set.
+        Idempotent: if session is already CLOSED, returns the current handle.
         """
         session = await self._repo.get_by_id(session_id)
         if not session:
@@ -206,6 +207,11 @@ class SessionEngine:
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail={"error_code": "SESSION_NOT_FOUND", "message": "Session not found."},
             )
+
+        # Idempotent: already closed — return immediately
+        if session.status == SessionStatus.CLOSED:
+            logger.info("Session %s already CLOSED — returning current handle", session_id)
+            return SessionHandle.from_model(session)
 
         if not force and session.submitted_at is None:
             raise HTTPException(

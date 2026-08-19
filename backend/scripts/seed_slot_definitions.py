@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """
-Seed script: Slot Definitions (Institution-wide Time Grid)
-==========================================================
+Seed script: Slot Definitions (Institutional Time Grid)
+======================================================
 
 Creates the slot_definitions table entries from existing timetable_slots.
-Extracts unique time pairs, assigns period numbers, and inserts break slots
-for gaps between consecutive periods.
+Breaks are ALWAYS inserted — they are institutional time constants, not
+dependent on timetable data having matching gaps.
 
 Idempotent — safe to run multiple times.
 
@@ -13,6 +13,7 @@ Usage:
     python scripts/seed_slot_definitions.py                # Seed with default breaks
     python scripts/seed_slot_definitions.py --force         # Re-seed (delete existing)
     python scripts/seed_slot_definitions.py --config breaks.json  # Use custom break config
+    python scripts/seed_slot_definitions.py --dry-run       # Validate only (no writes)
 
 Config file format (breaks.json):
     [
@@ -173,6 +174,9 @@ async def seed_slot_definitions(force: bool = False, config_path: str | None = N
         print(f"  Found {len(existing_slots)} unique time pairs")
 
         # Step 3: Build the full time grid (periods + breaks)
+        # Breaks are INSTITUTIONAL CONSTANTS — always inserted regardless of
+        # whether a gap exists in timetable_slots. The hydration service will
+        # inject break entries between class slots at runtime.
         print("\n📅 [Step 2] Building time grid...")
         
         # Collect all time pairs (periods)
@@ -189,34 +193,40 @@ async def seed_slot_definitions(force: bool = False, config_path: str | None = N
         # Sort periods by start_time
         periods.sort(key=lambda p: p["start_time"])
 
-        # Insert break slots for gaps between consecutive periods
-        all_slots = []
-        for i, period in enumerate(periods):
-            all_slots.append(period)
-            
-            # Check if there's a gap to the next period
-            if i < len(periods) - 1:
-                current_end = period["end_time"]
-                next_start = periods[i + 1]["start_time"]
-                
-                # Check if any break definition fits this gap
-                for brk in break_definitions:
-                    if (brk["start_time"] == current_end and 
-                        brk["end_time"] == next_start):
-                        # Check if this break time is already covered
-                        already_covered = any(
-                            s["start_time"] == brk["start_time"] and 
-                            s["end_time"] == brk["end_time"]
-                            for s in all_slots
-                        )
-                        if not already_covered:
-                            all_slots.append({
-                                "start_time": brk["start_time"],
-                                "end_time": brk["end_time"],
-                                "slot_type": brk["slot_type"],
-                                "is_break": brk["is_break"],
-                            })
-                        break
+        # Start with all class periods
+        all_slots = list(periods)
+
+        # ALWAYS insert break definitions — they are institutional time
+        # constants, not dependent on timetable data having matching gaps.
+        # The hydration service matches breaks to class slots at runtime.
+        for brk in break_definitions:
+            already_present = any(
+                s["start_time"] == brk["start_time"] and 
+                s["end_time"] == brk["end_time"]
+                for s in all_slots
+            )
+            if not already_present:
+                all_slots.append({
+                    "start_time": brk["start_time"],
+                    "end_time": brk["end_time"],
+                    "slot_type": brk["slot_type"],
+                    "is_break": brk["is_break"],
+                })
+                print(f"  ✅ Inserted break: {brk['period_name']} ({brk['start_time'].strftime('%H:%M')}-{brk['end_time'].strftime('%H:%M')})")
+            else:
+                print(f"  ⏭️  Break already present: {brk['period_name']} ({brk['start_time'].strftime('%H:%M')}-{brk['end_time'].strftime('%H:%M')})")
+
+        # Warn about gaps in timetable that don't match any break definition
+        for i in range(len(periods) - 1):
+            current_end = periods[i]["end_time"]
+            next_start = periods[i + 1]["start_time"]
+            if current_end < next_start:
+                matches_brk = any(
+                    brk["start_time"] == current_end and brk["end_time"] == next_start
+                    for brk in break_definitions
+                )
+                if not matches_brk:
+                    print(f"  ⚠️  Gap {current_end.strftime('%H:%M')}-{next_start.strftime('%H:%M')} has no break definition — will be treated as idle time")
 
         # Sort all slots by start_time
         all_slots.sort(key=lambda s: s["start_time"])
@@ -325,6 +335,32 @@ async def seed_slot_definitions(force: bool = False, config_path: str | None = N
         
         print(f"  ✅ Linked {linked_count} time pairs to slot definitions")
 
+        # Validation: verify all break definitions are present
+        print("\n📋 [Validation] Checking break definitions...")
+        result = await session.execute(
+            text("""
+                SELECT period_name, start_time, end_time, is_break
+                FROM slot_definitions
+                WHERE institution_id = :inst AND is_break = true
+                ORDER BY start_time
+            """),
+            {"inst": INSTITUTION_ID},
+        )
+        db_breaks = result.all()
+        for brk_def in break_definitions:
+            found = any(
+                db[0] == brk_def["period_name"] and db[1] == brk_def["start_time"] and db[2] == brk_def["end_time"]
+                for db in db_breaks
+            )
+            status = "✅" if found else "❌ MISSING"
+            print(f"  {status} {brk_def['period_name']} ({brk_def['start_time'].strftime('%H:%M')}-{brk_def['end_time'].strftime('%H:%M')})")
+
+        if not all(
+            any(db[0] == brk["period_name"] for db in db_breaks)
+            for brk in break_definitions
+        ):
+            print("\n  ⚠️  Some break definitions are missing! Re-run with --force to fix.")
+
         # Commit
         await session.commit()
         print("\n" + "=" * 70)
@@ -361,6 +397,7 @@ async def seed_slot_definitions(force: bool = False, config_path: str | None = N
 if __name__ == "__main__":
     import sys
     force = "--force" in sys.argv
+    dry_run = "--dry-run" in sys.argv
 
     # Parse --config argument
     config_path = None

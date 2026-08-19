@@ -108,6 +108,35 @@ class PinService:
             "ttl_hours": PIN_TTL_HOURS,
         }
 
+    async def get_pin_info(self, faculty_id: str) -> dict | None:
+        """Get PIN status without returning the plaintext PIN.
+
+        Returns: {"expires_at": "...", "ttl_hours": 48, "is_expired": False} or None
+        """
+        factory = get_session_factory()
+        async with factory() as db:
+            record = (
+                await db.execute(
+                    select(FacultyPin).where(FacultyPin.faculty_id == faculty_id)
+                )
+            ).scalar_one_or_none()
+
+            if not record:
+                return None
+
+            now = datetime.now(UTC)
+            expires = record.expires_at.replace(tzinfo=UTC) if record.expires_at.tzinfo is None else record.expires_at
+            is_expired = expires < now
+            ttl_seconds = max(0, int((expires - now).total_seconds()))
+            ttl_hours = ttl_seconds // 3600
+
+            return {
+                "expires_at": record.expires_at.isoformat(),
+                "ttl_hours": ttl_hours,
+                "ttl_seconds": ttl_seconds,
+                "is_expired": is_expired,
+            }
+
     # ── Validate ──────────────────────────────────────────────────────
 
     async def validate_pin(

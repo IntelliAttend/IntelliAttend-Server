@@ -11,7 +11,7 @@ so both faculty and SmartBoard clients stay in sync.
 """
 
 import logging
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 logger = logging.getLogger(__name__)
@@ -59,7 +59,6 @@ class BoardMarkService:
         is_active = session.status in ("active", "ACTIVE", "igniting", "IGNITING")
         is_recently_closed = False
         if not is_active and session.status in ("closed", "CLOSED") and session.ended_at:
-            from datetime import UTC, datetime, timedelta
             now = datetime.now(UTC)
             ended = session.ended_at
             if ended.tzinfo is None:

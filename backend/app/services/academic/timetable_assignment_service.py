@@ -345,7 +345,7 @@ class TimetableAssignmentService:
             ):
                 a["start_time"] = slot.get("start", "")
                 a["end_time"] = slot.get("end", "")
-                a["_is_break"] = slot.get("isBreak", False)
+                a["_is_break"] = slot.get("is_break", False)
                 matching.append(a)
 
         return matching
