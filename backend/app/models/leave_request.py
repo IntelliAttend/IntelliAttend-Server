@@ -1,5 +1,5 @@
 import uuid
-from datetime import UTC, datetime, date
+from datetime import UTC, date, datetime
 
 from sqlalchemy import Date, ForeignKey, Integer, String, Text
 from sqlalchemy.orm import Mapped, mapped_column
@@ -24,9 +24,7 @@ class LeaveRequest(Base):
     to_date: Mapped[date] = mapped_column(Date, nullable=False)
     days: Mapped[int] = mapped_column(Integer, nullable=False)
     reason: Mapped[str] = mapped_column(Text, nullable=False)
-    substitute_faculty_id: Mapped[str] = mapped_column(
-        String(128), nullable=True
-    )
+    substitute_faculty_id: Mapped[str] = mapped_column(String(128), nullable=True)
     status: Mapped[str] = mapped_column(String(20), nullable=False, default="pending")
     reviewed_by: Mapped[str] = mapped_column(String(128), nullable=True)
     reviewed_at: Mapped[datetime] = mapped_column(nullable=True)

@@ -14,9 +14,7 @@ from app.models.user import User
 logger = logging.getLogger(__name__)
 
 
-async def _student_directory(
-    session, student_ids: list[str]
-) -> dict[str, dict[str, str | None]]:
+async def _student_directory(session, student_ids: list[str]) -> dict[str, dict[str, str | None]]:
     """Fetch display info for a batch of students in one query."""
     if not student_ids:
         return {}
@@ -28,14 +26,11 @@ async def _student_directory(
         )
     ).all()
     return {
-        uid: {"name": name, "roll_number": roll, "email": email}
-        for uid, name, roll, email in rows
+        uid: {"name": name, "roll_number": roll, "email": email} for uid, name, roll, email in rows
     }
 
 
-async def _dominant_course(
-    session, faculty_id: str, student_ids: list[str]
-) -> dict[str, str]:
+async def _dominant_course(session, faculty_id: str, student_ids: list[str]) -> dict[str, str]:
     """Most frequent course (by record count) each student appears in for this faculty."""
     if not student_ids:
         return {}
@@ -251,9 +246,7 @@ class ReportsService:
                 )
             ).all()
 
-            directory = await _student_directory(
-                session, [r.student_id for r in student_rows]
-            )
+            directory = await _student_directory(session, [r.student_id for r in student_rows])
 
             students = []
             for r in student_rows:
@@ -361,9 +354,7 @@ class ReportsService:
 
         # Attach display fields (name, roll, dominant course) in batch
         directory = await _student_directory(session, [s["student_id"] for s in students])
-        courses = await _dominant_course(
-            session, faculty_id, [s["student_id"] for s in students]
-        )
+        courses = await _dominant_course(session, faculty_id, [s["student_id"] for s in students])
         for s in students:
             info = directory.get(s["student_id"], {})
             s.update(
@@ -430,9 +421,7 @@ class ReportsService:
             students.sort(key=lambda x: x["percentage"], reverse=True)
 
         directory = await _student_directory(session, [s["student_id"] for s in students])
-        courses = await _dominant_course(
-            session, faculty_id, [s["student_id"] for s in students]
-        )
+        courses = await _dominant_course(session, faculty_id, [s["student_id"] for s in students])
         for s in students:
             info = directory.get(s["student_id"], {})
             s.update(

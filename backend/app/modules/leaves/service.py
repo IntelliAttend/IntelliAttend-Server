@@ -1,6 +1,6 @@
 import logging
 from calendar import monthrange  # noqa: F401  (reserved for future monthly quotas)
-from datetime import UTC, datetime, date
+from datetime import UTC, date, datetime
 from typing import Any
 
 from sqlalchemy import func, select
@@ -39,13 +39,12 @@ class LeaveService:
             rows = (
                 await session.execute(select(User.id, User.name).where(User.id.in_(user_ids)))
             ).all()
-            names = {uid: name for uid, name in rows}
+            names = dict(rows)
 
         out = []
         for r in requests:
             reviewer = names.get(r.reviewed_by) if r.reviewed_by else None
             created = _to_naive(r.created_at)
-            reviewed_at = _to_naive(r.reviewed_at)
             out.append(
                 {
                     "id": r.id,
@@ -57,7 +56,9 @@ class LeaveService:
                     "days": r.days,
                     "reason": r.reason,
                     "substitute_faculty_id": r.substitute_faculty_id,
-                    "substitute_name": names.get(r.substitute_faculty_id) if r.substitute_faculty_id else None,
+                    "substitute_name": names.get(r.substitute_faculty_id)
+                    if r.substitute_faculty_id
+                    else None,
                     "status": r.status,
                     "reviewed_by": r.reviewed_by,
                     "reviewer_name": reviewer,
@@ -106,12 +107,16 @@ class LeaveService:
         factory = get_session_factory()
         async with factory() as session:
             rows = (
-                await session.execute(
-                    select(LeaveRequest)
-                    .where(LeaveRequest.faculty_id == faculty_id)
-                    .order_by(LeaveRequest.created_at.desc())
+                (
+                    await session.execute(
+                        select(LeaveRequest)
+                        .where(LeaveRequest.faculty_id == faculty_id)
+                        .order_by(LeaveRequest.created_at.desc())
+                    )
                 )
-            ).scalars().all()
+                .scalars()
+                .all()
+            )
 
             requests = await LeaveService._serialize_many(session, list(rows))
             balances = await LeaveService._balances(session, faculty_id)
@@ -123,9 +128,7 @@ class LeaveService:
         factory = get_session_factory()
         async with factory() as session:
             req = (
-                await session.execute(
-                    select(LeaveRequest).where(LeaveRequest.id == request_id)
-                )
+                await session.execute(select(LeaveRequest).where(LeaveRequest.id == request_id))
             ).scalar_one_or_none()
             if not req or req.faculty_id != faculty_id:
                 raise LookupError("Leave request not found")
@@ -167,9 +170,7 @@ class LeaveService:
             stmt = select(LeaveRequest).order_by(LeaveRequest.created_at.desc()).limit(500)
             if status_filter:
                 stmt = stmt.where(LeaveRequest.status == status_filter)
-            requests = (
-                (await session.execute(stmt)).scalars().all()
-            )
+            requests = (await session.execute(stmt)).scalars().all()
             return await LeaveService._serialize_many(session, list(requests))
 
     @staticmethod
@@ -180,9 +181,7 @@ class LeaveService:
         factory = get_session_factory()
         async with factory() as session:
             req = (
-                await session.execute(
-                    select(LeaveRequest).where(LeaveRequest.id == request_id)
-                )
+                await session.execute(select(LeaveRequest).where(LeaveRequest.id == request_id))
             ).scalar_one_or_none()
             if not req:
                 raise LookupError("Leave request not found")

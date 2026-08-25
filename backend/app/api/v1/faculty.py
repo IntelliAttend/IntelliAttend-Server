@@ -293,7 +293,9 @@ async def start_session(
         return await _start_session_inner(session_data, request, current_user)
     except HTTPException as e:
         if e.status_code in (400, 403, 404, 409):
-            error_code = e.detail.get("error_code", "UNKNOWN") if isinstance(e.detail, dict) else "UNKNOWN"
+            error_code = (
+                e.detail.get("error_code", "UNKNOWN") if isinstance(e.detail, dict) else "UNKNOWN"
+            )
             logger.warning(
                 "start_session rejected: %s (slot=%s, faculty=%s)",
                 error_code,
@@ -993,9 +995,9 @@ async def faculty_session_history(
             select(
                 AttendanceRecord.session_id,
                 func.count().label("total_count"),
-                func.sum(
-                    case((AttendanceRecord.status == "present", 1), else_=0)
-                ).label("present_count"),
+                func.sum(case((AttendanceRecord.status == "present", 1), else_=0)).label(
+                    "present_count"
+                ),
             )
             .group_by(AttendanceRecord.session_id)
             .subquery()
@@ -1125,6 +1127,7 @@ async def mark_batch_attendance(
         import asyncio
 
         from app.services.common.cache_invalidator import invalidate_attendance_students
+
         asyncio.create_task(invalidate_attendance_students(request.course_code, request.section_id))
     except Exception:
         pass

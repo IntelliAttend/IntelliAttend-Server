@@ -5,7 +5,9 @@ Revises: 0033_add_whatsapp_group_mappings
 Create Date: 2026-08-26
 
 """
+
 import sqlalchemy as sa
+
 from alembic import op
 
 revision = "0034_create_leave_requests"
