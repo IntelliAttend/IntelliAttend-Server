@@ -76,12 +76,17 @@ jobs:
 
       - name: Pull latest code
         run: |
+          # The server cannot fetch from GitHub (deploy keys disabled org-wide,
+          # https remote has no credentials) — so the runner pushes the checked-out
+          # code TO the server instead. Server repo is configured with
+          # receive.denyCurrentBranch=updateInstead so this updates its worktree.
+          remote_url="ssh://${{ env.DO_USER }}@${{ env.DO_HOST }}/opt/intelliattend"
+          GIT_SSH_COMMAND="ssh -i ~/.ssh/deploy_key -o StrictHostKeyChecking=accept-new" \
+            git push --force "$remote_url" school-main:school-main
           ssh $SSH_OPTS ${{ env.DO_USER }}@${{ env.DO_HOST }} << 'DEPLOY'
             cd /opt/intelliattend
-            git fetch origin school-main
-            git reset --hard origin/school-main
-            git clean -fd
-            echo "Code updated to latest school-main"
+            git log --oneline -1
+            echo "Code updated to pushed school-main"
           DEPLOY
 
       - name: Write environment variables
