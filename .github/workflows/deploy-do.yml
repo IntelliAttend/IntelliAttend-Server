@@ -81,6 +81,7 @@ jobs:
           # code TO the server instead. Server repo is configured with
           # receive.denyCurrentBranch=updateInstead so this updates its worktree.
           remote_url="ssh://${{ env.DO_USER }}@${{ env.DO_HOST }}/opt/intelliattend"
+          git fetch --unshallow origin school-main 2>/dev/null || true
           GIT_SSH_COMMAND="ssh -i ~/.ssh/deploy_key -o StrictHostKeyChecking=accept-new" \
             git push --force "$remote_url" school-main:school-main
           ssh $SSH_OPTS ${{ env.DO_USER }}@${{ env.DO_HOST }} << 'DEPLOY'
