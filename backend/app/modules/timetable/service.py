@@ -85,7 +85,7 @@ class TimetableService:
                     Course.name.label("course_name"),
                     Course.short_name.label("course_short_name"),
                     Section.name.label("section_name"),
-                    Program.code.label("program_code"),
+                    SectionProgram.code.label("program_code"),
                     SectionDept.name.label("department_name"),
                     SectionDept.code.label("department_code"),
                     CourseDept.name.label("course_department_name"),
