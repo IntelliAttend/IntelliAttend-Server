@@ -8,8 +8,57 @@ from app.core.database import get_session_factory
 from app.models.attendance_session import AttendanceRecord, AttendanceSession
 from app.models.department import Course
 from app.models.enrollment import Enrollment, TimetableSlot
+from app.models.student_profile import StudentProfile
+from app.models.user import User
 
 logger = logging.getLogger(__name__)
+
+
+async def _student_directory(
+    session, student_ids: list[str]
+) -> dict[str, dict[str, str | None]]:
+    """Fetch display info for a batch of students in one query."""
+    if not student_ids:
+        return {}
+    rows = (
+        await session.execute(
+            select(User.id, User.name, StudentProfile.roll_number, User.email)
+            .outerjoin(StudentProfile, StudentProfile.user_id == User.id)
+            .where(User.id.in_(set(student_ids)))
+        )
+    ).all()
+    return {
+        uid: {"name": name, "roll_number": roll, "email": email}
+        for uid, name, roll, email in rows
+    }
+
+
+async def _dominant_course(
+    session, faculty_id: str, student_ids: list[str]
+) -> dict[str, str]:
+    """Most frequent course (by record count) each student appears in for this faculty."""
+    if not student_ids:
+        return {}
+    rows = (
+        await session.execute(
+            select(
+                AttendanceRecord.student_id,
+                AttendanceSession.course_code,
+                func.count(AttendanceRecord.id).label("n"),
+            )
+            .join(AttendanceSession, AttendanceSession.id == AttendanceRecord.session_id)
+            .where(
+                AttendanceSession.faculty_id == faculty_id,
+                AttendanceRecord.student_id.in_(set(student_ids)),
+            )
+            .group_by(AttendanceRecord.student_id, AttendanceSession.course_code)
+        )
+    ).all()
+    best: dict[str, tuple[int, str]] = {}
+    for sid, code, n in rows:
+        if sid not in best or n > best[sid][0]:
+            best[sid] = (n, code)
+    return {sid: code for sid, (_, code) in best.items()}
 
 
 class ReportsService:
@@ -106,6 +155,7 @@ class ReportsService:
 
         return {
             "overall_average": overall_avg,
+            "avg_attendance_pct": overall_avg,
             "total_sessions": total_sessions,
             "total_students": total_students,
             "at_risk_count": at_risk_count,
@@ -115,17 +165,32 @@ class ReportsService:
                     "name": data.get("name", code),
                     "short_name": data.get("short_name", code),
                     "session_count": data["session_count"],
+                    # Aliases consumed by the admin panel reports page
+                    "total_sessions": data["session_count"],
+                    "held": data["session_count"],
                     "avg_attendance": data["avg_attendance"],
+                    "avg_attendance_pct": data["avg_attendance"],
                 }
                 for code, data in course_stats.items()
             ],
         }
 
     @staticmethod
-    async def get_course_report(faculty_id: str, course_code: str) -> dict[str, Any]:
-        """Per-course breakdown with session history and student stats."""
+    async def get_course_report(
+        faculty_id: str,
+        course_code: str,
+        section_id: str | None = None,
+    ) -> dict[str, Any]:
+        """Per-course breakdown with session history and per-student stats."""
         factory = get_session_factory()
         async with factory() as session:
+            session_filters = [
+                AttendanceSession.faculty_id == faculty_id,
+                AttendanceSession.course_code == course_code,
+            ]
+            if section_id:
+                session_filters.append(AttendanceSession.section_id == section_id)
+
             # Sessions for this course by this faculty
             sessions_result = await session.execute(
                 select(
@@ -138,10 +203,7 @@ class ReportsService:
                     ),
                 )
                 .outerjoin(AttendanceRecord, AttendanceRecord.session_id == AttendanceSession.id)
-                .where(
-                    AttendanceSession.faculty_id == faculty_id,
-                    AttendanceSession.course_code == course_code,
-                )
+                .where(and_(*session_filters))
                 .group_by(
                     AttendanceSession.id, AttendanceSession.started_at, AttendanceSession.section_id
                 )
@@ -165,6 +227,54 @@ class ReportsService:
                         "percentage": pct,
                     }
                 )
+
+            # Per-student attendance across this course's sessions
+            roster_filters = [
+                AttendanceSession.faculty_id == faculty_id,
+                AttendanceSession.course_code == course_code,
+            ]
+            if section_id:
+                roster_filters.append(AttendanceSession.section_id == section_id)
+
+            student_rows = (
+                await session.execute(
+                    select(
+                        AttendanceRecord.student_id,
+                        func.count(AttendanceRecord.id).label("total"),
+                        func.sum(case((AttendanceRecord.status == "present", 1), else_=0)).label(
+                            "attended"
+                        ),
+                    )
+                    .join(AttendanceSession, AttendanceSession.id == AttendanceRecord.session_id)
+                    .where(and_(*roster_filters))
+                    .group_by(AttendanceRecord.student_id)
+                )
+            ).all()
+
+            directory = await _student_directory(
+                session, [r.student_id for r in student_rows]
+            )
+
+            students = []
+            for r in student_rows:
+                total = r.total or 0
+                attended = r.attended or 0
+                pct = round((attended / total * 100), 1) if total > 0 else 0
+                info = directory.get(r.student_id, {})
+                students.append(
+                    {
+                        "student_id": r.student_id,
+                        "name": info.get("name") or f"Student {r.student_id[:8]}",
+                        "roll_number": info.get("roll_number") or "-",
+                        "roll": info.get("roll_number") or "-",
+                        "attended": attended,
+                        "total_classes": total,
+                        "total": total,
+                        "percentage": pct,
+                        "attendance_pct": pct,
+                    }
+                )
+            students.sort(key=lambda s: s["percentage"])
 
             # Day-of-week distribution
             # Simplified: just return session counts by day
@@ -191,7 +301,9 @@ class ReportsService:
 
         return {
             "course_code": course_code,
+            "section_id": section_id,
             "sessions": sessions,
+            "students": students,
             "day_distribution": day_data,
         }
 
@@ -246,6 +358,25 @@ class ReportsService:
                     )
 
             students.sort(key=lambda x: x["percentage"])
+
+        # Attach display fields (name, roll, dominant course) in batch
+        directory = await _student_directory(session, [s["student_id"] for s in students])
+        courses = await _dominant_course(
+            session, faculty_id, [s["student_id"] for s in students]
+        )
+        for s in students:
+            info = directory.get(s["student_id"], {})
+            s.update(
+                {
+                    "name": info.get("name"),
+                    "email": info.get("email"),
+                    "roll_number": info.get("roll_number"),
+                    "roll": info.get("roll_number"),
+                    "course_code": courses.get(s["student_id"]),
+                    "code": courses.get(s["student_id"]),
+                    "pct": s["percentage"],
+                }
+            )
         return students
 
     @staticmethod
@@ -297,6 +428,24 @@ class ReportsService:
                 )
 
             students.sort(key=lambda x: x["percentage"], reverse=True)
+
+        directory = await _student_directory(session, [s["student_id"] for s in students])
+        courses = await _dominant_course(
+            session, faculty_id, [s["student_id"] for s in students]
+        )
+        for s in students:
+            info = directory.get(s["student_id"], {})
+            s.update(
+                {
+                    "name": info.get("name"),
+                    "email": info.get("email"),
+                    "roll_number": info.get("roll_number"),
+                    "roll": info.get("roll_number"),
+                    "course_code": courses.get(s["student_id"]),
+                    "code": courses.get(s["student_id"]),
+                    "pct": s["percentage"],
+                }
+            )
         return students
 
     @staticmethod
@@ -401,8 +550,22 @@ class ReportsService:
                         {
                             "student_id": student_id,
                             "max_streak": max_streak,
+                            "streak": max_streak,
                         }
                     )
 
             streaks.sort(key=lambda x: x["max_streak"], reverse=True)
+
+        directory = await _student_directory(session, [s["student_id"] for s in streaks])
+        for s in streaks:
+            info = directory.get(s["student_id"], {})
+            s.update(
+                {
+                    "name": info.get("name"),
+                    "email": info.get("email"),
+                    "roll_number": info.get("roll_number"),
+                    "roll": info.get("roll_number"),
+                    "absences": s["max_streak"],
+                }
+            )
         return streaks

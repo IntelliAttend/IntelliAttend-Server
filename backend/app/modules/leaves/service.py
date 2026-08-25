@@ -1,0 +1,207 @@
+import logging
+from calendar import monthrange  # noqa: F401  (reserved for future monthly quotas)
+from datetime import UTC, datetime, date
+from typing import Any
+
+from sqlalchemy import func, select
+
+from app.core.database import get_session_factory
+from app.models.leave_request import LeaveRequest
+from app.models.user import User
+
+logger = logging.getLogger(__name__)
+
+# Annual quota per leave type. OD (on-duty) does not consume a balance.
+LEAVE_QUOTAS: dict[str, int] = {"CL": 8, "SL": 8, "EL": 15}
+
+
+def _to_naive(dt: datetime | None) -> datetime | None:
+    return dt.replace(tzinfo=None) if dt and dt.tzinfo else dt
+
+
+class LeaveService:
+    # ── helpers ────────────────────────────────────────────────────────────
+    @staticmethod
+    def _days_between(from_date: date, to_date: date) -> int:
+        return (to_date - from_date).days + 1
+
+    @staticmethod
+    async def _serialize_many(session, requests: list[LeaveRequest]) -> list[dict]:
+        """Attach faculty/substitute/reviewer display names in one batched query."""
+        if not requests:
+            return []
+
+        user_ids = {r.faculty_id for r in requests}
+        user_ids |= {r.reviewed_by for r in requests if r.reviewed_by}
+        user_ids |= {r.substitute_faculty_id for r in requests if r.substitute_faculty_id}
+        names: dict[str, str] = {}
+        if user_ids:
+            rows = (
+                await session.execute(select(User.id, User.name).where(User.id.in_(user_ids)))
+            ).all()
+            names = {uid: name for uid, name in rows}
+
+        out = []
+        for r in requests:
+            reviewer = names.get(r.reviewed_by) if r.reviewed_by else None
+            created = _to_naive(r.created_at)
+            reviewed_at = _to_naive(r.reviewed_at)
+            out.append(
+                {
+                    "id": r.id,
+                    "faculty_id": r.faculty_id,
+                    "faculty_name": names.get(r.faculty_id),
+                    "leave_type": r.leave_type,
+                    "from_date": r.from_date.isoformat(),
+                    "to_date": r.to_date.isoformat(),
+                    "days": r.days,
+                    "reason": r.reason,
+                    "substitute_faculty_id": r.substitute_faculty_id,
+                    "substitute_name": names.get(r.substitute_faculty_id) if r.substitute_faculty_id else None,
+                    "status": r.status,
+                    "reviewed_by": r.reviewed_by,
+                    "reviewer_name": reviewer,
+                    "review_comment": r.review_comment,
+                    "created_at": created.isoformat() + "Z" if created else None,
+                }
+            )
+        return out
+
+    # ── faculty actions ────────────────────────────────────────────────────
+    @staticmethod
+    async def apply(
+        faculty_id: str,
+        institution_id: str | None,
+        leave_type: str,
+        from_date: date,
+        to_date: date,
+        reason: str,
+        substitute_faculty_id: str | None = None,
+    ) -> dict[str, Any]:
+        if to_date < from_date:
+            raise ValueError("to_date must be on or after from_date")
+
+        days = LeaveService._days_between(from_date, to_date)
+
+        factory = get_session_factory()
+        async with factory() as session:
+            request = LeaveRequest(
+                institution_id=institution_id,
+                faculty_id=faculty_id,
+                leave_type=leave_type,
+                from_date=from_date,
+                to_date=to_date,
+                days=days,
+                reason=reason.strip(),
+                substitute_faculty_id=substitute_faculty_id,
+                status="pending",
+            )
+            session.add(request)
+            await session.commit()
+            await session.refresh(request)
+            return {"id": request.id, "days": days, "status": request.status}
+
+    @staticmethod
+    async def list_mine(faculty_id: str) -> dict[str, Any]:
+        factory = get_session_factory()
+        async with factory() as session:
+            rows = (
+                await session.execute(
+                    select(LeaveRequest)
+                    .where(LeaveRequest.faculty_id == faculty_id)
+                    .order_by(LeaveRequest.created_at.desc())
+                )
+            ).scalars().all()
+
+            requests = await LeaveService._serialize_many(session, list(rows))
+            balances = await LeaveService._balances(session, faculty_id)
+
+        return {"requests": requests, "balances": balances}
+
+    @staticmethod
+    async def cancel(faculty_id: str, request_id: str) -> None:
+        factory = get_session_factory()
+        async with factory() as session:
+            req = (
+                await session.execute(
+                    select(LeaveRequest).where(LeaveRequest.id == request_id)
+                )
+            ).scalar_one_or_none()
+            if not req or req.faculty_id != faculty_id:
+                raise LookupError("Leave request not found")
+            if req.status != "pending":
+                raise ValueError("Only pending requests can be cancelled")
+            req.status = "cancelled"
+            await session.commit()
+
+    @staticmethod
+    async def _balances(session, faculty_id: str) -> dict[str, dict[str, int]]:
+        """Approved days per type within the current calendar year vs quota."""
+        year_start = date(datetime.now(UTC).year, 1, 1)
+        used_rows = (
+            await session.execute(
+                select(LeaveRequest.leave_type, func.coalesce(func.sum(LeaveRequest.days), 0))
+                .where(
+                    LeaveRequest.faculty_id == faculty_id,
+                    LeaveRequest.status == "approved",
+                    LeaveRequest.from_date >= year_start,
+                )
+                .group_by(LeaveRequest.leave_type)
+            )
+        ).all()
+        used = {lt: int(n or 0) for lt, n in used_rows}
+        return {
+            lt: {
+                "total": quota,
+                "used": min(used.get(lt, 0), quota),
+                "remaining": max(quota - used.get(lt, 0), 0),
+            }
+            for lt, quota in LEAVE_QUOTAS.items()
+        }
+
+    # ── admin actions ──────────────────────────────────────────────────────
+    @staticmethod
+    async def admin_list(status_filter: str | None = None) -> list[dict[str, Any]]:
+        factory = get_session_factory()
+        async with factory() as session:
+            stmt = select(LeaveRequest).order_by(LeaveRequest.created_at.desc()).limit(500)
+            if status_filter:
+                stmt = stmt.where(LeaveRequest.status == status_filter)
+            requests = (
+                (await session.execute(stmt)).scalars().all()
+            )
+            return await LeaveService._serialize_many(session, list(requests))
+
+    @staticmethod
+    async def review(
+        reviewer_id: str, request_id: str, action: str, comment: str | None = None
+    ) -> dict[str, Any]:
+        new_status = "approved" if action == "approve" else "rejected"
+        factory = get_session_factory()
+        async with factory() as session:
+            req = (
+                await session.execute(
+                    select(LeaveRequest).where(LeaveRequest.id == request_id)
+                )
+            ).scalar_one_or_none()
+            if not req:
+                raise LookupError("Leave request not found")
+            if req.status != "pending":
+                raise ValueError(f"Request already {req.status}")
+
+            # Reject over-quota approval attempts for balanced types
+            if new_status == "approved" and req.leave_type in LEAVE_QUOTAS:
+                balances = await LeaveService._balances(session, req.faculty_id)
+                bal = balances[req.leave_type]
+                if req.days > bal["remaining"]:
+                    raise ValueError(
+                        f"{req.leave_type} quota exceeded: "
+                        f"{bal['used']}/{bal['total']} used, requested {req.days}"
+                    )
+
+            req.status = new_status
+            req.reviewed_by = reviewer_id
+            req.reviewed_at = datetime.now(UTC).replace(tzinfo=None)
+            req.review_comment = comment
+            await session.commit()
+            return {"id": req.id, "status": req.status}

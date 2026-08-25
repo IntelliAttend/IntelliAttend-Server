@@ -28,6 +28,7 @@ async def get_overview(
 @router.get("/course/{course_code}")
 async def get_course_report(
     course_code: str,
+    section_id: str | None = Query(None),
     academic_year: str | None = Query(None),
     semester: str | None = Query(None),
     ctx: ClearanceContext = Depends(
@@ -38,7 +39,7 @@ async def get_course_report(
         )
     ),
 ):
-    return await ReportsService.get_course_report(ctx.uid, course_code)
+    return await ReportsService.get_course_report(ctx.uid, course_code, section_id)
 
 
 @router.get("/students/at-risk")

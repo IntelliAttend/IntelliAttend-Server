@@ -20,6 +20,8 @@ from fastapi import (
 from app.core.config import settings
 from app.core.constants import SessionStatus
 from app.core.security import get_current_user, role_checker
+from app.models.student_profile import StudentProfile
+from app.models.user import User
 from app.repositories.faculty_repository import FacultyRepository
 from app.schemas.auth_schema import UserProfile
 from app.schemas.faculty_manual_schema import (
@@ -213,7 +215,40 @@ async def get_faculty_cohorts(
                 or subject_data.get("code", "Unknown"),
             )
 
-    return FacultyCohortsResponse(faculty_id=faculty_id, cohorts=list(cohorts_map.values()))
+    return FacultyCohortsResponse(
+        faculty_id=faculty_id,
+        cohorts=await _attach_cohort_counts(list(cohorts_map.values())),
+    )
+
+
+async def _attach_cohort_counts(cohorts: list[FacultyCohort]) -> list[FacultyCohort]:
+    """Attach active-enrollment student counts per section in one grouped query."""
+    if not cohorts:
+        return cohorts
+
+    from sqlalchemy import func, select
+
+    from app.core.database import get_session_factory
+    from app.models.enrollment import Enrollment
+
+    section_ids = list({c.section_id for c in cohorts})
+    factory = get_session_factory()
+    async with factory() as session:
+        stmt = (
+            select(Enrollment.section_id, func.count(func.distinct(Enrollment.student_id)))
+            .where(
+                Enrollment.section_id.in_(section_ids),
+                Enrollment.status == "active",
+            )
+            .group_by(Enrollment.section_id)
+        )
+        rows = (await session.execute(stmt)).all()
+
+    counts = {section_id: int(n) for section_id, n in rows}
+    for c in cohorts:
+        c.course_code = c.course_code or c.subject_code
+        c.student_count = counts.get(c.section_id, 0)
+    return cohorts
 
 
 @router.get("/my-allocations")
@@ -821,20 +856,28 @@ async def faculty_timetable(
         day_numbers.append(d.isoweekday())
         d += timedelta(days=1)
 
-    factory = get_session_factory()
-    async with factory() as session:
-        stmt = (
-            select(TimetableSlot, Course.name)
-            .outerjoin(Course, TimetableSlot.course_code == Course.code)
-            .where(
-                TimetableSlot.faculty_id == current_user.id,
-                TimetableSlot.day_of_week.in_(day_numbers),
-            )
-            .order_by(TimetableSlot.day_of_week, TimetableSlot.start_time)
-        )
+        factory = get_session_factory()
+        async with factory() as session:
+            from app.models.slot_definition import SlotDefinition
 
-        result = await session.execute(stmt)
-        rows = result.all()
+            stmt = (
+                select(
+                    TimetableSlot,
+                    Course.name,
+                    SlotDefinition.period_number,
+                    SlotDefinition.period_name,
+                )
+                .outerjoin(Course, TimetableSlot.course_code == Course.code)
+                .outerjoin(SlotDefinition, TimetableSlot.slot_definition_id == SlotDefinition.id)
+                .where(
+                    TimetableSlot.faculty_id == current_user.id,
+                    TimetableSlot.day_of_week.in_(day_numbers),
+                )
+                .order_by(TimetableSlot.day_of_week, TimetableSlot.start_time)
+            )
+
+            result = await session.execute(stmt)
+            rows = result.all()
 
     return [
         {
@@ -843,12 +886,15 @@ async def faculty_timetable(
             "subject_name": course_name or s.course_code,
             "section_id": s.section_id,
             "room_id": s.room_id,
+            "slot_definition_id": s.slot_definition_id,
+            "period_number": period_number,
+            "period_name": period_name,
             "day_of_week": s.day_of_week,
             "start_time": s.start_time.isoformat() if s.start_time else None,
             "end_time": s.end_time.isoformat() if s.end_time else None,
             "slot_type": s.slot_type,
         }
-        for s, course_name in rows
+        for s, course_name, period_number, period_name in rows
     ]
 
 
@@ -880,7 +926,11 @@ async def faculty_attendance_summary(
                 AttendanceRecord.student_id,
                 AttendanceRecord.status,
                 AttendanceRecord.scanned_at,
+                User.name.label("student_name"),
+                StudentProfile.roll_number,
             )
+            .outerjoin(User, AttendanceRecord.student_id == User.id)
+            .outerjoin(StudentProfile, StudentProfile.user_id == AttendanceRecord.student_id)
             .where(
                 AttendanceRecord.session_id == session_id,
             )
@@ -888,13 +938,27 @@ async def faculty_attendance_summary(
         )
         rows = records.all()
 
+    present_n = sum(1 for r in rows if r.status == "present")
     return {
         "session_id": session_id,
         "course_code": attn_session.course_code,
         "section_id": attn_session.section_id,
         "total_students": len(rows),
-        "present": sum(1 for r in rows if r.status == "present"),
-        "absent": sum(1 for r in rows if r.status != "present"),
+        "total": len(rows),
+        "present": present_n,
+        "present_count": present_n,
+        "absent": len(rows) - present_n,
+        "absent_count": len(rows) - present_n,
+        # `students` carries display info; `records` kept for backwards compatibility
+        "students": [
+            {
+                "student_id": r.student_id,
+                "name": r.student_name,
+                "roll_number": r.roll_number,
+                "status": r.status,
+            }
+            for r in rows
+        ],
         "records": [
             {
                 "student_id": r.student_id,
@@ -912,7 +976,7 @@ async def faculty_session_history(
     offset: int = 0,
     current_user: UserProfile = Depends(role_checker(["faculty", "admin", "super_admin"])),
 ):
-    from sqlalchemy import func, select
+    from sqlalchemy import case, func, select
 
     from app.core.database import get_session_factory
     from app.models.attendance_session import AttendanceRecord, AttendanceSession
@@ -922,21 +986,32 @@ async def faculty_session_history(
         count_stmt = select(func.count(AttendanceSession.id)).where(
             AttendanceSession.faculty_id == current_user.id,
         )
-        count_result = await session.execute(count_stmt)
-        total = count_result.scalar() or 0
+        total = (await session.execute(count_stmt)).scalar() or 0
+
+        # Per-session attendance counts computed in one grouped subquery
+        counts_sq = (
+            select(
+                AttendanceRecord.session_id,
+                func.count().label("total_count"),
+                func.sum(
+                    case((AttendanceRecord.status == "present", 1), else_=0)
+                ).label("present_count"),
+            )
+            .group_by(AttendanceRecord.session_id)
+            .subquery()
+        )
 
         stmt = (
-            select(AttendanceSession)
-            .where(
-                AttendanceSession.faculty_id == current_user.id,
-            )
+            select(AttendanceSession, counts_sq.c.total_count, counts_sq.c.present_count)
+            .outerjoin(counts_sq, AttendanceSession.id == counts_sq.c.session_id)
+            .where(AttendanceSession.faculty_id == current_user.id)
             .order_by(AttendanceSession.created_at.desc())
             .offset(offset)
             .limit(limit)
         )
 
         result = await session.execute(stmt)
-        sessions = result.scalars().all()
+        rows = result.all()
 
     return {
         "total": total,
@@ -947,11 +1022,14 @@ async def faculty_session_history(
                 "section_id": s.section_id,
                 "status": s.status,
                 "session_type": s.session_type,
+                "room_id": s.room_id,
                 "started_at": s.started_at.isoformat() if s.started_at else None,
                 "ended_at": s.ended_at.isoformat() if s.ended_at else None,
                 "created_at": s.created_at.isoformat() if s.created_at else None,
+                "total_count": row_total or 0,
+                "present_count": row_present or 0,
             }
-            for s in sessions
+            for s, row_total, row_present in rows
         ],
     }
 

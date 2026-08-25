@@ -313,6 +313,8 @@ class FacultyHydrationService:
                     StudentProfile.roll_number,
                     StudentProfile.gender,
                     StudentProfile.department_id,
+                    StudentProfile.father_name,
+                    StudentProfile.father_phone,
                     Enrollment.section_id,
                     Enrollment.course_code,
                 )
@@ -338,6 +340,8 @@ class FacultyHydrationService:
                         "phone": row.phone,
                         "gender": row.gender,
                         "department_id": row.department_id,
+                        "father_name": row.father_name,
+                        "father_phone": row.father_phone,
                     }
                 )
 

@@ -31,6 +31,8 @@ class FacultyCohort(BaseModel):
     subject_id: str
     subject_name: str
     subject_code: str
+    course_code: str | None = None
+    student_count: int = 0
 
 
 class FacultyCohortsResponse(BaseModel):

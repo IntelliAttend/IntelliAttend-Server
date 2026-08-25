@@ -420,6 +420,8 @@ from app.modules.students.router import router as v2_students_router
 from app.modules.subjects.router import router as v2_subjects_router
 from app.modules.syllabus.router import router as v2_syllabus_router
 from app.modules.timetable.router import router as v2_timetable_router
+from app.modules.leaves.faculty_router import router as faculty_leaves_router
+from app.modules.leaves.admin_router import router as v2_admin_leaves_router
 from app.modules.user_notifications.router import router as v2_user_notifications_router
 
 
@@ -593,6 +595,7 @@ app.include_router(board.router, prefix="/api/v1/board", tags=["SmartBoard"])
 app.include_router(board_update_router, prefix="/api/v1/board", tags=["Board Updates"])
 app.include_router(unified_ws.router, tags=["WebSocket"])
 app.include_router(faculty.router, prefix="/api/v1/faculty", tags=["Faculty"])
+app.include_router(faculty_leaves_router, prefix="/api/v1/faculty", tags=["Faculty: Leaves"])
 app.include_router(notifications.router, prefix="/api/v1/board", tags=["Board Notifications"])
 app.include_router(device_token.router, prefix="/api/v1", tags=["Device Tokens"])
 app.include_router(user_notifications.router, prefix="/api/v1", tags=["Notifications"])
@@ -608,6 +611,7 @@ app.include_router(v2_settings_router, prefix="/api", tags=["V2 Admin: Settings"
 app.include_router(v2_students_router, prefix="/api", tags=["V2 Admin: Students"])
 app.include_router(v2_subjects_router, prefix="/api", tags=["V2 Admin: Subjects"])
 app.include_router(v2_timetable_router, prefix="/api", tags=["V2 Admin: Timetable"])
+app.include_router(v2_admin_leaves_router, prefix="/api", tags=["V2 Admin: Leaves"])
 app.include_router(v2_smartboards_router, prefix="/api", tags=["V2 Admin: SmartBoards"])
 app.include_router(v2_media_push_router, prefix="/api", tags=["V2 Admin: Media Push"])
 app.include_router(v2_sections_router, prefix="/api", tags=["V2 Admin: Sections"])

@@ -16,6 +16,7 @@ from app.models.faculty_allocation import FacultyAllocation
 from app.models.faculty_period_alert import FacultyPeriodAlert
 from app.models.faculty_profile import FacultyProfile
 from app.models.institution import Institution
+from app.models.leave_request import LeaveRequest
 from app.models.media_push import MediaPushSession
 from app.models.notification import StoredNotification
 from app.models.notification_audience import NotificationAudience, NotificationAudienceMember
