@@ -32,6 +32,9 @@ class TimetableSlotUpdate(BaseModel):
 class TimetableSlotResponse(BaseModel):
     id: str
     department: str
+    department_code: str | None = None
+    program_code: str | None = None
+    short_name: str | None = None
     year: int | None = None
     section: str
     class_teacher: str | None = None

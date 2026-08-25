@@ -1,9 +1,10 @@
 import logging
 
 from sqlalchemy import select
+from sqlalchemy.orm import aliased
 
 from app.core.database import get_session_factory
-from app.models.department import Course, Department, Room, Section
+from app.models.department import Course, Department, Program, Room, Section
 from app.models.enrollment import TimetableSlot
 from app.models.user import User
 from app.services.notification.period_alert_service import PeriodAlertService
@@ -65,6 +66,12 @@ class TimetableService:
 
         factory = get_session_factory()
         async with factory() as session:
+            # Canonical department comes from the section's program, not the course
+            # (courses are institution-wide and often shared across departments).
+            SectionProgram = aliased(Program)
+            SectionDept = aliased(Department)
+            CourseDept = aliased(Department)
+
             stmt = (
                 select(
                     TimetableSlot.id,
@@ -78,19 +85,31 @@ class TimetableService:
                     Course.name.label("course_name"),
                     Course.short_name.label("course_short_name"),
                     Section.name.label("section_name"),
-                    Department.name.label("department_name"),
+                    Program.code.label("program_code"),
+                    SectionDept.name.label("department_name"),
+                    SectionDept.code.label("department_code"),
+                    CourseDept.name.label("course_department_name"),
+                    CourseDept.code.label("course_department_code"),
                     User.name.label("faculty_name"),
                     Room.room_number,
                 )
                 .join(Course, TimetableSlot.course_code == Course.code)
                 .join(Section, TimetableSlot.section_id == Section.id)
-                .outerjoin(Department, Course.department_id == Department.id)
+                .outerjoin(SectionProgram, Section.program_id == SectionProgram.id)
+                .outerjoin(SectionDept, SectionProgram.department_id == SectionDept.id)
+                .outerjoin(CourseDept, Course.department_id == CourseDept.id)
                 .join(User, TimetableSlot.faculty_id == User.id)
                 .outerjoin(Room, TimetableSlot.room_id == Room.id)
                 .order_by(TimetableSlot.day_of_week, TimetableSlot.start_time)
             )
             result = await session.execute(stmt)
             rows = result.all()
+
+            def resolve_dept(row) -> tuple[str, str]:
+                """Prefer section→program→department; fall back to course→department."""
+                name = row.department_name or row.course_department_name or ""
+                code = row.department_code or row.course_department_code or ""
+                return name, code
 
             return [
                 {
@@ -101,7 +120,10 @@ class TimetableService:
                     "subject_name": row.course_name,
                     "section_id": row.section_id,
                     "section": row.section_name,
-                    "department": row.department_name or "",
+                    "program_code": row.program_code or "",
+                    **dict(
+                        zip(("department", "department_code"), resolve_dept(row))
+                    ),
                     "class_teacher": row.faculty_name or "",
                     "room": row.room_number or "",
                     "room_id": row.room_id or "",
