@@ -1,41 +1,66 @@
-services:
-  redis-cache:
-    image: redis:alpine
-    container_name: redis-cache-dev
-    volumes:
-      - redis_dev_data:/data
-    networks:
-      - intelliattend-dev-net
-    restart: unless-stopped
+# Local development stack (runs on a developer machine, NOT production).
+#
+# Usage:
+#   cp .env.dev.example .env.dev   # then fill in values
+#   docker compose -f docker-compose.dev.yml --env-file .env.dev up --build
+#
+# The API connects to the LOCAL postgres container only. Never point this
+# stack at the production database.
 
-  titan-backend-dev:
+services:
+  db-dev:
+    image: postgres:16-alpine
+    container_name: intelliattend-db-dev
+    environment:
+      POSTGRES_USER: intelliattend
+      POSTGRES_PASSWORD: intelliattend_dev
+      POSTGRES_DB: intelliattend_school_dev
+    ports:
+      - "5433:5432"
+    volumes:
+      - intelliattend_pgdev:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U intelliattend -d intelliattend_school_dev"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  api-dev:
     build:
       context: ./backend
-      dockerfile: Dockerfile
-    container_name: titan-backend-dev
+    container_name: intelliattend-api-dev
+    depends_on:
+      db-dev:
+        condition: service_healthy
+    environment:
+      ENVIRONMENT: development
+      DEBUG: "true"
+      HOST: 0.0.0.0
+      PORT: "8000"
+      DATABASE_URL: postgresql+asyncpg://intelliattend:intelliattend_dev@db-dev:5432/intelliattend_school_dev
+      JWT_SECRET: dev-only-secret-not-for-production
+      JWT_ALGORITHM: HS256
+      JWT_EXPIRES_IN: "86400"
+      CORS_ORIGINS: '["http://localhost:5173","https://intelliattend-admin.pages.dev"]'
+      REDIS_ENABLED: "false"
+      LOG_LEVEL: DEBUG
+      SERVER_PUBLIC_URL: https://api-dev.balaseetharamanjaneyulu.com
+      GOOGLE_APPLICATION_CREDENTIALS: /app/firebase-credentials.json
+    env_file:
+      - .env.dev
     ports:
       - "8001:8000"
-    env_file:
-      - ./backend/.env
-    environment:
-      - DATABASE_URL=postgresql+asyncpg://intelliattend:intelliattend_dev@192.168.0.11:5432/intelliattend
-      - REDIS_URL=redis://redis-cache:6379/0
-      - ENVIRONMENT=development
-      - GOOGLE_APPLICATION_CREDENTIALS=/app/firebase-credentials.json
-    command: uvicorn main:app --host 0.0.0.0 --port 8000 --workers 2
     volumes:
       - ./backend/firebase-credentials.json:/app/firebase-credentials.json:ro
-      - ./backend/logs:/app/logs
-    networks:
-      - intelliattend-dev-net
-    depends_on:
-      redis-cache:
-        condition: service_started
-    restart: unless-stopped
-
-networks:
-  intelliattend-dev-net:
-    driver: bridge
+    command: >
+      uvicorn main:app --host 0.0.0.0 --port 8000
+      --ws-ping-interval 10 --ws-ping-timeout 30
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/api/v1/health"]
+      interval: 30s
+      timeout: 10s
+      start_period: 5s
+      retries: 3
 
 volumes:
-  redis_dev_data:
+  intelliattend_pgdev:

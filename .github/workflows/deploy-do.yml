@@ -25,8 +25,33 @@ env:
   SSH_OPTS: -o ServerAliveInterval=15 -o ServerAliveCountMax=3 -o TCPKeepAlive=yes -i ~/.ssh/deploy_key
 
 jobs:
+  guard:
+    name: Guard — PR discipline check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+
+      - name: Verify school-main push discipline
+        run: |
+          if [ "${{ github.event.forced }}" = "true" ]; then
+            echo "::error::Force pushes to school-main are not allowed. Use a PR from school-dev."
+            exit 1
+          fi
+          MSG="${{ github.event.head_commit.message }}"
+          # Merge commits (2+ parents) are fine; squash-merges carry "(#N)" in the subject.
+          PARENTS=$(git rev-list --parents -n 1 "${{ github.sha }}" | wc -w | tr -d ' ')
+          if [ "$PARENTS" -gt 2 ] || [[ "$MSG" == *"(#"* ]]; then
+            echo "Push discipline OK (merge-style commit)."
+          else
+            echo "::error::Direct push to school-main rejected. Open a PR (feature → school-dev → school-main). For genuine emergencies, add (#hotfix) to the commit message."
+            exit 1
+          fi
+
   deploy:
     name: Deploy to Production
+    needs: guard
     runs-on: ubuntu-latest
     environment: production
 
