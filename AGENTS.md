@@ -10,6 +10,17 @@ Key docs: `docs/school/FEATURE_COMPARISON.md`, `docs/product/PRODUCT_REQUIREMENT
 
 ---
 
+## Branching & Deployment Discipline (MANDATORY)
+
+Long-lived branches: `school-dev` (development, local MacBook stack) and `school-main` (production).
+
+- NEVER push directly to `school-main`. Work goes: `feature/*` → PR → `school-dev` → validate on dev → PR → `school-main`.
+- Production deploy workflows reject non-merge pushes to `school-main` (guard job). Genuine emergencies: add `(#hotfix)` to the commit message — then immediately port the fix back into `school-dev` via PR.
+- Alembic migrations: run against the LOCAL dev DB first; production upgrades are a deliberate manual step (`alembic upgrade head` in the prod container) after the deploy succeeds.
+- The staging workflow (`deploy-staging.yml`) is manual-dispatch only and uses an isolated directory + separate database — never the production `.env`.
+
+---
+
 ## graphify
 
 This project has a knowledge graph at graphify-out/ with god nodes, community structure, and cross-file relationships.

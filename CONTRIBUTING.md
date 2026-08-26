@@ -1,96 +1,49 @@
-# Contributing to IntelliAttend
+# Contributing to IntelliAttend Server
 
-Thank you for contributing to IntelliAttend! This guide covers the workflow for all repositories.
-
-## Branch Workflow
-
-1. Create a branch from `school-dev`:
-   ```bash
-   git checkout school-dev
-   git pull origin school-dev
-   git checkout -b feat/your-feature
-   ```
-
-2. Make your changes and commit:
-   ```bash
-   git add .
-   git commit -m "feat(scope): description"
-   ```
-
-3. Push and create a PR to `school-main`:
-   ```bash
-   git push origin feat/your-feature
-   ```
-
-## Commit Messages
-
-We use Conventional Commits:
+## Branch Model
 
 ```
-type(scope): description
-
-[optional body]
+feature/* ──PR──▶ school-dev ─────────────▶ DEVELOPMENT
+                       │                    · local MacBook dev stack
+                       │ (validate on dev)   · local database (intelliattend_school_dev)
+                       ▼
+                 PR + green CI ──▶ school-main ──▶ PRODUCTION (droplet, port 8000)
 ```
 
-**Types:** `feat`, `fix`, `chore`, `docs`, `refactor`, `test`, `ci`
+- `school-dev` — integration branch. CI runs on every push; deployment to the dev
+  machine is manual: `git pull` + `./scripts/dev-up.sh --migrate`.
+- `school-main` — production. The deploy workflow's **guard job rejects direct
+  non-merge pushes**; only PR merges reach the droplet.
+- Staging (`deploy-staging.yml`) is **manual-dispatch only** and runs in an
+  isolated directory with its own env file and database.
 
-**Scopes:** `server`, `admin`, `smartboard`, `faculty`, `student`, `web`
+## Local Development (MacBook)
 
-**Examples:**
-- `feat(server): add WebSocket heartbeat`
-- `fix(admin): correct role-based routing`
-- `chore(deps): update Flutter SDK`
-
-## Pull Request Requirements
-
-Before submitting a PR:
-
-1. **Code passes linting** — `npm run lint` or `dart analyze`
-2. **Code is formatted** — `npm run format` or `dart format .`
-3. **Tests pass** — `npm test` or `flutter test`
-4. **No secrets** — No API keys, credentials, or `.env` files
-5. **Build succeeds** — `npm run build` or `flutter build`
-
-## PR Template
-
-```markdown
-## Description
-Brief description of changes.
-
-## Type
-- [ ] Bug fix
-- [ ] New feature
-- [ ] Refactor
-- [ ] Documentation
-- [ ] Other
-
-## Testing
-- [ ] Tests pass locally
-- [ ] Manual testing performed
-
-## Checklist
-- [ ] Code follows project conventions
-- [ ] Self-reviewed the code
-- [ ] No secrets or credentials committed
-- [ ] Documentation updated (if applicable)
+```bash
+cp .env.dev.example .env.dev      # first run; review values
+./scripts/dev-up.sh               # builds API + local Postgres (port 8001)
+./scripts/dev-up.sh --migrate     # apply alembic migrations to the LOCAL db
+./scripts/dev-up.sh --down        # stop
 ```
 
-## Code Style
+The dev stack never touches production credentials or the production database.
 
-### Python (Server)
-- ruff + black, line-length=100
-- Pre-commit hooks enforce formatting
+## How to Contribute
 
-### TypeScript (Admin/Web)
-- ESLint flat config
-- Prettier for formatting
+1. Branch from `school-dev`: `git checkout -b feat/... school-dev`
+2. Push and open a **PR targeting `school-dev`** (CI: typecheck, lint, security, tests)
+3. Validate on the local dev stack
+4. Promote: PR `school-dev` → `school-main` (green CI required)
 
-### Dart (Flutter repos)
-- `dart format .` for formatting
-- `dart analyze` for static analysis
+## Emergencies (#hotfix)
 
-## Getting Help
+1. Minimal fix branched off `school-main`, commit message contains `(#hotfix)`
+2. Push directly to `school-main` — guard allows merge-style/#hotfix commits
+3. Port the fix into `school-dev` immediately via PR
 
-- Read the CLAUDE.md in each repo for architecture details
-- Check the API contracts in documentation
-- Ask in the team channel
+## Database Migrations
+
+- Create migrations locally: `alembic revision --autogenerate -m "..."`
+- Test against the LOCAL dev DB (`dev-up.sh --migrate`)
+- Production upgrade is a deliberate manual step after deploy:
+  `docker exec intelliattend-api-prod alembic upgrade head`

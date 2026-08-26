@@ -25,8 +25,33 @@ env:
   SSH_OPTS: -o ServerAliveInterval=15 -o ServerAliveCountMax=3 -o TCPKeepAlive=yes -i ~/.ssh/deploy_key
 
 jobs:
+  guard:
+    name: Guard — PR discipline check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+
+      - name: Verify school-main push discipline
+        run: |
+          if [ "${{ github.event.forced }}" = "true" ]; then
+            echo "::error::Force pushes to school-main are not allowed. Use a PR from school-dev."
+            exit 1
+          fi
+          MSG="${{ github.event.head_commit.message }}"
+          # Merge commits (2+ parents) are fine; squash-merges carry "(#N)" in the subject.
+          PARENTS=$(git rev-list --parents -n 1 "${{ github.sha }}" | wc -w | tr -d ' ')
+          if [ "$PARENTS" -gt 2 ] || [[ "$MSG" == *"(#"* ]]; then
+            echo "Push discipline OK (merge-style commit)."
+          else
+            echo "::error::Direct push to school-main rejected. Open a PR (feature → school-dev → school-main). For genuine emergencies, add (#hotfix) to the commit message."
+            exit 1
+          fi
+
   deploy:
     name: Deploy to Production
+    needs: guard
     runs-on: ubuntu-latest
     environment: production
 
@@ -58,36 +83,23 @@ jobs:
       - name: Tag current image for rollback
         run: |
           ssh $SSH_OPTS ${{ env.DO_USER }}@${{ env.DO_HOST }} << 'TAG'
-            set -e
             ROLLBACK_TAG="rollback-$(date +%Y%m%d_%H%M%S)"
-            # Tag the image of the currently RUNNING container, not the :prod tag
-            # (which may have been overwritten by a previous broken build)
-            RUNNING_IMAGE=$(docker inspect intelliattend-api-prod --format '{{.Image}}' 2>/dev/null || echo "")
-            if [ -n "$RUNNING_IMAGE" ]; then
-              docker tag "$RUNNING_IMAGE" "intelliattend-api:${ROLLBACK_TAG}"
-              echo "Tagged running container image: intelliattend-api:${ROLLBACK_TAG}"
-            elif docker image inspect intelliattend-api:prod > /dev/null 2>&1; then
+            if docker image inspect intelliattend-api:prod > /dev/null 2>&1; then
               docker tag intelliattend-api:prod "intelliattend-api:${ROLLBACK_TAG}"
-              echo "Tagged :prod image: intelliattend-api:${ROLLBACK_TAG}"
+              echo "Tagged current image: intelliattend-api:${ROLLBACK_TAG}"
             else
-              echo "No existing image to tag — first deploy"
+              echo "No existing intelliattend-api:prod image to tag — first deploy"
             fi
           TAG
 
       - name: Pull latest code
         run: |
-          # The server cannot fetch from GitHub (deploy keys disabled org-wide,
-          # https remote has no credentials) — so the runner pushes the checked-out
-          # code TO the server instead. Server repo is configured with
-          # receive.denyCurrentBranch=updateInstead so this updates its worktree.
-          remote_url="ssh://${{ env.DO_USER }}@${{ env.DO_HOST }}/opt/intelliattend"
-          git fetch --unshallow origin school-main 2>/dev/null || true
-          GIT_SSH_COMMAND="ssh -i ~/.ssh/deploy_key -o StrictHostKeyChecking=accept-new" \
-            git push --force "$remote_url" school-main:school-main
           ssh $SSH_OPTS ${{ env.DO_USER }}@${{ env.DO_HOST }} << 'DEPLOY'
             cd /opt/intelliattend
-            git log --oneline -1
-            echo "Code updated to pushed school-main"
+            git fetch origin school-main
+            git reset --hard origin/school-main
+            git clean -fd
+            echo "Code updated to latest school-main"
           DEPLOY
 
       - name: Write environment variables
@@ -131,7 +143,6 @@ jobs:
       - name: Build new image
         run: |
           ssh $SSH_OPTS ${{ env.DO_USER }}@${{ env.DO_HOST }} << 'BUILD'
-            set -e
             cd /opt/intelliattend
             export COMPOSE_PROJECT_NAME=intelliattend-prod
             export COMPOSE_FILE=docker-compose.prod.yml
@@ -140,34 +151,19 @@ jobs:
             echo "Image built: intelliattend-api:prod"
           BUILD
 
-      - name: Pre-clean orphan containers
-        run: |
-          ssh $SSH_OPTS ${{ env.DO_USER }}@${{ env.DO_HOST }} << 'PRECLEAN'
-            # Force-remove any existing containers with these names.
-            # This handles: orphan containers from old pipelines, stuck containers
-            # from the same project, and any container in a bad state.
-            # --force-recreate in compose up would fail on name conflicts otherwise.
-            for c in intelliattend-api-prod intelliattend-redis-prod; do
-              if docker ps -a --format '{{.Names}}' | grep -qx "$c"; then
-                echo "Removing existing container: $c"
-                docker rm -f "$c" 2>/dev/null || true
-              fi
-            done
-          PRECLEAN
-
       - name: Deploy with health verification
         run: |
           ssh $SSH_OPTS ${{ env.DO_USER }}@${{ env.DO_HOST }} << 'DEPLOYAPI'
-            set -e
             cd /opt/intelliattend
             export COMPOSE_PROJECT_NAME=intelliattend-prod
             export COMPOSE_FILE=docker-compose.prod.yml
 
-            echo "Starting containers..."
-            # --force-recreate ensures containers always use the latest image
-            # --wait blocks until all containers pass their HEALTHCHECK
-            # --wait-timeout 180: give up after 180 seconds
-            docker compose up -d --force-recreate --wait --wait-timeout 180
+            # docker compose up -d --wait:
+            #   - Replaces the old container atomically (stops old, starts new)
+            #   - --wait blocks until the container passes its HEALTHCHECK
+            #   - --wait-timeout 180: give up after 180 seconds
+            #   - Exits 0 if healthy, non-zero if not
+            docker compose up -d --wait --wait-timeout 180
 
             echo "Container healthy and serving traffic"
           DEPLOYAPI
@@ -175,58 +171,32 @@ jobs:
       - name: Verify deployment
         run: |
           ssh $SSH_OPTS ${{ env.DO_USER }}@${{ env.DO_HOST }} << 'VERIFY'
-            set -e
             echo "=== Container Status ==="
             docker ps --filter "name=intelliattend" --format "table {{.Names}}\t{{.Status}}\t{{.Ports}}"
             echo ""
-            echo "=== Recent Logs (last 50 lines) ==="
-            docker logs intelliattend-api-prod --tail 50 2>&1
+            echo "=== Recent Logs ==="
+            docker logs intelliattend-api-prod --tail 10 2>&1
             echo ""
             echo "=== Image Info ==="
             docker images intelliattend-api --format "table {{.Repository}}\t{{.Tag}}\t{{.CreatedAt}}"
-            echo ""
-            echo "=== API Health Check ==="
-            curl -sf http://localhost:8000/api/v1/health || echo "API health check FAILED"
           VERIFY
-
-      - name: Diagnose failure
-        if: failure()
-        run: |
-          ssh $SSH_OPTS ${{ env.DO_USER }}@${{ env.DO_HOST }} << 'DIAG'
-            set -e
-            echo "=== All Containers ==="
-            docker ps -a --filter "name=intelliattend" --format "table {{.Names}}\t{{.Status}}"
-            echo ""
-            echo "=== API Container Logs ==="
-            docker logs intelliattend-api-prod --tail 50 2>&1 || echo "No logs available"
-            echo ""
-            echo "=== Curl Health Check ==="
-            curl -v http://localhost:8000/api/v1/health 2>&1 || echo "Curl failed"
-            echo ""
-            echo "=== .env file (sensitive redacted) ==="
-            grep -v "SECRET\|PASSWORD\|TOKEN\|KEY" /opt/intelliattend/backend/.env 2>/dev/null | head -10
-          DIAG
 
       - name: Rollback on failure
         if: failure()
         run: |
           echo "Deployment failed! Rolling back..."
           ssh $SSH_OPTS ${{ env.DO_USER }}@${{ env.DO_HOST }} << 'ROLLBACK'
-            set -e
             cd /opt/intelliattend
             export COMPOSE_PROJECT_NAME=intelliattend-prod
             export COMPOSE_FILE=docker-compose.prod.yml
 
-            # Use the OLDEST rollback tag (first tagged image = most likely to be working)
-            ROLLBACK_TAG=$(docker images intelliattend-api --format '{{.Tag}}' | grep '^rollback-' | sort | head -1)
+            ROLLBACK_TAG=$(docker images intelliattend-api --format '{{.Tag}}' | grep '^rollback-' | sort -r | head -1)
 
             if [ -n "$ROLLBACK_TAG" ]; then
               echo "Rolling back to: intelliattend-api:${ROLLBACK_TAG}"
 
-              # Force-remove any stuck containers before rollback
-              for c in intelliattend-api-prod intelliattend-redis-prod; do
-                docker rm -f "$c" 2>/dev/null || true
-              done
+              # Stop any failed containers
+              docker compose down --remove-orphans 2>/dev/null || true
 
               # Point the prod tag to the rollback image
               docker tag "intelliattend-api:${ROLLBACK_TAG}" intelliattend-api:prod

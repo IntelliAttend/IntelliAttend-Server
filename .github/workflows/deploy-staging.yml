@@ -1,21 +1,33 @@
-name: Deploy to Staging
+name: Deploy to Staging (manual)
+
+# Manual, isolated staging deployment.
+#
+# Safety rules (learned the hard way):
+#   - NEVER uses the production .env — staging gets its own env file
+#   - NEVER checks out code inside /opt/intelliattend (the production tree)
+#   - Uses its own database name so staging data never touches prod
+#
+# Requires these repo secrets/vars:
+#   DO_SSH_KEY, DO_HOST   (same host as production is fine)
+#   STAGING_DATABASE_URL  (e.g. postgresql+asyncpg://...@localhost:5432/intelliattend_school_staging)
 
 on:
-  pull_request:
-    branches: [school-main]
-    paths:
-      - "backend/**"
+  workflow_dispatch:
 
 concurrency:
-  group: deploy-staging-${{ github.head_ref || github.ref }}
+  group: deploy-staging
   cancel-in-progress: true
+
+env:
+  SSH_OPTS: -o ServerAliveInterval=15 -o ServerAliveCountMax=3 -o TCPKeepAlive=yes
+  APP_DIR: /opt/intelliattend-staging
+  COMPOSE_FILE: docker-compose.prod.yml
+  COMPOSE_PROJECT_NAME: intelliattend-staging
 
 jobs:
   deploy-staging:
-    name: Deploy PR to Staging
+    name: Isolated staging deploy
     runs-on: ubuntu-latest
-    if: github.event.pull_request.draft == false
-
     steps:
       - uses: actions/checkout@v4
 
@@ -26,70 +38,67 @@ jobs:
           chmod 600 ~/.ssh/deploy_key
           ssh-keyscan -H ${{ secrets.DO_HOST }} >> ~/.ssh/known_hosts 2>/dev/null
 
-      - name: Deploy PR to staging slot
+      - name: Sync code into isolated directory
         run: |
-          PR_NUM=${{ github.event.pull_request.number }}
-          ssh -i ~/.ssh/deploy_key root@${{ secrets.DO_HOST }} << STAGING
-            cd /opt/intelliattend
-            git fetch origin pull/${PR_NUM}/head:pr-${PR_NUM}
-            git checkout pr-${PR_NUM}
+          # Push the checked-out commit to the isolated staging repo on the host
+          remote_url="ssh://${{ secrets.DO_USER }}@${{ secrets.DO_HOST }}${{ env.APP_DIR }}"
+          git fetch --unshallow origin school-main 2>/dev/null || true
+          GIT_SSH_COMMAND="ssh -i ~/.ssh/deploy_key -o StrictHostKeyChecking=accept-new" \
+            git push --force "$remote_url" "HEAD:refs/heads/deploy-staging"
 
-            # Build staging image
-            cd backend
-            docker build -t intelliattend-staging:pr-${PR_NUM} -f Dockerfile .
+      - name: Prepare environment (first run creates dirs/db)
+        run: |
+          ssh $SSH_OPTS ${{ secrets.DO_USER }}@${{ secrets.DO_HOST }} << 'PREP'
+            set -e
+            if [ ! -d /opt/intelliattend-staging ]; then
+              echo "First run: cloning into isolated staging dir"
+              git clone /opt/intelliattend /opt/intelliattend-staging || true
+              cd /opt/intelliattend-staging
+              git remote set-url origin https://github.com/IntelliAttend/IntelliAttend-Server.git 2>/dev/null || true
+            fi
+            cd /opt/intelliattend-staging
+            git checkout -B deploy-staging origin/deploy-staging 2>/dev/null || git checkout deploy-staging
+            # Staging env file is separate from production's .env
+            if [ ! -f backend/.env.staging ]; then
+              echo "ERROR: backend/.env.staging missing on host. Create it with STAGING_DATABASE_URL and non-prod credentials."
+              exit 1
+            fi
+          PREP
 
-            # Stop old staging if exists
-            docker stop intelliattend-staging 2>/dev/null || true
-            docker rm intelliattend-staging 2>/dev/null || true
-
-            # Run staging on port 8001
+      - name: Build & run staging stack (port 8001)
+        run: |
+          ssh $SSH_OPTS ${{ secrets.DO_USER }}@${{ secrets.DO_HOST }} << 'BUILD'
+            set -e
+            cd /opt/intelliattend-staging
+            export COMPOSE_PROJECT_NAME=intelliattend-staging
+            docker compose -f docker-compose.prod.yml build api
+            docker rm -f intelliattend-api-staging 2>/dev/null || true
             docker run -d \
-              --name intelliattend-staging \
+              --name intelliattend-api-staging \
               --restart unless-stopped \
               -p 8001:8000 \
-              --env-file /opt/intelliattend/backend/.env \
-              -v /opt/intelliattend/backend/firebase-credentials.json:/app/firebase-credentials.json:ro \
-              --memory 512m \
-              --cpus 1 \
-              intelliattend-staging:pr-${PR_NUM}
-
-            echo "Staging deployed for PR #${PR_NUM}"
-          STAGING
+              --env-file backend/.env.staging \
+              -v /opt/intelliattend-staging/backend/firebase-credentials.json:/app/firebase-credentials.json:ro \
+              --memory 512m --cpus 1 \
+              intelliattend-staging-api:latest 2>/dev/null || \
+            docker run -d \
+              --name intelliattend-api-staging \
+              --restart unless-stopped \
+              -p 8001:8000 \
+              --env-file backend/.env.staging \
+              --memory 512m --cpus 1 \
+              "$(docker images --format '{{.Repository}}:{{.Tag}}' | grep 'intelliattend-staging_api\|intelliattend-staging-api' | head -1)"
+            echo "Staging deployed"
+          BUILD
 
       - name: Health check staging
         run: |
-          echo "Checking staging health..."
           for i in $(seq 1 20); do
             if curl -sf http://${{ secrets.DO_HOST }}:8001/api/v1/health > /dev/null 2>&1; then
-              echo "Staging is healthy!"
-              curl -s http://${{ secrets.DO_HOST }}:8001/health
+              echo "Staging healthy at :8001"
               exit 0
             fi
             sleep 3
           done
-          echo "Staging health check failed"
+          echo "::warning::Staging health check failed — inspect manually."
           exit 1
-
-      - name: Comment PR with staging URL
-        uses: actions/github-script@v7
-        with:
-          script: |
-            github.rest.issues.createComment({
-              issue_number: context.issue.number,
-              owner: context.repo.owner,
-              repo: context.repo.repo,
-              body: `🚀 **Staging deployed!**\n\nTest URL: http://${{ secrets.DO_HOST }}:8001/docs\n\nHealth: http://${{ secrets.DO_HOST }}:8001/health`
-            })
-
-      - name: Cleanup staging on PR close
-        if: github.event.action == 'closed'
-        run: |
-          ssh -i ~/.ssh/deploy_key root@${{ secrets.DO_HOST }} << CLEANUP
-            docker stop intelliattend-staging 2>/dev/null || true
-            docker rm intelliattend-staging 2>/dev/null || true
-            docker rmi intelliattend-staging:pr-${{ github.event.pull_request.number }} 2>/dev/null || true
-          CLEANUP
-
-      - name: Cleanup SSH key
-        if: always()
-        run: rm -rf ~/.ssh/deploy_key
