@@ -37,13 +37,15 @@ class SessionStatus:
     PREPARING = "PREPARING"
     IGNITING = "IGNITING"
     ACTIVE = "ACTIVE"
+    PAUSED = "PAUSED"
     CLOSED = "CLOSED"
 
     VALID_TRANSITIONS = {
         IDLE: [PREPARING],
         PREPARING: [IGNITING],
-        IGNITING: [ACTIVE],
-        ACTIVE: [CLOSED],
+        IGNITING: [ACTIVE, CLOSED],
+        ACTIVE: [CLOSED, PAUSED, IGNITING],  # Allow re-ignition for new OTP
+        PAUSED: [ACTIVE, CLOSED],
         CLOSED: [],
     }
 
@@ -61,7 +63,7 @@ class SessionStatus:
 
     @classmethod
     def is_valid(cls, status: str) -> bool:
-        return status in {cls.IDLE, cls.PREPARING, cls.IGNITING, cls.ACTIVE, cls.CLOSED}
+        return status in {cls.IDLE, cls.PREPARING, cls.IGNITING, cls.ACTIVE, cls.PAUSED, cls.CLOSED}
 
     @classmethod
     def normalize(cls, status: str) -> str:
@@ -71,7 +73,7 @@ class SessionStatus:
         upper = status.upper()
         if upper == "ENDED":
             return cls.CLOSED
-        if upper in {cls.IDLE, cls.PREPARING, cls.IGNITING, cls.ACTIVE, cls.CLOSED}:
+        if upper in {cls.IDLE, cls.PREPARING, cls.IGNITING, cls.ACTIVE, cls.PAUSED, cls.CLOSED}:
             return upper
         return cls.IDLE
 

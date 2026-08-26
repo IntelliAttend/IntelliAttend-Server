@@ -1,21 +1,23 @@
 import logging
-from datetime import datetime, timezone
-from sqlalchemy import select, update, delete, func
+from datetime import UTC, datetime, timezone
+
+from sqlalchemy import delete, func, select, update
+
 from app.core.database import get_session_factory
+from app.models.department import Course, Section
+from app.models.enrollment import Enrollment
+from app.models.faculty_allocation import FacultyAllocation
+from app.models.student_profile import StudentProfile
 from app.models.syllabus import (
+    CourseOutcome,
+    LabExperiment,
     Regulation,
     SubjectSyllabus,
-    SyllabusUnit,
-    LabExperiment,
     SubjectTextbook,
-    CourseOutcome,
+    SyllabusUnit,
     TopicCompletion,
 )
-from app.models.department import Course, Section
 from app.models.user import User
-from app.models.enrollment import Enrollment
-from app.models.student_profile import StudentProfile
-from app.models.faculty_allocation import FacultyAllocation
 
 logger = logging.getLogger(__name__)
 
@@ -277,7 +279,7 @@ class SyllabusService:
             res = await session.execute(stmt)
             existing = res.scalar_one_or_none()
 
-            now = datetime.now(timezone.utc).replace(tzinfo=None)
+            now = datetime.now(UTC).replace(tzinfo=None)
 
             if existing:
                 existing.is_completed = is_completed

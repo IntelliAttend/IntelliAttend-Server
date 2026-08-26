@@ -32,8 +32,8 @@ from firebase_admin import auth as firebase_auth
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 
+from app.core import redis as redis_core
 from app.core.database import get_db, get_session_factory
-from app.core.redis import redis_client
 from app.models.user import User
 
 logger = logging.getLogger(__name__)
@@ -128,13 +128,27 @@ def verify_clearance_axis(
                         user.role,
                         clearance_axis,
                     )
+                elif user and user.role == "board":
+                    if not clearance_axis:
+                        clearance_axis = "academic"
+                    if not scopes:
+                        scopes = ["resources:read"]
+                    if clearance < 1:
+                        clearance = 1
+                    is_staff = True
+                    logger.info(
+                        "DB board override for uid=%s (role=%s, axis=%s)",
+                        uid,
+                        user.role,
+                        clearance_axis,
+                    )
         except Exception as exc:
             logger.error("DB fallback lookup failed for uid=%s: %s", uid, exc)
 
         # ── Step 2: Redis blacklist check (instant revocation) ─────────────
-        if redis_client:
+        if redis_core.redis_client:
             try:
-                blacklisted = await redis_client.exists(f"{REDIS_BLACKLIST_PREFIX}{uid}")
+                blacklisted = await redis_core.redis_client.exists(f"{REDIS_BLACKLIST_PREFIX}{uid}")
                 if blacklisted:
                     logger.warning("Blacklisted token rejected for uid=%s", uid)
                     raise HTTPException(

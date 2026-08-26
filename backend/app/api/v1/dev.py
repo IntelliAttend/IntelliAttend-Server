@@ -4,7 +4,7 @@ import logging
 import time
 from datetime import datetime
 
-from fastapi import APIRouter, Body, HTTPException, Request
+from fastapi import APIRouter, Body, HTTPException, Request, status
 from fastapi.responses import HTMLResponse, StreamingResponse
 from passlib.context import CryptContext
 
@@ -85,7 +85,7 @@ async def otp_watch_stream(request: Request):
                 try:
                     event = await asyncio.wait_for(q.get(), timeout=5)
                     yield f"data: {json.dumps(event)}\n\n"
-                except asyncio.TimeoutError:
+                except TimeoutError:
                     yield f": keepalive {time.time()}\n\n"
         finally:
             unsubscribe(q)

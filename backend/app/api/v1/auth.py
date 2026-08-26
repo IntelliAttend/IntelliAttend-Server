@@ -136,9 +136,10 @@ class CheckAccountRequest(BaseModel):
 @limiter.limit("30/minute", key_func=get_auth_key)
 async def check_account(request: Request, body: CheckAccountRequest):
     """Lightweight registration check — returns whether the email has an active account."""
+    from sqlalchemy import select
+
     from app.core.database import get_session_factory
     from app.models.user import User
-    from sqlalchemy import select
 
     email = body.email.strip().lower()
     factory = get_session_factory()

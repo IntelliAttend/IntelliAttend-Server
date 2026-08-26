@@ -1,10 +1,14 @@
 import logging
 
+from fastapi import HTTPException
 from sqlalchemy import func, select
 
 from app.core.database import get_session_factory
 from app.models.attendance_session import AttendanceRecord, AttendanceSession
-from app.models.department import Course
+from app.models.department import Course, Room, Section
+from app.models.faculty_profile import FacultyProfile
+from app.models.student_profile import StudentProfile
+from app.models.user import User
 
 logger = logging.getLogger(__name__)
 
@@ -28,6 +32,15 @@ class SessionService:
                 .subquery()
             )
 
+            total_subq = (
+                select(
+                    AttendanceRecord.session_id,
+                    func.count(AttendanceRecord.id).label("total_count"),
+                )
+                .group_by(AttendanceRecord.session_id)
+                .subquery()
+            )
+
             stmt = (
                 select(
                     AttendanceSession.id,
@@ -41,9 +54,11 @@ class SessionService:
                     AttendanceSession.created_at,
                     Course.name.label("subject_name"),
                     present_subq.c.present_count,
+                    total_subq.c.total_count,
                 )
                 .join(Course, AttendanceSession.course_code == Course.code)
                 .outerjoin(present_subq, AttendanceSession.id == present_subq.c.session_id)
+                .outerjoin(total_subq, AttendanceSession.id == total_subq.c.session_id)
                 .order_by(AttendanceSession.created_at.desc())
                 .offset(offset)
                 .limit(limit)
@@ -67,10 +82,114 @@ class SessionService:
                     "started_at": row.started_at.isoformat() if row.started_at else None,
                     "created_at": row.created_at.isoformat() if row.created_at else None,
                     "present_count": row.present_count or 0,
+                    "absent_count": (row.total_count or 0) - (row.present_count or 0),
                 }
                 for row in rows
             ]
 
     @staticmethod
     async def list_active_sessions() -> list[dict]:
-        return await SessionService.list_sessions(status_filter="active")
+        # Status is stored as uppercase in database (ACTIVE, not active)
+        return await SessionService.list_sessions(status_filter="ACTIVE")
+
+    @staticmethod
+    async def get_session_detail(session_id: str) -> dict:
+        factory = get_session_factory()
+        async with factory() as db:
+            # Fetch the session with joined course, faculty, section, room
+            stmt = (
+                select(
+                    AttendanceSession,
+                    Course.name.label("course_name"),
+                    Course.credits,
+                    User.name.label("faculty_name"),
+                    User.email.label("faculty_email"),
+                    FacultyProfile.employee_id,
+                    FacultyProfile.designation,
+                    Section.name.label("section_name"),
+                    Section.academic_year,
+                    Section.semester,
+                    Room.room_number,
+                    Room.building,
+                )
+                .join(Course, AttendanceSession.course_code == Course.code)
+                .join(User, AttendanceSession.faculty_id == User.id)
+                .outerjoin(FacultyProfile, User.id == FacultyProfile.user_id)
+                .join(Section, AttendanceSession.section_id == Section.id)
+                .outerjoin(Room, AttendanceSession.room_id == Room.id)
+                .where(AttendanceSession.id == session_id)
+            )
+            result = await db.execute(stmt)
+            row = result.first()
+            if not row:
+                raise HTTPException(status_code=404, detail="Session not found")
+
+            attn_session = row[0]
+
+            # Fetch attendance records with student details
+            records_stmt = (
+                select(
+                    AttendanceRecord.student_id,
+                    AttendanceRecord.status,
+                    AttendanceRecord.confidence_score,
+                    AttendanceRecord.scanned_at,
+                    User.name.label("student_name"),
+                    StudentProfile.roll_number,
+                )
+                .join(User, AttendanceRecord.student_id == User.id)
+                .outerjoin(StudentProfile, User.id == StudentProfile.user_id)
+                .where(AttendanceRecord.session_id == session_id)
+                .order_by(AttendanceRecord.student_id)
+            )
+            records_result = await db.execute(records_stmt)
+            records = records_result.all()
+
+            present_count = sum(1 for r in records if r.status == "present")
+            absent_count = sum(1 for r in records if r.status != "present")
+
+            return {
+                "id": attn_session.id,
+                "course_code": attn_session.course_code,
+                "course_name": row.course_name,
+                "course_credits": row.credits,
+                "faculty_id": attn_session.faculty_id,
+                "faculty_name": row.faculty_name,
+                "faculty_email": row.faculty_email,
+                "faculty_employee_id": row.employee_id,
+                "faculty_designation": row.designation,
+                "section_id": attn_session.section_id,
+                "section_name": row.section_name,
+                "room_id": attn_session.room_id or "",
+                "room_number": row.room_number,
+                "room_building": row.building,
+                "status": attn_session.status,
+                "session_type": attn_session.session_type,
+                "academic_year": row.academic_year,
+                "semester": row.semester,
+                "started_at": attn_session.started_at.isoformat()
+                if attn_session.started_at
+                else None,
+                "ended_at": attn_session.ended_at.isoformat() if attn_session.ended_at else None,
+                "created_at": attn_session.created_at.isoformat()
+                if attn_session.created_at
+                else None,
+                "submitted_at": attn_session.submitted_at.isoformat()
+                if attn_session.submitted_at
+                else None,
+                "summary": {
+                    "total_students": len(records),
+                    "present": present_count,
+                    "absent": absent_count,
+                },
+                "attendance_records": [
+                    {
+                        "student_id": r.student_id,
+                        "student_name": r.student_name,
+                        "roll_number": r.roll_number,
+                        "status": r.status,
+                        "confidence_score": r.confidence_score,
+                        "scanned_at": r.scanned_at.isoformat() if r.scanned_at else None,
+                    }
+                    for r in records
+                ],
+            }

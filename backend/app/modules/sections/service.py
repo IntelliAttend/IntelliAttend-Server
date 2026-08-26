@@ -1,7 +1,8 @@
 import logging
-from datetime import datetime, timezone
+from datetime import UTC, datetime, timezone
 
 from sqlalchemy import func, select
+from sqlalchemy.orm import joinedload
 
 from app.core.database import get_session_factory
 from app.models.department import Section
@@ -30,7 +31,7 @@ class SectionService:
             out = []
             for sec in sections:
                 count_result = await session.execute(
-                    select(func.count())
+                    select(func.count(func.distinct(Enrollment.student_id)))
                     .select_from(Enrollment)
                     .where(
                         Enrollment.section_id == sec.id,
@@ -53,6 +54,139 @@ class SectionService:
             return out
 
     @staticmethod
+    async def get_section_detail(section_id: str) -> dict:
+        factory = get_session_factory()
+        async with factory() as session:
+            section = await session.get(Section, section_id)
+            if not section:
+                raise ValueError("SECTION_NOT_FOUND")
+
+            # Unique students
+            student_result = await session.execute(
+                select(
+                    Enrollment.student_id,
+                    func.count(func.distinct(Enrollment.course_code)).label("course_count"),
+                )
+                .where(
+                    Enrollment.section_id == section_id,
+                    Enrollment.status == "active",
+                )
+                .group_by(Enrollment.student_id)
+            )
+            student_rows = student_result.all()
+
+            # Try to resolve student names from users table
+            student_ids = [r.student_id for r in student_rows]
+            student_names: dict[str, str] = {}
+            if student_ids:
+                from app.models.user import User
+
+                name_result = await session.execute(
+                    select(User.id, User.name).where(User.id.in_(student_ids))
+                )
+                for row in name_result.all():
+                    student_names[row.id] = row.name
+
+            students = [
+                {
+                    "student_id": r.student_id,
+                    "name": student_names.get(r.student_id, ""),
+                    "course_count": r.course_count,
+                }
+                for r in student_rows
+            ]
+
+            # Subjects (courses enrolled in this section)
+            subject_result = await session.execute(
+                select(
+                    Enrollment.course_code,
+                    func.count(func.distinct(Enrollment.student_id)).label("enrolled_count"),
+                )
+                .where(
+                    Enrollment.section_id == section_id,
+                    Enrollment.status == "active",
+                )
+                .group_by(Enrollment.course_code)
+            )
+            subject_rows = subject_result.all()
+
+            # Try to resolve course names
+            course_codes = [r.course_code for r in subject_rows]
+            course_names: dict[str, str] = {}
+            if course_codes:
+                from app.models.department import Course
+
+                name_result = await session.execute(
+                    select(Course.code, Course.name).where(Course.code.in_(course_codes))
+                )
+                for row in name_result.all():
+                    course_names[row.code] = row.name
+
+            subjects = [
+                {
+                    "course_code": r.course_code,
+                    "course_name": course_names.get(r.course_code, ""),
+                    "enrolled_count": r.enrolled_count,
+                }
+                for r in subject_rows
+            ]
+
+            # Timetable slots
+            from app.models.enrollment import TimetableSlot
+
+            slot_result = await session.execute(
+                select(TimetableSlot)
+                .where(TimetableSlot.section_id == section_id)
+                .order_by(TimetableSlot.day_of_week, TimetableSlot.start_time)
+            )
+            slots = []
+            for slot in slot_result.scalars().all():
+                slots.append(
+                    {
+                        "id": slot.id,
+                        "course_code": slot.course_code,
+                        "faculty_id": slot.faculty_id,
+                        "room_id": slot.room_id,
+                        "day_of_week": slot.day_of_week,
+                        "start_time": slot.start_time.strftime("%H:%M") if slot.start_time else None,
+                        "end_time": slot.end_time.strftime("%H:%M") if slot.end_time else None,
+                        "slot_type": slot.slot_type,
+                    }
+                )
+
+            # Faculty (from timetable slots, deduplicated)
+            faculty_ids = list({s["faculty_id"] for s in slots if s.get("faculty_id")})
+            faculty_names: dict[str, str] = {}
+            if faculty_ids:
+                from app.models.user import User
+
+                name_result = await session.execute(
+                    select(User.id, User.name).where(User.id.in_(faculty_ids))
+                )
+                for row in name_result.all():
+                    faculty_names[row.id] = row.name
+
+            faculty = [
+                {"faculty_id": fid, "name": faculty_names.get(fid, "")}
+                for fid in faculty_ids
+            ]
+
+            return {
+                "id": section.id,
+                "name": section.name,
+                "program_id": section.program_id,
+                "academic_year": section.academic_year,
+                "semester": section.semester,
+                "student_count": len(students),
+                "created_at": section.created_at.isoformat() if section.created_at else None,
+                "updated_at": section.updated_at.isoformat() if section.updated_at else None,
+                "students": students,
+                "subjects": subjects,
+                "timetable_slots": slots,
+                "faculty": faculty,
+            }
+
+    @staticmethod
     async def create_section(data: dict) -> dict:
         factory = get_session_factory()
         async with factory() as session:
@@ -67,7 +201,7 @@ class SectionService:
                 raise ValueError("SECTION_EXISTS")
 
             section_id = f"{data['academic_year']}-{data['semester'][:3].upper()}-{data['name'].replace(' ', '').upper()[:10]}"
-            now = datetime.now(timezone.utc).replace(tzinfo=None)
+            now = datetime.now(UTC).replace(tzinfo=None)
             section = Section(
                 id=section_id,
                 program_id=data.get("program_id"),
@@ -101,7 +235,7 @@ class SectionService:
             for key, value in data.items():
                 if value is not None and hasattr(section, key):
                     setattr(section, key, value)
-            section.updated_at = datetime.now(timezone.utc).replace(tzinfo=None)
+            section.updated_at = datetime.now(UTC).replace(tzinfo=None)
             await session.commit()
 
     @staticmethod

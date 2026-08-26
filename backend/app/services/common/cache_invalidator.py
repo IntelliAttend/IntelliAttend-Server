@@ -40,10 +40,11 @@ async def invalidate_timetable_slot(slot_id: int) -> None:
         # Invalidate timetable today cache and section cache
         try:
             from app.services.common.timetable_cache_service import TimetableCacheService
+
             await TimetableCacheService.invalidate_today()
             await TimetableCacheService.invalidate_section(slot.section_id)
-        except Exception:
-            pass
+        except Exception as e:
+            logger.warning("Failed to invalidate timetable cache: %s", e)
 
 
 async def invalidate_section_course(section_id: str, course_code: str) -> None:

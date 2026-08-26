@@ -2,7 +2,7 @@ import asyncio
 import hashlib
 import json
 import logging
-from datetime import datetime, timezone
+from datetime import UTC, datetime, timezone
 from functools import partial
 from uuid import uuid4
 
@@ -11,8 +11,8 @@ from firebase_admin.exceptions import FirebaseError
 from sqlalchemy import select
 
 from app.core.database import get_session_factory
-from app.models.notification_audience import NotificationAudience, NotificationAudienceMember
 from app.models.notification import StoredNotification
+from app.models.notification_audience import NotificationAudience, NotificationAudienceMember
 from app.models.notification_delivery import NotificationDelivery
 from app.models.notification_master import NotificationMaster
 from app.models.notification_metric import NotificationMetric
@@ -134,7 +134,7 @@ class NotificationFanoutService:
         institution_id: str,
     ) -> str:
         notif_id = str(uuid4())
-        now = datetime.now(timezone.utc).replace(tzinfo=None)
+        now = datetime.now(UTC).replace(tzinfo=None)
 
         resolved = await NotificationFanoutService.resolve_targets(
             institution_id=institution_id,
@@ -268,7 +268,7 @@ class NotificationFanoutService:
             result = await session.execute(stmt)
             master = result.scalar_one()
             master.status = "ACTIVE"
-            master.updated_at = datetime.now(timezone.utc).replace(tzinfo=None)
+            master.updated_at = datetime.now(UTC).replace(tzinfo=None)
             await session.commit()
 
         logger.info(

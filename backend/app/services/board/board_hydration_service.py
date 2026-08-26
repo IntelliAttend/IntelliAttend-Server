@@ -2,21 +2,22 @@ import asyncio
 import logging
 import re
 import uuid
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
 from sqlalchemy import select, tuple_
 
-from app.core.redis import redis_client
+from app.core import redis as redis_core
 from app.models.board_profile import BoardProfile
 from app.models.department import Course, Room, Section
 from app.models.enrollment import Enrollment, TimetableSlot
 from app.models.institution import Institution
 from app.models.student_profile import StudentProfile
 from app.models.user import User
+from app.services.academic.slot_definition_service import SlotDefinitionService
 from app.services.common.hydration_base import (
-    compute_manifest_hash,
     compute_hydration_version,
+    compute_manifest_hash,
     get_cached,
     get_hydration_version,
     get_session,
@@ -59,6 +60,46 @@ def _extract_year_group(section_name: str) -> str | None:
     return None
 
 
+def _time_to_str(t: Any) -> str:
+    """Convert time to HH:MM string."""
+    if t is None:
+        return ""
+    if isinstance(t, str):
+        return t
+    return t.strftime("%H:%M")
+
+
+def _time_to_minutes(t: Any) -> int:
+    """Convert time to minutes since midnight. Handles time objects, strings, and None."""
+    if t is None:
+        return -1
+    if isinstance(t, str):
+        # Normalize "10:20:00" to "10:20"
+        parts = t.split(":")
+        if len(parts) >= 2:
+            try:
+                return int(parts[0]) * 60 + int(parts[1])
+            except (ValueError, IndexError):
+                return -1
+        return -1
+    # Assume time object
+    try:
+        return t.hour * 60 + t.minute
+    except AttributeError:
+        return -1
+
+
+def _parse_time_str(time_str: str) -> tuple[int, int] | None:
+    """Parse HH:MM string to (hour, minute) tuple."""
+    try:
+        parts = time_str.split(":")
+        if len(parts) == 2:
+            return int(parts[0]), int(parts[1])
+    except (ValueError, AttributeError):
+        pass
+    return None
+
+
 class BoardHydrationService:
     @staticmethod
     async def get_hydration_data(board_user_id: str, room_id: str) -> dict[str, Any]:
@@ -71,13 +112,15 @@ class BoardHydrationService:
         lock_key = f"{LOCK_PREFIX}{cache_key}"
         lock_id = str(uuid.uuid4())
         acquired = False
-        if redis_client:
+        if redis_core.redis_client:
             try:
-                acquired = await redis_client.set(lock_key, lock_id, nx=True, ex=LOCK_TTL_SECONDS)
-            except Exception:
-                pass
+                acquired = await redis_core.redis_client.set(
+                    lock_key, lock_id, nx=True, ex=LOCK_TTL_SECONDS
+                )
+            except Exception as e:
+                logger.warning("Failed to acquire hydration lock for %s: %s", cache_key, e)
 
-        if not acquired and redis_client:
+        if not acquired and redis_core.redis_client:
             # Another request holds the lock — wait briefly for it to populate cache
             for _ in range(10):
                 await asyncio.sleep(0.1)
@@ -87,37 +130,68 @@ class BoardHydrationService:
             # Cache still empty after wait — proceed to compute (stale lock)
 
         try:
-            profile = await BoardHydrationService._get_profile(board_user_id, room_id)
-            schedule = await BoardHydrationService._get_schedule(room_id)
-            schedule_list = BoardHydrationService._build_schedule_flat_list(schedule)
-            rosters, section_meta = await BoardHydrationService._get_rosters(
-                schedule_list
+            base = await BoardHydrationService._build_hydration_base(
+                board_user_id, room_id
             )
 
             payload: dict[str, Any] = {
-                "profile": profile,
-                "schedule": schedule,
-                "schedule_list": schedule_list,
-                "rosters": rosters,
-                "sections": section_meta,
-                "slot_definitions": {},
-                "current_server_time": datetime.now(timezone.utc).isoformat(),
-                "timezone": "Asia/Kolkata",
+                **base,
+                "manifest_hash": compute_manifest_hash(base),
+                "manifest_version": 1,
             }
-
-            payload["manifest_hash"] = compute_manifest_hash(payload)
-            payload["manifest_version"] = 1
 
             await set_cache(cache_key, payload)
         finally:
             # Release lock if we acquired it
-            if acquired and redis_client:
+            if acquired and redis_core.redis_client:
                 try:
-                    await redis_client.delete(lock_key)
-                except Exception:
-                    pass
+                    await redis_core.redis_client.delete(lock_key)
+                except Exception as e:
+                    logger.warning("Failed to release hydration lock for %s: %s", cache_key, e)
 
         return payload
+
+    @staticmethod
+    async def _build_hydration_base(
+        board_user_id: str, room_id: str
+    ) -> dict[str, Any]:
+        """Build the common hydration payload shared by get_hydration_data and get_hydration_package."""
+        profile = await BoardHydrationService._get_profile(board_user_id, room_id)
+
+        # Fetch slot definitions once, pass to schedule builder
+        slot_definitions = await SlotDefinitionService.get_definitions(
+            profile.get("institution_id")
+        )
+
+        schedule = await BoardHydrationService._get_schedule(
+            room_id, slot_definitions
+        )
+        schedule_list = BoardHydrationService._build_schedule_flat_list(schedule)
+        rosters, section_meta = await BoardHydrationService._get_rosters(schedule_list)
+
+        # Compute actual roster count (unique students across all sections
+        # in this room). This is the real student count, not a static room
+        # capacity — the SmartBoard displays this as "Capacity" in settings.
+        all_student_ids: set[str] = set()
+        for students in rosters.values():
+            for s in students:
+                sid = s.get("student_id")
+                if sid:
+                    all_student_ids.add(sid)
+        profile["capacity"] = len(all_student_ids) if all_student_ids else (
+            profile.get("capacity") or 60
+        )
+
+        return {
+            "profile": profile,
+            "schedule": schedule,
+            "schedule_list": schedule_list,
+            "rosters": rosters,
+            "sections": section_meta,
+            "slot_definitions": slot_definitions or {"slots": [], "settings": {}},
+            "current_server_time": datetime.now(UTC).isoformat(),
+            "timezone": "Asia/Kolkata",
+        }
 
     @staticmethod
     async def _get_profile(board_user_id: str, room_id: str) -> dict[str, Any]:
@@ -143,6 +217,7 @@ class BoardHydrationService:
                 "room_number": room.room_number if room else None,
                 "building": room.building if room else None,
                 "floor": room.floor if room else None,
+                "capacity": room.capacity if room else 60,
                 "institution_id": user.institution_id if user else None,
                 "institution_name": institution.name if institution else None,
                 "is_registered": user.auth_status == "active" if user else True,
@@ -200,7 +275,15 @@ class BoardHydrationService:
             return profile
 
     @staticmethod
-    async def _get_schedule(room_id: str) -> dict[str, list[dict[str, Any]]]:
+    async def _get_schedule(
+        room_id: str,
+        slot_definitions: dict[str, Any] | None = None,
+    ) -> dict[str, list[dict[str, Any]]]:
+        # Use pre-fetched slot definitions for break insertion
+        break_slots = []
+        if slot_definitions:
+            break_slots = [s for s in slot_definitions.get("slots", []) if s.get("is_break")]
+
         async with get_session()() as session:
             stmt = (
                 select(
@@ -241,15 +324,80 @@ class BoardHydrationService:
                     "room_number": row.room_number or slot.room_id or "",
                     "room_id": slot.room_id,
                     "day_of_week": day_name,
-                    "start_time": str(slot.start_time) if slot.start_time else "",
-                    "end_time": str(slot.end_time) if slot.end_time else "",
+                    "start_time": _time_to_str(slot.start_time),
+                    "end_time": _time_to_str(slot.end_time),
                     "slot_type": slot.slot_type,
                     "class_type": slot.slot_type or "Lecture",
+                    "is_break": False,
+                    "period_number": None,
+                    "period_name": None,
+                    "slot_definition_id": slot.slot_definition_id,
                 }
+
+                # Enrich with slot definition data if available
+                if slot.slot_definition_id and slot_definitions:
+                    sd = SlotDefinitionService.resolve_slot(slot.slot_definition_id, slot_definitions)
+                    if sd:
+                        slot_data["period_number"] = sd.get("period_number")
+                        slot_data["period_name"] = sd.get("period_name")
 
                 if day_name not in schedule:
                     schedule[day_name] = []
                 schedule[day_name].append(slot_data)
+
+            # Insert break slots between class slots
+            if break_slots:
+                for day_name in list(schedule.keys()):
+                    day_slots = schedule[day_name]
+                    if len(day_slots) < 2:
+                        continue
+
+                    enriched_slots = []
+                    for i, slot in enumerate(day_slots):
+                        enriched_slots.append(slot)
+
+                        # Check if there's a gap to the next slot
+                        if i < len(day_slots) - 1:
+                            current_end = slot.get("end_time", "")
+                            next_start = day_slots[i + 1].get("start_time", "")
+                            current_end_mins = _time_to_minutes(current_end)
+                            next_start_mins = _time_to_minutes(next_start)
+
+                            # Find matching break slot using minute comparison
+                            for brk in break_slots:
+                                brk_start = brk.get("start", "")
+                                brk_end = brk.get("end", "")
+                                brk_start_mins = _time_to_minutes(brk_start)
+                                brk_end_mins = _time_to_minutes(brk_end)
+                                if brk_start_mins == current_end_mins and brk_end_mins == next_start_mins:
+                                    # Insert break slot
+                                    break_data = {
+                                        "slot_id": f"break-{brk.get('id')}",
+                                        "course_code": None,
+                                        "course_name": None,
+                                        "subject_code": None,
+                                        "subject_name": None,
+                                        "section_id": None,
+                                        "section_name": None,
+                                        "faculty_id": None,
+                                        "faculty_name": None,
+                                        "faculty_emails": [],
+                                        "room_number": None,
+                                        "room_id": None,
+                                        "day_of_week": day_name,
+                                        "start_time": brk_start,
+                                        "end_time": brk_end,
+                                        "slot_type": "break",
+                                        "class_type": "Break",
+                                        "is_break": True,
+                                        "period_number": brk.get("period_number"),
+                                        "period_name": brk.get("period_name"),
+                                        "slot_definition_id": brk.get("id"),
+                                    }
+                                    enriched_slots.append(break_data)
+                                    break
+
+                    schedule[day_name] = enriched_slots
 
             return schedule
 
@@ -282,9 +430,7 @@ class BoardHydrationService:
         return flat
 
     @staticmethod
-    async def _ensure_section_enrollments(
-        session: Any, pairs_list: list[tuple[str, str]]
-    ) -> None:
+    async def _ensure_section_enrollments(session: Any, pairs_list: list[tuple[str, str]]) -> None:
         """Auto-enroll students who are in a section's student_profiles but
         missing from the enrollments table for courses in the timetable.
 
@@ -366,9 +512,7 @@ class BoardHydrationService:
             if not year_sem:
                 # Fallback: derive from section table
                 sec_result = await session.execute(
-                    sa_text(
-                        "SELECT academic_year, semester FROM sections WHERE id = :sid"
-                    ),
+                    sa_text("SELECT academic_year, semester FROM sections WHERE id = :sid"),
                     {"sid": section_id},
                 )
                 sec_row = sec_result.first()
@@ -432,21 +576,16 @@ class BoardHydrationService:
             # Auto-enroll: ensure every student in the section has enrollments
             # for all courses in the timetable. This handles students added to
             # a section after the initial enrollment import.
-            await BoardHydrationService._ensure_section_enrollments(
-                session, pairs_list
-            )
+            await BoardHydrationService._ensure_section_enrollments(session, pairs_list)
 
             # Fetch section metadata for all sections in the schedule
             section_ids = {sid for sid, _ in pairs_list}
-            sec_stmt = (
-                select(
-                    Section.id,
-                    Section.name,
-                    Section.academic_year,
-                    Section.semester,
-                )
-                .where(Section.id.in_(section_ids))
-            )
+            sec_stmt = select(
+                Section.id,
+                Section.name,
+                Section.academic_year,
+                Section.semester,
+            ).where(Section.id.in_(section_ids))
             sec_result = await session.execute(sec_stmt)
             for sec_row in sec_result.all():
                 sid, name, year, sem = sec_row
@@ -473,9 +612,7 @@ class BoardHydrationService:
                 .join(Section, StudentProfile.section_id == Section.id)
                 .where(
                     Enrollment.status == "active",
-                    tuple_(
-                        StudentProfile.section_id, Enrollment.course_code
-                    ).in_(pairs_list),
+                    tuple_(StudentProfile.section_id, Enrollment.course_code).in_(pairs_list),
                 )
                 .order_by(User.name)
             )
@@ -493,9 +630,7 @@ class BoardHydrationService:
                         "section_id": row.section_id,
                         "section_name": row.section_name,
                         "academic_year": row.academic_year,
-                        "year_group": section_meta.get(
-                            row.section_id, {}
-                        ).get("year_group"),
+                        "year_group": section_meta.get(row.section_id, {}).get("year_group"),
                     }
                 )
 
@@ -526,28 +661,26 @@ class BoardHydrationService:
 
         Contains everything the board needs for one class period:
         - Profile (board identity, room info)
-        - Timetable (all slots for this room, grouped by day)
+        - Timetable (all slots for this room, grouped by day, including breaks)
         - Rosters (students per section+course)
         - Sections (metadata: name, academic_year, semester)
-        - Slot definitions
+        - Slot definitions (institution-wide time grid)
         - Version info for cache validation
 
-        This reuses the existing _get_schedule, _get_rosters, _get_profile methods
-        but packages them with version tracking for the board's local cache.
+        Uses the shared _build_hydration_base method for common payload building.
         """
-        profile = await BoardHydrationService._get_profile(board_user_id, room_id)
-        schedule = await BoardHydrationService._get_schedule(room_id)
-        schedule_list = BoardHydrationService._build_schedule_flat_list(schedule)
-        rosters, section_meta = await BoardHydrationService._get_rosters(schedule_list)
+        base = await BoardHydrationService._build_hydration_base(
+            board_user_id, room_id
+        )
 
         # Compute version from content hash
         content_for_hash = {
-            "schedule": schedule,
-            "rosters": {k: len(v) for k, v in rosters.items()},
+            "schedule": base["schedule"],
+            "rosters": {k: len(v) for k, v in base["rosters"].items()},
             "room_id": room_id,
         }
         timetable_hash = compute_manifest_hash(content_for_hash)
-        total_students = sum(len(v) for v in rosters.values())
+        total_students = sum(len(v) for v in base["rosters"].values())
 
         version_info = compute_hydration_version(room_id, timetable_hash, total_students)
         checksum = compute_manifest_hash(content_for_hash)
@@ -556,22 +689,16 @@ class BoardHydrationService:
         version_data = {
             "version": version_info,
             "checksum": checksum,
-            "generated_at": datetime.now(timezone.utc).isoformat(),
+            "generated_at": datetime.now(UTC).isoformat(),
             "room_id": room_id,
         }
         await set_hydration_version(room_id, version_data)
 
         return {
             "version": version_info,
-            "generated_at": datetime.now(timezone.utc).isoformat(),
+            "generated_at": datetime.now(UTC).isoformat(),
             "checksum": checksum,
             "board_id": board_user_id,
             "room_id": room_id,
-            "profile": profile,
-            "timetable": schedule,
-            "rosters": rosters,
-            "sections": section_meta,
-            "slot_definitions": {},
-            "current_server_time": datetime.now(timezone.utc).isoformat(),
-            "timezone": "Asia/Kolkata",
+            **base,
         }

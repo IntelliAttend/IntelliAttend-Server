@@ -1,4 +1,5 @@
 import logging
+from datetime import UTC
 
 from sqlalchemy import func, select
 
@@ -313,7 +314,7 @@ class StudentService:
             if sp:
                 from datetime import datetime, timezone
 
-                sp.deleted_at = datetime.now(timezone.utc).replace(tzinfo=None)
+                sp.deleted_at = datetime.now(UTC).replace(tzinfo=None)
 
             await session.commit()
             logger.info("Archived student user %s", student_id)
@@ -340,7 +341,6 @@ class StudentService:
             if not user:
                 raise ValueError("USER_NOT_FOUND")
 
-            new_status = "inactive" if user.is_active else "active"
             user.is_active = not user.is_active
             await session.commit()
 

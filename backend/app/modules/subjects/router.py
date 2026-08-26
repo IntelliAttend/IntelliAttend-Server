@@ -53,7 +53,7 @@ async def update_subject(
         return {"success": True, "message": "Subject updated."}
     except ValueError as e:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e))
-    except Exception as e:
+    except Exception:
         raise HTTPException(status_code=500, detail="Failed to update subject.")
 
 
@@ -73,5 +73,5 @@ async def delete_subject(
         return {"success": True, "message": "Subject deleted."}
     except ValueError as e:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e))
-    except Exception as e:
+    except Exception:
         raise HTTPException(status_code=500, detail="Failed to delete subject.")

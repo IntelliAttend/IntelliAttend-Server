@@ -20,6 +20,8 @@ from fastapi import (
 from app.core.config import settings
 from app.core.constants import SessionStatus
 from app.core.security import get_current_user, role_checker
+from app.models.student_profile import StudentProfile
+from app.models.user import User
 from app.repositories.faculty_repository import FacultyRepository
 from app.schemas.auth_schema import UserProfile
 from app.schemas.faculty_manual_schema import (
@@ -28,6 +30,9 @@ from app.schemas.faculty_manual_schema import (
 )
 from app.schemas.faculty_schema import (
     AdhocAssignmentRequest,
+    AttendanceStats,
+    BatchAttendanceRequest,
+    BatchAttendanceResponse,
     CorrectionRequest,
     CorrectionResponse,
     DeviceRegisterRequest,
@@ -40,15 +45,17 @@ from app.schemas.faculty_schema import (
     LiveStatusResponse,
     OTPRefreshRequest,
     OTPResponse,
-    QRGenerateRequest,
-    QRTokenResponse,
     SessionCreateRequest,
+    StudentAttendanceStatus,
 )
 from app.services.academic.faculty_hydration_service import FacultyHydrationService
-from app.services.active_sessions_service import ActiveSessionsService
 from app.services.faculty_service import FacultyService
+
+# New architecture engines
+from app.services.ignition_engine import ignition_engine
+from app.services.runtime_state_store import runtime_state_store
 from app.services.schedule_service import ScheduleService
-from app.services.session_service import SessionService
+from app.services.session_engine import session_engine
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -99,7 +106,7 @@ async def register_faculty_device(
             success=True,
             message="Device already registered. Metadata updated.",
             device_id=device_data.device_id,
-            registered_at=datetime.now(timezone.utc),
+            registered_at=datetime.now(UTC),
         )
 
     # 2. First-time registration: create device record in PostgreSQL
@@ -136,7 +143,7 @@ async def register_faculty_device(
         success=True,
         message="Device successfully bound to account.",
         device_id=device_data.device_id,
-        registered_at=datetime.now(timezone.utc),
+        registered_at=datetime.now(UTC),
     )
 
 
@@ -208,7 +215,40 @@ async def get_faculty_cohorts(
                 or subject_data.get("code", "Unknown"),
             )
 
-    return FacultyCohortsResponse(faculty_id=faculty_id, cohorts=list(cohorts_map.values()))
+    return FacultyCohortsResponse(
+        faculty_id=faculty_id,
+        cohorts=await _attach_cohort_counts(list(cohorts_map.values())),
+    )
+
+
+async def _attach_cohort_counts(cohorts: list[FacultyCohort]) -> list[FacultyCohort]:
+    """Attach active-enrollment student counts per section in one grouped query."""
+    if not cohorts:
+        return cohorts
+
+    from sqlalchemy import func, select
+
+    from app.core.database import get_session_factory
+    from app.models.enrollment import Enrollment
+
+    section_ids = list({c.section_id for c in cohorts})
+    factory = get_session_factory()
+    async with factory() as session:
+        stmt = (
+            select(Enrollment.section_id, func.count(func.distinct(Enrollment.student_id)))
+            .where(
+                Enrollment.section_id.in_(section_ids),
+                Enrollment.status == "active",
+            )
+            .group_by(Enrollment.section_id)
+        )
+        rows = (await session.execute(stmt)).all()
+
+    counts = {section_id: int(n) for section_id, n in rows}
+    for c in cohorts:
+        c.course_code = c.course_code or c.subject_code
+        c.student_count = counts.get(c.section_id, 0)
+    return cohorts
 
 
 @router.get("/my-allocations")
@@ -243,6 +283,36 @@ async def start_session(
     OTP, session_secret, and Redis state — the SmartBoard's `/session/initiate`
     consumes the same secret.
     """
+    logger.warning(
+        "start_session ENTERED: slot=%s faculty=%s role=%s",
+        session_data.slot_id,
+        current_user.email,
+        current_user.role,
+    )
+    try:
+        return await _start_session_inner(session_data, request, current_user)
+    except HTTPException as e:
+        if e.status_code in (400, 403, 404, 409):
+            error_code = (
+                e.detail.get("error_code", "UNKNOWN") if isinstance(e.detail, dict) else "UNKNOWN"
+            )
+            logger.warning(
+                "start_session rejected: %s (slot=%s, faculty=%s)",
+                error_code,
+                session_data.slot_id,
+                current_user.email,
+            )
+        raise
+
+
+async def _start_session_inner(
+    session_data: SessionCreateRequest,
+    request: Request,
+    current_user: UserProfile,
+):
+    import time as _time
+
+    t_start = _time.perf_counter()
     if not session_data.slot_id:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -300,6 +370,12 @@ async def start_session(
     factory = get_session_factory()
     async with factory() as session:
         room = await session.get(Room, classroom_id)
+        bp_result = await session.execute(
+            select(BoardProfile)
+            .where(BoardProfile.room_id == classroom_id, BoardProfile.status == "active")
+            .limit(1)
+        )
+
         if not room:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
@@ -309,9 +385,6 @@ async def start_session(
                 },
             )
 
-        bp_result = await session.execute(
-            select(BoardProfile).where(BoardProfile.room_id == classroom_id).limit(1)
-        )
         board_profile = bp_result.scalar_one_or_none()
         smartboard_id = board_profile.user_id if board_profile else None
 
@@ -327,7 +400,7 @@ async def start_session(
     # Validate time window: reject session start during breaks or outside slot time
     from app.api.v1.session import _is_slot_current
 
-    if not await _is_slot_current(session_data.slot_id):
+    if not await _is_slot_current(session_data.slot_id, grace_minutes=0):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail={
@@ -337,9 +410,7 @@ async def start_session(
             },
         )
 
-    from app.services.auth.ignition_service import IgnitionService
-
-    result = await IgnitionService.request_ignition(
+    result = await ignition_engine.request_ignition(
         smartboard_id=smartboard_id,
         faculty_id=faculty_id,
         classroom_id=classroom_id,
@@ -348,18 +419,24 @@ async def start_session(
         slot_id=session_data.slot_id,
     )
 
-    expires_at = result["expires_at"]
+    expires_at = result.expires_at
     now = datetime.now(UTC)
     seconds_remaining = max(0, int((expires_at - now).total_seconds()))
 
-    ws_url = f"{settings.WS_BASE_URL}/ws?session_id={result['session_id']}"
+    ws_url = f"{settings.WS_BASE_URL}/ws?session_id={result.session_id}"
 
+    elapsed_ms = (_time.perf_counter() - t_start) * 1000
+    logger.info(
+        "_start_session_inner response ready: slot=%s elapsed=%.1fms",
+        session_data.slot_id,
+        elapsed_ms,
+    )
     return {
-        "session_id": result["session_id"],
+        "session_id": result.session_id,
         "state": SessionStatus.IGNITING,
         "version": 1,
         "server_time": now.isoformat(),
-        "otp": result["otp"],
+        "otp": result.otp,
         "expires_at": expires_at,
         "seconds_remaining": seconds_remaining,
         "websocket_url": ws_url,
@@ -374,44 +451,69 @@ async def refresh_otp(
     """
     Generate a new 30-second OTP for an active session (Body-based for SPEC alignment)
     """
-    session_service = SessionService()
-    return await session_service.refresh_otp(refresh_data.session_id)
+    return await session_engine.refresh_otp(refresh_data.session_id)
 
 
-@router.post("/generate_qr", response_model=QRTokenResponse)
-async def generate_qr_token(
-    qr_request: QRGenerateRequest,
+@router.get("/pin")
+async def get_faculty_pin(
     current_user: UserProfile = Depends(role_checker(["faculty", "admin", "super_admin"])),
 ):
+    """Get the faculty's current PIN, generating one if none exists.
+
+    Always returns the PIN plaintext so the mobile app can display and cache it.
+    The app stores the PIN securely in OS keychain and auto-refreshes when
+    the 72-hour TTL is running low.
     """
-    Generate dynamic QR token after OTP verification
-    """
-    # Verify OTP and Link SmartBoard
-    session_service = SessionService()
-    verification_result = await session_service.verify_otp_and_mark_faculty(qr_request.otp)
+    from app.services.pin_service import pin_service
 
-    session_id = verification_result["session_id"]
+    faculty_id = current_user.email
 
-    # Get current active token from ActiveSessionsService
-    token_data = await ActiveSessionsService.get_active_session(session_id)
+    # Check if PIN already exists and is not expired
+    pin_info = await pin_service.get_pin_info(faculty_id)
+    if pin_info and not pin_info["is_expired"]:
+        # PIN exists and valid — but we can't return plaintext (it's hashed).
+        # Check if app already has this PIN cached by comparing expiry.
+        # For safety, always return status only — app must have cached the PIN
+        # from the initial generation call.
+        return {
+            "has_pin": True,
+            "pin": None,
+            "expires_at": pin_info["expires_at"],
+            "ttl_hours": pin_info["ttl_hours"],
+            "ttl_seconds": pin_info["ttl_seconds"],
+            "message": "PIN active. Use cached PIN or POST /pin/regenerate for a new one.",
+        }
 
-    if not token_data:
-        token_data = await ActiveSessionsService.rotate_token(session_id)
+    # No PIN exists or expired — generate new one
+    result = await pin_service.generate_pin(faculty_id)
+    return {
+        "has_pin": True,
+        "pin": result["pin"],
+        "expires_at": result["expires_at"],
+        "ttl_hours": result["ttl_hours"],
+        "ttl_seconds": result["ttl_hours"] * 3600,
+        "message": "PIN generated.",
+    }
 
-    if not token_data:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Session not active or failed to generate token",
-        )
 
-    expires_ts = token_data.get("currentExpiry", 0)
-    expires_at = datetime.fromtimestamp(expires_ts)
+@router.post("/pin/regenerate")
+async def regenerate_faculty_pin(
+    current_user: UserProfile = Depends(role_checker(["faculty", "admin", "super_admin"])),
+):
+    """Regenerate the faculty's PIN. Invalidates the old one immediately."""
+    from app.services.pin_service import pin_service
 
-    return QRTokenResponse(
-        qr_token=token_data.get("currentToken"),
-        sequence_number=token_data.get("sequence"),
-        expires_at=expires_at,
-    )
+    faculty_id = current_user.email
+    await pin_service.check_regeneration_rate_limit(faculty_id)
+    result = await pin_service.generate_pin(faculty_id)
+    return {
+        "has_pin": True,
+        "pin": result["pin"],
+        "expires_at": result["expires_at"],
+        "ttl_hours": result["ttl_hours"],
+        "ttl_seconds": result["ttl_hours"] * 3600,
+        "message": "New PIN generated.",
+    }
 
 
 @router.get("/live_status/{session_id}", response_model=LiveStatusResponse)
@@ -420,30 +522,63 @@ async def get_live_status(
     current_user: UserProfile = Depends(role_checker(["faculty", "admin", "super_admin"])),
 ):
     """
-    Get live attendance status for active session
+    Get live attendance status for active session with individual student statuses.
+    Used by the faculty mobile app's AttendanceGridScreen for REST-based polling.
     """
-    try:
-        session_service = SessionService()
-        session = await session_service.get_session_details(session_id)
+    from sqlalchemy import select
+    from sqlalchemy.orm import selectinload
 
-        stats = {
-            "total_students": 0,
-            "present_count": 0,
-            "pending_count": 0,
-            "failed_count": 0,
-            "present_percentage": 0.0,
-        }
+    from app.core.database import get_session_factory
+    from app.models.attendance_session import AttendanceRecord
+    from app.models.user import User
 
-        student_statuses = []
-
-        return LiveStatusResponse(
-            session_id=session_id,
-            status=session.get("status", "unknown"),
-            stats=stats,
-            students=student_statuses,
+    session = await session_engine.get_session(session_id)
+    if not session:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Session not found",
         )
-    except Exception:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Session not found")
+
+    factory = get_session_factory()
+    async with factory() as db:
+        result = await db.execute(
+            select(AttendanceRecord)
+            .options(selectinload(AttendanceRecord.student))
+            .where(AttendanceRecord.session_id == session_id)
+        )
+        records = result.scalars().all()
+
+    present_students = []
+    absent_students = []
+    for r in records:
+        student_name = r.student.name if r.student else r.student_id
+        entry = StudentAttendanceStatus(
+            student_id=r.student_id,
+            name=student_name,
+            status=r.status,
+            confidence_score=r.confidence_score,
+            submitted_at=r.scanned_at,
+        )
+        if r.status == "present":
+            present_students.append(entry)
+        else:
+            absent_students.append(entry)
+
+    total = len(records)
+    present_count = len(present_students)
+
+    return LiveStatusResponse(
+        session_id=session_id,
+        status=session.status if session else "unknown",
+        stats=AttendanceStats(
+            total_students=total,
+            present_count=present_count,
+            pending_count=0,
+            failed_count=0,
+            present_percentage=(present_count / total * 100) if total > 0 else 0.0,
+        ),
+        students=present_students + absent_students,
+    )
 
 
 @router.post("/attendance/correction", response_model=CorrectionResponse)
@@ -483,16 +618,14 @@ async def correction_attendance(
 
     from datetime import UTC, datetime
 
-    from app.services.session_service import SessionService
-
     now = datetime.now(UTC)
     state_version = 0
     try:
-        session_obj = await SessionService().session_repo.get_by_id(correction.session_id)
+        session_obj = await session_engine.get_session(correction.session_id)
         if session_obj:
             state_version = getattr(session_obj, "version", 0)
-    except Exception:
-        pass
+    except Exception as e:
+        logger.warning("correction_attendance session version lookup failed: %s", e)
 
     return {
         "session_id": correction.session_id,
@@ -702,10 +835,12 @@ async def faculty_timetable(
     current_user: UserProfile = Depends(role_checker(["faculty", "admin", "super_admin"])),
 ):
     from datetime import date, timedelta
-    from app.models.enrollment import TimetableSlot
-    from app.models.department import Course
+
+    from sqlalchemy import outerjoin, select
+
     from app.core.database import get_session_factory
-    from sqlalchemy import select, outerjoin
+    from app.models.department import Course
+    from app.models.enrollment import TimetableSlot
 
     if week_start:
         try:
@@ -723,20 +858,28 @@ async def faculty_timetable(
         day_numbers.append(d.isoweekday())
         d += timedelta(days=1)
 
-    factory = get_session_factory()
-    async with factory() as session:
-        stmt = (
-            select(TimetableSlot, Course.name)
-            .outerjoin(Course, TimetableSlot.course_code == Course.code)
-            .where(
-                TimetableSlot.faculty_id == current_user.id,
-                TimetableSlot.day_of_week.in_(day_numbers),
-            )
-            .order_by(TimetableSlot.day_of_week, TimetableSlot.start_time)
-        )
+        factory = get_session_factory()
+        async with factory() as session:
+            from app.models.slot_definition import SlotDefinition
 
-        result = await session.execute(stmt)
-        rows = result.all()
+            stmt = (
+                select(
+                    TimetableSlot,
+                    Course.name,
+                    SlotDefinition.period_number,
+                    SlotDefinition.period_name,
+                )
+                .outerjoin(Course, TimetableSlot.course_code == Course.code)
+                .outerjoin(SlotDefinition, TimetableSlot.slot_definition_id == SlotDefinition.id)
+                .where(
+                    TimetableSlot.faculty_id == current_user.id,
+                    TimetableSlot.day_of_week.in_(day_numbers),
+                )
+                .order_by(TimetableSlot.day_of_week, TimetableSlot.start_time)
+            )
+
+            result = await session.execute(stmt)
+            rows = result.all()
 
     return [
         {
@@ -745,12 +888,15 @@ async def faculty_timetable(
             "subject_name": course_name or s.course_code,
             "section_id": s.section_id,
             "room_id": s.room_id,
+            "slot_definition_id": s.slot_definition_id,
+            "period_number": period_number,
+            "period_name": period_name,
             "day_of_week": s.day_of_week,
             "start_time": s.start_time.isoformat() if s.start_time else None,
             "end_time": s.end_time.isoformat() if s.end_time else None,
             "slot_type": s.slot_type,
         }
-        for s, course_name in rows
+        for s, course_name, period_number, period_name in rows
     ]
 
 
@@ -760,6 +906,7 @@ async def faculty_attendance_summary(
     current_user: UserProfile = Depends(role_checker(["faculty", "admin", "super_admin"])),
 ):
     from sqlalchemy import func, select
+
     from app.core.database import get_session_factory
     from app.models.attendance_session import AttendanceRecord, AttendanceSession
 
@@ -781,7 +928,11 @@ async def faculty_attendance_summary(
                 AttendanceRecord.student_id,
                 AttendanceRecord.status,
                 AttendanceRecord.scanned_at,
+                User.name.label("student_name"),
+                StudentProfile.roll_number,
             )
+            .outerjoin(User, AttendanceRecord.student_id == User.id)
+            .outerjoin(StudentProfile, StudentProfile.user_id == AttendanceRecord.student_id)
             .where(
                 AttendanceRecord.session_id == session_id,
             )
@@ -789,13 +940,27 @@ async def faculty_attendance_summary(
         )
         rows = records.all()
 
+    present_n = sum(1 for r in rows if r.status == "present")
     return {
         "session_id": session_id,
         "course_code": attn_session.course_code,
         "section_id": attn_session.section_id,
         "total_students": len(rows),
-        "present": sum(1 for r in rows if r.status == "present"),
-        "absent": sum(1 for r in rows if r.status != "present"),
+        "total": len(rows),
+        "present": present_n,
+        "present_count": present_n,
+        "absent": len(rows) - present_n,
+        "absent_count": len(rows) - present_n,
+        # `students` carries display info; `records` kept for backwards compatibility
+        "students": [
+            {
+                "student_id": r.student_id,
+                "name": r.student_name,
+                "roll_number": r.roll_number,
+                "status": r.status,
+            }
+            for r in rows
+        ],
         "records": [
             {
                 "student_id": r.student_id,
@@ -813,7 +978,8 @@ async def faculty_session_history(
     offset: int = 0,
     current_user: UserProfile = Depends(role_checker(["faculty", "admin", "super_admin"])),
 ):
-    from sqlalchemy import func, select
+    from sqlalchemy import case, func, select
+
     from app.core.database import get_session_factory
     from app.models.attendance_session import AttendanceRecord, AttendanceSession
 
@@ -822,21 +988,32 @@ async def faculty_session_history(
         count_stmt = select(func.count(AttendanceSession.id)).where(
             AttendanceSession.faculty_id == current_user.id,
         )
-        count_result = await session.execute(count_stmt)
-        total = count_result.scalar() or 0
+        total = (await session.execute(count_stmt)).scalar() or 0
+
+        # Per-session attendance counts computed in one grouped subquery
+        counts_sq = (
+            select(
+                AttendanceRecord.session_id,
+                func.count().label("total_count"),
+                func.sum(case((AttendanceRecord.status == "present", 1), else_=0)).label(
+                    "present_count"
+                ),
+            )
+            .group_by(AttendanceRecord.session_id)
+            .subquery()
+        )
 
         stmt = (
-            select(AttendanceSession)
-            .where(
-                AttendanceSession.faculty_id == current_user.id,
-            )
+            select(AttendanceSession, counts_sq.c.total_count, counts_sq.c.present_count)
+            .outerjoin(counts_sq, AttendanceSession.id == counts_sq.c.session_id)
+            .where(AttendanceSession.faculty_id == current_user.id)
             .order_by(AttendanceSession.created_at.desc())
             .offset(offset)
             .limit(limit)
         )
 
         result = await session.execute(stmt)
-        sessions = result.scalars().all()
+        rows = result.all()
 
     return {
         "total": total,
@@ -847,11 +1024,14 @@ async def faculty_session_history(
                 "section_id": s.section_id,
                 "status": s.status,
                 "session_type": s.session_type,
+                "room_id": s.room_id,
                 "started_at": s.started_at.isoformat() if s.started_at else None,
                 "ended_at": s.ended_at.isoformat() if s.ended_at else None,
                 "created_at": s.created_at.isoformat() if s.created_at else None,
+                "total_count": row_total or 0,
+                "present_count": row_present or 0,
             }
-            for s in sessions
+            for s, row_total, row_present in rows
         ],
     }
 
@@ -882,3 +1062,80 @@ async def notify_students_after_attendance(
     except Exception as e:
         logger.error("Failed to trigger attendance invalidation: %s", str(e)[:200])
         raise HTTPException(status_code=500, detail="Failed to trigger invalidation.")
+
+
+@router.post("/attendance/mark", response_model=BatchAttendanceResponse)
+async def mark_batch_attendance(
+    request: BatchAttendanceRequest,
+    current_user: UserProfile = Depends(role_checker(["faculty", "admin"])),
+):
+    """
+    Batch attendance marking from mobile app.
+
+    Faculty marks students present/absent/late/leave from the Mark Attendance screen.
+    Creates a session if needed, then writes attendance records in bulk.
+    """
+    from app.core.database import get_session_factory
+    from app.models.attendance_session import AttendanceSession as AttendanceSessionModel
+    from app.repositories.attendance_repository import AttendanceRepository
+
+    repo = AttendanceRepository()
+    marked = 0
+    skipped = 0
+    errors = []
+
+    session_id = request.session_id
+
+    factory = get_session_factory()
+    async with factory() as db_session:
+        existing = await db_session.get(AttendanceSessionModel, session_id)
+        if not existing:
+            new_session = AttendanceSessionModel(
+                id=session_id,
+                section_id=request.section_id,
+                course_code=request.course_code,
+                faculty_id=current_user.id,
+                status="completed",
+                session_type="manual",
+                started_at=datetime.now(UTC),
+                ended_at=datetime.now(UTC),
+            )
+            db_session.add(new_session)
+            await db_session.commit()
+
+    for record in request.records:
+        try:
+            existing_att = await repo.get_student_attendance_for_session(
+                record.student_id, session_id
+            )
+            if existing_att:
+                skipped += 1
+                continue
+
+            await repo.create_attendance_record_pg(
+                session_id=session_id,
+                student_id=record.student_id,
+                status=record.status,
+                confidence_score=1.0,
+                device_id=f"FACULTY_MANUAL_{current_user.id}",
+            )
+            marked += 1
+        except Exception as e:
+            errors.append({"student_id": record.student_id, "error": str(e)[:200]})
+
+    try:
+        import asyncio
+
+        from app.services.common.cache_invalidator import invalidate_attendance_students
+
+        asyncio.create_task(invalidate_attendance_students(request.course_code, request.section_id))
+    except Exception:
+        pass
+
+    return BatchAttendanceResponse(
+        success=True,
+        session_id=session_id,
+        marked_count=marked,
+        skipped_count=skipped,
+        errors=errors,
+    )

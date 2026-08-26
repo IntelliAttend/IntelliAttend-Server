@@ -15,24 +15,27 @@ from app.models.enrollment import Enrollment, TimetableSlot
 from app.models.faculty_allocation import FacultyAllocation
 from app.models.faculty_period_alert import FacultyPeriodAlert
 from app.models.faculty_profile import FacultyProfile
-from app.models.resource import Resource
-from app.models.syllabus import (
-    Regulation,
-    SubjectSyllabus,
-    SyllabusUnit,
-    LabExperiment,
-    SubjectTextbook,
-    CourseOutcome,
-    TopicCompletion,
-)
 from app.models.institution import Institution
+from app.models.leave_request import LeaveRequest
+from app.models.media_push import MediaPushSession
 from app.models.notification import StoredNotification
 from app.models.notification_audience import NotificationAudience, NotificationAudienceMember
 from app.models.notification_delivery import NotificationDelivery
 from app.models.notification_master import NotificationMaster
 from app.models.notification_metric import NotificationMetric
 from app.models.notification_preference import NotificationPreference
+from app.models.resource import Resource
+from app.models.slot_definition import SlotDefinition
 from app.models.student_profile import StudentProfile
+from app.models.syllabus import (
+    CourseOutcome,
+    LabExperiment,
+    Regulation,
+    SubjectSyllabus,
+    SubjectTextbook,
+    SyllabusUnit,
+    TopicCompletion,
+)
 from app.models.user import User
 
 __all__ = [
@@ -53,6 +56,7 @@ __all__ = [
     "Enrollment",
     "TimetableSlot",
     "FacultyAllocation",
+    "SlotDefinition",
     "AttendanceSession",
     "AttendanceRecord",
     "AttendanceSummary",
@@ -68,6 +72,7 @@ __all__ = [
     "BoardConfig",
     "BoardUpdateLog",
     "FacultyPeriodAlert",
+    "MediaPushSession",
     # Syllabus & Curriculum
     "Regulation",
     "SubjectSyllabus",

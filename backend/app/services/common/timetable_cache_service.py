@@ -5,9 +5,10 @@ Cache keys:
   timetable:today:{YYYY-MM-DD}  — Today's schedule grouped by room/section
   hydrate:student:{section_id}  — Student-facing schedule cache
 """
+
 import json
 import logging
-from datetime import datetime, timedelta, date
+from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
 from sqlalchemy import text
@@ -21,16 +22,23 @@ WARM_LOCK = "lock:timetable:warm:{date}"
 TODAY_TTL = 43200  # 12 hours
 SECTION_TTL = 300  # 5 minutes
 
-DAY_MAP = {1: "Monday", 2: "Tuesday", 3: "Wednesday", 4: "Thursday", 5: "Friday", 6: "Saturday", 7: "Sunday"}
+DAY_MAP = {
+    1: "Monday",
+    2: "Tuesday",
+    3: "Wednesday",
+    4: "Thursday",
+    5: "Friday",
+    6: "Saturday",
+    7: "Sunday",
+}
 
 
 class TimetableCacheService:
-
     @staticmethod
     async def warm_today_schedule():
         """Pre-compute today's schedule for all rooms and sections."""
-        from app.core.redis import get_redis
         from app.core.database import get_session_factory
+        from app.core.redis import get_redis
 
         redis = await get_redis()
         if not redis:
@@ -55,8 +63,9 @@ class TimetableCacheService:
                 dow = today.isoweekday()
 
                 # Query today's timetable slots with course + room info
-                result = await session.execute(text("""
-                    SELECT 
+                result = await session.execute(
+                    text("""
+                    SELECT
                         ts.id, ts.course_code, ts.section_id, ts.faculty_id,
                         ts.room_id, ts.day_of_week, ts.start_time, ts.end_time, ts.slot_type,
                         c.name as course_name, c.short_name as course_short_name,
@@ -68,7 +77,9 @@ class TimetableCacheService:
                     JOIN users u ON ts.faculty_id = u.id
                     WHERE ts.day_of_week = :dow
                     ORDER BY ts.start_time
-                """), {"dow": dow})
+                """),
+                    {"dow": dow},
+                )
 
                 rows = result.fetchall()
 
@@ -113,12 +124,14 @@ class TimetableCacheService:
                     by_section.setdefault(row.section_id, []).append(slot)
 
                 # Write to Redis
-                payload = json.dumps({
-                    "by_room": by_room,
-                    "by_section": by_section,
-                    "date": today_str,
-                    "total_slots": len(rows),
-                })
+                payload = json.dumps(
+                    {
+                        "by_room": by_room,
+                        "by_section": by_section,
+                        "date": today_str,
+                        "total_slots": len(rows),
+                    }
+                )
                 await redis.set(today_key, payload, ex=TODAY_TTL)
 
                 # Also warm section caches
@@ -128,7 +141,10 @@ class TimetableCacheService:
 
                 logger.info(
                     "Timetable warmed: %d slots, %d rooms, %d sections for %s",
-                    len(rows), len(by_room), len(by_section), today_str,
+                    len(rows),
+                    len(by_room),
+                    len(by_section),
+                    today_str,
                 )
         except Exception as e:
             logger.error("Failed to warm timetable cache: %s", e)

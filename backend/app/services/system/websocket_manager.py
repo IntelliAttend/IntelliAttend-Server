@@ -65,9 +65,9 @@ class ConnectionManager:
     """
 
     def __init__(self):
-        self.rooms: Dict[str, Set[WebSocket]] = {}
-        self.global_channels: Dict[str, Set[WebSocket]] = {"admin_heatmap": set()}
-        self.active_sockets: Set[WebSocket] = set()
+        self.rooms: dict[str, set[WebSocket]] = {}
+        self.global_channels: dict[str, set[WebSocket]] = {"admin_heatmap": set()}
+        self.active_sockets: set[WebSocket] = set()
         self._backplane_task: asyncio.Task | None = None
         self._heartbeat_task: asyncio.Task | None = None
 
@@ -131,9 +131,10 @@ class ConnectionManager:
             from app.core.redis import redis_client
 
             if redis_client:
+                envelope = json.dumps({"_origin": WS_INSTANCE_ID, "data": payload})
                 await redis_client.publish(
                     f"{ROOM_PUBSUB_PREFIX}{room_id}",
-                    payload,
+                    envelope,
                 )
         except Exception:
             logger.debug("Redis backplane unavailable, falling back to local broadcast")
@@ -148,9 +149,10 @@ class ConnectionManager:
             from app.core.redis import redis_client
 
             if redis_client:
+                envelope = json.dumps({"_origin": WS_INSTANCE_ID, "data": payload})
                 await redis_client.publish(
                     f"{GLOBAL_PUBSUB_PREFIX}{channel}",
-                    payload,
+                    envelope,
                 )
         except Exception:
             logger.debug("Redis backplane unavailable, falling back to local broadcast")
@@ -187,12 +189,30 @@ class ConnectionManager:
         can deliver the message to boards connected there.  Locally delivers
         to any subscribers on this instance as well.
 
+        Injects a monotonic ``event_seq`` (per board) into every payload so
+        clients can detect gaps after a reconnect and trigger re-hydration.
+
         Returns delivery status dict:
           - subscriber_count: local WS connections the message was sent to
           - method: 'redis_backplane' | 'local' | 'no_subscribers'
         """
         room_id = f"{ROOM_PREFIX_BOARD}{board_id}"
         subscriber_count = self.get_board_subscriber_count(board_id)
+
+        # Increment per-board sequence number and inject into payload.
+        event_seq = 0
+        try:
+            from app.core.redis import redis_client
+
+            if redis_client:
+                event_seq = int(await redis_client.incr(f"ws:seq:{board_id}"))
+        except Exception:
+            logger.debug("Redis seq increment failed for board %s", board_id)
+
+        # Inject event_seq into the message before serialization.
+        if isinstance(message, dict):
+            message = {**message, "event_seq": event_seq}
+
         payload = message if isinstance(message, str) else json.dumps(message)
 
         # Always publish to Redis backplane so other instances can deliver
@@ -200,7 +220,8 @@ class ConnectionManager:
             from app.core.redis import redis_client
 
             if redis_client:
-                await redis_client.publish(f"{ROOM_PUBSUB_PREFIX}{room_id}", payload)
+                envelope = json.dumps({"_origin": WS_INSTANCE_ID, "data": payload})
+                await redis_client.publish(f"{ROOM_PUBSUB_PREFIX}{room_id}", envelope)
         except Exception:
             logger.debug("Redis backplane unavailable, falling back to local broadcast")
 
@@ -218,7 +239,7 @@ class ConnectionManager:
 
         rtype = _room_type(room_id)
         dead_sockets = set()
-        for socket in self.rooms[room_id]:
+        for socket in list(self.rooms[room_id]):
             try:
                 await socket.send_text(payload)
                 record_ws_message(rtype)
@@ -235,7 +256,7 @@ class ConnectionManager:
             return
 
         dead_sockets = set()
-        for socket in self.global_channels[channel]:
+        for socket in list(self.global_channels[channel]):
             try:
                 await socket.send_text(payload)
                 record_ws_message("global")
@@ -331,7 +352,22 @@ async def _redis_backplane_listener(manager: ConnectionManager) -> None:
                 if message.get("type") != "pmessage":
                     continue
                 channel: str = message.get("channel", "")
-                payload: str = message.get("data", "")
+                raw: str = message.get("data", "")
+
+                if isinstance(raw, bytes):
+                    raw = raw.decode()
+
+                # Unwrap origin envelope — skip messages we published ourselves.
+                try:
+                    envelope = json.loads(raw)
+                    if isinstance(envelope, dict) and "_origin" in envelope:
+                        if envelope["_origin"] == WS_INSTANCE_ID:
+                            continue
+                        payload = envelope["data"]
+                    else:
+                        payload = raw
+                except (json.JSONDecodeError, KeyError):
+                    payload = raw
 
                 if isinstance(payload, bytes):
                     payload = payload.decode()
@@ -359,13 +395,13 @@ async def _redis_backplane_listener(manager: ConnectionManager) -> None:
             if pubsub:
                 try:
                     await pubsub.close()
-                except Exception:
-                    pass
+                except Exception as e:
+                    logger.warning("Failed to close pubsub: %s", e)
             if conn:
                 try:
                     await conn.aclose()
-                except Exception:
-                    pass
+                except Exception as e:
+                    logger.warning("Failed to close Redis connection: %s", e)
             await asyncio.sleep(backoff)
             backoff = min(backoff * 2, 60)
 

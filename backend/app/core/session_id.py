@@ -19,10 +19,10 @@ from typing import Optional
 
 
 def generate_deterministic_session_id(
-    slot_id: Optional[str] = None,
-    section_id: Optional[str] = None,
-    smartboard_id: Optional[str] = None,
-    date: Optional[str] = None,
+    slot_id: str | None = None,
+    section_id: str | None = None,
+    smartboard_id: str | None = None,
+    date: str | None = None,
 ) -> str:
     if date is None:
         date = datetime.now(UTC).date().isoformat()

@@ -1,10 +1,11 @@
 import asyncio
-import uuid
 import random
 import string
+import uuid
 
 import firebase_admin
-from firebase_admin import auth as firebase_auth, credentials
+from firebase_admin import auth as firebase_auth
+from firebase_admin import credentials
 from sqlalchemy import text
 
 from app.core.database import get_session_factory
@@ -64,13 +65,13 @@ async def create_faculty():
         )
         await session.commit()
         print(f"Created user in DB: {user_id}")
-        print(f"\nFaculty created successfully!")
+        print("\nFaculty created successfully!")
         print(f"Email: {email}")
         print(f"Temporary Password: {temp_password}")
-        print(f"\nThe faculty will need to:")
-        print(f"1. Login with temp password")
-        print(f"2. Go through OTP verification")
-        print(f"3. Set permanent password")
+        print("\nThe faculty will need to:")
+        print("1. Login with temp password")
+        print("2. Go through OTP verification")
+        print("3. Set permanent password")
 
 
 asyncio.run(create_faculty())

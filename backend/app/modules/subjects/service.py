@@ -1,4 +1,5 @@
 import logging
+from datetime import UTC
 
 from sqlalchemy import select
 
@@ -101,7 +102,7 @@ class SubjectService:
             if not course:
                 raise ValueError("SUBJECT_NOT_FOUND")
 
-            course.deleted_at = datetime.now(timezone.utc).replace(tzinfo=None)
+            course.deleted_at = datetime.now(UTC).replace(tzinfo=None)
             await session.commit()
 
         await invalidate_all_hydration()

@@ -4,7 +4,8 @@ Session API routes
 
 import json
 import logging
-from datetime import UTC, datetime, timedelta, time as dt_time
+from datetime import UTC, datetime, timedelta
+from datetime import time as dt_time
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, status
 from pydantic import BaseModel
@@ -13,7 +14,10 @@ from app.core.constants import SessionStatus
 from app.core.limiter import limiter
 from app.core.security import get_current_user, role_checker
 from app.schemas.auth_schema import UserProfile
-from app.services.session_service import SessionService
+from app.services.runtime_state_store import runtime_state_store
+
+# New architecture engines
+from app.services.session_engine import session_engine
 
 logger = logging.getLogger(__name__)
 
@@ -44,8 +48,8 @@ def _parse_time_to_minutes(time_val) -> int:
                 if meridian == "AM" and hour == 12:
                     hour = 0
             return hour * 60 + minute
-    except Exception:
-        pass
+    except Exception as e:
+        logger.warning("Failed to parse time value: %s", e)
     return 0
 
 
@@ -63,43 +67,66 @@ def _get_ist_now_day_of_week() -> int:
     return ist_now.isoweekday()
 
 
-async def _is_slot_current(slot_id) -> bool:
-    """Check if a timetable slot's time window is currently active (with grace periods).
+def _get_ist_now_date():
+    """Get current date in IST (Asia/Kolkata = UTC+5:30)."""
+    utc_now = datetime.now(UTC)
+    ist_now = utc_now + timedelta(hours=5, minutes=30)
+    return ist_now.date()
+
+
+async def _is_slot_current(slot_id, grace_minutes: int = _SLOT_END_GRACE_MINUTES) -> bool:
+    """Check if a timetable slot's time window is currently active.
 
     Returns True if the current IST time falls within:
-        [slot.start_time - START_GRACE, slot.end_time + END_GRACE]
+        [slot.start_time - START_GRACE, slot.end_time + grace_minutes]
+
+    Args:
+        slot_id: The timetable slot ID to check.
+        grace_minutes: Grace period after slot end (default=30 for freshness,
+            pass 0 for strict expiry/session-creation checks).
+
+    Uses PostgreSQL timetable_slots as the source of truth (not Firestore)
+    to avoid day_of_week mismatches between the two data stores.
 
     Falls back to True on errors (fail-open for slot validation — the
     day-of-week / created-at checks are the harder gates).
     """
     try:
-        from app.services.academic.timetable_assignment_service import TimetableAssignmentService
+        from sqlalchemy import text
 
-        slot = await TimetableAssignmentService.get_by_id(str(slot_id))
-        if not slot:
-            logger.debug("Slot %s not found — treating as stale", slot_id)
+        from app.core.database import get_session_factory
+
+        factory = get_session_factory()
+        async with factory() as session:
+            result = await session.execute(
+                text(
+                    "SELECT day_of_week, start_time, end_time "
+                    "FROM timetable_slots WHERE id = :id"
+                ),
+                {"id": int(slot_id)},
+            )
+            row = result.fetchone()
+
+        if not row:
+            logger.debug("Slot %s not found in PG — treating as stale", slot_id)
             return False
 
-        # Validate day of week
-        slot_day_name = slot.get("day_of_week", "")
-        DAY_MAP = {
-            "Monday": 1,
-            "Tuesday": 2,
-            "Wednesday": 3,
-            "Thursday": 4,
-            "Friday": 5,
-            "Saturday": 6,
-            "Sunday": 7,
-        }
-        slot_day = DAY_MAP.get(slot_day_name)
+        slot_day_int, start_time_raw, end_time_raw = row
+
+        # Validate day of week (PG stores 1=Monday..7=Sunday)
         current_day = _get_ist_now_day_of_week()
-        if slot_day is not None and slot_day != current_day:
-            logger.debug("Slot %s day=%s but today=%s — stale", slot_id, slot_day_name, current_day)
+        if slot_day_int is not None and int(slot_day_int) != current_day:
+            logger.debug("Slot %s day=%s but today=%s — stale", slot_id, slot_day_int, current_day)
             return False
 
         # Validate time window with grace periods
-        start_str = slot.get("start_time", "")
-        end_str = slot.get("end_time", "")
+        def _fmt_time(t) -> str:
+            if hasattr(t, "strftime"):
+                return t.strftime("%H:%M")
+            return str(t)[:5]
+
+        start_str = _fmt_time(start_time_raw) if start_time_raw else ""
+        end_str = _fmt_time(end_time_raw) if end_time_raw else ""
         if not start_str or not end_str:
             return True  # Can't validate — allow
 
@@ -108,7 +135,7 @@ async def _is_slot_current(slot_id) -> bool:
         current_minutes = _get_ist_now_minutes()
 
         window_start = start_minutes - _SLOT_START_GRACE_MINUTES
-        window_end = end_minutes + _SLOT_END_GRACE_MINUTES
+        window_end = end_minutes + grace_minutes
 
         is_current = window_start <= current_minutes <= window_end
         if not is_current:
@@ -133,7 +160,7 @@ async def _validate_session_freshness(session, repo) -> object:
     """Validate a session is still contextually relevant (not stale).
 
     Checks:
-    1. Session must be from today
+    1. Session must be from today (in IST)
     2. CLOSED sessions must have ended within the stale threshold
     3. ACTIVE/IGNITING sessions must have a slot that matches current time
 
@@ -141,18 +168,27 @@ async def _validate_session_freshness(session, repo) -> object:
     """
     now = datetime.now(UTC)
 
-    # Check 1: Session must be from today
+    # Check 1: Session must be from today (IST dates — the institution timezone)
     created_at = getattr(session, "created_at", None)
     if created_at:
         # Normalize: if created_at is naive, treat as UTC
         created_utc = created_at if created_at.tzinfo else created_at.replace(tzinfo=UTC)
-        if created_utc.date() < now.date():
-            logger.info(
-                "CURRENT_STATE: stale session %s from %s (today=%s)",
-                session.id,
-                created_utc.date(),
-                now.date(),
-            )
+        # Convert both to IST dates for comparison
+        created_ist_date = (created_utc + timedelta(hours=5, minutes=30)).date()
+        today_ist_date = _get_ist_now_date()
+        if created_ist_date < today_ist_date:
+            status_val_early = SessionStatus.normalize(getattr(session, "status", None))
+            if status_val_early in (SessionStatus.ACTIVE, SessionStatus.IGNITING):
+                logger.info(
+                    "CURRENT_STATE: auto-closing stale session %s from %s (today IST=%s)",
+                    session.id,
+                    created_ist_date,
+                    today_ist_date,
+                )
+                try:
+                    await session_engine.end_session(session.id, force=True)
+                except Exception as e:
+                    logger.warning("Failed to auto-close stale session %s: %s", session.id, e)
             return None
 
     # Check 2: If CLOSED, must be recent
@@ -180,7 +216,7 @@ async def _validate_session_freshness(session, repo) -> object:
                 slot_id,
             )
             try:
-                await SessionService().end_session(session.id)
+                await session_engine.end_session(session.id)
             except Exception as e:
                 logger.warning("Failed to auto-close stale session %s: %s", session.id, e)
             return None
@@ -191,23 +227,15 @@ async def _validate_session_freshness(session, repo) -> object:
 router = APIRouter()
 
 
-class OTPVerifyRequest(BaseModel):
-    otp: str
-    board_mac: str | None = None
-
-
-class SessionCreateRequest(BaseModel):
-    faculty_id: str
-    course_id: str
-    slot_id: str | None = None
-    device_id: str | None = None
-    biometric_verified: bool = False
-
-
 class SessionStatusUpdate(BaseModel):
     status: str
     device_info: dict | None = None
     updated_at: str | None = None
+
+
+class StartExistingSessionRequest(BaseModel):
+    session_id: str
+    force: bool = False
 
 
 class RescueSeedRequest(BaseModel):
@@ -256,7 +284,7 @@ async def get_active_sessions(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Only faculty and admins can view active sessions.",
         )
-    return await SessionService().get_active_sessions()
+    return await session_engine.get_active_sessions()
 
 
 @router.get("/active/{room_id}")
@@ -270,7 +298,7 @@ async def get_active_session_by_room(
     Returns session context if an active session exists for this room.
     Verifies hardware binding if device_hash is provided.
     """
-    return await SessionService().get_active_session_by_room(room_id, device_hash)
+    return await session_engine.get_active_session_by_room(room_id, device_hash)
 
 
 @router.post("/sync/vault")
@@ -284,7 +312,6 @@ async def sync_offline_vault(
     from datetime import datetime
 
     from app.services.board.board_mark_service import BoardMarkService
-    from app.services.session_service import SessionService
 
     if current_user.role not in ("faculty", "admin", "super_admin"):
         raise HTTPException(
@@ -315,17 +342,8 @@ async def sync_offline_vault(
     # Look up current session state for response enrichment
     now = datetime.now(UTC)
     state_info = {"state": SessionStatus.ACTIVE, "version": 0}
-    if session_id:
-        try:
-            session_obj = await SessionService().session_repo.get_by_id(session_id)
-            if session_obj:
-                state_info["state"] = getattr(session_obj, "status", SessionStatus.ACTIVE)
-                state_info["version"] = getattr(session_obj, "version", 0)
-        except Exception:
-            pass
 
     return {
-        "session_id": session_id,
         "state": state_info["state"],
         "version": state_info["version"],
         "server_time": now.isoformat(),
@@ -336,7 +354,7 @@ async def sync_offline_vault(
 
 async def _verify_session_ownership(session_id: str, current_user: UserProfile):
     """Verify that the current user owns the session or is an admin."""
-    session = await SessionService().get_session_details(session_id)
+    session = await session_engine.get_session(session_id)
     if not session:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -357,51 +375,12 @@ async def _verify_session_ownership(session_id: str, current_user: UserProfile):
     return session
 
 
-@router.post("/verify-otp")
-@limiter.limit("5/minute")
-async def verify_otp(
-    request: Request,
-    otp_request: OTPVerifyRequest,
-    x_board_mac: str | None = Header(None, alias="X-Board-MAC"),
-):
-    """
-    Verify OTP entered on SmartBoard
-
-    This endpoint:
-    1. Validates the OTP against active sessions
-    2. Marks faculty as PRESENT (attendance logging)
-    3. Authorizes SmartBoard to display QR code (Identity Pinning)
-    """
-    # Prefer header if present, otherwise use payload
-    board_mac = x_board_mac or otp_request.board_mac
-
-    return await SessionService().verify_otp_and_mark_faculty(
-        otp=otp_request.otp, board_mac=board_mac
-    )
+# REMOVED: POST /verify-otp — broken legacy endpoint (searched wrong status).
+# Use POST /board/session/initiate instead (via ignition_engine.verify_otp()).
 
 
-@router.post("/create", dependencies=[Depends(role_checker(["faculty", "admin"]))])
-@limiter.limit("5/minute")
-async def create_session(
-    http_request: Request,
-    request: SessionCreateRequest,
-    current_user: UserProfile = Depends(role_checker(["faculty", "admin"])),
-):
-    """
-    Create a new attendance session
-
-    Faculty calls this from mobile app to start a session.
-    Returns OTP that faculty must enter on SmartBoard.
-
-    If slot_id is provided, validates schedule and time window.
-    """
-    return await SessionService().create_session(
-        request.faculty_id,
-        request.course_id,
-        request.slot_id,
-        request.device_id,
-        request.biometric_verified,
-    )
+# REMOVED: POST /create — broken legacy endpoint (6-digit OTP, no Redis storage).
+# Use POST /faculty/start_session instead (via ignition_engine.request_ignition()).
 
 
 @router.get("/current-state")
@@ -488,9 +467,6 @@ async def get_current_session_state(
 async def _build_state_response(session) -> dict:
     """Build enriched state response from session ORM object with roster counts."""
     from app.repositories.session_repository import SessionRepository
-    from app.models.user import User
-    from app.core.database import get_session_factory
-    from sqlalchemy import select
 
     repo = SessionRepository()
     now = datetime.now(UTC)
@@ -511,31 +487,28 @@ async def _build_state_response(session) -> dict:
     session_id = session.id if hasattr(session, "id") else None
     faculty_id = getattr(session, "faculty_id", None)
 
+    # Get faculty name from doc_cache (Firestore) instead of direct SQL
     faculty_name = None
     if faculty_id:
         try:
-            factory = get_session_factory()
-            async with factory() as db:
-                stmt = select(User.name).where(User.id == faculty_id)
-                result = await db.execute(stmt)
-                row = result.scalar_one_or_none()
-                if row:
-                    faculty_name = row
-        except Exception:
-            pass
+            from app.core.doc_cache import get_cached_doc
+
+            faculty_data = await get_cached_doc("faculties", faculty_id)
+            if faculty_data:
+                faculty_name = faculty_data.get("name")
+        except Exception as e:
+            logger.warning("Failed to fetch faculty info for %s: %s", faculty_id, e)
 
     websocket_token = None
     if session_id:
         try:
-            from app.core.redis import redis_client
+            from app.services.runtime_state_store import runtime_state_store
 
-            if redis_client:
-                raw = await redis_client.get(f"session:auth:{session_id}")
-                if raw:
-                    auth_data = json.loads(raw)
-                    websocket_token = auth_data.get("websocket_token")
-        except Exception:
-            pass
+            auth_data = await runtime_state_store.get(f"session:auth:{session_id}")
+            if auth_data:
+                websocket_token = auth_data.get("websocket_token")
+        except Exception as e:
+            logger.warning("Failed to get websocket token for session %s: %s", session_id, e)
 
     resp = {
         "status": "success",
@@ -567,7 +540,23 @@ async def get_session(
 ):
     """Get session details"""
     await _verify_session_ownership(session_id, current_user)
-    return await SessionService().get_session_details(session_id)
+    session = await session_engine.get_session(session_id)
+    if not session:
+        raise HTTPException(status_code=404, detail="Session not found")
+    return {
+        "session_id": session.id,
+        "faculty_id": session.faculty_id,
+        "section_id": session.section_id,
+        "course_code": session.course_code,
+        "room_id": session.room_id,
+        "slot_id": session.slot_id,
+        "status": session.status,
+        "version": session.version,
+        "created_at": session.created_at.isoformat() if session.created_at else None,
+        "started_at": session.started_at.isoformat() if session.started_at else None,
+        "ended_at": session.ended_at.isoformat() if session.ended_at else None,
+        "submitted_at": session.submitted_at.isoformat() if session.submitted_at else None,
+    }
 
 
 @router.post("/{session_id}/end")
@@ -579,7 +568,13 @@ async def end_session(
 ):
     """End an active session"""
     await _verify_session_ownership(session_id, current_user)
-    return await SessionService().end_session(session_id)
+    result = await session_engine.end_session(session_id)
+    return {
+        "session_id": result.id,
+        "status": result.status,
+        "version": result.version,
+        "ended_at": result.ended_at.isoformat() if result.ended_at else None,
+    }
 
 
 @router.patch("/{session_id}/status", dependencies=[Depends(role_checker(["faculty", "admin"]))])
@@ -591,9 +586,33 @@ async def update_session_status(
 ):
     """Update session status (active/paused/ended)"""
     await _verify_session_ownership(session_id, current_user)
-    return await SessionService().update_session_status(
+    return await session_engine.update_session_status(
         session_id, request.status, request.device_info
     )
+
+
+@router.post("/terminate")
+@limiter.limit("10/minute")
+async def terminate_session(
+    request: Request,
+    body: StartExistingSessionRequest,
+    current_user: UserProfile = Depends(get_current_user),
+):
+    """
+    Terminate an active session.
+
+    Faculty calls this from mobile app to end a session.
+    Delegates to session_engine.end_session().
+    If force=True, bypasses the submitted_at check (for error recovery).
+    """
+    await _verify_session_ownership(body.session_id, current_user)
+    result = await session_engine.end_session(body.session_id, force=body.force)
+    return {
+        "session_id": result.id,
+        "status": result.status,
+        "version": result.version,
+        "ended_at": result.ended_at.isoformat() if result.ended_at else None,
+    }
 
 
 @router.post(
@@ -606,6 +625,4 @@ async def generate_rescue_seed(
 ):
     """Generate a rescue seed for faculty device recovery"""
     await _verify_session_ownership(session_id, current_user)
-    return await SessionService().generate_rescue_seed(
-        session_id, request.seed, request.device_info
-    )
+    return await session_engine.generate_rescue_seed(session_id, request.seed, request.device_info)

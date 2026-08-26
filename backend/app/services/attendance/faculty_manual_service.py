@@ -65,7 +65,6 @@ class FacultyManualAttendanceService:
 
         doc_id = f"{student_id}_{session_id}"
 
-        now = datetime.now(UTC)
         attendance_record_id = await self.attendance_repo.create_attendance_record_pg(
             session_id=session_id,
             student_id=student_id,
@@ -191,7 +190,6 @@ class FacultyManualAttendanceService:
 
         doc_id = f"{student_id}_{session_id}"
 
-        now = datetime.now(UTC)
         attendance_record_id = await self.attendance_repo.create_attendance_record_pg(
             session_id=session_id,
             student_id=student_id,

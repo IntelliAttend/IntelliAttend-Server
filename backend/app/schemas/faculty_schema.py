@@ -5,7 +5,7 @@ Pydantic schemas for faculty endpoints
 import enum
 from datetime import datetime
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 
 class CorrectionReason(str, enum.Enum):
@@ -31,6 +31,8 @@ class FacultyCohort(BaseModel):
     subject_id: str
     subject_name: str
     subject_code: str
+    course_code: str | None = None
+    student_count: int = 0
 
 
 class FacultyCohortsResponse(BaseModel):
@@ -159,6 +161,8 @@ class FacultyHydrateResponse(BaseModel):
     schedule: dict[str, list[dict]]
     schedule_list: list[dict]
     rosters: dict[str, list[dict]]
+    topics: dict[str, list[dict]] = {}
+    attendance_stats: dict[str, dict] = {}
     adhoc_sessions: list[dict]
     manifest_hash: str
     manifest_version: int = 1
@@ -288,3 +292,24 @@ class CorrectionResponse(BaseModel):
     session_id: str
     reason: CorrectionReason
     marked_by: str = "faculty_correction"
+
+
+class BatchAttendanceRecord(BaseModel):
+    student_id: str
+    status: str = Field(..., pattern="^(present|absent|late|leave)$")
+
+
+class BatchAttendanceRequest(BaseModel):
+    session_id: str
+    section_id: str
+    course_code: str
+    records: list[BatchAttendanceRecord] = Field(..., min_length=1)
+    notes: str | None = None
+
+
+class BatchAttendanceResponse(BaseModel):
+    success: bool
+    session_id: str
+    marked_count: int
+    skipped_count: int
+    errors: list[dict] = []

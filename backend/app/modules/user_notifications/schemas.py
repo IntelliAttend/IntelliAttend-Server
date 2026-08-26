@@ -1,5 +1,6 @@
-from pydantic import BaseModel, Field
 from typing import Literal, Optional
+
+from pydantic import BaseModel, Field
 
 
 class SendUserNotificationRequest(BaseModel):
@@ -10,7 +11,7 @@ class SendUserNotificationRequest(BaseModel):
         "broadcast", "emergency", "attendance", "academic", "placement", "system", "chat"
     ] = Field("system", description="Type of notification")
     requires_acknowledgement: bool = Field(False, description="Whether recipient must acknowledge")
-    severity: Optional[int] = Field(None, ge=0, le=10, description="Severity level 0-10")
+    severity: int | None = Field(None, ge=0, le=10, description="Severity level 0-10")
 
 
 class SendUserNotificationResponse(BaseModel):

@@ -1,4 +1,5 @@
 from fastapi import APIRouter, Depends, HTTPException, status
+
 from app.core.rbac.clearance import ClearanceContext, verify_clearance_axis
 from app.modules.departments.schemas import (
     CreateDepartmentRequest,

@@ -164,8 +164,6 @@ class SessionService:
         # Ensure ignition metadata is set
         from datetime import UTC, datetime
 
-        now_iso = datetime.now(UTC).isoformat().replace("+00:00", "Z")
-
         # 5. State Change: Transition session to ACTIVE via single authority
         transition_result = await self.transition(session_id, SessionStatus.ACTIVE)
 
@@ -219,7 +217,7 @@ class SessionService:
 
         # 1. Fetch current session
         session = await self.session_repo.get_by_id(session_id)
-        if not session or session.status != SessionStatus.ACTIVE:
+        if not session or session.status not in (SessionStatus.ACTIVE, SessionStatus.IGNITING):
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND, detail="Active session not found"
             )
@@ -617,9 +615,15 @@ class SessionService:
             from app.services.attendance.summary_service import AttendanceSummaryService
 
             updated = await AttendanceSummaryService.recompute_for_session(session_id)
-            logger.info("Session %s ended. Recomputed attendance_summary for %d students.", session_id, updated)
+            logger.info(
+                "Session %s ended. Recomputed attendance_summary for %d students.",
+                session_id,
+                updated,
+            )
         except Exception as e:
-            logger.warning("Failed to recompute attendance_summary for session %s: %s", session_id, e)
+            logger.warning(
+                "Failed to recompute attendance_summary for session %s: %s", session_id, e
+            )
 
         return result
 
@@ -653,9 +657,15 @@ class SessionService:
                 from app.services.attendance.summary_service import AttendanceSummaryService
 
                 updated = await AttendanceSummaryService.recompute_for_session(session_id)
-                logger.info("Session %s ended via status update. Recomputed summary for %d students.", session_id, updated)
+                logger.info(
+                    "Session %s ended via status update. Recomputed summary for %d students.",
+                    session_id,
+                    updated,
+                )
             except Exception as e:
-                logger.warning("Failed to recompute attendance_summary for session %s: %s", session_id, e)
+                logger.warning(
+                    "Failed to recompute attendance_summary for session %s: %s", session_id, e
+                )
 
         return result
 

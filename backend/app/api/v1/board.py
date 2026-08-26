@@ -11,18 +11,19 @@ import os
 import time
 from datetime import UTC, datetime
 
-from fastapi import APIRouter, Depends, HTTPException, RedirectResponse, Request
+from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel
-
 from sqlalchemy import select
+from starlette.responses import RedirectResponse
 
+from app.core import redis as _redis_module
 from app.core.constants import SessionStatus
 from app.core.json_serializer import safe_json_dumps
-from app.core import redis as _redis_module
 from app.core.security import role_checker
 from app.schemas.auth_schema import UserProfile
 from app.schemas.board_hydration_schema import BoardHydrateResponse
 from app.services.board.board_hydration_service import BoardHydrationService
+from app.services.runtime_state_store import runtime_state_store
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -90,6 +91,7 @@ class AttendanceSubmitRequest(BaseModel):
 
 class OfflineAttendanceEntry(BaseModel):
     """Single attendance tap recorded while offline."""
+
     student_id: str
     status: str = "present"  # "present" or "absent"
     tapped_at_ms: int  # Board's local timestamp (Unix milliseconds)
@@ -97,6 +99,7 @@ class OfflineAttendanceEntry(BaseModel):
 
 class OfflineSyncRequest(BaseModel):
     """Batch of offline attendance entries to sync when connectivity returns."""
+
     session_id: str
     entries: list[OfflineAttendanceEntry]
     board_id: str | None = None  # Fallback if header not available
@@ -135,14 +138,14 @@ async def _log_heartbeat_to_db(
                 screen_state=screen_state,
                 uptime_seconds=uptime_seconds,
                 app_version=app_version,
-                last_heartbeat_at=datetime.now(timezone.utc),
+                last_heartbeat_at=datetime.now(UTC),
             )
             session.add(hb)
 
             stmt = select(BoardProfile).where(BoardProfile.user_id == board_id)
             bp = (await session.execute(stmt)).scalar_one_or_none()
             if bp:
-                bp.last_heartbeat_at = datetime.now(timezone.utc)
+                bp.last_heartbeat_at = datetime.now(UTC)
                 bp.app_version = app_version
                 bp.screen_state = screen_state
                 if system_metrics:
@@ -188,7 +191,7 @@ async def _log_drift_to_db(
                 app_version=app_version,
                 screen_state=screen_state,
                 drift_detected=drift_detected,
-                recorded_at=datetime.now(timezone.utc),
+                recorded_at=datetime.now(UTC),
             )
             session.add(log)
             await session.commit()
@@ -306,7 +309,6 @@ async def board_preflight(
         raise HTTPException(status_code=404, detail="Timetable slot not found")
 
     slot_data = assignment
-    board_id = current_user.board_id or current_user.id
     slot_classroom = slot_data.get("classroom_id")
     board_classroom = current_user.classroom_id or current_user.room_id
     if slot_classroom and board_classroom and slot_classroom != board_classroom:
@@ -314,17 +316,16 @@ async def board_preflight(
 
     session_id = generate_deterministic_session_id(slot_id=slot_id)
 
-    if _redis_module.redis_client:
-        try:
-            precreated = await _redis_module.redis_client.get(f"precreated:{session_id}")
-            if precreated:
-                return {
-                    "status": "armed",
-                    "server_timestamp_ms": int(time.time() * 1000),
-                    "session_id": session_id,
-                }
-        except Exception:
-            pass
+    try:
+        precreated = await runtime_state_store.get(f"precreated:{session_id}")
+        if precreated:
+            return {
+                "status": "armed",
+                "server_timestamp_ms": int(time.time() * 1000),
+                "session_id": session_id,
+            }
+    except Exception as e:
+        logger.warning("board_preflight precreated check failed: %s", e)
 
     return {
         "status": "armed",
@@ -340,7 +341,7 @@ async def board_heartbeat(
     current_user: UserProfile = Depends(role_checker(["board"])),
 ):
     """
-    Heartbeat — sent every 30 minutes from IdleScreen and AttendanceScreen.
+    Heartbeat — sent every 60 seconds from IdleScreen and AttendanceScreen.
     Auth: Firebase ID Token (Bearer token). Same as mobile apps.
 
     Clock drift monitoring:
@@ -398,36 +399,31 @@ async def board_heartbeat(
     )
 
     try:
-        if _redis_module.redis_client:
-            heartbeat_data = {
-                "screen_state": body.screenState,
-                "uptime": body.uptimeSeconds,
-                "app_version": body.appVersion,
-                "last_seen": datetime.now(UTC).isoformat(),
-            }
-            if drift_ms is not None:
-                heartbeat_data["clock_drift_ms"] = drift_ms
-                drift_history_key = f"board:drift:{board_id}:history"
-                now_iso = datetime.now(UTC).isoformat()
-                await _redis_module.redis_client.zadd(
-                    drift_history_key,
-                    {f"{now_iso}|{drift_ms}": server_now_ms},
-                )
-                await _redis_module.redis_client.zremrangebyrank(drift_history_key, 0, -101)
-                await _redis_module.redis_client.expire(drift_history_key, 86400)
+        heartbeat_data = {
+            "screen_state": body.screenState,
+            "uptime": body.uptimeSeconds,
+            "app_version": body.appVersion,
+            "last_seen": datetime.now(UTC).isoformat(),
+        }
+        if drift_ms is not None:
+            heartbeat_data["clock_drift_ms"] = drift_ms
+            drift_history_key = f"board:drift:{board_id}:history"
+            now_iso = datetime.now(UTC).isoformat()
+            await runtime_state_store.zadd(
+                drift_history_key,
+                {f"{now_iso}|{drift_ms}": server_now_ms},
+            )
+            await runtime_state_store.zremrangebyrank(drift_history_key, 0, -101)
 
-            await _redis_module.redis_client.set(cache_key, safe_json_dumps(heartbeat_data), ex=2700)
+        await runtime_state_store.set(cache_key, heartbeat_data, ttl=2700)
     except Exception as e:
         logger.warning("Heartbeat Redis: %s", e)
 
     session_context = None
     try:
-        if _redis_module.redis_client:
-            raw = await _redis_module.redis_client.get(f"board:session:{board_id}")
-            if raw:
-                session_context = json.loads(raw)
-    except Exception:
-        pass
+        session_context = await runtime_state_store.get(f"board:session:{board_id}")
+    except Exception as e:
+        logger.warning("board_heartbeat session context lookup failed: %s", e)
 
     config = None
     try:
@@ -470,18 +466,16 @@ async def board_telemetry(
     board_id = current_user.board_id or current_user.id
 
     try:
-        if _redis_module.redis_client:
-            updates = {"app_version": body.app_version}
-            if body.wifi_signal_dbm is not None:
-                updates["wifi_signal_dbm"] = body.wifi_signal_dbm
-            if body.available_storage_gb is not None:
-                updates["available_storage_gb"] = body.available_storage_gb
-            if body.screen_state is not None:
-                updates["screen_state"] = body.screen_state
-            if body.uptime_seconds is not None:
-                updates["uptime_seconds"] = str(body.uptime_seconds)
-            await _redis_module.redis_client.hset(f"board:telemetry:{board_id}", mapping=updates)
-            await _redis_module.redis_client.expire(f"board:telemetry:{board_id}", 86400)
+        updates = {"app_version": body.app_version}
+        if body.wifi_signal_dbm is not None:
+            updates["wifi_signal_dbm"] = body.wifi_signal_dbm
+        if body.available_storage_gb is not None:
+            updates["available_storage_gb"] = body.available_storage_gb
+        if body.screen_state is not None:
+            updates["screen_state"] = body.screen_state
+        if body.uptime_seconds is not None:
+            updates["uptime_seconds"] = str(body.uptime_seconds)
+        await runtime_state_store.hset(f"board:telemetry:{board_id}", mapping=updates)
     except Exception as e:
         logger.warning("Telemetry: failed %s", e)
 
@@ -527,7 +521,7 @@ async def _log_telemetry_to_db(
             stmt = select(BoardProfile).where(BoardProfile.user_id == board_id)
             bp = (await session.execute(stmt)).scalar_one_or_none()
             if bp:
-                bp.last_telemetry_at = datetime.now(timezone.utc)
+                bp.last_telemetry_at = datetime.now(UTC)
                 bp.app_version = app_version
                 if cpu_load_percent is not None:
                     bp.cpu_load_percent = cpu_load_percent
@@ -597,7 +591,7 @@ async def _log_update_to_db(
                 status=status,
                 stable_startups=stable_startups,
                 rollback_count=rollback_count,
-                recorded_at=datetime.now(timezone.utc),
+                recorded_at=datetime.now(UTC),
             )
             session.add(log)
             await session.commit()
@@ -648,7 +642,9 @@ async def get_hydration_version(current_user: UserProfile = Depends(role_checker
 
     version_info = await BoardHydrationService.get_hydration_version_info(room_id)
     if not version_info:
-        raise HTTPException(status_code=404, detail="No hydration version found. Call /hydration-package first.")
+        raise HTTPException(
+            status_code=404, detail="No hydration version found. Call /hydration-package first."
+        )
 
     return version_info
 
@@ -685,62 +681,264 @@ async def get_hydration_package(current_user: UserProfile = Depends(role_checker
         raise HTTPException(status_code=404, detail=str(e))
 
 
+async def _handle_pin_ignition(
+    pin: str,
+    board_id: str,
+    ignition_engine,
+    session_engine,
+):
+    """Handle the PIN-based ignition flow (same as OTP, just 6-digit PIN with TTL).
+
+    1. Identify faculty from PIN (fast lookup via pin_lookup_hash)
+    2. Get board's room from BoardProfile
+    3. Find current timetable slot (faculty + room + current day/time)
+    4. Internally run request_ignition (generates OTP + session)
+    5. Internally run verify_otp (activates session)
+    6. Return OtpResult (same shape as OTP flow)
+    """
+    from app.services.pin_service import pin_service
+
+    # Step 1: Identify faculty from PIN
+    faculty_id = await pin_service.find_faculty_by_pin(pin=pin, board_id=board_id)
+
+    # Step 2: Get board's room
+    from sqlalchemy import select
+
+    from app.core.database import get_session_factory
+    from app.models.board_profile import BoardProfile
+
+    factory = get_session_factory()
+    async with factory() as db:
+        bp_result = await db.execute(
+            select(BoardProfile)
+            .where(BoardProfile.user_id == board_id, BoardProfile.status == "active")
+            .limit(1)
+        )
+        board_profile = bp_result.scalar_one_or_none()
+
+    if not board_profile:
+        raise HTTPException(
+            status_code=403,
+            detail={
+                "error_code": "BOARD_NOT_REGISTERED",
+                "message": "This SmartBoard is not registered.",
+            },
+        )
+
+    classroom_id = board_profile.room_id
+    if not classroom_id:
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "error_code": "BOARD_NO_ROOM",
+                "message": "SmartBoard is not assigned to a room.",
+            },
+        )
+
+    # Step 3: Find current timetable slot for this faculty in this room
+    from app.api.v1.session import _get_ist_now_day_of_week, _get_ist_now_minutes
+
+    current_day = _get_ist_now_day_of_week()
+    current_minutes = _get_ist_now_minutes()
+
+    async with factory() as db:
+        from app.models.enrollment import TimetableSlot
+
+        slot_result = await db.execute(
+            select(TimetableSlot).where(
+                TimetableSlot.faculty_id == faculty_id,
+                TimetableSlot.room_id == classroom_id,
+                TimetableSlot.day_of_week == current_day,
+            )
+        )
+        slots = slot_result.scalars().all()
+
+    if not slots:
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "error_code": "NO_ACTIVE_SLOT",
+                "message": "No timetable slot found for this faculty in this room at this time.",
+            },
+        )
+
+    # Find the slot whose time window includes now
+    # Allow ±3 minute grace period for board clock drift
+    CLOCK_DRIFT_TOLERANCE_MINUTES = 3
+    matched_slot = None
+    for slot in slots:
+        start = slot.start_time
+        end = slot.end_time
+        start_min = start.hour * 60 + start.minute if hasattr(start, "hour") else 0
+        end_min = end.hour * 60 + end.minute if hasattr(end, "hour") else 0
+        if (start_min - CLOCK_DRIFT_TOLERANCE_MINUTES) <= current_minutes <= (
+            end_min + CLOCK_DRIFT_TOLERANCE_MINUTES
+        ):
+            matched_slot = slot
+            break
+
+    if not matched_slot:
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "error_code": "SLOT_TIME_MISMATCH",
+                "message": "No active timetable slot at this time.",
+            },
+        )
+
+    section_id = matched_slot.section_id
+    subject_id = matched_slot.course_code
+    slot_id = str(matched_slot.id)
+
+    if not (section_id and subject_id):
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "error_code": "SLOT_INCOMPLETE",
+                "message": "Timetable slot is missing section or subject.",
+            },
+        )
+
+    # Step 4: Internally run request_ignition (generates OTP + creates session)
+    ignition_handle = await ignition_engine.request_ignition(
+        smartboard_id=board_id,
+        faculty_id=faculty_id,
+        classroom_id=classroom_id,
+        section_id=section_id,
+        subject_id=subject_id,
+        slot_id=slot_id,
+    )
+
+    # Step 4.5: Wait for background task to create session in PG
+    # request_ignition fires _background_ignite which creates the session.
+    # verify_otp needs the session to exist in PG, so poll until it's ready.
+    import asyncio as _aio
+    for _attempt in range(10):
+        session_handle = await session_engine.get_session(ignition_handle.session_id)
+        if session_handle and session_handle.status in (SessionStatus.PREPARING, SessionStatus.IGNITING):
+            break
+        await _aio.sleep(0.1)
+
+    # Step 5: Internally run verify_otp (activates session, returns OtpResult)
+    otp_result = await ignition_engine.verify_otp(
+        otp=ignition_handle.otp,
+        board_id=board_id,
+        hardware_id=board_id,
+    )
+
+    return otp_result
+
+
 @router.post("/session/initiate")
 async def initiate_session(
     request: dict,
     current_user: UserProfile = Depends(role_checker(["board"])),
 ):
     """
-    Session OTP verification and ignition.
+    Session ignition via OTP or faculty PIN.
+
     Auth: Firebase ID Token (Bearer token). Same as mobile apps.
 
-    Body: { "otp": "123456" }
+    OTP flow (existing):  { "otp": "1234" }
+    PIN flow (new):       { "pin": "482917", "faculty_id": "...", "slot_id": "..." }
     """
-    from app.services.auth.ignition_service import IgnitionService
-    from app.services.session_service import SessionService
+    from app.services.ignition_engine import ignition_engine
+    from app.services.session_engine import session_engine
 
     board_id = current_user.board_id or current_user.id
 
-    try:
-        handshake_data = await IgnitionService.activate_session(
-            otp=request.get("otp", ""),
-            board_id=board_id,
-            hardware_id=board_id,
+    pin = request.get("pin")
+    otp = request.get("otp")
+
+    if not pin and not otp:
+        raise HTTPException(
+            status_code=400,
+            detail={
+                "error_code": "MISSING_CREDENTIAL",
+                "message": "Provide either 'otp' or 'pin' in the request body.",
+            },
         )
-        inner = handshake_data.get("data", {})
-        session_id = inner.get("session_id")
+
+    try:
+        # ── Session binding: close any existing active session on this board ──
+        # Atomic GETDEL: only one concurrent request will get the value,
+        # preventing the race where two PINs on the same board both see the
+        # old session and both try to close it.
+        try:
+            from app.core.redis import redis_client as _redis
+
+            if _redis:
+                old_data_raw = await _redis.getdel(f"board:session:{board_id}")
+                if old_data_raw:
+                    old_data = json.loads(old_data_raw)
+                    old_sid = old_data.get("session_id")
+                    if old_sid:
+                        logger.info(
+                            "Board %s has existing session %s — closing before new initiation",
+                            board_id, old_sid,
+                        )
+                        try:
+                            await session_engine.end_session(old_sid, force=True)
+                        except Exception as close_err:
+                            logger.warning("Failed to close old session %s: %s", old_sid, close_err)
+        except Exception:
+            pass  # Non-critical — proceed with new session
+
+        # ── PIN flow ──────────────────────────────────────────────────
+        if pin:
+            otp_result = await _handle_pin_ignition(
+                pin=pin,
+                board_id=board_id,
+                ignition_engine=ignition_engine,
+                session_engine=session_engine,
+            )
+        # ── OTP flow (existing) ───────────────────────────────────────
+        else:
+            otp_result = await ignition_engine.verify_otp(
+                otp=otp,
+                board_id=board_id,
+                hardware_id=board_id,
+            )
+
+        session_id = otp_result.session_id
 
         # Persist state transition via single authority
         version = 0
         try:
-            transition_result = await SessionService().transition(session_id, SessionStatus.ACTIVE)
-            version = transition_result["version"]
+            transition_result = await session_engine.transition(session_id, SessionStatus.ACTIVE)
+            version = transition_result.version
         except HTTPException as e:
             if e.status_code == 410:
-                # Session is ACTIVE in Redis but PG record not yet created
-                # (background task still running). Still return success —
-                # students can scan. PG record will be created momentarily.
                 logger.info(
                     "PG session record not found for %s (410) — returning success anyway",
                     session_id,
                 )
             else:
                 raise
-
-        inner["server_timestamp_ms"] = int(time.time() * 1000)
+        except Exception as e:
+            if "ACTIVE -> ACTIVE" in str(e):
+                logger.info("Session %s already ACTIVE — using current version", session_id)
+                try:
+                    current = await session_engine._repo.get_by_id(session_id)
+                    version = current.version if current else 0
+                except Exception:
+                    version = 0
+            else:
+                raise
 
         # Fetch student roster for the board's seat map
         roster = []
         try:
-            ctx = inner.get("context_ids", {})
-            section_id = ctx.get("section_id")
-            course_code = ctx.get("subject_id")
+            ctx = otp_result.context_ids if hasattr(otp_result, "context_ids") else {}
+            section_id = ctx.get("section_id") if ctx else None
+            course_code = ctx.get("subject_id") if ctx else None
             if section_id and course_code:
                 from sqlalchemy import select
+
                 from app.core.database import get_session_factory
-                from app.models.user import User
                 from app.models.enrollment import Enrollment
                 from app.models.student_profile import StudentProfile
+                from app.models.user import User
 
                 factory = get_session_factory()
                 async with factory() as db:
@@ -772,14 +970,16 @@ async def initiate_session(
             "state": SessionStatus.ACTIVE,
             "version": version,
             "server_time": datetime.now(UTC).isoformat(),
-            "access_token": inner.get("access_token"),
-            "websocket_url": inner.get("websocket_url"),
-            "websocket_protocol": inner.get("websocket_protocol", "v3.1"),
-            "course_name": inner.get("course_name"),
-            "faculty_name": inner.get("faculty_name"),
-            "roster_count": inner.get("roster_count", 0),
+            "access_token": otp_result.access_token,
+            "session_secret": otp_result.session_secret,
+            "websocket_url": otp_result.websocket_url,
+            "websocket_protocol": "v3.1",
+            "course_name": otp_result.course_name,
+            "faculty_name": otp_result.faculty_name,
+            "section_id": otp_result.context_ids.get("section_id", ""),
+            "roster_count": otp_result.roster_count,
             "roster": roster,
-            "context_ids": inner.get("context_ids"),
+            "context_ids": otp_result.context_ids,
         }
     except HTTPException:
         raise
@@ -798,7 +998,7 @@ async def sync_vault(
     Auth: Firebase ID Token (Bearer token). Same as mobile apps.
     """
     from app.services.board.board_mark_service import BoardMarkService
-    from app.services.session_service import SessionService
+    from app.services.session_engine import session_engine
 
     board_id = getattr(current_user, "board_id", None) or current_user.id
     present_ids = [
@@ -815,18 +1015,16 @@ async def sync_vault(
         )
         results = [{"student_id": sid, "status": "success"} for sid in present_ids]
     except Exception as e:
-        results = [
-            {"student_id": sid, "status": "failed", "error": str(e)} for sid in present_ids
-        ]
+        results = [{"student_id": sid, "status": "failed", "error": str(e)} for sid in present_ids]
 
     now = datetime.now(UTC)
     state_version = 0
     try:
-        session_obj = await SessionService().session_repo.get_by_id(request.session_id)
+        session_obj = await session_engine.get_session(request.session_id)
         if session_obj:
             state_version = getattr(session_obj, "version", 0)
-    except Exception:
-        pass
+    except Exception as e:
+        logger.warning("sync_vault session version lookup failed: %s", e)
 
     return {
         "session_id": request.session_id,
@@ -887,6 +1085,101 @@ async def submit_attendance(
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
+class AttendanceTapRequest(BaseModel):
+    """Single attendance tap via REST — reliable alternative to WebSocket."""
+    session_id: str
+    student_id: str
+    status: str = "present"  # "present" or "absent"
+
+
+@router.post("/session/attendance/tap")
+async def tap_attendance(
+    request: AttendanceTapRequest,
+    current_user: UserProfile = Depends(role_checker(["board"])),
+):
+    """
+    REST endpoint for individual student attendance tap.
+
+    This is the PRIMARY mechanism for marking attendance from SmartBoard.
+    Uses PostgreSQL with ON CONFLICT DO NOTHING for idempotency.
+    Broadcasts to faculty app via WebSocket for real-time updates.
+
+    Fallback: If this fails, the tap is queued locally and synced via
+    /session/attendance/offline-sync when connectivity returns.
+    """
+    from app.repositories.attendance_repository import AttendanceRepository
+    from app.repositories.session_repository import SessionRepository
+    from app.services.system.broadcast_helper import build_student_verified_payload
+    from app.services.system.websocket_manager import manager
+
+    board_id = getattr(current_user, "board_id", None) or current_user.id
+
+    # Validate session exists and is ACTIVE/IGNITING, or CLOSED within grace period
+    session = await SessionRepository().find_one(id=request.session_id)
+    if not session:
+        raise HTTPException(status_code=404, detail="Session not found")
+
+    is_active = session.status in ("active", "ACTIVE", "igniting", "IGNITING")
+    is_recently_closed = False
+    if not is_active and session.status in ("closed", "CLOSED") and session.ended_at:
+        from datetime import timedelta as _td
+        ended = session.ended_at
+        if ended.tzinfo is None:
+            ended = ended.replace(tzinfo=UTC)
+        grace_window = ended + _td(minutes=120)
+        if datetime.now(UTC) <= grace_window:
+            is_recently_closed = True
+
+    if not is_active and not is_recently_closed:
+        raise HTTPException(status_code=400, detail="Session is not active")
+
+    # Write attendance record (idempotent — ON CONFLICT DO NOTHING)
+    repo = AttendanceRepository()
+    try:
+        record_id = await repo.create_attendance_record_pg(
+            session_id=request.session_id,
+            student_id=request.student_id,
+            status=request.status,
+            confidence_score=1.0,
+            device_id=f"SMARTBOARD_{board_id}",
+        )
+    except Exception as e:
+        logger.error("REST tap failed for %s: %s", request.student_id, e)
+        raise HTTPException(status_code=500, detail="Failed to record attendance")
+
+    # Broadcast to faculty app for real-time update
+    try:
+        from app.repositories.user_repository import UserRepository
+
+        user = await UserRepository().get_by_id(request.student_id)
+        resolved_name = user.name if hasattr(user, "name") and user.name else request.student_id
+    except Exception:
+        resolved_name = request.student_id
+
+    try:
+        payload = build_student_verified_payload(
+            student_id=request.student_id,
+            student_name=resolved_name,
+            source="smartboard_tap",
+            status=request.status.upper() if isinstance(request.status, str) else "PRESENT",
+        )
+        await manager.broadcast_to_attendance(request.session_id, payload)
+    except Exception as e:
+        logger.warning("Broadcast failed for tap %s: %s", request.student_id, e)
+        # Broadcast failure is non-fatal — attendance is already saved
+
+    logger.debug("REST tap: student=%s session=%s status=%s record=%s",
+                 request.student_id, request.session_id, request.status, record_id)
+
+    return {
+        "status": "success",
+        "student_id": request.student_id,
+        "attendance_status": request.status,
+        "record_id": record_id,
+        "already_exists": record_id is None,  # True if ON CONFLICT DO NOTHING fired
+    }
+
+
 @router.post("/session/attendance/offline-sync")
 async def offline_sync_attendance(
     request: OfflineSyncRequest,
@@ -910,11 +1203,27 @@ async def offline_sync_attendance(
 
     board_id = request.board_id or getattr(current_user, "board_id", None) or current_user.id
 
-    # 1. Validate session exists and is ACTIVE
+    # 1. Validate session exists and is ACTIVE/IGNITING, or CLOSED within grace period
     session = await SessionRepository().find_one(id=request.session_id)
     if not session:
         raise HTTPException(status_code=404, detail="Session not found")
-    if session.status not in ("active", "ACTIVE"):
+
+    is_active = session.status in ("active", "ACTIVE", "igniting", "IGNITING")
+    is_recently_closed = False
+    if not is_active and session.status in ("closed", "CLOSED") and session.ended_at:
+        from datetime import timedelta as _td
+        ended = session.ended_at
+        if ended.tzinfo is None:
+            ended = ended.replace(tzinfo=UTC)
+        grace_window = ended + _td(minutes=120)
+        if datetime.now(UTC) <= grace_window:
+            is_recently_closed = True
+            logger.info(
+                "Offline sync: accepting submission for recently-closed session %s",
+                request.session_id,
+            )
+
+    if not is_active and not is_recently_closed:
         raise HTTPException(status_code=400, detail="Session is not active")
 
     repo = AttendanceRepository()
@@ -934,29 +1243,35 @@ async def offline_sync_attendance(
                 device_id=f"SMARTBOARD_OFFLINE_{board_id}",
             )
             if record_id:
-                results.append({
-                    "student_id": entry.student_id,
-                    "status": "synced",
-                    "server_status": entry.status,
-                })
+                results.append(
+                    {
+                        "student_id": entry.student_id,
+                        "status": "synced",
+                        "server_status": entry.status,
+                    }
+                )
                 if entry.status == "present":
                     synced_present += 1
                 else:
                     synced_absent += 1
             else:
                 # Record already existed (idempotent skip)
-                results.append({
-                    "student_id": entry.student_id,
-                    "status": "already_exists",
-                    "server_status": entry.status,
-                })
+                results.append(
+                    {
+                        "student_id": entry.student_id,
+                        "status": "already_exists",
+                        "server_status": entry.status,
+                    }
+                )
                 skipped += 1
         except Exception as e:
-            results.append({
-                "student_id": entry.student_id,
-                "status": "error",
-                "error": str(e),
-            })
+            results.append(
+                {
+                    "student_id": entry.student_id,
+                    "status": "error",
+                    "error": str(e),
+                }
+            )
 
     # 3. Broadcast events for synced students (so faculty phone updates)
     try:
@@ -966,16 +1281,15 @@ async def offline_sync_attendance(
         )
         from app.services.system.websocket_manager import manager
 
-        synced_ids = [
-            r["student_id"] for r in results if r["status"] == "synced"
-        ]
+        synced_ids = [r["student_id"] for r in results if r["status"] == "synced"]
         for sid in synced_ids:
             try:
                 from app.repositories.user_repository import UserRepository
 
                 user = await UserRepository().get_by_id(sid)
                 name = user.name if user and hasattr(user, "name") else sid
-            except Exception:
+            except Exception as e:
+                logger.warning("offline_sync name resolution failed for %s: %s", sid, e)
                 name = sid
 
             payload = build_student_verified_payload(
@@ -1025,10 +1339,16 @@ async def terminate_session(
     End an active session from the SmartBoard.
     Auth: Firebase ID Token (Bearer token). Same as mobile apps.
     """
-    from app.services.session_service import SessionService
+    from app.services.session_engine import session_engine
 
     try:
-        return await SessionService().end_session(request.session_id)
+        result = await session_engine.end_session(request.session_id)
+        return {
+            "session_id": result.id,
+            "status": result.status,
+            "version": result.version,
+            "ended_at": result.ended_at.isoformat() if result.ended_at else None,
+        }
     except HTTPException:
         raise
     except Exception as e:
@@ -1047,10 +1367,10 @@ async def get_session_present_students(
 
     Auth: Firebase ID Token (Bearer token). Same as mobile apps.
     """
-    from app.models.attendance_session import AttendanceRecord
     from sqlalchemy import select
 
     from app.core.database import get_session_factory
+    from app.models.attendance_session import AttendanceRecord
 
     factory = get_session_factory()
     async with factory() as db:
@@ -1116,25 +1436,14 @@ async def create_ws_ticket(
     ticket_data = json.dumps(
         {
             "user_id": current_user.id,
+            "board_id": current_user.board_id or current_user.id,
             "role": "board",
             "session_id": body.session_id or "",
         }
     )
 
     try:
-        if _redis_module.redis_client:
-            await _redis_module.redis_client.setex(f"ws_ticket:{ticket}", 120, ticket_data)
-        else:
-            logger.warning("Redis unavailable — cannot store WS ticket")
-            raise HTTPException(
-                status_code=503,
-                detail={
-                    "error": "service_unavailable",
-                    "message": "Ticket service unavailable. Try again.",
-                },
-            )
-    except HTTPException:
-        raise
+        await runtime_state_store.set_raw(f"ws_ticket:{ticket}", ticket_data, ttl=120)
     except Exception as e:
         logger.warning("Redis error for WS ticket: %s", e)
         raise HTTPException(
@@ -1207,22 +1516,71 @@ async def get_board_active_session(
 ):
     """Return the currently active session for this board, if any.
 
-    The server stores board:session:{board_id} in Redis when a session
-    is activated on this board. TTL is 2 hours.
+    Checks Redis first (fast path). If Redis is empty (e.g. after server
+    restart), falls back to PostgreSQL by querying for any active session
+    linked to this board_id. Re-populates Redis so subsequent calls are fast.
     """
     board_id = getattr(current_user, "board_id", None) or current_user.id
+
+    # Fast path: check Redis
     try:
-        if _redis_module.redis_client:
-            raw = await _redis_module.redis_client.get(f"board:session:{board_id}")
-            if raw:
-                data = json.loads(raw.decode() if isinstance(raw, bytes) else raw)
-                return {
-                    "active": True,
-                    "session_id": data["session_id"],
-                    "status": data.get("status", "active"),
-                }
+        data = await runtime_state_store.get(f"board:session:{board_id}")
+        if data:
+            result = {
+                "active": True,
+                "session_id": data["session_id"],
+                "status": data.get("status", "active"),
+            }
+            # Include extra fields if available (set during activation)
+            for key in ("section_id", "course_code", "faculty_id", "room_id", "slot_id"):
+                if key in data:
+                    result[key] = data[key]
+            return result
     except Exception as e:
         logger.warning("Failed to check active session for board=%s: %s", board_id, e)
+
+    # Slow path: Redis empty — check PostgreSQL for active session on this board
+    try:
+        from sqlalchemy import select as _sel
+
+        from app.core.database import get_session_factory as _gf
+        from app.models.attendance_session import AttendanceSession as AttendanceSessionModel
+
+        _factory = _gf()
+        async with _factory() as _db:
+            result = await _db.execute(
+                _sel(AttendanceSessionModel).where(
+                    AttendanceSessionModel.board_id == board_id,
+                    AttendanceSessionModel.status.in_(["active", "ACTIVE", "igniting", "IGNITING"]),
+                )
+            )
+            session = result.scalar_one_or_none()
+            if session:
+                # Re-populate Redis so next call is fast
+                try:
+                    await runtime_state_store.set(
+                        f"board:session:{board_id}",
+                        {"session_id": session.id, "status": session.status},
+                    )
+                except Exception:
+                    pass
+                logger.info(
+                    "Board %s: recovered active session %s from PostgreSQL after Redis miss",
+                    board_id,
+                    session.id,
+                )
+                return {
+                    "active": True,
+                    "session_id": session.id,
+                    "status": session.status,
+                    "section_id": session.section_id,
+                    "course_code": session.course_code,
+                    "faculty_id": session.faculty_id,
+                    "room_id": session.room_id,
+                    "slot_id": session.slot_id,
+                }
+    except Exception as e:
+        logger.warning("PG fallback failed for board=%s: %s", board_id, e)
 
     return {"active": False, "session_id": None, "status": None}
 
@@ -1236,40 +1594,33 @@ async def get_board_session_resources(
     Looks up the session from Redis, then returns all active resources
     linked to the session's section.
     """
+    from app.core.database import get_session_factory
     from app.models.attendance_session import AttendanceSession
     from app.models.resource import Resource
     from app.services.resource_service import get_resources_for_sections
-    from app.core.database import get_session_factory
 
     board_id = getattr(current_user, "board_id", None) or current_user.id
     try:
-        if _redis_module.redis_client:
-            raw = await _redis_module.redis_client.get(f"board:session:{board_id}")
-            if not raw:
-                return {"active": False, "resources": []}
-            data = json.loads(raw.decode() if isinstance(raw, bytes) else raw)
-            session_id = data.get("session_id")
-            if not session_id:
-                return {"active": False, "resources": []}
+        data = await runtime_state_store.get(f"board:session:{board_id}")
+        if not data:
+            return {"active": False, "resources": []}
+        session_id = data.get("session_id")
+        if not session_id:
+            return {"active": False, "resources": []}
 
-            factory = get_session_factory()
-            async with factory() as session:
-                stmt = select(AttendanceSession).where(
-                    AttendanceSession.id == session_id,
-                )
-                result = await session.execute(stmt)
-                attn_session = result.scalar_one_or_none()
-                if not attn_session:
-                    return {"active": False, "resources": []}
+        # Use SessionEngine to get session details
+        from app.services.session_engine import session_engine
 
-                section_id = getattr(attn_session, "section_id", None)
-                if not section_id:
-                    return {"active": False, "resources": []}
+        session_handle = await session_engine.get_session(session_id)
+        if not session_handle:
+            return {"active": False, "resources": []}
 
-                resources = await get_resources_for_sections([section_id])
-                return {"active": True, "resources": resources}
+        section_id = session_handle.section_id
+        if not section_id:
+            return {"active": False, "resources": []}
 
-        return {"active": False, "resources": []}
+        resources = await get_resources_for_sections([section_id])
+        return {"active": True, "resources": resources}
 
     except Exception as exc:
         logger.exception("Failed to fetch board session resources: %s", exc)
@@ -1295,7 +1646,10 @@ async def get_latest_release():
     if not manifest:
         raise HTTPException(status_code=404, detail="No releases available")
 
-    base_url = os.environ.get("SERVER_PUBLIC_URL", settings.WS_BASE_URL.replace("wss://", "https://").replace("ws://", "http://"))
+    base_url = os.environ.get(
+        "SERVER_PUBLIC_URL",
+        settings.WS_BASE_URL.replace("wss://", "https://").replace("ws://", "http://"),
+    )
 
     # Derive tag from minimum_version
     minimum_version = manifest.get("minimum_version", "0.0.0")
@@ -1314,7 +1668,11 @@ async def get_latest_release():
     for search_dir in search_dirs:
         if os.path.exists(search_dir):
             installers = sorted(
-                [f for f in os.listdir(search_dir) if f.endswith(".exe") and f.startswith("IntelliAttendSmartBoard-")],
+                [
+                    f
+                    for f in os.listdir(search_dir)
+                    if f.endswith(".exe") and f.startswith("IntelliAttendSmartBoard-")
+                ],
                 key=lambda f: os.path.getmtime(os.path.join(search_dir, f)),
                 reverse=True,
             )
@@ -1367,7 +1725,11 @@ async def download_latest_installer():
     for search_dir in search_dirs:
         if os.path.exists(search_dir):
             installer_files = sorted(
-                [f for f in os.listdir(search_dir) if f.endswith(".exe") and f.startswith("IntelliAttendSmartBoard-")],
+                [
+                    f
+                    for f in os.listdir(search_dir)
+                    if f.endswith(".exe") and f.startswith("IntelliAttendSmartBoard-")
+                ],
                 key=lambda f: os.path.getmtime(os.path.join(search_dir, f)),
                 reverse=True,
             )

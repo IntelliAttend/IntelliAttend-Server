@@ -1,0 +1,251 @@
+"""
+WhatsApp API — manage group mappings and send attendance reports.
+"""
+
+import logging
+
+from fastapi import APIRouter, Depends, HTTPException, status
+from pydantic import BaseModel
+from sqlalchemy import select
+
+from app.core.config import settings
+from app.core.database import get_session_factory
+from app.core.security import get_current_user, role_checker
+from app.models.whatsapp_group_mapping import WhatsAppGroupMapping
+from app.schemas.auth_schema import UserProfile
+
+logger = logging.getLogger(__name__)
+router = APIRouter()
+
+
+# ── Schemas ──────────────────────────────────────────────────────────
+
+
+class GroupMappingCreate(BaseModel):
+    course_code: str
+    section_id: str
+    group_jid: str
+    group_name: str | None = None
+    institution_id: str | None = None
+
+
+class GroupMappingUpdate(BaseModel):
+    group_jid: str | None = None
+    group_name: str | None = None
+    enabled: bool | None = None
+
+
+class GroupMappingResponse(BaseModel):
+    id: int
+    institution_id: str | None
+    course_code: str
+    section_id: str
+    group_jid: str
+    group_name: str | None
+    enabled: bool
+
+    class Config:
+        from_attributes = True
+
+
+class SendReportRequest(BaseModel):
+    course_code: str
+    section_id: str
+    room_id: str
+    total_students: int
+    present_count: int
+    absent_count: int
+    absent_names: list[str] | None = None
+    date_str: str | None = None
+
+
+# ── Endpoints ────────────────────────────────────────────────────────
+
+
+@router.get("/whatsapp/status")
+async def whatsapp_status(
+    current_user: UserProfile = Depends(role_checker(["admin", "super_admin"])),
+):
+    """Check OpenWA connection status."""
+    import httpx
+
+    if not settings.OPENWA_ENABLED:
+        return {"enabled": False, "message": "WhatsApp integration is disabled."}
+
+    try:
+        url = f"{settings.OPENWA_API_URL.rstrip('/')}/api/sessions/{settings.OPENWA_SESSION_ID}"
+        async with httpx.AsyncClient(timeout=5) as client:
+            resp = await client.get(url, headers={"X-API-Key": settings.OPENWA_API_KEY})
+            resp.raise_for_status()
+            data = resp.json()
+            return {
+                "enabled": True,
+                "session_status": data.get("status", "unknown"),
+                "message": "OpenWA connected.",
+            }
+    except Exception as exc:
+        return {
+            "enabled": True,
+            "session_status": "error",
+            "message": f"OpenWA unreachable: {exc}",
+        }
+
+
+@router.get("/whatsapp/groups", response_model=list[GroupMappingResponse])
+async def list_group_mappings(
+    current_user: UserProfile = Depends(role_checker(["admin", "super_admin"])),
+):
+    """List all WhatsApp group mappings."""
+    factory = get_session_factory()
+    async with factory() as db:
+        result = await db.execute(
+            select(WhatsAppGroupMapping).order_by(
+                WhatsAppGroupMapping.course_code, WhatsAppGroupMapping.section_id
+            )
+        )
+        return [GroupMappingResponse.model_validate(m) for m in result.scalars().all()]
+
+
+@router.post("/whatsapp/groups", response_model=GroupMappingResponse, status_code=201)
+async def create_group_mapping(
+    body: GroupMappingCreate,
+    current_user: UserProfile = Depends(role_checker(["admin", "super_admin"])),
+):
+    """Create a new WhatsApp group mapping (course+section → group JID)."""
+    factory = get_session_factory()
+    async with factory() as db:
+        # Check for duplicate
+        existing = await db.execute(
+            select(WhatsAppGroupMapping).where(
+                WhatsAppGroupMapping.course_code == body.course_code,
+                WhatsAppGroupMapping.section_id == body.section_id,
+            )
+        )
+        if existing.scalar_one_or_none():
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Mapping already exists for this course+section.",
+            )
+
+        mapping = WhatsAppGroupMapping(
+            course_code=body.course_code,
+            section_id=body.section_id,
+            group_jid=body.group_jid,
+            group_name=body.group_name,
+            institution_id=body.institution_id,
+        )
+        db.add(mapping)
+        await db.commit()
+        await db.refresh(mapping)
+        return GroupMappingResponse.model_validate(mapping)
+
+
+@router.put("/whatsapp/groups/{mapping_id}", response_model=GroupMappingResponse)
+async def update_group_mapping(
+    mapping_id: int,
+    body: GroupMappingUpdate,
+    current_user: UserProfile = Depends(role_checker(["admin", "super_admin"])),
+):
+    """Update a WhatsApp group mapping."""
+    factory = get_session_factory()
+    async with factory() as db:
+        result = await db.execute(
+            select(WhatsAppGroupMapping).where(WhatsAppGroupMapping.id == mapping_id)
+        )
+        mapping = result.scalar_one_or_none()
+        if not mapping:
+            raise HTTPException(status_code=404, detail="Mapping not found.")
+
+        if body.group_jid is not None:
+            mapping.group_jid = body.group_jid
+        if body.group_name is not None:
+            mapping.group_name = body.group_name
+        if body.enabled is not None:
+            mapping.enabled = body.enabled
+
+        from datetime import UTC, datetime
+
+        mapping.updated_at = datetime.now(UTC).replace(tzinfo=None)
+        await db.commit()
+        await db.refresh(mapping)
+        return GroupMappingResponse.model_validate(mapping)
+
+
+@router.delete("/whatsapp/groups/{mapping_id}")
+async def delete_group_mapping(
+    mapping_id: int,
+    current_user: UserProfile = Depends(role_checker(["admin", "super_admin"])),
+):
+    """Delete a WhatsApp group mapping."""
+    factory = get_session_factory()
+    async with factory() as db:
+        result = await db.execute(
+            select(WhatsAppGroupMapping).where(WhatsAppGroupMapping.id == mapping_id)
+        )
+        mapping = result.scalar_one_or_none()
+        if not mapping:
+            raise HTTPException(status_code=404, detail="Mapping not found.")
+        await db.delete(mapping)
+        await db.commit()
+        return {"message": "Mapping deleted."}
+
+
+@router.post("/whatsapp/send-report")
+async def send_attendance_report(
+    body: SendReportRequest,
+    current_user: UserProfile = Depends(role_checker(["faculty", "admin", "super_admin"])),
+):
+    """Send an attendance report to the WhatsApp group mapped to a course+section."""
+    from app.services.whatsapp_service import send_attendance_report
+
+    factory = get_session_factory()
+    async with factory() as db:
+        result = await db.execute(
+            select(WhatsAppGroupMapping).where(
+                WhatsAppGroupMapping.course_code == body.course_code,
+                WhatsAppGroupMapping.section_id == body.section_id,
+                WhatsAppGroupMapping.enabled == True,
+            )
+        )
+        mapping = result.scalar_one_or_none()
+        if not mapping:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="No WhatsApp group mapped for this course+section.",
+            )
+
+    # Fetch course name
+    course_name = body.course_code
+    try:
+        from app.models.department import Course
+
+        async with factory() as db:
+            course_result = await db.execute(
+                select(Course).where(Course.code == body.course_code)
+            )
+            course = course_result.scalar_one_or_none()
+            if course:
+                course_name = course.name
+    except Exception:
+        pass
+
+    response = await send_attendance_report(
+        group_jid=mapping.group_jid,
+        course_code=body.course_code,
+        course_name=course_name,
+        section_id=body.section_id,
+        room_id=body.room_id,
+        total_students=body.total_students,
+        present_count=body.present_count,
+        absent_count=body.absent_count,
+        absent_names=body.absent_names,
+        date_str=body.date_str,
+    )
+
+    if response is None:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="Failed to send WhatsApp message. Check OpenWA status.",
+        )
+
+    return {"message": "Attendance report sent.", "wa_response": response}

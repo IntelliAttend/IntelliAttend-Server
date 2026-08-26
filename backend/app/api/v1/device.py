@@ -1,15 +1,16 @@
 import logging
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
+from firebase_admin import auth as firebase_auth
 
-from app.core.limiter import get_ip_key, limiter
+from app.api.deps import get_authenticated_user
 from app.core.security import role_checker
+from app.repositories.user_repository import UserRepository
 from app.schemas.auth_schema import UserProfile
 from app.schemas.device_schema import (
     DeviceHeartbeatRequest,
     DeviceLoginResponse,
     DeviceRegisterCompleteRequest,
-    DeviceVerifyOTPRequest,
 )
 from app.services.admin.accountable_device_service import AccountableDeviceService
 
@@ -17,41 +18,72 @@ router = APIRouter()
 logger = logging.getLogger(__name__)
 
 
+async def _optional_board_auth(
+    request: Request,
+) -> UserProfile | None:
+    """Try Firebase board auth; return None if it fails (no header / bad token).
+
+    Used by /register/complete which works with or without Firebase auth —
+    the verification_token proves identity.
+    """
+    try:
+        auth_header = request.headers.get("authorization", "")
+        if not auth_header or not auth_header.startswith("Bearer "):
+            return None
+        id_token = auth_header[7:]
+        decoded = firebase_auth.verify_id_token(id_token)
+        uid = decoded.get("uid")
+        email = decoded.get("email")
+        if not uid:
+            return None
+
+        repo = UserRepository()
+        user = await repo.get_user_by_firebase_uid(uid)
+        if not user and email:
+            user = await repo.get_user_by_email(email)
+        if not user:
+            return None
+
+        return UserProfile(
+            id=user.id,
+            user_id=user.id,
+            name=user.name,
+            email=user.email,
+            role=user.role,
+            auth_status=user.auth_status or "pending",
+            firebase_uid=uid,
+            institution_id=user.institution_id,
+        )
+    except Exception:
+        return None
+
+
 @router.post("/register/login", response_model=DeviceLoginResponse)
-async def ignition_login(current_user: UserProfile = Depends(role_checker(["board"]))):
+async def ignition_login(
+    current_user: UserProfile = Depends(get_authenticated_user),
+):
     """
     Step 1: Ignition Login.
     SmartBoard authenticates with Firebase Auth directly (email + password),
     presents the Firebase ID Token in Authorization header.
-    Server verifies the token, checks registration status,
-    and triggers OTP to IT Admin if not registered.
+    Server verifies the token and checks registration status.
+
+    Uses get_authenticated_user (Tier 1) — no auth_status check, so
+    pending/deregistered boards can re-register.
     """
+    if current_user.role != "board":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail={
+                "error_code": "NOT_A_BOARD",
+                "message": "Only SmartBoard accounts can use this endpoint.",
+            },
+        )
+
     board_id = current_user.board_id or current_user.id
 
     board_data = {"board_id": board_id, "id": current_user.id}
     return await AccountableDeviceService.authenticate_board(board_data)
-
-
-@router.post("/register/verify")
-@limiter.limit("5/minute", key_func=get_ip_key)
-async def verify_board_otp(
-    request: Request,
-    otp_request: DeviceVerifyOTPRequest,
-):
-    """Phase 3 (A): OTP Verification. Rate-limited to 5 attempts/minute per IP."""
-    return await AccountableDeviceService.verify_registration_otp(otp_request)
-
-
-async def _optional_board_auth(
-    request: Request,
-) -> UserProfile | None:
-    """Try Firebase board auth; return None if it fails (no header / bad token)."""
-    from app.api.deps import get_authenticated_user
-
-    try:
-        return await get_authenticated_user(request)
-    except Exception:
-        return None
 
 
 @router.post("/register/complete")
@@ -64,13 +96,15 @@ async def complete_hardware_binding(
     Validates smart_board_id in body matches the board from the verification_token.
     Works with or without Firebase auth — the verification_token proves identity.
     """
+    firebase_uid = None
     if current_user:
         board_id = current_user.board_id or current_user.id
-        if request.smart_board_id != board_id:
+        if (request.smart_board_id or "").strip().upper() != (board_id or "").strip().upper():
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="Board ID in request body does not match authenticated board.",
             )
+        firebase_uid = current_user.firebase_uid
     else:
         board_id = request.smart_board_id
 
@@ -79,6 +113,7 @@ async def complete_hardware_binding(
         hardware_id=request.hardware_id,
         verification_token=request.verification_token,
         metadata=request.metadata,
+        firebase_uid=firebase_uid,
     )
 
 

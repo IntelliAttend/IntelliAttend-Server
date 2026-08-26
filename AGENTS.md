@@ -1,8 +1,10 @@
 # IntelliAttend School OS
 
-This is a **K-12 school attendance system** running on `school-dev` (development) and `school-main` (production) branches.
+This is a **K-12 school attendance system** running on `school-main` (production).
 Teachers mark attendance per period; SmartBoards display live status; parents receive notifications.
-Students do NOT use phones. The original college model (QR scanning, GPS, trust scoring) does not apply.
+Students do NOT use phones.
+
+**Flow:** Push to `school-main` → deploy triggers automatically. No PRs, no review gates.
 
 Key docs: `docs/school/FEATURE_COMPARISON.md`, `docs/product/PRODUCT_REQUIREMENTS_DOC.md`
 

@@ -25,6 +25,7 @@ Access Matrix:
 import json
 import logging
 from datetime import UTC, datetime
+from uuid import uuid4
 
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 
@@ -88,8 +89,8 @@ async def legacy_section_websocket(websocket: WebSocket, section_id: str):
     except Exception as e:
         try:
             await websocket.accept()
-        except Exception:
-            pass
+        except Exception as inner_e:
+            logger.warning("WS(legacy) failed to accept before close: %s", inner_e)
         await websocket.close(code=1008, reason=f"Auth failed: {str(e)}")
         logger.warning("WS(legacy) AUTH FAILED: %s", str(e))
         return
@@ -102,8 +103,8 @@ async def legacy_section_websocket(websocket: WebSocket, section_id: str):
                 await websocket.send_json({"type": "pong"})
             elif message.get("type") == "state_request":
                 await _send_current_session_state(websocket, section_id)
-    except WebSocketDisconnect:
-        logger.info("WS DISCONNECT: user=%s role=student mode=legacy", user_id)
+    except WebSocketDisconnect as e:
+        logger.info("WS DISCONNECT: user=%s role=student mode=legacy code=%d", user_id, e.code)
         manager.disconnect(websocket)
     except Exception as e:
         logger.error("WS(legacy) error for %s: %s", user_id, e)
@@ -129,7 +130,7 @@ async def unified_websocket(websocket: WebSocket):
             from app.core.redis import redis_client as ws_redis
 
             if ws_redis:
-                raw = await ws_redis.get(f"ws_ticket:{ticket}")
+                raw = await ws_redis.getdel(f"ws_ticket:{ticket}")
                 if raw:
                     ticket_data = json.loads(raw)
                     role = ticket_data.get("role", "board")
@@ -137,7 +138,6 @@ async def unified_websocket(websocket: WebSocket):
                     sess = ticket_data.get("session_id", "")
                     if sess:
                         query_session_id = sess
-                    await ws_redis.delete(f"ws_ticket:{ticket}")
                     logger.info("WS AUTH OK via ticket: user=%s role=%s", user_id, role)
                     # Ticket auth: set faculty_id for faculty role (Firebase path does this below)
                     if role == "faculty" and user_id:
@@ -367,8 +367,8 @@ async def unified_websocket(websocket: WebSocket):
             elif role in ("student", "smartboard", "board"):
                 logger.debug("WS: ignoring message type=%s from %s (read-only)", msg_type, role)
 
-    except WebSocketDisconnect:
-        logger.info("WS DISCONNECT: user=%s role=%s", user_id, role)
+    except WebSocketDisconnect as e:
+        logger.info("WS DISCONNECT: user=%s role=%s code=%d", user_id, role, e.code)
         manager.disconnect(websocket)
     except Exception as e:
         logger.error("WS error for %s: %s", user_id, e)
@@ -429,15 +429,13 @@ async def _resolve_faculty_session(faculty_id: str) -> str | None:
 async def _send_current_session_state(websocket: WebSocket, section_id: str) -> None:
     """Reply to a student's state_request with the current session state."""
     try:
-        from app.core.redis import redis_client
+        from app.services.runtime_state_store import runtime_state_store
 
-        if redis_client:
-            session_state = await redis_client.get(f"session:state:{section_id}")
-            if session_state:
-                payload = json.loads(session_state)
-                payload["event"] = "STATE_RECOVERED"
-                await websocket.send_json(payload)
-                return
+        session_state = await runtime_state_store.get(f"session:state:{section_id}")
+        if session_state:
+            session_state["event"] = "STATE_RECOVERED"
+            await websocket.send_json(session_state)
+            return
     except Exception:
         logger.debug("Redis state lookup failed for section %s", section_id)
 
@@ -447,9 +445,10 @@ async def _send_current_session_state(websocket: WebSocket, section_id: str) -> 
 async def _send_faculty_sync(websocket: WebSocket, session_id: str) -> None:
     """Send initial attendance sync to a faculty client."""
     try:
+        from sqlalchemy import select
+
         from app.core.database import get_session_factory
         from app.models.attendance_session import AttendanceRecord
-        from sqlalchemy import select
 
         factory = get_session_factory()
         async with factory() as db:
@@ -461,14 +460,13 @@ async def _send_faculty_sync(websocket: WebSocket, session_id: str) -> None:
 
         total_students = 0
         try:
-            from app.core.redis import redis_client
+            from app.services.runtime_state_store import runtime_state_store
 
-            if redis_client:
-                cached = await redis_client.hget(f"session:{session_id}", "expected_count")
-                if cached:
-                    total_students = int(cached)
-        except Exception:
-            pass
+            cached = await runtime_state_store.get(f"session:{session_id}")
+            if cached and "expected_count" in cached:
+                total_students = int(cached["expected_count"])
+        except Exception as e:
+            logger.warning("Failed to get expected count for session %s: %s", session_id, e)
 
         present_students = []
         for r in present_records:
@@ -502,12 +500,13 @@ async def _send_faculty_sync(websocket: WebSocket, session_id: str) -> None:
         logger.warning("Faculty sync failed for session %s: %s", session_id, e)
 
 
-async def _send_board_sync(websocket: WebSocket, session_id: str) -> None:
+async def _send_board_sync(websocket: WebSocket, session_id: str, board_id: str | None = None) -> None:
     """Send full state sync to a SmartBoard client."""
     try:
+        from sqlalchemy import select
+
         from app.core.database import get_session_factory
         from app.models.attendance_session import AttendanceRecord
-        from sqlalchemy import select
 
         factory = get_session_factory()
         async with factory() as db:
@@ -519,14 +518,13 @@ async def _send_board_sync(websocket: WebSocket, session_id: str) -> None:
 
         total_students = 0
         try:
-            from app.core.redis import redis_client
+            from app.services.runtime_state_store import runtime_state_store
 
-            if redis_client:
-                cached = await redis_client.hget(f"session:{session_id}", "expected_count")
-                if cached:
-                    total_students = int(cached)
-        except Exception:
-            pass
+            cached = await runtime_state_store.get(f"session:{session_id}")
+            if cached and "expected_count" in cached:
+                total_students = int(cached["expected_count"])
+        except Exception as e:
+            logger.warning("Failed to get expected count for session %s: %s", session_id, e)
 
         present_students = []
         for r in present_records:
@@ -556,6 +554,19 @@ async def _send_board_sync(websocket: WebSocket, session_id: str) -> None:
             state=state,
             version=version,
         )
+
+        # Include the current board event sequence so the client can detect gaps.
+        if board_id:
+            try:
+                from app.core.redis import redis_client
+
+                if redis_client:
+                    board_seq_raw = await redis_client.get(f"ws:seq:{board_id}")
+                    if board_seq_raw:
+                        sync_payload["event_seq"] = int(board_seq_raw)
+            except Exception:
+                pass
+
         await websocket.send_json(sync_payload)
         logger.info(
             "full_state_sync sent to board for session %s (%d present) state=%s v=%d",
@@ -587,7 +598,7 @@ async def board_websocket(websocket: WebSocket, board_id: str):
             logger.warning("BOARD WS AUTH FAILED: board=%s Redis unavailable", board_id)
             return
 
-        raw = await ws_redis.get(f"ws_ticket:{ticket}")
+        raw = await ws_redis.getdel(f"ws_ticket:{ticket}")
         if not raw:
             await websocket.accept()
             await websocket.close(code=1008, reason="Invalid or expired ticket")
@@ -597,9 +608,8 @@ async def board_websocket(websocket: WebSocket, board_id: str):
         ticket_data = json.loads(raw)
         role = ticket_data.get("role", "board")
         user_id = ticket_data.get("user_id", "")
+        ticket_board_id = ticket_data.get("board_id", "")
         session_id = ticket_data.get("session_id", "")
-
-        await ws_redis.delete(f"ws_ticket:{ticket}")
 
         if role not in ("board", "smartboard"):
             await websocket.accept()
@@ -607,16 +617,27 @@ async def board_websocket(websocket: WebSocket, board_id: str):
             logger.warning("BOARD WS AUTH FAILED: board=%s role=%s", board_id, role)
             return
 
+        # Validate that URL board_id matches ticket board_id (prevents cross-board subscription)
+        effective_board_id = ticket_board_id or user_id
+        if effective_board_id and effective_board_id != board_id:
+            await websocket.accept()
+            await websocket.close(code=1008, reason="Board ID mismatch")
+            logger.warning("BOARD WS AUTH FAILED: board=%s ticket_board_id=%s user_id=%s mismatch", board_id, ticket_board_id, user_id)
+            return
+
         logger.info("BOARD WS AUTH OK: board=%s user=%s role=%s", board_id, user_id, role)
 
         await manager.connect(websocket)
         manager.join_room(websocket, f"board:{board_id}")
 
-        # Track board presence in Redis
+        # Track board presence in Redis with a unique connection token so
+        # the finally block only deletes THIS connection's key (not a newer
+        # connection's key from a reconnect race).
+        _presence_token = uuid4().hex[:12]
+        presence_key = f"presence:board:{board_id}"
         try:
-            presence_key = f"presence:board:{board_id}"
             presence_data = json.dumps(
-                {"board_id": board_id, "session_id": session_id or "", "role": role}
+                {"board_id": board_id, "session_id": session_id or "", "role": role, "token": _presence_token}
             )
             await ws_redis.setex(presence_key, 300, presence_data)
         except Exception as e:
@@ -630,7 +651,7 @@ async def board_websocket(websocket: WebSocket, board_id: str):
                 board_id,
                 session_id,
             )
-            await _send_board_sync(websocket, session_id)
+            await _send_board_sync(websocket, session_id, board_id=board_id)
             # Broadcast board_online to faculty room
             try:
                 from app.repositories.session_repository import SessionRepository
@@ -665,7 +686,7 @@ async def board_websocket(websocket: WebSocket, board_id: str):
                         logger.info(
                             "BOARD WS AUTO-JOINED: board=%s attendance:%s", board_id, session_id
                         )
-                        await _send_board_sync(websocket, session_id)
+                        await _send_board_sync(websocket, session_id, board_id=board_id)
             except Exception as e:
                 logger.warning("BOARD WS auto-join failed for board=%s: %s", board_id, e)
 
@@ -687,8 +708,8 @@ async def board_websocket(websocket: WebSocket, board_id: str):
                     try:
                         presence_key = f"presence:board:{board_id}"
                         await ws_redis.expire(presence_key, 300)
-                    except Exception:
-                        pass
+                    except Exception as e:
+                        logger.warning("BOARD WS presence TTL refresh failed: %s", e)
 
                 elif msg_type == "attendance_submit":
                     sess_id = session_id or message.get("session_id")
@@ -705,8 +726,8 @@ async def board_websocket(websocket: WebSocket, board_id: str):
                 elif msg_type == "UPDATE_VERIFIED":
                     await _handle_update_verified(websocket, message, board_id)
 
-        except WebSocketDisconnect:
-            logger.info("BOARD WS DISCONNECTED: board=%s", board_id)
+        except WebSocketDisconnect as e:
+            logger.info("BOARD WS DISCONNECTED: board=%s code=%d", board_id, e.code)
             # Broadcast board_offline to faculty room
             if session_id:
                 try:
@@ -731,14 +752,24 @@ async def board_websocket(websocket: WebSocket, board_id: str):
             logger.warning("BOARD WS ERROR: board=%s %s", board_id, e)
         finally:
             manager.disconnect(websocket)
+            # Only remove presence key if this connection still owns it.
+            # A newer connection may have overwritten it with a different token.
+            try:
+                raw_presence = await ws_redis.get(presence_key)
+                if raw_presence:
+                    pdata = json.loads(raw_presence.decode() if isinstance(raw_presence, bytes) else raw_presence)
+                    if pdata.get("token") == _presence_token:
+                        await ws_redis.delete(presence_key)
+            except Exception:
+                pass
 
     except Exception as e:
         logger.error("BOARD WS AUTH FAILED: board=%s error=%s", board_id, e)
         try:
             await websocket.accept()
             await websocket.close(code=1008, reason=f"Auth error: {str(e)}")
-        except Exception:
-            pass
+        except Exception as inner_e:
+            logger.warning("BOARD WS failed to accept before close: %s", inner_e)
 
 
 async def _handle_attendance_submit(
@@ -1000,10 +1031,11 @@ async def _handle_update_verified(
     authenticated_board_id: str | None,
 ) -> None:
     """Persist and fan out SmartBoard first-boot update verification."""
+    from sqlalchemy import select
+
     from app.core.database import get_session_factory
     from app.models.board_profile import BoardProfile
     from app.models.board_update_log import BoardUpdateLog
-    from sqlalchemy import select
 
     board_id = authenticated_board_id or message.get("board_id")
     current_version = str(
@@ -1096,7 +1128,7 @@ async def session_websocket(websocket: WebSocket, session_id: str):
             logger.warning("SESSION WS AUTH FAILED: Redis unavailable session=%s", session_id)
             return
 
-        raw = await ws_redis.get(f"ws_ticket:{ticket}")
+        raw = await ws_redis.getdel(f"ws_ticket:{ticket}")
         if not raw:
             await websocket.accept()
             await websocket.close(code=1008, reason="Invalid or expired ticket")
@@ -1106,8 +1138,6 @@ async def session_websocket(websocket: WebSocket, session_id: str):
         ticket_data = json.loads(raw)
         role = ticket_data.get("role", "board")
         user_id = ticket_data.get("user_id", "")
-
-        await ws_redis.delete(f"ws_ticket:{ticket}")
 
         if role not in ("board", "smartboard", "faculty"):
             await websocket.accept()
@@ -1143,8 +1173,8 @@ async def session_websocket(websocket: WebSocket, session_id: str):
                 elif msg_type == "attendance_tap":
                     await _handle_attendance_tap(websocket, message, session_id)
 
-        except WebSocketDisconnect:
-            logger.info("SESSION WS DISCONNECTED: session=%s", session_id)
+        except WebSocketDisconnect as e:
+            logger.info("SESSION WS DISCONNECTED: session=%s code=%d", session_id, e.code)
         except Exception as e:
             logger.warning("SESSION WS ERROR: session=%s %s", session_id, e)
         finally:
@@ -1155,5 +1185,5 @@ async def session_websocket(websocket: WebSocket, session_id: str):
         try:
             await websocket.accept()
             await websocket.close(code=1008, reason=f"Auth error: {str(e)}")
-        except Exception:
-            pass
+        except Exception as inner_e:
+            logger.warning("SESSION WS failed to accept before close: %s", inner_e)

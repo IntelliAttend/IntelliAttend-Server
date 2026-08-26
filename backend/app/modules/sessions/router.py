@@ -35,3 +35,17 @@ async def list_active_sessions(
     ),
 ):
     return await SessionService.list_active_sessions()
+
+
+@router.get("/{session_id}")
+async def get_session_detail(
+    session_id: str,
+    ctx: ClearanceContext = Depends(
+        verify_clearance_axis(
+            required_axis=["academic", "infra", "security"],
+            required_scopes=["sessions:read"],
+            min_clearance=1,
+        )
+    ),
+):
+    return await SessionService.get_session_detail(session_id)

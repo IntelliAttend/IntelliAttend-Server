@@ -136,7 +136,7 @@ class StudentService:
                         select(AttendanceSession)
                         .where(
                             AttendanceSession.section_id == section_id,
-                            AttendanceSession.status == "active",
+                            AttendanceSession.status == "ACTIVE",
                         )
                         .order_by(AttendanceSession.created_at.desc())
                         .limit(1)

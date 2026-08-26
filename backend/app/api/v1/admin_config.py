@@ -7,8 +7,8 @@ from pydantic import BaseModel
 from app.core.security import role_checker
 from app.schemas.auth_schema import UserProfile
 from app.schemas.board_config_schema import (
-    BoardConfigSetFlagsRequest,
     BoardConfigForceUpdateRequest,
+    BoardConfigSetFlagsRequest,
     BoardVersionInfo,
 )
 from app.services.board.board_config_service import BoardConfigService

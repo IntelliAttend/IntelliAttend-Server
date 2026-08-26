@@ -1,6 +1,6 @@
 import logging
 import uuid
-from datetime import datetime, timezone
+from datetime import UTC, datetime, timezone
 
 from sqlalchemy import func, select
 
@@ -67,7 +67,7 @@ class RoomService:
                 raise ValueError("ROOM_EXISTS")
 
             room_id = _generate_room_id(data["building"], data["room_number"])
-            now = datetime.now(timezone.utc).replace(tzinfo=None)
+            now = datetime.now(UTC).replace(tzinfo=None)
             room = Room(
                 id=room_id,
                 institution_id=data.get("institution_id"),
@@ -108,7 +108,7 @@ class RoomService:
             for key, value in data.items():
                 if value is not None and hasattr(room, key):
                     setattr(room, key, value)
-            room.updated_at = datetime.now(timezone.utc).replace(tzinfo=None)
+            room.updated_at = datetime.now(UTC).replace(tzinfo=None)
             await session.commit()
 
     @staticmethod
@@ -136,13 +136,13 @@ class RoomService:
                 raise ValueError("ROOM_HAS_ACTIVE_SESSIONS")
 
             room.status = "archived"
-            room.updated_at = datetime.now(timezone.utc).replace(tzinfo=None)
+            room.updated_at = datetime.now(UTC).replace(tzinfo=None)
             await session.commit()
 
     @staticmethod
     async def get_room_detail(room_id: str) -> dict | None:
-        from app.models.board_profile import BoardProfile
         from app.models.attendance_session import AttendanceSession
+        from app.models.board_profile import BoardProfile
 
         factory = get_session_factory()
         async with factory() as session:
@@ -195,5 +195,5 @@ class RoomService:
             room.latitude = lat
             room.longitude = lng
             room.geofence_radius = radius
-            room.updated_at = datetime.now(timezone.utc).replace(tzinfo=None)
+            room.updated_at = datetime.now(UTC).replace(tzinfo=None)
             await session.commit()

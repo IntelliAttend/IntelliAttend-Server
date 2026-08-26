@@ -20,19 +20,27 @@ class Settings(BaseSettings):
     JWT_REFRESH_EXPIRES_IN: int = 604800
 
     # Firebase
-    GOOGLE_APPLICATION_CREDENTIALS: Optional[str] = "serviceAccountKey.json"
+    GOOGLE_APPLICATION_CREDENTIALS: str | None = "serviceAccountKey.json"
     FIREBASE_PROJECT_ID: str = ""
+    # Firebase Web API key for Identity Toolkit REST calls (credential self-tests).
+    # Not a secret — shipped in every SmartBoard client. Also aliased as
+    # FIREBASE_API_KEY in the running container for backward compatibility.
+    FIREBASE_WEB_API_KEY: str = ""
 
     # Logging & Observability
     LOG_LEVEL: str = "INFO"
     OTEL_ENABLED: bool = False
 
     # CORS
-    CORS_ORIGINS: List[str] = ["http://localhost:5173", "http://localhost:3000"]
+    CORS_ORIGINS: list[str] = ["http://localhost:5173", "http://localhost:3000"]
 
     # OTP & Registration
     OTP_LENGTH: int = 6
     OTP_EXPIRY_SECONDS: int = 300
+
+    # Faculty PIN
+    FACULTY_PIN_LENGTH: int = 6
+    FACULTY_PIN_TTL_HOURS: int = 72
 
     # Attendance & QR (Handshake Engine)
     QR_SECRET_KEY: str = ""
@@ -80,8 +88,8 @@ class Settings(BaseSettings):
 
     # SMTP
     SMTP_HOST: str = ""
-    SMTP_USER: Optional[str] = None
-    SMTP_PASSWORD: Optional[str] = None
+    SMTP_USER: str | None = None
+    SMTP_PASSWORD: str | None = None
     SMTP_PORT: int = 587
 
     # R2 Cloud Object Storage
@@ -96,6 +104,12 @@ class Settings(BaseSettings):
     CLAMAV_PORT: int = 3310
     CLAMAV_TIMEOUT_SECONDS: int = 30
 
+    # WhatsApp (OpenWA Gateway)
+    OPENWA_ENABLED: bool = False
+    OPENWA_API_URL: str = "http://localhost:2785"
+    OPENWA_API_KEY: str = ""
+    OPENWA_SESSION_ID: str = "intelliattend"
+
     # WebSocket
     WS_BASE_URL: str = "ws://localhost:8000"
     WS_RECONNECT_DELAY_SECONDS: int = 3
@@ -105,17 +119,17 @@ class Settings(BaseSettings):
 
     # Metrics
     METRICS_SYSTEM_INTERVAL_SECONDS: int = 60
-    METRICS_AUTH_TOKEN: Optional[str] = None
-    METRICS_ALLOWED_IPS: Optional[str] = None
+    METRICS_AUTH_TOKEN: str | None = None
+    METRICS_ALLOWED_IPS: str | None = None
 
     # Cost & Quota Controls
     LEGACY_FALLBACK_ENABLED: bool = False
 
     # Error Tracking (GlitchTip / Sentry-compatible)
-    GLITCHTIP_DSN: Optional[str] = None
+    GLITCHTIP_DSN: str | None = None
 
     # Distributed Tracing (OTLP-compatible backend e.g. Jaeger, SigNoz)
-    OTLP_ENDPOINT: Optional[str] = None
+    OTLP_ENDPOINT: str | None = None
 
     @field_validator("JWT_SECRET", "QR_SECRET_KEY")
     @classmethod

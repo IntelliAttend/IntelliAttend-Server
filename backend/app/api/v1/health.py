@@ -2,6 +2,7 @@ import logging
 import os
 import time
 from datetime import UTC, datetime
+from pathlib import Path
 
 import psutil
 from fastapi import APIRouter, Response, status
@@ -20,11 +21,12 @@ async def _check_redis() -> str:
     """Check Redis connectivity."""
     try:
         from app.core.redis import get_redis
+
         redis = await get_redis()
         if redis and await redis.ping():
             return "ready"
-    except Exception:
-        pass
+    except Exception as e:
+        logger.warning("Redis health check failed: %s", e)
     return "down"
 
 
@@ -176,7 +178,9 @@ async def auth_health(response: Response):
         checks["error"] = str(e)
 
     return {
-        "status": "ok" if checks["firebase_initialized"] and checks["credentials_loaded"] else "not_ready",
+        "status": "ok"
+        if checks["firebase_initialized"] and checks["credentials_loaded"]
+        else "not_ready",
         "checks": checks,
         "timestamp": datetime.now(UTC).isoformat(),
     }
@@ -197,11 +201,13 @@ async def deploy_health(response: Response):
     creds_path = checks["firebase_credentials_path"]
     if creds_path:
         import pathlib
+
         checks["firebase_credentials_exist"] = pathlib.Path(creds_path).exists()
 
     # Check if updates directory is writable
     try:
         import tempfile
+
         test_path = Path("updates/.health_check_test")
         test_path.parent.mkdir(exist_ok=True)
         test_path.write_text("ok")
@@ -210,12 +216,14 @@ async def deploy_health(response: Response):
     except Exception:
         checks["filesystem_writable"] = False
 
-    all_ok = all([
-        checks["deploy_key_set"],
-        checks["firebase_credentials_exist"],
-        checks["database_url_set"],
-        checks["filesystem_writable"],
-    ])
+    all_ok = all(
+        [
+            checks["deploy_key_set"],
+            checks["firebase_credentials_exist"],
+            checks["database_url_set"],
+            checks["filesystem_writable"],
+        ]
+    )
 
     if not all_ok:
         response.status_code = status.HTTP_503_SERVICE_UNAVAILABLE
@@ -235,5 +243,3 @@ def root():
         "docs": "/docs",
         "health": "/health",
     }
-
-

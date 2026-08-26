@@ -3,7 +3,7 @@ Session Repository - Handles all session-related database operations
 """
 
 import logging
-from datetime import datetime, timezone
+from datetime import UTC, datetime, timezone
 from typing import Any
 
 from app.core.constants import SessionStatus
@@ -84,7 +84,7 @@ class SessionRepository(BaseRepository):
             stmt = (
                 sa_update(AttendanceSession)
                 .where(AttendanceSession.id == session_id)
-                .values(status=SessionStatus.CLOSED, ended_at=datetime.now(timezone.utc))
+                .values(status=SessionStatus.CLOSED, ended_at=datetime.now(UTC))
             )
             await session.execute(stmt)
             await session.commit()
@@ -117,11 +117,140 @@ class SessionRepository(BaseRepository):
                     text(
                         "enrollments.section_id = (SELECT section_id FROM attendance_sessions WHERE id = :sid)"
                     ),
+                    text(
+                        "enrollments.course_code = (SELECT course_code FROM attendance_sessions WHERE id = :sid)"
+                    ),
                     text("enrollments.status = 'active'"),
                 )
             )
             result = await session.execute(stmt, {"sid": session_id})
             return result.scalar() or 0
+
+    async def find_by_otp_hash(self, otp_hash: str, status: str) -> AttendanceSession | None:
+        """Find a session by OTP hash and status. Used as PostgreSQL fallback when Redis is unavailable."""
+        from sqlalchemy import select
+
+        async with self.session_factory() as session:
+            stmt = (
+                select(AttendanceSession)
+                .where(
+                    AttendanceSession.otp_hash == otp_hash,
+                    AttendanceSession.status == status,
+                )
+                .order_by(AttendanceSession.created_at.desc())
+                .limit(1)
+            )
+            result = await session.execute(stmt)
+            return result.scalar_one_or_none()
+
+    async def create_or_reopen(self, data: dict[str, Any]) -> AttendanceSession:
+        """Create a new session, or reopen a CLOSED one with the same ID.
+
+        Deterministic session IDs mean re-starting the same slot on the same day
+        produces the same ID. If a previous session is CLOSED, reset it to PREPARING
+        instead of failing with a unique constraint violation.
+        """
+        from sqlalchemy import select
+        from sqlalchemy import update as sa_update
+
+        session_id = data["id"]
+        async with self.session_factory() as db:
+            # Try to find existing session
+            existing = (
+                await db.execute(
+                    select(AttendanceSession).where(AttendanceSession.id == session_id)
+                )
+            ).scalar_one_or_none()
+
+            if existing:
+                if existing.status == SessionStatus.CLOSED:
+                    # Reopen: reset to PREPARING with fresh metadata
+                    now = datetime.now(UTC).replace(tzinfo=None)
+                    await db.execute(
+                        sa_update(AttendanceSession)
+                        .where(AttendanceSession.id == session_id)
+                        .values(
+                            status=SessionStatus.PREPARING,
+                            version=1,
+                            created_at=now,
+                            started_at=now,
+                            ended_at=None,
+                            submitted_at=None,
+                            otp_hash=data.get("otp_hash"),
+                            faculty_id=data.get("faculty_id", existing.faculty_id),
+                            section_id=data.get("section_id", existing.section_id),
+                            course_code=data.get("course_code", existing.course_code),
+                            room_id=data.get("room_id", existing.room_id),
+                            slot_id=data.get("slot_id", existing.slot_id),
+                        )
+                    )
+                    await db.commit()
+                    refreshed = (
+                        await db.execute(
+                            select(AttendanceSession).where(
+                                AttendanceSession.id == session_id
+                            )
+                        )
+                    ).scalar_one_or_none()
+                    logger.info("Session %s reopened from CLOSED → PREPARING", session_id)
+                    return refreshed
+                elif existing.status in (SessionStatus.ACTIVE, SessionStatus.IGNITING):
+                    # Session is ACTIVE/IGNITING — reset to PREPARING for new OTP
+                    now = datetime.now(UTC).replace(tzinfo=None)
+                    await db.execute(
+                        sa_update(AttendanceSession)
+                        .where(AttendanceSession.id == session_id)
+                        .values(
+                            status=SessionStatus.PREPARING,
+                            version=existing.version + 1,
+                            created_at=now,
+                            started_at=now,
+                            ended_at=None,
+                            submitted_at=None,
+                            otp_hash=data.get("otp_hash"),
+                            faculty_id=data.get("faculty_id", existing.faculty_id),
+                            section_id=data.get("section_id", existing.section_id),
+                            course_code=data.get("course_code", existing.course_code),
+                            room_id=data.get("room_id", existing.room_id),
+                            slot_id=data.get("slot_id", existing.slot_id),
+                        )
+                    )
+                    await db.commit()
+                    refreshed = (
+                        await db.execute(
+                            select(AttendanceSession).where(
+                                AttendanceSession.id == session_id
+                            )
+                        )
+                    ).scalar_one_or_none()
+                    logger.info(
+                        "Session %s reset from %s → PREPARING for new OTP",
+                        session_id,
+                        existing.status,
+                    )
+                    return refreshed
+                else:
+                    # Session exists in other state (IDLE, PREPARING, PAUSED) — return as-is
+                    logger.info(
+                        "Session %s already exists (status=%s) — returning existing",
+                        session_id,
+                        existing.status,
+                    )
+                    return existing
+
+            # No existing session — create new
+            session = AttendanceSession(**data)
+            db.add(session)
+            await db.commit()
+            await db.refresh(session)
+            logger.info(
+                "SessionManager: created session %s (faculty=%s, section=%s, status=%s)",
+                session_id,
+                data.get("faculty_id"),
+                data.get("section_id"),
+                SessionStatus.PREPARING,
+            )
+            return session
 
 
 class ActiveSessionRepository(BaseRepository):
@@ -139,5 +268,5 @@ class ActiveSessionRepository(BaseRepository):
 
     async def expire_session(self, session_id: str) -> None:
         await self.update(
-            session_id, {"status": SessionStatus.CLOSED, "endedAt": datetime.now(timezone.utc)}
+            session_id, {"status": SessionStatus.CLOSED, "endedAt": datetime.now(UTC)}
         )

@@ -1,12 +1,12 @@
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 
 from app.core.rbac.clearance import ClearanceContext, verify_clearance_axis
-from app.modules.allocation.service import AllocationService
 from app.modules.allocation.schemas import (
     AllocationBulkCreate,
     AllocationCreate,
     AllocationUpdate,
 )
+from app.modules.allocation.service import AllocationService
 
 router = APIRouter(prefix="/v2/admin/allocations", tags=["Admin: Allocations"])
 

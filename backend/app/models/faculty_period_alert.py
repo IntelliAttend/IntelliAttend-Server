@@ -1,4 +1,4 @@
-from datetime import datetime, timezone
+from datetime import UTC, datetime, timezone
 
 from sqlalchemy import (
     JSON,
@@ -38,7 +38,7 @@ class FacultyPeriodAlert(Base):
     sent_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         nullable=False,
-        default=lambda: datetime.now(timezone.utc),
+        default=lambda: datetime.now(UTC),
     )
     delivery_status: Mapped[str] = mapped_column(String(20), nullable=False, default="sent")
     error_message: Mapped[str] = mapped_column(Text, nullable=True)
@@ -49,7 +49,7 @@ class FacultyPeriodAlert(Base):
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         nullable=False,
-        default=lambda: datetime.now(timezone.utc),
+        default=lambda: datetime.now(UTC),
     )
 
     timetable_slot = relationship("TimetableSlot")

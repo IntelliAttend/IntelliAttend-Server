@@ -1,0 +1,259 @@
+"""
+BoardManager — SmartBoard edge computer management.
+
+Owns:
+  - Board binding, identity verification, presence, hydration, offline sync
+  - Board presence tracking (heartbeat TTL)
+  - Stale board detection and session termination
+"""
+
+import json
+import logging
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from typing import Any
+
+from app.core import redis as redis_core
+
+logger = logging.getLogger(__name__)
+
+STALE_THRESHOLD_SECONDS = 2100  # 35 minutes
+
+
+@dataclass
+class HydrationData:
+    """Board hydration payload for local caching."""
+
+    board_id: str
+    session_id: str
+    roster: list[dict]
+    timetable: dict | None
+    geofence: dict | None
+    expected_count: int
+
+
+@dataclass
+class AttendanceMark:
+    """Individual attendance mark from offline sync."""
+
+    student_id: str
+    status: str
+    timestamp: str
+
+
+@dataclass
+class SyncResult:
+    """Result of offline mark sync."""
+
+    accepted: int
+    rejected: int
+    session_id: str
+
+
+class BoardRuntime:
+    """Manages SmartBoard edge computers."""
+
+    async def verify_board(self, board_id: str, session_id: str) -> bool:
+        """Verify board is bound to the session's classroom."""
+        from app.services.runtime_state_store import runtime_state_store
+
+        bound_session = await runtime_state_store.get_board_binding(board_id)
+        return bound_session == session_id
+
+    async def get_board_session(self, board_id: str) -> str | None:
+        """Get the session_id a board is currently bound to."""
+        from app.services.runtime_state_store import runtime_state_store
+
+        return await runtime_state_store.get_board_binding(board_id)
+
+    async def update_presence(self, board_id: str, session_id: str) -> None:
+        """Update board heartbeat timestamp in Redis."""
+        r = redis_core.redis_client
+        if not r:
+            return
+        try:
+            await r.set(
+                f"presence:board:{board_id}",
+                json.dumps(
+                    {
+                        "board_id": board_id,
+                        "session_id": session_id,
+                        "timestamp": datetime.now(UTC).isoformat(),
+                    }
+                ),
+                ex=300,
+            )
+        except Exception as e:
+            logger.warning("BoardRuntime.update_presence failed for %s: %s", board_id, e)
+
+    async def check_stale_boards(self) -> list[str]:
+        """Return board_ids with heartbeats older than 35 minutes.
+
+        Called by TaskSupervisor every 30 minutes.
+        """
+        from sqlalchemy import func, select
+
+        from app.core.database import get_session_factory
+        from app.models.board_heartbeat import BoardHeartbeat
+        from app.services.session_engine import session_engine
+
+        stale_ids = []
+        try:
+            factory = get_session_factory()
+            async with factory() as session:
+                latest_per_board = (
+                    select(
+                        BoardHeartbeat.board_id,
+                        func.max(BoardHeartbeat.last_heartbeat_at).label("last_hb"),
+                    )
+                    .group_by(BoardHeartbeat.board_id)
+                    .subquery()
+                )
+                q = select(BoardHeartbeat).join(
+                    latest_per_board,
+                    (BoardHeartbeat.board_id == latest_per_board.c.board_id)
+                    & (BoardHeartbeat.last_heartbeat_at == latest_per_board.c.last_hb),
+                )
+                rows = (await session.execute(q)).scalars().all()
+
+            now = datetime.now(UTC)
+            for hb in rows:
+                age = (now - hb.last_heartbeat_at).total_seconds()
+                if age > STALE_THRESHOLD_SECONDS:
+                    stale_ids.append(hb.board_id)
+
+            if stale_ids:
+                from app.services.runtime_state_store import runtime_state_store
+
+                for bid in stale_ids:
+                    try:
+                        sid = await runtime_state_store.get_board_binding(bid)
+                        if sid:
+                            await session_engine.end_session(sid, force=True)
+                            logger.warning(
+                                "BoardManager: stale board=%s auto-terminated session=%s (no heartbeat %ds)",
+                                bid,
+                                sid,
+                                STALE_THRESHOLD_SECONDS,
+                            )
+                    except Exception as inner_e:
+                        logger.error(
+                            "BoardManager: failed to terminate session for stale board=%s: %s",
+                            bid,
+                            inner_e,
+                        )
+        except Exception as e:
+            logger.error("BoardRuntime.check_stale_boards failed: %s", e)
+
+        return stale_ids
+
+    async def hydrate_board(self, board_id: str, session_id: str) -> HydrationData:
+        """Fetch board's roster, timetable, geofence for local caching."""
+        roster = []
+        timetable = None
+        geofence = None
+        expected_count = 0
+
+        try:
+            from sqlalchemy import func, select
+
+            from app.core.database import get_session_factory
+            from app.models.attendance_session import AttendanceSession
+            from app.models.enrollment import Enrollment
+
+            factory = get_session_factory()
+            async with factory() as db:
+                # Get session
+                session_result = await db.execute(
+                    select(AttendanceSession).where(AttendanceSession.id == session_id)
+                )
+                session = session_result.scalar_one_or_none()
+                if not session:
+                    return HydrationData(
+                        board_id=board_id,
+                        session_id=session_id,
+                        roster=[],
+                        timetable=None,
+                        geofence=None,
+                        expected_count=0,
+                    )
+
+                # Get roster
+                roster_result = await db.execute(
+                    select(Enrollment.student_id).where(
+                        Enrollment.section_id == session.section_id,
+                        Enrollment.status == "active",
+                    )
+                )
+                student_ids = [row[0] for row in roster_result.all()]
+                expected_count = len(student_ids)
+
+                # Resolve student names
+                from app.repositories.user_repository import UserRepository
+
+                user_repo = UserRepository()
+                for sid in student_ids:
+                    try:
+                        user = await user_repo.get_by_id(sid)
+                        name = user.name if hasattr(user, "name") and user.name else sid
+                        roster.append({"student_id": sid, "student_name": name})
+                    except Exception:
+                        roster.append({"student_id": sid, "student_name": sid})
+
+        except Exception as e:
+            logger.warning("BoardRuntime.hydrate_board failed for %s: %s", board_id, e)
+
+        return HydrationData(
+            board_id=board_id,
+            session_id=session_id,
+            roster=roster,
+            timetable=timetable,
+            geofence=geofence,
+            expected_count=expected_count,
+        )
+
+    async def bind_board_to_session(self, board_id: str, session_id: str) -> None:
+        """Write board:session:{board_id} → {session_id} in Redis."""
+        from app.services.runtime_state_store import runtime_state_store
+
+        await runtime_state_store.set_board_binding(board_id, session_id)
+
+    async def unbind_board(self, board_id: str) -> None:
+        """Remove board:session binding from Redis."""
+        from app.services.runtime_state_store import runtime_state_store
+
+        await runtime_state_store.remove_board_binding(board_id)
+
+    async def sync_pending_marks(self, board_id: str, marks: list[AttendanceMark]) -> SyncResult:
+        """Accept offline marks from board, write to PostgreSQL."""
+        from app.repositories.attendance_repository import AttendanceRepository
+
+        session_id = await self.get_board_session(board_id)
+        if not session_id:
+            return SyncResult(accepted=0, rejected=len(marks), session_id="")
+
+        repo = AttendanceRepository()
+        accepted = 0
+        rejected = 0
+
+        for mark in marks:
+            try:
+                await repo.create_attendance_record_pg(
+                    session_id=session_id,
+                    student_id=mark.student_id,
+                    status=mark.status,
+                    confidence_score=1.0,
+                    device_id=f"SMARTBOARD_{board_id}",
+                )
+                accepted += 1
+            except Exception as e:
+                logger.warning(
+                    "BoardRuntime.sync_pending_marks failed for %s: %s", mark.student_id, e
+                )
+                rejected += 1
+
+        return SyncResult(accepted=accepted, rejected=rejected, session_id=session_id)
+
+
+# Module-level singleton
+board_runtime = BoardRuntime()

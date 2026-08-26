@@ -1,6 +1,6 @@
 import logging
 import uuid
-from datetime import datetime, timezone
+from datetime import UTC, datetime, timezone
 
 from fastapi import APIRouter, Depends
 from sqlalchemy import select
@@ -26,7 +26,7 @@ async def register_device_token(
     current_user: UserProfile = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    now = datetime.now(timezone.utc).replace(tzinfo=None)
+    now = datetime.now(UTC).replace(tzinfo=None)
 
     result = await db.execute(select(DeviceToken).where(DeviceToken.token == req.token))
     existing = result.scalar_one_or_none()

@@ -1,5 +1,7 @@
 import logging
+
 from sqlalchemy import select
+
 from app.core.database import get_session_factory
 from app.models.department import Department
 

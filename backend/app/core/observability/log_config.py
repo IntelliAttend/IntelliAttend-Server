@@ -101,8 +101,8 @@ def setup_logging():
 async def log_request_middleware(request, call_next):
     url = str(request.url)
     method = request.method
-    client_ip = request.client.host if request.client else "unknown"
-    user_agent = request.headers.get("user-agent", "unknown")
+    _client_ip = request.client.host if request.client else "unknown"
+    _user_agent = request.headers.get("user-agent", "unknown")
 
     trace_id = request.headers.get("X-Trace-ID", str(uuid.uuid4()))
     token = request_trace_id.set(trace_id)

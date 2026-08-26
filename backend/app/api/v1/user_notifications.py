@@ -1,5 +1,5 @@
 import logging
-from datetime import datetime, timezone
+from datetime import UTC, datetime, timezone
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
@@ -39,7 +39,7 @@ async def _update_delivery_tracking(
     action: str,
     db_session: AsyncSession,
 ):
-    now = datetime.now(timezone.utc).replace(tzinfo=None)
+    now = datetime.now(UTC).replace(tzinfo=None)
 
     stmt = select(NotificationDelivery).where(
         NotificationDelivery.notification_id == notification_id,
@@ -104,7 +104,7 @@ async def create_notification(
     return {
         "id": notif_id,
         "status": "ACTIVE",
-        "created_at": datetime.now(timezone.utc).isoformat(),
+        "created_at": datetime.now(UTC).isoformat(),
     }
 
 
@@ -239,7 +239,7 @@ async def update_notification_status(
     stmt = (
         update(NotificationMaster)
         .where(NotificationMaster.id == notification_id)
-        .values(status=new_status, updated_at=datetime.now(timezone.utc).replace(tzinfo=None))
+        .values(status=new_status, updated_at=datetime.now(UTC).replace(tzinfo=None))
     )
     await db_session.execute(stmt)
     await db_session.commit()
@@ -299,7 +299,7 @@ async def mark_read(
     db_session: AsyncSession = Depends(get_db),
     current_user: UserProfile = Depends(get_current_user),
 ) -> dict[str, str]:
-    now = datetime.now(timezone.utc).replace(tzinfo=None)
+    now = datetime.now(UTC).replace(tzinfo=None)
     stmt = select(StoredNotification).where(
         StoredNotification.id == notification_id,
         StoredNotification.user_id == current_user.id,
@@ -327,7 +327,7 @@ async def acknowledge_notification(
     db_session: AsyncSession = Depends(get_db),
     current_user: UserProfile = Depends(get_current_user),
 ) -> dict[str, str]:
-    now = datetime.now(timezone.utc).replace(tzinfo=None)
+    now = datetime.now(UTC).replace(tzinfo=None)
     stmt = select(StoredNotification).where(
         StoredNotification.id == notification_id,
         StoredNotification.user_id == current_user.id,
@@ -355,7 +355,7 @@ async def dismiss_notification(
     db_session: AsyncSession = Depends(get_db),
     current_user: UserProfile = Depends(get_current_user),
 ) -> dict[str, str]:
-    now = datetime.now(timezone.utc).replace(tzinfo=None)
+    now = datetime.now(UTC).replace(tzinfo=None)
     stmt = select(StoredNotification).where(
         StoredNotification.id == notification_id,
         StoredNotification.user_id == current_user.id,

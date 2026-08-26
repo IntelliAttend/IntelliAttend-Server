@@ -10,8 +10,8 @@ from functools import partial
 from firebase_admin import messaging
 from firebase_admin.exceptions import FirebaseError
 
+from app.core import redis as redis_core
 from app.core.database import get_session_factory
-from app.core.redis import redis_client
 from app.models.device_token import DeviceToken
 from app.services.common.hydration_base import invalidate_hydration_cache
 
@@ -101,7 +101,7 @@ class NotificationService:
     @staticmethod
     async def _publish_redis_invalidation(user_id: str, action: str, target: str) -> None:
         """Publish cache invalidation event to Redis pub/sub."""
-        if not redis_client:
+        if not redis_core.redis_client:
             return
         try:
             payload = json.dumps(
@@ -112,7 +112,7 @@ class NotificationService:
                     "type": "INVALIDATE_HYDRATION_CACHE",
                 }
             )
-            await redis_client.publish(INVALIDATION_CHANNEL, payload)
+            await redis_core.redis_client.publish(INVALIDATION_CHANNEL, payload)
             await invalidate_hydration_cache(
                 "faculty"
                 if "@" in user_id and user_id.split("@")[0].startswith("fac")

@@ -3,6 +3,7 @@ Attendance Repository - Handles all attendance-related database operations
 """
 
 import logging
+from datetime import UTC
 from typing import Any
 
 from sqlalchemy import select
@@ -96,7 +97,7 @@ class AttendanceRepository(BaseRepository[AttendanceRecord]):
         from datetime import datetime, timezone
 
         async with self.session_factory() as session:
-            now = datetime.now(timezone.utc).replace(tzinfo=None)
+            now = datetime.now(UTC).replace(tzinfo=None)
 
             stmt = (
                 pg_insert(AttendanceRecord)
@@ -111,10 +112,20 @@ class AttendanceRepository(BaseRepository[AttendanceRecord]):
                     scanned_at=now,
                     created_at=now,
                 )
-                .on_conflict_do_nothing()
-            )  # Idempotency: if (session_id, student_id) already exists, skip
+                .on_conflict_do_update(
+                    index_elements=["session_id", "student_id"],
+                    set_={
+                        "status": status,
+                        "confidence_score": confidence_score,
+                        "device_id": device_id,
+                        "ip_address": ip_address,
+                        "user_agent": user_agent,
+                        "scanned_at": now,
+                    },
+                )
+            )  # Upsert: update status if (session_id, student_id) already exists
 
-            result = await session.execute(stmt)
+            await session.execute(stmt)
             await session.commit()
 
             # Fetch the record to return the ID

@@ -11,7 +11,7 @@ so both faculty and SmartBoard clients stay in sync.
 """
 
 import logging
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 logger = logging.getLogger(__name__)
@@ -51,15 +51,31 @@ class BoardMarkService:
         from app.repositories.attendance_repository import AttendanceRepository
         from app.repositories.session_repository import SessionRepository
 
-        # 1. Validate session exists and is ACTIVE
+        # 1. Validate session exists and is ACTIVE/IGNITING, or CLOSED within grace period
         session = await SessionRepository().find_one(id=session_id)
         if not session:
             raise ValueError("SESSION_NOT_FOUND")
-        if session.status not in ("active", "ACTIVE"):
+
+        is_active = session.status in ("active", "ACTIVE", "igniting", "IGNITING")
+        is_recently_closed = False
+        if not is_active and session.status in ("closed", "CLOSED") and session.ended_at:
+            now = datetime.now(UTC)
+            ended = session.ended_at
+            if ended.tzinfo is None:
+                ended = ended.replace(tzinfo=UTC)
+            grace_window = ended + timedelta(minutes=120)
+            if now <= grace_window:
+                is_recently_closed = True
+                logger.info(
+                    "BoardMark: accepting submission for recently-closed session %s "
+                    "(ended %s, grace until %s)",
+                    session_id, ended.isoformat(), grace_window.isoformat(),
+                )
+
+        if not is_active and not is_recently_closed:
             raise ValueError("SESSION_INACTIVE")
 
         repo = AttendanceRepository()
-        now = datetime.now(UTC)
         marked_present = 0
         marked_absent = 0
 
@@ -168,8 +184,8 @@ class BoardMarkService:
                         resolved_names[sid] = user.name if hasattr(user, "name") else sid
                 except Exception:
                     resolved_names[sid] = sid
-        except Exception:
-            pass
+        except Exception as e:
+            logger.warning("Failed to resolve student names for broadcast: %s", e)
 
         # Broadcast student_verified for each present student
         for sid in present_student_ids:
@@ -185,7 +201,6 @@ class BoardMarkService:
 
         # Broadcast attendance_updated with final counts
         try:
-            total = marked_present + marked_absent
             count_payload = build_count_update_payload(
                 present=marked_present,
                 absent=marked_absent,

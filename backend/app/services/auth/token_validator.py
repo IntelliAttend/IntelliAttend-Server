@@ -90,8 +90,9 @@ class TokenValidator:
 
         # Fallback to PostgreSQL (Slow Path)
         try:
-            from app.core.database import get_session_factory
             from sqlalchemy import select
+
+            from app.core.database import get_session_factory
             from app.models.attendance_session import AttendanceSession
 
             factory = get_session_factory()

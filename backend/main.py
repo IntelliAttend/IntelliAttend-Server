@@ -53,166 +53,124 @@ logger = logging.getLogger(__name__)
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """
-    Lifecycle events for FastAPI app
+    Lifecycle events for FastAPI app — v2 architecture.
+    All background tasks managed by TaskSupervisor with proper shutdown.
     """
-    # Startup
+    # ── Startup ──
     logger.info("Starting IntelliAttend API Server")
     logger.info("Database: PostgreSQL")
 
-    # Initialize Firebase Admin SDK
     initialize_firebase()
-
-    # Initialize PostgreSQL
     await init_db()
-
-    # Initialize Redis
     await init_redis()
 
-    # Get WebSocket manager and start heartbeat + backplane listener
-    from app.services.system.websocket_manager import manager
+    # Wire v2 services
+    from app.services.attendance_engine import attendance_engine
+    from app.services.board_runtime import board_runtime
+    from app.services.ignition_engine import ignition_engine
+    from app.services.realtime_gateway import realtime_gateway
+    from app.services.runtime_state_store import runtime_state_store
+    from app.services.runtime_supervisor import supervisor
+    from app.services.session_engine import session_engine
 
-    heartbeat_task = asyncio.create_task(manager.heartbeat())
-    await manager.start_backplane_listener()
+    app.state.runtime_state = runtime_state_store
+    app.state.session_manager = session_engine
+    app.state.otp_service = ignition_engine
+    app.state.board_manager = board_runtime
+    app.state.attendance_service = attendance_engine
+    app.state.realtime = realtime_gateway
 
-    # Start system metrics sampling
+    # System metrics sampler
     async def sample_system_metrics():
         while True:
             try:
+                from app.services.system.websocket_manager import manager
+
                 update_system_stats()
                 set_active_websockets(len(manager.active_sockets), len(manager.rooms))
             except Exception as e:
-                logger.error(f"Error in system metrics loop: {e}")
+                logger.error("Error in system metrics loop: %s", e)
             await asyncio.sleep(settings.METRICS_SYSTEM_INTERVAL_SECONDS)
 
-    metrics_task = asyncio.create_task(sample_system_metrics())
+    # Register background tasks with supervisor
+    supervisor.register("heartbeat", realtime_gateway.heartbeat_loop, owner="RealtimeGateway")
+    supervisor.register("backplane", realtime_gateway.start_backplane, owner="RealtimeGateway")
+    supervisor.register(
+        "session_expiry", session_engine.expire_stale_sessions, interval=300, owner="SessionEngine"
+    )
+    supervisor.register(
+        "stale_board_monitor", board_runtime.check_stale_boards, interval=1800, owner="BoardRuntime"
+    )
 
-    # Start Resource Hydration Loop (8:30 AM IST daily)
-    from app.services.cron.resource_hydration import resource_hydration_loop
+    # Period alert scanner
+    try:
+        from app.services.notification.period_alert_service import PeriodAlertService
 
-    hydration_task = asyncio.create_task(resource_hydration_loop())
+        supervisor.register(
+            "period_alert",
+            PeriodAlertService.run_periodic_check,
+            interval=60,
+            owner="NotificationService",
+        )
+    except Exception as e:
+        logger.warning("Period alert service not available: %s", e)
 
-    # Start Timetable Warming Loop (7:00 AM IST daily)
-    async def timetable_warming_loop():
-        while True:
-            try:
-                now = datetime.now(ZoneInfo("Asia/Kolkata"))
-                target = now.replace(hour=7, minute=0, second=0, microsecond=0)
-                if target <= now:
-                    target += timedelta(days=1)
-                wait_seconds = (target - now).total_seconds()
-                logger.info("Timetable warming next run at %s (in %.0f seconds)", target, wait_seconds)
-                await asyncio.sleep(wait_seconds)
-                from app.services.common.timetable_cache_service import TimetableCacheService
-                await TimetableCacheService.warm_today_schedule()
-            except Exception as e:
-                logger.error("Timetable warming loop error: %s", e)
-                await asyncio.sleep(300)
+    # Media push schedule checker
+    try:
+        from app.modules.media_push.service import MediaPushService
 
-    timetable_warming_task = asyncio.create_task(timetable_warming_loop())
+        supervisor.register(
+            "media_push_schedule",
+            MediaPushService.run_schedule_check,
+            interval=60,
+            owner="MediaPushService",
+        )
+    except Exception as e:
+        logger.warning("Media push schedule service not available: %s", e)
 
-    # Start Stale Board Monitor — every 30 min, auto-terminate sessions for offline boards
-    async def stale_board_monitor():
-        STALE_THRESHOLD_SECONDS = 2100
-        while True:
-            try:
-                from sqlalchemy import func, select
+    supervisor.register(
+        "metrics_sampler", sample_system_metrics, interval=15, owner="Observability"
+    )
 
-                from app.core.database import get_session_factory
-                from app.models.board_heartbeat import BoardHeartbeat
-                from app.services.session_service import SessionService
+    await supervisor.start_all()
 
-                factory = get_session_factory()
-                async with factory() as session:
-                    latest_per_board = (
-                        select(
-                            BoardHeartbeat.board_id,
-                            func.max(BoardHeartbeat.last_heartbeat_at).label("last_hb"),
-                        )
-                        .group_by(BoardHeartbeat.board_id)
-                        .subquery()
-                    )
-                    q = select(BoardHeartbeat).join(
-                        latest_per_board,
-                        (BoardHeartbeat.board_id == latest_per_board.c.board_id)
-                        & (BoardHeartbeat.last_heartbeat_at == latest_per_board.c.last_hb),
-                    )
-                    rows = (await session.execute(q)).scalars().all()
+    # Start L1 session cache PubSub invalidator (was dead code before)
+    from app.core.session_cache import start_cache_invalidator
 
-                now = datetime.now(UTC)
-                stale_ids = []
-                for hb in rows:
-                    age = (now - hb.last_heartbeat_at).total_seconds()
-                    if age > STALE_THRESHOLD_SECONDS:
-                        stale_ids.append(hb.board_id)
+    start_cache_invalidator()
 
-                if stale_ids:
-                    for bid in stale_ids:
-                        try:
-                            from app.core.redis import redis_client as rc
+    # Check if slot_definitions are configured (critical for break timers)
+    try:
+        from app.services.academic.slot_definition_service import SlotDefinitionService
+        defs = await SlotDefinitionService.get_definitions()
+        if not defs or not defs.get("slots"):
+            logger.warning(
+                "⚠️  SLOT DEFINITIONS NOT CONFIGURED — break timers will use "
+                "gap detection fallback. Run: python scripts/seed_slot_definitions.py"
+            )
+        else:
+            slot_count = len(defs.get("slots", []))
+            break_count = sum(1 for s in defs.get("slots", []) if s.get("is_break"))
+            logger.info("✅ Slot definitions loaded: %d slots (%d breaks)", slot_count, break_count)
+    except Exception as e:
+        logger.warning("Could not check slot definitions: %s", e)
 
-                            if rc:
-                                sess_raw = await rc.get(f"board:session:{bid}")
-                                if sess_raw:
-                                    sess = json.loads(sess_raw)
-                                    sid = sess.get("session_id")
-                                    if sid:
-                                        await SessionService().end_session(sid, force=True)
-                                        logger.warning(
-                                            "Stale board=%s auto-terminated session=%s (no heartbeat %ds)",
-                                            bid,
-                                            sid,
-                                            STALE_THRESHOLD_SECONDS,
-                                        )
-                        except Exception as inner_e:
-                            logger.error(
-                                "Failed to auto-terminate session for stale board=%s: %s",
-                                bid,
-                                str(inner_e)[:150],
-                            )
-            except Exception as outer_e:
-                logger.error("Stale board monitor error: %s", str(outer_e)[:200])
-            await asyncio.sleep(1800)
-
-    stale_monitor_task = asyncio.create_task(stale_board_monitor())
-    logger.info("✅ Stale board monitor started (every 30 min)")
-
-    # Start Session Expiry Scanner — every 5 minutes, auto-close stale sessions
-    async def session_expiry_loop():
-        while True:
-            try:
-                from app.services.session_service import SessionService
-
-                closed = await SessionService.expire_stale_sessions()
-                if closed > 0:
-                    logger.info("Session expiry: auto-closed %d stale session(s)", closed)
-            except Exception as e:
-                logger.error("Session expiry loop error: %s", str(e)[:200])
-            await asyncio.sleep(300)  # every 5 minutes
-
-    session_expiry_task = asyncio.create_task(session_expiry_loop())
-    logger.info("✅ Session expiry scanner started (every 5 min)")
-
-    # Start Period Alert Scanner — every 60s, alerts faculty about upcoming periods
-    from app.services.notification.period_alert_service import PeriodAlertService
-
-    period_alert_task = asyncio.create_task(PeriodAlertService.run_periodic_check())
-    logger.info("✅ Period alert scanner started (every 60s)")
+    logger.info("✅ All background tasks started (%d tasks)", supervisor.task_count)
 
     yield
 
-    # Shutdown
+    # ── Shutdown (order matters) ──
     logger.info("Shutting down IntelliAttend API Server")
+    await supervisor.stop_all()
+    await realtime_gateway.stop_backplane()
 
-    # Cancel background tasks
-    heartbeat_task.cancel()
-    metrics_task.cancel()
-    stale_monitor_task.cancel()
-    session_expiry_task.cancel()
-    period_alert_task.cancel()
+    # Stop L1 session cache invalidator
+    from app.core.session_cache import stop_cache_invalidator
+
+    await stop_cache_invalidator()
 
     await close_db()
     await close_redis()
-
     shutdown_observability()
 
 
@@ -292,7 +250,7 @@ class ServiceUnavailableMiddleware(BaseHTTPMiddleware):
     async def dispatch(self, request: Request, call_next):
         try:
             return await call_next(request)
-        except (ConnectionError, TimeoutError, asyncio.TimeoutError, OSError) as exc:
+        except (ConnectionError, TimeoutError, OSError) as exc:
             logger.error("Service unavailable — dependency error: %s", exc)
             return JSONResponse(
                 status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
@@ -440,26 +398,31 @@ from app.api.v1 import (
     student,
     unified_ws,
     user_notifications,
+    whatsapp,
 )
+from app.api.v1.board_update import router as board_update_router
+from app.modules.admin_reports.router import router as admin_reports_router
+from app.modules.allocation.router import router as v2_allocation_router
 from app.modules.dashboard.router import router as v2_dashboard_router
+from app.modules.departments.router import router as v2_departments_router
 from app.modules.enrollments.router import router as v2_enrollments_router
 from app.modules.faculties.router import router as v2_faculties_router
+from app.modules.leaves.admin_router import router as v2_admin_leaves_router
+from app.modules.leaves.faculty_router import router as faculty_leaves_router
+from app.modules.media_push.router import router as v2_media_push_router
+from app.modules.reports.router import router as v2_reports_router
+from app.modules.resources.router import router as resource_router
 from app.modules.rooms.router import router as v2_rooms_router
+from app.modules.sections.router import router as v2_sections_router
 from app.modules.sessions.router import router as v2_sessions_router
 from app.modules.settings.router import router as v2_settings_router
 from app.modules.smartboards.router import router as v2_smartboards_router
-from app.modules.reports.router import router as v2_reports_router
+from app.modules.student_resources.router import router as student_resource_router
 from app.modules.students.router import router as v2_students_router
 from app.modules.subjects.router import router as v2_subjects_router
-from app.modules.timetable.router import router as v2_timetable_router
-from app.modules.resources.router import router as resource_router
-from app.modules.sections.router import router as v2_sections_router
-from app.modules.departments.router import router as v2_departments_router
-from app.modules.student_resources.router import router as student_resource_router
-from app.modules.user_notifications.router import router as v2_user_notifications_router
 from app.modules.syllabus.router import router as v2_syllabus_router
-from app.modules.allocation.router import router as v2_allocation_router
-from app.api.v1.board_update import router as board_update_router
+from app.modules.timetable.router import router as v2_timetable_router
+from app.modules.user_notifications.router import router as v2_user_notifications_router
 
 
 # Phase 4.2: Zero-Cold-Start Health Heartbeat
@@ -520,6 +483,7 @@ async def create_ws_ticket_global(
     ticket_data = json.dumps(
         {
             "user_id": current_user.id,
+            "board_id": current_user.board_id or current_user.id,
             "role": "board",
             "session_id": session_id,
         }
@@ -551,6 +515,77 @@ async def create_ws_ticket_global(
     return {"ticket": ticket, "url": ws_url, "expires_in": 120}
 
 
+# ── Faculty Mobile: Start Existing Session (PREPARING→IGNITING transition) ──
+
+
+class _StartSessionBody(BaseModel):
+    session_id: str
+    force: bool = False
+
+
+@app.post("/api/v1/start-session")
+async def start_existing_session(
+    current_user: UserProfile = Depends(role_checker(["faculty"])),
+    body: _StartSessionBody | None = None,
+):
+    """
+    Transition an existing PREPARING session to IGNITING.
+    Called by Faculty Mobile App after session recovery.
+    If the session is already IGNITING/ACTIVE, returns as-is.
+    If force=True, re-ignites even terminated sessions.
+    """
+    from app.core.constants import SessionStatus
+    from app.services.ignition_engine import ignition_engine
+    from app.services.session_engine import session_engine
+
+    if body is None:
+        raise HTTPException(status_code=400, detail="Request body required")
+
+    # Look up session in PostgreSQL
+    handle = await session_engine.get_session(body.session_id)
+    if not handle:
+        raise HTTPException(status_code=404, detail="Session not found")
+
+    if handle.faculty_id != current_user.id:
+        raise HTTPException(status_code=403, detail="Session does not belong to you")
+
+    if handle.status == SessionStatus.ACTIVE:
+        from datetime import UTC, datetime, timedelta
+
+        now = datetime.now(UTC)
+        return {
+            "session_id": body.session_id,
+            "state": SessionStatus.ACTIVE,
+            "version": 1,
+            "server_time": now.isoformat(),
+            "otp": "000000",
+            "expires_at": (now + timedelta(seconds=180)).isoformat(),
+            "seconds_remaining": 0,
+        }
+
+    if handle.status == SessionStatus.CLOSED and not body.force:
+        raise HTTPException(status_code=400, detail="Session was already ended.")
+
+    # Generate fresh OTP via IgnitionEngine
+    result = await ignition_engine.request_ignition(
+        smartboard_id="",
+        faculty_id=current_user.id,
+        classroom_id=handle.room_id,
+        section_id=handle.section_id,
+        subject_id=handle.course_code,
+        slot_id=str(handle.slot_id) if handle.slot_id else None,
+    )
+    return {
+        "session_id": result.session_id,
+        "state": SessionStatus.IGNITING,
+        "version": 1,
+        "server_time": datetime.now(UTC).isoformat(),
+        "otp": result.otp,
+        "expires_at": result.expires_at.isoformat(),
+        "seconds_remaining": result.seconds_remaining,
+    }
+
+
 # V1 API Routes — School Operating System
 app.include_router(auth.router, prefix="/api/v1/auth", tags=["Authentication"])
 app.include_router(session.router, prefix="/api/v1/session", tags=["Sessions"])
@@ -560,6 +595,7 @@ app.include_router(board.router, prefix="/api/v1/board", tags=["SmartBoard"])
 app.include_router(board_update_router, prefix="/api/v1/board", tags=["Board Updates"])
 app.include_router(unified_ws.router, tags=["WebSocket"])
 app.include_router(faculty.router, prefix="/api/v1/faculty", tags=["Faculty"])
+app.include_router(faculty_leaves_router, prefix="/api/v1/faculty", tags=["Faculty: Leaves"])
 app.include_router(notifications.router, prefix="/api/v1/board", tags=["Board Notifications"])
 app.include_router(device_token.router, prefix="/api/v1", tags=["Device Tokens"])
 app.include_router(user_notifications.router, prefix="/api/v1", tags=["Notifications"])
@@ -575,7 +611,9 @@ app.include_router(v2_settings_router, prefix="/api", tags=["V2 Admin: Settings"
 app.include_router(v2_students_router, prefix="/api", tags=["V2 Admin: Students"])
 app.include_router(v2_subjects_router, prefix="/api", tags=["V2 Admin: Subjects"])
 app.include_router(v2_timetable_router, prefix="/api", tags=["V2 Admin: Timetable"])
+app.include_router(v2_admin_leaves_router, prefix="/api", tags=["V2 Admin: Leaves"])
 app.include_router(v2_smartboards_router, prefix="/api", tags=["V2 Admin: SmartBoards"])
+app.include_router(v2_media_push_router, prefix="/api", tags=["V2 Admin: Media Push"])
 app.include_router(v2_sections_router, prefix="/api", tags=["V2 Admin: Sections"])
 app.include_router(v2_departments_router, prefix="/api", tags=["V2 Admin: Departments"])
 app.include_router(v2_syllabus_router, prefix="/api", tags=["Syllabus & Curriculum"])
@@ -586,11 +624,14 @@ app.include_router(
     v2_user_notifications_router, prefix="/api", tags=["V2 Admin: User Notifications"]
 )
 
+app.include_router(admin_reports_router, tags=["Admin: Reports"])
+
 # V1 Faculty Resources Router
 app.include_router(resource_router, tags=["Faculty: Resources"])
 
 # V1 Admin Board Config Router
 app.include_router(admin_config.router, prefix="/api/v1/admin", tags=["Admin: Board Config"])
+app.include_router(whatsapp.router, prefix="/api/v1", tags=["WhatsApp"])
 
 # V1 Student Resources Router
 app.include_router(student_resource_router, tags=["Student: Resources"])
@@ -598,6 +639,28 @@ app.include_router(student_resource_router, tags=["Student: Resources"])
 
 # ── Slot Definitions (Time blueprint) ─────────────────────────────────────────
 from app.core.rbac.clearance import verify_clearance_axis
+
+
+async def _resolve_institution_from_ctx(uid: str) -> str:
+    """Resolve institution_id from user's firebase_uid or email."""
+    from sqlalchemy import select
+
+    from app.core.database import get_session_factory
+    from app.models.user import User
+
+    factory = get_session_factory()
+    async with factory() as session:
+        # Try by firebase_uid first
+        stmt = select(User.institution_id).where(User.firebase_uid == uid)
+        result = await session.execute(stmt)
+        inst = result.scalar_one_or_none()
+        if inst:
+            return inst
+        # Try by email
+        stmt = select(User.institution_id).where(User.email == uid)
+        result = await session.execute(stmt)
+        inst = result.scalar_one_or_none()
+        return inst or "mrcet_001"  # fallback to default
 
 
 @app.get("/api/v1/admin/slot-definitions")
@@ -612,9 +675,10 @@ async def get_slot_definitions(
 ):
     from app.services.academic.slot_definition_service import SlotDefinitionService
 
-    defs = await SlotDefinitionService.get_definitions("default")
+    institution_id = await _resolve_institution_from_ctx(ctx.uid)
+    defs = await SlotDefinitionService.get_definitions(institution_id)
     if not defs:
-        return {"slots": []}
+        return {"slots": [], "settings": {}}
     return defs
 
 
@@ -631,9 +695,136 @@ async def update_slot_definitions(
 ):
     from app.services.academic.slot_definition_service import SlotDefinitionService
 
+    institution_id = await _resolve_institution_from_ctx(ctx.uid)
     new_slots = body.get("slots", [])
-    updated_ids = await SlotDefinitionService.save_definitions("default", new_slots)
-    return {"message": "Blueprint saved", "updated_slot_ids": updated_ids}
+
+    # Validate slot structure
+    for i, slot in enumerate(new_slots):
+        if "period_number" not in slot:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Slot at index {i} missing required field 'period_number'"
+            )
+        if "start" not in slot or "end" not in slot:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Slot at index {i} missing required fields 'start' and/or 'end'"
+            )
+        # Validate time format
+        try:
+            sh, sm = map(int, slot["start"].split(":"))
+            eh, em = map(int, slot["end"].split(":"))
+            if not (0 <= sh <= 23 and 0 <= sm <= 59 and 0 <= eh <= 23 and 0 <= em <= 59):
+                raise ValueError
+        except (ValueError, AttributeError):
+            raise HTTPException(
+                status_code=400,
+                detail=f"Slot at index {i} has invalid time format. Use HH:MM"
+            )
+
+    updated_ids = await SlotDefinitionService.save_definitions(institution_id, new_slots)
+    return {"message": "Slot definitions saved", "updated_slot_ids": updated_ids}
+
+
+@app.post("/api/v1/admin/slot-definitions")
+async def create_slot_definition(
+    body: dict,
+    ctx=Depends(
+        verify_clearance_axis(
+            required_axis=["infra"],
+            required_scopes=["timetable:write"],
+            min_clearance=2,
+        )
+    ),
+):
+    from app.services.academic.slot_definition_service import SlotDefinitionService
+
+    institution_id = await _resolve_institution_from_ctx(ctx.uid)
+
+    # Validate required fields
+    required_fields = ["period_number", "period_name", "start", "end"]
+    for field in required_fields:
+        if field not in body:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Missing required field '{field}'"
+            )
+
+    # Validate time format
+    try:
+        sh, sm = map(int, body["start"].split(":"))
+        eh, em = map(int, body["end"].split(":"))
+        if not (0 <= sh <= 23 and 0 <= sm <= 59 and 0 <= eh <= 23 and 0 <= em <= 59):
+            raise ValueError
+    except (ValueError, AttributeError):
+        raise HTTPException(
+            status_code=400,
+            detail="Invalid time format. Use HH:MM"
+        )
+
+    # Add to existing definitions
+    existing = await SlotDefinitionService.get_definitions(institution_id)
+    existing_slots = existing.get("slots", []) if existing else []
+
+    # Check for duplicate period_number
+    for slot in existing_slots:
+        if slot.get("period_number") == body["period_number"]:
+            raise HTTPException(
+                status_code=409,
+                detail=f"Period number {body['period_number']} already exists"
+            )
+
+    # Add new slot
+    new_slot = {
+        "period_number": body["period_number"],
+        "period_name": body["period_name"],
+        "start": body["start"],
+        "end": body["end"],
+        "is_break": body.get("is_break", False),
+        "slot_type": body.get("slot_type", "break" if body.get("is_break") else "regular"),
+        "sort_order": body.get("sort_order", body["period_number"]),
+    }
+    existing_slots.append(new_slot)
+
+    # Sort by sort_order
+    existing_slots.sort(key=lambda s: s.get("sort_order", 0))
+
+    updated_ids = await SlotDefinitionService.save_definitions(institution_id, existing_slots)
+    return {"message": "Slot definition created", "updated_slot_ids": updated_ids}
+
+
+@app.delete("/api/v1/admin/slot-definitions/{period_number}")
+async def delete_slot_definition(
+    period_number: int,
+    ctx=Depends(
+        verify_clearance_axis(
+            required_axis=["infra"],
+            required_scopes=["timetable:write"],
+            min_clearance=2,
+        )
+    ),
+):
+    from app.services.academic.slot_definition_service import SlotDefinitionService
+
+    institution_id = await _resolve_institution_from_ctx(ctx.uid)
+
+    # Get existing definitions
+    existing = await SlotDefinitionService.get_definitions(institution_id)
+    if not existing:
+        raise HTTPException(status_code=404, detail="No slot definitions found")
+
+    existing_slots = existing.get("slots", [])
+
+    # Find and remove the slot with the given period_number
+    updated_slots = [s for s in existing_slots if s.get("period_number") != period_number]
+    if len(updated_slots) == len(existing_slots):
+        raise HTTPException(
+            status_code=404,
+            detail=f"Period number {period_number} not found"
+        )
+
+    updated_ids = await SlotDefinitionService.save_definitions(institution_id, updated_slots)
+    return {"message": "Slot definition deleted", "updated_slot_ids": updated_ids}
 
 
 @app.get("/", tags=["Root"])

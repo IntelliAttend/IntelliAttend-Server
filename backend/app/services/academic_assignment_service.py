@@ -46,15 +46,16 @@ class AcademicAssignmentService:
         Utility to verify if a Section fits within a Classroom.
         Returns { "is_safe": bool, "section_size": int, "room_capacity": int }
         """
+        from sqlalchemy import func, select
+
         from app.core.database import get_session_factory
-        from sqlalchemy import select, func
-        from app.models.enrollment import Enrollment
         from app.models.department import Room
+        from app.models.enrollment import Enrollment
 
         factory = get_session_factory()
         async with factory() as session:
             # Count active students in section
-            count_stmt = select(func.count(Enrollment.id)).where(
+            count_stmt = select(func.count(func.distinct(Enrollment.student_id))).where(
                 Enrollment.section_id == section_id,
                 Enrollment.status == "active",
             )
@@ -63,8 +64,7 @@ class AcademicAssignmentService:
 
             # Get room capacity (using geofence_radius as a proxy, or default to 60)
             room_stmt = select(Room).where(Room.id == classroom_id)
-            room_res = await session.execute(room_stmt)
-            room = room_res.scalar_one_or_none()
+            await session.execute(room_stmt)
             room_capacity = 60  # default
 
             return {
@@ -100,11 +100,11 @@ class AcademicAssignmentService:
         Creates a date-specific override for a timetable slot.
         Now generates a deterministic alphanumeric ignition code (v4.1).
         """
-        from app.utils.handshake_engine import HandshakeEngine
+        from sqlalchemy import select
 
         from app.core.database import get_session_factory
-        from sqlalchemy import select
         from app.models.enrollment import TimetableSlot
+        from app.utils.handshake_engine import HandshakeEngine
 
         # 1. Fetch the Slot Context from PG
         factory = get_session_factory()
@@ -115,8 +115,6 @@ class AcademicAssignmentService:
             if not slot_data:
                 logger.error("Substitution Failed: Slot %s not found.", slot_id)
                 return None
-
-        room_id = slot_data.room_id or ""
 
         # 2. Handshake code using slot data
         handshake_code = HandshakeEngine.generate_ignition_code(slot_id, date_str, slot_id)
@@ -130,6 +128,16 @@ class AcademicAssignmentService:
             substitute_id,
             handshake_code,
         )
+
+        override_data = {
+            "override_id": override_id,
+            "slot_id": slot_id,
+            "substitute_id": substitute_id,
+            "handshake_code": handshake_code,
+            "reason": reason,
+            "date": date_str,
+            "message": f"Substitution: {substitute_id} for slot {slot_id} on {date_str}",
+        }
 
         # Broadcast to active session if it exists for this room/slot
         await AcademicAssignmentService._broadcast_to_smartboard(slot_id, override_data["message"])

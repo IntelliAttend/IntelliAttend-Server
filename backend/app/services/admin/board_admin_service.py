@@ -6,9 +6,10 @@ Manages board user records in PostgreSQL (User + BoardProfile).
 import logging
 import secrets
 import string
-from datetime import datetime, timezone
+from datetime import UTC, datetime, timezone
 from typing import Any
 
+import httpx
 from firebase_admin import auth as firebase_auth
 from sqlalchemy import select
 
@@ -60,7 +61,9 @@ class BoardAdminService:
 
         # Auto-generate email from board_id (matches SmartBoard app's boardIdToEmail)
         board_email_domain = getattr(settings, "BOARD_EMAIL_DOMAIN", "smartboard.intelliattend.com")
-        email = f"{board_id.lower()}@{board_email_domain}"
+        # SmartBoard device maps 'O' → '0' in email to avoid letter/number confusion
+        device_email_id = board_id.lower().replace("o", "0")
+        email = f"{device_email_id}@{board_email_domain}"
 
         # Check email uniqueness
         async with factory() as session:
@@ -82,8 +85,22 @@ class BoardAdminService:
             logger.error("Failed to create Firebase board user %s: %s", email, e)
             raise ValueError(f"FIREBASE_CREATION_FAILED: {e}")
 
+        # Self-test: verify the credentials work before returning them
+        if not BoardAdminService._verify_firebase_credentials(email, temp_password):
+            logger.warning("Credential self-test failed for %s — retrying with new password", email)
+            temp_password = BoardAdminService._generate_temp_password()
+            firebase_auth.update_user(fb_user.uid, password=temp_password)
+            if not BoardAdminService._verify_firebase_credentials(email, temp_password):
+                # Clean up: delete the Firebase user and raise error
+                firebase_auth.delete_user(fb_user.uid)
+                raise ValueError(
+                    "FIREBASE_CREDENTIAL_VERIFICATION_FAILED: "
+                    "Could not verify board credentials after 2 attempts. "
+                    "Check Firebase project configuration."
+                )
+
         # Create User + BoardProfile in PostgreSQL
-        now = datetime.now(timezone.utc).replace(tzinfo=None)
+        now = datetime.now(UTC).replace(tzinfo=None)
         async with factory() as session:
             user = User(
                 id=board_id,
@@ -146,15 +163,59 @@ class BoardAdminService:
 
     @staticmethod
     def _generate_temp_password(length: int = 12) -> str:
-        chars = string.ascii_letters + string.digits
+        """Generate a password using unambiguous characters only.
+
+        Excludes visually confusing pairs:
+          l (lowercase L) vs 1 (one) vs I (uppercase i)
+          O (uppercase O) vs 0 (zero)
+        """
+        safe_upper = "ABCDEFGHJKMNPQRSTUVWXYZ"  # no I, O
+        safe_lower = "abcdefghjkmnpqrstuvwxyz"  # no l, o
+        safe_digits = "23456789"  # no 0, 1
+        chars = safe_upper + safe_lower + safe_digits
         password = "".join(secrets.choice(chars) for _ in range(length))
+        # Guarantee at least one of each class
         if not any(c.isupper() for c in password):
-            password = password[:1] + secrets.choice(string.ascii_uppercase) + password[1:]
+            password = password[:1] + secrets.choice(safe_upper) + password[1:]
         if not any(c.islower() for c in password):
-            password = password[:2] + secrets.choice(string.ascii_lowercase) + password[2:]
+            password = password[:2] + secrets.choice(safe_lower) + password[2:]
         if not any(c.isdigit() for c in password):
-            password = password + secrets.choice(string.digits)
+            password = password[:-1] + secrets.choice(safe_digits)
         return password[:length]
+
+    @staticmethod
+    def _verify_firebase_credentials(email: str, password: str) -> bool:
+        """Verify Firebase credentials work via Identity Toolkit REST API.
+
+        Returns True if sign-in succeeds, False otherwise.
+        """
+        from app.core.config import settings
+
+        api_key = getattr(settings, "FIREBASE_WEB_API_KEY", "") or getattr(
+            settings, "FIREBASE_API_KEY", ""
+        )
+        if not api_key:
+            logger.warning("FIREBASE_WEB_API_KEY not configured — skipping credential self-test")
+            return True
+
+        try:
+            resp = httpx.post(
+                f"https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key={api_key}",
+                json={"email": email, "password": password, "returnSecureToken": True},
+                timeout=10.0,
+            )
+            if resp.status_code == 200:
+                return True
+            logger.warning(
+                "Firebase credential self-test failed for %s: %s %s",
+                email,
+                resp.status_code,
+                resp.text[:200],
+            )
+            return False
+        except Exception as e:
+            logger.warning("Firebase credential self-test error for %s: %s", email, e)
+            return True
 
     @staticmethod
     async def create_board(
@@ -429,7 +490,7 @@ class BoardAdminService:
                     bp.room_id = room_id
                 if device_name is not None:
                     bp.device_name = device_name
-                bp.updated_at = datetime.now(timezone.utc).replace(tzinfo=None)
+                bp.updated_at = datetime.now(UTC).replace(tzinfo=None)
 
             await session.commit()
 
@@ -458,8 +519,9 @@ class BoardAdminService:
                 return False
 
             firebase_uid = user.firebase_uid
-            user.deleted_at = datetime.now(timezone.utc).replace(tzinfo=None)
+            user.deleted_at = datetime.now(UTC).replace(tzinfo=None)
             user.is_active = False
+            user.auth_status = "disabled"
             user.firebase_uid = None
 
             stmt = select(BoardProfile).where(BoardProfile.user_id == board_id)
@@ -467,7 +529,7 @@ class BoardAdminService:
             bp = result.scalar_one_or_none()
             if bp:
                 bp.status = "deactivated"
-                bp.updated_at = datetime.now(timezone.utc).replace(tzinfo=None)
+                bp.updated_at = datetime.now(UTC).replace(tzinfo=None)
 
             await session.commit()
 
@@ -478,6 +540,20 @@ class BoardAdminService:
                 logger.info("Deleted Firebase user %s for board %s", firebase_uid, board_id)
             except Exception as e:
                 logger.warning("Failed to delete Firebase user %s: %s", firebase_uid, e)
+
+        # Purge Redis state so heartbeat/presence cease immediately
+        try:
+            from app.core.redis import redis_client
+
+            if redis_client:
+                keys_to_delete = [
+                    f"board:heartbeat:{board_id}",
+                    f"presence:board:{board_id}",
+                    f"board:session:{board_id}",
+                ]
+                await redis_client.delete(*keys_to_delete)
+        except Exception as e:
+            logger.warning("Failed to purge Redis keys for board %s: %s", board_id, e)
 
         await BoardHydrationService.invalidate(board_id)
         return True
@@ -501,16 +577,29 @@ class BoardAdminService:
                 logger.error("Failed to reset Firebase password for %s: %s", board_id, e)
                 raise ValueError(f"FIREBASE_PASSWORD_RESET_FAILED: {e}")
 
+            # Self-test: verify the new password works before returning it
+            if not BoardAdminService._verify_firebase_credentials(user.email, new_password):
+                logger.warning(
+                    "Credential self-test failed for %s after reset — retrying", board_id
+                )
+                new_password = BoardAdminService._generate_temp_password()
+                firebase_auth.update_user(user.firebase_uid, password=new_password)
+                if not BoardAdminService._verify_firebase_credentials(user.email, new_password):
+                    raise ValueError(
+                        "FIREBASE_CREDENTIAL_VERIFICATION_FAILED: "
+                        "Could not verify reset credentials. Check Firebase configuration."
+                    )
+
             # Clear registration status so board must re-register
             user.auth_status = "pending"
-            user.updated_at = datetime.now(timezone.utc).replace(tzinfo=None)
+            user.updated_at = datetime.now(UTC).replace(tzinfo=None)
 
             stmt = select(BoardProfile).where(BoardProfile.user_id == board_id)
             result = await session.execute(stmt)
             bp = result.scalar_one_or_none()
             if bp:
                 bp.status = "reset"
-                bp.updated_at = datetime.now(timezone.utc).replace(tzinfo=None)
+                bp.updated_at = datetime.now(UTC).replace(tzinfo=None)
 
             await session.commit()
 
@@ -535,14 +624,14 @@ class BoardAdminService:
 
             user.firebase_uid = None
             user.auth_status = "pending"
-            user.updated_at = datetime.now(timezone.utc).replace(tzinfo=None)
+            user.updated_at = datetime.now(UTC).replace(tzinfo=None)
 
             stmt = select(BoardProfile).where(BoardProfile.user_id == board_id)
             result = await session.execute(stmt)
             bp = result.scalar_one_or_none()
             if bp:
                 bp.status = "reset"
-                bp.updated_at = datetime.now(timezone.utc).replace(tzinfo=None)
+                bp.updated_at = datetime.now(UTC).replace(tzinfo=None)
 
             await session.commit()
 
@@ -551,6 +640,7 @@ class BoardAdminService:
         # Notify board via WebSocket
         try:
             from app.services.board.board_notification_service import BoardNotificationService
+
             await BoardNotificationService.send_to_board(
                 board_id=board_id,
                 notification_type="system",
@@ -591,7 +681,7 @@ class BoardAdminService:
                 session.add(bp)
             else:
                 bp.room_id = room_id
-                bp.updated_at = datetime.now(timezone.utc).replace(tzinfo=None)
+                bp.updated_at = datetime.now(UTC).replace(tzinfo=None)
 
             await session.commit()
 
