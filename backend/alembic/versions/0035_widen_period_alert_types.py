@@ -9,18 +9,18 @@ causing every overdue-start / assigned / escalation alert insert to fail
 with CheckViolationError (41 failures in 24h on prod).
 """
 
+from typing import Sequence, Union
+
 import sqlalchemy as sa
 
 from alembic import op
 
 revision = "0035_widen_period_alert_types"
 down_revision = "0034_create_leave_requests"
-branch_labels = None
-depends_on = None
+branch_labels: str | Sequence[str] | None = None
+depends_on: str | Sequence[str] | None = None
 
 TABLE = "faculty_period_alerts"
-OLD_NAME = "ck_faculty_period_alerts_ck_period_alerts_type"
-NEW_NAME = "ck_faculty_period_alerts_alert_type"
 
 ALLOWED = (
     "pre_class_reminder",
@@ -33,9 +33,19 @@ ALLOWED = (
 
 
 def upgrade() -> None:
-    op.drop_constraint(OLD_NAME, TABLE, type_="check")
+    conn = op.get_bind()
+    result = conn.execute(
+        sa.text(
+            "SELECT conname FROM pg_constraint "
+            "WHERE conrelid = :table::regclass AND contype = 'c'"
+        ),
+        {"table": TABLE},
+    )
+    for row in result:
+        conn.execute(sa.text(f"ALTER TABLE {TABLE} DROP CONSTRAINT {row[0]}"))
+
     op.create_check_constraint(
-        NEW_NAME,
+        "ck_faculty_period_alerts_alert_type",
         TABLE,
         sa.text(
             "alert_type::text = ANY (ARRAY[{}]::varchar[])".format(
@@ -46,10 +56,11 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    # Restore original two-type check (may fail if disallowed rows exist).
-    op.drop_constraint(NEW_NAME, TABLE, type_="check")
+    op.drop_constraint(
+        "ck_faculty_period_alerts_alert_type", TABLE, type_="check"
+    )
     op.create_check_constraint(
-        OLD_NAME,
+        "ck_faculty_period_alerts_alert_type_orig",
         TABLE,
         "alert_type::text = ANY (ARRAY['pre_class_reminder'::varchar, 'late_start_alert'::varchar])",
     )
