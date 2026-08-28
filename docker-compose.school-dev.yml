@@ -5,7 +5,7 @@ services:
   redis-cache:
     image: redis:7-alpine
     container_name: intelliattend-redis-school-dev
-    command: redis-server --appendonly yes --appendfsync everysec --maxmemory 256mb --maxmemory-policy allkeys-lru --bind 0.0.0.0
+    command: redis-server --appendonly yes --appendfsync everysec --maxmemory 256mb --maxmemory-policy allkeys-lru --bind 0.0.0.0 --requirepass "${REDIS_PASSWORD:-intelliattend_dev_redis}"
     restart: always
     volumes:
       - redis_school_dev_data:/data
@@ -36,10 +36,10 @@ services:
     environment:
       - ENVIRONMENT=development
       - DEBUG=True
-      - GOOGLE_APPLICATION_CREDENTIALS=/app/firebase-credentials.json
+      - GOOGLE_APPLICATION_CREDENTIALS=/app/serviceAccountKey.json
     volumes:
       - ./backend/logs:/app/logs
-      - ./backend/firebase-credentials.json:/app/firebase-credentials.json:ro
+      - ./backend/serviceAccountKey.json:/app/serviceAccountKey.json:ro
     depends_on:
       redis-cache:
         condition: service_started

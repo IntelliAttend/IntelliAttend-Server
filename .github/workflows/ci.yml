@@ -120,7 +120,7 @@ jobs:
             --ignore=tests/architecture \
             --ignore=tests/integration \
             --ignore=tests/invariants \
-            -v --timeout=30 || true
+            -v --timeout=30
 
       - name: Upload coverage to Codecov
         if: github.event_name == 'push' && github.ref == 'refs/heads/school-main'

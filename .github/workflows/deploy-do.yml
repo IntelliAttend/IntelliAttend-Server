@@ -140,6 +140,10 @@ jobs:
           ENVEOF
           ENVUPDATE
 
+      - name: Secure environment file
+        run: |
+          ssh $SSH_OPTS ${{ env.DO_USER }}@${{ env.DO_HOST }} "chmod 600 /opt/intelliattend/backend/.env"
+
       - name: Build new image
         run: |
           ssh $SSH_OPTS ${{ env.DO_USER }}@${{ env.DO_HOST }} << 'BUILD'

@@ -20,7 +20,7 @@ import logging
 from contextvars import ContextVar
 from typing import Any
 
-from sqlalchemy import event
+from sqlalchemy import event, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
@@ -70,30 +70,22 @@ def install_rls_listener(session_factory) -> None:
 
         if user_id:
             await connection.execute(
-                __import__("sqlalchemy").text(
-                    "SET LOCAL app.current_user_id = :uid"
-                ),
+                text("SET LOCAL app.current_user_id = :uid"),
                 {"uid": user_id},
             )
         if role:
             await connection.execute(
-                __import__("sqlalchemy").text(
-                    "SET LOCAL app.current_user_role = :role"
-                ),
+                text("SET LOCAL app.current_user_role = :role"),
                 {"role": role},
             )
         if institution_id:
             await connection.execute(
-                __import__("sqlalchemy").text(
-                    "SET LOCAL app.current_institution_id = :inst"
-                ),
+                text("SET LOCAL app.current_institution_id = :inst"),
                 {"inst": institution_id},
             )
         if department_id:
             await connection.execute(
-                __import__("sqlalchemy").text(
-                    "SET LOCAL app.current_department_id = :dept"
-                ),
+                text("SET LOCAL app.current_department_id = :dept"),
                 {"dept": department_id},
             )
 

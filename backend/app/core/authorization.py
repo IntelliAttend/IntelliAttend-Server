@@ -59,6 +59,7 @@ class AuthContext(BaseModel):
     institution_id: str | None = None
     department_id: str | None = None
     section_id: str | None = None
+    room_id: str | None = None
     assigned_class_ids: list[str] = Field(default_factory=list)
     permissions: list[str] = Field(default_factory=list)
     auth_status: str = "active"
@@ -304,10 +305,20 @@ def authorize(
                 )
 
         # Attach to request state for RLS middleware
-        request.state.user_id = ctx.email or ctx.uid
+        request.state.user_id = ctx.user_id
         request.state.user_role = ctx.role
         request.state.user_institution_id = ctx.institution_id
         request.state.user_department_id = ctx.department_id
+
+        # Set RLS context vars NOW (before any DB queries in the route handler)
+        from app.core.rls import set_rls_context
+
+        set_rls_context(
+            user_id=ctx.user_id,
+            role=ctx.role,
+            institution_id=ctx.institution_id,
+            department_id=ctx.department_id,
+        )
 
         return ctx
 
@@ -388,7 +399,7 @@ async def _build_auth_context(user: Any, decoded: dict) -> AuthContext:
             )
             bp = result.scalar_one_or_none()
             if bp and bp.room_id:
-                ctx.uid = bp.room_id  # Board's effective scope is its room
+                ctx.room_id = bp.room_id
 
     return ctx
 

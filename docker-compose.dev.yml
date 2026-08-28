@@ -45,13 +45,13 @@ services:
       REDIS_ENABLED: "false"
       LOG_LEVEL: DEBUG
       SERVER_PUBLIC_URL: https://api-dev.balaseetharamanjaneyulu.com
-      GOOGLE_APPLICATION_CREDENTIALS: /app/firebase-credentials.json
+      GOOGLE_APPLICATION_CREDENTIALS: /app/serviceAccountKey.json
     env_file:
       - .env.dev
     ports:
       - "8001:8000"
     volumes:
-      - ./backend/firebase-credentials.json/serviceAccountKey.json:/app/firebase-credentials.json:ro
+      - ./backend/serviceAccountKey.json:/app/firebase-credentials.json:ro
     command: >
       uvicorn main:app --host 0.0.0.0 --port 8000
       --ws-ping-interval 10 --ws-ping-timeout 30

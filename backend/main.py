@@ -371,36 +371,6 @@ async def trace_id_middleware(request: Request, call_next):
         request_trace_id.reset(token)
 
 
-@app.middleware("http")
-async def rls_context_middleware(request: Request, call_next):
-    """Set RLS context vars from authorize()-populated request.state.
-
-    After authorize() runs (in route dependencies), it sets:
-      request.state.user_role, request.state.user_institution_id, etc.
-    This middleware reads those and stores them in contextvars so the
-    SQLAlchemy session listener can set PostgreSQL session variables.
-    """
-    from app.core.rls import set_rls_context
-
-    response = await call_next(request)
-
-    # Read from request.state (set by authorize() in route dependencies)
-    user_id = getattr(request.state, "user_id", None)
-    role = getattr(request.state, "user_role", None)
-    institution_id = getattr(request.state, "user_institution_id", None)
-    department_id = getattr(request.state, "user_department_id", None)
-
-    if role:
-        set_rls_context(
-            user_id=str(user_id) if user_id else None,
-            role=str(role) if role else None,
-            institution_id=str(institution_id) if institution_id else None,
-            department_id=str(department_id) if department_id else None,
-        )
-
-    return response
-
-
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.CORS_ORIGINS,
