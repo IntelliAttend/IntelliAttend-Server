@@ -52,10 +52,11 @@ class BaseRepository(Generic[T]):
         async with self.session_factory() as session:
             return await session.get(self.model_class, id)
 
-    async def find_one(self, **filters: Any) -> T | None:
-        """Fetch first row matching all keyword filters."""
+    async def find_one(self, filters: dict[str, Any] | None = None, **filters_kw: Any) -> T | None:
+        """Fetch first row matching all filters. Accepts dict or keyword args."""
+        merged = {**(filters or {}), **filters_kw}
         async with self.session_factory() as session:
-            stmt = select(self.model_class).filter_by(**filters).limit(1)
+            stmt = select(self.model_class).filter_by(**merged).limit(1)
             result = await session.execute(stmt)
             return result.scalar_one_or_none()
 

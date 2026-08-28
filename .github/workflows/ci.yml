@@ -60,7 +60,7 @@ jobs:
         working-directory: backend
         env:
           MYPYPATH: .
-        run: mypy app/ --ignore-missing-imports || echo "::warning::mypy found issues (non-blocking)"
+        run: mypy app/ --ignore-missing-imports
 
   test:
     name: Test

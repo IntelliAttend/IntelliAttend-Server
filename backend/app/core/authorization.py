@@ -368,6 +368,7 @@ async def _build_auth_context(user: Any, decoded: dict) -> AuthContext:
         async with factory() as session:
             from sqlalchemy import select
 
+            from app.models.faculty_allocation import FacultyAllocation
             from app.models.faculty_profile import FacultyProfile
 
             result = await session.execute(
@@ -377,10 +378,6 @@ async def _build_auth_context(user: Any, decoded: dict) -> AuthContext:
             if fp and fp.department_id:
                 ctx.department_id = fp.department_id
 
-        # Load assigned class sections from faculty_allocations
-        from app.models.faculty_allocation import FacultyAllocation
-
-        async with factory() as session:
             result = await session.execute(
                 select(FacultyAllocation.class_section_id).where(
                     FacultyAllocation.faculty_id == user.id
