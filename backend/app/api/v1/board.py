@@ -17,9 +17,9 @@ from sqlalchemy import select
 from starlette.responses import RedirectResponse
 
 from app.core import redis as _redis_module
+from app.core.authorization import AuthContext, authorize
 from app.core.constants import SessionStatus
 from app.core.json_serializer import safe_json_dumps
-from app.core.authorization import AuthContext, authorize
 from app.schemas.board_hydration_schema import BoardHydrateResponse
 from app.services.board.board_hydration_service import BoardHydrationService
 from app.services.runtime_state_store import runtime_state_store

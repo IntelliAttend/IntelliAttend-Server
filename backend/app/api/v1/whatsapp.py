@@ -8,9 +8,9 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel
 from sqlalchemy import select
 
+from app.core.authorization import AuthContext, authorize
 from app.core.config import settings
 from app.core.database import get_session_factory
-from app.core.authorization import AuthContext, authorize
 from app.models.whatsapp_group_mapping import WhatsAppGroupMapping
 
 logger = logging.getLogger(__name__)

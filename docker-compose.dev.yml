@@ -51,7 +51,7 @@ services:
     ports:
       - "8001:8000"
     volumes:
-      - ./backend/firebase-credentials.json:/app/firebase-credentials.json:ro
+      - ./backend/firebase-credentials.json/serviceAccountKey.json:/app/firebase-credentials.json:ro
     command: >
       uvicorn main:app --host 0.0.0.0 --port 8000
       --ws-ping-interval 10 --ws-ping-timeout 30

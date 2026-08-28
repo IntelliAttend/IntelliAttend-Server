@@ -10,9 +10,9 @@ from datetime import time as dt_time
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, status
 from pydantic import BaseModel
 
+from app.core.authorization import AuthContext, authorize
 from app.core.constants import SessionStatus
 from app.core.limiter import limiter
-from app.core.authorization import AuthContext, authorize
 from app.services.runtime_state_store import runtime_state_store
 
 # New architecture engines

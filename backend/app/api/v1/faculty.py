@@ -17,9 +17,9 @@ from fastapi import (
     status,
 )
 
+from app.core.authorization import AuthContext, authorize
 from app.core.config import settings
 from app.core.constants import SessionStatus
-from app.core.authorization import AuthContext, authorize
 from app.models.student_profile import StudentProfile
 from app.models.user import User
 from app.repositories.faculty_repository import FacultyRepository

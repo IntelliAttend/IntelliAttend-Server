@@ -135,7 +135,8 @@ class BaseRepository(Generic[T]):
         extra_filters: dict[str, Any] | None = None,
     ) -> int:
         """Count rows matching scope + extra filters."""
-        from sqlalchemy import func, select as sa_select
+        from sqlalchemy import func
+        from sqlalchemy import select as sa_select
 
         from app.core.authorization import ScopeBuilder
 
