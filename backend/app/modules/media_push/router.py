@@ -2,7 +2,7 @@ import logging
 
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile, status
 
-from app.core.rbac.clearance import ClearanceContext, verify_clearance_axis
+from app.core.authorization import AuthContext, authorize
 from app.modules.media_push.schemas import (
     MediaPushActiveResponse,
     MediaPushClearRequest,
@@ -42,13 +42,7 @@ ALLOWED_EXTENSIONS = {
 @router.post("/upload")
 async def upload_media(
     file: UploadFile = File(...),
-    ctx: ClearanceContext = Depends(
-        verify_clearance_axis(
-            required_axis=["infra", "academic"],
-            required_scopes=["smartboards:write"],
-            min_clearance=2,
-        )
-    ),
+    ctx: AuthContext = Depends(authorize()),
 ):
     """Upload a media file to R2 and return the presigned URL."""
     if not file.filename:
@@ -102,13 +96,7 @@ async def upload_media(
 @router.post("/push")
 async def push_media(
     body: MediaPushRequest,
-    ctx: ClearanceContext = Depends(
-        verify_clearance_axis(
-            required_axis=["infra", "academic"],
-            required_scopes=["smartboards:write"],
-            min_clearance=2,
-        )
-    ),
+    ctx: AuthContext = Depends(authorize()),
 ):
     """Push media to targeted SmartBoards (immediate or scheduled)."""
     from app.modules.media_push.service import MediaPushService
@@ -120,13 +108,7 @@ async def push_media(
 @router.post("/schedule")
 async def schedule_media(
     body: MediaPushRequest,
-    ctx: ClearanceContext = Depends(
-        verify_clearance_axis(
-            required_axis=["infra", "academic"],
-            required_scopes=["smartboards:write"],
-            min_clearance=2,
-        )
-    ),
+    ctx: AuthContext = Depends(authorize()),
 ):
     """Create a recurring media push schedule."""
     from app.modules.media_push.service import MediaPushService
@@ -143,13 +125,7 @@ async def schedule_media(
 
 @router.get("/active")
 async def list_active_pushes(
-    ctx: ClearanceContext = Depends(
-        verify_clearance_axis(
-            required_axis=["infra", "academic"],
-            required_scopes=["smartboards:read"],
-            min_clearance=1,
-        )
-    ),
+    ctx: AuthContext = Depends(authorize()),
 ):
     """List all active media push sessions."""
     from app.modules.media_push.service import MediaPushService
@@ -161,13 +137,7 @@ async def list_active_pushes(
 @router.post("/{session_id}/clear")
 async def clear_media(
     session_id: str,
-    ctx: ClearanceContext = Depends(
-        verify_clearance_axis(
-            required_axis=["infra", "academic"],
-            required_scopes=["smartboards:write"],
-            min_clearance=2,
-        )
-    ),
+    ctx: AuthContext = Depends(authorize()),
 ):
     """Clear media from all boards that received it."""
     from app.modules.media_push.service import MediaPushService
@@ -181,13 +151,7 @@ async def clear_media(
 @router.delete("/{session_id}")
 async def delete_media_push(
     session_id: str,
-    ctx: ClearanceContext = Depends(
-        verify_clearance_axis(
-            required_axis=["infra", "academic"],
-            required_scopes=["smartboards:write"],
-            min_clearance=2,
-        )
-    ),
+    ctx: AuthContext = Depends(authorize()),
 ):
     """Delete a media push session. Clears if active."""
     from app.modules.media_push.service import MediaPushService
@@ -200,13 +164,7 @@ async def delete_media_push(
 
 @router.get("/schedules")
 async def list_schedules(
-    ctx: ClearanceContext = Depends(
-        verify_clearance_axis(
-            required_axis=["infra", "academic"],
-            required_scopes=["smartboards:read"],
-            min_clearance=1,
-        )
-    ),
+    ctx: AuthContext = Depends(authorize()),
 ):
     """List all scheduled media push sessions."""
     from app.modules.media_push.service import MediaPushService
@@ -219,13 +177,7 @@ async def list_schedules(
 async def update_schedule(
     session_id: str,
     body: dict,
-    ctx: ClearanceContext = Depends(
-        verify_clearance_axis(
-            required_axis=["infra", "academic"],
-            required_scopes=["smartboards:write"],
-            min_clearance=2,
-        )
-    ),
+    ctx: AuthContext = Depends(authorize()),
 ):
     """Update a schedule's config."""
     from app.modules.media_push.schemas import ScheduleConfig
@@ -241,13 +193,7 @@ async def update_schedule(
 @router.delete("/schedules/{session_id}")
 async def delete_schedule(
     session_id: str,
-    ctx: ClearanceContext = Depends(
-        verify_clearance_axis(
-            required_axis=["infra", "academic"],
-            required_scopes=["smartboards:write"],
-            min_clearance=2,
-        )
-    ),
+    ctx: AuthContext = Depends(authorize()),
 ):
     """Delete a scheduled media push."""
     from app.modules.media_push.service import MediaPushService

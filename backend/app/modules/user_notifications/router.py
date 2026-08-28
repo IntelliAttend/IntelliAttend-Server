@@ -2,7 +2,7 @@ import logging
 
 from fastapi import APIRouter, Depends, HTTPException, status
 
-from app.core.rbac.clearance import ClearanceContext, verify_clearance_axis
+from app.core.authorization import AuthContext, authorize
 from app.modules.user_notifications.schemas import (
     SendUserNotificationRequest,
     SendUserNotificationResponse,
@@ -22,13 +22,7 @@ router = APIRouter(prefix="/v2/admin/notifications", tags=["Admin: User Notifica
 async def send_user_notification(
     user_id: str,
     body: SendUserNotificationRequest,
-    ctx: ClearanceContext = Depends(
-        verify_clearance_axis(
-            required_axis=["infra", "academic"],
-            required_scopes=["notifications:write"],
-            min_clearance=2,
-        )
-    ),
+    ctx: AuthContext = Depends(authorize()),
 ):
     success, result = await UserNotificationService.send_to_user(
         admin_uid=ctx.uid,

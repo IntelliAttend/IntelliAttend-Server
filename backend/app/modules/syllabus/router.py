@@ -3,7 +3,7 @@ from typing import List, Optional
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel
 
-from app.core.rbac.clearance import ClearanceContext, verify_clearance_axis
+from app.core.authorization import AuthContext, authorize
 from app.modules.syllabus.service import SyllabusService
 
 router = APIRouter(prefix="/v2/syllabus", tags=["Syllabus & Curriculum"])
@@ -21,12 +21,7 @@ class TopicCompletionRequest(BaseModel):
 
 @router.get("/regulations")
 async def list_regulations(
-    ctx: ClearanceContext = Depends(
-        verify_clearance_axis(
-            required_axis=["academic", "faculty", "student"],
-            min_clearance=1,
-        )
-    ),
+    ctx: AuthContext = Depends(authorize()),
 ):
     return await SyllabusService.list_regulations()
 
@@ -35,12 +30,7 @@ async def list_regulations(
 async def get_subject_syllabus(
     code: str,
     regulation: str = "R22",
-    ctx: ClearanceContext = Depends(
-        verify_clearance_axis(
-            required_axis=["academic", "faculty", "student"],
-            min_clearance=1,
-        )
-    ),
+    ctx: AuthContext = Depends(authorize()),
 ):
     result = await SyllabusService.get_subject_syllabus(code, regulation)
     if not result:
@@ -55,12 +45,7 @@ async def get_subject_syllabus(
 async def get_semester_syllabus(
     num: int,
     regulation: str = "R22",
-    ctx: ClearanceContext = Depends(
-        verify_clearance_axis(
-            required_axis=["academic", "faculty", "student"],
-            min_clearance=1,
-        )
-    ),
+    ctx: AuthContext = Depends(authorize()),
 ):
     return await SyllabusService.get_semester_syllabus(num, regulation)
 
@@ -69,12 +54,7 @@ async def get_semester_syllabus(
 async def get_topic_completions(
     code: str,
     section_id: str,
-    ctx: ClearanceContext = Depends(
-        verify_clearance_axis(
-            required_axis=["academic", "faculty", "student"],
-            min_clearance=1,
-        )
-    ),
+    ctx: AuthContext = Depends(authorize()),
 ):
     return await SyllabusService.get_topic_completions(section_id, code)
 
@@ -83,12 +63,7 @@ async def get_topic_completions(
 async def mark_topic_completion(
     code: str,
     payload: TopicCompletionRequest,
-    ctx: ClearanceContext = Depends(
-        verify_clearance_axis(
-            required_axis=["academic", "faculty"],
-            min_clearance=1,
-        )
-    ),
+    ctx: AuthContext = Depends(authorize()),
 ):
     return await SyllabusService.mark_topic_completion(
         syllabus_unit_id=payload.syllabus_unit_id,
@@ -106,12 +81,7 @@ async def mark_topic_completion(
 async def get_syllabus_progress(
     code: str,
     section_id: str,
-    ctx: ClearanceContext = Depends(
-        verify_clearance_axis(
-            required_axis=["academic", "faculty", "student"],
-            min_clearance=1,
-        )
-    ),
+    ctx: AuthContext = Depends(authorize()),
 ):
     return await SyllabusService.get_syllabus_progress(section_id, code)
 
@@ -119,18 +89,13 @@ async def get_syllabus_progress(
 @router.get("/student-semester-subjects")
 async def get_student_semester_subjects(
     semester: int,
-    ctx: ClearanceContext = Depends(
-        verify_clearance_axis(
-            required_axis=["student"],
-            min_clearance=1,
-        )
-    ),
+    ctx: AuthContext = Depends(authorize()),
 ):
     """
     Composite endpoint for students: returns all subjects for their semester
     with faculty names and topic progress in a single call.
     """
     return await SyllabusService.get_student_semester_subjects(
-        student_id=ctx.uid,
+        student_id=ctx.user_id,
         semester=semester,
     )

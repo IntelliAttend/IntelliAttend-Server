@@ -1,6 +1,6 @@
 from fastapi import APIRouter, Depends, HTTPException, status
 
-from app.core.rbac.clearance import ClearanceContext, verify_clearance_axis
+from app.core.authorization import AuthContext, authorize
 from app.modules.timetable import schemas
 from app.modules.timetable.service import TimetableService
 
@@ -9,13 +9,7 @@ router = APIRouter(prefix="/v2/admin/timetable-slots", tags=["Admin: Timetable"]
 
 @router.get("", response_model=list[schemas.TimetableSlotResponse])
 async def list_slots(
-    ctx: ClearanceContext = Depends(
-        verify_clearance_axis(
-            required_axis=["academic", "infra"],
-            required_scopes=["timetable:read"],
-            min_clearance=1,
-        )
-    ),
+    ctx: AuthContext = Depends(authorize()),
 ):
     return await TimetableService.list_slots()
 
@@ -23,13 +17,7 @@ async def list_slots(
 @router.post("", status_code=status.HTTP_201_CREATED)
 async def create_slot(
     body: schemas.TimetableSlotCreate,
-    ctx: ClearanceContext = Depends(
-        verify_clearance_axis(
-            required_axis=["academic", "infra"],
-            required_scopes=["timetable:write"],
-            min_clearance=2,
-        )
-    ),
+    ctx: AuthContext = Depends(authorize()),
 ):
     slot_id = await TimetableService.create_slot(body.model_dump(by_alias=True))
     return {"id": slot_id, "message": "Timetable slot created"}
@@ -39,13 +27,7 @@ async def create_slot(
 async def update_slot(
     slot_id: str,
     body: schemas.TimetableSlotUpdate,
-    ctx: ClearanceContext = Depends(
-        verify_clearance_axis(
-            required_axis=["academic", "infra"],
-            required_scopes=["timetable:write"],
-            min_clearance=2,
-        )
-    ),
+    ctx: AuthContext = Depends(authorize()),
 ):
     try:
         await TimetableService.update_slot(
@@ -59,13 +41,7 @@ async def update_slot(
 @router.delete("/{slot_id}")
 async def delete_slot(
     slot_id: str,
-    ctx: ClearanceContext = Depends(
-        verify_clearance_axis(
-            required_axis=["academic", "infra"],
-            required_scopes=["timetable:write"],
-            min_clearance=2,
-        )
-    ),
+    ctx: AuthContext = Depends(authorize()),
 ):
     try:
         await TimetableService.delete_slot(slot_id)
@@ -78,13 +54,7 @@ async def delete_slot(
 async def create_override(
     slot_id: str,
     body: schemas.TimetableOverrideRequest,
-    ctx: ClearanceContext = Depends(
-        verify_clearance_axis(
-            required_axis=["academic", "infra"],
-            required_scopes=["timetable:write"],
-            min_clearance=2,
-        )
-    ),
+    ctx: AuthContext = Depends(authorize()),
 ):
     try:
         await TimetableService.create_or_update_override(

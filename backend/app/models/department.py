@@ -21,6 +21,7 @@ class Department(Base):
 
     institution = relationship("Institution", back_populates="departments")
     programs = relationship("Program", back_populates="department")
+    users = relationship("User", back_populates="department")
 
 
 class Program(Base):

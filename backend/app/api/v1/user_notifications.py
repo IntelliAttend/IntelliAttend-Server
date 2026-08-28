@@ -6,15 +6,14 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.authorization import AuthContext, authorize
 from app.core.database import get_db
-from app.core.security import get_current_user, role_checker
 from app.models.notification import StoredNotification
 from app.models.notification_delivery import NotificationDelivery
 from app.models.notification_master import NotificationMaster
 from app.models.notification_metric import NotificationMetric
 from app.models.notification_preference import NotificationPreference
 from app.models.user import User
-from app.schemas.auth_schema import UserProfile
 from app.schemas.notification_schema import (
     NotificationAdminDetailResponse,
     NotificationCreateRequest,
@@ -87,17 +86,17 @@ async def _get_institution_id(user_id: str, db_session: AsyncSession) -> str:
 @router.post("/notifications", response_model=dict[str, Any], status_code=status.HTTP_201_CREATED)
 async def create_notification(
     request: NotificationCreateRequest,
-    current_user: UserProfile = Depends(role_checker(["admin", "super_admin"])),
+    ctx: AuthContext = Depends(authorize()),
     db_session: AsyncSession = Depends(get_db),
 ) -> dict[str, Any]:
     if request.priority not in ("P1", "P2", "P3"):
         raise HTTPException(status_code=400, detail="Invalid priority. Must be P1, P2, or P3.")
 
-    institution_id = await _get_institution_id(current_user.id, db_session)
+    institution_id = await _get_institution_id(ctx.user_id, db_session)
 
     notif_id = await NotificationFanoutService.create_and_dispatch(
         request=request,
-        created_by=current_user.id,
+        created_by=ctx.user_id,
         institution_id=institution_id,
     )
 
@@ -119,9 +118,9 @@ async def list_notifications(
     priority_filter: str | None = Query(None, alias="priority"),
     notification_type: str | None = Query(None),
     db_session: AsyncSession = Depends(get_db),
-    current_user: UserProfile = Depends(get_current_user),
+    ctx: AuthContext = Depends(authorize()),
 ) -> NotificationListResponse:
-    institution_id = await _get_institution_id(current_user.id, db_session)
+    institution_id = await _get_institution_id(ctx.user_id, db_session)
 
     stmt = select(NotificationMaster).where(NotificationMaster.institution_id == institution_id)
 
@@ -156,9 +155,9 @@ async def list_notifications(
 async def get_notification(
     notification_id: str,
     db_session: AsyncSession = Depends(get_db),
-    current_user: UserProfile = Depends(get_current_user),
+    ctx: AuthContext = Depends(authorize()),
 ) -> NotificationAdminDetailResponse:
-    institution_id = await _get_institution_id(current_user.id, db_session)
+    institution_id = await _get_institution_id(ctx.user_id, db_session)
 
     stmt = select(NotificationMaster).where(
         NotificationMaster.id == notification_id,
@@ -209,7 +208,7 @@ async def update_notification_status(
     notification_id: str,
     status_body: dict[str, str],
     db_session: AsyncSession = Depends(get_db),
-    current_user: UserProfile = Depends(role_checker(["admin", "super_admin"])),
+    ctx: AuthContext = Depends(authorize()),
 ) -> dict[str, str]:
     new_status = status_body.get("status", "").upper()
     valid_statuses = {"DRAFT", "SCHEDULED", "DISPATCHING", "ACTIVE", "EXPIRED", "ARCHIVED"}
@@ -257,10 +256,10 @@ async def user_inbox(
     unread_first: bool = Query(True),
     type_filter: str | None = Query(None, alias="type"),
     db_session: AsyncSession = Depends(get_db),
-    current_user: UserProfile = Depends(get_current_user),
+    ctx: AuthContext = Depends(authorize()),
 ) -> NotificationInboxResponse:
     stmt = select(StoredNotification).where(
-        StoredNotification.user_id == current_user.id,
+        StoredNotification.user_id == ctx.user_id,
     )
 
     if type_filter:
@@ -297,12 +296,12 @@ async def user_inbox(
 async def mark_read(
     notification_id: str,
     db_session: AsyncSession = Depends(get_db),
-    current_user: UserProfile = Depends(get_current_user),
+    ctx: AuthContext = Depends(authorize()),
 ) -> dict[str, str]:
     now = datetime.now(UTC).replace(tzinfo=None)
     stmt = select(StoredNotification).where(
         StoredNotification.id == notification_id,
-        StoredNotification.user_id == current_user.id,
+        StoredNotification.user_id == ctx.user_id,
     )
     result = await db_session.execute(stmt)
     notif = result.scalar_one_or_none()
@@ -312,7 +311,7 @@ async def mark_read(
 
     notif.read = True
     notif.read_at = now
-    await _update_delivery_tracking(notification_id, current_user.id, "read", db_session)
+    await _update_delivery_tracking(notification_id, ctx.user_id, "read", db_session)
     await db_session.commit()
 
     return {"status": "read"}
@@ -325,12 +324,12 @@ async def mark_read(
 async def acknowledge_notification(
     notification_id: str,
     db_session: AsyncSession = Depends(get_db),
-    current_user: UserProfile = Depends(get_current_user),
+    ctx: AuthContext = Depends(authorize()),
 ) -> dict[str, str]:
     now = datetime.now(UTC).replace(tzinfo=None)
     stmt = select(StoredNotification).where(
         StoredNotification.id == notification_id,
-        StoredNotification.user_id == current_user.id,
+        StoredNotification.user_id == ctx.user_id,
     )
     result = await db_session.execute(stmt)
     notif = result.scalar_one_or_none()
@@ -340,7 +339,7 @@ async def acknowledge_notification(
 
     notif.acknowledged = True
     notif.acknowledged_at = now
-    await _update_delivery_tracking(notification_id, current_user.id, "acknowledge", db_session)
+    await _update_delivery_tracking(notification_id, ctx.user_id, "acknowledge", db_session)
     await db_session.commit()
 
     return {"status": "acknowledged"}
@@ -353,12 +352,12 @@ async def acknowledge_notification(
 async def dismiss_notification(
     notification_id: str,
     db_session: AsyncSession = Depends(get_db),
-    current_user: UserProfile = Depends(get_current_user),
+    ctx: AuthContext = Depends(authorize()),
 ) -> dict[str, str]:
     now = datetime.now(UTC).replace(tzinfo=None)
     stmt = select(StoredNotification).where(
         StoredNotification.id == notification_id,
-        StoredNotification.user_id == current_user.id,
+        StoredNotification.user_id == ctx.user_id,
     )
     result = await db_session.execute(stmt)
     notif = result.scalar_one_or_none()
@@ -368,7 +367,7 @@ async def dismiss_notification(
 
     notif.dismissed = True
     notif.dismissed_at = now
-    await _update_delivery_tracking(notification_id, current_user.id, "dismiss", db_session)
+    await _update_delivery_tracking(notification_id, ctx.user_id, "dismiss", db_session)
     await db_session.commit()
 
     return {"status": "dismissed"}
@@ -380,33 +379,33 @@ async def dismiss_notification(
 @router.get("/notifications/preferences", response_model=list[NotificationPreferenceResponse])
 async def get_preferences(
     db_session: AsyncSession = Depends(get_db),
-    current_user: UserProfile = Depends(get_current_user),
+    ctx: AuthContext = Depends(authorize()),
 ) -> list[NotificationPreferenceResponse]:
     stmt = select(NotificationPreference).where(
-        NotificationPreference.user_id == current_user.id,
+        NotificationPreference.user_id == ctx.user_id,
     )
     result = await db_session.execute(stmt)
     prefs = list(result.scalars().all())
 
     if not prefs:
-        institution_id = await _get_institution_id(current_user.id, db_session)
+        institution_id = await _get_institution_id(ctx.user_id, db_session)
         defaults = [
             NotificationPreference(
-                user_id=current_user.id,
+                user_id=ctx.user_id,
                 institution_id=institution_id,
                 channel="ws",
                 priority_min="P3",
                 enabled=True,
             ),
             NotificationPreference(
-                user_id=current_user.id,
+                user_id=ctx.user_id,
                 institution_id=institution_id,
                 channel="fcm",
                 priority_min="P2",
                 enabled=True,
             ),
             NotificationPreference(
-                user_id=current_user.id,
+                user_id=ctx.user_id,
                 institution_id=institution_id,
                 channel="email",
                 priority_min="P2",
@@ -425,23 +424,23 @@ async def get_preferences(
 async def update_preferences(
     request: NotificationPreferenceUpdateRequest,
     db_session: AsyncSession = Depends(get_db),
-    current_user: UserProfile = Depends(get_current_user),
+    ctx: AuthContext = Depends(authorize()),
 ) -> NotificationPreferenceResponse:
     stmt = select(NotificationPreference).where(
-        NotificationPreference.user_id == current_user.id,
+        NotificationPreference.user_id == ctx.user_id,
         NotificationPreference.channel == request.channel,
     )
     result = await db_session.execute(stmt)
     pref = result.scalar_one_or_none()
 
-    institution_id = await _get_institution_id(current_user.id, db_session)
+    institution_id = await _get_institution_id(ctx.user_id, db_session)
 
     if pref:
         pref.priority_min = request.priority_min
         pref.enabled = request.enabled
     else:
         pref = NotificationPreference(
-            user_id=current_user.id,
+            user_id=ctx.user_id,
             institution_id=institution_id,
             channel=request.channel,
             priority_min=request.priority_min,
@@ -460,7 +459,7 @@ async def update_preferences(
 async def get_metrics(
     notification_id: str,
     db_session: AsyncSession = Depends(get_db),
-    current_user: UserProfile = Depends(get_current_user),
+    ctx: AuthContext = Depends(authorize()),
 ) -> NotificationMetricResponse:
     stmt = select(NotificationMetric).where(NotificationMetric.notification_id == notification_id)
     result = await db_session.execute(stmt)

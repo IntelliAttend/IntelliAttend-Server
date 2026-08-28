@@ -4,8 +4,7 @@ from datetime import UTC, datetime
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
-from app.core.security import role_checker
-from app.schemas.auth_schema import UserProfile
+from app.core.authorization import AuthContext, authorize
 from app.schemas.board_config_schema import (
     BoardConfigForceUpdateRequest,
     BoardConfigSetFlagsRequest,
@@ -20,7 +19,7 @@ router = APIRouter()
 @router.post("/board/{board_id}/deregister")
 async def deregister_board(
     board_id: str,
-    current_user: UserProfile = Depends(role_checker(["admin", "super_admin"])),
+    ctx: AuthContext = Depends(authorize()),
 ):
     """
     Deregister a SmartBoard — sets auth_status → pending and clears firebase_uid.
@@ -68,7 +67,7 @@ async def deregister_board(
     except Exception as e:
         logger.warning("Failed to send deregister notification to board=%s: %s", board_id, e)
 
-    logger.info("Board %s deregistered by admin %s", board_id, current_user.id)
+    logger.info("Board %s deregistered by admin %s", board_id, ctx.user_id)
 
     return {
         "status": "ok",
@@ -80,7 +79,7 @@ async def deregister_board(
 @router.post("/config/flags")
 async def set_board_flags(
     body: BoardConfigSetFlagsRequest,
-    current_user: UserProfile = Depends(role_checker(["admin", "super_admin"])),
+    ctx: AuthContext = Depends(authorize()),
 ):
     if body.board_ids:
         for bid in body.board_ids:
@@ -101,7 +100,7 @@ async def set_board_flags(
 @router.post("/config/force-update")
 async def set_board_force_update(
     body: BoardConfigForceUpdateRequest,
-    current_user: UserProfile = Depends(role_checker(["admin", "super_admin"])),
+    ctx: AuthContext = Depends(authorize()),
 ):
     update_data = body.update.model_dump(exclude_none=True) if body.update else {}
 
@@ -123,6 +122,6 @@ async def set_board_force_update(
 
 @router.get("/boards/versions", response_model=list[BoardVersionInfo])
 async def get_board_versions(
-    current_user: UserProfile = Depends(role_checker(["admin", "super_admin"])),
+    ctx: AuthContext = Depends(authorize()),
 ):
     return await BoardConfigService.get_version_distribution()

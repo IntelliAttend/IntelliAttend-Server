@@ -1,6 +1,6 @@
 from fastapi import APIRouter, Depends, HTTPException, status
 
-from app.core.rbac.clearance import ClearanceContext, verify_clearance_axis
+from app.core.authorization import AuthContext, authorize
 from app.modules.departments.schemas import (
     CreateDepartmentRequest,
     DepartmentResponse,
@@ -13,13 +13,7 @@ router = APIRouter(prefix="/v2/admin/departments", tags=["Admin: Departments"])
 
 @router.get("", response_model=list[DepartmentResponse])
 async def list_departments(
-    ctx: ClearanceContext = Depends(
-        verify_clearance_axis(
-            required_axis=["academic", "infra"],
-            required_scopes=["timetable:read"],
-            min_clearance=1,
-        )
-    ),
+    ctx: AuthContext = Depends(authorize()),
 ):
     return await DepartmentService.list_departments()
 
@@ -27,13 +21,7 @@ async def list_departments(
 @router.post("", status_code=status.HTTP_201_CREATED)
 async def create_department(
     body: CreateDepartmentRequest,
-    ctx: ClearanceContext = Depends(
-        verify_clearance_axis(
-            required_axis=["academic", "infra"],
-            required_scopes=["timetable:write"],
-            min_clearance=2,
-        )
-    ),
+    ctx: AuthContext = Depends(authorize()),
 ):
     try:
         result = await DepartmentService.create_department(body.model_dump())
@@ -51,13 +39,7 @@ async def create_department(
 async def update_department(
     dept_id: str,
     body: UpdateDepartmentRequest,
-    ctx: ClearanceContext = Depends(
-        verify_clearance_axis(
-            required_axis=["academic", "infra"],
-            required_scopes=["timetable:write"],
-            min_clearance=2,
-        )
-    ),
+    ctx: AuthContext = Depends(authorize()),
 ):
     try:
         await DepartmentService.update_department(dept_id, body.model_dump(exclude_none=True))
@@ -73,13 +55,7 @@ async def update_department(
 @router.delete("/{dept_id}")
 async def delete_department(
     dept_id: str,
-    ctx: ClearanceContext = Depends(
-        verify_clearance_axis(
-            required_axis=["academic", "infra"],
-            required_scopes=["timetable:write"],
-            min_clearance=2,
-        )
-    ),
+    ctx: AuthContext = Depends(authorize()),
 ):
     try:
         await DepartmentService.delete_department(dept_id)

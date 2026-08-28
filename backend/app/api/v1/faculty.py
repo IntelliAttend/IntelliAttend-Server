@@ -17,13 +17,12 @@ from fastapi import (
     status,
 )
 
+from app.core.authorization import AuthContext, authorize
 from app.core.config import settings
 from app.core.constants import SessionStatus
-from app.core.security import get_current_user, role_checker
 from app.models.student_profile import StudentProfile
 from app.models.user import User
 from app.repositories.faculty_repository import FacultyRepository
-from app.schemas.auth_schema import UserProfile
 from app.schemas.faculty_manual_schema import (
     OfflineSyncRequest,
     OfflineSyncResponse,
@@ -64,14 +63,14 @@ router = APIRouter()
 @router.post("/register-device", response_model=DeviceRegisterResponse)
 async def register_faculty_device(
     device_data: DeviceRegisterRequest,
-    current_user: UserProfile = Depends(role_checker(["faculty", "admin", "super_admin"])),
+    ctx: AuthContext = Depends(authorize()),
 ):
     """
     Bind a physical device to the faculty's account.
     Uses the same devices table as the student pipeline.
     Strict one-device policy: if a different device is already bound, reject.
     """
-    faculty_id = current_user.id
+    faculty_id = ctx.user_id
     from app.core.database import get_session_factory
     from app.models.department import Device as DeviceModel
     from app.repositories.device_repository import DeviceRepository
@@ -150,22 +149,22 @@ async def register_faculty_device(
 @router.get("/schedule", response_model=FacultyScheduleResponse)
 async def get_faculty_schedule(
     date: str | None = None,
-    current_user: UserProfile = Depends(role_checker(["faculty", "admin", "super_admin"])),
+    ctx: AuthContext = Depends(authorize()),
 ):
     """
     Get faculty schedule for a specific date (defaults to today)
     """
-    return await ScheduleService.get_faculty_schedule(current_user.id, date)
+    return await ScheduleService.get_faculty_schedule(ctx.user_id, date)
 
 
 @router.get("/cohorts", response_model=FacultyCohortsResponse)
 async def get_faculty_cohorts(
-    current_user: UserProfile = Depends(role_checker(["faculty", "admin", "super_admin"])),
+    ctx: AuthContext = Depends(authorize()),
 ):
     """
     Get all unique cohorts (Year + Section + Subject) assigned to this faculty
     """
-    faculty_id = current_user.id
+    faculty_id = ctx.user_id
 
     from app.services.academic.timetable_assignment_service import TimetableAssignmentService
 
@@ -254,7 +253,7 @@ async def _attach_cohort_counts(cohorts: list[FacultyCohort]) -> list[FacultyCoh
 @router.get("/my-allocations")
 async def get_my_allocations(
     semester: int | None = Query(None, ge=1, le=8),
-    current_user: UserProfile = Depends(role_checker(["faculty", "admin", "super_admin"])),
+    ctx: AuthContext = Depends(authorize()),
 ):
     """
     Get all active allocations for the current faculty member.
@@ -263,17 +262,17 @@ async def get_my_allocations(
     from app.modules.allocation.service import AllocationService
 
     allocations = await AllocationService.get_my_allocations(
-        faculty_id=current_user.id,
+        faculty_id=ctx.user_id,
         semester=semester,
     )
-    return {"faculty_id": current_user.id, "allocations": allocations}
+    return {"faculty_id": ctx.user_id, "allocations": allocations}
 
 
 @router.post("/start_session")
 async def start_session(
     session_data: SessionCreateRequest,
     request: Request,
-    current_user: UserProfile = Depends(role_checker(["faculty", "admin", "super_admin"])),
+    ctx: AuthContext = Depends(authorize()),
 ):
     """Faculty-facing transport for the canonical ignition engine.
 
@@ -286,11 +285,11 @@ async def start_session(
     logger.warning(
         "start_session ENTERED: slot=%s faculty=%s role=%s",
         session_data.slot_id,
-        current_user.email,
-        current_user.role,
+        ctx.email,
+        ctx.role,
     )
     try:
-        return await _start_session_inner(session_data, request, current_user)
+        return await _start_session_inner(session_data, request, ctx)
     except HTTPException as e:
         if e.status_code in (400, 403, 404, 409):
             error_code = (
@@ -300,7 +299,7 @@ async def start_session(
                 "start_session rejected: %s (slot=%s, faculty=%s)",
                 error_code,
                 session_data.slot_id,
-                current_user.email,
+                ctx.email,
             )
         raise
 
@@ -308,7 +307,7 @@ async def start_session(
 async def _start_session_inner(
     session_data: SessionCreateRequest,
     request: Request,
-    current_user: UserProfile,
+    ctx: AuthContext,
 ):
     import time as _time
 
@@ -322,7 +321,7 @@ async def _start_session_inner(
             },
         )
 
-    faculty_id = current_user.email
+    faculty_id = ctx.email
 
     from app.core.doc_cache import get_cached_doc
     from app.services.academic.timetable_assignment_service import TimetableAssignmentService
@@ -446,7 +445,7 @@ async def _start_session_inner(
 @router.post("/refresh_otp")
 async def refresh_otp(
     refresh_data: OTPRefreshRequest,
-    current_user: UserProfile = Depends(role_checker(["faculty", "admin", "super_admin"])),
+    ctx: AuthContext = Depends(authorize()),
 ):
     """
     Generate a new 30-second OTP for an active session (Body-based for SPEC alignment)
@@ -456,7 +455,7 @@ async def refresh_otp(
 
 @router.get("/pin")
 async def get_faculty_pin(
-    current_user: UserProfile = Depends(role_checker(["faculty", "admin", "super_admin"])),
+    ctx: AuthContext = Depends(authorize()),
 ):
     """Get the faculty's current PIN, generating one if none exists.
 
@@ -466,7 +465,7 @@ async def get_faculty_pin(
     """
     from app.services.pin_service import pin_service
 
-    faculty_id = current_user.email
+    faculty_id = ctx.email
 
     # Check if PIN already exists and is not expired
     pin_info = await pin_service.get_pin_info(faculty_id)
@@ -498,12 +497,12 @@ async def get_faculty_pin(
 
 @router.post("/pin/regenerate")
 async def regenerate_faculty_pin(
-    current_user: UserProfile = Depends(role_checker(["faculty", "admin", "super_admin"])),
+    ctx: AuthContext = Depends(authorize()),
 ):
     """Regenerate the faculty's PIN. Invalidates the old one immediately."""
     from app.services.pin_service import pin_service
 
-    faculty_id = current_user.email
+    faculty_id = ctx.email
     await pin_service.check_regeneration_rate_limit(faculty_id)
     result = await pin_service.generate_pin(faculty_id)
     return {
@@ -519,7 +518,7 @@ async def regenerate_faculty_pin(
 @router.get("/live_status/{session_id}", response_model=LiveStatusResponse)
 async def get_live_status(
     session_id: str,
-    current_user: UserProfile = Depends(role_checker(["faculty", "admin", "super_admin"])),
+    ctx: AuthContext = Depends(authorize()),
 ):
     """
     Get live attendance status for active session with individual student statuses.
@@ -584,7 +583,7 @@ async def get_live_status(
 @router.post("/attendance/correction", response_model=CorrectionResponse)
 async def correction_attendance(
     correction: CorrectionRequest,
-    current_user: UserProfile = Depends(role_checker(["faculty", "admin"])),
+    ctx: AuthContext = Depends(authorize()),
 ):
     """
     Retrospective attendance correction for exceptional cases.
@@ -610,8 +609,8 @@ async def correction_attendance(
     result = await service.mark_correction(
         session_id=correction.session_id,
         student_id=correction.student_id,
-        faculty_id=current_user.id,
-        faculty_email=current_user.email,
+        faculty_id=ctx.user_id,
+        faculty_email=ctx.email,
         reason=correction.reason.value,
         notes=correction.notes,
     )
@@ -640,7 +639,7 @@ async def correction_attendance(
 
 @router.get("/sync", response_model=FacultyHydrateResponse)
 async def sync_faculty_data(
-    current_user: UserProfile = Depends(role_checker(["faculty", "admin", "super_admin"])),
+    ctx: AuthContext = Depends(authorize()),
 ):
     """
     Faculty device hydration endpoint (PostgreSQL + Redis).
@@ -651,7 +650,7 @@ async def sync_faculty_data(
     First call (fresh install / reinstall): always returns full payload.
     Subsequent calls: compare manifest_hash client-side; if unchanged skip persist.
     """
-    data = await FacultyHydrationService.get_hydration_data(current_user.id)
+    data = await FacultyHydrationService.get_hydration_data(ctx.user_id)
     if "error" in data:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=data["error"])
     return data
@@ -666,12 +665,12 @@ async def sync_faculty_data(
 async def faculty_list_resources(
     scope: str = "faculty_private",
     subject_code: str | None = None,
-    current_user: UserProfile = Depends(role_checker(["faculty", "admin", "super_admin"])),
+    ctx: AuthContext = Depends(authorize()),
 ):
     from app.services.resource_service import list_faculty_resources
 
     return await list_faculty_resources(
-        faculty_id=current_user.id,
+        faculty_id=ctx.user_id,
         scope=scope,
         subject_code=subject_code,
     )
@@ -680,12 +679,12 @@ async def faculty_list_resources(
 @router.get("/college-resources", response_model=list[dict])
 async def faculty_list_college_resources(
     subject_code: str | None = None,
-    current_user: UserProfile = Depends(role_checker(["faculty", "admin", "super_admin"])),
+    ctx: AuthContext = Depends(authorize()),
 ):
     from app.services.resource_service import list_college_resources
 
     return await list_college_resources(
-        institution_id=current_user.institution_id or "",
+        institution_id=ctx.institution_id or "",
         subject_code=subject_code,
     )
 
@@ -696,7 +695,7 @@ async def faculty_upload_resource(
     scope: str = "college_shared",
     allowed_sections: str | None = None,
     subject_code: str | None = Form(None),
-    current_user: UserProfile = Depends(role_checker(["faculty", "admin", "super_admin"])),
+    ctx: AuthContext = Depends(authorize()),
 ):
     from app.services.resource_service import upload_resource
 
@@ -711,8 +710,8 @@ async def faculty_upload_resource(
         sections = [s.strip() for s in allowed_sections.split(",") if s.strip()]
 
     result = await upload_resource(
-        institution_id=current_user.institution_id or "",
-        faculty_id=current_user.id,
+        institution_id=ctx.institution_id or "",
+        faculty_id=ctx.user_id,
         file_data=file_data,
         file_name=file.filename or "unnamed",
         mime_type=file.content_type or "application/octet-stream",
@@ -728,13 +727,13 @@ async def faculty_upload_resource(
 @router.get("/resources/{resource_id}/presigned-url")
 async def faculty_resource_presigned_url(
     resource_id: str,
-    current_user: UserProfile = Depends(role_checker(["faculty", "admin", "super_admin"])),
+    ctx: AuthContext = Depends(authorize()),
 ):
     from app.services.resource_service import get_presigned_url_for_resource
 
     result = await get_presigned_url_for_resource(
         resource_id=resource_id,
-        faculty_id=current_user.id,
+        faculty_id=ctx.user_id,
     )
     if not result.get("success"):
         raise HTTPException(
@@ -747,13 +746,13 @@ async def faculty_resource_presigned_url(
 @router.delete("/resources/{resource_id}")
 async def faculty_delete_resource(
     resource_id: str,
-    current_user: UserProfile = Depends(role_checker(["faculty", "admin", "super_admin"])),
+    ctx: AuthContext = Depends(authorize()),
 ):
     from app.services.resource_service import deactivate_resource
 
     result = await deactivate_resource(
         resource_id=resource_id,
-        faculty_id=current_user.id,
+        faculty_id=ctx.user_id,
     )
     if not result.get("success"):
         raise HTTPException(status_code=404, detail=result.get("error"))
@@ -764,7 +763,7 @@ async def faculty_delete_resource(
 async def faculty_push_to_session(
     resource_id: str,
     body: dict,
-    current_user: UserProfile = Depends(role_checker(["faculty", "admin", "super_admin"])),
+    ctx: AuthContext = Depends(authorize()),
 ):
     session_id = body.get("session_id")
     if not session_id:
@@ -774,7 +773,7 @@ async def faculty_push_to_session(
     result = await push_resource_to_session(
         resource_id=resource_id,
         session_id=session_id,
-        faculty_id=current_user.id,
+        faculty_id=ctx.user_id,
     )
     if not result.get("success"):
         raise HTTPException(status_code=400, detail=result.get("error"))
@@ -785,7 +784,7 @@ async def faculty_push_to_session(
 async def faculty_push_to_section(
     resource_id: str,
     body: dict,
-    current_user: UserProfile = Depends(role_checker(["faculty", "admin", "super_admin"])),
+    ctx: AuthContext = Depends(authorize()),
 ):
     section_id = body.get("section_id")
     if not section_id:
@@ -795,7 +794,7 @@ async def faculty_push_to_section(
     result = await push_resource_to_section(
         resource_id=resource_id,
         section_id=section_id,
-        faculty_id=current_user.id,
+        faculty_id=ctx.user_id,
     )
     if not result.get("success"):
         raise HTTPException(status_code=400, detail=result.get("error"))
@@ -805,14 +804,14 @@ async def faculty_push_to_section(
 @router.post("/resources/{resource_id}/push-to-smartboard")
 async def faculty_push_to_smartboard(
     resource_id: str,
-    current_user: UserProfile = Depends(role_checker(["faculty", "admin", "super_admin"])),
+    ctx: AuthContext = Depends(authorize()),
 ):
     """Push resource to the SmartBoard in the faculty's current timetable room."""
     from app.services.resource_service import push_resource_to_current_smartboard
 
     result = await push_resource_to_current_smartboard(
         resource_id=resource_id,
-        faculty_id=current_user.id,
+        faculty_id=ctx.user_id,
     )
     if not result.get("success"):
         error = result.get("error", "Push failed")
@@ -832,7 +831,7 @@ async def faculty_push_to_smartboard(
 @router.get("/timetable")
 async def faculty_timetable(
     week_start: str | None = None,
-    current_user: UserProfile = Depends(role_checker(["faculty", "admin", "super_admin"])),
+    ctx: AuthContext = Depends(authorize()),
 ):
     from datetime import date, timedelta
 
@@ -872,7 +871,7 @@ async def faculty_timetable(
                 .outerjoin(Course, TimetableSlot.course_code == Course.code)
                 .outerjoin(SlotDefinition, TimetableSlot.slot_definition_id == SlotDefinition.id)
                 .where(
-                    TimetableSlot.faculty_id == current_user.id,
+                    TimetableSlot.faculty_id == ctx.user_id,
                     TimetableSlot.day_of_week.in_(day_numbers),
                 )
                 .order_by(TimetableSlot.day_of_week, TimetableSlot.start_time)
@@ -903,7 +902,7 @@ async def faculty_timetable(
 @router.get("/attendance-summary/{session_id}")
 async def faculty_attendance_summary(
     session_id: str,
-    current_user: UserProfile = Depends(role_checker(["faculty", "admin", "super_admin"])),
+    ctx: AuthContext = Depends(authorize()),
 ):
     from sqlalchemy import func, select
 
@@ -918,8 +917,8 @@ async def faculty_attendance_summary(
         attn_session = s_result.scalar_one_or_none()
         if not attn_session:
             raise HTTPException(status_code=404, detail="Session not found")
-        if attn_session.faculty_id != current_user.id:
-            role = getattr(current_user, "role", "")
+        if attn_session.faculty_id != ctx.user_id:
+            role = ctx.role
             if role not in ("admin", "super_admin"):
                 raise HTTPException(status_code=403, detail="Not your session")
 
@@ -976,7 +975,7 @@ async def faculty_attendance_summary(
 async def faculty_session_history(
     limit: int = 50,
     offset: int = 0,
-    current_user: UserProfile = Depends(role_checker(["faculty", "admin", "super_admin"])),
+    ctx: AuthContext = Depends(authorize()),
 ):
     from sqlalchemy import case, func, select
 
@@ -986,7 +985,7 @@ async def faculty_session_history(
     factory = get_session_factory()
     async with factory() as session:
         count_stmt = select(func.count(AttendanceSession.id)).where(
-            AttendanceSession.faculty_id == current_user.id,
+            AttendanceSession.faculty_id == ctx.user_id,
         )
         total = (await session.execute(count_stmt)).scalar() or 0
 
@@ -1006,7 +1005,7 @@ async def faculty_session_history(
         stmt = (
             select(AttendanceSession, counts_sq.c.total_count, counts_sq.c.present_count)
             .outerjoin(counts_sq, AttendanceSession.id == counts_sq.c.session_id)
-            .where(AttendanceSession.faculty_id == current_user.id)
+            .where(AttendanceSession.faculty_id == ctx.user_id)
             .order_by(AttendanceSession.created_at.desc())
             .offset(offset)
             .limit(limit)
@@ -1039,7 +1038,7 @@ async def faculty_session_history(
 @router.post("/attendance/notify-students")
 async def notify_students_after_attendance(
     request: Request,
-    current_user: UserProfile = Depends(get_current_user),
+    ctx: AuthContext = Depends(authorize()),
 ):
     """Call after marking attendance to push updated percentages to students."""
     from app.services.common.cache_invalidator import invalidate_attendance_students
@@ -1067,7 +1066,7 @@ async def notify_students_after_attendance(
 @router.post("/attendance/mark", response_model=BatchAttendanceResponse)
 async def mark_batch_attendance(
     request: BatchAttendanceRequest,
-    current_user: UserProfile = Depends(role_checker(["faculty", "admin"])),
+    ctx: AuthContext = Depends(authorize()),
 ):
     """
     Batch attendance marking from mobile app.
@@ -1094,7 +1093,7 @@ async def mark_batch_attendance(
                 id=session_id,
                 section_id=request.section_id,
                 course_code=request.course_code,
-                faculty_id=current_user.id,
+                faculty_id=ctx.user_id,
                 status="completed",
                 session_type="manual",
                 started_at=datetime.now(UTC),
@@ -1117,7 +1116,7 @@ async def mark_batch_attendance(
                 student_id=record.student_id,
                 status=record.status,
                 confidence_score=1.0,
-                device_id=f"FACULTY_MANUAL_{current_user.id}",
+                device_id=f"FACULTY_MANUAL_{ctx.user_id}",
             )
             marked += 1
         except Exception as e:

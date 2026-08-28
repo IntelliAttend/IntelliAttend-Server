@@ -4,7 +4,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, status
 from firebase_admin import auth as firebase_auth
 
 from app.api.deps import get_authenticated_user
-from app.core.security import role_checker
+from app.core.authorization import AuthContext, authorize
 from app.repositories.user_repository import UserRepository
 from app.schemas.auth_schema import UserProfile
 from app.schemas.device_schema import (
@@ -119,8 +119,8 @@ async def complete_hardware_binding(
 
 @router.post("/heartbeat")
 async def device_heartbeat(
-    request: DeviceHeartbeatRequest, current_user: UserProfile = Depends(role_checker(["board"]))
+    request: DeviceHeartbeatRequest, ctx: AuthContext = Depends(authorize())
 ):
     """Phase 4: Operational Maintenance (Heartbeats)."""
-    board_id = current_user.board_id or current_user.id
+    board_id = ctx.uid or ctx.user_id
     return await AccountableDeviceService.record_heartbeat(board_id=board_id, heartbeat=request)

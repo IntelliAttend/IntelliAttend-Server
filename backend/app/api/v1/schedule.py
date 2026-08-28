@@ -4,8 +4,7 @@ Schedule API routes
 
 from fastapi import APIRouter, Depends, HTTPException, status
 
-from app.core.security import get_current_user
-from app.schemas.auth_schema import UserProfile
+from app.core.authorization import AuthContext, authorize
 from app.services.schedule_service import ScheduleService
 
 router = APIRouter()
@@ -15,14 +14,14 @@ router = APIRouter()
 async def get_faculty_schedule(
     faculty_id: str,
     date: str = None,
-    current_user: UserProfile = Depends(get_current_user),
+    ctx: AuthContext = Depends(authorize()),
 ):
-    if current_user.role == "faculty" and current_user.id != faculty_id:
+    if ctx.role == "faculty" and ctx.user_id != faculty_id:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="You can only view your own schedule.",
         )
-    if current_user.role == "student":
+    if ctx.role == "student":
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Students cannot access faculty schedules.",
@@ -33,14 +32,14 @@ async def get_faculty_schedule(
 @router.get("/faculty/{faculty_id}/schedule/current")
 async def get_current_class(
     faculty_id: str,
-    current_user: UserProfile = Depends(get_current_user),
+    ctx: AuthContext = Depends(authorize()),
 ):
-    if current_user.role == "faculty" and current_user.id != faculty_id:
+    if ctx.role == "faculty" and ctx.user_id != faculty_id:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="You can only view your own schedule.",
         )
-    if current_user.role == "student":
+    if ctx.role == "student":
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Students cannot access faculty schedules.",

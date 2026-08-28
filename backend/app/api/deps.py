@@ -79,6 +79,7 @@ async def get_authenticated_user(
             auth_status=user.auth_status or "pending",
             section_id=None,
             institution_id=user.institution_id,
+            department_id=user.department_id,
         )
 
         if user.role == "student":
@@ -93,8 +94,26 @@ async def get_authenticated_user(
                     select(StudentProfile).where(StudentProfile.user_id == user.id)
                 )
                 sp = result.scalar_one_or_none()
-                if sp and sp.section_id:
-                    user_profile.section_id = sp.section_id
+                if sp:
+                    if sp.section_id:
+                        user_profile.section_id = sp.section_id
+                    if sp.department_id:
+                        user_profile.department_id = sp.department_id
+
+        if user.role == "faculty":
+            from sqlalchemy import select
+
+            from app.core.database import get_session_factory
+            from app.models.faculty_profile import FacultyProfile
+
+            factory = get_session_factory()
+            async with factory() as session:
+                result = await session.execute(
+                    select(FacultyProfile).where(FacultyProfile.user_id == user.id)
+                )
+                fp = result.scalar_one_or_none()
+                if fp and fp.department_id:
+                    user_profile.department_id = fp.department_id
 
         if user.role == "board":
             from sqlalchemy import select

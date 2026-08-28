@@ -3,7 +3,7 @@ import logging
 
 from fastapi import APIRouter, Depends, HTTPException, status
 
-from app.core.rbac.clearance import ClearanceContext, verify_clearance_axis
+from app.core.authorization import AuthContext, authorize
 from app.modules.smartboards.schemas import (
     BoardCommandRequest,
     BoardUpdateHistoryResponse,
@@ -23,13 +23,7 @@ router = APIRouter(prefix="/v2/admin/smartboards", tags=["Admin: SmartBoards"])
 @router.post("/{board_id}/trigger-update")
 async def trigger_board_update(
     board_id: str,
-    ctx: ClearanceContext = Depends(
-        verify_clearance_axis(
-            required_axis=["infra", "academic"],
-            required_scopes=["smartboards:write"],
-            min_clearance=2,
-        )
-    ),
+    ctx: AuthContext = Depends(authorize()),
 ):
     """Force-push the current staged update to a specific SmartBoard immediately.
 
@@ -105,13 +99,7 @@ async def trigger_board_update(
 
 @router.post("/push-update-all")
 async def push_update_all(
-    ctx: ClearanceContext = Depends(
-        verify_clearance_axis(
-            required_axis=["infra", "academic"],
-            required_scopes=["smartboards:write"],
-            min_clearance=2,
-        )
-    ),
+    ctx: AuthContext = Depends(authorize()),
 ):
     """Push the current staged update to ALL active SmartBoards immediately.
 
@@ -200,13 +188,7 @@ async def push_update_all(
 @router.get("", response_model=list[SmartBoardResponse])
 async def list_smartboards(
     building: str | None = None,
-    ctx: ClearanceContext = Depends(
-        verify_clearance_axis(
-            required_axis=["infra", "academic"],
-            required_scopes=["smartboards:read"],
-            min_clearance=1,
-        )
-    ),
+    ctx: AuthContext = Depends(authorize()),
 ):
     boards = await BoardAdminService.list_boards()
     if building:
@@ -262,13 +244,7 @@ async def list_smartboards(
 @router.post("/provision", status_code=status.HTTP_201_CREATED)
 async def provision_smartboard(
     body: ProvisionSmartBoardRequest,
-    ctx: ClearanceContext = Depends(
-        verify_clearance_axis(
-            required_axis=["infra", "academic"],
-            required_scopes=["smartboards:write"],
-            min_clearance=2,
-        )
-    ),
+    ctx: AuthContext = Depends(authorize()),
 ):
     """Provision a new SmartBoard: creates Firebase user + DB records.
 
@@ -293,13 +269,7 @@ async def provision_smartboard(
 @router.get("/{board_id}", response_model=SmartBoardResponse)
 async def get_smartboard(
     board_id: str,
-    ctx: ClearanceContext = Depends(
-        verify_clearance_axis(
-            required_axis=["infra", "academic"],
-            required_scopes=["smartboards:read"],
-            min_clearance=1,
-        )
-    ),
+    ctx: AuthContext = Depends(authorize()),
 ):
     board = await BoardAdminService.get_board(board_id)
     if not board:
@@ -339,13 +309,7 @@ async def get_smartboard(
 async def reassign_board(
     board_id: str,
     body: ReassignBoardRequest,
-    ctx: ClearanceContext = Depends(
-        verify_clearance_axis(
-            required_axis=["infra", "academic"],
-            required_scopes=["smartboards:write"],
-            min_clearance=2,
-        )
-    ),
+    ctx: AuthContext = Depends(authorize()),
 ):
     """Reassign a SmartBoard to a different room."""
     try:
@@ -362,13 +326,7 @@ async def reassign_board(
 @router.get("/{board_id}/update-history", response_model=BoardUpdateHistoryResponse)
 async def get_smartboard_update_history(
     board_id: str,
-    ctx: ClearanceContext = Depends(
-        verify_clearance_axis(
-            required_axis=["infra", "academic"],
-            required_scopes=["smartboards:read"],
-            min_clearance=1,
-        )
-    ),
+    ctx: AuthContext = Depends(authorize()),
 ):
     """Return full update history for a SmartBoard."""
     entries = await BoardAdminService.get_board_update_history(board_id)
@@ -378,13 +336,7 @@ async def get_smartboard_update_history(
 @router.post("/notify")
 async def notify_smartboards(
     body: SmartBoardNotifyRequest,
-    ctx: ClearanceContext = Depends(
-        verify_clearance_axis(
-            required_axis=["infra", "academic"],
-            required_scopes=["smartboards:write"],
-            min_clearance=2,
-        )
-    ),
+    ctx: AuthContext = Depends(authorize()),
 ):
     from app.schemas.board_notification_schema import BoardNotificationCreate
     from app.services.board.board_notification_service import BoardNotificationService
@@ -452,13 +404,7 @@ async def notify_smartboards(
 async def send_board_command(
     board_id: str,
     body: BoardCommandRequest,
-    ctx: ClearanceContext = Depends(
-        verify_clearance_axis(
-            required_axis=["infra", "academic"],
-            required_scopes=["smartboards:write"],
-            min_clearance=2,
-        )
-    ),
+    ctx: AuthContext = Depends(authorize()),
 ):
     """Send a system command (shutdown / restart / cancel_shutdown) to a SmartBoard."""
     from uuid import uuid4
@@ -518,13 +464,7 @@ async def send_board_command(
 @router.delete("/{board_id}")
 async def delete_board(
     board_id: str,
-    ctx: ClearanceContext = Depends(
-        verify_clearance_axis(
-            required_axis=["infra", "academic"],
-            required_scopes=["smartboards:write"],
-            min_clearance=2,
-        )
-    ),
+    ctx: AuthContext = Depends(authorize()),
 ):
     """Delete a SmartBoard: soft-deletes DB records and removes Firebase account."""
     deleted = await BoardAdminService.delete_board(board_id)
@@ -540,13 +480,7 @@ async def delete_board(
 @router.post("/{board_id}/reset-password")
 async def reset_board_password(
     board_id: str,
-    ctx: ClearanceContext = Depends(
-        verify_clearance_axis(
-            required_axis=["infra", "academic"],
-            required_scopes=["smartboards:write"],
-            min_clearance=2,
-        )
-    ),
+    ctx: AuthContext = Depends(authorize()),
 ):
     """Reset a board's password and force re-registration. Returns new temporary credentials."""
     try:
@@ -565,13 +499,7 @@ async def reset_board_password(
 @router.post("/{board_id}/deregister")
 async def deregister_board(
     board_id: str,
-    ctx: ClearanceContext = Depends(
-        verify_clearance_axis(
-            required_axis=["infra", "academic"],
-            required_scopes=["smartboards:write"],
-            min_clearance=2,
-        )
-    ),
+    ctx: AuthContext = Depends(authorize()),
 ):
     """Force a board to re-register by clearing its Firebase UID and auth status."""
     deregistered = await BoardAdminService.deregister_board(board_id)

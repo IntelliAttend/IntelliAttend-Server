@@ -1,6 +1,6 @@
 from datetime import UTC, datetime, timezone
 
-from sqlalchemy import Boolean, CheckConstraint, ForeignKey, String
+from sqlalchemy import Boolean, CheckConstraint, ForeignKey, Index, String
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.models.base import Base
@@ -12,6 +12,9 @@ class User(Base):
     id: Mapped[str] = mapped_column(String(128), primary_key=True)
     institution_id: Mapped[str] = mapped_column(
         String(20), ForeignKey("institutions.id", ondelete="RESTRICT"), nullable=True
+    )
+    department_id: Mapped[str] = mapped_column(
+        String(20), ForeignKey("departments.id", ondelete="SET NULL"), nullable=True
     )
     email: Mapped[str] = mapped_column(String(255), unique=True, nullable=False)
     role: Mapped[str] = mapped_column(String(20), nullable=False)
@@ -32,12 +35,16 @@ class User(Base):
 
     __table_args__ = (
         CheckConstraint(
-            "role IN ('student', 'faculty', 'admin', 'super_admin', 'hod', 'principal', 'board')",
+            "role IN ('student', 'faculty', 'admin', 'super_admin', 'hod', 'principal', "
+            "'board', 'watchman', 'infrastructure_admin')",
             name="ck_users_role",
         ),
+        Index("ix_users_institution_role", "institution_id", "role"),
+        Index("ix_users_department_role", "department_id", "role"),
     )
 
     institution = relationship("Institution", back_populates="users")
+    department = relationship("Department", back_populates="users")
     student_profile = relationship("StudentProfile", back_populates="user", uselist=False)
     faculty_profile = relationship("FacultyProfile", back_populates="user", uselist=False)
     board_profile = relationship("BoardProfile", back_populates="user", uselist=False)

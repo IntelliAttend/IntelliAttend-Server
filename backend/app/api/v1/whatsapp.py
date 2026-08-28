@@ -8,11 +8,10 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel
 from sqlalchemy import select
 
+from app.core.authorization import AuthContext, authorize
 from app.core.config import settings
 from app.core.database import get_session_factory
-from app.core.security import get_current_user, role_checker
 from app.models.whatsapp_group_mapping import WhatsAppGroupMapping
-from app.schemas.auth_schema import UserProfile
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -64,7 +63,7 @@ class SendReportRequest(BaseModel):
 
 @router.get("/whatsapp/status")
 async def whatsapp_status(
-    current_user: UserProfile = Depends(role_checker(["admin", "super_admin"])),
+    ctx: AuthContext = Depends(authorize()),
 ):
     """Check OpenWA connection status."""
     import httpx
@@ -93,7 +92,7 @@ async def whatsapp_status(
 
 @router.get("/whatsapp/groups", response_model=list[GroupMappingResponse])
 async def list_group_mappings(
-    current_user: UserProfile = Depends(role_checker(["admin", "super_admin"])),
+    ctx: AuthContext = Depends(authorize()),
 ):
     """List all WhatsApp group mappings."""
     factory = get_session_factory()
@@ -109,7 +108,7 @@ async def list_group_mappings(
 @router.post("/whatsapp/groups", response_model=GroupMappingResponse, status_code=201)
 async def create_group_mapping(
     body: GroupMappingCreate,
-    current_user: UserProfile = Depends(role_checker(["admin", "super_admin"])),
+    ctx: AuthContext = Depends(authorize()),
 ):
     """Create a new WhatsApp group mapping (course+section → group JID)."""
     factory = get_session_factory()
@@ -144,7 +143,7 @@ async def create_group_mapping(
 async def update_group_mapping(
     mapping_id: int,
     body: GroupMappingUpdate,
-    current_user: UserProfile = Depends(role_checker(["admin", "super_admin"])),
+    ctx: AuthContext = Depends(authorize()),
 ):
     """Update a WhatsApp group mapping."""
     factory = get_session_factory()
@@ -174,7 +173,7 @@ async def update_group_mapping(
 @router.delete("/whatsapp/groups/{mapping_id}")
 async def delete_group_mapping(
     mapping_id: int,
-    current_user: UserProfile = Depends(role_checker(["admin", "super_admin"])),
+    ctx: AuthContext = Depends(authorize()),
 ):
     """Delete a WhatsApp group mapping."""
     factory = get_session_factory()
@@ -193,7 +192,7 @@ async def delete_group_mapping(
 @router.post("/whatsapp/send-report")
 async def send_attendance_report(
     body: SendReportRequest,
-    current_user: UserProfile = Depends(role_checker(["faculty", "admin", "super_admin"])),
+    ctx: AuthContext = Depends(authorize()),
 ):
     """Send an attendance report to the WhatsApp group mapped to a course+section."""
     from app.services.whatsapp_service import send_attendance_report

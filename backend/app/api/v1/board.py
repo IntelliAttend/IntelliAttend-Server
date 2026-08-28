@@ -17,10 +17,9 @@ from sqlalchemy import select
 from starlette.responses import RedirectResponse
 
 from app.core import redis as _redis_module
+from app.core.authorization import AuthContext, authorize
 from app.core.constants import SessionStatus
 from app.core.json_serializer import safe_json_dumps
-from app.core.security import role_checker
-from app.schemas.auth_schema import UserProfile
 from app.schemas.board_hydration_schema import BoardHydrateResponse
 from app.services.board.board_hydration_service import BoardHydrationService
 from app.services.runtime_state_store import runtime_state_store
@@ -234,7 +233,7 @@ async def _log_drift_to_db(
 async def sync_board_time(
     body: TimeSyncRequest,
     raw_request: Request,
-    current_user: UserProfile = Depends(role_checker(["board"])),
+    ctx: AuthContext = Depends(authorize()),
 ):
     """
     NTP-style clock synchronization with RTT compensation.
@@ -266,7 +265,7 @@ async def sync_board_time(
 
 
 @router.get("/ready")
-async def board_ready(current_user: UserProfile = Depends(role_checker(["board"]))):
+async def board_ready(ctx: AuthContext = Depends(authorize())):
     """
     Boot Canary — lightweight registration check.
     Board calls on every boot to verify it's registered and active.
@@ -274,32 +273,32 @@ async def board_ready(current_user: UserProfile = Depends(role_checker(["board"]
     """
     return {
         "status": "registered",
-        "board_id": current_user.board_id or current_user.id,
+        "board_id": ctx.user_id,
     }
 
 
 @router.get("/config")
 async def get_board_config(
-    current_user: UserProfile = Depends(role_checker(["board"])),
+    ctx: AuthContext = Depends(authorize()),
 ):
     """
     Standalone config endpoint — returns the same config block as heartbeat.
     Useful for initial config fetch at startup or debugging without a full heartbeat.
     Auth: Firebase ID Token (Bearer token). Same as all board endpoints.
     """
-    board_id = current_user.board_id or current_user.id
+    board_id = ctx.user_id
     from app.services.board.board_config_service import BoardConfigService
 
     return await BoardConfigService.resolve_config(
         board_id=board_id,
-        institution_id=getattr(current_user, "institution_id", None),
+        institution_id=ctx.institution_id,
     )
 
 
 @router.get("/preflight")
 async def board_preflight(
     slot_id: str,
-    current_user: UserProfile = Depends(role_checker(["board"])),
+    ctx: AuthContext = Depends(authorize()),
 ):
     from app.core.session_id import generate_deterministic_session_id
     from app.services.academic.timetable_assignment_service import TimetableAssignmentService
@@ -310,7 +309,7 @@ async def board_preflight(
 
     slot_data = assignment
     slot_classroom = slot_data.get("classroom_id")
-    board_classroom = current_user.classroom_id or current_user.room_id
+    board_classroom = ctx.uid
     if slot_classroom and board_classroom and slot_classroom != board_classroom:
         raise HTTPException(status_code=403, detail="SLOT_OWNERSHIP_MISMATCH")
 
@@ -338,7 +337,7 @@ async def board_preflight(
 async def board_heartbeat(
     body: HeartbeatRequest,
     raw_request: Request,
-    current_user: UserProfile = Depends(role_checker(["board"])),
+    ctx: AuthContext = Depends(authorize()),
 ):
     """
     Heartbeat — sent every 60 seconds from IdleScreen and AttendanceScreen.
@@ -355,7 +354,7 @@ async def board_heartbeat(
     """
     DRIFT_WARN_THRESHOLD_MS = 3000
 
-    board_id = current_user.board_id or current_user.id
+    board_id = ctx.user_id
     cache_key = f"board:heartbeat:{board_id}"
 
     drift_ms = None
@@ -377,7 +376,7 @@ async def board_heartbeat(
         _background_task(
             _log_drift_to_db(
                 board_id=board_id,
-                room_id=current_user.room_id or current_user.classroom_id,
+                room_id=ctx.uid,
                 server_received_at_ms=server_received_at_ms,
                 board_timestamp_ms=body.board_timestamp_ms,
                 drift_ms=drift_ms,
@@ -431,7 +430,7 @@ async def board_heartbeat(
 
         config = await BoardConfigService.resolve_config(
             board_id=board_id,
-            institution_id=getattr(current_user, "institution_id", None),
+            institution_id=ctx.institution_id,
         )
     except Exception as e:
         logger.warning("Failed to resolve board config for %s: %s", board_id, e)
@@ -457,13 +456,13 @@ async def board_heartbeat(
 @router.post("/telemetry")
 async def board_telemetry(
     body: TelemetryRequest,
-    current_user: UserProfile = Depends(role_checker(["board"])),
+    ctx: AuthContext = Depends(authorize()),
 ):
     """
     Telemetry — sent on boot and periodically.
     Auth: Firebase ID Token (Bearer token). Same as mobile apps.
     """
-    board_id = current_user.board_id or current_user.id
+    board_id = ctx.user_id
 
     try:
         updates = {"app_version": body.app_version}
@@ -550,9 +549,9 @@ class UpdateStatusRequest(BaseModel):
 @router.post("/update-status")
 async def board_update_status(
     body: UpdateStatusRequest,
-    current_user: UserProfile = Depends(role_checker(["board"])),
+    ctx: AuthContext = Depends(authorize()),
 ):
-    board_id = current_user.board_id or current_user.id
+    board_id = ctx.user_id
 
     _background_task(
         _log_update_to_db(
@@ -600,7 +599,7 @@ async def _log_update_to_db(
 
 
 @router.get("/hydrate", response_model=BoardHydrateResponse)
-async def hydrate_board(current_user: UserProfile = Depends(role_checker(["board"]))):
+async def hydrate_board(ctx: AuthContext = Depends(authorize())):
     """
     Board hydration endpoint — canonical source of truth for board context.
 
@@ -613,12 +612,12 @@ async def hydrate_board(current_user: UserProfile = Depends(role_checker(["board
 
     Auth: Firebase ID Token (Bearer token). Same as mobile apps.
     """
-    room_id = current_user.room_id or current_user.classroom_id
+    room_id = ctx.uid
     if not room_id:
         raise HTTPException(status_code=400, detail="Board not bound to a room")
     try:
         return await BoardHydrationService.get_hydration_data(
-            board_user_id=current_user.id,
+            board_user_id=ctx.user_id,
             room_id=room_id,
         )
     except ValueError as e:
@@ -626,7 +625,7 @@ async def hydrate_board(current_user: UserProfile = Depends(role_checker(["board
 
 
 @router.get("/hydration-version")
-async def get_hydration_version(current_user: UserProfile = Depends(role_checker(["board"]))):
+async def get_hydration_version(ctx: AuthContext = Depends(authorize())):
     """
     Lightweight version check — board calls on every boot.
 
@@ -636,7 +635,7 @@ async def get_hydration_version(current_user: UserProfile = Depends(role_checker
 
     Auth: Firebase ID Token (Bearer token).
     """
-    room_id = current_user.room_id or current_user.classroom_id
+    room_id = ctx.uid
     if not room_id:
         raise HTTPException(status_code=400, detail="Board not bound to a room")
 
@@ -650,7 +649,7 @@ async def get_hydration_version(current_user: UserProfile = Depends(role_checker
 
 
 @router.get("/hydration-package")
-async def get_hydration_package(current_user: UserProfile = Depends(role_checker(["board"]))):
+async def get_hydration_package(ctx: AuthContext = Depends(authorize())):
     """
     Full hydration package — board downloads this once and stores locally.
 
@@ -669,12 +668,12 @@ async def get_hydration_package(current_user: UserProfile = Depends(role_checker
 
     Auth: Firebase ID Token (Bearer token).
     """
-    room_id = current_user.room_id or current_user.classroom_id
+    room_id = ctx.uid
     if not room_id:
         raise HTTPException(status_code=400, detail="Board not bound to a room")
     try:
         return await BoardHydrationService.get_hydration_package(
-            board_user_id=current_user.id,
+            board_user_id=ctx.user_id,
             room_id=room_id,
         )
     except ValueError as e:
@@ -832,7 +831,7 @@ async def _handle_pin_ignition(
 @router.post("/session/initiate")
 async def initiate_session(
     request: dict,
-    current_user: UserProfile = Depends(role_checker(["board"])),
+    ctx: AuthContext = Depends(authorize()),
 ):
     """
     Session ignition via OTP or faculty PIN.
@@ -845,7 +844,7 @@ async def initiate_session(
     from app.services.ignition_engine import ignition_engine
     from app.services.session_engine import session_engine
 
-    board_id = current_user.board_id or current_user.id
+    board_id = ctx.user_id
 
     pin = request.get("pin")
     otp = request.get("otp")
@@ -991,7 +990,7 @@ async def initiate_session(
 @router.post("/sync/vault")
 async def sync_vault(
     request: VaultSyncRequest,
-    current_user: UserProfile = Depends(role_checker(["board"])),
+    ctx: AuthContext = Depends(authorize()),
 ):
     """
     Offline batch sync — processes queued scans from the board's local vault.
@@ -1000,7 +999,7 @@ async def sync_vault(
     from app.services.board.board_mark_service import BoardMarkService
     from app.services.session_engine import session_engine
 
-    board_id = getattr(current_user, "board_id", None) or current_user.id
+    board_id = ctx.user_id
     present_ids = [
         scan.get("student_id", "") for scan in request.queued_scans if scan.get("student_id")
     ]
@@ -1039,7 +1038,7 @@ async def sync_vault(
 @router.post("/session/attendance/submit")
 async def submit_attendance(
     request: AttendanceSubmitRequest,
-    current_user: UserProfile = Depends(role_checker(["board"])),
+    ctx: AuthContext = Depends(authorize()),
 ):
     """
     REST fallback for attendance submission when WebSocket is unavailable.
@@ -1049,7 +1048,7 @@ async def submit_attendance(
     """
     from app.services.board.board_mark_service import BoardMarkService
 
-    board_id = getattr(current_user, "board_id", None) or current_user.id
+    board_id = ctx.user_id
 
     try:
         result = await BoardMarkService.mark_students(
@@ -1095,7 +1094,7 @@ class AttendanceTapRequest(BaseModel):
 @router.post("/session/attendance/tap")
 async def tap_attendance(
     request: AttendanceTapRequest,
-    current_user: UserProfile = Depends(role_checker(["board"])),
+    ctx: AuthContext = Depends(authorize()),
 ):
     """
     REST endpoint for individual student attendance tap.
@@ -1112,7 +1111,7 @@ async def tap_attendance(
     from app.services.system.broadcast_helper import build_student_verified_payload
     from app.services.system.websocket_manager import manager
 
-    board_id = getattr(current_user, "board_id", None) or current_user.id
+    board_id = ctx.user_id
 
     # Validate session exists and is ACTIVE/IGNITING, or CLOSED within grace period
     session = await SessionRepository().find_one(id=request.session_id)
@@ -1183,7 +1182,7 @@ async def tap_attendance(
 @router.post("/session/attendance/offline-sync")
 async def offline_sync_attendance(
     request: OfflineSyncRequest,
-    current_user: UserProfile = Depends(role_checker(["board"])),
+    ctx: AuthContext = Depends(authorize()),
 ):
     """
     Offline queue sync — processes timestamped attendance entries recorded
@@ -1201,7 +1200,7 @@ async def offline_sync_attendance(
     from app.repositories.attendance_repository import AttendanceRepository
     from app.repositories.session_repository import SessionRepository
 
-    board_id = request.board_id or getattr(current_user, "board_id", None) or current_user.id
+    board_id = request.board_id or ctx.user_id
 
     # 1. Validate session exists and is ACTIVE/IGNITING, or CLOSED within grace period
     session = await SessionRepository().find_one(id=request.session_id)
@@ -1333,7 +1332,7 @@ async def offline_sync_attendance(
 @router.post("/session/terminate")
 async def terminate_session(
     request: TerminateSessionRequest,
-    current_user: UserProfile = Depends(role_checker(["board"])),
+    ctx: AuthContext = Depends(authorize()),
 ):
     """
     End an active session from the SmartBoard.
@@ -1359,7 +1358,7 @@ async def terminate_session(
 @router.get("/session/{session_id}/present-students")
 async def get_session_present_students(
     session_id: str,
-    current_user: UserProfile = Depends(role_checker(["board"])),
+    ctx: AuthContext = Depends(authorize()),
 ):
     """
     Reconciliation endpoint — returns server-authoritative list of present/absent
@@ -1421,7 +1420,7 @@ class WSTicketResponse(BaseModel):
 async def create_ws_ticket(
     body: WSTicketRequest,
     request: Request,
-    current_user: UserProfile = Depends(role_checker(["board"])),
+    ctx: AuthContext = Depends(authorize()),
 ):
     """
     Generate a short-lived WebSocket ticket for the SmartBoard.
@@ -1435,8 +1434,8 @@ async def create_ws_ticket(
     ticket = _uuid.uuid4().hex[:16]
     ticket_data = json.dumps(
         {
-            "user_id": current_user.id,
-            "board_id": current_user.board_id or current_user.id,
+            "user_id": ctx.user_id,
+            "board_id": ctx.user_id,
             "role": "board",
             "session_id": body.session_id or "",
         }
@@ -1464,14 +1463,14 @@ async def create_ws_ticket(
 async def get_board_notifications(
     limit: int = 20,
     offset: int = 0,
-    current_user: UserProfile = Depends(role_checker(["board"])),
+    ctx: AuthContext = Depends(authorize()),
 ):
     """Return notification history for the authenticated SmartBoard.
 
     Used at boot time and for pull-to-refresh fallback when WebSocket
     delivery is unavailable. Ordered by created_at DESC.
     """
-    board_id = getattr(current_user, "board_id", None) or current_user.id
+    board_id = ctx.user_id
 
     from app.core.database import get_session_factory
     from app.models.notification import StoredNotification
@@ -1512,7 +1511,7 @@ async def get_board_notifications(
 
 @router.get("/active-session")
 async def get_board_active_session(
-    current_user: UserProfile = Depends(role_checker(["board"])),
+    ctx: AuthContext = Depends(authorize()),
 ):
     """Return the currently active session for this board, if any.
 
@@ -1520,7 +1519,7 @@ async def get_board_active_session(
     restart), falls back to PostgreSQL by querying for any active session
     linked to this board_id. Re-populates Redis so subsequent calls are fast.
     """
-    board_id = getattr(current_user, "board_id", None) or current_user.id
+    board_id = ctx.user_id
 
     # Fast path: check Redis
     try:
@@ -1587,7 +1586,7 @@ async def get_board_active_session(
 
 @router.get("/session/resources")
 async def get_board_session_resources(
-    current_user: UserProfile = Depends(role_checker(["board"])),
+    ctx: AuthContext = Depends(authorize()),
 ):
     """Return resources for the board's currently active session.
 
@@ -1599,7 +1598,7 @@ async def get_board_session_resources(
     from app.models.resource import Resource
     from app.services.resource_service import get_resources_for_sections
 
-    board_id = getattr(current_user, "board_id", None) or current_user.id
+    board_id = ctx.user_id
     try:
         data = await runtime_state_store.get(f"board:session:{board_id}")
         if not data:

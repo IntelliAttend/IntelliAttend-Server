@@ -5,8 +5,7 @@ import os
 from fastapi import APIRouter, Depends, File, Form, Header, HTTPException, UploadFile
 from fastapi.responses import FileResponse
 
-from app.core.security import role_checker
-from app.schemas.auth_schema import UserProfile
+from app.core.authorization import AuthContext, authorize
 from app.schemas.board_update_schema import UpdateManifestResponse, UpdateUploadResponse
 from app.services.board.board_update_service import BoardUpdateService
 
@@ -43,7 +42,7 @@ async def upload_update(
     force: bool = Form(True),
     rollout_percentage: int = Form(100),
     file: UploadFile = File(...),
-    current_user: UserProfile = Depends(role_checker(["admin", "super_admin"])),
+    ctx: AuthContext = Depends(authorize()),
     flutter_version: str = Form(""),
 ):
     """Admin uploads a new SmartBoard installer update. Requires admin/super_admin role.
@@ -74,7 +73,7 @@ async def upload_update(
     logger.info(
         "Update v%s uploaded by admin %s (sha256=%s, rollout=%d%%)",
         version,
-        current_user.id,
+        ctx.user_id,
         sha256[:16],
         rollout_percentage,
     )

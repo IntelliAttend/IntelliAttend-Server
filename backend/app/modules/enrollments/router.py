@@ -1,6 +1,6 @@
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 
-from app.core.rbac.clearance import ClearanceContext, verify_clearance_axis
+from app.core.authorization import AuthContext, authorize
 from app.modules.enrollments.service import EnrollmentService
 
 router = APIRouter(prefix="/v2/admin/enrollments", tags=["Admin: Enrollments"])
@@ -15,13 +15,7 @@ async def list_enrollments(
     section_id: str | None = Query(None),
     academic_year: str | None = Query(None),
     semester: str | None = Query(None),
-    ctx: ClearanceContext = Depends(
-        verify_clearance_axis(
-            required_axis=["academic", "infra"],
-            required_scopes=["enrollments:read"],
-            min_clearance=1,
-        )
-    ),
+    ctx: AuthContext = Depends(authorize()),
 ):
     return await EnrollmentService.list_enrollments(
         limit=limit,
@@ -37,13 +31,7 @@ async def list_enrollments(
 @router.post("", status_code=status.HTTP_201_CREATED)
 async def create_enrollment(
     body: dict,
-    ctx: ClearanceContext = Depends(
-        verify_clearance_axis(
-            required_axis=["academic", "infra"],
-            required_scopes=["enrollments:write"],
-            min_clearance=2,
-        )
-    ),
+    ctx: AuthContext = Depends(authorize()),
 ):
     try:
         result = await EnrollmentService.create_enrollment(body)
@@ -60,13 +48,7 @@ async def create_enrollment(
 async def update_enrollment(
     enrollment_id: int,
     body: dict,
-    ctx: ClearanceContext = Depends(
-        verify_clearance_axis(
-            required_axis=["academic", "infra"],
-            required_scopes=["enrollments:write"],
-            min_clearance=2,
-        )
-    ),
+    ctx: AuthContext = Depends(authorize()),
 ):
     try:
         await EnrollmentService.update_enrollment(enrollment_id, body)
@@ -80,13 +62,7 @@ async def update_enrollment(
 @router.delete("/{enrollment_id}")
 async def delete_enrollment(
     enrollment_id: int,
-    ctx: ClearanceContext = Depends(
-        verify_clearance_axis(
-            required_axis=["academic", "infra"],
-            required_scopes=["enrollments:write"],
-            min_clearance=2,
-        )
-    ),
+    ctx: AuthContext = Depends(authorize()),
 ):
     try:
         await EnrollmentService.delete_enrollment(enrollment_id)
