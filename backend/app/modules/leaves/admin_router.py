@@ -3,6 +3,7 @@ import logging
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 
 from app.core.authorization import AuthContext, authorize
+from app.core.rbac.permissions import Permission
 from app.modules.leaves.schemas import LeaveReviewRequest
 from app.modules.leaves.service import LeaveService
 
@@ -23,7 +24,7 @@ async def list_leave_requests(
 async def review_leave_request(
     request_id: str,
     body: LeaveReviewRequest,
-    ctx: AuthContext = Depends(authorize()),
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.LEAVE_APPROVE])),
 ):
     try:
         return await LeaveService.review(ctx.user_id, request_id, body.action)

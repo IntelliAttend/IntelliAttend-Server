@@ -467,8 +467,8 @@ async def get_server_time():
 
 from pydantic import BaseModel
 
-from app.core.security import role_checker
-from app.schemas.auth_schema import UserProfile
+from app.core.authorization import AuthContext, authorize
+from app.core.rbac.permissions import Permission
 
 
 class _WSTicketBody(BaseModel):
@@ -477,7 +477,7 @@ class _WSTicketBody(BaseModel):
 
 @app.post("/api/v1/websocket/ticket")
 async def create_ws_ticket_global(
-    current_user: UserProfile = Depends(role_checker(["board"])),
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.SMARTBOARD_DISPATCH])),
     body: _WSTicketBody | None = None,
 ):
     """Short-lived WebSocket ticket for SmartBoard Flutter client."""
@@ -490,8 +490,8 @@ async def create_ws_ticket_global(
     ticket = uuid4().hex[:16]
     ticket_data = json.dumps(
         {
-            "user_id": current_user.id,
-            "board_id": current_user.board_id or current_user.id,
+            "user_id": ctx.user_id,
+            "board_id": ctx.room_id or ctx.user_id,
             "role": "board",
             "session_id": session_id,
         }
@@ -533,7 +533,7 @@ class _StartSessionBody(BaseModel):
 
 @app.post("/api/v1/start-session")
 async def start_existing_session(
-    current_user: UserProfile = Depends(role_checker(["faculty"])),
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.SESSION_CREATE])),
     body: _StartSessionBody | None = None,
 ):
     """
@@ -554,7 +554,7 @@ async def start_existing_session(
     if not handle:
         raise HTTPException(status_code=404, detail="Session not found")
 
-    if handle.faculty_id != current_user.id:
+    if handle.faculty_id != ctx.user_id:
         raise HTTPException(status_code=403, detail="Session does not belong to you")
 
     if handle.status == SessionStatus.ACTIVE:
@@ -577,7 +577,7 @@ async def start_existing_session(
     # Generate fresh OTP via IgnitionEngine
     result = await ignition_engine.request_ignition(
         smartboard_id="",
-        faculty_id=current_user.id,
+        faculty_id=ctx.user_id,
         classroom_id=handle.room_id,
         section_id=handle.section_id,
         subject_id=handle.course_code,
@@ -647,11 +647,10 @@ app.include_router(student_resource_router, tags=["Student: Resources"])
 
 
 # ── Slot Definitions (Time blueprint) ─────────────────────────────────────────
-from app.core.rbac.clearance import verify_clearance_axis
 
 
-async def _resolve_institution_from_ctx(uid: str) -> str:
-    """Resolve institution_id from user's firebase_uid or email."""
+async def _resolve_institution_from_ctx(user_id: str) -> str:
+    """Resolve institution_id from user's DB primary key."""
     from sqlalchemy import select
 
     from app.core.database import get_session_factory
@@ -659,14 +658,7 @@ async def _resolve_institution_from_ctx(uid: str) -> str:
 
     factory = get_session_factory()
     async with factory() as session:
-        # Try by firebase_uid first
-        stmt = select(User.institution_id).where(User.firebase_uid == uid)
-        result = await session.execute(stmt)
-        inst = result.scalar_one_or_none()
-        if inst:
-            return inst
-        # Try by email
-        stmt = select(User.institution_id).where(User.email == uid)
+        stmt = select(User.institution_id).where(User.id == user_id)
         result = await session.execute(stmt)
         inst = result.scalar_one_or_none()
         return inst or "mrcet_001"  # fallback to default
@@ -674,17 +666,11 @@ async def _resolve_institution_from_ctx(uid: str) -> str:
 
 @app.get("/api/v1/admin/slot-definitions")
 async def get_slot_definitions(
-    ctx=Depends(
-        verify_clearance_axis(
-            required_axis=["academic", "infra"],
-            required_scopes=["timetable:read"],
-            min_clearance=1,
-        )
-    ),
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.SESSION_VIEW])),
 ):
     from app.services.academic.slot_definition_service import SlotDefinitionService
 
-    institution_id = await _resolve_institution_from_ctx(ctx.uid)
+    institution_id = await _resolve_institution_from_ctx(ctx.user_id)
     defs = await SlotDefinitionService.get_definitions(institution_id)
     if not defs:
         return {"slots": [], "settings": {}}
@@ -694,17 +680,11 @@ async def get_slot_definitions(
 @app.put("/api/v1/admin/slot-definitions")
 async def update_slot_definitions(
     body: dict,
-    ctx=Depends(
-        verify_clearance_axis(
-            required_axis=["infra"],
-            required_scopes=["timetable:write"],
-            min_clearance=2,
-        )
-    ),
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.SESSION_CREATE])),
 ):
     from app.services.academic.slot_definition_service import SlotDefinitionService
 
-    institution_id = await _resolve_institution_from_ctx(ctx.uid)
+    institution_id = await _resolve_institution_from_ctx(ctx.user_id)
     new_slots = body.get("slots", [])
 
     # Validate slot structure
@@ -738,17 +718,11 @@ async def update_slot_definitions(
 @app.post("/api/v1/admin/slot-definitions")
 async def create_slot_definition(
     body: dict,
-    ctx=Depends(
-        verify_clearance_axis(
-            required_axis=["infra"],
-            required_scopes=["timetable:write"],
-            min_clearance=2,
-        )
-    ),
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.SESSION_CREATE])),
 ):
     from app.services.academic.slot_definition_service import SlotDefinitionService
 
-    institution_id = await _resolve_institution_from_ctx(ctx.uid)
+    institution_id = await _resolve_institution_from_ctx(ctx.user_id)
 
     # Validate required fields
     required_fields = ["period_number", "period_name", "start", "end"]
@@ -805,17 +779,11 @@ async def create_slot_definition(
 @app.delete("/api/v1/admin/slot-definitions/{period_number}")
 async def delete_slot_definition(
     period_number: int,
-    ctx=Depends(
-        verify_clearance_axis(
-            required_axis=["infra"],
-            required_scopes=["timetable:write"],
-            min_clearance=2,
-        )
-    ),
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.SESSION_CREATE])),
 ):
     from app.services.academic.slot_definition_service import SlotDefinitionService
 
-    institution_id = await _resolve_institution_from_ctx(ctx.uid)
+    institution_id = await _resolve_institution_from_ctx(ctx.user_id)
 
     # Get existing definitions
     existing = await SlotDefinitionService.get_definitions(institution_id)
