@@ -7,16 +7,13 @@ Revises: 0036
 Create Date: 2026-08-28
 """
 
-from typing import Sequence, Union
-
+from alembic import op
 from sqlalchemy import create_engine, text
 
-from alembic import op
-
 revision: str = "0037"
-down_revision: str | Sequence[str] | None = "0036"
-branch_labels: str | Sequence[str] | None = None
-depends_on: str | Sequence[str] | None = None
+down_revision: str = "0036"
+branch_labels = None
+depends_on = None
 
 ALL_TABLES = [
     "attendance_records",
