@@ -94,13 +94,17 @@ jobs:
 
       - name: Pull latest code
         run: |
-          ssh $SSH_OPTS ${{ env.DO_USER }}@${{ env.DO_HOST }} << 'DEPLOY'
-            cd /opt/intelliattend
-            git fetch origin school-main
-            git reset --hard origin/school-main
-            git clean -fd
-            echo "Code updated to latest school-main"
-          DEPLOY
+          # rsync repo to server (avoids needing git auth on the server)
+          rsync -avz --delete \
+            -e "ssh $SSH_OPTS" \
+            --exclude '.git' \
+            --exclude '*.pyc' \
+            --exclude '__pycache__' \
+            --exclude '.env' \
+            --exclude 'node_modules' \
+            --exclude '.venv' \
+            ./ ${{ env.DO_USER }}@${{ env.DO_HOST }}:/opt/intelliattend/
+          echo "Code synced to server via rsync"
 
       - name: Write environment variables
         run: |
