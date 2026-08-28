@@ -6,11 +6,10 @@ from fastapi import APIRouter, Depends
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.authorization import AuthContext, authorize
 from app.core.database import get_db
-from app.core.security import get_current_user
 from app.models.device_token import DeviceToken
 from app.models.user import User
-from app.schemas.auth_schema import UserProfile
 from app.schemas.notification_schema import TokenRegisterRequest, TokenRegisterResponse
 
 logger = logging.getLogger(__name__)
@@ -23,7 +22,7 @@ router = APIRouter()
 )
 async def register_device_token(
     req: TokenRegisterRequest,
-    current_user: UserProfile = Depends(get_current_user),
+    ctx: AuthContext = Depends(authorize()),
     db: AsyncSession = Depends(get_db),
 ):
     now = datetime.now(UTC).replace(tzinfo=None)
@@ -32,7 +31,7 @@ async def register_device_token(
     existing = result.scalar_one_or_none()
 
     if existing:
-        existing.user_id = current_user.id
+        existing.user_id = ctx.user_id
         existing.active = True
         existing.last_seen = now
         if req.platform:
@@ -43,7 +42,7 @@ async def register_device_token(
             device_token_id=existing.id,
         )
 
-    user_id = current_user.id
+    user_id = ctx.user_id
     result = await db.execute(select(User.institution_id).where(User.id == user_id))
     institution_id = result.scalar_one_or_none()
     if not institution_id:

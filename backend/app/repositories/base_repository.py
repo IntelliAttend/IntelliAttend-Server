@@ -11,7 +11,7 @@ Usage:
             async with self.session_factory() as session:
                 return await session.execute(
                     select(User).where(User.email == email)
-                ).scalar_one_or_none()
+                ).scalar_or_none()
 """
 
 import logging
@@ -86,6 +86,71 @@ class BaseRepository(Generic[T]):
             stmt = select(self.model_class).filter_by(**filters).limit(1)
             result = await session.execute(stmt)
             return result.scalar_one_or_none() is not None
+
+    # ── Scoped Read (ABAC) ───────────────────────────────────────────────
+
+    async def find_one_scoped(
+        self, ctx: "AuthContext", **extra_filters: Any  # noqa: F821
+    ) -> T | None:
+        """Fetch first row matching scope + extra filters."""
+        from app.core.authorization import ScopeBuilder
+
+        async with self.session_factory() as session:
+            stmt = select(self.model_class)
+            stmt = ScopeBuilder.apply_to_query(stmt, ctx, self.model_class)
+            if extra_filters:
+                stmt = stmt.filter_by(**extra_filters)
+            stmt = stmt.limit(1)
+            result = await session.execute(stmt)
+            return result.scalar_one_or_none()
+
+    async def find_many_scoped(
+        self,
+        ctx: "AuthContext",  # noqa: F821
+        extra_filters: dict[str, Any] | None = None,
+        limit: int | None = None,
+        order_by: str | None = None,
+        descending: bool = False,
+    ) -> list[T]:
+        """Fetch rows matching scope + extra filters."""
+        from app.core.authorization import ScopeBuilder
+
+        async with self.session_factory() as session:
+            stmt = select(self.model_class)
+            stmt = ScopeBuilder.apply_to_query(stmt, ctx, self.model_class)
+            if extra_filters:
+                stmt = stmt.filter_by(**extra_filters)
+            if order_by:
+                col = getattr(self.model_class, order_by, None)
+                if col is not None:
+                    stmt = stmt.order_by(col.desc() if descending else col)
+            if limit:
+                stmt = stmt.limit(limit)
+            result = await session.execute(stmt)
+            return list(result.scalars().all())
+
+    async def count_scoped(
+        self,
+        ctx: "AuthContext",  # noqa: F821
+        extra_filters: dict[str, Any] | None = None,
+    ) -> int:
+        """Count rows matching scope + extra filters."""
+        from sqlalchemy import func
+
+        from app.core.authorization import ScopeBuilder
+
+        async with self.session_factory() as session:
+            stmt = select(func.count()).select_from(self.model_class)
+            # Apply scope filters via a subquery approach
+            base_stmt = select(self.model_class)
+            base_stmt = ScopeBuilder.apply_to_query(base_stmt, ctx, self.model_class)
+            if extra_filters:
+                base_stmt = base_stmt.filter_by(**extra_filters)
+            from sqlalchemy import select as sa_select
+
+            count_stmt = sa_select(func.count()).select_from(base_stmt.subquery())
+            result = await session.execute(count_stmt)
+            return result.scalar_one() or 0
 
     # ── Write ─────────────────────────────────────────────────────────────
 

@@ -125,12 +125,24 @@ async def validate_device(
 
 
 # ═══════════════════════════════════════════════════════════════════════════
-# RBAC
+# RBAC — DEPRECATED, use app.core.authorization.authorize() instead
 # ═══════════════════════════════════════════════════════════════════════════
 
 
 def role_checker(required_roles: list[str]):
-    """Dependency factory: validates current user's role."""
+    """Dependency factory: validates current user's role.
+
+    .. deprecated::
+        Use ``from app.core.authorization import authorize`` instead.
+        This function is retained for backward compatibility only.
+    """
+    import warnings
+
+    warnings.warn(
+        "role_checker is deprecated. Use authorize() from app.core.authorization instead.",
+        DeprecationWarning,
+        stacklevel=2,
+    )
 
     async def check_role(
         current_user: UserProfile = Depends(get_current_user),

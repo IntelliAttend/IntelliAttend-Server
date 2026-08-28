@@ -12,8 +12,7 @@ from pydantic import BaseModel
 
 from app.core.constants import SessionStatus
 from app.core.limiter import limiter
-from app.core.security import get_current_user, role_checker
-from app.schemas.auth_schema import UserProfile
+from app.core.authorization import AuthContext, authorize
 from app.services.runtime_state_store import runtime_state_store
 
 # New architecture engines
@@ -273,13 +272,13 @@ async def get_server_time():
 
 @router.get("/active")
 async def get_active_sessions(
-    current_user: UserProfile = Depends(get_current_user),
+    ctx: AuthContext = Depends(authorize()),
 ):
     """
     Get all currently active sessions
     Used by Admin Portal for live monitoring
     """
-    if current_user.role not in ("faculty", "admin", "super_admin", "hod"):
+    if ctx.role not in ("faculty", "admin", "super_admin", "hod"):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Only faculty and admins can view active sessions.",
@@ -291,7 +290,7 @@ async def get_active_sessions(
 async def get_active_session_by_room(
     room_id: str,
     device_hash: str | None = None,
-    current_user: UserProfile = Depends(get_current_user),
+    ctx: AuthContext = Depends(authorize()),
 ):
     """
     Resume Flow for SmartBoard
@@ -304,7 +303,7 @@ async def get_active_session_by_room(
 @router.post("/sync/vault")
 async def sync_offline_vault(
     request: BatchAttendanceSync,
-    current_user: UserProfile = Depends(get_current_user),
+    ctx: AuthContext = Depends(authorize()),
 ):
     """
     Batch process offline attendance scans from SmartBoard Vault
@@ -313,7 +312,7 @@ async def sync_offline_vault(
 
     from app.services.board.board_mark_service import BoardMarkService
 
-    if current_user.role not in ("faculty", "admin", "super_admin"):
+    if ctx.role not in ("faculty", "admin", "super_admin"):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Only faculty and admins can sync attendance vault.",
@@ -352,7 +351,7 @@ async def sync_offline_vault(
     }
 
 
-async def _verify_session_ownership(session_id: str, current_user: UserProfile):
+async def _verify_session_ownership(session_id: str, ctx: AuthContext):
     """Verify that the current user owns the session or is an admin."""
     session = await session_engine.get_session(session_id)
     if not session:
@@ -360,13 +359,12 @@ async def _verify_session_ownership(session_id: str, current_user: UserProfile):
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Session not found.",
         )
-    if current_user.role in ("admin", "super_admin"):
+    if ctx.role in ("admin", "super_admin"):
         return session
     session_faculty = session.get("faculty_id", "")
     if (
-        current_user.id != session_faculty
-        and current_user.email != session_faculty
-        and current_user.user_id != session_faculty
+        ctx.user_id != session_faculty
+        and ctx.email != session_faculty
     ):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
@@ -385,7 +383,7 @@ async def _verify_session_ownership(session_id: str, current_user: UserProfile):
 
 @router.get("/current-state")
 async def get_current_session_state(
-    current_user: UserProfile = Depends(get_current_user),
+    ctx: AuthContext = Depends(authorize()),
 ):
     """
     Get the current session state for the authenticated device.
@@ -407,7 +405,7 @@ async def get_current_session_state(
     session = None
 
     # 1. Try room-based lookup (SmartBoard)
-    room_id = getattr(current_user, "room_id", None) or getattr(current_user, "classroom_id", None)
+    room_id = ctx.uid if ctx.role == "board" else None
     if room_id:
         session = await repo.get_session_by_room_and_statuses(
             room_id,
@@ -416,7 +414,7 @@ async def get_current_session_state(
 
     # 2. Try section-based lookup (Student)
     if not session:
-        section_id = getattr(current_user, "section_id", None)
+        section_id = getattr(ctx, "section_id", None)
         if section_id:
             session = await repo.get_session_by_section(
                 section_id,
@@ -425,11 +423,11 @@ async def get_current_session_state(
 
     # 3. Try faculty-based lookup
     if not session:
-        session = await repo.get_active_session_by_faculty(current_user.id)
+        session = await repo.get_active_session_by_faculty(ctx.user_id)
     if not session:
-        session = await repo.find_one(faculty_id=current_user.id, status=SessionStatus.IGNITING)
+        session = await repo.find_one(faculty_id=ctx.user_id, status=SessionStatus.IGNITING)
     if not session:
-        session = await repo.find_one(faculty_id=current_user.id, status=SessionStatus.CLOSED)
+        session = await repo.find_one(faculty_id=ctx.user_id, status=SessionStatus.CLOSED)
 
     # ── Time-window validation: reject stale sessions ────────────────
     if session:
@@ -536,10 +534,10 @@ async def _build_state_response(session) -> dict:
 @router.get("/{session_id}")
 async def get_session(
     session_id: str,
-    current_user: UserProfile = Depends(get_current_user),
+    ctx: AuthContext = Depends(authorize()),
 ):
     """Get session details"""
-    await _verify_session_ownership(session_id, current_user)
+    await _verify_session_ownership(session_id, ctx)
     session = await session_engine.get_session(session_id)
     if not session:
         raise HTTPException(status_code=404, detail="Session not found")
@@ -564,10 +562,10 @@ async def get_session(
 async def end_session(
     request: Request,
     session_id: str,
-    current_user: UserProfile = Depends(get_current_user),
+    ctx: AuthContext = Depends(authorize()),
 ):
     """End an active session"""
-    await _verify_session_ownership(session_id, current_user)
+    await _verify_session_ownership(session_id, ctx)
     result = await session_engine.end_session(session_id)
     return {
         "session_id": result.id,
@@ -577,15 +575,15 @@ async def end_session(
     }
 
 
-@router.patch("/{session_id}/status", dependencies=[Depends(role_checker(["faculty", "admin"]))])
+@router.patch("/{session_id}/status", dependencies=[Depends(authorize())])
 @limiter.limit("10/minute")
 async def update_session_status(
     session_id: str,
     request: SessionStatusUpdate,
-    current_user: UserProfile = Depends(role_checker(["faculty", "admin"])),
+    ctx: AuthContext = Depends(authorize()),
 ):
     """Update session status (active/paused/ended)"""
-    await _verify_session_ownership(session_id, current_user)
+    await _verify_session_ownership(session_id, ctx)
     return await session_engine.update_session_status(
         session_id, request.status, request.device_info
     )
@@ -596,7 +594,7 @@ async def update_session_status(
 async def terminate_session(
     request: Request,
     body: StartExistingSessionRequest,
-    current_user: UserProfile = Depends(get_current_user),
+    ctx: AuthContext = Depends(authorize()),
 ):
     """
     Terminate an active session.
@@ -605,7 +603,7 @@ async def terminate_session(
     Delegates to session_engine.end_session().
     If force=True, bypasses the submitted_at check (for error recovery).
     """
-    await _verify_session_ownership(body.session_id, current_user)
+    await _verify_session_ownership(body.session_id, ctx)
     result = await session_engine.end_session(body.session_id, force=body.force)
     return {
         "session_id": result.id,
@@ -616,13 +614,13 @@ async def terminate_session(
 
 
 @router.post(
-    "/{session_id}/rescue-seed", dependencies=[Depends(role_checker(["faculty", "admin"]))]
+    "/{session_id}/rescue-seed", dependencies=[Depends(authorize())]
 )
 async def generate_rescue_seed(
     session_id: str,
     request: RescueSeedRequest,
-    current_user: UserProfile = Depends(role_checker(["faculty", "admin"])),
+    ctx: AuthContext = Depends(authorize()),
 ):
     """Generate a rescue seed for faculty device recovery"""
-    await _verify_session_ownership(session_id, current_user)
+    await _verify_session_ownership(session_id, ctx)
     return await session_engine.generate_rescue_seed(session_id, request.seed, request.device_info)

@@ -14,15 +14,35 @@ class AttendanceStatus:
     ABSENT = "absent"
 
 
-# User roles
+# User roles — single source of truth, must match DB check constraint
 class UserRole:
     STUDENT = "student"
     FACULTY = "faculty"
     HOD = "hod"
-    WATCHMAN = "watchman"
+    PRINCIPAL = "principal"
     ADMIN = "admin"
-    INFRASTRUCTURE_ADMIN = "infrastructure_admin"
     SUPER_ADMIN = "super_admin"
+    WATCHMAN = "watchman"
+    INFRASTRUCTURE_ADMIN = "infrastructure_admin"
+    BOARD = "board"
+
+    # Roles scoped to their own records only
+    SELF_SCOPED = frozenset({STUDENT, BOARD})
+    # Roles scoped to their department
+    DEPARTMENT_SCOPED = frozenset({HOD})
+    # Roles scoped to assigned classes
+    CLASS_SCOPED = frozenset({FACULTY})
+    # Roles with institution-wide read access
+    INSTITUTION_SCOPED = frozenset({PRINCIPAL, ADMIN})
+    # Roles with global access
+    GLOBAL_SCOPED = frozenset({SUPER_ADMIN})
+    # Operational roles (watchman, infra admin)
+    OPERATIONAL_SCOPED = frozenset({WATCHMAN, INFRASTRUCTURE_ADMIN})
+
+    ALL_ROLES = frozenset({
+        STUDENT, FACULTY, HOD, PRINCIPAL, ADMIN, SUPER_ADMIN,
+        WATCHMAN, INFRASTRUCTURE_ADMIN, BOARD,
+    })
 
 
 # Account status

@@ -1,6 +1,6 @@
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 
-from app.core.rbac.clearance import ClearanceContext, verify_clearance_axis
+from app.core.authorization import AuthContext, authorize
 from app.modules.faculties import schemas
 from app.modules.faculties.service import FacultyService
 
@@ -12,13 +12,7 @@ async def list_faculties(
     limit: int = Query(100, ge=1, le=500),
     offset: int = Query(0, ge=0),
     department: str | None = Query(None),
-    ctx: ClearanceContext = Depends(
-        verify_clearance_axis(
-            required_axis=["academic", "infra"],
-            required_scopes=["faculty:read"],
-            min_clearance=1,
-        )
-    ),
+    ctx: AuthContext = Depends(authorize()),
 ):
     return await FacultyService.list_faculties(
         limit=limit,
@@ -30,13 +24,7 @@ async def list_faculties(
 @router.get("/{faculty_id}")
 async def get_faculty(
     faculty_id: str,
-    ctx: ClearanceContext = Depends(
-        verify_clearance_axis(
-            required_axis=["academic", "infra"],
-            required_scopes=["faculty:read"],
-            min_clearance=1,
-        )
-    ),
+    ctx: AuthContext = Depends(authorize()),
 ):
     result = await FacultyService.get_faculty(faculty_id)
     if not result:
@@ -47,13 +35,7 @@ async def get_faculty(
 @router.post("", status_code=status.HTTP_201_CREATED)
 async def create_faculty(
     body: schemas.CreateFacultyRequest,
-    ctx: ClearanceContext = Depends(
-        verify_clearance_axis(
-            required_axis=["academic", "infra"],
-            required_scopes=["faculty:write"],
-            min_clearance=2,
-        )
-    ),
+    ctx: AuthContext = Depends(authorize()),
 ):
     try:
         result = await FacultyService.create_faculty(body.model_dump(exclude_none=True))
@@ -68,13 +50,7 @@ async def create_faculty(
 async def update_faculty(
     faculty_id: str,
     body: schemas.UpdateFacultyRequest,
-    ctx: ClearanceContext = Depends(
-        verify_clearance_axis(
-            required_axis=["academic", "infra"],
-            required_scopes=["faculty:write"],
-            min_clearance=2,
-        )
-    ),
+    ctx: AuthContext = Depends(authorize()),
 ):
     try:
         await FacultyService.update_faculty(faculty_id, body.model_dump(exclude_none=True))
@@ -90,13 +66,7 @@ async def update_faculty(
 @router.delete("/{faculty_id}")
 async def delete_faculty(
     faculty_id: str,
-    ctx: ClearanceContext = Depends(
-        verify_clearance_axis(
-            required_axis=["academic", "infra"],
-            required_scopes=["faculty:write"],
-            min_clearance=2,
-        )
-    ),
+    ctx: AuthContext = Depends(authorize()),
 ):
     try:
         await FacultyService.delete_faculty(faculty_id)

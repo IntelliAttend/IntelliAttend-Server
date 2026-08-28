@@ -64,6 +64,13 @@ async def lifespan(app: FastAPI):
     await init_db()
     await init_redis()
 
+    # Install RLS session listener — sets PG session vars for Row-Level Security
+    from app.core.database import get_session_factory
+    from app.core.rls import install_rls_listener
+
+    install_rls_listener(get_session_factory())
+    logger.info("RLS session listener installed")
+
     # Wire v2 services
     from app.services.attendance_engine import attendance_engine
     from app.services.board_runtime import board_runtime
@@ -364,6 +371,36 @@ async def trace_id_middleware(request: Request, call_next):
         request_trace_id.reset(token)
 
 
+@app.middleware("http")
+async def rls_context_middleware(request: Request, call_next):
+    """Set RLS context vars from authorize()-populated request.state.
+
+    After authorize() runs (in route dependencies), it sets:
+      request.state.user_role, request.state.user_institution_id, etc.
+    This middleware reads those and stores them in contextvars so the
+    SQLAlchemy session listener can set PostgreSQL session variables.
+    """
+    from app.core.rls import set_rls_context
+
+    response = await call_next(request)
+
+    # Read from request.state (set by authorize() in route dependencies)
+    user_id = getattr(request.state, "user_id", None)
+    role = getattr(request.state, "user_role", None)
+    institution_id = getattr(request.state, "user_institution_id", None)
+    department_id = getattr(request.state, "user_department_id", None)
+
+    if role:
+        set_rls_context(
+            user_id=str(user_id) if user_id else None,
+            role=str(role) if role else None,
+            institution_id=str(institution_id) if institution_id else None,
+            department_id=str(department_id) if department_id else None,
+        )
+
+    return response
+
+
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.CORS_ORIGINS,
@@ -401,6 +438,7 @@ from app.api.v1 import (
     whatsapp,
 )
 from app.api.v1.board_update import router as board_update_router
+from app.api.v1.permissions import router as permissions_router
 from app.modules.admin_reports.router import router as admin_reports_router
 from app.modules.allocation.router import router as v2_allocation_router
 from app.modules.dashboard.router import router as v2_dashboard_router
@@ -588,6 +626,7 @@ async def start_existing_session(
 
 # V1 API Routes — School Operating System
 app.include_router(auth.router, prefix="/api/v1/auth", tags=["Authentication"])
+app.include_router(permissions_router, prefix="/api/v1/auth", tags=["Authorization"])
 app.include_router(session.router, prefix="/api/v1/session", tags=["Sessions"])
 app.include_router(schedule.router, prefix="/api/v1/schedule", tags=["Schedule"])
 app.include_router(device.router, prefix="/api/v1/device", tags=["SmartBoard Registration"])

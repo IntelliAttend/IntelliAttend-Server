@@ -1,0 +1,421 @@
+"""
+Unified Authorization — RBAC + ABAC hybrid.
+
+Single entry point for all access control:
+  - Firebase token verification
+  - Role-based permission checking
+  - Attribute-based scope injection (ABAC)
+  - Query-level data scoping
+
+Replaces: role_checker, require_permission, verify_clearance_axis
+
+Usage in routes:
+    @router.get("/")
+    async def list_items(ctx: AuthContext = Depends(authorize())):
+        scope = ScopeBuilder.for_user(ctx)
+        return service.list(scope)
+
+    @router.post("/", dependencies=[Depends(authorize(permissions=[Permission.SESSION_CREATE]))])
+    async def create_item(ctx: AuthContext = Depends(authorize())):
+        ...
+
+Usage in repositories:
+    query = select(AttendanceRecord)
+    query = ScopeBuilder.apply_to_query(query, ctx, AttendanceRecord)
+"""
+
+import logging
+from collections.abc import Callable
+from typing import Any
+
+from fastapi import Depends, HTTPException, Request, status
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from firebase_admin import auth as firebase_auth
+from pydantic import BaseModel, Field
+from sqlalchemy import Select, select
+
+from app.core.constants import UserRole
+from app.core.rbac.permissions import Permission
+from app.core.rbac.policies import ROLE_PERMISSIONS
+
+logger = logging.getLogger(__name__)
+
+security_scheme = HTTPBearer()
+
+
+# ═══════════════════════════════════════════════════════════════════════════
+# AuthContext — the single object passed to all route handlers
+# ═══════════════════════════════════════════════════════════════════════════
+
+
+class AuthContext(BaseModel):
+    """User identity + authorization attributes for the current request."""
+
+    uid: str
+    user_id: str
+    email: str
+    name: str
+    role: str
+    institution_id: str | None = None
+    department_id: str | None = None
+    section_id: str | None = None
+    assigned_class_ids: list[str] = Field(default_factory=list)
+    permissions: list[str] = Field(default_factory=list)
+    auth_status: str = "active"
+
+    model_config = {"from_attributes": True}
+
+
+# ═══════════════════════════════════════════════════════════════════════════
+# ScopeBuilder — maps role to query filter attributes (ABAC)
+# ═══════════════════════════════════════════════════════════════════════════
+
+
+class ScopeFilter(BaseModel):
+    """Declarative scope filter for SQLAlchemy queries."""
+
+    institution_id: str | None = None
+    department_id: str | None = None
+    class_section_id: str | None = None
+    class_section_ids: list[str] = Field(default_factory=list)
+    student_id: str | None = None
+    room_id: str | None = None
+
+
+class ScopeBuilder:
+    """Builds scope filters from AuthContext based on role."""
+
+    @staticmethod
+    def for_user(ctx: AuthContext) -> ScopeFilter:
+        """Map user role and attributes to a ScopeFilter."""
+        if ctx.role in UserRole.GLOBAL_SCOPED:
+            # super_admin: no filters — full access
+            return ScopeFilter()
+
+        if ctx.role in UserRole.INSTITUTION_SCOPED:
+            # principal, admin: scoped to institution
+            return ScopeFilter(institution_id=ctx.institution_id)
+
+        if ctx.role in UserRole.DEPARTMENT_SCOPED:
+            # hod: scoped to department
+            return ScopeFilter(
+                institution_id=ctx.institution_id,
+                department_id=ctx.department_id,
+            )
+
+        if ctx.role in UserRole.CLASS_SCOPED:
+            # faculty: scoped to assigned classes
+            return ScopeFilter(
+                institution_id=ctx.institution_id,
+                department_id=ctx.department_id,
+                class_section_ids=ctx.assigned_class_ids,
+            )
+
+        if ctx.role == UserRole.STUDENT:
+            # student: own records only
+            return ScopeFilter(
+                institution_id=ctx.institution_id,
+                department_id=ctx.department_id,
+                student_id=ctx.user_id,
+            )
+
+        if ctx.role == UserRole.BOARD:
+            # board: scoped to its room
+            return ScopeFilter(
+                institution_id=ctx.institution_id,
+                room_id=ctx.uid,  # board's uid maps to room
+            )
+
+        if ctx.role == UserRole.WATCHMAN:
+            # watchman: perimeter operations only (no data scope)
+            return ScopeFilter(institution_id=ctx.institution_id)
+
+        if ctx.role == UserRole.INFRASTRUCTURE_ADMIN:
+            # infra admin: institution-wide infrastructure
+            return ScopeFilter(institution_id=ctx.institution_id)
+
+        # Unknown role: deny all
+        return ScopeFilter(institution_id="__DENY__")
+
+    @staticmethod
+    def apply_to_query(
+        query: Select,
+        ctx: AuthContext,
+        model: type,
+    ) -> Select:
+        """Inject WHERE clauses into a SQLAlchemy select query based on user scope.
+
+        This is the core ABAC enforcement — every query automatically gets
+        the correct scope filters applied based on the user's role and attributes.
+
+        Supported model columns (checked via hasattr):
+          - institution_id
+          - department_id
+          - class_section_id / section_id
+          - student_id / user_id
+          - room_id
+        """
+        scope = ScopeBuilder.for_user(ctx)
+
+        # Deny-all filter for unknown roles
+        if scope.institution_id == "__DENY__":
+            return query.where(model.id == None)  # noqa: E711 — intentional always-false
+
+        # Institution scope (applied to all roles except super_admin)
+        if scope.institution_id and hasattr(model, "institution_id"):
+            query = query.where(model.institution_id == scope.institution_id)
+
+        # Department scope
+        if scope.department_id and hasattr(model, "department_id"):
+            query = query.where(model.department_id == scope.department_id)
+
+        # Class section scope (faculty: only assigned classes)
+        if scope.class_section_ids and hasattr(model, "class_section_id"):
+            query = query.where(model.class_section_id.in_(scope.class_section_ids))
+        elif scope.class_section_ids and hasattr(model, "section_id"):
+            query = query.where(model.section_id.in_(scope.class_section_ids))
+
+        # Student scope (own records only)
+        if scope.student_id:
+            if hasattr(model, "student_id"):
+                query = query.where(model.student_id == scope.student_id)
+            elif hasattr(model, "user_id"):
+                query = query.where(model.user_id == scope.student_id)
+
+        # Room scope (board)
+        if scope.room_id and hasattr(model, "room_id"):
+            query = query.where(model.room_id == scope.room_id)
+
+        return query
+
+
+# ═══════════════════════════════════════════════════════════════════════════
+# authorize() — single dependency factory for all routes
+# ═══════════════════════════════════════════════════════════════════════════
+
+
+def authorize(
+    permissions: list[Permission] | None = None,
+    require_active: bool = True,
+) -> Callable:
+    """Unified authorization dependency.
+
+    Args:
+        permissions: Optional list of required permissions. If specified,
+                     the user's role must have ALL listed permissions.
+        require_active: If True (default), requires auth_status == "active".
+                        Set to False for onboarding/registration routes.
+
+    Returns:
+        FastAPI dependency that yields AuthContext on success.
+
+    Usage:
+        @router.get("/")
+        async def list(ctx: AuthContext = Depends(authorize())):
+            ...
+
+        @router.post("/",
+            dependencies=[Depends(authorize(permissions=[Permission.SESSION_CREATE]))])
+        async def create(ctx: AuthContext = Depends(authorize())):
+            ...
+    """
+
+    async def dependency(
+        request: Request,
+        credentials: HTTPAuthorizationCredentials = Security(security_scheme),
+    ) -> AuthContext:
+        token = credentials.credentials
+
+        # Step 1: Verify Firebase ID token
+        try:
+            decoded = await _verify_firebase_token(token)
+        except HTTPException:
+            raise
+        except Exception as exc:
+            logger.error("Token verification failed: %s", exc)
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Invalid or expired token",
+            )
+
+        uid: str = decoded.get("uid", "")
+        if not uid:
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Token missing UID",
+            )
+
+        # Step 2: Look up user in PostgreSQL
+        from app.repositories.user_repository import UserRepository
+
+        repo = UserRepository()
+        user = await repo.get_user_by_firebase_uid(uid)
+
+        if not user:
+            email = decoded.get("email")
+            if email:
+                user = await repo.get_user_by_email(email)
+            if not user and email and "@" in email.lower():
+                roll = email.split("@")[0].upper()
+                user = await repo.get_user_by_roll_number(roll)
+
+        if not user:
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="User profile not found. Please complete registration.",
+            )
+
+        # Backfill firebase_uid if missing
+        if not user.firebase_uid and uid:
+            await repo.backfill_firebase_uid(user.id, uid)
+
+        # Step 3: Auth status check
+        if require_active:
+            if user.auth_status != "active":
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail={
+                        "error_code": "ACCOUNT_INACTIVE",
+                        "message": f"Account is not active (status: {user.auth_status}).",
+                    },
+                )
+            if user.deleted_at is not None or not user.is_active:
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail={
+                        "error_code": "ACCOUNT_DISABLED",
+                        "message": "This account has been disabled or deleted.",
+                    },
+                )
+
+        # Step 4: Build AuthContext with role-specific enrichment
+        ctx = await _build_auth_context(user, decoded)
+
+        # Step 5: Permission check
+        if permissions:
+            missing = [p for p in permissions if p.value not in ctx.permissions]
+            if missing:
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail={
+                        "error_code": "INSUFFICIENT_PERMISSIONS",
+                        "message": f"Missing required permissions: {[p.value for p in missing]}",
+                    },
+                )
+
+        # Attach to request state for RLS middleware
+        request.state.user_id = ctx.email or ctx.uid
+        request.state.user_role = ctx.role
+        request.state.user_institution_id = ctx.institution_id
+        request.state.user_department_id = ctx.department_id
+
+        return ctx
+
+    return dependency
+
+
+# ═══════════════════════════════════════════════════════════════════════════
+# Internal helpers
+# ═══════════════════════════════════════════════════════════════════════════
+
+
+async def _build_auth_context(user: Any, decoded: dict) -> AuthContext:
+    """Build AuthContext from DB user + Firebase decoded token."""
+    from app.core.database import get_session_factory
+
+    factory = get_session_factory()
+
+    ctx = AuthContext(
+        uid=decoded.get("uid", ""),
+        user_id=user.id,
+        email=user.email,
+        name=user.name,
+        role=user.role,
+        institution_id=user.institution_id,
+        department_id=user.department_id,
+        auth_status=user.auth_status or "active",
+        permissions=[p.value for p in ROLE_PERMISSIONS.get(user.role, [])],
+    )
+
+    # Role-specific enrichment
+    if user.role == UserRole.STUDENT:
+        async with factory() as session:
+            from sqlalchemy import select
+
+            from app.models.student_profile import StudentProfile
+
+            result = await session.execute(
+                select(StudentProfile).where(StudentProfile.user_id == user.id)
+            )
+            sp = result.scalar_one_or_none()
+            if sp:
+                ctx.section_id = sp.section_id
+                if sp.department_id:
+                    ctx.department_id = sp.department_id
+
+    elif user.role == UserRole.FACULTY:
+        async with factory() as session:
+            from sqlalchemy import select
+
+            from app.models.faculty_profile import FacultyProfile
+
+            result = await session.execute(
+                select(FacultyProfile).where(FacultyProfile.user_id == user.id)
+            )
+            fp = result.scalar_one_or_none()
+            if fp and fp.department_id:
+                ctx.department_id = fp.department_id
+
+        # Load assigned class sections from faculty_allocations
+        from app.models.faculty_allocation import FacultyAllocation
+
+        async with factory() as session:
+            result = await session.execute(
+                select(FacultyAllocation.class_section_id).where(
+                    FacultyAllocation.faculty_id == user.id
+                )
+            )
+            ctx.assigned_class_ids = [row[0] for row in result.all()]
+
+    elif user.role == UserRole.BOARD:
+        async with factory() as session:
+            from sqlalchemy import select
+
+            from app.models.board_profile import BoardProfile
+
+            result = await session.execute(
+                select(BoardProfile).where(BoardProfile.user_id == user.id)
+            )
+            bp = result.scalar_one_or_none()
+            if bp and bp.room_id:
+                ctx.uid = bp.room_id  # Board's effective scope is its room
+
+    return ctx
+
+
+async def _verify_firebase_token(token: str) -> dict[str, Any]:
+    """Verify Firebase ID token in a thread pool (SDK is synchronous)."""
+    import anyio
+
+    try:
+        return await anyio.to_thread.run_sync(firebase_auth.verify_id_token, token)
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail=f"Invalid Firebase token: {exc}",
+        )
+    except firebase_auth.ExpiredIdTokenError:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Firebase token has expired",
+        )
+    except firebase_auth.RevokedIdTokenError:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Firebase token has been revoked",
+        )
+    except firebase_auth.UserDisabledError:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="User account has been disabled",
+        )

@@ -7,7 +7,7 @@ from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException
 
-from app.core.security import get_current_user
+from app.core.authorization import AuthContext, authorize
 from app.schemas.board_notification_schema import (
     BoardNotificationBatchCreate,
     BoardNotificationCreate,
@@ -21,10 +21,10 @@ router = APIRouter()
 @router.post("/notifications", response_model=dict)
 async def send_notification(
     data: BoardNotificationCreate,
-    current_user: Any = Depends(get_current_user),
+    ctx: AuthContext = Depends(authorize()),
 ):
     """Send a notification to a specific SmartBoard."""
-    if current_user.role not in ["admin", "super_admin"]:
+    if ctx.role not in ["admin", "super_admin"]:
         raise HTTPException(status_code=403, detail="Admin privileges required.")
 
     try:
@@ -42,10 +42,10 @@ async def send_notification(
 @router.post("/notifications/batch", response_model=dict)
 async def send_batch_notifications(
     data: BoardNotificationBatchCreate,
-    current_user: Any = Depends(get_current_user),
+    ctx: AuthContext = Depends(authorize()),
 ):
     """Send notifications to multiple boards (or multiple to one board) in a single call."""
-    if current_user.role not in ["admin", "super_admin"]:
+    if ctx.role not in ["admin", "super_admin"]:
         raise HTTPException(status_code=403, detail="Admin privileges required.")
 
     try:

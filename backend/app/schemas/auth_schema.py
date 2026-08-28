@@ -92,6 +92,7 @@ class UserProfile(BaseModel):
     room_id: str | None = None
     classroom_id: str | None = None
     institution_id: str | None = None
+    department_id: str | None = None
     firebase_uid: str | None = None
 
     model_config = {"from_attributes": True}

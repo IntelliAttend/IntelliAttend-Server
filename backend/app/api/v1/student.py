@@ -1,46 +1,28 @@
 import logging
 from datetime import date, timedelta
 
-from fastapi import APIRouter, Depends, HTTPException, Security, status
-from fastapi.security import HTTPBearer as HTTPAuthorizationBearer
+from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import select
 
+from app.core.authorization import AuthContext, authorize
 from app.core.database import get_session_factory
-from app.core.rbac.clearance import _verify_token
-from app.models.user import User
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/v1/student", tags=["Student Self-Service"])
-_security = HTTPAuthorizationBearer()
 
 
-async def _resolve_student(credentials: Security = Security(_security)):
-    decoded = await _verify_token(credentials.credentials)
-    uid = decoded.get("uid", "")
-    if not uid:
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid token")
-
-    factory = get_session_factory()
-    async with factory() as session:
-        stmt = select(User).where(
-            User.firebase_uid == uid,
-            User.is_active.is_(True),
-        )
-        result = await session.execute(stmt)
-        user = result.scalar_one_or_none()
-        if not user or user.role != "student":
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN, detail="Student access required"
-            )
-
-    return user
+async def _resolve_student(ctx: AuthContext = Depends(authorize())) -> AuthContext:
+    """Enforce student-only access."""
+    if ctx.role != "student":
+        raise HTTPException(status_code=403, detail="Student access required")
+    return ctx
 
 
 @router.get("/timetable")
 async def student_timetable(
     week_start: str | None = None,
-    current_user: User = Depends(_resolve_student),
+    ctx: AuthContext = Depends(_resolve_student),
 ):
     from app.models.department import Course
     from app.models.enrollment import Enrollment, TimetableSlot
@@ -65,7 +47,7 @@ async def student_timetable(
     async with factory() as session:
         enrollments = await session.execute(
             select(Enrollment.section_id).where(
-                Enrollment.student_id == current_user.id,
+                Enrollment.student_id == ctx.user_id,
                 Enrollment.status == "active",
             )
         )
@@ -105,7 +87,7 @@ async def student_timetable(
 
 @router.get("/attendance")
 async def student_attendance(
-    current_user: User = Depends(_resolve_student),
+    ctx: AuthContext = Depends(_resolve_student),
 ):
     from app.models.attendance_session import AttendanceSummary
 
@@ -114,7 +96,7 @@ async def student_attendance(
         stmt = (
             select(AttendanceSummary)
             .where(
-                AttendanceSummary.student_id == current_user.id,
+                AttendanceSummary.student_id == ctx.user_id,
             )
             .order_by(AttendanceSummary.course_code)
         )
@@ -139,13 +121,13 @@ async def student_attendance(
 async def student_attendance_detail(
     course_code: str | None = None,
     limit: int = 100,
-    current_user: User = Depends(_resolve_student),
+    ctx: AuthContext = Depends(_resolve_student),
 ):
     from app.models.attendance_session import AttendanceRecord, AttendanceSession
 
     factory = get_session_factory()
     async with factory() as session:
-        conditions = [AttendanceRecord.student_id == current_user.id]
+        conditions = [AttendanceRecord.student_id == ctx.user_id]
         if course_code:
             session_subq = select(AttendanceSession.id).where(
                 AttendanceSession.course_code == course_code,
@@ -178,7 +160,7 @@ async def student_attendance_detail(
 
 @router.get("/profile")
 async def student_profile(
-    current_user: User = Depends(_resolve_student),
+    ctx: AuthContext = Depends(_resolve_student),
 ):
     from app.models.enrollment import Enrollment
 
@@ -186,17 +168,17 @@ async def student_profile(
     async with factory() as session:
         enrollments = await session.execute(
             select(Enrollment).where(
-                Enrollment.student_id == current_user.id,
+                Enrollment.student_id == ctx.user_id,
                 Enrollment.status == "active",
             )
         )
         enrolled = enrollments.scalars().all()
 
     return {
-        "id": current_user.id,
-        "email": current_user.email,
-        "name": current_user.name,
-        "institution_id": current_user.institution_id,
+        "id": ctx.user_id,
+        "email": ctx.email,
+        "name": ctx.name,
+        "institution_id": ctx.institution_id,
         "enrollments": [
             {
                 "course_code": e.course_code,
@@ -211,7 +193,7 @@ async def student_profile(
 
 @router.get("/hydrate")
 async def hydrate_student_device(
-    current_user: User = Depends(_resolve_student),
+    ctx: AuthContext = Depends(_resolve_student),
 ):
     import hashlib
     from datetime import date, timedelta
@@ -224,14 +206,14 @@ async def hydrate_student_device(
 
     async with factory() as session:
         profile_stmt = select(StudentProfile).where(
-            StudentProfile.user_id == current_user.id,
+            StudentProfile.user_id == ctx.user_id,
         )
         profile_result = await session.execute(profile_stmt)
         student_profile = profile_result.scalar_one_or_none()
 
         section_id = student_profile.section_id if student_profile else None
         department_id = student_profile.department_id if student_profile else None
-        roll_number = student_profile.roll_number if student_profile else current_user.id
+        roll_number = student_profile.roll_number if student_profile else ctx.user_id
 
         department_name = "N/A"
         if department_id:
@@ -277,7 +259,7 @@ async def hydrate_student_device(
         from app.models.attendance_session import AttendanceSummary
 
         metrics_stmt = select(AttendanceSummary).where(
-            AttendanceSummary.student_id == current_user.id,
+            AttendanceSummary.student_id == ctx.user_id,
         )
         metrics_result = await session.execute(metrics_stmt)
         summaries = metrics_result.scalars().all()
@@ -289,25 +271,25 @@ async def hydrate_student_device(
     )
 
     personal_metrics = {
-        "name": current_user.name,
-        "email": current_user.email,
+        "name": ctx.name,
+        "email": ctx.email,
         "roll_number": roll_number,
         "section_id": section_id,
         "department": department_name,
         "department_id": department_id,
-        "profile_image": f"https://api.dicebear.com/7.x/identicon/svg?seed={current_user.email}",
+        "profile_image": f"https://api.dicebear.com/7.x/identicon/svg?seed={ctx.email}",
         "total_sessions": total_sessions,
         "attended_sessions": attended_sessions,
         "attendance_percentage": attendance_pct,
     }
 
-    manifest_input = f"{current_user.id}:{section_id}:{len(timetable_data)}"
+    manifest_input = f"{ctx.user_id}:{section_id}:{len(timetable_data)}"
     manifest_hash = hashlib.sha256(manifest_input.encode()).hexdigest()[:16]
 
     # Fetch slot definitions
     from app.services.academic.slot_definition_service import SlotDefinitionService
     slot_definitions = await SlotDefinitionService.get_definitions(
-        current_user.institution_id
+        ctx.institution_id
     )
 
     return {
@@ -325,16 +307,16 @@ async def hydrate_student_device(
 
 @router.get("/device/compromised")
 async def device_compromised_status(
-    current_user: User = Depends(_resolve_student),
+    ctx: AuthContext = Depends(_resolve_student),
 ):
     return {"compromised": False}
 
 
 @router.post("/device/compromised")
 async def report_device_compromised(
-    current_user: User = Depends(_resolve_student),
+    ctx: AuthContext = Depends(_resolve_student),
 ):
-    logger.warning("Device compromised report from student %s", current_user.id)
+    logger.warning("Device compromised report from student %s", ctx.user_id)
     return {"status": "reported", "message": "Device flagged for admin review"}
 
 
@@ -347,13 +329,13 @@ async def get_enrollment_challenge():
 
 @router.post("/enrollment")
 async def enrollment_contract(
-    current_user: User = Depends(_resolve_student),
+    ctx: AuthContext = Depends(_resolve_student),
 ):
     import time
 
     return {
         "status": "enrolled",
-        "key_id": f"key-{current_user.id[:8]}",
+        "key_id": f"key-{ctx.user_id[:8]}",
         "message": "Enrollment acknowledged",
         "enrolled_at": int(time.time() * 1000),
     }
@@ -361,7 +343,7 @@ async def enrollment_contract(
 
 @router.get("/nonce")
 async def get_nonce(
-    current_user: User = Depends(_resolve_student),
+    ctx: AuthContext = Depends(_resolve_student),
 ):
     import secrets
 

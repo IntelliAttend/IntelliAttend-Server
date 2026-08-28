@@ -9,8 +9,8 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import StreamingResponse
 from sqlalchemy import case, func, select
 
+from app.core.authorization import AuthContext, authorize
 from app.core.database import get_session_factory
-from app.core.security import get_active_user
 from app.models.attendance_session import AttendanceRecord, AttendanceSession
 from app.models.department import Section
 from app.models.enrollment import Enrollment
@@ -29,7 +29,7 @@ router = APIRouter(prefix="/api/v2/admin/reports", tags=["Admin: Reports"])
 @router.get("/sections")
 async def get_available_sections(
     year: str | None = Query(None, description="Filter by academic year"),
-    _user=Depends(get_active_user),
+    ctx: AuthContext = Depends(authorize()),
 ):
     return await list_sections_for_export(year)
 
@@ -38,7 +38,7 @@ async def get_available_sections(
 async def get_daily_summary(
     target_date: str = Query(..., description="Date (YYYY-MM-DD)"),
     student_filter: str = Query("active", description="active|detained|all"),
-    _user=Depends(get_active_user),
+    ctx: AuthContext = Depends(authorize()),
 ):
     """Get attendance summary for a specific date, section by section."""
     try:
@@ -154,7 +154,7 @@ async def get_student_details(
     start_date: str = Query(...),
     end_date: str = Query(...),
     student_filter: str = Query("active", description="active|detained|all"),
-    _user=Depends(get_active_user),
+    ctx: AuthContext = Depends(authorize()),
 ):
     """Get per-student attendance details for a section within a date range."""
     try:
@@ -257,7 +257,7 @@ async def export_attendance(
     start_date: str = Query(..., description="Start date (YYYY-MM-DD)"),
     end_date: str = Query(..., description="End date (YYYY-MM-DD)"),
     student_filter: str = Query("active", description="active|detained|all"),
-    _user=Depends(get_active_user),
+    ctx: AuthContext = Depends(authorize()),
 ):
     """Generate and download attendance Excel."""
     try:
