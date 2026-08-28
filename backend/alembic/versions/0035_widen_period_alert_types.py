@@ -33,7 +33,18 @@ ALLOWED = (
 
 
 def upgrade() -> None:
-    op.drop_constraint(OLD_NAME, TABLE, type_="check")
+    conn = op.get_bind()
+    result = conn.execute(
+        sa.text(
+            f"SELECT conname FROM pg_constraint "
+            f"WHERE conrelid = '{TABLE}'::regclass AND contype = 'c' "
+            f"AND pg_get_constraintdef(oid) LIKE '%alert_type%'"
+        ),
+    )
+    row = result.fetchone()
+    if row:
+        op.execute(f"ALTER TABLE {TABLE} DROP CONSTRAINT {row[0]}")
+
     op.create_check_constraint(
         NEW_NAME,
         TABLE,
