@@ -135,19 +135,15 @@ class BaseRepository(Generic[T]):
         extra_filters: dict[str, Any] | None = None,
     ) -> int:
         """Count rows matching scope + extra filters."""
-        from sqlalchemy import func
+        from sqlalchemy import func, select as sa_select
 
         from app.core.authorization import ScopeBuilder
 
         async with self.session_factory() as session:
-            stmt = select(func.count()).select_from(self.model_class)
-            # Apply scope filters via a subquery approach
-            base_stmt = select(self.model_class)
+            base_stmt = sa_select(self.model_class)
             base_stmt = ScopeBuilder.apply_to_query(base_stmt, ctx, self.model_class)
             if extra_filters:
                 base_stmt = base_stmt.filter_by(**extra_filters)
-            from sqlalchemy import select as sa_select
-
             count_stmt = sa_select(func.count()).select_from(base_stmt.subquery())
             result = await session.execute(count_stmt)
             return result.scalar_one() or 0

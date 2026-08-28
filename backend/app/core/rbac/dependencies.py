@@ -33,24 +33,28 @@ def require_permission(permission: Permission):
 
 def require_infra_mode(
     x_mode: str = Header(default=UserMode.PLATFORM, alias="X-App-Mode"),
-    ctx: AuthContext = Depends(authorize()),
 ):
     """Enforces that the request is made in INFRASTRUCTURE mode.
 
     Used for physical provisioning routes.
     """
-    from app.core.authorization import authorize  # noqa: F811
+    from app.core.authorization import authorize
 
-    if not has_permission(ctx.role, Permission.ROOM_PROVISION):
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="User not authorized for infrastructure operations",
-        )
+    def dependency(
+        ctx: AuthContext = Depends(authorize()),
+    ):
+        if not has_permission(ctx.role, Permission.ROOM_PROVISION):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="User not authorized for infrastructure operations",
+            )
 
-    if x_mode != UserMode.INFRASTRUCTURE:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail="Operation requires Infrastructure Mode (X-App-Mode: infra)",
-        )
+        if x_mode != UserMode.INFRASTRUCTURE:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Operation requires Infrastructure Mode (X-App-Mode: infra)",
+            )
 
-    return ctx
+        return ctx
+
+    return dependency
