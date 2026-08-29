@@ -410,6 +410,8 @@ from app.api.v1 import (
 from app.api.v1.board_update import router as board_update_router
 from app.api.v1.permissions import router as permissions_router
 from app.modules.admin_reports.router import router as admin_reports_router
+from app.modules.hod.router import router as hod_router
+from app.modules.principal.router import router as principal_router
 from app.modules.allocation.router import router as v2_allocation_router
 from app.modules.dashboard.router import router as v2_dashboard_router
 from app.modules.departments.router import router as v2_departments_router
@@ -417,6 +419,7 @@ from app.modules.enrollments.router import router as v2_enrollments_router
 from app.modules.faculties.router import router as v2_faculties_router
 from app.modules.leaves.admin_router import router as v2_admin_leaves_router
 from app.modules.leaves.faculty_router import router as faculty_leaves_router
+from app.modules.leaves.student_router import router as student_leaves_router
 from app.modules.media_push.router import router as v2_media_push_router
 from app.modules.reports.router import router as v2_reports_router
 from app.modules.resources.router import router as resource_router
@@ -605,10 +608,13 @@ app.include_router(board_update_router, prefix="/api/v1/board", tags=["Board Upd
 app.include_router(unified_ws.router, tags=["WebSocket"])
 app.include_router(faculty.router, prefix="/api/v1/faculty", tags=["Faculty"])
 app.include_router(faculty_leaves_router, prefix="/api/v1/faculty", tags=["Faculty: Leaves"])
+app.include_router(student_leaves_router, prefix="/api/v1/student", tags=["Student: Leaves"])
 app.include_router(notifications.router, prefix="/api/v1/board", tags=["Board Notifications"])
 app.include_router(device_token.router, prefix="/api/v1", tags=["Device Tokens"])
 app.include_router(user_notifications.router, prefix="/api/v1", tags=["Notifications"])
 app.include_router(student.router, tags=["Student Self-Service"])
+app.include_router(hod_router, tags=["HOD"])
+app.include_router(principal_router, tags=["Principal"])
 
 # V2 Admin Module Routers
 app.include_router(v2_dashboard_router, prefix="/api", tags=["V2 Admin: Dashboard"])

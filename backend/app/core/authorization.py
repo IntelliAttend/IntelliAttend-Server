@@ -364,7 +364,7 @@ async def _build_auth_context(user: Any, decoded: dict) -> AuthContext:
                 if sp.department_id:
                     ctx.department_id = sp.department_id
 
-    elif user.role == UserRole.FACULTY:
+    elif user.role in (UserRole.FACULTY, UserRole.HOD, UserRole.PRINCIPAL):
         async with factory() as session:
             from sqlalchemy import select
 
@@ -379,7 +379,7 @@ async def _build_auth_context(user: Any, decoded: dict) -> AuthContext:
                 ctx.department_id = fp.department_id
 
             result = await session.execute(
-                select(FacultyAllocation.class_section_id).where(
+                select(FacultyAllocation.section_id).where(
                     FacultyAllocation.faculty_id == user.id
                 )
             )
