@@ -69,15 +69,15 @@ class HodService:
             section_ids = {r[0] for r in sections.all()}
 
             # Active sessions (faculty in this dept)
-            dept_faculty_ids = await _dept_faculty_ids(session, dept_id)
+            fids = await _dept_faculty_ids(session, dept_id)
             active_sessions = 0
-            if dept_faculty_ids:
+            if fids:
                 active_sessions = (
                     await session.scalar(
                         select(func.count())
                         .select_from(AttendanceSession)
                         .where(
-                            AttendanceSession.faculty_id.in_(dept_faculty_ids),
+                            AttendanceSession.faculty_id.in_(fids),
                             AttendanceSession.status.in_(["active", "igniting"]),
                         )
                     )
@@ -93,13 +93,13 @@ class HodService:
             today = datetime.now(UTC).date()
             today_start = datetime.combine(today, datetime.min.time())
             today_sessions = 0
-            if dept_faculty_ids:
+            if fids:
                 today_sessions = (
                     await session.scalar(
                         select(func.count())
                         .select_from(AttendanceSession)
                         .where(
-                            AttendanceSession.faculty_id.in_(dept_faculty_ids),
+                            AttendanceSession.faculty_id.in_(fids),
                             AttendanceSession.created_at >= today_start,
                         )
                     )
@@ -131,7 +131,7 @@ class HodService:
             session_ids_q = (
                 select(AttendanceSession.id)
                 .where(
-                    AttendanceSession.faculty_id.in_(dept_faculty_ids),
+                    AttendanceSession.faculty_id.in_(fids),
                     AttendanceSession.created_at >= cutoff,
                 )
             ).subquery()
