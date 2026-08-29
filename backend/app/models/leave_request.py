@@ -19,6 +19,7 @@ class LeaveRequest(Base):
     faculty_id: Mapped[str] = mapped_column(
         String(128), ForeignKey("users.id", ondelete="CASCADE"), nullable=False
     )
+    applicant_type: Mapped[str] = mapped_column(String(10), nullable=False, default="faculty")
     leave_type: Mapped[str] = mapped_column(String(10), nullable=False)
     from_date: Mapped[date] = mapped_column(Date, nullable=False)
     to_date: Mapped[date] = mapped_column(Date, nullable=False)

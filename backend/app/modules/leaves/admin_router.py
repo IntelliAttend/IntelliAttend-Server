@@ -15,9 +15,10 @@ router = APIRouter(prefix="/v2/admin/leaves", tags=["Admin: Leaves"])
 @router.get("")
 async def list_leave_requests(
     status_filter: str | None = Query(None, alias="status"),
+    applicant_type: str | None = Query(None, alias="applicant_type"),
     ctx: AuthContext = Depends(authorize()),
 ):
-    return await LeaveService.admin_list(status_filter)
+    return await LeaveService.admin_list(status_filter, applicant_type)
 
 
 @router.patch("/{request_id}/review")
