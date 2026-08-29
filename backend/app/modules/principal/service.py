@@ -31,7 +31,7 @@ class PrincipalService:
     async def get_stats(ctx: AuthContext) -> dict:
         factory = _factory()
         async with factory() as session:
-            inst_id = ctx.institution_id
+            inst_id = ctx.institution_id or ""
 
             student_count = (
                 await session.scalar(
@@ -114,7 +114,8 @@ class PrincipalService:
     async def get_attendance_trends(ctx: AuthContext, days: int = 14) -> list[dict]:
         factory = _factory()
         async with factory() as session:
-            inst_id = ctx.institution_id
+            inst_id = ctx.institution_id or ""
+
             cutoff = datetime.now(UTC) - timedelta(days=days)
 
             session_ids_q = (
@@ -151,7 +152,7 @@ class PrincipalService:
     async def get_departments(ctx: AuthContext) -> list[dict]:
         factory = _factory()
         async with factory() as session:
-            inst_id = ctx.institution_id
+            inst_id = ctx.institution_id or ""
 
             depts = await session.execute(
                 select(Department).where(Department.institution_id == inst_id)
@@ -208,7 +209,7 @@ class PrincipalService:
                 select(StudentProfile, User, Department)
                 .join(User, User.id == StudentProfile.user_id)
                 .outerjoin(Department, Department.id == StudentProfile.department_id)
-                .where(User.institution_id == ctx.institution_id)
+                .where(User.institution_id == (ctx.institution_id or ""))
                 .order_by(User.name)
                 .limit(limit)
                 .offset(offset)
@@ -240,7 +241,7 @@ class PrincipalService:
                 select(FacultyProfile, User, Department)
                 .join(User, User.id == FacultyProfile.user_id)
                 .outerjoin(Department, Department.id == FacultyProfile.department_id)
-                .where(User.institution_id == ctx.institution_id)
+                .where(User.institution_id == (ctx.institution_id or ""))
                 .order_by(User.name)
                 .limit(limit)
                 .offset(offset)
@@ -268,7 +269,7 @@ class PrincipalService:
         async with factory() as session:
             result = await session.execute(
                 select(AttendanceSession)
-                .where(AttendanceSession.institution_id == ctx.institution_id)
+                .where(AttendanceSession.institution_id == (ctx.institution_id or ""))
                 .order_by(AttendanceSession.created_at.desc())
                 .limit(limit)
                 .offset(offset)
@@ -282,7 +283,7 @@ class PrincipalService:
             result = await session.execute(
                 select(AttendanceSession)
                 .where(
-                    AttendanceSession.institution_id == ctx.institution_id,
+                    AttendanceSession.institution_id == (ctx.institution_id or ""),
                     AttendanceSession.status.in_(["active", "igniting"]),
                 )
                 .order_by(AttendanceSession.created_at.desc())
@@ -304,7 +305,7 @@ class PrincipalService:
                     "event_metadata, timestamp FROM security_events "
                     "WHERE institution_id = :inst ORDER BY timestamp DESC LIMIT :lim"
                 ),
-                {"inst": ctx.institution_id, "lim": limit},
+                {"inst": ctx.institution_id or "", "lim": limit},
             )
             return [
                 {

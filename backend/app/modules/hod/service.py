@@ -37,9 +37,9 @@ class HodService:
     # ── Dashboard stats ──────────────────────────────────────────────────
     @staticmethod
     async def get_stats(ctx: AuthContext) -> dict:
+        dept_id = ctx.department_id or ""
         factory = _factory()
         async with factory() as session:
-            dept_id = ctx.department_id
 
             # Students in department
             student_count = (
@@ -120,9 +120,9 @@ class HodService:
     async def get_attendance_trends(ctx: AuthContext, days: int = 14) -> list[dict]:
         factory = _factory()
         async with factory() as session:
-            dept_id = ctx.department_id
-            dept_faculty_ids = await _dept_faculty_ids(session, dept_id)
-            if not dept_faculty_ids:
+            dept_id = ctx.department_id or ""
+            fids = await _dept_faculty_ids(session, dept_id)
+            if not fids:
                 return []
 
             cutoff = datetime.now(UTC) - timedelta(days=days)
@@ -165,7 +165,7 @@ class HodService:
             result = await session.execute(
                 select(StudentProfile, User)
                 .join(User, User.id == StudentProfile.user_id)
-                .where(StudentProfile.department_id == ctx.department_id)
+                .where(StudentProfile.department_id == (ctx.department_id or ""))
                 .order_by(User.name)
                 .limit(limit)
                 .offset(offset)
@@ -192,7 +192,7 @@ class HodService:
             result = await session.execute(
                 select(FacultyProfile, User)
                 .join(User, User.id == FacultyProfile.user_id)
-                .where(FacultyProfile.department_id == ctx.department_id)
+                .where(FacultyProfile.department_id == (ctx.department_id or ""))
                 .order_by(User.name)
                 .limit(limit)
                 .offset(offset)
@@ -215,7 +215,7 @@ class HodService:
         factory = _factory()
         async with factory() as session:
             # Get faculty IDs in department
-            fids = await _dept_faculty_ids(session, ctx.department_id)
+            fids = await _dept_faculty_ids(session, ctx.department_id or "")
             if not fids:
                 return []
 
@@ -248,7 +248,7 @@ class HodService:
     ) -> list[dict]:
         factory = _factory()
         async with factory() as session:
-            fids = await _dept_faculty_ids(session, ctx.department_id)
+            fids = await _dept_faculty_ids(session, ctx.department_id or "")
             if not fids:
                 return []
 
@@ -265,7 +265,7 @@ class HodService:
     async def get_active_sessions(ctx: AuthContext) -> list[dict]:
         factory = _factory()
         async with factory() as session:
-            fids = await _dept_faculty_ids(session, ctx.department_id)
+            fids = await _dept_faculty_ids(session, ctx.department_id or "")
             if not fids:
                 return []
 
@@ -286,7 +286,7 @@ class HodService:
         async with factory() as session:
             from app.models.enrollment import TimetableSlot
 
-            fids = await _dept_faculty_ids(session, ctx.department_id)
+            fids = await _dept_faculty_ids(session, ctx.department_id or "")
             if not fids:
                 return []
 

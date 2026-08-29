@@ -343,7 +343,7 @@ async def _build_auth_context(user: Any, decoded: dict) -> AuthContext:
         name=user.name,
         role=user.role,
         institution_id=user.institution_id,
-        department_id=user.department_id,
+        department_id=getattr(user, "department_id", None),
         auth_status=user.auth_status or "active",
         permissions=[p.value for p in ROLE_PERMISSIONS.get(user.role, [])],
     )
