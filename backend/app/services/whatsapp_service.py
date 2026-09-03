@@ -12,6 +12,7 @@ Set OPENWA_ENABLED=True and configure OPENWA_API_URL / OPENWA_API_KEY / OPENWA_S
 import logging
 import re
 from datetime import UTC, datetime, timedelta, timezone
+from typing import Any
 
 import httpx
 
@@ -51,7 +52,8 @@ async def send_text(chat_id: str, text: str) -> dict | None:
         async with httpx.AsyncClient(timeout=15) as client:
             resp = await client.post(url, json=payload, headers=_auth_headers())
             resp.raise_for_status()
-            return resp.json()
+            result: dict[str, Any] = resp.json()
+            return result
     except httpx.HTTPStatusError as exc:
         logger.error(
             "OpenWA HTTP %s sending to %s: %s",
@@ -77,7 +79,8 @@ async def send_image(chat_id: str, image_url: str, caption: str = "") -> dict | 
         async with httpx.AsyncClient(timeout=30) as client:
             resp = await client.post(url, json=payload, headers=_auth_headers())
             resp.raise_for_status()
-            return resp.json()
+            result: dict[str, Any] = resp.json()
+            return result
     except Exception as exc:
         logger.error("OpenWA image send failed for %s: %s", chat_id, exc)
         return None
@@ -102,7 +105,8 @@ async def send_document(
         async with httpx.AsyncClient(timeout=30) as client:
             resp = await client.post(url, json=payload, headers=_auth_headers())
             resp.raise_for_status()
-            return resp.json()
+            result: dict[str, Any] = resp.json()
+            return result
     except Exception as exc:
         logger.error("OpenWA document send failed for %s: %s", chat_id, exc)
         return None
