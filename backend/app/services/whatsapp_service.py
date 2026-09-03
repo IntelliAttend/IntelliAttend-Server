@@ -1,12 +1,18 @@
 """
-WhatsApp Service — Sends attendance reports to class WhatsApp groups via OpenWA.
+WhatsApp Service — OpenWA gateway client.
+
+Two delivery surfaces:
+  1. Class attendance reports → WhatsApp groups (see send_attendance_report).
+  2. Faculty SmartBoard PIN delivery → individual chats (see send_faculty_pin).
 
 Requires a self-hosted OpenWA gateway (https://github.com/rmyndharis/OpenWA).
 Set OPENWA_ENABLED=True and configure OPENWA_API_URL / OPENWA_API_KEY / OPENWA_SESSION_ID.
 """
 
 import logging
-from datetime import UTC, datetime
+import re
+from datetime import UTC, datetime, timedelta, timezone
+from typing import Any
 
 import httpx
 
@@ -46,7 +52,8 @@ async def send_text(chat_id: str, text: str) -> dict | None:
         async with httpx.AsyncClient(timeout=15) as client:
             resp = await client.post(url, json=payload, headers=_auth_headers())
             resp.raise_for_status()
-            return resp.json()
+            result: dict[str, Any] = resp.json()
+            return result
     except httpx.HTTPStatusError as exc:
         logger.error(
             "OpenWA HTTP %s sending to %s: %s",
@@ -72,7 +79,8 @@ async def send_image(chat_id: str, image_url: str, caption: str = "") -> dict | 
         async with httpx.AsyncClient(timeout=30) as client:
             resp = await client.post(url, json=payload, headers=_auth_headers())
             resp.raise_for_status()
-            return resp.json()
+            result: dict[str, Any] = resp.json()
+            return result
     except Exception as exc:
         logger.error("OpenWA image send failed for %s: %s", chat_id, exc)
         return None
@@ -97,7 +105,8 @@ async def send_document(
         async with httpx.AsyncClient(timeout=30) as client:
             resp = await client.post(url, json=payload, headers=_auth_headers())
             resp.raise_for_status()
-            return resp.json()
+            result: dict[str, Any] = resp.json()
+            return result
     except Exception as exc:
         logger.error("OpenWA document send failed for %s: %s", chat_id, exc)
         return None
@@ -160,3 +169,185 @@ async def send_attendance_report(
 
     text = "\n".join(lines)
     return await send_text(group_jid, text)
+
+
+# ── Faculty PIN delivery (individual chats) ───────────────────────────
+
+_IST = timezone(timedelta(hours=5, minutes=30))  # India has no DST — fixed offset is safe
+
+
+def normalize_number(phone: str | None) -> str | None:
+    """Canonicalize a stored phone number to bare digits (no JID suffix).
+
+    Shared by phone_to_jid() (which appends "@c.us") and by sender-number
+    verification (which compares against the gateway's connected number).
+    """
+    if not phone:
+        return None
+    digits = re.sub(r"\D", "", str(phone))
+    if not digits:
+        return None
+    if digits.startswith("00"):  # international dial-out prefix
+        digits = digits[2:]
+    cc = settings.WHATSAPP_DEFAULT_COUNTRY_CODE.strip().lstrip("+")
+    if len(digits) == 10:
+        digits = cc + digits
+    elif len(digits) == 11 and digits.startswith("0"):
+        digits = cc + digits[1:]
+    # Post-normalization: country code + national number (E.164 caps at 15).
+    if not (11 <= len(digits) <= 15):
+        return None
+    return digits
+
+
+def phone_to_jid(phone: str | None) -> str | None:
+    """Normalize a stored phone number into an OpenWA individual-chat JID.
+
+    Accepts formats like "+91 98765 43210", "09876543210", "9876543210",
+    "919876543210". 10-digit numbers get WHATSAPP_DEFAULT_COUNTRY_CODE
+    prepended. Returns "<countrycode><number>@c.us", or None if the number
+    cannot be interpreted as a phone number.
+    """
+    digits = normalize_number(phone)
+    return f"{digits}@c.us" if digits else None
+
+
+def extract_connected_number(session_info: dict) -> str | None:
+    """Pull the connected WhatsApp number out of an OpenWA session payload.
+
+    The field varies by engine/version (whatsapp-web.js exposes client info
+    as `me` {user, server}, some versions return `wid` or a flat `number`).
+    Returns the raw string (may include the @c.us suffix) or None.
+    """
+    me = session_info.get("me")
+    num: str | None = None
+    if isinstance(me, dict):
+        num = me.get("user") or me.get("number")
+    elif isinstance(me, str):
+        num = me
+    if not num:
+        wid = session_info.get("wid")
+        if isinstance(wid, dict):
+            num = wid.get("user")
+    if not num:
+        num = session_info.get("number")
+    return str(num) if num else None
+
+
+def _mask_phone(phone: str) -> str:
+    """Mask all but the last 3 digits for safe logging."""
+    digits = re.sub(r"\D", "", phone or "")
+    return f"***{digits[-3:]}" if len(digits) >= 3 else "***"
+
+
+def format_pin_message(faculty_name: str, pin: str, expires_at: datetime | str) -> str:
+    """Build the WhatsApp body for a freshly generated faculty SmartBoard PIN.
+
+    expires_at is stored naive-UTC in the faculty_pins table; rendered in IST.
+    Keep the message lean — nothing beyond name, PIN and expiry, so an
+    accidental forward leaks nothing else.
+    """
+    if isinstance(expires_at, str):
+        expires_at = datetime.fromisoformat(expires_at)
+    if expires_at.tzinfo is None:
+        expires_at = expires_at.replace(tzinfo=UTC)
+    local = expires_at.astimezone(_IST)
+    pretty_pin = f"{pin[:3]} {pin[3:]}"
+    return "\n".join(
+        [
+            f"🏫 *{settings.APP_NAME} — SmartBoard PIN*",
+            "",
+            f"Hello {faculty_name or 'Faculty'},",
+            "",
+            f"Your SmartBoard PIN: *{pretty_pin}*",
+            f"Valid until: *{local.strftime('%d %b %Y, %I:%M %p')} IST*",
+            "",
+            "Enter this PIN on the classroom SmartBoard to start your session.",
+            "",
+            "⚠️ Do not share this PIN with anyone.",
+            "Need a new PIN? Contact the school office.",
+        ]
+    )
+
+
+async def _get_faculty_contact(faculty_id: str) -> tuple[str | None, str | None]:
+    """Return (name, phone) for a faculty user, or (None, None) if not found."""
+    from sqlalchemy import select
+
+    from app.core.database import get_session_factory
+    from app.models.user import User
+
+    factory = get_session_factory()
+    async with factory() as db:
+        result = await db.execute(select(User.name, User.phone).where(User.id == faculty_id))
+        row = result.first()
+        if not row:
+            return None, None
+        return row.name, row.phone
+
+
+async def send_faculty_pin(
+    faculty_id: str,
+    pin: str,
+    expires_at: datetime | str,
+    faculty_name: str | None = None,
+    phone: str | None = None,
+) -> dict:
+    """Deliver a freshly generated faculty PIN via WhatsApp individual chat.
+
+    Loads the faculty's contact info from `users` unless name/phone are passed
+    in. Never logs the plaintext PIN or the full phone number.
+
+    Returns: {"delivered": bool, "reason": str | None, "masked_phone": str | None}
+      reason is one of: "disabled", "faculty_not_found", "no_phone_on_file",
+      "invalid_phone", "gateway_error" (None on success).
+    """
+    if not (settings.OPENWA_ENABLED and settings.PIN_WHATSAPP_ENABLED):
+        logger.debug("PIN WhatsApp delivery disabled — skipping for %s", faculty_id)
+        return {"delivered": False, "reason": "disabled", "masked_phone": None}
+
+    if faculty_name is None or phone is None:
+        loaded_name, loaded_phone = await _get_faculty_contact(faculty_id)
+        faculty_name = faculty_name or loaded_name
+        phone = phone if phone is not None else loaded_phone
+
+    if faculty_name is None and phone is None:
+        logger.warning("PIN WhatsApp delivery failed for %s: faculty_not_found", faculty_id)
+        return {"delivered": False, "reason": "faculty_not_found", "masked_phone": None}
+
+    if not phone:
+        logger.warning("PIN WhatsApp delivery failed for %s: no_phone_on_file", faculty_id)
+        return {"delivered": False, "reason": "no_phone_on_file", "masked_phone": None}
+
+    jid = phone_to_jid(phone)
+    if not jid:
+        logger.warning(
+            "PIN WhatsApp delivery failed for %s: invalid_phone (%s)",
+            faculty_id,
+            _mask_phone(phone),
+        )
+        return {
+            "delivered": False,
+            "reason": "invalid_phone",
+            "masked_phone": _mask_phone(phone),
+        }
+
+    message = format_pin_message(faculty_name or "Faculty", pin, expires_at)
+    result = await send_text(jid, message)
+
+    if result is None:
+        logger.error(
+            "PIN WhatsApp delivery failed for %s: gateway_error (jid=%s)",
+            faculty_id,
+            _mask_phone(phone),
+        )
+        return {
+            "delivered": False,
+            "reason": "gateway_error",
+            "masked_phone": _mask_phone(phone),
+        }
+
+    logger.info(
+        "PIN delivered via WhatsApp to %s (faculty=%s)", _mask_phone(phone), faculty_id
+    )
+    return {"delivered": True, "reason": None, "masked_phone": _mask_phone(phone)}

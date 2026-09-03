@@ -65,11 +65,25 @@ class SendReportRequest(BaseModel):
 async def whatsapp_status(
     ctx: AuthContext = Depends(authorize()),
 ):
-    """Check OpenWA connection status."""
+    """Check OpenWA connection status and verify the paired company number.
+
+    The gateway session's WhatsApp account is the SENDER of every message.
+    WHATSAPP_SENDER_NUMBER (env) declares which company number SHOULD be
+    paired; when both are known and differ, the response flags it so the
+    office can re-pair the correct SIM before go-live.
+    """
     import httpx
+
+    from app.services.whatsapp_service import extract_connected_number, normalize_number
 
     if not settings.OPENWA_ENABLED:
         return {"enabled": False, "message": "WhatsApp integration is disabled."}
+
+    expected = (
+        normalize_number(settings.WHATSAPP_SENDER_NUMBER)
+        if settings.WHATSAPP_SENDER_NUMBER
+        else None
+    )
 
     try:
         url = f"{settings.OPENWA_API_URL.rstrip('/')}/api/sessions/{settings.OPENWA_SESSION_ID}"
@@ -77,17 +91,43 @@ async def whatsapp_status(
             resp = await client.get(url, headers={"X-API-Key": settings.OPENWA_API_KEY})
             resp.raise_for_status()
             data = resp.json()
-            return {
-                "enabled": True,
-                "session_status": data.get("status", "unknown"),
-                "message": "OpenWA connected.",
-            }
     except Exception as exc:
         return {
             "enabled": True,
             "session_status": "error",
+            "connected_number": None,
+            "expected_sender": expected,
+            "sender_number_match": None,
             "message": f"OpenWA unreachable: {exc}",
         }
+
+    connected_raw = extract_connected_number(data)
+    connected = normalize_number(connected_raw) if connected_raw else None
+
+    # Match verdict: None when either side is unknown (nothing declared or
+    # the gateway didn't expose its number) — only a definite mismatch warns.
+    sender_number_match = (
+        (connected == expected) if (expected and connected) else None
+    )
+
+    message = "OpenWA connected."
+    if sender_number_match is False:
+        message = (
+            f"WARNING: gateway session is paired with {connected_raw}, "
+            f"expected company number {settings.WHATSAPP_SENDER_NUMBER}. "
+            "Re-pair the correct SIM before sending PINs."
+        )
+    elif expected and not connected:
+        message = "OpenWA connected, but the session did not report its number."
+
+    return {
+        "enabled": True,
+        "session_status": data.get("status", "unknown"),
+        "connected_number": connected,
+        "expected_sender": expected,
+        "sender_number_match": sender_number_match,
+        "message": message,
+    }
 
 
 @router.get("/whatsapp/groups", response_model=list[GroupMappingResponse])
@@ -248,3 +288,58 @@ async def send_attendance_report(
         )
 
     return {"message": "Attendance report sent.", "wa_response": response}
+
+
+# ── Faculty PIN delivery (admin/HOD onboarding flow) ─────────────────
+
+
+class SendFacultyPinResponse(BaseModel):
+    faculty_id: str
+    expires_at: str
+    whatsapp_delivered: bool
+    whatsapp_reason: str | None = None
+    masked_phone: str | None = None
+    pin: str  # shown once for fallback (e.g., office reads it to the teacher)
+
+
+@router.post(
+    "/whatsapp/send-faculty-pin/{faculty_id}",
+    response_model=SendFacultyPinResponse,
+)
+async def send_faculty_pin_whatsapp(
+    faculty_id: str,
+    ctx: AuthContext = Depends(authorize()),
+):
+    """Generate a fresh SmartBoard PIN for a faculty member and deliver it to
+    their registered WhatsApp number.
+
+    Onboarding/support flow: use when a teacher has no mobile app, has lost
+    their PIN, or it expired. The previous PIN is invalidated immediately.
+    Rate-limited to 3 regenerations per 5 minutes (shared with the faculty
+    self-service endpoint). Unlike the self-service endpoints, this waits for
+    the gateway call and reports the real delivery outcome.
+    """
+    if ctx.role not in ("admin", "super_admin", "hod", "principal"):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail={
+                "error_code": "FORBIDDEN",
+                "message": "Only admins/HODs/Principals can send faculty PINs.",
+            },
+        )
+
+    from app.services.pin_service import pin_service
+    from app.services.whatsapp_service import send_faculty_pin as _send_faculty_pin
+
+    await pin_service.check_regeneration_rate_limit(faculty_id)
+    result = await pin_service.generate_pin(faculty_id)
+    delivery = await _send_faculty_pin(faculty_id, result["pin"], result["expires_at"])
+
+    return SendFacultyPinResponse(
+        faculty_id=faculty_id,
+        expires_at=result["expires_at"],
+        whatsapp_delivered=delivery["delivered"],
+        whatsapp_reason=delivery["reason"],
+        masked_phone=delivery["masked_phone"],
+        pin=result["pin"],
+    )

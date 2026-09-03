@@ -7,6 +7,7 @@ from datetime import UTC, datetime
 
 from fastapi import (
     APIRouter,
+    BackgroundTasks,
     Depends,
     File,
     Form,
@@ -455,62 +456,93 @@ async def refresh_otp(
 
 @router.get("/pin")
 async def get_faculty_pin(
+    background_tasks: BackgroundTasks,
     ctx: AuthContext = Depends(authorize()),
 ):
     """Get the faculty's current PIN, generating one if none exists.
 
-    Always returns the PIN plaintext so the mobile app can display and cache it.
-    The app stores the PIN securely in OS keychain and auto-refreshes when
-    the 72-hour TTL is running low.
+    When a new PIN is generated it is delivered to the faculty's registered
+    WhatsApp number (fire-and-forget, after the response is sent) and also
+    returned once in the response so the mobile app can cache it in the OS
+    keychain (the app auto-refreshes when the 72-hour TTL runs low).
+
+    The plaintext PIN is never stored server-side (PBKDF2 hash), so an
+    existing active PIN cannot be re-sent — only status is returned.
     """
     from app.services.pin_service import pin_service
+    from app.services.whatsapp_service import send_faculty_pin
 
     faculty_id = ctx.email
 
     # Check if PIN already exists and is not expired
     pin_info = await pin_service.get_pin_info(faculty_id)
     if pin_info and not pin_info["is_expired"]:
-        # PIN exists and valid — but we can't return plaintext (it's hashed).
-        # Check if app already has this PIN cached by comparing expiry.
-        # For safety, always return status only — app must have cached the PIN
-        # from the initial generation call.
+        # PIN exists and valid — plaintext is hashed at rest, so we cannot
+        # return or re-send it. The app must use its cached PIN, or the
+        # faculty/admin can regenerate (which also re-sends via WhatsApp).
         return {
             "has_pin": True,
             "pin": None,
             "expires_at": pin_info["expires_at"],
             "ttl_hours": pin_info["ttl_hours"],
             "ttl_seconds": pin_info["ttl_seconds"],
+            "whatsapp_delivery": "not_generated",
             "message": "PIN active. Use cached PIN or POST /pin/regenerate for a new one.",
         }
 
     # No PIN exists or expired — generate new one
     result = await pin_service.generate_pin(faculty_id)
+
+    # Deliver via WhatsApp after the response is sent (never block on the
+    # gateway). Delivery failures are logged with a masked phone number.
+    whatsapp_delivery = "queued"
+    if not (settings.OPENWA_ENABLED and settings.PIN_WHATSAPP_ENABLED):
+        whatsapp_delivery = "disabled"
+    else:
+        background_tasks.add_task(
+            send_faculty_pin, faculty_id, result["pin"], result["expires_at"]
+        )
+
     return {
         "has_pin": True,
         "pin": result["pin"],
         "expires_at": result["expires_at"],
         "ttl_hours": result["ttl_hours"],
         "ttl_seconds": result["ttl_hours"] * 3600,
+        "whatsapp_delivery": whatsapp_delivery,
         "message": "PIN generated.",
     }
 
 
 @router.post("/pin/regenerate")
 async def regenerate_faculty_pin(
+    background_tasks: BackgroundTasks,
     ctx: AuthContext = Depends(authorize()),
 ):
-    """Regenerate the faculty's PIN. Invalidates the old one immediately."""
+    """Regenerate the faculty's PIN (old one invalidated instantly) and
+    deliver it to the faculty's registered WhatsApp number."""
     from app.services.pin_service import pin_service
+    from app.services.whatsapp_service import send_faculty_pin
 
     faculty_id = ctx.email
     await pin_service.check_regeneration_rate_limit(faculty_id)
     result = await pin_service.generate_pin(faculty_id)
+
+    whatsapp_delivery = "queued"
+    if not (settings.OPENWA_ENABLED and settings.PIN_WHATSAPP_ENABLED):
+        whatsapp_delivery = "disabled"
+    else:
+        background_tasks.add_task(
+            send_faculty_pin, faculty_id, result["pin"], result["expires_at"]
+        )
+
     return {
         "has_pin": True,
         "pin": result["pin"],
         "expires_at": result["expires_at"],
         "ttl_hours": result["ttl_hours"],
         "ttl_seconds": result["ttl_hours"] * 3600,
+        "whatsapp_delivery": whatsapp_delivery,
         "message": "New PIN generated.",
     }
 
