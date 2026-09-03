@@ -172,17 +172,15 @@ async def send_attendance_report(
 _IST = timezone(timedelta(hours=5, minutes=30))  # India has no DST — fixed offset is safe
 
 
-def phone_to_jid(phone: str | None) -> str | None:
-    """Normalize a stored phone number into an OpenWA individual-chat JID.
+def normalize_number(phone: str | None) -> str | None:
+    """Canonicalize a stored phone number to bare digits (no JID suffix).
 
-    Accepts formats like "+91 98765 43210", "09876543210", "9876543210",
-    "919876543210". 10-digit numbers get WHATSAPP_DEFAULT_COUNTRY_CODE
-    prepended. Returns "<countrycode><number>@c.us", or None if the number
-    cannot be interpreted as a phone number.
+    Shared by phone_to_jid() (which appends "@c.us") and by sender-number
+    verification (which compares against the gateway's connected number).
     """
     if not phone:
         return None
-    digits = re.sub(r"\D", "", phone)
+    digits = re.sub(r"\D", "", str(phone))
     if not digits:
         return None
     if digits.startswith("00"):  # international dial-out prefix
@@ -195,7 +193,41 @@ def phone_to_jid(phone: str | None) -> str | None:
     # Post-normalization: country code + national number (E.164 caps at 15).
     if not (11 <= len(digits) <= 15):
         return None
-    return f"{digits}@c.us"
+    return digits
+
+
+def phone_to_jid(phone: str | None) -> str | None:
+    """Normalize a stored phone number into an OpenWA individual-chat JID.
+
+    Accepts formats like "+91 98765 43210", "09876543210", "9876543210",
+    "919876543210". 10-digit numbers get WHATSAPP_DEFAULT_COUNTRY_CODE
+    prepended. Returns "<countrycode><number>@c.us", or None if the number
+    cannot be interpreted as a phone number.
+    """
+    digits = normalize_number(phone)
+    return f"{digits}@c.us" if digits else None
+
+
+def extract_connected_number(session_info: dict) -> str | None:
+    """Pull the connected WhatsApp number out of an OpenWA session payload.
+
+    The field varies by engine/version (whatsapp-web.js exposes client info
+    as `me` {user, server}, some versions return `wid` or a flat `number`).
+    Returns the raw string (may include the @c.us suffix) or None.
+    """
+    me = session_info.get("me")
+    num: str | None = None
+    if isinstance(me, dict):
+        num = me.get("user") or me.get("number")
+    elif isinstance(me, str):
+        num = me
+    if not num:
+        wid = session_info.get("wid")
+        if isinstance(wid, dict):
+            num = wid.get("user")
+    if not num:
+        num = session_info.get("number")
+    return str(num) if num else None
 
 
 def _mask_phone(phone: str) -> str:

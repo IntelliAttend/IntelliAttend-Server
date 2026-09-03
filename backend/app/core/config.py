@@ -109,6 +109,11 @@ class Settings(BaseSettings):
     OPENWA_API_URL: str = "http://localhost:2785"
     OPENWA_API_KEY: str = ""
     OPENWA_SESSION_ID: str = "intelliattend"
+    # Company WhatsApp account: the SIM paired into the OpenWA gateway session.
+    # The gateway session IS the sender of every message (PINs, reports) — this
+    # value is never used to send; it is the verification anchor. GET
+    # /whatsapp/status warns when the connected session number differs.
+    WHATSAPP_SENDER_NUMBER: str = ""  # e.g. "919493615849"
     # Faculty SmartBoard PIN delivery over WhatsApp (individual chats).
     # Effective only when OPENWA_ENABLED=True.
     PIN_WHATSAPP_ENABLED: bool = True

@@ -65,11 +65,25 @@ class SendReportRequest(BaseModel):
 async def whatsapp_status(
     ctx: AuthContext = Depends(authorize()),
 ):
-    """Check OpenWA connection status."""
+    """Check OpenWA connection status and verify the paired company number.
+
+    The gateway session's WhatsApp account is the SENDER of every message.
+    WHATSAPP_SENDER_NUMBER (env) declares which company number SHOULD be
+    paired; when both are known and differ, the response flags it so the
+    office can re-pair the correct SIM before go-live.
+    """
     import httpx
+
+    from app.services.whatsapp_service import extract_connected_number, normalize_number
 
     if not settings.OPENWA_ENABLED:
         return {"enabled": False, "message": "WhatsApp integration is disabled."}
+
+    expected = (
+        normalize_number(settings.WHATSAPP_SENDER_NUMBER)
+        if settings.WHATSAPP_SENDER_NUMBER
+        else None
+    )
 
     try:
         url = f"{settings.OPENWA_API_URL.rstrip('/')}/api/sessions/{settings.OPENWA_SESSION_ID}"
@@ -77,17 +91,43 @@ async def whatsapp_status(
             resp = await client.get(url, headers={"X-API-Key": settings.OPENWA_API_KEY})
             resp.raise_for_status()
             data = resp.json()
-            return {
-                "enabled": True,
-                "session_status": data.get("status", "unknown"),
-                "message": "OpenWA connected.",
-            }
     except Exception as exc:
         return {
             "enabled": True,
             "session_status": "error",
+            "connected_number": None,
+            "expected_sender": expected,
+            "sender_number_match": None,
             "message": f"OpenWA unreachable: {exc}",
         }
+
+    connected_raw = extract_connected_number(data)
+    connected = normalize_number(connected_raw) if connected_raw else None
+
+    # Match verdict: None when either side is unknown (nothing declared or
+    # the gateway didn't expose its number) — only a definite mismatch warns.
+    sender_number_match = (
+        (connected == expected) if (expected and connected) else None
+    )
+
+    message = "OpenWA connected."
+    if sender_number_match is False:
+        message = (
+            f"WARNING: gateway session is paired with {connected_raw}, "
+            f"expected company number {settings.WHATSAPP_SENDER_NUMBER}. "
+            "Re-pair the correct SIM before sending PINs."
+        )
+    elif expected and not connected:
+        message = "OpenWA connected, but the session did not report its number."
+
+    return {
+        "enabled": True,
+        "session_status": data.get("status", "unknown"),
+        "connected_number": connected,
+        "expected_sender": expected,
+        "sender_number_match": sender_number_match,
+        "message": message,
+    }
 
 
 @router.get("/whatsapp/groups", response_model=list[GroupMappingResponse])

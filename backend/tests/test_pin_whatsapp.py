@@ -22,7 +22,9 @@ from datetime import UTC, datetime, timedelta
 from app.core.config import settings
 from app.services import whatsapp_service
 from app.services.whatsapp_service import (
+    extract_connected_number,
     format_pin_message,
+    normalize_number,
     phone_to_jid,
     send_faculty_pin,
 )
@@ -232,6 +234,45 @@ class TestSendFacultyPin:
 
         assert result["delivered"] is True
         assert sent["chat_id"] == "919999911111@c.us"
+
+
+# ── regression guard: pin_service untouched behaviour ────────────────
+
+
+class TestNormalizeNumber:
+    def test_agrees_with_phone_to_jid_for_all_formats(self):
+        for raw in ("9876543210", "+91 98765 43210", "09876543210", "919876543210"):
+            assert normalize_number(raw) == "919876543210"
+            assert phone_to_jid(raw) == "919876543210@c.us"
+
+    def test_company_number(self):
+        assert normalize_number("+91 94936 15849") == "919493615849"
+
+    def test_invalid_inputs(self):
+        assert normalize_number("abc") is None
+        assert normalize_number("") is None
+        assert normalize_number(None) is None
+        assert normalize_number("12345") is None
+
+
+class TestExtractConnectedNumber:
+    """The gateway session's number must be findable across payload variants."""
+
+    def test_me_dict_with_user(self):
+        info = {"me": {"user": "9493615849", "server": "c.us"}, "status": "connected"}
+        assert extract_connected_number(info) == "9493615849"
+
+    def test_me_string_jid(self):
+        assert extract_connected_number({"me": "9493615849@c.us"}) == "9493615849@c.us"
+
+    def test_wid_fallback(self):
+        assert extract_connected_number({"wid": {"user": "9493615849"}}) == "9493615849"
+
+    def test_flat_number_fallback(self):
+        assert extract_connected_number({"number": "9493615849"}) == "9493615849"
+
+    def test_absent(self):
+        assert extract_connected_number({"status": "connected"}) is None
 
 
 # ── regression guard: pin_service untouched behaviour ────────────────
