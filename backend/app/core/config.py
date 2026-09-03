@@ -109,6 +109,11 @@ class Settings(BaseSettings):
     OPENWA_API_URL: str = "http://localhost:2785"
     OPENWA_API_KEY: str = ""
     OPENWA_SESSION_ID: str = "intelliattend"
+    # Faculty SmartBoard PIN delivery over WhatsApp (individual chats).
+    # Effective only when OPENWA_ENABLED=True.
+    PIN_WHATSAPP_ENABLED: bool = True
+    # Prepended to 10-digit stored phone numbers when building WhatsApp JIDs.
+    WHATSAPP_DEFAULT_COUNTRY_CODE: str = "91"
 
     # WebSocket
     WS_BASE_URL: str = "ws://localhost:8000"
