@@ -4,6 +4,7 @@ Admin Reports Router — Attendance Reports & Excel Export
 
 import logging
 from datetime import date, datetime, timedelta
+from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import StreamingResponse
@@ -76,7 +77,7 @@ async def get_daily_summary(
 
         if not all_sessions:
             # Return section list with zero attendance
-            sections = []
+            sections: list[dict[str, Any]] = []
             for section_id, students in sorted(student_sets.items()):
                 total = len(students)
                 sec = await session.get(Section, section_id)
@@ -224,7 +225,7 @@ async def get_student_details(
         student_details = []
         for s in students:
             att = record_map.get(s["user_id"], {})
-            total_days = len(set(s.started_at.date().isoformat() for s in all_sessions if s.started_at))
+            total_days = len(set(sess.started_at.date().isoformat() for sess in all_sessions if sess.started_at))
             present_days = sum(1 for v in att.values() if v == "present")
             student_details.append({
                 "roll": s["roll"],
