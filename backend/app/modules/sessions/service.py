@@ -117,12 +117,15 @@ class SessionService:
                     Section.semester,
                     Room.room_number,
                     Room.building,
+                    TimetableSlot.start_time.label("slot_start_time"),
+                    TimetableSlot.end_time.label("slot_end_time"),
                 )
                 .join(Course, AttendanceSession.course_code == Course.code)
                 .join(User, AttendanceSession.faculty_id == User.id)
                 .outerjoin(FacultyProfile, User.id == FacultyProfile.user_id)
                 .join(Section, AttendanceSession.section_id == Section.id)
                 .outerjoin(Room, AttendanceSession.room_id == Room.id)
+                .outerjoin(TimetableSlot, AttendanceSession.slot_id == TimetableSlot.id)
                 .where(AttendanceSession.id == session_id)
             )
             result = await db.execute(stmt)
@@ -182,6 +185,8 @@ class SessionService:
                 "submitted_at": attn_session.submitted_at.isoformat() + "Z"
                 if attn_session.submitted_at
                 else None,
+                "slot_start_time": str(row.slot_start_time) if row.slot_start_time else None,
+                "slot_end_time": str(row.slot_end_time) if row.slot_end_time else None,
                 "summary": {
                     "total_students": len(records),
                     "present": present_count,
