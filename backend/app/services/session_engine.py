@@ -257,11 +257,47 @@ class SessionEngine:
         except Exception as e:
             logger.warning("SessionManager: summary recomputation failed for %s: %s", session_id, e)
 
-        # Send WhatsApp attendance report (fire-and-forget)
+        # Send WhatsApp attendance report (fire-and-forget, don't block response)
         try:
-            await self._send_whatsapp_report(handle)
+            import asyncio
+            asyncio.create_task(self._send_whatsapp_report(handle))
         except Exception as e:
-            logger.warning("SessionManager: WhatsApp report failed for %s: %s", session_id, e)
+            logger.warning("SessionManager: WhatsApp report schedule failed for %s: %s", session_id, e)
+
+        # Broadcast session_ended WebSocket events so connected clients
+        # (SmartBoard, faculty app, student app) are notified immediately.
+        # Previously these events were only emitted by ActiveSessionsService
+        # which is not called from the terminate path.
+        try:
+            from app.services.system.websocket_manager import manager
+
+            ended_event = {
+                "event": "session_ended",
+                "session_id": session_id,
+                "status": "completed",
+                "timestamp": datetime.now(UTC).isoformat(),
+            }
+
+            # Broadcast to attendance room (students listening)
+            await manager.broadcast_to_attendance(session_id, ended_event)
+
+            # Broadcast to board room (SmartBoard)
+            if board_id_to_cleanup:
+                await manager.broadcast_to_board(board_id_to_cleanup, ended_event)
+
+            # Broadcast to faculty room
+            if handle.faculty_id:
+                await manager.broadcast_to_faculty(handle.faculty_id, ended_event)
+
+            # Broadcast attendance_closed to section room
+            if handle.section_id:
+                from app.services.system.broadcast_helper import build_section_event
+                section_payload = build_section_event("attendance_closed")
+                await manager.broadcast_to_section(handle.section_id, section_payload)
+
+            logger.info("SessionManager: broadcast session_ended for %s", session_id)
+        except Exception as ws_err:
+            logger.warning("SessionManager: WS broadcast failed for %s: %s", session_id, ws_err)
 
         return handle
 

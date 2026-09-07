@@ -10,6 +10,7 @@ import logging
 import os
 import time
 from datetime import UTC, datetime
+from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel
@@ -75,6 +76,7 @@ class TelemetryRequest(BaseModel):
 
 class TerminateSessionRequest(BaseModel):
     session_id: str
+    force: bool = False
 
 
 class VaultSyncRequest(BaseModel):
@@ -435,7 +437,7 @@ async def board_heartbeat(
     except Exception as e:
         logger.warning("Failed to resolve board config for %s: %s", board_id, e)
 
-    response = {
+    response: dict[str, Any] = {
         "status": "ok",
         "server_time": datetime.now(UTC).isoformat(),
         "session": session_context,
@@ -465,7 +467,7 @@ async def board_telemetry(
     board_id = ctx.user_id
 
     try:
-        updates = {"app_version": body.app_version}
+        updates: dict[str, Any] = {"app_version": body.app_version}
         if body.wifi_signal_dbm is not None:
             updates["wifi_signal_dbm"] = body.wifi_signal_dbm
         if body.available_storage_gb is not None:
@@ -893,6 +895,7 @@ async def initiate_session(
             )
         # ── OTP flow (existing) ───────────────────────────────────────
         else:
+            assert otp is not None
             otp_result = await ignition_engine.verify_otp(
                 otp=otp,
                 board_id=board_id,
@@ -928,9 +931,9 @@ async def initiate_session(
         # Fetch student roster for the board's seat map
         roster = []
         try:
-            ctx = otp_result.context_ids if hasattr(otp_result, "context_ids") else {}
-            section_id = ctx.get("section_id") if ctx else None
-            course_code = ctx.get("subject_id") if ctx else None
+            context_ids = otp_result.context_ids if hasattr(otp_result, "context_ids") else {}
+            section_id = context_ids.get("section_id") if context_ids else None
+            course_code = context_ids.get("subject_id") if context_ids else None
             if section_id and course_code:
                 from sqlalchemy import select
 
@@ -1151,7 +1154,7 @@ async def tap_attendance(
         from app.repositories.user_repository import UserRepository
 
         user = await UserRepository().get_by_id(request.student_id)
-        resolved_name = user.name if hasattr(user, "name") and user.name else request.student_id
+        resolved_name = user.name if user and hasattr(user, "name") and user.name else request.student_id
     except Exception:
         resolved_name = request.student_id
 
@@ -1341,7 +1344,7 @@ async def terminate_session(
     from app.services.session_engine import session_engine
 
     try:
-        result = await session_engine.end_session(request.session_id)
+        result = await session_engine.end_session(request.session_id, force=request.force)
         return {
             "session_id": result.id,
             "status": result.status,
@@ -1618,7 +1621,7 @@ async def get_board_session_resources(
         if not section_id:
             return {"active": False, "resources": []}
 
-        resources = await get_resources_for_sections([section_id])
+        resources = await get_resources_for_sections(ctx.institution_id or "", [section_id])
         return {"active": True, "resources": resources}
 
     except Exception as exc:
