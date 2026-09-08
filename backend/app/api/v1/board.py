@@ -76,7 +76,6 @@ class TelemetryRequest(BaseModel):
 
 class TerminateSessionRequest(BaseModel):
     session_id: str
-    force: bool = False
 
 
 class VaultSyncRequest(BaseModel):
@@ -1340,16 +1339,19 @@ async def terminate_session(
     """
     End an active session from the SmartBoard.
     Auth: Firebase ID Token (Bearer token). Same as mobile apps.
+    Always uses force=True — the board is the authority on slot schedules.
+    Idempotent: if session is already CLOSED, returns current state.
     """
     from app.services.session_engine import session_engine
 
     try:
-        result = await session_engine.end_session(request.session_id, force=request.force)
+        result = await session_engine.end_session(request.session_id, force=True)
         return {
             "session_id": result.id,
             "status": result.status,
             "version": result.version,
             "ended_at": result.ended_at.isoformat() if result.ended_at else None,
+            "already_ended": result.status == "CLOSED" and result.ended_at is not None,
         }
     except HTTPException:
         raise
