@@ -166,8 +166,9 @@ jobs:
             export COMPOSE_PROJECT_NAME=intelliattend-prod
             export COMPOSE_FILE=docker-compose.prod.yml
 
-            # Stop old container first to avoid "container name already in use" conflict
-            docker compose down --remove-orphans 2>/dev/null || true
+            # Force-stop old container by name (may have been started outside compose)
+            docker stop intelliattend-api-prod 2>/dev/null || true
+            docker rm intelliattend-api-prod 2>/dev/null || true
 
             # docker compose up -d --wait:
             #   - Starts a fresh container from the newly built image
