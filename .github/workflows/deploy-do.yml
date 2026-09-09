@@ -106,6 +106,21 @@ jobs:
             ./ ${{ env.DO_USER }}@${{ env.DO_HOST }}:/opt/intelliattend/
           echo "Code synced to server via rsync"
 
+      - name: Fix serviceAccountKey.json (must be a file, not directory)
+        run: |
+          ssh $SSH_OPTS ${{ env.DO_USER }}@${{ env.DO_HOST }} << 'FIXKEY'
+            KEY_PATH="/opt/intelliattend/backend/serviceAccountKey.json"
+            if [ -d "$KEY_PATH" ]; then
+              echo "WARNING: serviceAccountKey.json is a directory — removing"
+              rm -rf "$KEY_PATH"
+            fi
+            if [ ! -f "$KEY_PATH" ]; then
+              echo "ERROR: serviceAccountKey.json missing after rsync!"
+              exit 1
+            fi
+            echo "OK: serviceAccountKey.json is a file ($(wc -c < "$KEY_PATH") bytes)"
+          FIXKEY
+
       - name: Write environment variables
         run: |
           ssh $SSH_OPTS ${{ env.DO_USER }}@${{ env.DO_HOST }} << 'ENVUPDATE'
