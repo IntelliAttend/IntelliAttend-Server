@@ -66,7 +66,7 @@ class SlotDefinitionService:
             try:
                 cached = await redis_client.get(cache_key)
                 if cached:
-                    parsed = json.loads(cached)
+                    parsed: dict[str, Any] = json.loads(cached)
                     logger.debug("Slot definitions cache HIT for %s", inst)
                     return parsed
             except Exception as e:
@@ -271,10 +271,10 @@ class SlotDefinitionService:
         Returns:
             The slot dict or None.
         """
-        slots = definitions.get("slots", [])
+        slots: list[dict[str, Any]] = definitions.get("slots", [])
         for s in slots:
             if s.get("id") == slot_id:
-                return s
+                return dict(s)
         return None
 
     @staticmethod
@@ -288,10 +288,10 @@ class SlotDefinitionService:
         Returns:
             The slot dict or None.
         """
-        slots = definitions.get("slots", [])
+        slots: list[dict[str, Any]] = definitions.get("slots", [])
         for s in slots:
             if s.get("period_number") == period_number:
-                return s
+                return dict(s)
         return None
 
     @staticmethod

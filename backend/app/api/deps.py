@@ -38,7 +38,7 @@ async def get_authenticated_user(
 
     cached = auth_cache.get(id_token)
     if cached:
-        return cached
+        return cached  # type: ignore[no-any-return]
 
     try:
         decoded = firebase_auth.verify_id_token(id_token)

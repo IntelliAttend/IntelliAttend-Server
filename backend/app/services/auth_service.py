@@ -26,7 +26,7 @@ class AuthService:
     """Static-method authentication service."""
 
     @staticmethod
-    async def verify_session(login_data: VerifySessionRequest, request: Request = None) -> dict:
+    async def verify_session(login_data: VerifySessionRequest, request: Request | None = None) -> dict:
         """
         Verify Firebase session and enforce strict device binding.
         No tokens issued — Firebase ID token is the sole credential.

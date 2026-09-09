@@ -50,6 +50,20 @@ class ReportGenerationService:
                 },
             }
 
+        if not section_id:
+            logger.info("No section found for student %s — returning empty report", student_id)
+            return {
+                "student_id": student_id,
+                "generated_at_ms": now_ms,
+                "horizon": {"subjects": []},
+                "offline_sync": {"present_count": 0, "pending_audit_count": 0, "records": []},
+                "behavioral": {
+                    "absent_by_slot": [],
+                    "absentee_rate": 0.0,
+                    "behavioral_insights": [],
+                },
+            }
+
         # 2. Fetch ALL sessions for the student's section
         all_sessions = await _fetch_section_sessions(section_id)
         session_subject_map = {s["session_id"]: s for s in all_sessions}

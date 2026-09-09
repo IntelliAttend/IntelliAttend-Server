@@ -308,12 +308,12 @@ class PeriodAlertService:
                         async with factory() as session:
                             from sqlalchemy import update
 
-                            stmt = (
+                            update_stmt = (
                                 update(DeviceToken)
                                 .where(DeviceToken.token == device.token)
                                 .values(active=False)
                             )
-                            await session.execute(stmt)
+                            await session.execute(update_stmt)
                             await session.commit()
                     else:
                         logger.warning("FCM failed for user=%s: %s", user_id[:12], e)
@@ -797,7 +797,7 @@ class PeriodAlertService:
                 "late_minutes": LATE_START_MINUTES,
                 "alert_category": "post_class",
                 "no_otp_generated": True,
-                "scheduled_start_time": slot.start_time.isoformat() if slot.start_time else None,
+                "scheduled_start_time": str(slot.start_time) if slot.start_time else None,
             },
             target_faculty_id=faculty_id,
         )
@@ -874,7 +874,7 @@ class PeriodAlertService:
                 "overdue_minutes": OVERDUE_START_MINUTES,
                 "alert_category": "post_class",
                 "no_otp_generated": True,
-                "scheduled_start_time": slot.start_time.isoformat() if slot.start_time else None,
+                "scheduled_start_time": str(slot.start_time) if slot.start_time else None,
             },
             target_faculty_id=effective_faculty,
         )
@@ -956,7 +956,7 @@ class PeriodAlertService:
                     "overdue_minutes": OVERDUE_START_MINUTES,
                     "alert_category": "admin_escalation",
                     "no_otp_generated": True,
-                    "scheduled_start_time": slot.start_time.isoformat()
+                    "scheduled_start_time": str(slot.start_time)
                     if slot.start_time
                     else None,
                     "assigned_faculty": effective_faculty[:12],

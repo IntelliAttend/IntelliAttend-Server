@@ -79,7 +79,7 @@ class BoardConfigService:
             try:
                 cached = await redis_core.redis_client.get(cache_key)
                 if cached:
-                    return json.loads(cached)
+                    return json.loads(cached)  # type: ignore[no-any-return]
             except Exception as e:
                 logger.warning("Failed to read board config cache for %s: %s", board_id, e)
 

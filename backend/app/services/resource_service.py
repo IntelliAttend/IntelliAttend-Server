@@ -174,7 +174,7 @@ async def _find_existing_by_hash(institution_id: str, sha256: str, scope: str) -
             .limit(1)
         )
         result = await session.execute(stmt)
-        return result.scalar_one_or_none()
+        return result.scalar_one_or_none()  # type: ignore[no-any-return]
 
 
 async def _create_resource_ledger(
@@ -266,7 +266,7 @@ async def _get_resource_by_id(resource_id: str) -> Resource | None:
     async with factory() as session:
         stmt = select(Resource).where(Resource.id == resource_id)
         result = await session.execute(stmt)
-        return result.scalar_one_or_none()
+        return result.scalar_one_or_none()  # type: ignore[no-any-return]
 
 
 async def list_faculty_resources(
@@ -482,10 +482,10 @@ async def push_resource_to_current_smartboard(
 
     if redis_client:
         try:
-            active_ids = await redis_client.smembers("active_sessions:ids")
+            active_ids = await redis_client.smembers("active_sessions:ids")  # type: ignore
             for sid in active_ids:
                 sid_str = sid.decode() if isinstance(sid, bytes) else sid
-                session_data = await redis_client.hgetall(f"session:{sid_str}")
+                session_data = await redis_client.hgetall(f"session:{sid_str}")  # type: ignore
                 if session_data:
                     raw_faculty = session_data.get(b"faculty_id") or session_data.get("faculty_id")
                     if raw_faculty:

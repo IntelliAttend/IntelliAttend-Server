@@ -7,28 +7,28 @@ from pydantic import BaseModel, Field
 class BoardNotificationCreate(BaseModel):
     smart_board_id: str = Field(..., description="Board identifier (e.g. IASB-4208)")
     title: str | None = Field(
-        None, description="Headline text. Defaults to 'Notification' on the board."
+        default=None, description="Headline text. Defaults to 'Notification' on the board."
     )
-    body: str | None = Field(None, description="Full notification message body.")
+    body: str | None = Field(default=None, description="Full notification message body.")
     type: str | None = Field(
-        None, description="Category: emergency, alert, warning, attendance, system, message, info"
+        default=None, description="Category: emergency, alert, warning, attendance, system, message, info"
     )
     priority: str = Field(
-        "P3", description="P0 (emergency) / P1 (alert) / P2 (warning) / P3 (info)"
+        default="P3", description="P0 (emergency) / P1 (alert) / P2 (warning) / P3 (info)"
     )
-    display_mode: str = Field("default", description="full_screen / overlay / reminder / default")
+    display_mode: str = Field(default="default", description="full_screen / overlay / reminder / default")
     duration_seconds: int | None = Field(
-        None,
+        default=None,
         description="Display duration for overlay/reminder modes. Client default applied when absent.",
     )
     requires_acknowledgement: bool = Field(
-        False, description="Whether the board user must acknowledge this notification"
+        default=False, description="Whether the board user must acknowledge this notification"
     )
-    location: str | None = Field(None, description="P0 emergency: location description")
-    safe_exit: str | None = Field(None, description="P0 emergency: safe exit route")
-    assembly_point: str | None = Field(None, description="P0 emergency: assembly point")
+    location: str | None = Field(default=None, description="P0 emergency: location description")
+    safe_exit: str | None = Field(default=None, description="P0 emergency: safe exit route")
+    assembly_point: str | None = Field(default=None, description="P0 emergency: assembly point")
     precautionary_steps: list[str] | None = Field(
-        None, description="P0 emergency: list of precautionary steps"
+        default=None, description="P0 emergency: list of precautionary steps"
     )
 
 

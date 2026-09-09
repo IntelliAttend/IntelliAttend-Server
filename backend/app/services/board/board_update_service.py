@@ -4,7 +4,7 @@ import os
 import shutil
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Optional
+from typing import Any
 
 from sqlalchemy import select
 
@@ -54,14 +54,15 @@ class BoardUpdateService:
                 )
                 row = (await session.execute(stmt)).scalar_one_or_none()
                 if row and row.force_update:
-                    return row.force_update
+                    manifest: dict[str, Any] = row.force_update
+                    return manifest
         except Exception as e:
             logger.warning("Failed to read manifest from DB: %s", e)
 
         if LATEST_JSON.exists():
             try:
                 with open(LATEST_JSON) as f:
-                    return json.load(f)
+                    return json.load(f)  # type: ignore[no-any-return]
             except Exception as e:
                 logger.error("Failed to read update manifest: %s", e)
 

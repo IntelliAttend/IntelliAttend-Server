@@ -31,13 +31,22 @@ def get_engine():
     """Lazy async engine initialization."""
     global _engine
     if _engine is None:
+        # SQLite (local/test environments) rejects PostgreSQL pool kwargs —
+        # its aiosqlite dialect uses a thread-local pool without tuning knobs.
+        is_sqlite = settings.DATABASE_URL.startswith("sqlite")
         _engine = create_async_engine(
             settings.DATABASE_URL,
             echo=False,
-            pool_size=10,
-            max_overflow=10,
-            pool_pre_ping=True,
-            pool_timeout=30,
+            **(
+                {}
+                if is_sqlite
+                else {
+                    "pool_size": 10,
+                    "max_overflow": 10,
+                    "pool_pre_ping": True,
+                    "pool_timeout": 30,
+                }
+            ),
         )
     return _engine
 

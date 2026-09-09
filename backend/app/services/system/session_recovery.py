@@ -113,12 +113,12 @@ async def get_section_state(section_id: str) -> dict[str, Any]:
 
         cached = await redis_client.get(f"session:state:{section_id}")
         if cached:
-            return json.loads(cached.decode() if isinstance(cached, bytes) else cached)
+            return json.loads(cached.decode() if isinstance(cached, bytes) else cached)  # type: ignore[no-any-return]
 
-        active_ids = await redis_client.smembers("active_sessions:ids")
+        active_ids = await redis_client.smembers("active_sessions:ids")  # type: ignore
         for raw_sid in active_ids or []:
             sid = raw_sid.decode() if isinstance(raw_sid, bytes) else raw_sid
-            data = await redis_client.hgetall(f"session:{sid}")
+            data = await redis_client.hgetall(f"session:{sid}")  # type: ignore
             if not data:
                 continue
             session = _decode_mapping(data)

@@ -259,7 +259,7 @@ class PinService:
                     },
                 )
 
-        return record.faculty_id
+        return record.faculty_id  # type: ignore[no-any-return]
 
     # ── View current PIN status (without revealing the PIN) ───────────
 
@@ -325,7 +325,7 @@ class PinService:
             count = await r.incr(key)
             if count == 1:
                 await r.expire(key, PIN_ATTEMPT_WINDOW_SECONDS)
-            return count
+            return count  # type: ignore[no-any-return]
         except Exception as e:
             logger.warning("PIN attempt increment failed for %s: %s", faculty_id, e)
             return 0

@@ -20,7 +20,7 @@ Redis Key Patterns Owned:
 import json
 import logging
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, cast
 
 from app.core import redis as redis_core
 
@@ -43,7 +43,8 @@ class RuntimeStateStore:
         if not r:
             return None
         try:
-            data = await r.hgetall(f"session:{session_id}")
+            raw_data = await r.hgetall(f"session:{session_id}")  # type: ignore[misc]
+            data = cast(dict[bytes, bytes], raw_data)
             if not data:
                 return None
             return {
@@ -60,7 +61,7 @@ class RuntimeStateStore:
         if not r:
             return
         try:
-            await r.hset(f"session:{session_id}", mapping=state)
+            await r.hset(f"session:{session_id}", mapping=state)  # type: ignore[misc]
             await r.expire(f"session:{session_id}", ttl)
         except Exception as e:
             logger.warning("RuntimeStateStore.set_session_state failed for %s: %s", session_id, e)
@@ -71,7 +72,7 @@ class RuntimeStateStore:
         if not r:
             return
         try:
-            await r.hset(f"session:{session_id}", mapping=mapping)
+            cast(int, await r.hset(f"session:{session_id}", mapping=mapping))  # type: ignore[misc]
         except Exception as e:
             logger.warning(
                 "RuntimeStateStore.update_session_fields failed for %s: %s", session_id, e
@@ -85,7 +86,8 @@ class RuntimeStateStore:
         try:
             raw = await r.get(f"session:state:{section_id}")
             if raw:
-                return json.loads(raw)
+                result: dict[str, Any] = json.loads(raw)
+                return result
         except Exception as e:
             logger.debug("RuntimeStateStore.get_section_state failed for %s: %s", section_id, e)
         return None
@@ -108,7 +110,7 @@ class RuntimeStateStore:
         if not r:
             return 0
         try:
-            count = await r.incr(f"present_count:{session_id}")
+            count: int = cast(int, await r.incr(f"present_count:{session_id}"))
             if count == 1:
                 await r.expire(f"present_count:{session_id}", 14400)
             return count
@@ -187,7 +189,7 @@ class RuntimeStateStore:
         try:
             raw = await r.get(f"board:session:{board_id}")
             if raw:
-                data = json.loads(raw)
+                data: dict[str, Any] = json.loads(raw)
                 return data.get("session_id")
         except Exception as e:
             logger.debug("RuntimeStateStore.get_board_binding failed for %s: %s", board_id, e)
@@ -211,7 +213,7 @@ class RuntimeStateStore:
         if not r:
             return
         try:
-            await r.sadd(ACTIVE_SESSIONS_SET, session_id)
+            cast(int, await r.sadd(ACTIVE_SESSIONS_SET, session_id))  # type: ignore[misc]
             await r.expire(ACTIVE_SESSIONS_SET, 14400)
         except Exception as e:
             logger.warning("RuntimeStateStore.add_active_session failed for %s: %s", session_id, e)
@@ -222,7 +224,7 @@ class RuntimeStateStore:
         if not r:
             return
         try:
-            await r.srem(ACTIVE_SESSIONS_SET, session_id)
+            cast(int, await r.srem(ACTIVE_SESSIONS_SET, session_id))  # type: ignore[misc]
         except Exception as e:
             logger.warning(
                 "RuntimeStateStore.remove_active_session failed for %s: %s", session_id, e
@@ -234,7 +236,7 @@ class RuntimeStateStore:
         if not r:
             return []
         try:
-            members = await r.smembers(ACTIVE_SESSIONS_SET)
+            members = cast(set[bytes], await r.smembers(ACTIVE_SESSIONS_SET))  # type: ignore[misc]
             if members:
                 return [m.decode() if isinstance(m, bytes) else m for m in members]
         except Exception as e:
@@ -266,7 +268,8 @@ class RuntimeStateStore:
         try:
             raw = await r.get(f"{SESSION_AUTH_PREFIX}{session_id}")
             if raw:
-                return json.loads(raw)
+                result: dict[str, Any] = json.loads(raw)
+                return result
         except Exception as e:
             logger.debug("RuntimeStateStore.get_otp_auth failed for %s: %s", session_id, e)
         return None
@@ -351,7 +354,7 @@ class RuntimeStateStore:
         if not r:
             return 0
         try:
-            count = await r.incr(f"{OTP_ATTEMPT_PREFIX}{session_id}")
+            count: int = cast(int, await r.incr(f"{OTP_ATTEMPT_PREFIX}{session_id}"))
             if count == 1:
                 await r.expire(f"{OTP_ATTEMPT_PREFIX}{session_id}", 180)
             return count
@@ -404,7 +407,8 @@ class RuntimeStateStore:
         try:
             raw = await r.get(key)
             if raw:
-                return json.loads(raw)
+                result: dict[str, Any] = json.loads(raw)
+                return result
         except Exception as e:
             logger.warning("RuntimeStateStore.get(%s): %s", key, e)
         return None
@@ -456,7 +460,7 @@ class RuntimeStateStore:
         if not r:
             return
         try:
-            await r.hset(key, mapping=mapping)
+            cast(int, await r.hset(key, mapping=mapping))  # type: ignore[misc]
             await r.expire(key, ttl)
         except Exception as e:
             logger.warning("RuntimeStateStore.hset(%s): %s", key, e)

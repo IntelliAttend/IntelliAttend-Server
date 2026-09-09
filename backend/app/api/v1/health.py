@@ -3,6 +3,7 @@ import os
 import time
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 
 import psutil
 from fastapi import APIRouter, Response, status
@@ -157,7 +158,7 @@ async def auth_health(response: Response):
     """Check Firebase Admin SDK is initialized and can verify tokens."""
     import firebase_admin
 
-    checks = {
+    checks: dict[str, Any] = {
         "firebase_initialized": False,
         "project_id": None,
         "credentials_loaded": False,
@@ -189,7 +190,7 @@ async def auth_health(response: Response):
 @router.get("/health/deploy")
 async def deploy_health(response: Response):
     """Check deployment configuration is correct."""
-    checks = {
+    checks: dict[str, Any] = {
         "deploy_key_set": bool(os.environ.get("DEPLOY_KEY")),
         "firebase_credentials_path": os.environ.get("GOOGLE_APPLICATION_CREDENTIALS", ""),
         "firebase_credentials_exist": False,

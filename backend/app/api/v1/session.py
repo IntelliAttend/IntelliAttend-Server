@@ -121,7 +121,7 @@ async def _is_slot_current(slot_id, grace_minutes: int = _SLOT_END_GRACE_MINUTES
         # Validate time window with grace periods
         def _fmt_time(t) -> str:
             if hasattr(t, "strftime"):
-                return t.strftime("%H:%M")
+                return t.strftime("%H:%M")  # type: ignore[no-any-return]
             return str(t)[:5]
 
         start_str = _fmt_time(start_time_raw) if start_time_raw else ""

@@ -14,6 +14,7 @@ import base64
 import hashlib
 import hmac
 from datetime import UTC, datetime
+from typing import Any
 
 from app.core.config import settings
 
@@ -40,7 +41,7 @@ class TokenGenerator:
         room_id: str = "UNKNOWN",
         subject_id: str = "UNKNOWN",
         sequence: int = 0,
-    ) -> dict[str, any]:
+    ) -> dict[str, Any]:
         """
         Generate a QR token matching the SmartBoard TotpEngine output.
 

@@ -16,6 +16,8 @@ from typing import Any
 
 import httpx
 
+from typing import Any
+
 from app.core.config import settings
 
 logger = logging.getLogger(__name__)

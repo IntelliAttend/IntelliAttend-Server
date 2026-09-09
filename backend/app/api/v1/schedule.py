@@ -13,7 +13,7 @@ router = APIRouter()
 @router.get("/faculty/{faculty_id}/schedule")
 async def get_faculty_schedule(
     faculty_id: str,
-    date: str = None,
+    date: str | None = None,
     ctx: AuthContext = Depends(authorize()),
 ):
     if ctx.role == "faculty" and ctx.user_id != faculty_id:

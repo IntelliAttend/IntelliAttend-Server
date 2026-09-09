@@ -107,6 +107,32 @@ USERS = [
             "is_staff": False,
         },
     },
+    {
+        "email": "hod_aiml@mrcet.intelliattend.com",
+        "password": "HodAiml@123456",
+        "name": "Dr. Ramesh Kumar",
+        "role": "hod",
+        "claims": {
+            "role": "hod",
+            "clearance_axis": "hod",
+            "scopes": ["students:read", "faculty:read", "allocations:read", "sessions:read"],
+            "clearance": 1,
+            "is_staff": True,
+        },
+    },
+    {
+        "email": "principal@mrcet.intelliattend.com",
+        "password": "Principal@123456",
+        "name": "Dr. Sunita Reddy",
+        "role": "principal",
+        "claims": {
+            "role": "principal",
+            "clearance_axis": "oversight",
+            "scopes": ["*"],
+            "clearance": 2,
+            "is_staff": True,
+        },
+    },
 ]
 
 

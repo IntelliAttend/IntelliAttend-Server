@@ -63,7 +63,7 @@ class ActiveSessionsService:
 
         if redis_core.redis_client:
             try:
-                await redis_core.redis_client.sadd(
+                await redis_core.redis_client.sadd(  # type: ignore
                     ActiveSessionsService.ACTIVE_SESSIONS_SET, session_id
                 )
                 await redis_core.redis_client.expire(
@@ -80,7 +80,7 @@ class ActiveSessionsService:
         """Fetch all active session IDs from Redis SET (empty if Redis unavailable)."""
         if redis_core.redis_client:
             try:
-                members = await redis_core.redis_client.smembers(
+                members = await redis_core.redis_client.smembers(  # type: ignore
                     ActiveSessionsService.ACTIVE_SESSIONS_SET
                 )
                 if members:
@@ -110,7 +110,7 @@ class ActiveSessionsService:
             return None
 
         try:
-            data = await redis_core.redis_client.hgetall(f"session:{session_id}")
+            data = await redis_core.redis_client.hgetall(f"session:{session_id}")  # type: ignore
             if data:
                 return {
                     k.decode() if isinstance(k, bytes) else k: v.decode()
@@ -254,7 +254,7 @@ class ActiveSessionsService:
                 present_count = await redis_core.redis_client.incr(f"present_count:{session_id}")
                 await redis_core.redis_client.expire(f"present_count:{session_id}", 14400)
 
-                expected_raw = await redis_core.redis_client.hget(
+                expected_raw = await redis_core.redis_client.hget(  # type: ignore
                     f"session:{session_id}",
                     "expected_count",
                 )

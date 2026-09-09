@@ -38,7 +38,8 @@ class SessionRepository(BaseRepository):
                 .limit(1)
             )
             result = await session.execute(stmt)
-            return result.scalar_one_or_none()
+            row = result.scalar_one_or_none()
+            return row if isinstance(row, AttendanceSession) else None
 
     async def get_session_by_room_and_statuses(
         self, room_id: str, statuses: list[str]
@@ -56,13 +57,14 @@ class SessionRepository(BaseRepository):
                 .limit(1)
             )
             result = await session.execute(stmt)
-            return result.scalar_one_or_none()
+            row = result.scalar_one_or_none()
+            return row if isinstance(row, AttendanceSession) else None
 
     async def get_sessions_by_class(
         self, class_id: str, limit: int | None = 50
     ) -> list[AttendanceSession]:
         return await self.find_many(
-            class_id=class_id,
+            filters={"class_id": class_id},
             limit=limit,
             order_by="created_at",
             descending=True,
@@ -141,7 +143,8 @@ class SessionRepository(BaseRepository):
                 .limit(1)
             )
             result = await session.execute(stmt)
-            return result.scalar_one_or_none()
+            row = result.scalar_one_or_none()
+            return row if isinstance(row, AttendanceSession) else None
 
     async def create_or_reopen(self, data: dict[str, Any]) -> AttendanceSession:
         """Create a new session, or reopen a CLOSED one with the same ID.
@@ -192,6 +195,7 @@ class SessionRepository(BaseRepository):
                             )
                         )
                     ).scalar_one_or_none()
+                    assert isinstance(refreshed, AttendanceSession)
                     logger.info("Session %s reopened from CLOSED → PREPARING", session_id)
                     return refreshed
                 elif existing.status in (SessionStatus.ACTIVE, SessionStatus.IGNITING):
@@ -223,6 +227,7 @@ class SessionRepository(BaseRepository):
                             )
                         )
                     ).scalar_one_or_none()
+                    assert isinstance(refreshed, AttendanceSession)
                     logger.info(
                         "Session %s reset from %s → PREPARING for new OTP",
                         session_id,
@@ -236,7 +241,7 @@ class SessionRepository(BaseRepository):
                         session_id,
                         existing.status,
                     )
-                    return existing
+                    return existing  # type: ignore[no-any-return]
 
             # No existing session — create new
             session = AttendanceSession(**data)
@@ -260,13 +265,15 @@ class ActiveSessionRepository(BaseRepository):
 
     async def get_active_sessions(self) -> list[AttendanceSession]:
         return await self.find_many(
-            status=SessionStatus.ACTIVE, order_by="created_at", descending=True
+            filters={"status": SessionStatus.ACTIVE}, order_by="created_at", descending=True
         )
 
     async def get_live_session(self, session_id: str) -> AttendanceSession | None:
         return await self.get_by_id(session_id)
 
     async def expire_session(self, session_id: str) -> None:
-        await self.update(
-            session_id, {"status": SessionStatus.CLOSED, "endedAt": datetime.now(UTC)}
-        )
+        instance = await self.get_by_id(session_id)
+        if instance:
+            instance.status = SessionStatus.CLOSED
+            instance.ended_at = datetime.now(UTC)
+            await self.update(instance)

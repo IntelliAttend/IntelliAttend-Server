@@ -39,7 +39,7 @@ def _time_to_str(t: Any) -> str:
         return ""
     if isinstance(t, str):
         return t
-    return t.strftime("%H:%M")
+    return t.strftime("%H:%M")  # type: ignore[no-any-return]
 
 
 def _time_to_minutes(t: Any) -> int:
@@ -57,7 +57,7 @@ def _time_to_minutes(t: Any) -> int:
         return -1
     # Assume time object
     try:
-        return t.hour * 60 + t.minute
+        return t.hour * 60 + t.minute  # type: ignore[no-any-return]
     except AttributeError:
         return -1
 

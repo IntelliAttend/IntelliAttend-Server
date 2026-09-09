@@ -12,6 +12,7 @@ Usage:
 
 import json
 import logging
+from typing import Any
 
 from app.core.json_serializer import safe_json_dumps
 
@@ -30,7 +31,8 @@ async def get_cached_doc(collection: str, doc_id: str, ttl: int = DEFAULT_CACHE_
         if redis_client:
             cached = await redis_client.get(cache_key)
             if cached:
-                return json.loads(cached)
+                cached_data: dict[str, Any] = json.loads(cached)
+                return cached_data
     except Exception as e:
         logger.debug("Doc cache miss for %s/%s: %s", collection, doc_id, e)
 

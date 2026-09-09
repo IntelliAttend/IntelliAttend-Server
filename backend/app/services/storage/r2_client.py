@@ -1,6 +1,7 @@
 import hashlib
 import logging
 from datetime import datetime, timedelta, timezone
+from typing import Any
 
 import boto3
 from botocore.config import Config as BotoConfig
@@ -112,7 +113,7 @@ async def generate_presigned_url(storage_path: str, expires_in: int = 3600) -> s
         return None
 
     try:
-        url = client.generate_presigned_url(
+        url: str = client.generate_presigned_url(
             "get_object",
             Params={"Bucket": settings.R2_BUCKET_NAME, "Key": storage_path},
             ExpiresIn=expires_in,

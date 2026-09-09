@@ -24,7 +24,7 @@ class SyncQueueRepository(BaseRepository):
             "ingested_at": datetime.now(UTC),
             "processing_status": "queued",
         }
-        return await self.create(doc_data, doc_id=local_id)
+        return await self.create(doc_data, doc_id=local_id)  # type: ignore[no-any-return]
 
 
 class OfflineSessionRepository(BaseRepository):

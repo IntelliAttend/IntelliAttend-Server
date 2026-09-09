@@ -24,7 +24,7 @@ class PendingScansRepository(BaseRepository):
         )
         scan_data["reconciled"] = False
 
-        return await self.create(scan_data)
+        return await self.create(scan_data)  # type: ignore[no-any-return]
 
     async def get_pending_scans_for_session(self, session_id: str) -> list[dict[str, Any]]:
         return await self.find_many(filters={"session_id": session_id, "reconciled": False})

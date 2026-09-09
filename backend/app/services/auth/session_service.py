@@ -35,8 +35,8 @@ class SessionService:
 
     def __init__(
         self,
-        session_repo: SessionRepository = None,
-        active_session_repo: ActiveSessionRepository = None,
+        session_repo: SessionRepository | None = None,
+        active_session_repo: ActiveSessionRepository | None = None,
     ):
         self.session_repo = session_repo or SessionRepository()
         self.active_session_repo = active_session_repo or ActiveSessionRepository()
@@ -62,7 +62,7 @@ class SessionService:
 
         # 1. Fetch current session — ActiveSessions only (source of truth for live sessions)
         session = await self.active_session_repo.get_live_session(session_id)
-        if not session or session.get("status") not in ("active", "igniting"):
+        if not session or getattr(session, "status", None) not in ("active", "igniting"):
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND, detail="Active session not found"
             )
@@ -71,7 +71,7 @@ class SessionService:
         # If the OTP was updated less than 30 seconds ago, reject the manual refresh
         # This prevents accidental "zombie" polling from the client.
         now = datetime.now(UTC)
-        otp_updated_at = session.get("otp_updated_at")
+        otp_updated_at = getattr(session, "otp_updated_at", None)
 
         if otp_updated_at:
             if isinstance(otp_updated_at, datetime):
@@ -110,7 +110,9 @@ class SessionService:
         except Exception as e:
             logger.warning("Failed to update ActiveSessions OTP for %s: %s", session_id, e)
         try:
-            await self.session_repo.archive_session(session_id, otp_update)
+            existing = await self.session_repo.get_by_id(session_id)
+            if existing:
+                await self.session_repo.update(session_id, otp_update)
         except Exception as e:
             logger.warning("Failed to archive OTP to sessions for %s: %s", session_id, e)
 
@@ -122,7 +124,7 @@ class SessionService:
             "session_id": session_id,
         }
 
-    async def get_active_session_by_room(self, room_id: str, board_id: str = None):
+    async def get_active_session_by_room(self, room_id: str, board_id: str | None = None):
         """
         Get active session by room ID.
         Reads from ActiveSessions (source of truth for live sessions).
@@ -203,19 +205,22 @@ class SessionService:
           - HISTORICAL reads:                  Not served through this method.
         """
         if session_id in _session_cache:
-            return _session_cache[session_id]
+            cached: dict[str, Any] = _session_cache[session_id]
+            return cached
 
-        session = await self.active_session_repo.get_live_session(session_id)
+        orm_session = await self.active_session_repo.get_live_session(session_id)
 
         # Offline/historical fallback chain: only when date_str is provided
         # (indicates an offline-sync or historical lookup, NOT a live scan).
-        if not session and date_str:
-            session = await self.session_repo.get_by_id(session_id)
-        if not session and date_str:
-            session = await self._resolve_offline_snapshot(session_id, date_str)
+        if not orm_session and date_str:
+            orm_session = await self.session_repo.get_by_id(session_id)
+        if not orm_session and date_str:
+            return await self._resolve_offline_snapshot(session_id, date_str)
 
-        if not session:
+        if not orm_session:
             return None
+
+        session: dict[str, Any] = {c.key: getattr(orm_session, c.key) for c in orm_session.__table__.columns}
 
         # Aggregate sharded count (from archival sessions collection)
         try:
@@ -259,7 +264,7 @@ class SessionService:
         return {"success": True, "message": "Session ended"}
 
     async def update_session_status(
-        self, session_id: str, status: str, device_info: dict | None = None
+        self, session_id: str, new_status: str, device_info: dict | None = None
     ):
         """Update session status (active/paused/ended).
 
@@ -272,24 +277,21 @@ class SessionService:
         if not session:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Session not found")
 
-        if status not in ("active", "paused", "ended"):
+        if new_status not in ("active", "paused", "ended"):
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                detail=f"Invalid status: {status}. Must be active, paused, or ended.",
+                detail=f"Invalid status: {new_status}. Must be active, paused, or ended.",
             )
 
         # Guard: verify legal state transition
-        current_normalized = SessionStatus.normalize(
-            session.status
-            if hasattr(session, "status")
-            else getattr(session, "get", lambda _: None)("status")
-        )
-        target_normalized = SessionStatus.normalize(status)
+        current_status = getattr(session, "status", "")
+        current_normalized = SessionStatus.normalize(current_status)
+        target_normalized = SessionStatus.normalize(new_status)
         SessionStatus.assert_can_transition(current_normalized, target_normalized)
 
-        await self.active_session_repo.update(session_id, {"status": status})
+        await self.active_session_repo.update(session_id, {"status": new_status})
 
-        if status == "ended":
+        if new_status == "ended":
             try:
                 await ActiveSessionsService.end_active_session(
                     session_id, completion_status="ended"
@@ -297,7 +299,7 @@ class SessionService:
             except Exception as e:
                 logger.warning("Failed to end ActiveSession: %s", e)
 
-        return {"success": True, "message": f"Session status updated to {status}", "status": status}
+        return {"success": True, "message": f"Session status updated to {new_status}", "status": new_status}
 
     async def generate_rescue_seed(
         self, session_id: str, seed: str, device_info: dict | None = None
@@ -308,7 +310,7 @@ class SessionService:
         if not session:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Session not found")
 
-        if session.get("status") != "active":
+        if getattr(session, "status", None) != "active":
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST, detail="Session is not active"
             )
@@ -323,7 +325,9 @@ class SessionService:
         except Exception as e:
             logger.warning("Failed to update ActiveSessions rescue seed for %s: %s", session_id, e)
         try:
-            await self.session_repo.archive_session(session_id, rescue_data)
+            existing = await self.session_repo.get_by_id(session_id)
+            if existing:
+                await self.session_repo.update(session_id, rescue_data)
         except Exception as e:
             logger.warning("Failed to archive rescue seed to sessions for %s: %s", session_id, e)
 
@@ -435,7 +439,7 @@ class SessionService:
                         "message": "Student record not found by roll number",
                     },
                 )
-            student_section = student.get("section_id")
+            student_section = getattr(student, "section_id", None)
 
         if session_section and student_section and session_section != student_section:
             logger.warning(

@@ -77,12 +77,12 @@ class NotificationService:
                 async with factory() as session:
                     from sqlalchemy import update
 
-                    stmt = (
+                    update_stmt = (
                         update(DeviceToken)
                         .where(DeviceToken.token.in_(stale_tokens))
                         .values(active=False)
                     )
-                    await session.execute(stmt)
+                    await session.execute(update_stmt)
                     await session.commit()
                 logger.info(
                     "Deactivated %d stale FCM token(s) for user=%s", len(stale_tokens), user_id

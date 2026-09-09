@@ -147,10 +147,10 @@ class RealtimeGateway:
         await self.manager.heartbeat()
 
     def socket_count(self) -> int:
-        return self.manager.socket_count()
+        return self.manager.socket_count()  # type: ignore[no-any-return]
 
     def room_count(self) -> int:
-        return self.manager.room_count()
+        return self.manager.room_count()  # type: ignore[no-any-return]
 
 
 # Module-level singleton

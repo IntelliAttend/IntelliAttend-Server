@@ -40,13 +40,13 @@ class MediaPushService:
                 conditions.append(User.id.in_(config.board_ids))
 
             if config.building:
-                conditions.append(Room.building == config.building)
+                conditions.append(Room.building == config.building)  # type: ignore[arg-type]
 
             if config.floor:
-                conditions.append(Room.floor == config.floor)
+                conditions.append(Room.floor == config.floor)  # type: ignore[arg-type]
 
             if config.department:
-                conditions.append(Room.department_id == config.department)
+                conditions.append(Room.department_id == config.department)  # type: ignore[arg-type]
 
             if config.section:
                 stmt_joined = (

@@ -28,7 +28,7 @@ async def get_cached_overrides(today: date) -> dict | None:
     try:
         data = await redis_core.redis_client.get(_cache_key(today))
         if data:
-            return json.loads(data)
+            return json.loads(data)  # type: ignore[no-any-return]
     except Exception as e:
         logger.warning("Failed to read override cache: %s", e)
     return None

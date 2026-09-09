@@ -84,7 +84,7 @@ class TokenValidator:
                 cache_key = f"session_secret:{session_id}"
                 data = await redis.get(cache_key)
                 if data:
-                    return json.loads(data)
+                    return json.loads(data)  # type: ignore[no-any-return]
         except Exception as e:
             logger.warning(f"Redis secret fetch failed for {session_id}: {e}")
 
@@ -183,10 +183,10 @@ class TokenValidator:
                     return None
 
             return QRComponents(
-                session_id=data.get("sid", ""),
-                room_id=data.get("rid", ""),
+                session_id=str(data.get("sid", "")),
+                room_id=str(data.get("rid", "")),
                 timestamp=int(data.get("ts", 0)),
-                version=data.get("v", "5.0"),
+                version=str(data.get("v", "5.0")),
                 signature=signature,
                 raw_payload=qr_payload,
                 nonce=nonce,
@@ -470,7 +470,7 @@ class TokenValidator:
         return ValidationResult(
             is_valid=True,
             details={
-                **time_validation.details,
+                **(time_validation.details or {}),
                 "session_id": components.session_id,
                 "signature_valid": True,
                 "decoded_timestamp": components.timestamp,

@@ -9,9 +9,9 @@ import io
 import logging
 from datetime import date, datetime, timedelta
 
-from openpyxl import Workbook
-from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
-from openpyxl.utils import get_column_letter
+from openpyxl import Workbook  # type: ignore[import-untyped]
+from openpyxl.styles import Alignment, Border, Font, PatternFill, Side  # type: ignore[import-untyped]
+from openpyxl.utils import get_column_letter  # type: ignore[import-untyped]
 from sqlalchemy import func, select
 
 from app.core.database import get_session_factory
@@ -154,7 +154,7 @@ def _build_sheet(
         headers.append(d.strftime("%Y-%m-%d"))
         day_col_map[d] = len(headers)
 
-    month_col_map = {}
+    month_col_map: dict[tuple[int, int], int] = {}
     for key in sorted_months:
         year, month = key
         month_name = MONTH_NAMES.get(month, str(month))
@@ -184,7 +184,7 @@ def _build_sheet(
         ws.cell(row=row, column=2, value=student["roll_number"]).border = thin
         ws.cell(row=row, column=3, value=student["name"]).border = thin
 
-        monthly_present = {}
+        monthly_present: dict[tuple[int, int], int] = {}
         total_present = 0
 
         for d in working_days:
@@ -197,7 +197,7 @@ def _build_sheet(
                 mk = (d.year, d.month)
                 monthly_present[mk] = monthly_present.get(mk, 0) + 1
                 total_present += 1
-                val = monthly_present[mk]
+                val = monthly_present[mk]  # type: ignore[assignment]
             else:
                 val = "AB"
 

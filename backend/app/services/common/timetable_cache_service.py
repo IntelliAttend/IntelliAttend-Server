@@ -9,6 +9,7 @@ Cache keys:
 import json
 import logging
 from datetime import date, datetime, timedelta
+from typing import Any
 from zoneinfo import ZoneInfo
 
 from sqlalchemy import text
@@ -84,7 +85,7 @@ class TimetableCacheService:
                 rows = result.fetchall()
 
                 # Group by room_id
-                by_room = {}
+                by_room: dict[str, list[dict[str, Any]]] = {}
                 for row in rows:
                     room_id = row.room_id or "unknown"
                     slot = {
@@ -105,7 +106,7 @@ class TimetableCacheService:
                     by_room.setdefault(room_id, []).append(slot)
 
                 # Group by section_id
-                by_section = {}
+                by_section: dict[str, list[dict[str, Any]]] = {}
                 for row in rows:
                     slot = {
                         "slot_id": str(row.id),
@@ -166,8 +167,9 @@ class TimetableCacheService:
         if not data:
             return None
 
-        payload = json.loads(data)
-        return payload.get("by_room", {}).get(room_id)
+        payload: dict[str, Any] = json.loads(data)
+        by_room: dict[str, list[dict[str, Any]]] = payload.get("by_room", {})
+        return by_room.get(room_id)
 
     @staticmethod
     async def get_today_by_section(section_id: str) -> list | None:
@@ -182,7 +184,8 @@ class TimetableCacheService:
         section_key = SECTION_KEY.format(section_id=section_id)
         data = await redis.get(section_key)
         if data:
-            return json.loads(data)
+            result: list[dict[str, Any]] = json.loads(data)
+            return result
 
         # Fall back to today cache
         today_str = datetime.now(IST).date().isoformat()
@@ -191,8 +194,9 @@ class TimetableCacheService:
         if not data:
             return None
 
-        payload = json.loads(data)
-        return payload.get("by_section", {}).get(section_id)
+        payload: dict[str, Any] = json.loads(data)
+        by_section: dict[str, list[dict[str, Any]]] = payload.get("by_section", {})
+        return by_section.get(section_id)
 
     @staticmethod
     async def invalidate_today():

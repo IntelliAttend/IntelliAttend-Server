@@ -61,7 +61,7 @@ class FacultyService:
                     logger.info("⚡ Tier 1 Hit: Returning timetable for %s from Redis", faculty_id)
                     data = json.loads(cached_data)
                     data["current_server_time"] = datetime.now(UTC).isoformat()
-                    return data
+                    return data  # type: ignore[no-any-return]
             except Exception as e:
                 logger.error("Redis cache read error: %s", e)
 
@@ -457,7 +457,7 @@ class FacultyService:
 
     @staticmethod
     async def _get_faculty_cohorts(
-        faculty_id: str, prefetched_slots: list = None
+        faculty_id: str, prefetched_slots: list | None = None
     ) -> list[dict[str, Any]]:
         """
         Internal helper to fetch unique cohorts (Year + Section + Subject).

@@ -19,7 +19,7 @@ class AuditService:
         resource: str,
         resource_id: str,
         details: dict,
-        ip_address: str = None,
+        ip_address: str | None = None,
     ):
         """
         Log an administrative action.
@@ -43,6 +43,6 @@ class AuditService:
         )
 
     @staticmethod
-    async def get_logs(limit: int = 100, actor_id: str = None, resource: str = None) -> list[dict]:
+    async def get_logs(limit: int = 100, actor_id: str | None = None, resource: str | None = None) -> list[dict]:
         """Retrieve audit logs with optional filtering."""
         return []

@@ -17,7 +17,7 @@ def logger_event(self, event_name: str, **kwargs):
     self.info(msg, extra={"extra_info": kwargs})
 
 
-logging.Logger.event = logger_event
+setattr(logging.Logger, "event", logger_event)
 
 
 class JsonFormatter(logging.Formatter):
@@ -62,6 +62,7 @@ def setup_logging():
     while root_logger.handlers:
         root_logger.removeHandler(root_logger.handlers[0])
 
+    formatter: logging.Formatter
     if settings.ENVIRONMENT == "production":
         formatter = JsonFormatter()
     else:

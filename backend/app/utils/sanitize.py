@@ -17,7 +17,7 @@ def sanitize_dict(data: dict[str, Any], fields: list[str]) -> dict[str, Any]:
 
 
 def sanitize_all_strings(data: dict[str, Any]) -> dict[str, Any]:
-    result = {}
+    result: dict[str, Any] = {}
     for key, value in data.items():
         if isinstance(value, str):
             result[key] = sanitize_text(value)

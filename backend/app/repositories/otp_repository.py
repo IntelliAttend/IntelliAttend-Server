@@ -46,7 +46,7 @@ class OTPVerification:
             count = await redis_core.redis_client.incr(key)
             if count == 1:
                 await redis_core.redis_client.expire(key, OTP_TTL_SECONDS)
-            return count
+            return count  # type: ignore[no-any-return]
         except Exception:
             return 1
 
@@ -128,4 +128,4 @@ class OTPVerification:
                 text("DELETE FROM otp_verifications WHERE expires_at < NOW()")
             )
             await session.commit()
-            return result.rowcount
+            return result.rowcount  # type: ignore[no-any-return]

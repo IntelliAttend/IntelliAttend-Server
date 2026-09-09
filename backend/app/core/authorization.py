@@ -142,7 +142,7 @@ class ScopeBuilder:
     def apply_to_query(
         query: Select,
         ctx: AuthContext,
-        model: type,
+        model: type[Any],
     ) -> Select:
         """Inject WHERE clauses into a SQLAlchemy select query based on user scope.
 

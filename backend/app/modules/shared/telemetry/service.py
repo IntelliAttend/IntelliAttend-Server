@@ -46,7 +46,7 @@ class TelemetryService:
         }
 
     async def publish_attendance_event(
-        self, session_id: str, student_id: str, student_name: str, classroom_id: str = None
+        self, session_id: str, student_id: str, student_name: str, classroom_id: str | None = None
     ):
         """
         PRD 1.3: Instant Event Pushing for Faculty.

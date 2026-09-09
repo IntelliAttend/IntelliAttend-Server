@@ -274,7 +274,7 @@ class AdminService:
         """
         from app.services.security_alert_service import SecurityAlertService
 
-        return await SecurityAlertService.list_events(limit, unresolved_only)
+        return await SecurityAlertService.list_events(limit, unresolved_only)  # type: ignore[no-any-return]
 
     @staticmethod
     async def permit_device_swap(identifier: str, actor_id: str) -> bool:
@@ -310,7 +310,7 @@ class AdminService:
 
     @staticmethod
     async def update_smartboard_status(
-        device_id: str, status: str, admin_id: str, reason: str = None
+        device_id: str, status: str, admin_id: str, reason: str | None = None
     ) -> bool:
         """
         Update the operational status of a SmartBoard (Approve, Flag, or Maintenance).

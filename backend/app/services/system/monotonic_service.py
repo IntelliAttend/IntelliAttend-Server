@@ -52,11 +52,11 @@ class MonotonicService:
     @staticmethod
     def _tolerance_ms(platform: str, was_offline: bool = False) -> float:
         if platform == "ios":
-            base = settings.MONOTONIC_DRIFT_TOLERANCE_IOS_SECONDS * 1000
+            base: float = float(settings.MONOTONIC_DRIFT_TOLERANCE_IOS_SECONDS * 1000)
         else:
-            base = settings.MONOTONIC_DRIFT_TOLERANCE_ANDROID_SECONDS * 1000
+            base = float(settings.MONOTONIC_DRIFT_TOLERANCE_ANDROID_SECONDS * 1000)
         if was_offline:
-            base *= settings.MONOTONIC_OFFLINE_DRIFT_MULTIPLIER
+            base *= float(settings.MONOTONIC_OFFLINE_DRIFT_MULTIPLIER)
         return base
 
     @staticmethod
@@ -66,7 +66,7 @@ class MonotonicService:
         key = f"{DRIFT_HISTORY_PREFIX}{roll_number}"
         score = time.monotonic_ns()
         try:
-            await redis_core.redis_client.zadd(key, {drift_ms: score})
+            await redis_core.redis_client.zadd(key, {str(drift_ms): score})
             await redis_core.redis_client.zremrangebyrank(key, 0, -(DRIFT_HISTORY_MAX_SAMPLES + 1))
             await redis_core.redis_client.expire(key, 86400)
         except Exception as e:
@@ -133,7 +133,8 @@ class MonotonicService:
 
                 cached = await redis_core.redis_client.get(key)
                 if cached:
-                    return json.loads(cached)
+                    anchor: dict[str, Any] = json.loads(cached)
+                    return anchor
             except Exception as e:
                 logger.warning(
                     "Failed to read monotonic anchor from Redis for roll=%s: %s", roll_number, e
@@ -279,7 +280,7 @@ class MonotonicService:
         # ── Verdict: pass / soft_fail / hard_reject ──────────────────────
         # soft_fail bridges the gap between "definitely OK" and "definitely
         # tampered".  The scan proceeds but the caller should flag it.
-        soft_fail_threshold = result["tolerance_ms"] * settings.MONOTONIC_DRIFT_SOFT_FAIL_MULTIPLIER
+        soft_fail_threshold: float = float(result["tolerance_ms"]) * float(settings.MONOTONIC_DRIFT_SOFT_FAIL_MULTIPLIER)
         if drift > soft_fail_threshold:
             result["valid"] = False
             result["verdict"] = "hard_reject"

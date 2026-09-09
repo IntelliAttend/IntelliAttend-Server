@@ -28,9 +28,12 @@ class InfrastructureService:
         Helper to average out raw scans into trusted anchors.
         Used by the provisioning app to 'Suggestion' mode.
         """
-        # 1. Average GPS
-        avg_lat = sum(p.latitude for p in submission.gps_readings) / len(submission.gps_readings)
-        avg_lon = sum(p.longitude for p in submission.gps_readings) / len(submission.gps_readings)
+        if not submission.gps_latitudes or not submission.gps_longitudes:
+            return {"suggested_gps": {"latitude": 0.0, "longitude": 0.0}}
+
+        n = min(len(submission.gps_latitudes), len(submission.gps_longitudes))
+        avg_lat = sum(submission.gps_latitudes[:n]) / n
+        avg_lon = sum(submission.gps_longitudes[:n]) / n
 
         return {
             "suggested_gps": {"latitude": avg_lat, "longitude": avg_lon},
