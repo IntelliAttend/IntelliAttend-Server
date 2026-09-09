@@ -614,8 +614,8 @@ app.include_router(notifications.router, prefix="/api/v1/board", tags=["Board No
 app.include_router(device_token.router, prefix="/api/v1", tags=["Device Tokens"])
 app.include_router(user_notifications.router, prefix="/api/v1", tags=["Notifications"])
 app.include_router(student.router, tags=["Student Self-Service"])
-app.include_router(hod_router, tags=["HOD"])
-app.include_router(principal_router, tags=["Principal"])
+app.include_router(hod_router, prefix="/api", tags=["HOD"])
+app.include_router(principal_router, prefix="/api", tags=["Principal"])
 
 # V2 Admin Module Routers
 app.include_router(v2_dashboard_router, prefix="/api", tags=["V2 Admin: Dashboard"])
