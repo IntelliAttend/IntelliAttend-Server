@@ -61,7 +61,7 @@ def install_rls_listener(session_factory) -> None:
     Call this once at startup after session_factory is created.
     """
 
-    @event.listens_for(session_factory, "after_begin")
+    @event.listens_for(AsyncSession, "after_begin")
     async def _set_session_vars(session: AsyncSession, transaction, connection):
         """Set PostgreSQL session variables for RLS policies."""
         user_id = _current_user_id.get()
