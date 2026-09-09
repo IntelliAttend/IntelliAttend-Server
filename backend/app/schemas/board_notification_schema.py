@@ -11,12 +11,15 @@ class BoardNotificationCreate(BaseModel):
     )
     body: str | None = Field(default=None, description="Full notification message body.")
     type: str | None = Field(
-        default=None, description="Category: emergency, alert, warning, attendance, system, message, info"
+        default=None,
+        description="Category: emergency, alert, warning, attendance, system, message, info",
     )
     priority: str = Field(
         default="P3", description="P0 (emergency) / P1 (alert) / P2 (warning) / P3 (info)"
     )
-    display_mode: str = Field(default="default", description="full_screen / overlay / reminder / default")
+    display_mode: str = Field(
+        default="default", description="full_screen / overlay / reminder / default"
+    )
     duration_seconds: int | None = Field(
         default=None,
         description="Display duration for overlay/reminder modes. Client default applied when absent.",

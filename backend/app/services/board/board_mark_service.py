@@ -69,7 +69,9 @@ class BoardMarkService:
                 logger.info(
                     "BoardMark: accepting submission for recently-closed session %s "
                     "(ended %s, grace until %s)",
-                    session_id, ended.isoformat(), grace_window.isoformat(),
+                    session_id,
+                    ended.isoformat(),
+                    grace_window.isoformat(),
                 )
 
         if not is_active and not is_recently_closed:

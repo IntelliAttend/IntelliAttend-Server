@@ -14,7 +14,6 @@ from app.models.user import User
 
 
 class PrincipalService:
-
     # ── Profile ──────────────────────────────────────────────────────────
     @staticmethod
     async def get_profile(ctx: AuthContext) -> dict:
@@ -119,8 +118,7 @@ class PrincipalService:
             cutoff = datetime.now(UTC) - timedelta(days=days)
 
             session_ids_q = (
-                select(AttendanceSession.id)
-                .where(
+                select(AttendanceSession.id).where(
                     AttendanceSession.institution_id == inst_id,
                     AttendanceSession.created_at >= cutoff,
                 )
@@ -142,10 +140,7 @@ class PrincipalService:
                 .order_by(func.date(AttendanceSession.created_at))
             )
 
-            return [
-                {"date": str(r.day), "avg_pct": float(r.avg_pct or 0)}
-                for r in result.all()
-            ]
+            return [{"date": str(r.day), "avg_pct": float(r.avg_pct or 0)} for r in result.all()]
 
     # ── Departments overview ─────────────────────────────────────────────
     @staticmethod
@@ -200,9 +195,7 @@ class PrincipalService:
 
     # ── Students ─────────────────────────────────────────────────────────
     @staticmethod
-    async def get_students(
-        ctx: AuthContext, limit: int = 100, offset: int = 0
-    ) -> list[dict]:
+    async def get_students(ctx: AuthContext, limit: int = 100, offset: int = 0) -> list[dict]:
         factory = _factory()
         async with factory() as session:
             result = await session.execute(
@@ -232,9 +225,7 @@ class PrincipalService:
 
     # ── Faculty ──────────────────────────────────────────────────────────
     @staticmethod
-    async def get_faculty(
-        ctx: AuthContext, limit: int = 100, offset: int = 0
-    ) -> list[dict]:
+    async def get_faculty(ctx: AuthContext, limit: int = 100, offset: int = 0) -> list[dict]:
         factory = _factory()
         async with factory() as session:
             result = await session.execute(
@@ -262,9 +253,7 @@ class PrincipalService:
 
     # ── Sessions ─────────────────────────────────────────────────────────
     @staticmethod
-    async def get_sessions(
-        ctx: AuthContext, limit: int = 50, offset: int = 0
-    ) -> list[dict]:
+    async def get_sessions(ctx: AuthContext, limit: int = 50, offset: int = 0) -> list[dict]:
         factory = _factory()
         async with factory() as session:
             result = await session.execute(
@@ -292,9 +281,7 @@ class PrincipalService:
 
     # ── Security events ──────────────────────────────────────────────────
     @staticmethod
-    async def get_security_events(
-        ctx: AuthContext, limit: int = 50
-    ) -> list[dict]:
+    async def get_security_events(ctx: AuthContext, limit: int = 50) -> list[dict]:
         factory = _factory()
         async with factory() as session:
             from sqlalchemy import text

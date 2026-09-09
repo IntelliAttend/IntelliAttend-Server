@@ -771,8 +771,10 @@ async def _handle_pin_ignition(
         end = slot.end_time
         start_min = start.hour * 60 + start.minute if hasattr(start, "hour") else 0
         end_min = end.hour * 60 + end.minute if hasattr(end, "hour") else 0
-        if (start_min - CLOCK_DRIFT_TOLERANCE_MINUTES) <= current_minutes <= (
-            end_min + CLOCK_DRIFT_TOLERANCE_MINUTES
+        if (
+            (start_min - CLOCK_DRIFT_TOLERANCE_MINUTES)
+            <= current_minutes
+            <= (end_min + CLOCK_DRIFT_TOLERANCE_MINUTES)
         ):
             matched_slot = slot
             break
@@ -813,9 +815,13 @@ async def _handle_pin_ignition(
     # request_ignition fires _background_ignite which creates the session.
     # verify_otp needs the session to exist in PG, so poll until it's ready.
     import asyncio as _aio
+
     for _attempt in range(10):
         session_handle = await session_engine.get_session(ignition_handle.session_id)
-        if session_handle and session_handle.status in (SessionStatus.PREPARING, SessionStatus.IGNITING):
+        if session_handle and session_handle.status in (
+            SessionStatus.PREPARING,
+            SessionStatus.IGNITING,
+        ):
             break
         await _aio.sleep(0.1)
 
@@ -875,7 +881,8 @@ async def initiate_session(
                     if old_sid:
                         logger.info(
                             "Board %s has existing session %s — closing before new initiation",
-                            board_id, old_sid,
+                            board_id,
+                            old_sid,
                         )
                         try:
                             await session_engine.end_session(old_sid, force=True)
@@ -1088,6 +1095,7 @@ async def submit_attendance(
 
 class AttendanceTapRequest(BaseModel):
     """Single attendance tap via REST — reliable alternative to WebSocket."""
+
     session_id: str
     student_id: str
     status: str = "present"  # "present" or "absent"
@@ -1124,6 +1132,7 @@ async def tap_attendance(
     is_recently_closed = False
     if not is_active and session.status in ("closed", "CLOSED") and session.ended_at:
         from datetime import timedelta as _td
+
         ended = session.ended_at
         if ended.tzinfo is None:
             ended = ended.replace(tzinfo=UTC)
@@ -1153,7 +1162,9 @@ async def tap_attendance(
         from app.repositories.user_repository import UserRepository
 
         user = await UserRepository().get_by_id(request.student_id)
-        resolved_name = user.name if user and hasattr(user, "name") and user.name else request.student_id
+        resolved_name = (
+            user.name if user and hasattr(user, "name") and user.name else request.student_id
+        )
     except Exception:
         resolved_name = request.student_id
 
@@ -1169,8 +1180,13 @@ async def tap_attendance(
         logger.warning("Broadcast failed for tap %s: %s", request.student_id, e)
         # Broadcast failure is non-fatal — attendance is already saved
 
-    logger.debug("REST tap: student=%s session=%s status=%s record=%s",
-                 request.student_id, request.session_id, request.status, record_id)
+    logger.debug(
+        "REST tap: student=%s session=%s status=%s record=%s",
+        request.student_id,
+        request.session_id,
+        request.status,
+        record_id,
+    )
 
     return {
         "status": "success",
@@ -1213,6 +1229,7 @@ async def offline_sync_attendance(
     is_recently_closed = False
     if not is_active and session.status in ("closed", "CLOSED") and session.ended_at:
         from datetime import timedelta as _td
+
         ended = session.ended_at
         if ended.tzinfo is None:
             ended = ended.replace(tzinfo=UTC)

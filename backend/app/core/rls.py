@@ -60,6 +60,7 @@ def install_rls_listener(session_factory) -> None:
 
     Call this once at startup after session_factory is created.
     """
+
     @event.listens_for(session_factory, "after_begin")
     async def _set_session_vars(session: AsyncSession, transaction, connection):
         """Set PostgreSQL session variables for RLS policies."""
@@ -91,13 +92,17 @@ def install_rls_listener(session_factory) -> None:
 
         logger.debug(
             "RLS context set: user=%s role=%s inst=%s dept=%s",
-            user_id, role, institution_id, department_id,
+            user_id,
+            role,
+            institution_id,
+            department_id,
         )
 
 
 # ═══════════════════════════════════════════════════════════════════════════
 # RLS Policy SQL fragments for Alembic migrations
 # ═══════════════════════════════════════════════════════════════════════════
+
 
 def rls_policy_sql(table_name: str) -> str:
     """Generate the RLS policy SQL for a resource table.

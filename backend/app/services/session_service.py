@@ -550,7 +550,9 @@ class SessionService:
         if not orm_session:
             return None
 
-        session: dict[str, Any] = {c.key: getattr(orm_session, c.key) for c in orm_session.__table__.columns}
+        session: dict[str, Any] = {
+            c.key: getattr(orm_session, c.key) for c in orm_session.__table__.columns
+        }
 
         # Aggregate sharded count
         total_present = await self.session_repo.get_total_present_count(session["id"])

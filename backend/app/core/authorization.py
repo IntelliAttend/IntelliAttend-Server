@@ -379,9 +379,7 @@ async def _build_auth_context(user: Any, decoded: dict) -> AuthContext:
                 ctx.department_id = fp.department_id
 
             result = await session.execute(
-                select(FacultyAllocation.section_id).where(
-                    FacultyAllocation.faculty_id == user.id
-                )
+                select(FacultyAllocation.section_id).where(FacultyAllocation.faculty_id == user.id)
             )
             ctx.assigned_class_ids = [row[0] for row in result.all()]
 

@@ -260,9 +260,12 @@ class SessionEngine:
         # Send WhatsApp attendance report (fire-and-forget, don't block response)
         try:
             import asyncio
+
             asyncio.create_task(self._send_whatsapp_report(handle))
         except Exception as e:
-            logger.warning("SessionManager: WhatsApp report schedule failed for %s: %s", session_id, e)
+            logger.warning(
+                "SessionManager: WhatsApp report schedule failed for %s: %s", session_id, e
+            )
 
         # Broadcast session_ended WebSocket events so connected clients
         # (SmartBoard, faculty app, student app) are notified immediately.
@@ -292,6 +295,7 @@ class SessionEngine:
             # Broadcast attendance_closed to section room
             if handle.section_id:
                 from app.services.system.broadcast_helper import build_section_event
+
                 section_payload = build_section_event("attendance_closed")
                 await manager.broadcast_to_section(handle.section_id, section_payload)
 
@@ -335,7 +339,9 @@ class SessionEngine:
             from sqlalchemy import func
 
             present_result = await db.execute(
-                select(func.count()).select_from(AttendanceRecord).where(
+                select(func.count())
+                .select_from(AttendanceRecord)
+                .where(
                     AttendanceRecord.session_id == handle.id,
                     AttendanceRecord.status == "present",
                 )
@@ -346,7 +352,9 @@ class SessionEngine:
             from app.models.enrollment import Enrollment
 
             total_result = await db.execute(
-                select(func.count()).select_from(Enrollment).where(
+                select(func.count())
+                .select_from(Enrollment)
+                .where(
                     Enrollment.section_id == handle.section_id,
                 )
             )
@@ -374,9 +382,7 @@ class SessionEngine:
 
                 absent_ids = all_students - present_students
                 if absent_ids:
-                    users_result = await db.execute(
-                        select(User).where(User.id.in_(absent_ids))
-                    )
+                    users_result = await db.execute(select(User).where(User.id.in_(absent_ids)))
                     absent_names = [u.name for u in users_result.scalars().all()]
 
         # Fetch course name

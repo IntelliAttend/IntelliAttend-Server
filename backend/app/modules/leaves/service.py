@@ -211,7 +211,9 @@ class LeaveService:
             await session.commit()
 
     @staticmethod
-    async def _balances(session, faculty_id: str, student: bool = False) -> dict[str, dict[str, int]]:
+    async def _balances(
+        session, faculty_id: str, student: bool = False
+    ) -> dict[str, dict[str, int]]:
         """Approved days per type within the current calendar year vs quota."""
         quotas = STUDENT_LEAVE_QUOTAS if student else LEAVE_QUOTAS
         year_start = date(datetime.now(UTC).year, 1, 1)

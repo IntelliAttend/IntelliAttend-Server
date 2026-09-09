@@ -783,15 +783,17 @@ class IgnitionService:
                     await _r.hset(f"session:{session_id}", "hardware_id", hw_id)  # type: ignore
                     await _r.set(
                         f"board:session:{board_id}",
-                        json.dumps({
-                            "session_id": session_id,
-                            "status": SessionStatus.ACTIVE,
-                            "section_id": section_id,
-                            "course_code": subject_id,
-                            "faculty_id": faculty_id,
-                            "room_id": classroom_id,
-                            "slot_id": auth_payload.get("slot_id"),
-                        }),
+                        json.dumps(
+                            {
+                                "session_id": session_id,
+                                "status": SessionStatus.ACTIVE,
+                                "section_id": section_id,
+                                "course_code": subject_id,
+                                "faculty_id": faculty_id,
+                                "room_id": classroom_id,
+                                "slot_id": auth_payload.get("slot_id"),
+                            }
+                        ),
                         ex=7200,
                     )
 

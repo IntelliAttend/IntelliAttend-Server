@@ -149,6 +149,7 @@ async def lifespan(app: FastAPI):
     # Check if slot_definitions are configured (critical for break timers)
     try:
         from app.services.academic.slot_definition_service import SlotDefinitionService
+
         defs = await SlotDefinitionService.get_definitions()
         if not defs or not defs.get("slots"):
             logger.warning(
@@ -697,13 +698,12 @@ async def update_slot_definitions(
     for i, slot in enumerate(new_slots):
         if "period_number" not in slot:
             raise HTTPException(
-                status_code=400,
-                detail=f"Slot at index {i} missing required field 'period_number'"
+                status_code=400, detail=f"Slot at index {i} missing required field 'period_number'"
             )
         if "start" not in slot or "end" not in slot:
             raise HTTPException(
                 status_code=400,
-                detail=f"Slot at index {i} missing required fields 'start' and/or 'end'"
+                detail=f"Slot at index {i} missing required fields 'start' and/or 'end'",
             )
         # Validate time format
         try:
@@ -713,8 +713,7 @@ async def update_slot_definitions(
                 raise ValueError
         except (ValueError, AttributeError):
             raise HTTPException(
-                status_code=400,
-                detail=f"Slot at index {i} has invalid time format. Use HH:MM"
+                status_code=400, detail=f"Slot at index {i} has invalid time format. Use HH:MM"
             )
 
     updated_ids = await SlotDefinitionService.save_definitions(institution_id, new_slots)
@@ -734,10 +733,7 @@ async def create_slot_definition(
     required_fields = ["period_number", "period_name", "start", "end"]
     for field in required_fields:
         if field not in body:
-            raise HTTPException(
-                status_code=400,
-                detail=f"Missing required field '{field}'"
-            )
+            raise HTTPException(status_code=400, detail=f"Missing required field '{field}'")
 
     # Validate time format
     try:
@@ -746,10 +742,7 @@ async def create_slot_definition(
         if not (0 <= sh <= 23 and 0 <= sm <= 59 and 0 <= eh <= 23 and 0 <= em <= 59):
             raise ValueError
     except (ValueError, AttributeError):
-        raise HTTPException(
-            status_code=400,
-            detail="Invalid time format. Use HH:MM"
-        )
+        raise HTTPException(status_code=400, detail="Invalid time format. Use HH:MM")
 
     # Add to existing definitions
     existing = await SlotDefinitionService.get_definitions(institution_id)
@@ -759,8 +752,7 @@ async def create_slot_definition(
     for slot in existing_slots:
         if slot.get("period_number") == body["period_number"]:
             raise HTTPException(
-                status_code=409,
-                detail=f"Period number {body['period_number']} already exists"
+                status_code=409, detail=f"Period number {body['period_number']} already exists"
             )
 
     # Add new slot
@@ -801,10 +793,7 @@ async def delete_slot_definition(
     # Find and remove the slot with the given period_number
     updated_slots = [s for s in existing_slots if s.get("period_number") != period_number]
     if len(updated_slots) == len(existing_slots):
-        raise HTTPException(
-            status_code=404,
-            detail=f"Period number {period_number} not found"
-        )
+        raise HTTPException(status_code=404, detail=f"Period number {period_number} not found")
 
     updated_ids = await SlotDefinitionService.save_definitions(institution_id, updated_slots)
     return {"message": "Slot definition deleted", "updated_slot_ids": updated_ids}

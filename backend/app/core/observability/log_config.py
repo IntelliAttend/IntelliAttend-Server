@@ -17,7 +17,7 @@ def logger_event(self, event_name: str, **kwargs):
     self.info(msg, extra={"extra_info": kwargs})
 
 
-setattr(logging.Logger, "event", logger_event)
+logging.Logger.event = logger_event
 
 
 class JsonFormatter(logging.Formatter):

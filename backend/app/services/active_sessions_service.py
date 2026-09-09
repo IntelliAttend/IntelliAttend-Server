@@ -179,7 +179,8 @@ class ActiveSessionsService:
         active_session_data = await ActiveSessionsService.get_active_session(session_id)
         if (
             not active_session_data
-            or SessionStatus.normalize(str(active_session_data.get("status"))) != SessionStatus.ACTIVE
+            or SessionStatus.normalize(str(active_session_data.get("status")))
+            != SessionStatus.ACTIVE
         ):
             return False, "Session is not active", None
 
@@ -212,7 +213,7 @@ class ActiveSessionsService:
                 present_count = int(await r.incr(f"present_count:{session_id}"))
                 await r.expire(f"present_count:{session_id}", 14400)
 
-                expected_raw = await r.hget(  # type: ignore[misc]
+                expected_raw = await r.hget(
                     f"session:{session_id}",
                     "expected_count",
                 )

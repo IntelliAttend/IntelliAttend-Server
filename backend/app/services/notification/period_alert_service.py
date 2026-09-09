@@ -956,9 +956,7 @@ class PeriodAlertService:
                     "overdue_minutes": OVERDUE_START_MINUTES,
                     "alert_category": "admin_escalation",
                     "no_otp_generated": True,
-                    "scheduled_start_time": str(slot.start_time)
-                    if slot.start_time
-                    else None,
+                    "scheduled_start_time": str(slot.start_time) if slot.start_time else None,
                     "assigned_faculty": effective_faculty[:12],
                 },
                 target_faculty_id=admin_id,

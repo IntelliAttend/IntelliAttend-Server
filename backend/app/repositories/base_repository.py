@@ -94,9 +94,7 @@ class BaseRepository(Generic[T]):
 
     # ── Scoped Read (ABAC) ───────────────────────────────────────────────
 
-    async def find_one_scoped(
-        self, ctx: "AuthContext", **extra_filters: Any
-    ) -> T | None:
+    async def find_one_scoped(self, ctx: "AuthContext", **extra_filters: Any) -> T | None:
         """Fetch first row matching scope + extra filters."""
         from app.core.authorization import ScopeBuilder
 

@@ -16,8 +16,6 @@ from typing import Any
 
 import httpx
 
-from typing import Any
-
 from app.core.config import settings
 
 logger = logging.getLogger(__name__)
@@ -349,7 +347,5 @@ async def send_faculty_pin(
             "masked_phone": _mask_phone(phone),
         }
 
-    logger.info(
-        "PIN delivered via WhatsApp to %s (faculty=%s)", _mask_phone(phone), faculty_id
-    )
+    logger.info("PIN delivered via WhatsApp to %s (faculty=%s)", _mask_phone(phone), faculty_id)
     return {"delivered": True, "reason": None, "masked_phone": _mask_phone(phone)}

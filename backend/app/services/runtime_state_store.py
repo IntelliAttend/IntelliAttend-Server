@@ -43,7 +43,7 @@ class RuntimeStateStore:
         if not r:
             return None
         try:
-            raw_data = await r.hgetall(f"session:{session_id}")  # type: ignore[misc]
+            raw_data = await r.hgetall(f"session:{session_id}")
             data = cast(dict[bytes, bytes], raw_data)
             if not data:
                 return None
@@ -61,7 +61,7 @@ class RuntimeStateStore:
         if not r:
             return
         try:
-            await r.hset(f"session:{session_id}", mapping=state)  # type: ignore[misc]
+            await r.hset(f"session:{session_id}", mapping=state)
             await r.expire(f"session:{session_id}", ttl)
         except Exception as e:
             logger.warning("RuntimeStateStore.set_session_state failed for %s: %s", session_id, e)
@@ -72,7 +72,7 @@ class RuntimeStateStore:
         if not r:
             return
         try:
-            cast(int, await r.hset(f"session:{session_id}", mapping=mapping))  # type: ignore[misc]
+            await r.hset(f"session:{session_id}", mapping=mapping)
         except Exception as e:
             logger.warning(
                 "RuntimeStateStore.update_session_fields failed for %s: %s", session_id, e
@@ -110,7 +110,7 @@ class RuntimeStateStore:
         if not r:
             return 0
         try:
-            count: int = cast(int, await r.incr(f"present_count:{session_id}"))
+            count: int = await r.incr(f"present_count:{session_id}")
             if count == 1:
                 await r.expire(f"present_count:{session_id}", 14400)
             return count
@@ -213,7 +213,7 @@ class RuntimeStateStore:
         if not r:
             return
         try:
-            cast(int, await r.sadd(ACTIVE_SESSIONS_SET, session_id))  # type: ignore[misc]
+            await r.sadd(ACTIVE_SESSIONS_SET, session_id)
             await r.expire(ACTIVE_SESSIONS_SET, 14400)
         except Exception as e:
             logger.warning("RuntimeStateStore.add_active_session failed for %s: %s", session_id, e)
@@ -224,7 +224,7 @@ class RuntimeStateStore:
         if not r:
             return
         try:
-            cast(int, await r.srem(ACTIVE_SESSIONS_SET, session_id))  # type: ignore[misc]
+            await r.srem(ACTIVE_SESSIONS_SET, session_id)
         except Exception as e:
             logger.warning(
                 "RuntimeStateStore.remove_active_session failed for %s: %s", session_id, e
@@ -287,7 +287,9 @@ class RuntimeStateStore:
             logger.debug("RuntimeStateStore.lookup_otp failed: %s", e)
         return None
 
-    async def lookup_otp_atomic(self, otp: str, max_retries: int = 3) -> tuple[str | None, dict | None]:
+    async def lookup_otp_atomic(
+        self, otp: str, max_retries: int = 3
+    ) -> tuple[str | None, dict | None]:
         """Atomic OTP lookup: reads OTP index and auth payload in a single pipeline.
 
         Returns (session_id, auth_payload) or (None, None) if not found.
@@ -307,7 +309,9 @@ class RuntimeStateStore:
                 if not raw_session_id:
                     return None, None
 
-                session_id = raw_session_id.decode() if isinstance(raw_session_id, bytes) else raw_session_id
+                session_id = (
+                    raw_session_id.decode() if isinstance(raw_session_id, bytes) else raw_session_id
+                )
 
                 # Now fetch the auth payload
                 auth_raw = await r.get(f"{SESSION_AUTH_PREFIX}{session_id}")
@@ -331,7 +335,8 @@ class RuntimeStateStore:
                 )
                 if attempt < max_retries - 1:
                     import asyncio
-                    await asyncio.sleep(0.1 * (2 ** attempt))  # 100ms, 200ms backoff
+
+                    await asyncio.sleep(0.1 * (2**attempt))  # 100ms, 200ms backoff
 
         return None, None
 

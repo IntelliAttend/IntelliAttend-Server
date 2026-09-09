@@ -178,7 +178,9 @@ class SessionService:
                 "started_at": attn_session.started_at.isoformat() + "Z"
                 if attn_session.started_at
                 else None,
-                "ended_at": attn_session.ended_at.isoformat() + "Z" if attn_session.ended_at else None,
+                "ended_at": attn_session.ended_at.isoformat() + "Z"
+                if attn_session.ended_at
+                else None,
                 "created_at": attn_session.created_at.isoformat() + "Z"
                 if attn_session.created_at
                 else None,

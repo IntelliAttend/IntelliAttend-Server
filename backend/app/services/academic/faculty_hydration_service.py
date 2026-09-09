@@ -77,9 +77,7 @@ class FacultyHydrationService:
             profile.get("institution_id")
         )
 
-        schedule = await FacultyHydrationService._get_schedule(
-            faculty_id, slot_definitions
-        )
+        schedule = await FacultyHydrationService._get_schedule(faculty_id, slot_definitions)
         rosters = await FacultyHydrationService._get_rosters(cohorts)
         topics = await FacultyHydrationService._get_topics(cohorts)
         attendance_stats = await FacultyHydrationService._get_attendance_stats(rosters)
@@ -236,7 +234,9 @@ class FacultyHydrationService:
 
                 # Enrich with slot definition data if available
                 if slot.slot_definition_id and slot_definitions:
-                    sd = SlotDefinitionService.resolve_slot(slot.slot_definition_id, slot_definitions)
+                    sd = SlotDefinitionService.resolve_slot(
+                        slot.slot_definition_id, slot_definitions
+                    )
                     if sd:
                         slot_data["period_number"] = sd.get("period_number")
                         slot_data["period_name"] = sd.get("period_name")
@@ -269,7 +269,10 @@ class FacultyHydrationService:
                                 brk_end = brk.get("end", "")
                                 brk_start_mins = _time_to_minutes(brk_start)
                                 brk_end_mins = _time_to_minutes(brk_end)
-                                if brk_start_mins == current_end_mins and brk_end_mins == next_start_mins:
+                                if (
+                                    brk_start_mins == current_end_mins
+                                    and brk_end_mins == next_start_mins
+                                ):
                                     # Insert break slot
                                     break_data = {
                                         "slot_id": f"break-{brk.get('id')}",
@@ -363,9 +366,7 @@ class FacultyHydrationService:
             if not course_codes:
                 return {}
 
-            units_stmt = select(SyllabusUnit).where(
-                SyllabusUnit.course_code.in_(course_codes)
-            )
+            units_stmt = select(SyllabusUnit).where(SyllabusUnit.course_code.in_(course_codes))
             units_res = await session.execute(units_stmt)
             units = units_res.scalars().all()
 
@@ -374,19 +375,20 @@ class FacultyHydrationService:
                 key = u.course_code
                 if key not in unit_map:
                     unit_map[key] = []
-                unit_map[key].append({
-                    "unit_id": u.id,
-                    "unit_number": u.unit_number,
-                    "title": u.title,
-                    "topics": u.topics or [],
-                })
+                unit_map[key].append(
+                    {
+                        "unit_id": u.id,
+                        "unit_number": u.unit_number,
+                        "title": u.title,
+                        "topics": u.topics or [],
+                    }
+                )
 
             section_course_pairs = [(c["section_id"], c["course_code"]) for c in cohorts]
             if section_course_pairs:
-                comp_stmt = select(TopicCompletion).where(
-                    TopicCompletion.is_completed.is_(True)
-                )
+                comp_stmt = select(TopicCompletion).where(TopicCompletion.is_completed.is_(True))
                 from sqlalchemy import tuple_
+
                 comp_stmt = comp_stmt.where(
                     tuple_(TopicCompletion.section_id, TopicCompletion.course_code).in_(
                         section_course_pairs
@@ -414,19 +416,23 @@ class FacultyHydrationService:
                 for unit in course_units:
                     for idx, topic_name in enumerate(unit["topics"]):
                         is_completed = idx in completed_indices
-                        cohort_topics.append({
-                            "name": topic_name,
-                            "unit_number": unit["unit_number"],
-                            "unit_title": unit["title"],
-                            "is_completed": is_completed,
-                        })
+                        cohort_topics.append(
+                            {
+                                "name": topic_name,
+                                "unit_number": unit["unit_number"],
+                                "unit_title": unit["title"],
+                                "is_completed": is_completed,
+                            }
+                        )
 
                 topics_map[roster_key] = cohort_topics
 
         return topics_map
 
     @staticmethod
-    async def _get_attendance_stats(rosters: dict[str, list[dict[str, Any]]]) -> dict[str, dict[str, Any]]:
+    async def _get_attendance_stats(
+        rosters: dict[str, list[dict[str, Any]]],
+    ) -> dict[str, dict[str, Any]]:
         if not rosters:
             return {}
 
@@ -445,18 +451,15 @@ class FacultyHydrationService:
 
                 student_ids = [s["student_id"] for s in students]
 
-                stmt = (
-                    select(
-                        AttendanceSummary.student_id,
-                        AttendanceSummary.total_sessions,
-                        AttendanceSummary.attended_sessions,
-                        AttendanceSummary.attendance_percentage,
-                    )
-                    .where(
-                        AttendanceSummary.section_id == section_id,
-                        AttendanceSummary.course_code == "OVERALL",
-                        AttendanceSummary.student_id.in_(student_ids),
-                    )
+                stmt = select(
+                    AttendanceSummary.student_id,
+                    AttendanceSummary.total_sessions,
+                    AttendanceSummary.attended_sessions,
+                    AttendanceSummary.attendance_percentage,
+                ).where(
+                    AttendanceSummary.section_id == section_id,
+                    AttendanceSummary.course_code == "OVERALL",
+                    AttendanceSummary.student_id.in_(student_ids),
                 )
                 result = await session.execute(stmt)
                 rows = result.all()
@@ -479,13 +482,8 @@ class FacultyHydrationService:
                         student["total"] = student_stats[sid]["total_sessions"]
                         student["attendance_pct"] = student_stats[sid]["attendance_pct"]
 
-                total_present = sum(
-                    1 for s in students if s.get("attendance_pct", 0) >= 75
-                )
-                total_at_risk = sum(
-                    1 for s in students
-                    if 0 < s.get("attendance_pct", 0) < 75
-                )
+                total_present = sum(1 for s in students if s.get("attendance_pct", 0) >= 75)
+                total_at_risk = sum(1 for s in students if 0 < s.get("attendance_pct", 0) < 75)
                 total_students = len(students)
 
                 stats_map[roster_key] = {

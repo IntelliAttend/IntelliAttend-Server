@@ -106,9 +106,7 @@ async def whatsapp_status(
 
     # Match verdict: None when either side is unknown (nothing declared or
     # the gateway didn't expose its number) — only a definite mismatch warns.
-    sender_number_match = (
-        (connected == expected) if (expected and connected) else None
-    )
+    sender_number_match = (connected == expected) if (expected and connected) else None
 
     message = "OpenWA connected."
     if sender_number_match is False:
@@ -259,9 +257,7 @@ async def send_attendance_report(
         from app.models.department import Course
 
         async with factory() as db:
-            course_result = await db.execute(
-                select(Course).where(Course.code == body.course_code)
-            )
+            course_result = await db.execute(select(Course).where(Course.code == body.course_code))
             course = course_result.scalar_one_or_none()
             if course:
                 course_name = course.name

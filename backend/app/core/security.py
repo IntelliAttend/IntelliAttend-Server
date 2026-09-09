@@ -15,10 +15,10 @@ import logging
 import uuid
 from datetime import UTC, datetime, timedelta
 
+import jwt
 from fastapi import Depends, HTTPException, Request, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from firebase_admin import auth as firebase_auth
-import jwt
 
 from app.api.deps import get_active_user, get_authenticated_user
 from app.core.config import settings

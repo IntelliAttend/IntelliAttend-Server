@@ -50,7 +50,11 @@ async def get_daily_summary(
     factory = get_session_factory()
     async with factory() as session:
         # Get all sections with enrollments
-        enrollment_status = ["active"] if student_filter == "active" else (["dropped"] if student_filter == "detained" else ["active", "dropped"])
+        enrollment_status = (
+            ["active"]
+            if student_filter == "active"
+            else (["dropped"] if student_filter == "detained" else ["active", "dropped"])
+        )
 
         # Get students per section based on filter
         student_sets: dict[str, set[str]] = {}
@@ -64,13 +68,11 @@ async def get_daily_summary(
             student_sets.setdefault(row[0], set()).add(row[1])
 
         # Get attendance for the date
-        session_stmt = (
-            select(AttendanceSession)
-            .where(
-                AttendanceSession.started_at >= datetime.combine(d, datetime.min.time()),
-                AttendanceSession.started_at < datetime.combine(d + timedelta(days=1), datetime.min.time()),
-                AttendanceSession.status == "CLOSED",
-            )
+        session_stmt = select(AttendanceSession).where(
+            AttendanceSession.started_at >= datetime.combine(d, datetime.min.time()),
+            AttendanceSession.started_at
+            < datetime.combine(d + timedelta(days=1), datetime.min.time()),
+            AttendanceSession.status == "CLOSED",
         )
         sessions_result = await session.execute(session_stmt)
         all_sessions = sessions_result.scalars().all()
@@ -81,15 +83,17 @@ async def get_daily_summary(
             for section_id, students in sorted(student_sets.items()):
                 total = len(students)
                 sec = await session.get(Section, section_id)
-                sections.append({
-                    "section_id": section_id,
-                    "section_name": sec.name if sec else section_id,
-                    "total_students": total,
-                    "present": 0,
-                    "absent": total,
-                    "percentage": 0.0,
-                    "sessions_count": 0,
-                })
+                sections.append(
+                    {
+                        "section_id": section_id,
+                        "section_name": sec.name if sec else section_id,
+                        "total_students": total,
+                        "present": 0,
+                        "absent": total,
+                        "percentage": 0.0,
+                        "sessions_count": 0,
+                    }
+                )
             return {
                 "date": target_date,
                 "student_filter": student_filter,
@@ -103,7 +107,9 @@ async def get_daily_summary(
         # Get all records for these sessions
         session_ids = [s.id for s in all_sessions]
         records_stmt = (
-            select(AttendanceRecord.student_id, AttendanceRecord.status, AttendanceSession.section_id)
+            select(
+                AttendanceRecord.student_id, AttendanceRecord.status, AttendanceSession.section_id
+            )
             .join(AttendanceSession, AttendanceRecord.session_id == AttendanceSession.id)
             .where(AttendanceRecord.session_id.in_(session_ids))
         )
@@ -125,15 +131,17 @@ async def get_daily_summary(
             total = len(students)
             present = len(section_present.get(section_id, set()))
             sec = await session.get(Section, section_id)
-            sections.append({
-                "section_id": section_id,
-                "section_name": sec.name if sec else section_id,
-                "total_students": total,
-                "present": present,
-                "absent": total - present,
-                "percentage": round((present / total) * 100, 1) if total > 0 else 0.0,
-                "sessions_count": len([s for s in all_sessions if s.section_id == section_id]),
-            })
+            sections.append(
+                {
+                    "section_id": section_id,
+                    "section_name": sec.name if sec else section_id,
+                    "total_students": total,
+                    "present": present,
+                    "absent": total - present,
+                    "percentage": round((present / total) * 100, 1) if total > 0 else 0.0,
+                    "sessions_count": len([s for s in all_sessions if s.section_id == section_id]),
+                }
+            )
 
         total_students = sum(s["total_students"] for s in sections)
         total_present = sum(s["present"] for s in sections)
@@ -144,7 +152,9 @@ async def get_daily_summary(
             "total_students": total_students,
             "total_present": total_present,
             "total_absent": total_students - total_present,
-            "overall_percentage": round((total_present / total_students) * 100, 1) if total_students > 0 else 0.0,
+            "overall_percentage": round((total_present / total_students) * 100, 1)
+            if total_students > 0
+            else 0.0,
             "sections": sections,
         }
 
@@ -166,7 +176,11 @@ async def get_student_details(
 
     factory = get_session_factory()
     async with factory() as session:
-        enrollment_status = ["active"] if student_filter == "active" else (["dropped"] if student_filter == "detained" else ["active", "dropped"])
+        enrollment_status = (
+            ["active"]
+            if student_filter == "active"
+            else (["dropped"] if student_filter == "detained" else ["active", "dropped"])
+        )
 
         # Get students
         student_stmt = (
@@ -188,7 +202,9 @@ async def get_student_details(
         for user, profile in result:
             if user.id not in seen:
                 seen.add(user.id)
-                students.append({"user_id": user.id, "name": user.name or "", "roll": profile.roll_number or ""})
+                students.append(
+                    {"user_id": user.id, "name": user.name or "", "roll": profile.roll_number or ""}
+                )
 
         # Get sessions in date range
         session_stmt = (
@@ -196,7 +212,8 @@ async def get_student_details(
             .where(
                 AttendanceSession.section_id == section_id,
                 AttendanceSession.started_at >= datetime.combine(start, datetime.min.time()),
-                AttendanceSession.started_at < datetime.combine(end + timedelta(days=1), datetime.min.time()),
+                AttendanceSession.started_at
+                < datetime.combine(end + timedelta(days=1), datetime.min.time()),
                 AttendanceSession.status == "CLOSED",
             )
             .order_by(AttendanceSession.started_at)
@@ -208,12 +225,18 @@ async def get_student_details(
         session_ids = [s.id for s in all_sessions]
         record_map: dict[str, dict[str, str]] = {}  # student_id -> {date_str: status}
         if session_ids:
-            record_stmt = select(AttendanceRecord).where(AttendanceRecord.session_id.in_(session_ids))
+            record_stmt = select(AttendanceRecord).where(
+                AttendanceRecord.session_id.in_(session_ids)
+            )
             records_result = await session.execute(record_stmt)
             for rec in records_result.scalars().all():
                 s_obj = next((s for s in all_sessions if s.id == rec.session_id), None)
                 if s_obj and s_obj.started_at:
-                    d = s_obj.started_at.date() if hasattr(s_obj.started_at, 'date') else s_obj.started_at
+                    d = (
+                        s_obj.started_at.date()
+                        if hasattr(s_obj.started_at, "date")
+                        else s_obj.started_at
+                    )
                     if isinstance(d, str):
                         d = datetime.fromisoformat(d).date()
                     dk = d.isoformat()
@@ -225,22 +248,25 @@ async def get_student_details(
         student_details = []
         for s in students:
             att = record_map.get(s["user_id"], {})
-            total_days = len(set(sess.started_at.date().isoformat() for sess in all_sessions if sess.started_at))
+            total_days = len(
+                set(sess.started_at.date().isoformat() for sess in all_sessions if sess.started_at)
+            )
             present_days = sum(1 for v in att.values() if v == "present")
-            student_details.append({
-                "roll": s["roll"],
-                "name": s["name"],
-                "present_days": present_days,
-                "total_days": total_days,
-                "percentage": round((present_days / total_days) * 100, 1) if total_days > 0 else 0.0,
-                "daily": att,
-            })
+            student_details.append(
+                {
+                    "roll": s["roll"],
+                    "name": s["name"],
+                    "present_days": present_days,
+                    "total_days": total_days,
+                    "percentage": round((present_days / total_days) * 100, 1)
+                    if total_days > 0
+                    else 0.0,
+                    "daily": att,
+                }
+            )
 
         # Get dates list
-        dates = sorted(set(
-            s.started_at.date().isoformat() for s in all_sessions
-            if s.started_at
-        ))
+        dates = sorted(set(s.started_at.date().isoformat() for s in all_sessions if s.started_at))
 
         return {
             "section_id": section_id,
@@ -282,7 +308,11 @@ async def export_attendance(
         logger.exception("Failed to generate attendance export")
         raise HTTPException(status_code=500, detail="Failed to generate attendance report")
 
-    filename = f"attendance_{len(ids)}_sections_{start_date}_{end_date}.xlsx" if len(ids) > 1 else f"attendance_{ids[0]}_{start_date}_{end_date}.xlsx"
+    filename = (
+        f"attendance_{len(ids)}_sections_{start_date}_{end_date}.xlsx"
+        if len(ids) > 1
+        else f"attendance_{ids[0]}_{start_date}_{end_date}.xlsx"
+    )
 
     return StreamingResponse(
         iter([excel_bytes]),

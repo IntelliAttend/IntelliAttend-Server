@@ -190,9 +190,7 @@ class SessionRepository(BaseRepository):
                     await db.commit()
                     refreshed = (
                         await db.execute(
-                            select(AttendanceSession).where(
-                                AttendanceSession.id == session_id
-                            )
+                            select(AttendanceSession).where(AttendanceSession.id == session_id)
                         )
                     ).scalar_one_or_none()
                     assert isinstance(refreshed, AttendanceSession)
@@ -222,9 +220,7 @@ class SessionRepository(BaseRepository):
                     await db.commit()
                     refreshed = (
                         await db.execute(
-                            select(AttendanceSession).where(
-                                AttendanceSession.id == session_id
-                            )
+                            select(AttendanceSession).where(AttendanceSession.id == session_id)
                         )
                     ).scalar_one_or_none()
                     assert isinstance(refreshed, AttendanceSession)

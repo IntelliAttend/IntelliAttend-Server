@@ -61,7 +61,7 @@ async def get_session_hset(
     if not r:
         return None
 
-    raw = await r.hgetall(f"session:{session_id}")  # type: ignore[misc]
+    raw = await r.hgetall(f"session:{session_id}")
     if not raw:
         return None
 

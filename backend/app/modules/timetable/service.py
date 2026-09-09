@@ -121,9 +121,7 @@ class TimetableService:
                     "section_id": row.section_id,
                     "section": row.section_name,
                     "program_code": row.program_code or "",
-                    **dict(
-                        zip(("department", "department_code"), resolve_dept(row))
-                    ),
+                    **dict(zip(("department", "department_code"), resolve_dept(row))),
                     "class_teacher": row.faculty_name or "",
                     "room": row.room_number or "",
                     "room_id": row.room_id or "",

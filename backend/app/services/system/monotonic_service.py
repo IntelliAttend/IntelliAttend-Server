@@ -280,7 +280,9 @@ class MonotonicService:
         # ── Verdict: pass / soft_fail / hard_reject ──────────────────────
         # soft_fail bridges the gap between "definitely OK" and "definitely
         # tampered".  The scan proceeds but the caller should flag it.
-        soft_fail_threshold: float = float(result["tolerance_ms"]) * float(settings.MONOTONIC_DRIFT_SOFT_FAIL_MULTIPLIER)
+        soft_fail_threshold: float = float(result["tolerance_ms"]) * float(
+            str(settings.MONOTONIC_DRIFT_SOFT_FAIL_MULTIPLIER)
+        )
         if drift > soft_fail_threshold:
             result["valid"] = False
             result["verdict"] = "hard_reject"

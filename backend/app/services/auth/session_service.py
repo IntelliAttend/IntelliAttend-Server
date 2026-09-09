@@ -220,7 +220,9 @@ class SessionService:
         if not orm_session:
             return None
 
-        session: dict[str, Any] = {c.key: getattr(orm_session, c.key) for c in orm_session.__table__.columns}
+        session: dict[str, Any] = {
+            c.key: getattr(orm_session, c.key) for c in orm_session.__table__.columns
+        }
 
         # Aggregate sharded count (from archival sessions collection)
         try:
@@ -299,7 +301,11 @@ class SessionService:
             except Exception as e:
                 logger.warning("Failed to end ActiveSession: %s", e)
 
-        return {"success": True, "message": f"Session status updated to {new_status}", "status": new_status}
+        return {
+            "success": True,
+            "message": f"Session status updated to {new_status}",
+            "status": new_status,
+        }
 
     async def generate_rescue_seed(
         self, session_id: str, seed: str, device_info: dict | None = None

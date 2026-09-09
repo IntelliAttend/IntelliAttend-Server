@@ -43,6 +43,8 @@ class AuditService:
         )
 
     @staticmethod
-    async def get_logs(limit: int = 100, actor_id: str | None = None, resource: str | None = None) -> list[dict]:
+    async def get_logs(
+        limit: int = 100, actor_id: str | None = None, resource: str | None = None
+    ) -> list[dict]:
         """Retrieve audit logs with optional filtering."""
         return []

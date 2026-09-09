@@ -14,7 +14,6 @@ from app.models.user import User
 
 
 class HodService:
-
     # ── Profile ──────────────────────────────────────────────────────────
     @staticmethod
     async def get_profile(ctx: AuthContext) -> dict:
@@ -40,22 +39,21 @@ class HodService:
         dept_id = ctx.department_id or ""
         factory = _factory()
         async with factory() as session:
-
             # Students in department
             student_count = (
                 await session.scalar(
-                    select(func.count()).select_from(StudentProfile).where(
-                        StudentProfile.department_id == dept_id
-                    )
+                    select(func.count())
+                    .select_from(StudentProfile)
+                    .where(StudentProfile.department_id == dept_id)
                 )
             ) or 0
 
             # Faculty in department
             faculty_count = (
                 await session.scalar(
-                    select(func.count()).select_from(FacultyProfile).where(
-                        FacultyProfile.department_id == dept_id
-                    )
+                    select(func.count())
+                    .select_from(FacultyProfile)
+                    .where(FacultyProfile.department_id == dept_id)
                 )
             ) or 0
 
@@ -129,8 +127,7 @@ class HodService:
 
             # Get sessions in department since cutoff
             session_ids_q = (
-                select(AttendanceSession.id)
-                .where(
+                select(AttendanceSession.id).where(
                     AttendanceSession.faculty_id.in_(fids),
                     AttendanceSession.created_at >= cutoff,
                 )
@@ -152,10 +149,7 @@ class HodService:
                 .order_by(func.date(AttendanceSession.created_at))
             )
 
-            return [
-                {"date": str(r.day), "avg_pct": float(r.avg_pct or 0)}
-                for r in result.all()
-            ]
+            return [{"date": str(r.day), "avg_pct": float(r.avg_pct or 0)} for r in result.all()]
 
     # ── Students ─────────────────────────────────────────────────────────
     @staticmethod
@@ -243,9 +237,7 @@ class HodService:
 
     # ── Sessions ─────────────────────────────────────────────────────────
     @staticmethod
-    async def get_sessions(
-        ctx: AuthContext, limit: int = 50, offset: int = 0
-    ) -> list[dict]:
+    async def get_sessions(ctx: AuthContext, limit: int = 50, offset: int = 0) -> list[dict]:
         factory = _factory()
         async with factory() as session:
             fids = await _dept_faculty_ids(session, ctx.department_id or "")
@@ -324,9 +316,7 @@ def _factory():
 async def _get_faculty_profile(session, user_id: str):
     from sqlalchemy import select as sel
 
-    result = await session.execute(
-        sel(FacultyProfile).where(FacultyProfile.user_id == user_id)
-    )
+    result = await session.execute(sel(FacultyProfile).where(FacultyProfile.user_id == user_id))
     return result.scalar_one_or_none()
 
 

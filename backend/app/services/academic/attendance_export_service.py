@@ -10,7 +10,13 @@ import logging
 from datetime import date, datetime, timedelta
 
 from openpyxl import Workbook  # type: ignore[import-untyped]
-from openpyxl.styles import Alignment, Border, Font, PatternFill, Side  # type: ignore[import-untyped]
+from openpyxl.styles import (  # type: ignore[import-untyped]
+    Alignment,
+    Border,
+    Font,
+    PatternFill,
+    Side,
+)
 from openpyxl.utils import get_column_letter  # type: ignore[import-untyped]
 from sqlalchemy import func, select
 
@@ -26,8 +32,18 @@ logger = logging.getLogger(__name__)
 HOLIDAYS = {date(2026, 8, 10)}
 
 MONTH_NAMES = {
-    1: "JAN", 2: "FEB", 3: "MAR", 4: "APR", 5: "MAY", 6: "JUN",
-    7: "JULY", 8: "AUG", 9: "SEP", 10: "OCT", 11: "NOV", 12: "DEC",
+    1: "JAN",
+    2: "FEB",
+    3: "MAR",
+    4: "APR",
+    5: "MAY",
+    6: "JUN",
+    7: "JULY",
+    8: "AUG",
+    9: "SEP",
+    10: "OCT",
+    11: "NOV",
+    12: "DEC",
 }
 
 
@@ -60,8 +76,14 @@ def _parse_date(val) -> date | None:
     return None
 
 
-async def _get_section_students(session, section_id: str, student_filter: str = "active") -> list[dict]:
-    enrollment_status = ["active"] if student_filter == "active" else (["dropped"] if student_filter == "detained" else ["active", "dropped"])
+async def _get_section_students(
+    session, section_id: str, student_filter: str = "active"
+) -> list[dict]:
+    enrollment_status = (
+        ["active"]
+        if student_filter == "active"
+        else (["dropped"] if student_filter == "detained" else ["active", "dropped"])
+    )
     stmt = (
         select(User, StudentProfile)
         .join(StudentProfile, User.id == StudentProfile.user_id)
@@ -81,25 +103,24 @@ async def _get_section_students(session, section_id: str, student_filter: str = 
     for user, profile in result:
         if user.id not in seen:
             seen.add(user.id)
-            students.append({
-                "user_id": user.id,
-                "name": user.name or "",
-                "roll_number": profile.roll_number or "",
-            })
+            students.append(
+                {
+                    "user_id": user.id,
+                    "name": user.name or "",
+                    "roll_number": profile.roll_number or "",
+                }
+            )
     return students
 
 
 async def _get_attendance_map(
     session, section_id: str, start_dt: datetime, end_dt: datetime
 ) -> dict[str, dict[str, str]]:
-    session_stmt = (
-        select(AttendanceSession)
-        .where(
-            AttendanceSession.section_id == section_id,
-            AttendanceSession.started_at >= start_dt,
-            AttendanceSession.started_at < end_dt,
-            AttendanceSession.status == "CLOSED",
-        )
+    session_stmt = select(AttendanceSession).where(
+        AttendanceSession.section_id == section_id,
+        AttendanceSession.started_at >= start_dt,
+        AttendanceSession.started_at < end_dt,
+        AttendanceSession.status == "CLOSED",
     )
     sessions_result = await session.execute(session_stmt)
     all_sessions = sessions_result.scalars().all()
@@ -169,7 +190,12 @@ def _build_sheet(
 
     header_fill = PatternFill(start_color="4472C4", end_color="4472C4", fill_type="solid")
     header_font = Font(bold=True, color="FFFFFF", size=10)
-    thin = Border(left=Side(style='thin'), right=Side(style='thin'), top=Side(style='thin'), bottom=Side(style='thin'))
+    thin = Border(
+        left=Side(style="thin"),
+        right=Side(style="thin"),
+        top=Side(style="thin"),
+        bottom=Side(style="thin"),
+    )
 
     for ci, h in enumerate(headers, 1):
         cell = ws.cell(row=2, column=ci, value=h)
@@ -223,9 +249,9 @@ def _build_sheet(
         cell.alignment = Alignment(horizontal="center")
         cell.border = thin
 
-    ws.column_dimensions['A'].width = 6
-    ws.column_dimensions['B'].width = 15
-    ws.column_dimensions['C'].width = 30
+    ws.column_dimensions["A"].width = 6
+    ws.column_dimensions["B"].width = 15
+    ws.column_dimensions["C"].width = 30
     for ci in range(4, pct_col + 1):
         ws.column_dimensions[get_column_letter(ci)].width = 12
 
@@ -297,18 +323,19 @@ async def list_sections_for_export(
 
         out = []
         for sec in sections:
-            count_stmt = (
-                select(func.count(func.distinct(Enrollment.student_id)))
-                .where(Enrollment.section_id == sec.id, Enrollment.status == "active")
+            count_stmt = select(func.count(func.distinct(Enrollment.student_id))).where(
+                Enrollment.section_id == sec.id, Enrollment.status == "active"
             )
             count_result = await session.execute(count_stmt)
             student_count = count_result.scalar() or 0
 
-            out.append({
-                "id": sec.id,
-                "name": sec.name,
-                "academic_year": sec.academic_year,
-                "semester": sec.semester,
-                "student_count": student_count,
-            })
+            out.append(
+                {
+                    "id": sec.id,
+                    "name": sec.name,
+                    "academic_year": sec.academic_year,
+                    "semester": sec.semester,
+                    "student_count": student_count,
+                }
+            )
         return out

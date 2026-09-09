@@ -148,7 +148,9 @@ class SectionService:
                         "faculty_id": slot.faculty_id,
                         "room_id": slot.room_id,
                         "day_of_week": slot.day_of_week,
-                        "start_time": slot.start_time.strftime("%H:%M") if slot.start_time else None,
+                        "start_time": slot.start_time.strftime("%H:%M")
+                        if slot.start_time
+                        else None,
                         "end_time": slot.end_time.strftime("%H:%M") if slot.end_time else None,
                         "slot_type": slot.slot_type,
                     }
@@ -167,8 +169,7 @@ class SectionService:
                     faculty_names[row.id] = row.name
 
             faculty = [
-                {"faculty_id": fid, "name": faculty_names.get(fid, "")}
-                for fid in faculty_ids
+                {"faculty_id": fid, "name": faculty_names.get(fid, "")} for fid in faculty_ids
             ]
 
             return {
