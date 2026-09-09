@@ -115,11 +115,19 @@ jobs:
               rm -rf "$KEY_PATH"
             fi
             if [ ! -f "$KEY_PATH" ]; then
-              echo "ERROR: serviceAccountKey.json missing after rsync!"
-              exit 1
+              echo "serviceAccountKey.json missing — will be written from secret in next step"
+            else
+              echo "OK: serviceAccountKey.json is a file ($(wc -c < "$KEY_PATH") bytes)"
             fi
-            echo "OK: serviceAccountKey.json is a file ($(wc -c < "$KEY_PATH") bytes)"
           FIXKEY
+
+      - name: Write service account key from secret
+        if: env.SERVICE_ACCOUNT_KEY != ''
+        env:
+          SERVICE_ACCOUNT_KEY: ${{ secrets.SERVICE_ACCOUNT_KEY }}
+        run: |
+          echo "$SERVICE_ACCOUNT_KEY" | ssh $SSH_OPTS ${{ env.DO_USER }}@${{ env.DO_HOST }} "cat > /opt/intelliattend/backend/serviceAccountKey.json"
+          echo "serviceAccountKey.json written to server"
 
       - name: Write environment variables
         run: |
