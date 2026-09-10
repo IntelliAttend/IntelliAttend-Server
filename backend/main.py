@@ -65,11 +65,12 @@ async def lifespan(app: FastAPI):
     await init_redis()
 
     # Install RLS session listener — sets PG session vars for Row-Level Security
-    from app.core.database import get_session_factory
-    from app.core.rls import install_rls_listener
-
-    install_rls_listener(get_session_factory())
-    logger.info("RLS session listener installed")
+    # TEMPORARILY DISABLED: after_begin on sync Session causes 500 errors
+    # in async sessions. ScopeBuilder provides query-level filtering already.
+    # from app.core.database import get_session_factory
+    # from app.core.rls import install_rls_listener
+    # install_rls_listener(get_session_factory())
+    logger.info("RLS session listener DISABLED (ScopeBuilder provides filtering)")
 
     # Wire v2 services
     from app.services.attendance_engine import attendance_engine
@@ -445,6 +446,28 @@ async def health_check_v1():
     Prevents Cloud Run from spinning down to zero instances.
     """
     return {"status": "ok", "timestamp": datetime.now(UTC).isoformat()}
+
+
+@app.get("/api/v1/health/db", tags=["Health"])
+async def health_check_db():
+    """DB connectivity check — returns connection details for diagnosis."""
+    from app.core.database import get_session_factory
+    from sqlalchemy import text
+
+    factory = get_session_factory()
+    try:
+        async with factory() as session:
+            result = await session.execute(text("SELECT 1 as ok, current_database(), current_user, inet_server_addr()"))
+            row = result.one()
+            return {
+                "status": "ok",
+                "database": row[1],
+                "user": row[2],
+                "server_addr": row[3],
+            }
+    except Exception as e:
+        logger.exception("DB health check failed")
+        return {"status": "error", "error": str(e), "type": type(e).__name__}
 
 
 # Standard Health Router

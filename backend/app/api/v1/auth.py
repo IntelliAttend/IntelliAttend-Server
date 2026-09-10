@@ -38,7 +38,11 @@ async def auth_status(request: Request, body: AuthStatusRequest):
     Verifies Firebase ID token, looks up user in PostgreSQL.
     No device binding, no token issuance — safe to call before registration.
     """
-    return await AuthService.check_auth_status(body.token)
+    try:
+        return await AuthService.check_auth_status(body.token)
+    except Exception as e:
+        logger.exception("auth_status failed: %s", e)
+        raise
 
 
 @router.post("/verify-session", response_model=VerifySessionResponse)
