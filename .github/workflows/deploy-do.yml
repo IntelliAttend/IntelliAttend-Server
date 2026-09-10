@@ -122,12 +122,14 @@ jobs:
           FIXKEY
 
       - name: Write service account key from secret
-        if: env.SERVICE_ACCOUNT_KEY != ''
         env:
           SERVICE_ACCOUNT_KEY: ${{ secrets.SERVICE_ACCOUNT_KEY }}
         run: |
+          # Remove directory if it exists, then write file atomically
+          ssh $SSH_OPTS ${{ env.DO_USER }}@${{ env.DO_HOST }} "rm -rf /opt/intelliattend/backend/serviceAccountKey.json"
           echo "$SERVICE_ACCOUNT_KEY" | ssh $SSH_OPTS ${{ env.DO_USER }}@${{ env.DO_HOST }} "cat > /opt/intelliattend/backend/serviceAccountKey.json"
-          echo "serviceAccountKey.json written to server"
+          # Verify it's a file
+          ssh $SSH_OPTS ${{ env.DO_USER }}@${{ env.DO_HOST }} "ls -la /opt/intelliattend/backend/serviceAccountKey.json"
 
       - name: Write environment variables
         run: |
