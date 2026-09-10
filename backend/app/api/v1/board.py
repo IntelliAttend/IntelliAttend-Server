@@ -310,7 +310,7 @@ async def board_preflight(
 
     slot_data = assignment
     slot_classroom = slot_data.get("classroom_id")
-    board_classroom = ctx.uid
+    board_classroom = ctx.room_id
     if slot_classroom and board_classroom and slot_classroom != board_classroom:
         raise HTTPException(status_code=403, detail="SLOT_OWNERSHIP_MISMATCH")
 
@@ -377,7 +377,7 @@ async def board_heartbeat(
         _background_task(
             _log_drift_to_db(
                 board_id=board_id,
-                room_id=ctx.uid,
+                room_id=ctx.room_id,
                 server_received_at_ms=server_received_at_ms,
                 board_timestamp_ms=body.board_timestamp_ms,
                 drift_ms=drift_ms,
@@ -613,7 +613,7 @@ async def hydrate_board(ctx: AuthContext = Depends(authorize())):
 
     Auth: Firebase ID Token (Bearer token). Same as mobile apps.
     """
-    room_id = ctx.uid
+    room_id = ctx.room_id or ""
     if not room_id:
         raise HTTPException(status_code=400, detail="Board not bound to a room")
     try:
@@ -636,7 +636,7 @@ async def get_hydration_version(ctx: AuthContext = Depends(authorize())):
 
     Auth: Firebase ID Token (Bearer token).
     """
-    room_id = ctx.uid
+    room_id = ctx.room_id or ""
     if not room_id:
         raise HTTPException(status_code=400, detail="Board not bound to a room")
 
@@ -669,7 +669,7 @@ async def get_hydration_package(ctx: AuthContext = Depends(authorize())):
 
     Auth: Firebase ID Token (Bearer token).
     """
-    room_id = ctx.uid
+    room_id = ctx.room_id or ""
     if not room_id:
         raise HTTPException(status_code=400, detail="Board not bound to a room")
     try:
