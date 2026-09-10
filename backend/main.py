@@ -498,6 +498,7 @@ async def health_diag():
         async with factory() as session:
             from app.models.user import User
             from sqlalchemy import select
+
             r = await session.execute(select(User).where(User.firebase_uid == "b3SQ25mLRWhriYc4c9FZKKoqvbC3"))
             user = r.scalar_one_or_none()
             results["firebase_lookup"] = {"found": user is not None, "email": user.email if user else None, "role": user.role if user else None}
