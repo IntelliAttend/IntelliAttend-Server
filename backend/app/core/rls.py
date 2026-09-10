@@ -60,9 +60,10 @@ def install_rls_listener(session_factory) -> None:
 
     Call this once at startup after session_factory is created.
     """
+    from sqlalchemy.orm import Session
 
-    @event.listens_for(AsyncSession, "after_begin")
-    async def _set_session_vars(session: AsyncSession, transaction, connection):
+    @event.listens_for(Session, "after_begin")
+    def _set_session_vars(session, transaction, connection):
         """Set PostgreSQL session variables for RLS policies."""
         user_id = _current_user_id.get()
         role = _current_user_role.get()
@@ -70,22 +71,22 @@ def install_rls_listener(session_factory) -> None:
         department_id = _current_department_id.get()
 
         if user_id:
-            await connection.execute(
+            connection.execute(
                 text("SET LOCAL app.current_user_id = :uid"),
                 {"uid": user_id},
             )
         if role:
-            await connection.execute(
+            connection.execute(
                 text("SET LOCAL app.current_user_role = :role"),
                 {"role": role},
             )
         if institution_id:
-            await connection.execute(
+            connection.execute(
                 text("SET LOCAL app.current_institution_id = :inst"),
                 {"inst": institution_id},
             )
         if department_id:
-            await connection.execute(
+            connection.execute(
                 text("SET LOCAL app.current_department_id = :dept"),
                 {"dept": department_id},
             )
