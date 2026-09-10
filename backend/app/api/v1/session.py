@@ -401,7 +401,7 @@ async def get_current_session_state(
     session = None
 
     # 1. Try room-based lookup (SmartBoard)
-    room_id = ctx.uid if ctx.role == "board" else None
+    room_id = ctx.room_id if ctx.role == "board" else None
     if room_id:
         session = await repo.get_session_by_room_and_statuses(
             room_id,

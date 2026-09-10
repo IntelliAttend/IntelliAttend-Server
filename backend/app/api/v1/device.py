@@ -122,5 +122,5 @@ async def device_heartbeat(
     request: DeviceHeartbeatRequest, ctx: AuthContext = Depends(authorize())
 ):
     """Phase 4: Operational Maintenance (Heartbeats)."""
-    board_id = ctx.uid or ctx.user_id
+    board_id = ctx.user_id
     return await AccountableDeviceService.record_heartbeat(board_id=board_id, heartbeat=request)

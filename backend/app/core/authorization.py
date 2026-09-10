@@ -124,7 +124,7 @@ class ScopeBuilder:
             # board: scoped to its room
             return ScopeFilter(
                 institution_id=ctx.institution_id,
-                room_id=ctx.uid,  # board's uid maps to room
+                room_id=ctx.room_id,  # actual room from BoardProfile
             )
 
         if ctx.role == UserRole.WATCHMAN:
