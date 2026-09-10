@@ -173,6 +173,10 @@ jobs:
         run: |
           ssh $SSH_OPTS ${{ env.DO_USER }}@${{ env.DO_HOST }} "chmod 600 /opt/intelliattend/backend/.env"
 
+      - name: Fix DATABASE_URL for Docker networking
+        run: |
+          ssh $SSH_OPTS ${{ env.DO_USER }}@${{ env.DO_HOST }} "sed -i 's|@localhost:|@host.docker.internal:|g' /opt/intelliattend/backend/.env && echo 'DATABASE_URL fixed: localhost -> host.docker.internal'"
+
       - name: Build new image
         run: |
           ssh $SSH_OPTS ${{ env.DO_USER }}@${{ env.DO_HOST }} << 'BUILD'
