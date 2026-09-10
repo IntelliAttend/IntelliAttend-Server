@@ -451,8 +451,9 @@ async def health_check_v1():
 @app.get("/api/v1/health/db", tags=["Health"])
 async def health_check_db():
     """DB connectivity check — returns connection details for diagnosis."""
-    from app.core.database import get_session_factory
     from sqlalchemy import text
+
+    from app.core.database import get_session_factory
 
     factory = get_session_factory()
     try:
@@ -473,8 +474,9 @@ async def health_check_db():
 @app.get("/api/v1/health/diag", tags=["Health"])
 async def health_diag():
     """Diagnostic: test user lookup by firebase_uid and email."""
-    from app.core.database import get_session_factory
     from sqlalchemy import text
+
+    from app.core.database import get_session_factory
 
     results = {}
     factory = get_session_factory()
@@ -496,8 +498,9 @@ async def health_diag():
 
     try:
         async with factory() as session:
-            from app.models.user import User
             from sqlalchemy import select
+
+            from app.models.user import User
 
             r = await session.execute(select(User).where(User.firebase_uid == "b3SQ25mLRWhriYc4c9FZKKoqvbC3"))
             user = r.scalar_one_or_none()
