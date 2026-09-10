@@ -205,6 +205,14 @@ jobs:
             echo "Container healthy and serving traffic"
           DEPLOYAPI
 
+      - name: Ensure admin Firebase user exists with correct password
+        run: |
+          ssh $SSH_OPTS ${{ env.DO_USER }}@${{ env.DO_HOST }} << 'ENSUREADMIN'
+            cd /opt/intelliattend/backend
+            # Run ensure_admin.py inside the container to sync Firebase Auth user
+            docker exec intelliattend-api-prod python scripts/ensure_admin.py 2>&1 || echo "ensure_admin failed (non-fatal)"
+          ENSUREADMIN
+
       - name: Verify deployment
         run: |
           ssh $SSH_OPTS ${{ env.DO_USER }}@${{ env.DO_HOST }} << 'VERIFY'
