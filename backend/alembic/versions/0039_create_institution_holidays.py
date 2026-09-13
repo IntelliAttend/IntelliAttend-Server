@@ -11,7 +11,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision = "0039_create_institution_holidays"
-down_revision = "0038_add_applicant_type_to_leave_requests"
+down_revision = "0038"
 branch_labels = None
 depends_on = None
 

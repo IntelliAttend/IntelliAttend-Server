@@ -154,10 +154,10 @@ class SessionEngine:
         session.version += 1
         session.status = target_status
         if target_status == SessionStatus.CLOSED:
-            session.ended_at = datetime.now(UTC).replace(tzinfo=None)
+            session.ended_at = datetime.now(UTC)
             session.board_id = None  # Clear binding — no longer active on any board
         elif target_status == SessionStatus.ACTIVE and session.started_at is None:
-            session.started_at = datetime.now(UTC).replace(tzinfo=None)
+            session.started_at = datetime.now(UTC)
 
         session = await self._repo.update(session)
 
