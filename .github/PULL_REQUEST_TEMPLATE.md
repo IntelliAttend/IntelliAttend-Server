@@ -1,23 +1,28 @@
 ## Summary
-
-<!-- One sentence — what does this PR change? -->
+<!-- One sentence: what does this PR change? -->
 
 ## Type of Change
-
 - [ ] Bug fix
 - [ ] New feature
 - [ ] Refactor / optimization
 - [ ] Infrastructure / CI / tooling
 - [ ] Documentation
 
-## Quality Checklist
+## How to Test
+<!-- Step-by-step instructions to verify this works -->
 
-- [ ] **Linting**: `ruff check .` passes
-- [ ] **Type checking**: `mypy app/` passes (0 new errors)
-- [ ] **Tests**: `pytest` passes (no regressions)
-- [ ] **Pre-commit**: `pre-commit run --all-files` passes
-- [ ] **No secrets**: No credentials, tokens, or keys committed
+1. Pull this branch
+2. Run `...`
+3. Click on `...`
+4. Verify `...`
 
-## Deployment Notes
+## Screenshots
+<!-- If UI changes, include before/after screenshots -->
 
-<!-- Any migration steps, env var changes, or rollback considerations? -->
+## Checklist
+- [ ] Code follows project conventions
+- [ ] Self-reviewed the diff
+- [ ] No secrets or credentials committed
+- [ ] Local testing passed
+- [ ] CI checks pass (lint, typecheck, tests)
+- [ ] Branch is up to date with `school-dev`
