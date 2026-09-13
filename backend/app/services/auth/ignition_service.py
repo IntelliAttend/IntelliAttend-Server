@@ -300,7 +300,7 @@ class IgnitionService:
         # Extract geofence from precreated data if available
         precreated_geofence = None
         if is_precreated:
-            precreated_data = json.loads(precreated_raw)
+            precreated_data = json.loads(precreated_raw)  # type: ignore[arg-type]
             precreated_geofence = precreated_data.get("geofence")
             logger.info(
                 "Pre-created session detected: %s (half1 generated at ignition)",
@@ -436,7 +436,7 @@ class IgnitionService:
                 from app.core.redis import redis_client as _r
 
                 try:
-                    await _r.set(
+                    await _r.set(  # type: ignore[union-attr]
                         f"session:state:{section_id}",
                         json.dumps(
                             {
@@ -491,7 +491,7 @@ class IgnitionService:
 
                 # Update session:state:{section_id} from PREPARING → IGNITING
                 try:
-                    await _r.set(
+                    await _r.set(  # type: ignore[union-attr]
                         f"session:state:{section_id}",
                         json.dumps(
                             {

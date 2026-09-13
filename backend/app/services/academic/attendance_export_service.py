@@ -9,15 +9,15 @@ import io
 import logging
 from datetime import date, datetime, timedelta
 
-from openpyxl import Workbook  # type: ignore[import-untyped]
-from openpyxl.styles import (  # type: ignore[import-untyped]
+from openpyxl import Workbook
+from openpyxl.styles import (
     Alignment,
     Border,
     Font,
     PatternFill,
     Side,
 )
-from openpyxl.utils import get_column_letter  # type: ignore[import-untyped]
+from openpyxl.utils import get_column_letter
 from sqlalchemy import func, or_, select
 
 from app.core.database import get_session_factory
@@ -246,7 +246,7 @@ def _build_sheet(
                 monthly_present[mk] = monthly_present.get(mk, 0) + 1
                 total_present += 1
                 days_with_session += 1
-                val = monthly_present[mk]  # type: ignore[assignment]
+                val = monthly_present[mk]
             elif day_att:
                 # Session existed but student has no record → absent
                 days_with_session += 1

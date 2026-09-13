@@ -5,7 +5,7 @@ that the SmartBoard client consumes. DB-dependent flows are exercised via
 mocking (see test_update_flow.py for the same pattern).
 """
 
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 

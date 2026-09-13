@@ -98,7 +98,8 @@ class SessionSweeper:
                 try:
                     if isinstance(raw, str):
                         return datetime.fromisoformat(raw)
-                    return raw.replace(tzinfo=UTC) if raw.tzinfo is None else raw
+                    result: datetime = raw.replace(tzinfo=UTC) if raw.tzinfo is None else raw
+                    return result
                 except Exception:
                     continue
         return None
