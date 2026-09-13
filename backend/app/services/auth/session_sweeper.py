@@ -111,11 +111,12 @@ class SessionSweeper:
           1. Sessions with timetable slot end_time → end_time + grace
           2. Sessions without slot (ad-hoc) → started_at + ACTIVE_SESSION_TIMEOUT_MINUTES
         """
-        from sqlalchemy import and_, select
+        from sqlalchemy import select
 
-        from app.core.database import get_session_factory
         from app.core.constants import SessionStatus
+        from app.core.database import get_session_factory
         from app.models.attendance_session import AttendanceSession
+        from app.models.timetable_slot import TimetableSlot
 
         factory = get_session_factory()
         async with factory() as db:
@@ -130,15 +131,6 @@ class SessionSweeper:
             for s in active_sessions:
                 # Path 1: Has slot → use slot end_time + grace
                 if s.slot_id and s.started_at:
-                    slot_stmt = select(
-                        # Import here to avoid circular
-                    ).select_from(
-                        __import__("app.models.timetable_slot", fromlist=["TimetableSlot"]).TimetableSlot
-                    ).where(
-                        __import__("app.models.timetable_slot", fromlist=["TimetableSlot"]).TimetableSlot.id == s.slot_id
-                    )
-                    # Simpler: query raw
-                    from app.models.timetable_slot import TimetableSlot
                     slot_result = await db.execute(
                         select(TimetableSlot).where(TimetableSlot.id == s.slot_id)
                     )
@@ -185,8 +177,8 @@ class SessionSweeper:
         """Clean up sessions stuck in IDLE/PREPARING/IGNITING."""
         from sqlalchemy import select
 
-        from app.core.database import get_session_factory
         from app.core.constants import SessionStatus
+        from app.core.database import get_session_factory
         from app.models.attendance_session import AttendanceSession
 
         factory = get_session_factory()
