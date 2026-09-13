@@ -38,7 +38,8 @@ class SessionRepository(BaseRepository):
                 .limit(1)
             )
             result = await session.execute(stmt)
-            return result.scalar_one_or_none()
+            row = result.scalar_one_or_none()
+            return row if isinstance(row, AttendanceSession) else None
 
     async def get_session_by_room_and_statuses(
         self, room_id: str, statuses: list[str]
@@ -56,13 +57,14 @@ class SessionRepository(BaseRepository):
                 .limit(1)
             )
             result = await session.execute(stmt)
-            return result.scalar_one_or_none()
+            row = result.scalar_one_or_none()
+            return row if isinstance(row, AttendanceSession) else None
 
     async def get_sessions_by_class(
         self, class_id: str, limit: int | None = 50
     ) -> list[AttendanceSession]:
         return await self.find_many(
-            class_id=class_id,
+            filters={"class_id": class_id},
             limit=limit,
             order_by="created_at",
             descending=True,
@@ -141,17 +143,25 @@ class SessionRepository(BaseRepository):
                 .limit(1)
             )
             result = await session.execute(stmt)
-            return result.scalar_one_or_none()
+            row = result.scalar_one_or_none()
+            return row if isinstance(row, AttendanceSession) else None
 
     async def create_or_reopen(self, data: dict[str, Any]) -> AttendanceSession:
-        """Create a new session, or reopen a CLOSED one with the same ID.
+        """Create a new session, or reopen a CLOSED/ACTIVE one with the same ID.
 
         Deterministic session IDs mean re-starting the same slot on the same day
-        produces the same ID. If a previous session is CLOSED, reset it to PREPARING
+        produces the same ID. If a previous session exists, reset it to PREPARING
         instead of failing with a unique constraint violation.
+
+        When reopening, all stale attendance_records are deleted so the new run
+        starts with a clean slate — otherwise old records bleed into the new
+        session's report.
         """
+        from sqlalchemy import delete as sa_delete
         from sqlalchemy import select
         from sqlalchemy import update as sa_update
+
+        from app.models.attendance_session import AttendanceRecord
 
         session_id = data["id"]
         async with self.session_factory() as db:
@@ -164,7 +174,12 @@ class SessionRepository(BaseRepository):
 
             if existing:
                 if existing.status == SessionStatus.CLOSED:
-                    # Reopen: reset to PREPARING with fresh metadata
+                    # Reopen: purge stale records, then reset to PREPARING
+                    await db.execute(
+                        sa_delete(AttendanceRecord).where(
+                            AttendanceRecord.session_id == session_id
+                        )
+                    )
                     now = datetime.now(UTC).replace(tzinfo=None)
                     await db.execute(
                         sa_update(AttendanceSession)
@@ -185,17 +200,25 @@ class SessionRepository(BaseRepository):
                         )
                     )
                     await db.commit()
+                    logger.info(
+                        "Session %s reopened: purged %s old records, reset to PREPARING",
+                        session_id,
+                        "stale",
+                    )
                     refreshed = (
                         await db.execute(
-                            select(AttendanceSession).where(
-                                AttendanceSession.id == session_id
-                            )
+                            select(AttendanceSession).where(AttendanceSession.id == session_id)
                         )
                     ).scalar_one_or_none()
-                    logger.info("Session %s reopened from CLOSED → PREPARING", session_id)
+                    assert isinstance(refreshed, AttendanceSession)
                     return refreshed
                 elif existing.status in (SessionStatus.ACTIVE, SessionStatus.IGNITING):
-                    # Session is ACTIVE/IGNITING — reset to PREPARING for new OTP
+                    # Session is ACTIVE/IGNITING — purge records, reset for new OTP
+                    await db.execute(
+                        sa_delete(AttendanceRecord).where(
+                            AttendanceRecord.session_id == session_id
+                        )
+                    )
                     now = datetime.now(UTC).replace(tzinfo=None)
                     await db.execute(
                         sa_update(AttendanceSession)
@@ -216,18 +239,17 @@ class SessionRepository(BaseRepository):
                         )
                     )
                     await db.commit()
-                    refreshed = (
-                        await db.execute(
-                            select(AttendanceSession).where(
-                                AttendanceSession.id == session_id
-                            )
-                        )
-                    ).scalar_one_or_none()
                     logger.info(
-                        "Session %s reset from %s → PREPARING for new OTP",
+                        "Session %s reset from %s → PREPARING (records purged)",
                         session_id,
                         existing.status,
                     )
+                    refreshed = (
+                        await db.execute(
+                            select(AttendanceSession).where(AttendanceSession.id == session_id)
+                        )
+                    ).scalar_one_or_none()
+                    assert isinstance(refreshed, AttendanceSession)
                     return refreshed
                 else:
                     # Session exists in other state (IDLE, PREPARING, PAUSED) — return as-is
@@ -236,7 +258,7 @@ class SessionRepository(BaseRepository):
                         session_id,
                         existing.status,
                     )
-                    return existing
+                    return existing  # type: ignore[no-any-return]
 
             # No existing session — create new
             session = AttendanceSession(**data)
@@ -260,13 +282,15 @@ class ActiveSessionRepository(BaseRepository):
 
     async def get_active_sessions(self) -> list[AttendanceSession]:
         return await self.find_many(
-            status=SessionStatus.ACTIVE, order_by="created_at", descending=True
+            filters={"status": SessionStatus.ACTIVE}, order_by="created_at", descending=True
         )
 
     async def get_live_session(self, session_id: str) -> AttendanceSession | None:
         return await self.get_by_id(session_id)
 
     async def expire_session(self, session_id: str) -> None:
-        await self.update(
-            session_id, {"status": SessionStatus.CLOSED, "endedAt": datetime.now(UTC)}
-        )
+        instance = await self.get_by_id(session_id)
+        if instance:
+            instance.status = SessionStatus.CLOSED
+            instance.ended_at = datetime.now(UTC)
+            await self.update(instance)

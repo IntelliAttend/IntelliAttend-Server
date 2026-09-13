@@ -1126,7 +1126,7 @@ async def mark_batch_attendance(
                 section_id=request.section_id,
                 course_code=request.course_code,
                 faculty_id=ctx.user_id,
-                status="completed",
+                status="CLOSED",
                 session_type="manual",
                 started_at=datetime.now(UTC),
                 ended_at=datetime.now(UTC),

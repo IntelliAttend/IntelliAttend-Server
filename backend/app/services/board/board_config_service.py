@@ -172,6 +172,23 @@ class BoardConfigService:
         return result
 
     @staticmethod
+    async def get_institution_flags(institution_id: str | None = None) -> dict[str, Any]:
+        """Return the latest institution-level persisted flags (or empty dict)."""
+        factory = get_session_factory()
+        async with factory() as session:
+            stmt = (
+                select(BoardConfig)
+                .where(
+                    BoardConfig.institution_id == institution_id,
+                    BoardConfig.board_id.is_(None),
+                )
+                .order_by(BoardConfig.config_version.desc())
+                .limit(1)
+            )
+            row = (await session.execute(stmt)).scalars().first()
+        return dict(row.flags) if row and row.flags else {}
+
+    @staticmethod
     async def set_flags(
         institution_id: str | None = None,
         board_id: str | None = None,
