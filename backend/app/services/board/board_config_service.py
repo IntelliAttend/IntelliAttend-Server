@@ -56,6 +56,7 @@ def _build_force_update_from_env() -> dict[str, Any] | None:
         return None
     # Convert 4-dot format (5.5.0.25) to Flutter format (5.5.0+25)
     from .board_update_service import BoardUpdateService
+
     flutter_version = BoardUpdateService._to_flutter_version(min_version)
     return {
         "minimum_version": flutter_version,
@@ -79,7 +80,7 @@ class BoardConfigService:
             try:
                 cached = await redis_core.redis_client.get(cache_key)
                 if cached:
-                    return json.loads(cached)
+                    return json.loads(cached)  # type: ignore[no-any-return]
             except Exception as e:
                 logger.warning("Failed to read board config cache for %s: %s", board_id, e)
 

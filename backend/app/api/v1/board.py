@@ -10,6 +10,7 @@ import logging
 import os
 import time
 from datetime import UTC, datetime
+from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel
@@ -309,7 +310,7 @@ async def board_preflight(
 
     slot_data = assignment
     slot_classroom = slot_data.get("classroom_id")
-    board_classroom = ctx.uid
+    board_classroom = ctx.room_id
     if slot_classroom and board_classroom and slot_classroom != board_classroom:
         raise HTTPException(status_code=403, detail="SLOT_OWNERSHIP_MISMATCH")
 
@@ -376,7 +377,7 @@ async def board_heartbeat(
         _background_task(
             _log_drift_to_db(
                 board_id=board_id,
-                room_id=ctx.uid,
+                room_id=ctx.room_id,
                 server_received_at_ms=server_received_at_ms,
                 board_timestamp_ms=body.board_timestamp_ms,
                 drift_ms=drift_ms,
@@ -435,7 +436,7 @@ async def board_heartbeat(
     except Exception as e:
         logger.warning("Failed to resolve board config for %s: %s", board_id, e)
 
-    response = {
+    response: dict[str, Any] = {
         "status": "ok",
         "server_time": datetime.now(UTC).isoformat(),
         "session": session_context,
@@ -465,7 +466,7 @@ async def board_telemetry(
     board_id = ctx.user_id
 
     try:
-        updates = {"app_version": body.app_version}
+        updates: dict[str, Any] = {"app_version": body.app_version}
         if body.wifi_signal_dbm is not None:
             updates["wifi_signal_dbm"] = body.wifi_signal_dbm
         if body.available_storage_gb is not None:
@@ -612,7 +613,7 @@ async def hydrate_board(ctx: AuthContext = Depends(authorize())):
 
     Auth: Firebase ID Token (Bearer token). Same as mobile apps.
     """
-    room_id = ctx.uid
+    room_id = ctx.room_id or ""
     if not room_id:
         raise HTTPException(status_code=400, detail="Board not bound to a room")
     try:
@@ -635,7 +636,7 @@ async def get_hydration_version(ctx: AuthContext = Depends(authorize())):
 
     Auth: Firebase ID Token (Bearer token).
     """
-    room_id = ctx.uid
+    room_id = ctx.room_id or ""
     if not room_id:
         raise HTTPException(status_code=400, detail="Board not bound to a room")
 
@@ -668,7 +669,7 @@ async def get_hydration_package(ctx: AuthContext = Depends(authorize())):
 
     Auth: Firebase ID Token (Bearer token).
     """
-    room_id = ctx.uid
+    room_id = ctx.room_id or ""
     if not room_id:
         raise HTTPException(status_code=400, detail="Board not bound to a room")
     try:
@@ -770,8 +771,10 @@ async def _handle_pin_ignition(
         end = slot.end_time
         start_min = start.hour * 60 + start.minute if hasattr(start, "hour") else 0
         end_min = end.hour * 60 + end.minute if hasattr(end, "hour") else 0
-        if (start_min - CLOCK_DRIFT_TOLERANCE_MINUTES) <= current_minutes <= (
-            end_min + CLOCK_DRIFT_TOLERANCE_MINUTES
+        if (
+            (start_min - CLOCK_DRIFT_TOLERANCE_MINUTES)
+            <= current_minutes
+            <= (end_min + CLOCK_DRIFT_TOLERANCE_MINUTES)
         ):
             matched_slot = slot
             break
@@ -812,9 +815,13 @@ async def _handle_pin_ignition(
     # request_ignition fires _background_ignite which creates the session.
     # verify_otp needs the session to exist in PG, so poll until it's ready.
     import asyncio as _aio
+
     for _attempt in range(10):
         session_handle = await session_engine.get_session(ignition_handle.session_id)
-        if session_handle and session_handle.status in (SessionStatus.PREPARING, SessionStatus.IGNITING):
+        if session_handle and session_handle.status in (
+            SessionStatus.PREPARING,
+            SessionStatus.IGNITING,
+        ):
             break
         await _aio.sleep(0.1)
 
@@ -874,7 +881,8 @@ async def initiate_session(
                     if old_sid:
                         logger.info(
                             "Board %s has existing session %s — closing before new initiation",
-                            board_id, old_sid,
+                            board_id,
+                            old_sid,
                         )
                         try:
                             await session_engine.end_session(old_sid, force=True)
@@ -893,6 +901,7 @@ async def initiate_session(
             )
         # ── OTP flow (existing) ───────────────────────────────────────
         else:
+            assert otp is not None
             otp_result = await ignition_engine.verify_otp(
                 otp=otp,
                 board_id=board_id,
@@ -928,9 +937,9 @@ async def initiate_session(
         # Fetch student roster for the board's seat map
         roster = []
         try:
-            ctx = otp_result.context_ids if hasattr(otp_result, "context_ids") else {}
-            section_id = ctx.get("section_id") if ctx else None
-            course_code = ctx.get("subject_id") if ctx else None
+            context_ids = otp_result.context_ids if hasattr(otp_result, "context_ids") else {}
+            section_id = context_ids.get("section_id") if context_ids else None
+            course_code = context_ids.get("subject_id") if context_ids else None
             if section_id and course_code:
                 from sqlalchemy import select
 
@@ -1086,6 +1095,7 @@ async def submit_attendance(
 
 class AttendanceTapRequest(BaseModel):
     """Single attendance tap via REST — reliable alternative to WebSocket."""
+
     session_id: str
     student_id: str
     status: str = "present"  # "present" or "absent"
@@ -1122,6 +1132,7 @@ async def tap_attendance(
     is_recently_closed = False
     if not is_active and session.status in ("closed", "CLOSED") and session.ended_at:
         from datetime import timedelta as _td
+
         ended = session.ended_at
         if ended.tzinfo is None:
             ended = ended.replace(tzinfo=UTC)
@@ -1151,7 +1162,9 @@ async def tap_attendance(
         from app.repositories.user_repository import UserRepository
 
         user = await UserRepository().get_by_id(request.student_id)
-        resolved_name = user.name if hasattr(user, "name") and user.name else request.student_id
+        resolved_name = (
+            user.name if user and hasattr(user, "name") and user.name else request.student_id
+        )
     except Exception:
         resolved_name = request.student_id
 
@@ -1167,8 +1180,13 @@ async def tap_attendance(
         logger.warning("Broadcast failed for tap %s: %s", request.student_id, e)
         # Broadcast failure is non-fatal — attendance is already saved
 
-    logger.debug("REST tap: student=%s session=%s status=%s record=%s",
-                 request.student_id, request.session_id, request.status, record_id)
+    logger.debug(
+        "REST tap: student=%s session=%s status=%s record=%s",
+        request.student_id,
+        request.session_id,
+        request.status,
+        record_id,
+    )
 
     return {
         "status": "success",
@@ -1211,6 +1229,7 @@ async def offline_sync_attendance(
     is_recently_closed = False
     if not is_active and session.status in ("closed", "CLOSED") and session.ended_at:
         from datetime import timedelta as _td
+
         ended = session.ended_at
         if ended.tzinfo is None:
             ended = ended.replace(tzinfo=UTC)
@@ -1337,16 +1356,19 @@ async def terminate_session(
     """
     End an active session from the SmartBoard.
     Auth: Firebase ID Token (Bearer token). Same as mobile apps.
+    Always uses force=True — the board is the authority on slot schedules.
+    Idempotent: if session is already CLOSED, returns current state.
     """
     from app.services.session_engine import session_engine
 
     try:
-        result = await session_engine.end_session(request.session_id)
+        result = await session_engine.end_session(request.session_id, force=True)
         return {
             "session_id": result.id,
             "status": result.status,
             "version": result.version,
             "ended_at": result.ended_at.isoformat() if result.ended_at else None,
+            "already_ended": result.status == "CLOSED" and result.ended_at is not None,
         }
     except HTTPException:
         raise
@@ -1618,7 +1640,7 @@ async def get_board_session_resources(
         if not section_id:
             return {"active": False, "resources": []}
 
-        resources = await get_resources_for_sections([section_id])
+        resources = await get_resources_for_sections(ctx.institution_id or "", [section_id])
         return {"active": True, "resources": resources}
 
     except Exception as exc:

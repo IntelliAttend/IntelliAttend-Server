@@ -262,7 +262,7 @@ class MetricsMiddleware(BaseHTTPMiddleware):
         if auth_header and auth_header.startswith("Bearer "):
             token = auth_header.split(" ")[1]
             try:
-                from jose import jwt
+                import jwt
 
                 from app.core.config import settings
 
@@ -272,7 +272,8 @@ class MetricsMiddleware(BaseHTTPMiddleware):
                     algorithms=[settings.JWT_ALGORITHM],
                     options={"verify_exp": False},
                 )
-                return payload.get("role")
+                role: str | None = payload.get("role")
+                return role
             except Exception:
                 return None
         return None

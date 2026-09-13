@@ -20,7 +20,7 @@ Redis Key Patterns Owned:
 import json
 import logging
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, cast
 
 from app.core import redis as redis_core
 
@@ -43,7 +43,8 @@ class RuntimeStateStore:
         if not r:
             return None
         try:
-            data = await r.hgetall(f"session:{session_id}")
+            raw_data = await r.hgetall(f"session:{session_id}")
+            data = cast(dict[bytes, bytes], raw_data)
             if not data:
                 return None
             return {
@@ -85,7 +86,8 @@ class RuntimeStateStore:
         try:
             raw = await r.get(f"session:state:{section_id}")
             if raw:
-                return json.loads(raw)
+                result: dict[str, Any] = json.loads(raw)
+                return result
         except Exception as e:
             logger.debug("RuntimeStateStore.get_section_state failed for %s: %s", section_id, e)
         return None
@@ -108,7 +110,7 @@ class RuntimeStateStore:
         if not r:
             return 0
         try:
-            count = await r.incr(f"present_count:{session_id}")
+            count: int = await r.incr(f"present_count:{session_id}")
             if count == 1:
                 await r.expire(f"present_count:{session_id}", 14400)
             return count
@@ -187,7 +189,7 @@ class RuntimeStateStore:
         try:
             raw = await r.get(f"board:session:{board_id}")
             if raw:
-                data = json.loads(raw)
+                data: dict[str, Any] = json.loads(raw)
                 return data.get("session_id")
         except Exception as e:
             logger.debug("RuntimeStateStore.get_board_binding failed for %s: %s", board_id, e)
@@ -234,7 +236,7 @@ class RuntimeStateStore:
         if not r:
             return []
         try:
-            members = await r.smembers(ACTIVE_SESSIONS_SET)
+            members = cast(set[bytes], await r.smembers(ACTIVE_SESSIONS_SET))  # type: ignore[misc]
             if members:
                 return [m.decode() if isinstance(m, bytes) else m for m in members]
         except Exception as e:
@@ -266,7 +268,8 @@ class RuntimeStateStore:
         try:
             raw = await r.get(f"{SESSION_AUTH_PREFIX}{session_id}")
             if raw:
-                return json.loads(raw)
+                result: dict[str, Any] = json.loads(raw)
+                return result
         except Exception as e:
             logger.debug("RuntimeStateStore.get_otp_auth failed for %s: %s", session_id, e)
         return None
@@ -284,7 +287,9 @@ class RuntimeStateStore:
             logger.debug("RuntimeStateStore.lookup_otp failed: %s", e)
         return None
 
-    async def lookup_otp_atomic(self, otp: str, max_retries: int = 3) -> tuple[str | None, dict | None]:
+    async def lookup_otp_atomic(
+        self, otp: str, max_retries: int = 3
+    ) -> tuple[str | None, dict | None]:
         """Atomic OTP lookup: reads OTP index and auth payload in a single pipeline.
 
         Returns (session_id, auth_payload) or (None, None) if not found.
@@ -304,7 +309,9 @@ class RuntimeStateStore:
                 if not raw_session_id:
                     return None, None
 
-                session_id = raw_session_id.decode() if isinstance(raw_session_id, bytes) else raw_session_id
+                session_id = (
+                    raw_session_id.decode() if isinstance(raw_session_id, bytes) else raw_session_id
+                )
 
                 # Now fetch the auth payload
                 auth_raw = await r.get(f"{SESSION_AUTH_PREFIX}{session_id}")
@@ -328,7 +335,8 @@ class RuntimeStateStore:
                 )
                 if attempt < max_retries - 1:
                     import asyncio
-                    await asyncio.sleep(0.1 * (2 ** attempt))  # 100ms, 200ms backoff
+
+                    await asyncio.sleep(0.1 * (2**attempt))  # 100ms, 200ms backoff
 
         return None, None
 
@@ -351,7 +359,7 @@ class RuntimeStateStore:
         if not r:
             return 0
         try:
-            count = await r.incr(f"{OTP_ATTEMPT_PREFIX}{session_id}")
+            count: int = cast(int, await r.incr(f"{OTP_ATTEMPT_PREFIX}{session_id}"))
             if count == 1:
                 await r.expire(f"{OTP_ATTEMPT_PREFIX}{session_id}", 180)
             return count
@@ -404,7 +412,8 @@ class RuntimeStateStore:
         try:
             raw = await r.get(key)
             if raw:
-                return json.loads(raw)
+                result: dict[str, Any] = json.loads(raw)
+                return result
         except Exception as e:
             logger.warning("RuntimeStateStore.get(%s): %s", key, e)
         return None
@@ -456,7 +465,7 @@ class RuntimeStateStore:
         if not r:
             return
         try:
-            await r.hset(key, mapping=mapping)
+            cast(int, await r.hset(key, mapping=mapping))  # type: ignore[misc]
             await r.expire(key, ttl)
         except Exception as e:
             logger.warning("RuntimeStateStore.hset(%s): %s", key, e)

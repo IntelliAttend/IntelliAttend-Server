@@ -19,7 +19,7 @@ class DeviceService:
     Aligns with Mobile App SHA-256 fingerprinting ($fid|$androidId|$appInstanceKey).
     """
 
-    def __init__(self, student_repo: StudentRepository = None):
+    def __init__(self, student_repo: StudentRepository | None = None):
         self.student_repo = student_repo or StudentRepository()
 
     async def get_registered_device(self, student_id: str) -> dict | None:
@@ -27,8 +27,8 @@ class DeviceService:
         student_data = await self.student_repo.get_by_id(student_id)
         if student_data:
             return {
-                "fingerprint": student_data.get("device_fingerprint"),
-                "device_id": student_data.get("device_id"),
+                "fingerprint": getattr(student_data, "device_fingerprint", None),
+                "device_id": getattr(student_data, "device_id", None),
             }
         return None
 
@@ -214,7 +214,7 @@ class DeviceService:
         Clears the old fingerprint and returns to ACTIVE status for new binding.
         """
         student_data = await self.student_repo.get_by_id(student_id)
-        if not student_data or student_data.get("device_reset_token") != reset_token:
+        if not student_data or getattr(student_data, "device_reset_token", None) != reset_token:
             return False
 
         await self.student_repo.update(

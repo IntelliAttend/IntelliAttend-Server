@@ -288,9 +288,8 @@ async def hydrate_student_device(
 
     # Fetch slot definitions
     from app.services.academic.slot_definition_service import SlotDefinitionService
-    slot_definitions = await SlotDefinitionService.get_definitions(
-        ctx.institution_id
-    )
+
+    slot_definitions = await SlotDefinitionService.get_definitions(ctx.institution_id)
 
     return {
         "manifest_hash": manifest_hash,

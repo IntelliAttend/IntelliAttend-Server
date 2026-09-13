@@ -40,13 +40,13 @@ class MediaPushService:
                 conditions.append(User.id.in_(config.board_ids))
 
             if config.building:
-                conditions.append(Room.building == config.building)
+                conditions.append(Room.building == config.building)  # type: ignore[arg-type]
 
             if config.floor:
-                conditions.append(Room.floor == config.floor)
+                conditions.append(Room.floor == config.floor)  # type: ignore[arg-type]
 
             if config.department:
-                conditions.append(Room.department_id == config.department)
+                conditions.append(Room.department_id == config.department)  # type: ignore[arg-type]
 
             if config.section:
                 stmt_joined = (
@@ -100,17 +100,14 @@ class MediaPushService:
 
                     on_break_ids = set()
                     for bid in all_board_ids:
-                        slot_stmt = select(
-                            TimetableSlot.start_time, TimetableSlot.end_time
-                        ).where(
-                            TimetableSlot.room_id == text(
+                        slot_stmt = select(TimetableSlot.start_time, TimetableSlot.end_time).where(
+                            TimetableSlot.room_id
+                            == text(
                                 "(SELECT bp.room_id FROM board_profiles bp WHERE bp.user_id = :bid)"
                             ),
                             TimetableSlot.day_of_week == today_dow,
                         )
-                        slot_result = await session.execute(
-                            slot_stmt.params(bid=bid)
-                        )
+                        slot_result = await session.execute(slot_stmt.params(bid=bid))
                         slots = slot_result.all()
 
                         if not slots:
@@ -201,9 +198,7 @@ class MediaPushService:
             return board_ids
 
     @staticmethod
-    async def push_media(
-        request: MediaPushRequest, admin_uid: str
-    ) -> dict[str, Any]:
+    async def push_media(request: MediaPushRequest, admin_uid: str) -> dict[str, Any]:
         """Push media to targeted boards. Returns action result."""
         from app.services.system.broadcast_helper import build_media_push_payload
         from app.services.system.websocket_manager import manager
@@ -230,9 +225,7 @@ class MediaPushService:
         if request.schedule:
             schedule_config = request.schedule.model_dump()
             status = "scheduled"
-            next_fire_at = MediaPushService._compute_next_fire(
-                request.schedule, now
-            )
+            next_fire_at = MediaPushService._compute_next_fire(request.schedule, now)
 
         async with factory() as session:
             media_session = MediaPushSession(
@@ -422,9 +415,7 @@ class MediaPushService:
             return True
 
     @staticmethod
-    async def update_schedule(
-        session_id: str, schedule: ScheduleConfig
-    ) -> dict[str, Any] | None:
+    async def update_schedule(session_id: str, schedule: ScheduleConfig) -> dict[str, Any] | None:
         """Update a schedule's config and recompute next_fire_at."""
         factory = get_session_factory()
         async with factory() as session:
@@ -436,9 +427,7 @@ class MediaPushService:
 
             now = datetime.now(UTC)
             media_session.schedule_config = schedule.model_dump()
-            media_session.next_fire_at = MediaPushService._compute_next_fire(
-                schedule, now
-            )
+            media_session.next_fire_at = MediaPushService._compute_next_fire(schedule, now)
             media_session.updated_at = now
             await session.commit()
 
@@ -510,9 +499,7 @@ class MediaPushService:
                             )
 
                 async with factory() as session:
-                    stmt = select(MediaPushSession).where(
-                        MediaPushSession.id == media_session.id
-                    )
+                    stmt = select(MediaPushSession).where(MediaPushSession.id == media_session.id)
                     result = await session.execute(stmt)
                     sess = result.scalar_one()
                     sess.last_fired_at = now
@@ -539,14 +526,8 @@ class MediaPushService:
         from datetime import date
 
         h, m = map(int, schedule.start_time.split(":"))
-        start_date = (
-            date.fromisoformat(schedule.start_date)
-            if schedule.start_date
-            else now.date()
-        )
-        end_date = (
-            date.fromisoformat(schedule.end_date) if schedule.end_date else None
-        )
+        start_date = date.fromisoformat(schedule.start_date) if schedule.start_date else now.date()
+        end_date = date.fromisoformat(schedule.end_date) if schedule.end_date else None
 
         candidate = datetime.combine(start_date, datetime.min.time().replace(hour=h, minute=m))
 

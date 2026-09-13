@@ -15,13 +15,17 @@ Usage:
 """
 
 import logging
-from typing import Any, Generic, TypeVar
+from collections.abc import AsyncGenerator
+from typing import TYPE_CHECKING, Any, Generic, TypeVar
 
 from sqlalchemy import delete as sa_delete
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_session_factory
+
+if TYPE_CHECKING:
+    from app.core.authorization import AuthContext
 
 logger = logging.getLogger(__name__)
 
@@ -40,7 +44,7 @@ class BaseRepository(Generic[T]):
     def __init__(self):
         self.session_factory = get_session_factory()
 
-    async def _session(self) -> AsyncSession:
+    async def _session(self) -> AsyncGenerator[AsyncSession, None]:
         """Convenience: yield an async session (use with ``async with``)."""
         async with self.session_factory() as session:
             yield session
@@ -50,7 +54,7 @@ class BaseRepository(Generic[T]):
     async def get_by_id(self, id: Any) -> T | None:
         """Fetch a single row by primary key."""
         async with self.session_factory() as session:
-            return await session.get(self.model_class, id)
+            return await session.get(self.model_class, id)  # type: ignore[no-any-return]
 
     async def find_one(self, filters: dict[str, Any] | None = None, **filters_kw: Any) -> T | None:
         """Fetch first row matching all filters. Accepts dict or keyword args."""
@@ -58,7 +62,7 @@ class BaseRepository(Generic[T]):
         async with self.session_factory() as session:
             stmt = select(self.model_class).filter_by(**merged).limit(1)
             result = await session.execute(stmt)
-            return result.scalar_one_or_none()
+            return result.scalar_one_or_none()  # type: ignore[no-any-return]
 
     async def find_many(
         self,
@@ -90,9 +94,7 @@ class BaseRepository(Generic[T]):
 
     # ── Scoped Read (ABAC) ───────────────────────────────────────────────
 
-    async def find_one_scoped(
-        self, ctx: "AuthContext", **extra_filters: Any  # noqa: F821
-    ) -> T | None:
+    async def find_one_scoped(self, ctx: "AuthContext", **extra_filters: Any) -> T | None:
         """Fetch first row matching scope + extra filters."""
         from app.core.authorization import ScopeBuilder
 
@@ -103,7 +105,7 @@ class BaseRepository(Generic[T]):
                 stmt = stmt.filter_by(**extra_filters)
             stmt = stmt.limit(1)
             result = await session.execute(stmt)
-            return result.scalar_one_or_none()
+            return result.scalar_one_or_none()  # type: ignore[no-any-return]
 
     async def find_many_scoped(
         self,
@@ -161,13 +163,23 @@ class BaseRepository(Generic[T]):
             await session.refresh(instance)
             return instance
 
-    async def update(self, instance: T) -> T:
-        """Persist changes made to an ORM instance."""
+    async def update(self, id_or_instance: Any, data: dict[str, Any] | None = None) -> T:
+        """Persist changes. Accepts either (id, data_dict) or (instance)."""
         async with self.session_factory() as session:
+            if data is not None:
+                instance = await session.get(self.model_class, id_or_instance)
+                if instance is None:
+                    raise LookupError(
+                        f"{self.model_class.__name__} with id={id_or_instance} not found"
+                    )
+                for key, value in data.items():
+                    setattr(instance, key, value)
+            else:
+                instance = id_or_instance
             session.add(instance)
             await session.commit()
             await session.refresh(instance)
-            return instance
+            return instance  # type: ignore[no-any-return]
 
     async def delete(self, id: Any) -> bool:
         """Delete a row by primary key. Returns True if a row was deleted."""
@@ -177,4 +189,4 @@ class BaseRepository(Generic[T]):
             )
             result = await session.execute(stmt)
             await session.commit()
-            return result.rowcount > 0
+            return result.rowcount > 0  # type: ignore[no-any-return]

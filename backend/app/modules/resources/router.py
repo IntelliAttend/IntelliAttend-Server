@@ -32,7 +32,7 @@ async def _resolve_institution(faculty_id: str) -> str:
         result = await session.execute(stmt)
         inst = result.scalar_one_or_none()
         if inst:
-            return inst
+            return inst  # type: ignore[no-any-return]
         stmt = select(User.institution_id).where(User.firebase_uid == faculty_id)
         result = await session.execute(stmt)
         inst = result.scalar_one_or_none()
@@ -52,7 +52,7 @@ async def _resolve_institution_for_admin(uid: str) -> str:
         result = await session.execute(stmt)
         inst = result.scalar_one_or_none()
         if inst:
-            return inst
+            return inst  # type: ignore[no-any-return]
         stmt = select(User.institution_id).where(User.id == uid)
         result = await session.execute(stmt)
         inst = result.scalar_one_or_none()

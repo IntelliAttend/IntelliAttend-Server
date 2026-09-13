@@ -14,7 +14,7 @@ logger = logging.getLogger(__name__)
 redis_client: redis.Redis | None = None
 
 
-async def init_redis():
+async def init_redis() -> redis.Redis | None:
     """Initialize Redis client"""
     global redis_client
     if not settings.REDIS_ENABLED:

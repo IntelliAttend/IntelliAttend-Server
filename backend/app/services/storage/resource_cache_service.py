@@ -2,6 +2,7 @@ import json
 import logging
 from datetime import UTC
 from datetime import date as DateType
+from typing import Any
 
 from app.core import redis as redis_core
 from app.core.config import settings
@@ -23,7 +24,10 @@ async def get_cached_resources(target_date: DateType) -> list[dict] | None:
         data = await redis_core.redis_client.get(_key(target_date.isoformat()))
         if data is None:
             return None
-        return json.loads(data) if isinstance(data, str) else json.loads(data.decode())
+        result: list[dict[str, Any]] = (
+            json.loads(data) if isinstance(data, str) else json.loads(data.decode())
+        )
+        return result
     except Exception as e:
         logger.warning("Failed to read resource cache for %s: %s", target_date, e)
         return None
@@ -61,11 +65,14 @@ async def invalidate_resource_cache(target_date: DateType | None = None) -> None
 
 async def get_day_resource_ids(target_date: DateType) -> list[str]:
     key = f"resources:day:{target_date.isoformat()}"
-    if not redis_core.redis_client:
+    r = redis_core.redis_client
+    if not r:
         return []
     try:
-        ids = await redis_core.redis_client.smembers(key)
-        return list(ids) if ids else []
+        raw_ids = await r.smembers(key)
+        ids: set[str | bytes] = raw_ids if isinstance(raw_ids, set) else set(raw_ids)
+        return [m.decode() if isinstance(m, bytes) else m for m in ids]
     except Exception as e:
         logger.warning("Failed to get day resource IDs: %s", e)
+        return []
         return []

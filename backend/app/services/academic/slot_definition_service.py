@@ -66,7 +66,7 @@ class SlotDefinitionService:
             try:
                 cached = await redis_client.get(cache_key)
                 if cached:
-                    parsed = json.loads(cached)
+                    parsed: dict[str, Any] = json.loads(cached)
                     logger.debug("Slot definitions cache HIT for %s", inst)
                     return parsed
             except Exception as e:
@@ -94,16 +94,18 @@ class SlotDefinitionService:
 
             slots_list = []
             for sd in rows:
-                slots_list.append({
-                    "id": sd.id,
-                    "period_number": sd.period_number,
-                    "period_name": sd.period_name,
-                    "start": _time_to_str(sd.start_time),
-                    "end": _time_to_str(sd.end_time),
-                    "is_break": sd.is_break,
-                    "slot_type": sd.slot_type,
-                    "sort_order": sd.sort_order,
-                })
+                slots_list.append(
+                    {
+                        "id": sd.id,
+                        "period_number": sd.period_number,
+                        "period_name": sd.period_name,
+                        "start": _time_to_str(sd.start_time),
+                        "end": _time_to_str(sd.end_time),
+                        "is_break": sd.is_break,
+                        "slot_type": sd.slot_type,
+                        "sort_order": sd.sort_order,
+                    }
+                )
 
             # Compute settings from slot definitions
             lecture_duration = 50  # default
@@ -271,14 +273,16 @@ class SlotDefinitionService:
         Returns:
             The slot dict or None.
         """
-        slots = definitions.get("slots", [])
+        slots: list[dict[str, Any]] = definitions.get("slots", [])
         for s in slots:
             if s.get("id") == slot_id:
-                return s
+                return dict(s)
         return None
 
     @staticmethod
-    def resolve_slot_by_period(period_number: int, definitions: dict[str, Any]) -> dict[str, Any] | None:
+    def resolve_slot_by_period(
+        period_number: int, definitions: dict[str, Any]
+    ) -> dict[str, Any] | None:
         """Find a single slot definition by its period number.
 
         Args:
@@ -288,10 +292,10 @@ class SlotDefinitionService:
         Returns:
             The slot dict or None.
         """
-        slots = definitions.get("slots", [])
+        slots: list[dict[str, Any]] = definitions.get("slots", [])
         for s in slots:
             if s.get("period_number") == period_number:
-                return s
+                return dict(s)
         return None
 
     @staticmethod

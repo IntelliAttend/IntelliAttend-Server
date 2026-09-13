@@ -48,7 +48,7 @@ async def resolve_student_email(student_id: str) -> str:
 
         repo = UserRepository()
         user = await repo.get_by_id(student_id)
-        email = (user.get("email") or student_id) if user else student_id
+        email = (getattr(user, "email", None) or student_id) if user else student_id
         _EMAIL_CACHE[student_id] = email
         return email
     except Exception:
@@ -122,7 +122,7 @@ async def build_live_count_update_payload(session_id: str) -> dict[str, Any]:
                     present_raw.decode() if isinstance(present_raw, bytes) else present_raw
                 )
 
-            expected_raw = await redis_client.hget(f"session:{session_id}", "expected_count")
+            expected_raw = await redis_client.hget(f"session:{session_id}", "expected_count")  # type: ignore
             if expected_raw:
                 total = int(
                     expected_raw.decode() if isinstance(expected_raw, bytes) else expected_raw

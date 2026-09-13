@@ -25,6 +25,7 @@ Access Matrix:
 import json
 import logging
 from datetime import UTC, datetime
+from typing import cast
 from uuid import uuid4
 
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
@@ -231,13 +232,11 @@ async def unified_websocket(websocket: WebSocket):
         manager.join_room(websocket, f"section:{section_id}")
         manager.join_room(websocket, f"user:{user_id}")
         logger.info("WS JOINED ROOM: student=%s room=section:%s", user_id, section_id)
-        await _send_current_session_state(websocket, section_id)
-
-    elif role == "faculty":
+        await _send_current_session_state(websocket, str(section_id))
         manager.join_room(websocket, f"faculty:{faculty_id}")
         logger.info("WS JOINED ROOM: faculty=%s room=faculty:%s", faculty_id, faculty_id)
 
-        session_id = query_session_id or await _resolve_faculty_session(faculty_id)
+        session_id = query_session_id or await _resolve_faculty_session(str(faculty_id))
         if session_id:
             manager.join_room(websocket, f"attendance:{session_id}")
             logger.info("WS JOINED ROOM: faculty=%s room=attendance:%s", faculty_id, session_id)
@@ -323,7 +322,7 @@ async def unified_websocket(websocket: WebSocket):
                     result = await service.mark_manual(
                         session_id=query_session_id or message.get("session_id", ""),
                         student_id=student_id,
-                        faculty_id=faculty_id,
+                        faculty_id=str(faculty_id),
                         faculty_email=faculty_email,
                     )
                     await websocket.send_json(
@@ -347,7 +346,7 @@ async def unified_websocket(websocket: WebSocket):
 
             elif msg_type == "state_request" and role == "student":
                 logger.debug("WS: state_request from student %s", user_id)
-                await _send_current_session_state(websocket, section_id)
+                await _send_current_session_state(websocket, str(section_id))
 
             elif msg_type == "attendance_submit" and role in ("board", "smartboard", "faculty"):
                 sess_id = query_session_id or message.get("session_id")
@@ -387,10 +386,12 @@ async def _resolve_faculty_session(faculty_id: str) -> str | None:
         from app.core.redis import redis_client
 
         if redis_client:
-            active_ids = await redis_client.smembers("active_sessions:ids")
+            active_ids = cast(set[bytes], await redis_client.smembers("active_sessions:ids"))  # type: ignore
             for sid in active_ids:
                 sid_str = sid.decode() if isinstance(sid, bytes) else sid
-                session_data = await redis_client.hgetall(f"session:{sid_str}")
+                session_data = cast(
+                    dict[bytes, bytes], await redis_client.hgetall(f"session:{sid_str}")
+                )  # type: ignore
                 if session_data:
                     raw = session_data.get(b"faculty_id") or session_data.get("faculty_id")
                     if raw:
@@ -500,7 +501,9 @@ async def _send_faculty_sync(websocket: WebSocket, session_id: str) -> None:
         logger.warning("Faculty sync failed for session %s: %s", session_id, e)
 
 
-async def _send_board_sync(websocket: WebSocket, session_id: str, board_id: str | None = None) -> None:
+async def _send_board_sync(
+    websocket: WebSocket, session_id: str, board_id: str | None = None
+) -> None:
     """Send full state sync to a SmartBoard client."""
     try:
         from sqlalchemy import select
@@ -622,7 +625,12 @@ async def board_websocket(websocket: WebSocket, board_id: str):
         if effective_board_id and effective_board_id != board_id:
             await websocket.accept()
             await websocket.close(code=1008, reason="Board ID mismatch")
-            logger.warning("BOARD WS AUTH FAILED: board=%s ticket_board_id=%s user_id=%s mismatch", board_id, ticket_board_id, user_id)
+            logger.warning(
+                "BOARD WS AUTH FAILED: board=%s ticket_board_id=%s user_id=%s mismatch",
+                board_id,
+                ticket_board_id,
+                user_id,
+            )
             return
 
         logger.info("BOARD WS AUTH OK: board=%s user=%s role=%s", board_id, user_id, role)
@@ -637,7 +645,12 @@ async def board_websocket(websocket: WebSocket, board_id: str):
         presence_key = f"presence:board:{board_id}"
         try:
             presence_data = json.dumps(
-                {"board_id": board_id, "session_id": session_id or "", "role": role, "token": _presence_token}
+                {
+                    "board_id": board_id,
+                    "session_id": session_id or "",
+                    "role": role,
+                    "token": _presence_token,
+                }
             )
             await ws_redis.setex(presence_key, 300, presence_data)
         except Exception as e:
@@ -757,7 +770,9 @@ async def board_websocket(websocket: WebSocket, board_id: str):
             try:
                 raw_presence = await ws_redis.get(presence_key)
                 if raw_presence:
-                    pdata = json.loads(raw_presence.decode() if isinstance(raw_presence, bytes) else raw_presence)
+                    pdata = json.loads(
+                        raw_presence.decode() if isinstance(raw_presence, bytes) else raw_presence
+                    )
                     if pdata.get("token") == _presence_token:
                         await ws_redis.delete(presence_key)
             except Exception:
@@ -990,7 +1005,9 @@ async def _handle_attendance_tap(
             from app.repositories.user_repository import UserRepository
 
             user = await UserRepository().get_by_id(student_id)
-            resolved_name = user.name if hasattr(user, "name") and user.name else student_id
+            resolved_name = (
+                user.name if user and hasattr(user, "name") and user.name else student_id
+            )
         except Exception:
             resolved_name = student_id
 

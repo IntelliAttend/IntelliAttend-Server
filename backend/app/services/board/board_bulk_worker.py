@@ -57,7 +57,7 @@ class BoardBulkWorker:
             "retry_count": 0,
         }
 
-        await redis_client.rpush(_QUEUE_KEY, json.dumps(payload, default=str))
+        await redis_client.rpush(_QUEUE_KEY, json.dumps(payload, default=str))  # type: ignore
         logger.info(
             "Enqueued bulk attendance: session=%s present=%d absent=%d",
             session_id,
@@ -79,7 +79,7 @@ class BoardBulkWorker:
                     await asyncio.sleep(10)
                     continue
 
-                result = await redis.blpop(_QUEUE_KEY, timeout=5)
+                result = await redis.blpop(_QUEUE_KEY, timeout=5)  # type: ignore
                 if result is None:
                     continue
 
@@ -161,7 +161,7 @@ class BoardBulkWorker:
             from app.core.redis import redis_client
 
             if redis_client:
-                await redis_client.rpush(_QUEUE_KEY, json.dumps(payload, default=str))
+                await redis_client.rpush(_QUEUE_KEY, json.dumps(payload, default=str))  # type: ignore
                 logger.info(
                     "Re-queued bulk attendance (attempt %d): session=%s",
                     retry_count,

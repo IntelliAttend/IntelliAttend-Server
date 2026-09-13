@@ -24,7 +24,7 @@ _session_cache = TTLCache(maxsize=100, ttl=60)
 class SessionService:
     """Handle session management using repositories"""
 
-    def __init__(self, session_repo: SessionRepository = None):
+    def __init__(self, session_repo: SessionRepository | None = None):
         self.session_repo = session_repo or SessionRepository()
 
     async def transition(self, session_id: str, target: str) -> dict:
@@ -270,7 +270,7 @@ class SessionService:
             "seconds_remaining": settings.OTP_EXPIRY_SECONDS,
         }
 
-    async def get_active_session_by_room(self, room_id: str, device_hash: str = None):
+    async def get_active_session_by_room(self, room_id: str, device_hash: str | None = None):
         """
         REACTIVE Recovery Flow: Find an active session for a specific classroom.
         Verifies hardware binding if device_hash is provided (v5.0).
@@ -329,8 +329,8 @@ class SessionService:
         self,
         faculty_id: str,
         course_id: str,
-        slot_id: str = None,
-        device_id: str = None,
+        slot_id: str | None = None,
+        device_id: str | None = None,
         biometric_verified: bool = False,
     ):
         """
@@ -479,9 +479,10 @@ class SessionService:
         try:
             expected_count = 0
             if section_id:
-                from app.services.academic.student_service import StudentService
+                from app.repositories.user_repository import StudentRepository
 
-                students = await StudentService.get_students_by_section(section_id)
+                student_repo = StudentRepository()
+                students = await student_repo.get_students_by_section(section_id)
                 expected_count = len(students)
                 logger.info("Section %s has %d expected students.", section_id, expected_count)
 
@@ -537,16 +538,21 @@ class SessionService:
         the session metadata dynamically from the Timetable & Overrides.
         """
         if session_id in _session_cache:
-            return _session_cache[session_id]
+            cached: dict[str, Any] = _session_cache[session_id]
+            return cached
 
-        session = await self.session_repo.get_by_id(session_id)
+        orm_session = await self.session_repo.get_by_id(session_id)
 
         # If session doesn't exist, it might be an Offline Ignition (session_id = slot_id)
-        if not session and date_str:
-            session = await self._resolve_offline_snapshot(session_id, date_str)
+        if not orm_session and date_str:
+            return await self._resolve_offline_snapshot(session_id, date_str)
 
-        if not session:
+        if not orm_session:
             return None
+
+        session: dict[str, Any] = {
+            c.key: getattr(orm_session, c.key) for c in orm_session.__table__.columns
+        }
 
         # Aggregate sharded count
         total_present = await self.session_repo.get_total_present_count(session["id"])
@@ -628,7 +634,7 @@ class SessionService:
         return result
 
     async def update_session_status(
-        self, session_id: str, status: str, device_info: dict | None = None
+        self, session_id: str, new_status: str, device_info: dict | None = None
     ):
         """Update session status (active/paused/ended)"""
         from app.services.active_sessions_service import ActiveSessionsService
@@ -637,13 +643,13 @@ class SessionService:
         if not session:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Session not found")
 
-        if status not in ("active", "paused", "ended"):
+        if new_status not in ("active", "paused", "ended"):
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                detail=f"Invalid status: {status}. Must be active, paused, or ended.",
+                detail=f"Invalid status: {new_status}. Must be active, paused, or ended.",
             )
 
-        target = SessionStatus.ACTIVE if status == "active" else SessionStatus.CLOSED
+        target = SessionStatus.ACTIVE if new_status == "active" else SessionStatus.CLOSED
         result = await self.transition(session_id, target)
 
         if target == SessionStatus.CLOSED:
@@ -802,7 +808,7 @@ class SessionService:
                         "message": "Student record not found by roll number",
                     },
                 )
-            student_section = student.get("section_id")
+            student_section = getattr(student, "section_id", None)
 
         if session_section and student_section and session_section != student_section:
             logger.warning(

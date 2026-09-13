@@ -402,7 +402,7 @@ class TimetableAssignmentService:
 
         if redis_client:
             try:
-                cached = await redis_client.smembers("distinct:faculty_ids")
+                cached = await redis_client.smembers("distinct:faculty_ids")  # type: ignore[misc]
                 if cached:
                     return list(cached)
             except Exception as e:
@@ -432,7 +432,7 @@ class TimetableAssignmentService:
 
         if redis_client:
             try:
-                cached = await redis_client.smembers("distinct:section_ids")
+                cached = await redis_client.smembers("distinct:section_ids")  # type: ignore[misc]
                 if cached:
                     return list(cached)
             except Exception as e:
@@ -459,7 +459,7 @@ class TimetableAssignmentService:
 
         if redis_client:
             try:
-                cached = await redis_client.smembers("distinct:classroom_ids")
+                cached = await redis_client.smembers("distinct:classroom_ids")  # type: ignore[misc]
                 if cached:
                     return list(cached)
             except Exception as e:

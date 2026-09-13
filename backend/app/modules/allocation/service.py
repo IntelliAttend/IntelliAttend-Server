@@ -116,7 +116,7 @@ class AllocationService:
                 return None
 
             faculty_map, course_map, section_map, reg_map = await _resolve_related(session, [alloc])
-            return _serialize_allocation(alloc, faculty_map, course_map, section_map, reg_map)
+            return _serialize_allocation(alloc, faculty_map, course_map, section_map, reg_map)  # type: ignore[no-any-return]
 
     @staticmethod
     async def create_allocation(data: dict) -> dict:
@@ -156,7 +156,7 @@ class AllocationService:
             await session.refresh(alloc)
 
             faculty_map, course_map, section_map, reg_map = await _resolve_related(session, [alloc])
-            return _serialize_allocation(alloc, faculty_map, course_map, section_map, reg_map)
+            return _serialize_allocation(alloc, faculty_map, course_map, section_map, reg_map)  # type: ignore[no-any-return]
 
     @staticmethod
     async def bulk_create_allocations(data: dict) -> list[dict]:
@@ -199,7 +199,7 @@ class AllocationService:
             await session.refresh(alloc)
 
             faculty_map, course_map, section_map, reg_map = await _resolve_related(session, [alloc])
-            return _serialize_allocation(alloc, faculty_map, course_map, section_map, reg_map)
+            return _serialize_allocation(alloc, faculty_map, course_map, section_map, reg_map)  # type: ignore[no-any-return]
 
     @staticmethod
     async def delete_allocation(allocation_id: str) -> bool:

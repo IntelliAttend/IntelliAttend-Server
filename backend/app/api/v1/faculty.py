@@ -499,9 +499,7 @@ async def get_faculty_pin(
     if not (settings.OPENWA_ENABLED and settings.PIN_WHATSAPP_ENABLED):
         whatsapp_delivery = "disabled"
     else:
-        background_tasks.add_task(
-            send_faculty_pin, faculty_id, result["pin"], result["expires_at"]
-        )
+        background_tasks.add_task(send_faculty_pin, faculty_id, result["pin"], result["expires_at"])
 
     return {
         "has_pin": True,
@@ -532,9 +530,7 @@ async def regenerate_faculty_pin(
     if not (settings.OPENWA_ENABLED and settings.PIN_WHATSAPP_ENABLED):
         whatsapp_delivery = "disabled"
     else:
-        background_tasks.add_task(
-            send_faculty_pin, faculty_id, result["pin"], result["expires_at"]
-        )
+        background_tasks.add_task(send_faculty_pin, faculty_id, result["pin"], result["expires_at"])
 
     return {
         "has_pin": True,

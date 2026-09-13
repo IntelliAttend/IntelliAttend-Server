@@ -29,7 +29,9 @@ class ConnectionManager:
         # Track all active sockets for health monitoring
         self.active_sockets: set[WebSocket] = set()
 
-    async def connect(self, websocket: WebSocket, room_id: str = None, global_channel: str = None):
+    async def connect(
+        self, websocket: WebSocket, room_id: str | None = None, global_channel: str | None = None
+    ):
         """
         Connect and subscribe a client to a specific room or global channel.
         """

@@ -4,7 +4,7 @@ Attendance Repository - Handles all attendance-related database operations
 
 import logging
 from datetime import UTC
-from typing import Any
+from typing import Any, cast
 
 from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
@@ -22,7 +22,7 @@ class AttendanceRepository(BaseRepository[AttendanceRecord]):
 
     async def get_student_attendance_for_session(
         self, student_id: str, session_id: str
-    ) -> dict[str, Any] | None:
+    ) -> AttendanceRecord | None:
         """
         Check if student already marked attendance for session
 
@@ -33,9 +33,9 @@ class AttendanceRepository(BaseRepository[AttendanceRecord]):
         Returns:
             Attendance record or None
         """
-        return await self.find_one({"student_id": student_id, "session_id": session_id})
+        return await self.find_one(student_id=student_id, session_id=session_id)
 
-    async def get_session_attendance_list(self, session_id: str) -> list[dict[str, Any]]:
+    async def get_session_attendance_list(self, session_id: str) -> list[AttendanceRecord]:
         """
         Get all attendance records for a session
 
@@ -51,7 +51,7 @@ class AttendanceRepository(BaseRepository[AttendanceRecord]):
 
     async def get_student_attendance_history(
         self, student_id: str, limit: int | None = 100
-    ) -> list[dict[str, Any]]:
+    ) -> list[AttendanceRecord]:
         """
         Get attendance history for a student
 
@@ -136,4 +136,4 @@ class AttendanceRepository(BaseRepository[AttendanceRecord]):
                 )
             )
             record = existing.scalar_one_or_none()
-            return record.id if record else None
+            return cast(int, record.id) if record else None

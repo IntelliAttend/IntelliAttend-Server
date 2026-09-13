@@ -39,10 +39,19 @@ class UserRole:
     # Operational roles (watchman, infra admin)
     OPERATIONAL_SCOPED = frozenset({WATCHMAN, INFRASTRUCTURE_ADMIN})
 
-    ALL_ROLES = frozenset({
-        STUDENT, FACULTY, HOD, PRINCIPAL, ADMIN, SUPER_ADMIN,
-        WATCHMAN, INFRASTRUCTURE_ADMIN, BOARD,
-    })
+    ALL_ROLES = frozenset(
+        {
+            STUDENT,
+            FACULTY,
+            HOD,
+            PRINCIPAL,
+            ADMIN,
+            SUPER_ADMIN,
+            WATCHMAN,
+            INFRASTRUCTURE_ADMIN,
+            BOARD,
+        }
+    )
 
 
 # Account status

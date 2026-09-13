@@ -44,11 +44,14 @@ class SlotDefinition(Base):
 
     __table_args__ = (
         UniqueConstraint(
-            "institution_id", "period_number",
+            "institution_id",
+            "period_number",
             name="uq_slot_definitions_inst_period",
         ),
         UniqueConstraint(
-            "institution_id", "start_time", "end_time",
+            "institution_id",
+            "start_time",
+            "end_time",
             name="uq_slot_definitions_inst_time",
         ),
         CheckConstraint(

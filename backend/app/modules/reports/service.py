@@ -522,7 +522,7 @@ class ReportsService:
                 student_sessions[row.student_id][row.session_id] = row.status
 
             # Find streaks
-            streaks = []
+            streaks: list[dict[str, Any]] = []
             for student_id, session_map in student_sessions.items():
                 max_streak = 0
                 current_streak = 0
@@ -545,9 +545,9 @@ class ReportsService:
 
             streaks.sort(key=lambda x: x["max_streak"], reverse=True)
 
-        directory = await _student_directory(session, [s["student_id"] for s in streaks])
+        directory = await _student_directory(session, [str(s["student_id"]) for s in streaks])
         for s in streaks:
-            info = directory.get(s["student_id"], {})
+            info = directory.get(str(s["student_id"]), {})
             s.update(
                 {
                     "name": info.get("name"),

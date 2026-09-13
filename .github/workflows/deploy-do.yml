@@ -106,6 +106,31 @@ jobs:
             ./ ${{ env.DO_USER }}@${{ env.DO_HOST }}:/opt/intelliattend/
           echo "Code synced to server via rsync"
 
+      - name: Fix serviceAccountKey.json (must be a file, not directory)
+        run: |
+          ssh $SSH_OPTS ${{ env.DO_USER }}@${{ env.DO_HOST }} << 'FIXKEY'
+            KEY_PATH="/opt/intelliattend/backend/serviceAccountKey.json"
+            if [ -d "$KEY_PATH" ]; then
+              echo "WARNING: serviceAccountKey.json is a directory — removing"
+              rm -rf "$KEY_PATH"
+            fi
+            if [ ! -f "$KEY_PATH" ]; then
+              echo "serviceAccountKey.json missing — will be written from secret in next step"
+            else
+              echo "OK: serviceAccountKey.json is a file ($(wc -c < "$KEY_PATH") bytes)"
+            fi
+          FIXKEY
+
+      - name: Write service account key from secret
+        env:
+          SERVICE_ACCOUNT_KEY: ${{ secrets.SERVICE_ACCOUNT_KEY }}
+        run: |
+          # Remove directory if it exists, then write file atomically
+          ssh $SSH_OPTS ${{ env.DO_USER }}@${{ env.DO_HOST }} "rm -rf /opt/intelliattend/backend/serviceAccountKey.json"
+          echo "$SERVICE_ACCOUNT_KEY" | ssh $SSH_OPTS ${{ env.DO_USER }}@${{ env.DO_HOST }} "cat > /opt/intelliattend/backend/serviceAccountKey.json"
+          # Verify it's a file
+          ssh $SSH_OPTS ${{ env.DO_USER }}@${{ env.DO_HOST }} "ls -la /opt/intelliattend/backend/serviceAccountKey.json"
+
       - name: Write environment variables
         run: |
           ssh $SSH_OPTS ${{ env.DO_USER }}@${{ env.DO_HOST }} << 'ENVUPDATE'
@@ -148,6 +173,10 @@ jobs:
         run: |
           ssh $SSH_OPTS ${{ env.DO_USER }}@${{ env.DO_HOST }} "chmod 600 /opt/intelliattend/backend/.env"
 
+      - name: Fix DATABASE_URL for Docker networking
+        run: |
+          ssh $SSH_OPTS ${{ env.DO_USER }}@${{ env.DO_HOST }} "sed -i 's|@localhost:|@host.docker.internal:|g' /opt/intelliattend/backend/.env && echo 'DATABASE_URL fixed: localhost -> host.docker.internal'"
+
       - name: Build new image
         run: |
           ssh $SSH_OPTS ${{ env.DO_USER }}@${{ env.DO_HOST }} << 'BUILD'
@@ -166,8 +195,12 @@ jobs:
             export COMPOSE_PROJECT_NAME=intelliattend-prod
             export COMPOSE_FILE=docker-compose.prod.yml
 
+            # Force-stop old container by name (may have been started outside compose)
+            docker stop intelliattend-api-prod 2>/dev/null || true
+            docker rm intelliattend-api-prod 2>/dev/null || true
+
             # docker compose up -d --wait:
-            #   - Replaces the old container atomically (stops old, starts new)
+            #   - Starts a fresh container from the newly built image
             #   - --wait blocks until the container passes its HEALTHCHECK
             #   - --wait-timeout 180: give up after 180 seconds
             #   - Exits 0 if healthy, non-zero if not
@@ -175,6 +208,14 @@ jobs:
 
             echo "Container healthy and serving traffic"
           DEPLOYAPI
+
+      - name: Ensure admin Firebase user exists with correct password
+        run: |
+          ssh $SSH_OPTS ${{ env.DO_USER }}@${{ env.DO_HOST }} << 'ENSUREADMIN'
+            cd /opt/intelliattend/backend
+            # Run ensure_admin.py inside the container to sync Firebase Auth user
+            docker exec intelliattend-api-prod python scripts/ensure_admin.py 2>&1 || echo "ensure_admin failed (non-fatal)"
+          ENSUREADMIN
 
       - name: Verify deployment
         run: |

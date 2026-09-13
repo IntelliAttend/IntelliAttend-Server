@@ -124,7 +124,7 @@ class ScopeBuilder:
             # board: scoped to its room
             return ScopeFilter(
                 institution_id=ctx.institution_id,
-                room_id=ctx.uid,  # board's uid maps to room
+                room_id=ctx.room_id,  # actual room from BoardProfile
             )
 
         if ctx.role == UserRole.WATCHMAN:
@@ -142,7 +142,7 @@ class ScopeBuilder:
     def apply_to_query(
         query: Select,
         ctx: AuthContext,
-        model: type,
+        model: type[Any],
     ) -> Select:
         """Inject WHERE clauses into a SQLAlchemy select query based on user scope.
 
@@ -379,9 +379,7 @@ async def _build_auth_context(user: Any, decoded: dict) -> AuthContext:
                 ctx.department_id = fp.department_id
 
             result = await session.execute(
-                select(FacultyAllocation.section_id).where(
-                    FacultyAllocation.faculty_id == user.id
-                )
+                select(FacultyAllocation.section_id).where(FacultyAllocation.faculty_id == user.id)
             )
             ctx.assigned_class_ids = [row[0] for row in result.all()]
 

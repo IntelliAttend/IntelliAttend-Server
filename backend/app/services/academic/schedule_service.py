@@ -37,7 +37,7 @@ class ScheduleService:
             return "upcoming"
 
     @staticmethod
-    def _can_start_session(slot_start: str, current_time: str, config: dict = None) -> bool:
+    def _can_start_session(slot_start: str, current_time: str, config: dict | None = None) -> bool:
         """Check if session can be started (using institutional timing buffers)"""
         start_hour, start_min = map(int, slot_start.split(":"))
         current_hour, current_min = map(int, current_time.split(":"))
@@ -59,7 +59,7 @@ class ScheduleService:
         raise NotImplementedError("PostgreSQL migration pending")
 
     @staticmethod
-    async def get_faculty_schedule(faculty_id: str, date: str = None):
+    async def get_faculty_schedule(faculty_id: str, date: str | None = None):
         """
         Get faculty schedule for a specific date with Dynamic Overrides and Configurable Windows.
         Queries timetable_slots directly from PostgreSQL.
@@ -401,9 +401,9 @@ async def _build_weekly_from_raw(raw: list[dict[str, Any]]) -> list[dict[str, An
         day = s.get("day_of_week") or s.get("day", "")
         if day not in grouped:
             continue
-        sub = lookup.get(s.get("subject_id", ""), {})
-        sec = lookup.get(s.get("section_id", ""), {})
-        cls_room = lookup.get(s.get("classroom_id", ""), {})
+        sub = lookup.get(s.get("subject_id", ""), {})  # type: ignore[arg-type]
+        sec = lookup.get(s.get("section_id", ""), {})  # type: ignore[arg-type]
+        cls_room = lookup.get(s.get("classroom_id", ""), {})  # type: ignore[arg-type]
         grouped[day].append(
             {
                 "slot_id": s.get("id") or s.get("slot_id", ""),

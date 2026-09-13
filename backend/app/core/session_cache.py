@@ -16,6 +16,9 @@ import asyncio
 import json
 import logging
 import time
+from typing import Any
+
+import redis.asyncio as aioredis
 
 logger = logging.getLogger(__name__)
 
@@ -29,7 +32,7 @@ _invalidator_task: asyncio.Task | None = None
 
 async def get_session_hset(
     session_id: str,
-    redis: object | None = None,
+    redis: aioredis.Redis | None = None,
 ) -> dict[str, str] | None:
     """Fetch session:{id} HSET via L1 → L2 (Redis), never Firestore.
 

@@ -3,7 +3,7 @@ User Repository — PostgreSQL queries for user identity + profile lookups.
 """
 
 import logging
-from typing import Any
+from typing import Any, cast
 
 from sqlalchemy import or_, select
 
@@ -31,7 +31,7 @@ class UserRepository(BaseRepository[User]):
 
             stmt = select(User).where(func.lower(User.email) == email.strip().lower()).limit(1)
             result = await session.execute(stmt)
-            return result.scalar_one_or_none()
+            return cast(User | None, result.scalar_one_or_none())
 
     async def get_user_by_roll_number(self, roll_number: str) -> User | None:
         """Lookup by roll number via student_profiles join (case-insensitive)."""
@@ -45,7 +45,7 @@ class UserRepository(BaseRepository[User]):
                 .limit(1)
             )
             result = await session.execute(stmt)
-            return result.scalar_one_or_none()
+            return cast(User | None, result.scalar_one_or_none())
 
     async def get_user_with_profile(self, user_id: str) -> dict[str, Any] | None:
         """Fetch a user + their role-specific profile as a flat dict."""
@@ -135,8 +135,8 @@ class StudentRepository(BaseRepository[StudentProfile]):
                 StudentProfile.roll_number == roll_number.strip().upper()
             )
             result = await session.execute(stmt)
-            return result.scalar_one_or_none()
+            return result.scalar_one_or_none()  # type: ignore[no-any-return]
 
     async def get_students_by_section(self, section_id: str) -> list[StudentProfile]:
         """Get all students in a section."""
-        return await self.find_many(section_id=section_id)
+        return await self.find_many(filters={"section_id": section_id})

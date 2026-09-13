@@ -20,14 +20,10 @@ class TargetConfig(BaseModel):
 
 
 class ScheduleConfig(BaseModel):
-    recurrence: str = Field(
-        ..., description="daily | weekdays | weekly | custom"
-    )
+    recurrence: str = Field(..., description="daily | weekdays | weekly | custom")
     start_time: str = Field(..., description="HH:MM start time")
     end_time: str = Field(..., description="HH:MM end time")
-    days_of_week: list[int] | None = Field(
-        None, description="0=Mon..6=Sun, null=all days"
-    )
+    days_of_week: list[int] | None = Field(None, description="0=Mon..6=Sun, null=all days")
     start_date: str | None = Field(None, description="YYYY-MM-DD")
     end_date: str | None = Field(None, description="YYYY-MM-DD")
 

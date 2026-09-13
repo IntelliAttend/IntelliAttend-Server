@@ -17,13 +17,16 @@ pwd_context = CryptContext(schemes=["pbkdf2_sha256"], deprecated="auto")
 router = APIRouter()
 
 
+from typing import Any
+
+
 def _dev_only():
     if settings.ENVIRONMENT != "development":
         raise HTTPException(status_code=404, detail="Not found")
 
 
 async def _fetch_user_state(email: str) -> dict:
-    state = {"email": email}
+    state: dict[str, Any] = {"email": email}
     try:
         from firebase_admin import auth as firebase_auth
 

@@ -711,7 +711,7 @@ class IgnitionService:
                 # Guard: verify current state can transition to ACTIVE.
                 # If already ACTIVE (e.g. stale key from a prior crash with the same
                 # deterministic session_id), skip and freshen metadata below.
-                current_status_raw = await _r.hget(f"session:{session_id}", "status")
+                current_status_raw = await _r.hget(f"session:{session_id}", "status")  # type: ignore
                 if current_status_raw:
                     current_status = (
                         current_status_raw.decode()
@@ -721,7 +721,7 @@ class IgnitionService:
                     if current_status != SessionStatus.ACTIVE:
                         SessionStatus.assert_can_transition(current_status, SessionStatus.ACTIVE)
 
-                await _r.hset(
+                await _r.hset(  # type: ignore
                     f"session:{session_id}",
                     mapping={
                         "status": SessionStatus.ACTIVE,
@@ -768,7 +768,7 @@ class IgnitionService:
             from app.core.redis import redis_client as _r
 
             if _r:
-                await _r.hset(f"session:{session_id}", "status", SessionStatus.ACTIVE)
+                await _r.hset(f"session:{session_id}", "status", SessionStatus.ACTIVE)  # type: ignore
         except Exception as e:
             logger.warning("Failed to set status=active in Redis: %s", e)
 
@@ -780,18 +780,20 @@ class IgnitionService:
                 from app.core.redis import redis_client as _r
 
                 if _r:
-                    await _r.hset(f"session:{session_id}", "hardware_id", hw_id)
+                    await _r.hset(f"session:{session_id}", "hardware_id", hw_id)  # type: ignore
                     await _r.set(
                         f"board:session:{board_id}",
-                        json.dumps({
-                            "session_id": session_id,
-                            "status": SessionStatus.ACTIVE,
-                            "section_id": section_id,
-                            "course_code": subject_id,
-                            "faculty_id": faculty_id,
-                            "room_id": classroom_id,
-                            "slot_id": auth_payload.get("slot_id"),
-                        }),
+                        json.dumps(
+                            {
+                                "session_id": session_id,
+                                "status": SessionStatus.ACTIVE,
+                                "section_id": section_id,
+                                "course_code": subject_id,
+                                "faculty_id": faculty_id,
+                                "room_id": classroom_id,
+                                "slot_id": auth_payload.get("slot_id"),
+                            }
+                        ),
                         ex=7200,
                     )
 
@@ -994,7 +996,7 @@ async def _mark_faculty_present(
         from app.core.redis import redis_client as _r
 
         if _r:
-            await _r.hset(
+            await _r.hset(  # type: ignore
                 f"session:{session_id}",
                 "faculty_present_at",
                 __import__("datetime").datetime.now(UTC).isoformat(),
@@ -1137,7 +1139,7 @@ async def _hydrate_critical_redis(
 
     try:
         key = f"session:{session_id}"
-        await redis_core.redis_client.hset(
+        await redis_core.redis_client.hset(  # type: ignore
             key,
             mapping={"hardware_id": hardware_id},
         )
@@ -1175,7 +1177,7 @@ async def _hydrate_thundering_bird(
 
     try:
         key = f"session:{session_id}"
-        await redis_core.redis_client.hset(
+        await redis_core.redis_client.hset(  # type: ignore
             key,
             mapping={
                 "hardware_id": hardware_id,

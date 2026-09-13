@@ -38,7 +38,7 @@ async def get_authenticated_user(
 
     cached = auth_cache.get(id_token)
     if cached:
-        return cached
+        return cached  # type: ignore[no-any-return]
 
     try:
         decoded = firebase_auth.verify_id_token(id_token)
@@ -156,7 +156,13 @@ async def get_active_user(
 ) -> UserProfile:
     """Level 2: Inherits Level 1 + auth_status must be 'active', not soft-deleted, not disabled."""
     import logging as _dbg
-    _dbg.getLogger("deps.debug").warning("get_active_user: uid=%s role=%s status=%s", current_user.id, current_user.role, current_user.auth_status)
+
+    _dbg.getLogger("deps.debug").warning(
+        "get_active_user: uid=%s role=%s status=%s",
+        current_user.id,
+        current_user.role,
+        current_user.auth_status,
+    )
     if current_user.auth_status != "active":
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,

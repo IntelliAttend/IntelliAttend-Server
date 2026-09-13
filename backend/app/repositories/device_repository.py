@@ -28,7 +28,7 @@ class DeviceRepository(BaseRepository[Device]):
                 .limit(1)
             )
             result = await session.execute(stmt)
-            return result.scalar_one_or_none()
+            return result.scalar_one_or_none()  # type: ignore[no-any-return]
 
     async def get_by_user_and_fingerprint(self, user_id: str, fingerprint: str) -> Device | None:
         """Find a device by user ID and fingerprint hash."""
@@ -41,7 +41,7 @@ class DeviceRepository(BaseRepository[Device]):
                 .limit(1)
             )
             result = await session.execute(stmt)
-            return result.scalar_one_or_none()
+            return result.scalar_one_or_none()  # type: ignore[no-any-return]
 
     async def get_by_user_id(self, user_id: str) -> Device | None:
         """Get the user's single active registered device."""
@@ -54,7 +54,7 @@ class DeviceRepository(BaseRepository[Device]):
                 .limit(1)
             )
             result = await session.execute(stmt)
-            return result.scalar_one_or_none()
+            return result.scalar_one_or_none()  # type: ignore[no-any-return]
 
     async def is_device_registered(self, user_id: str, device_id: str) -> bool:
         """Check if a device is registered (trusted or not)."""

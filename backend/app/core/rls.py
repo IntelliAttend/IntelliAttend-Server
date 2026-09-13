@@ -65,40 +65,40 @@ def install_rls_listener(session_factory) -> None:
     @event.listens_for(Session, "after_begin")
     def _set_session_vars(session, transaction, connection):
         """Set PostgreSQL session variables for RLS policies."""
-        user_id = _current_user_id.get()
-        role = _current_user_role.get()
-        institution_id = _current_institution_id.get()
-        department_id = _current_department_id.get()
-
         try:
+            user_id = _current_user_id.get()
+            role = _current_user_role.get()
+            institution_id = _current_institution_id.get()
+            department_id = _current_department_id.get()
+
             if user_id:
                 connection.execute(
-                    text(f"SET LOCAL app.current_user_id = '{user_id}'"),
+                    text("SET LOCAL app.current_user_id = :uid"),
+                    {"uid": user_id},
                 )
             if role:
                 connection.execute(
-                    text(f"SET LOCAL app.current_user_role = '{role}'"),
+                    text("SET LOCAL app.current_user_role = :role"),
+                    {"role": role},
                 )
             if institution_id:
                 connection.execute(
-                    text(f"SET LOCAL app.current_institution_id = '{institution_id}'"),
+                    text("SET LOCAL app.current_institution_id = :inst"),
+                    {"inst": institution_id},
                 )
             if department_id:
                 connection.execute(
-                    text(f"SET LOCAL app.current_department_id = '{department_id}'"),
+                    text("SET LOCAL app.current_department_id = :dept"),
+                    {"dept": department_id},
                 )
         except Exception as e:
             logger.warning("RLS session var set failed (non-fatal): %s", e)
-
-        logger.debug(
-            "RLS context set: user=%s role=%s inst=%s dept=%s",
-            user_id, role, institution_id, department_id,
-        )
 
 
 # ═══════════════════════════════════════════════════════════════════════════
 # RLS Policy SQL fragments for Alembic migrations
 # ═══════════════════════════════════════════════════════════════════════════
+
 
 def rls_policy_sql(table_name: str) -> str:
     """Generate the RLS policy SQL for a resource table.

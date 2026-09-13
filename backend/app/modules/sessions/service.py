@@ -6,6 +6,7 @@ from sqlalchemy import func, select
 from app.core.database import get_session_factory
 from app.models.attendance_session import AttendanceRecord, AttendanceSession
 from app.models.department import Course, Room, Section
+from app.models.enrollment import TimetableSlot
 from app.models.faculty_profile import FacultyProfile
 from app.models.student_profile import StudentProfile
 from app.models.user import User
@@ -53,10 +54,13 @@ class SessionService:
                     AttendanceSession.started_at,
                     AttendanceSession.created_at,
                     Course.name.label("subject_name"),
+                    TimetableSlot.start_time.label("slot_start_time"),
+                    TimetableSlot.end_time.label("slot_end_time"),
                     present_subq.c.present_count,
                     total_subq.c.total_count,
                 )
                 .join(Course, AttendanceSession.course_code == Course.code)
+                .outerjoin(TimetableSlot, AttendanceSession.slot_id == TimetableSlot.id)
                 .outerjoin(present_subq, AttendanceSession.id == present_subq.c.session_id)
                 .outerjoin(total_subq, AttendanceSession.id == total_subq.c.session_id)
                 .order_by(AttendanceSession.created_at.desc())
@@ -79,8 +83,10 @@ class SessionService:
                     "room_id": row.room_id or "",
                     "status": row.status,
                     "session_type": row.session_type,
-                    "started_at": row.started_at.isoformat() if row.started_at else None,
-                    "created_at": row.created_at.isoformat() if row.created_at else None,
+                    "started_at": row.started_at.isoformat() + "Z" if row.started_at else None,
+                    "created_at": row.created_at.isoformat() + "Z" if row.created_at else None,
+                    "slot_start_time": str(row.slot_start_time) if row.slot_start_time else None,
+                    "slot_end_time": str(row.slot_end_time) if row.slot_end_time else None,
                     "present_count": row.present_count or 0,
                     "absent_count": (row.total_count or 0) - (row.present_count or 0),
                 }
@@ -111,12 +117,15 @@ class SessionService:
                     Section.semester,
                     Room.room_number,
                     Room.building,
+                    TimetableSlot.start_time.label("slot_start_time"),
+                    TimetableSlot.end_time.label("slot_end_time"),
                 )
                 .join(Course, AttendanceSession.course_code == Course.code)
                 .join(User, AttendanceSession.faculty_id == User.id)
                 .outerjoin(FacultyProfile, User.id == FacultyProfile.user_id)
                 .join(Section, AttendanceSession.section_id == Section.id)
                 .outerjoin(Room, AttendanceSession.room_id == Room.id)
+                .outerjoin(TimetableSlot, AttendanceSession.slot_id == TimetableSlot.id)
                 .where(AttendanceSession.id == session_id)
             )
             result = await db.execute(stmt)
@@ -166,16 +175,20 @@ class SessionService:
                 "session_type": attn_session.session_type,
                 "academic_year": row.academic_year,
                 "semester": row.semester,
-                "started_at": attn_session.started_at.isoformat()
+                "started_at": attn_session.started_at.isoformat() + "Z"
                 if attn_session.started_at
                 else None,
-                "ended_at": attn_session.ended_at.isoformat() if attn_session.ended_at else None,
-                "created_at": attn_session.created_at.isoformat()
+                "ended_at": attn_session.ended_at.isoformat() + "Z"
+                if attn_session.ended_at
+                else None,
+                "created_at": attn_session.created_at.isoformat() + "Z"
                 if attn_session.created_at
                 else None,
-                "submitted_at": attn_session.submitted_at.isoformat()
+                "submitted_at": attn_session.submitted_at.isoformat() + "Z"
                 if attn_session.submitted_at
                 else None,
+                "slot_start_time": str(row.slot_start_time) if row.slot_start_time else None,
+                "slot_end_time": str(row.slot_end_time) if row.slot_end_time else None,
                 "summary": {
                     "total_students": len(records),
                     "present": present_count,

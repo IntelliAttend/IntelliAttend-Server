@@ -66,7 +66,7 @@ def _time_to_str(t: Any) -> str:
         return ""
     if isinstance(t, str):
         return t
-    return t.strftime("%H:%M")
+    return t.strftime("%H:%M")  # type: ignore[no-any-return]
 
 
 def _time_to_minutes(t: Any) -> int:
@@ -84,7 +84,7 @@ def _time_to_minutes(t: Any) -> int:
         return -1
     # Assume time object
     try:
-        return t.hour * 60 + t.minute
+        return t.hour * 60 + t.minute  # type: ignore[no-any-return]
     except AttributeError:
         return -1
 
@@ -130,9 +130,7 @@ class BoardHydrationService:
             # Cache still empty after wait — proceed to compute (stale lock)
 
         try:
-            base = await BoardHydrationService._build_hydration_base(
-                board_user_id, room_id
-            )
+            base = await BoardHydrationService._build_hydration_base(board_user_id, room_id)
 
             payload: dict[str, Any] = {
                 **base,
@@ -152,9 +150,7 @@ class BoardHydrationService:
         return payload
 
     @staticmethod
-    async def _build_hydration_base(
-        board_user_id: str, room_id: str
-    ) -> dict[str, Any]:
+    async def _build_hydration_base(board_user_id: str, room_id: str) -> dict[str, Any]:
         """Build the common hydration payload shared by get_hydration_data and get_hydration_package."""
         profile = await BoardHydrationService._get_profile(board_user_id, room_id)
 
@@ -163,9 +159,7 @@ class BoardHydrationService:
             profile.get("institution_id")
         )
 
-        schedule = await BoardHydrationService._get_schedule(
-            room_id, slot_definitions
-        )
+        schedule = await BoardHydrationService._get_schedule(room_id, slot_definitions)
         schedule_list = BoardHydrationService._build_schedule_flat_list(schedule)
         rosters, section_meta = await BoardHydrationService._get_rosters(schedule_list)
 
@@ -178,8 +172,8 @@ class BoardHydrationService:
                 sid = s.get("student_id")
                 if sid:
                     all_student_ids.add(sid)
-        profile["capacity"] = len(all_student_ids) if all_student_ids else (
-            profile.get("capacity") or 60
+        profile["capacity"] = (
+            len(all_student_ids) if all_student_ids else (profile.get("capacity") or 60)
         )
 
         return {
@@ -336,7 +330,9 @@ class BoardHydrationService:
 
                 # Enrich with slot definition data if available
                 if slot.slot_definition_id and slot_definitions:
-                    sd = SlotDefinitionService.resolve_slot(slot.slot_definition_id, slot_definitions)
+                    sd = SlotDefinitionService.resolve_slot(
+                        slot.slot_definition_id, slot_definitions
+                    )
                     if sd:
                         slot_data["period_number"] = sd.get("period_number")
                         slot_data["period_name"] = sd.get("period_name")
@@ -369,7 +365,10 @@ class BoardHydrationService:
                                 brk_end = brk.get("end", "")
                                 brk_start_mins = _time_to_minutes(brk_start)
                                 brk_end_mins = _time_to_minutes(brk_end)
-                                if brk_start_mins == current_end_mins and brk_end_mins == next_start_mins:
+                                if (
+                                    brk_start_mins == current_end_mins
+                                    and brk_end_mins == next_start_mins
+                                ):
                                     # Insert break slot
                                     break_data = {
                                         "slot_id": f"break-{brk.get('id')}",
@@ -669,9 +668,7 @@ class BoardHydrationService:
 
         Uses the shared _build_hydration_base method for common payload building.
         """
-        base = await BoardHydrationService._build_hydration_base(
-            board_user_id, room_id
-        )
+        base = await BoardHydrationService._build_hydration_base(board_user_id, room_id)
 
         # Compute version from content hash
         content_for_hash = {

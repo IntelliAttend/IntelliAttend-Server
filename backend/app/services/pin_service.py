@@ -78,9 +78,7 @@ class PinService:
         async with factory() as db:
             # Upsert: update if exists, insert otherwise
             existing = (
-                await db.execute(
-                    select(FacultyPin).where(FacultyPin.faculty_id == faculty_id)
-                )
+                await db.execute(select(FacultyPin).where(FacultyPin.faculty_id == faculty_id))
             ).scalar_one_or_none()
 
             if existing:
@@ -116,16 +114,18 @@ class PinService:
         factory = get_session_factory()
         async with factory() as db:
             record = (
-                await db.execute(
-                    select(FacultyPin).where(FacultyPin.faculty_id == faculty_id)
-                )
+                await db.execute(select(FacultyPin).where(FacultyPin.faculty_id == faculty_id))
             ).scalar_one_or_none()
 
             if not record:
                 return None
 
             now = datetime.now(UTC)
-            expires = record.expires_at.replace(tzinfo=UTC) if record.expires_at.tzinfo is None else record.expires_at
+            expires = (
+                record.expires_at.replace(tzinfo=UTC)
+                if record.expires_at.tzinfo is None
+                else record.expires_at
+            )
             is_expired = expires < now
             ttl_seconds = max(0, int((expires - now).total_seconds()))
             ttl_hours = ttl_seconds // 3600
@@ -156,9 +156,7 @@ class PinService:
         factory = get_session_factory()
         async with factory() as db:
             record = (
-                await db.execute(
-                    select(FacultyPin).where(FacultyPin.faculty_id == faculty_id)
-                )
+                await db.execute(select(FacultyPin).where(FacultyPin.faculty_id == faculty_id))
             ).scalar_one_or_none()
 
             if not record:
@@ -173,7 +171,11 @@ class PinService:
 
             # Check expiry — PG TIMESTAMPTZ returns timezone-aware datetime
             now = datetime.now(UTC)
-            expires = record.expires_at.replace(tzinfo=UTC) if record.expires_at.tzinfo is None else record.expires_at
+            expires = (
+                record.expires_at.replace(tzinfo=UTC)
+                if record.expires_at.tzinfo is None
+                else record.expires_at
+            )
             if expires < now:
                 raise HTTPException(
                     status_code=status.HTTP_401_UNAUTHORIZED,
@@ -223,9 +225,7 @@ class PinService:
         factory = get_session_factory()
         async with factory() as db:
             record = (
-                await db.execute(
-                    select(FacultyPin).where(FacultyPin.pin_lookup_hash == lookup)
-                )
+                await db.execute(select(FacultyPin).where(FacultyPin.pin_lookup_hash == lookup))
             ).scalar_one_or_none()
 
             if not record:
@@ -239,7 +239,11 @@ class PinService:
 
             # Check expiry
             now = datetime.now(UTC)
-            expires = record.expires_at.replace(tzinfo=UTC) if record.expires_at.tzinfo is None else record.expires_at
+            expires = (
+                record.expires_at.replace(tzinfo=UTC)
+                if record.expires_at.tzinfo is None
+                else record.expires_at
+            )
             if expires < now:
                 raise HTTPException(
                     status_code=status.HTTP_401_UNAUTHORIZED,
@@ -259,7 +263,7 @@ class PinService:
                     },
                 )
 
-        return record.faculty_id
+        return record.faculty_id  # type: ignore[no-any-return]
 
     # ── View current PIN status (without revealing the PIN) ───────────
 
@@ -271,16 +275,18 @@ class PinService:
         factory = get_session_factory()
         async with factory() as db:
             record = (
-                await db.execute(
-                    select(FacultyPin).where(FacultyPin.faculty_id == faculty_id)
-                )
+                await db.execute(select(FacultyPin).where(FacultyPin.faculty_id == faculty_id))
             ).scalar_one_or_none()
 
             if not record:
                 return {"has_pin": False, "expires_at": None, "ttl_hours": 0}
 
             now = datetime.now(UTC)
-            expires = record.expires_at.replace(tzinfo=UTC) if record.expires_at.tzinfo is None else record.expires_at
+            expires = (
+                record.expires_at.replace(tzinfo=UTC)
+                if record.expires_at.tzinfo is None
+                else record.expires_at
+            )
             remaining = expires - now
             ttl_hours = max(0, int(remaining.total_seconds() / 3600))
 

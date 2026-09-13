@@ -34,6 +34,7 @@ USERS = [
         "password": "Admin@123456",
         "name": "System Admin",
         "role": "admin",
+        "institution_id": "mrcet",
         "claims": {
             "role": "admin",
             "clearance_axis": "academic",
@@ -47,6 +48,7 @@ USERS = [
         "password": "SuperAdmin@123456",
         "name": "Super Admin",
         "role": "super_admin",
+        "institution_id": "mrcet",
         "claims": {
             "role": "super_admin",
             "clearance_axis": "infra",
@@ -60,6 +62,9 @@ USERS = [
         "password": "Hod@123456",
         "name": "Dr. Ramesh Kumar",
         "role": "hod",
+        "institution_id": "mrcet",
+        "department_id": "dept_ci_001",
+        "designation": "Head of Department",
         "claims": {
             "role": "hod",
             "clearance_axis": "hod",
@@ -73,6 +78,7 @@ USERS = [
         "password": "Principal@123456",
         "name": "Dr. Sunita Reddy",
         "role": "principal",
+        "institution_id": "mrcet",
         "claims": {
             "role": "principal",
             "clearance_axis": "oversight",
@@ -86,6 +92,7 @@ USERS = [
         "password": "Faculty@123456",
         "name": "Prof. Anil Sharma",
         "role": "faculty",
+        "institution_id": "mrcet",
         "claims": {
             "role": "faculty",
             "clearance_axis": "faculty",
@@ -99,12 +106,43 @@ USERS = [
         "password": "Student@123456",
         "name": "Priya Nair",
         "role": "student",
+        "institution_id": "mrcet",
         "claims": {
             "role": "student",
             "clearance_axis": "student",
             "scopes": [],
             "clearance": 0,
             "is_staff": False,
+        },
+    },
+    {
+        "email": "hod_aiml@mrcet.intelliattend.com",
+        "password": "HodAiml@123456",
+        "name": "Dr. Ramesh Kumar",
+        "role": "hod",
+        "institution_id": "mrcet",
+        "department_id": "dept_ci_001",
+        "designation": "Head of Department",
+        "claims": {
+            "role": "hod",
+            "clearance_axis": "hod",
+            "scopes": ["students:read", "faculty:read", "allocations:read", "sessions:read"],
+            "clearance": 1,
+            "is_staff": True,
+        },
+    },
+    {
+        "email": "principal@mrcet.intelliattend.com",
+        "password": "Principal@123456",
+        "name": "Dr. Sunita Reddy",
+        "role": "principal",
+        "institution_id": "mrcet",
+        "claims": {
+            "role": "principal",
+            "clearance_axis": "oversight",
+            "scopes": ["*"],
+            "clearance": 2,
+            "is_staff": True,
         },
     },
 ]
@@ -140,14 +178,15 @@ def create_or_update_firebase_user(user_data: dict) -> str:
 
 
 async def create_db_user(user_data: dict, firebase_uid: str):
-    """Create or update PostgreSQL User record."""
+    """Create or update PostgreSQL User + role-specific profile (faculty_profiles for HOD)."""
     from app.core.database import get_session_factory
     from app.models.user import User
-    from sqlalchemy import select
+    from sqlalchemy import text, select
 
     factory = get_session_factory()
     async with factory() as session:
         user_id = user_data["email"].split("@")[0]
+        institution_id = user_data.get("institution_id")
 
         # Check if user exists by id OR by firebase_uid
         existing = await session.get(User, user_id)
@@ -163,6 +202,8 @@ async def create_db_user(user_data: dict, firebase_uid: str):
             existing.auth_status = "active"
             existing.is_active = True
             existing.first_login_completed = True
+            if institution_id:
+                existing.institution_id = institution_id
             print(f"  ↻ DB user updated: {existing.id} (role={user_data['role']})")
         else:
             user = User(
@@ -171,6 +212,7 @@ async def create_db_user(user_data: dict, firebase_uid: str):
                 role=user_data["role"],
                 name=user_data["name"],
                 firebase_uid=firebase_uid,
+                institution_id=institution_id,
                 auth_status="active",
                 first_login_completed=True,
                 is_test_account=True,
@@ -180,6 +222,45 @@ async def create_db_user(user_data: dict, firebase_uid: str):
             print(f"  ✓ DB user created: {user_id} (role={user_data['role']})")
 
         await session.commit()
+
+        # Create faculty_profiles for HOD users so department scoping works
+        if user_data["role"] == "hod" and user_data.get("department_id"):
+            await _ensure_faculty_profile(session, user_id, user_data)
+
+
+async def _ensure_faculty_profile(session, user_id: str, user_data: dict):
+    """Create faculty_profiles row for HOD users so _build_auth_context sets department_id."""
+    from sqlalchemy import text
+
+    department_id = user_data["department_id"]
+    designation = user_data.get("designation", "Head of Department")
+    employee_id = user_id.upper().replace("@", "_AT_").replace(".", "_")
+
+    # Check if profile already exists
+    result = await session.execute(
+        text("SELECT id FROM faculty_profiles WHERE user_id = :uid"), {"uid": user_id}
+    )
+    if result.fetchone():
+        # Update department_id if missing
+        await session.execute(
+            text(
+                "UPDATE faculty_profiles SET department_id = :did, designation = :desig, updated_at = NOW() "
+                "WHERE user_id = :uid AND (department_id IS NULL OR department_id != :did)"
+            ),
+            {"uid": user_id, "did": department_id, "desig": designation},
+        )
+        print(f"  ↻ Faculty profile updated for {user_id} (dept={department_id})")
+    else:
+        await session.execute(
+            text(
+                "INSERT INTO faculty_profiles (user_id, employee_id, department_id, designation, created_at, updated_at) "
+                "VALUES (:uid, :eid, :did, :desig, NOW(), NOW())"
+            ),
+            {"uid": user_id, "eid": employee_id, "did": department_id, "desig": designation},
+        )
+        print(f"  ✓ Faculty profile created for {user_id} (dept={department_id}, designation={designation})")
+
+    await session.commit()
 
 
 async def main():

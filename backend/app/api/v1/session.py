@@ -99,8 +99,7 @@ async def _is_slot_current(slot_id, grace_minutes: int = _SLOT_END_GRACE_MINUTES
         async with factory() as session:
             result = await session.execute(
                 text(
-                    "SELECT day_of_week, start_time, end_time "
-                    "FROM timetable_slots WHERE id = :id"
+                    "SELECT day_of_week, start_time, end_time FROM timetable_slots WHERE id = :id"
                 ),
                 {"id": int(slot_id)},
             )
@@ -121,7 +120,7 @@ async def _is_slot_current(slot_id, grace_minutes: int = _SLOT_END_GRACE_MINUTES
         # Validate time window with grace periods
         def _fmt_time(t) -> str:
             if hasattr(t, "strftime"):
-                return t.strftime("%H:%M")
+                return t.strftime("%H:%M")  # type: ignore[no-any-return]
             return str(t)[:5]
 
         start_str = _fmt_time(start_time_raw) if start_time_raw else ""
@@ -362,10 +361,7 @@ async def _verify_session_ownership(session_id: str, ctx: AuthContext):
     if ctx.role in ("admin", "super_admin"):
         return session
     session_faculty = session.get("faculty_id", "")
-    if (
-        ctx.user_id != session_faculty
-        and ctx.email != session_faculty
-    ):
+    if ctx.user_id != session_faculty and ctx.email != session_faculty:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Not authorized to modify this session.",
@@ -405,7 +401,7 @@ async def get_current_session_state(
     session = None
 
     # 1. Try room-based lookup (SmartBoard)
-    room_id = ctx.uid if ctx.role == "board" else None
+    room_id = ctx.room_id if ctx.role == "board" else None
     if room_id:
         session = await repo.get_session_by_room_and_statuses(
             room_id,
@@ -613,9 +609,7 @@ async def terminate_session(
     }
 
 
-@router.post(
-    "/{session_id}/rescue-seed", dependencies=[Depends(authorize())]
-)
+@router.post("/{session_id}/rescue-seed", dependencies=[Depends(authorize())])
 async def generate_rescue_seed(
     session_id: str,
     request: RescueSeedRequest,

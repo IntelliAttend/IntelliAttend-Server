@@ -62,6 +62,7 @@ def setup_logging():
     while root_logger.handlers:
         root_logger.removeHandler(root_logger.handlers[0])
 
+    formatter: logging.Formatter
     if settings.ENVIRONMENT == "production":
         formatter = JsonFormatter()
     else:

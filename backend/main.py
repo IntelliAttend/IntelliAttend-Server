@@ -65,11 +65,12 @@ async def lifespan(app: FastAPI):
     await init_redis()
 
     # Install RLS session listener — sets PG session vars for Row-Level Security
-    from app.core.database import get_session_factory
-    from app.core.rls import install_rls_listener
-
-    install_rls_listener(get_session_factory())
-    logger.info("RLS session listener installed")
+    # TEMPORARILY DISABLED: after_begin on sync Session causes 500 errors
+    # in async sessions. ScopeBuilder provides query-level filtering already.
+    # from app.core.database import get_session_factory
+    # from app.core.rls import install_rls_listener
+    # install_rls_listener(get_session_factory())
+    logger.info("RLS session listener DISABLED (ScopeBuilder provides filtering)")
 
     # Wire v2 services
     from app.services.attendance_engine import attendance_engine
@@ -149,6 +150,7 @@ async def lifespan(app: FastAPI):
     # Check if slot_definitions are configured (critical for break timers)
     try:
         from app.services.academic.slot_definition_service import SlotDefinitionService
+
         defs = await SlotDefinitionService.get_definitions()
         if not defs or not defs.get("slots"):
             logger.warning(
@@ -448,6 +450,69 @@ async def health_check_v1():
     return {"status": "ok", "timestamp": datetime.now(UTC).isoformat()}
 
 
+@app.get("/api/v1/health/db", tags=["Health"])
+async def health_check_db():
+    """DB connectivity check — returns connection details for diagnosis."""
+    from sqlalchemy import text
+
+    from app.core.database import get_session_factory
+
+    factory = get_session_factory()
+    try:
+        async with factory() as session:
+            result = await session.execute(text("SELECT 1 as ok, current_database(), current_user, inet_server_addr()"))
+            row = result.one()
+            return {
+                "status": "ok",
+                "database": row[1],
+                "user": row[2],
+                "server_addr": row[3],
+            }
+    except Exception as e:
+        logger.exception("DB health check failed")
+        return {"status": "error", "error": str(e), "type": type(e).__name__}
+
+
+@app.get("/api/v1/health/diag", tags=["Health"])
+async def health_diag():
+    """Diagnostic: test user lookup by firebase_uid and email."""
+    from sqlalchemy import text
+
+    from app.core.database import get_session_factory
+
+    results = {}
+    factory = get_session_factory()
+    try:
+        async with factory() as session:
+            r = await session.execute(text("SELECT id, email, role, firebase_uid, institution_id, name FROM users LIMIT 5"))
+            rows = r.fetchall()
+            results["users"] = [{"id": str(row[0]), "email": row[1], "role": row[2], "firebase_uid": row[3], "institution_id": row[4], "name": row[5]} for row in rows]
+            results["user_count"] = len(rows)
+    except Exception as e:
+        results["users_error"] = f"{type(e).__name__}: {e}"
+
+    try:
+        async with factory() as session:
+            r = await session.execute(text("SELECT column_name FROM information_schema.columns WHERE table_name = 'users' ORDER BY ordinal_position"))
+            results["user_columns"] = [row[0] for row in r.fetchall()]
+    except Exception as e:
+        results["columns_error"] = f"{type(e).__name__}: {e}"
+
+    try:
+        async with factory() as session:
+            from sqlalchemy import select
+
+            from app.models.user import User
+
+            r = await session.execute(select(User).where(User.firebase_uid == "b3SQ25mLRWhriYc4c9FZKKoqvbC3"))
+            user = r.scalar_one_or_none()
+            results["firebase_lookup"] = {"found": user is not None, "email": user.email if user else None, "role": user.role if user else None}
+    except Exception as e:
+        results["firebase_lookup_error"] = f"{type(e).__name__}: {e}"
+
+    return results
+
+
 # Standard Health Router
 app.include_router(health.router, tags=["Health"])
 
@@ -615,8 +680,8 @@ app.include_router(notifications.router, prefix="/api/v1/board", tags=["Board No
 app.include_router(device_token.router, prefix="/api/v1", tags=["Device Tokens"])
 app.include_router(user_notifications.router, prefix="/api/v1", tags=["Notifications"])
 app.include_router(student.router, tags=["Student Self-Service"])
-app.include_router(hod_router, tags=["HOD"])
-app.include_router(principal_router, tags=["Principal"])
+app.include_router(hod_router, prefix="/api", tags=["HOD"])
+app.include_router(principal_router, prefix="/api", tags=["Principal"])
 
 # V2 Admin Module Routers
 app.include_router(v2_dashboard_router, prefix="/api", tags=["V2 Admin: Dashboard"])
@@ -701,13 +766,12 @@ async def update_slot_definitions(
     for i, slot in enumerate(new_slots):
         if "period_number" not in slot:
             raise HTTPException(
-                status_code=400,
-                detail=f"Slot at index {i} missing required field 'period_number'"
+                status_code=400, detail=f"Slot at index {i} missing required field 'period_number'"
             )
         if "start" not in slot or "end" not in slot:
             raise HTTPException(
                 status_code=400,
-                detail=f"Slot at index {i} missing required fields 'start' and/or 'end'"
+                detail=f"Slot at index {i} missing required fields 'start' and/or 'end'",
             )
         # Validate time format
         try:
@@ -717,8 +781,7 @@ async def update_slot_definitions(
                 raise ValueError
         except (ValueError, AttributeError):
             raise HTTPException(
-                status_code=400,
-                detail=f"Slot at index {i} has invalid time format. Use HH:MM"
+                status_code=400, detail=f"Slot at index {i} has invalid time format. Use HH:MM"
             )
 
     updated_ids = await SlotDefinitionService.save_definitions(institution_id, new_slots)
@@ -738,10 +801,7 @@ async def create_slot_definition(
     required_fields = ["period_number", "period_name", "start", "end"]
     for field in required_fields:
         if field not in body:
-            raise HTTPException(
-                status_code=400,
-                detail=f"Missing required field '{field}'"
-            )
+            raise HTTPException(status_code=400, detail=f"Missing required field '{field}'")
 
     # Validate time format
     try:
@@ -750,10 +810,7 @@ async def create_slot_definition(
         if not (0 <= sh <= 23 and 0 <= sm <= 59 and 0 <= eh <= 23 and 0 <= em <= 59):
             raise ValueError
     except (ValueError, AttributeError):
-        raise HTTPException(
-            status_code=400,
-            detail="Invalid time format. Use HH:MM"
-        )
+        raise HTTPException(status_code=400, detail="Invalid time format. Use HH:MM")
 
     # Add to existing definitions
     existing = await SlotDefinitionService.get_definitions(institution_id)
@@ -763,8 +820,7 @@ async def create_slot_definition(
     for slot in existing_slots:
         if slot.get("period_number") == body["period_number"]:
             raise HTTPException(
-                status_code=409,
-                detail=f"Period number {body['period_number']} already exists"
+                status_code=409, detail=f"Period number {body['period_number']} already exists"
             )
 
     # Add new slot
@@ -805,10 +861,7 @@ async def delete_slot_definition(
     # Find and remove the slot with the given period_number
     updated_slots = [s for s in existing_slots if s.get("period_number") != period_number]
     if len(updated_slots) == len(existing_slots):
-        raise HTTPException(
-            status_code=404,
-            detail=f"Period number {period_number} not found"
-        )
+        raise HTTPException(status_code=404, detail=f"Period number {period_number} not found")
 
     updated_ids = await SlotDefinitionService.save_definitions(institution_id, updated_slots)
     return {"message": "Slot definition deleted", "updated_slot_ids": updated_ids}

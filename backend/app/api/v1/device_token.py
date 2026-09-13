@@ -44,9 +44,8 @@ async def register_device_token(
 
     user_id = ctx.user_id
     result = await db.execute(select(User.institution_id).where(User.id == user_id))
-    institution_id = result.scalar_one_or_none()
-    if not institution_id:
-        institution_id = ""
+    inst_id = result.scalar_one_or_none()
+    institution_id: str = inst_id if inst_id else ""
 
     if req.platform and req.platform != "unknown":
         stale = (

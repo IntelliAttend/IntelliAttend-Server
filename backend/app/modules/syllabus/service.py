@@ -415,7 +415,7 @@ class SyllabusService:
                     syllabi_map[s.course_code] = s
 
             # Resolve faculty allocations for this section+semester
-            alloc_map = {}
+            alloc_map: dict[str, list] = {}
             if course_codes:
                 a_res = await session.execute(
                     select(FacultyAllocation).where(
@@ -444,7 +444,7 @@ class SyllabusService:
                     faculty_map[u.id] = u
 
             # Resolve topic completions per course
-            completions_map = {}
+            completions_map: dict[str, list] = {}
             if course_codes:
                 comp_res = await session.execute(
                     select(TopicCompletion).where(
@@ -459,7 +459,7 @@ class SyllabusService:
                     completions_map[c.course_code].append(c)
 
             # Resolve total topics per course (from syllabus units)
-            units_map = {}
+            units_map: dict[str, list] = {}
             if course_codes:
                 u_res = await session.execute(
                     select(SyllabusUnit).where(SyllabusUnit.course_code.in_(course_codes))

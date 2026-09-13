@@ -7,6 +7,7 @@ PostgreSQL is the source of truth; Redis provides the fast path.
 import json
 import logging
 from datetime import UTC, datetime
+from typing import Any
 
 from app.core import redis as redis_core
 from app.core.constants import SessionStatus
@@ -152,7 +153,8 @@ class ActiveSessionsService:
                 f"{ActiveSessionsService.REDIS_PREFIX}{session_id}"
             )
             if cached:
-                return json.loads(cached)
+                data: dict[str, Any] = json.loads(cached)
+                return data
         return None
 
     @staticmethod
@@ -177,7 +179,8 @@ class ActiveSessionsService:
         active_session_data = await ActiveSessionsService.get_active_session(session_id)
         if (
             not active_session_data
-            or SessionStatus.normalize(active_session_data.get("status")) != SessionStatus.ACTIVE
+            or SessionStatus.normalize(str(active_session_data.get("status")))
+            != SessionStatus.ACTIVE
         ):
             return False, "Session is not active", None
 
@@ -205,11 +208,12 @@ class ActiveSessionsService:
         expected_count = 0
 
         if redis_core.redis_client:
+            r = redis_core.redis_client
             try:
-                present_count = await redis_core.redis_client.incr(f"present_count:{session_id}")
-                await redis_core.redis_client.expire(f"present_count:{session_id}", 14400)
+                present_count = int(await r.incr(f"present_count:{session_id}"))
+                await r.expire(f"present_count:{session_id}", 14400)
 
-                expected_raw = await redis_core.redis_client.hget(
+                expected_raw = await r.hget(
                     f"session:{session_id}",
                     "expected_count",
                 )
