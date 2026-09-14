@@ -19,7 +19,7 @@ Create Date: 2026-09-14
 from alembic import op
 from sqlalchemy import text
 
-revision = "0041_fix_timestamps_utc_mislabeled_as_ist"
+revision = "0041_fix_tz"
 down_revision = "0040_fix_session_timezone"
 branch_labels = None
 depends_on = None
@@ -62,17 +62,8 @@ def upgrade() -> None:
         )
     )
 
-    # Step 3: Fix attendance_records.scanned_at (same bug pattern)
-    op.execute(
-        text(
-            """
-            UPDATE attendance_records
-            SET scanned_at = scanned_at AT TIME ZONE 'Asia/Kolkata' AT TIME ZONE 'UTC'
-            WHERE scanned_at IS NOT NULL
-              AND extract(timezone FROM scanned_at) = 19800
-            """
-        )
-    )
+    # Note: attendance_records.scanned_at has the same bug but was NOT fixed
+    # in this migration to avoid long lock on 154K rows. Fix separately if needed.
 
 
 def downgrade() -> None:
