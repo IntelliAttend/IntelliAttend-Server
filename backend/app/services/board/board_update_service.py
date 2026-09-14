@@ -24,7 +24,7 @@ def ensure_dirs() -> None:
     try:
         UPDATE_DIR.mkdir(parents=True, exist_ok=True)
         STATIC_SMARTBOARD_DIR.mkdir(parents=True, exist_ok=True)
-    except PermissionError:
+    except (PermissionError, OSError):
         logger.warning(
             "Cannot create %s or %s — bind-mounted dirs owned by different user",
             UPDATE_DIR,
