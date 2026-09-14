@@ -83,8 +83,8 @@ class SessionService:
                     "room_id": row.room_id or "",
                     "status": row.status,
                     "session_type": row.session_type,
-                    "started_at": row.started_at.isoformat() + "Z" if row.started_at else None,
-                    "created_at": row.created_at.isoformat() + "Z" if row.created_at else None,
+                    "started_at": row.started_at.isoformat() if row.started_at else None,
+                    "created_at": row.created_at.isoformat() if row.created_at else None,
                     "slot_start_time": str(row.slot_start_time) if row.slot_start_time else None,
                     "slot_end_time": str(row.slot_end_time) if row.slot_end_time else None,
                     "present_count": row.present_count or 0,
@@ -175,16 +175,16 @@ class SessionService:
                 "session_type": attn_session.session_type,
                 "academic_year": row.academic_year,
                 "semester": row.semester,
-                "started_at": attn_session.started_at.isoformat() + "Z"
+                "started_at": attn_session.started_at.isoformat()
                 if attn_session.started_at
                 else None,
-                "ended_at": attn_session.ended_at.isoformat() + "Z"
+                "ended_at": attn_session.ended_at.isoformat()
                 if attn_session.ended_at
                 else None,
-                "created_at": attn_session.created_at.isoformat() + "Z"
+                "created_at": attn_session.created_at.isoformat()
                 if attn_session.created_at
                 else None,
-                "submitted_at": attn_session.submitted_at.isoformat() + "Z"
+                "submitted_at": attn_session.submitted_at.isoformat()
                 if attn_session.submitted_at
                 else None,
                 "slot_start_time": str(row.slot_start_time) if row.slot_start_time else None,
