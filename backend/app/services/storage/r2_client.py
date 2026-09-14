@@ -53,6 +53,8 @@ def _build_storage_path(
     ext: str,
     subject_code: str | None = None,
 ) -> str:
+    if scope == "promo":
+        return f"{institution_id}/promo/{file_uuid}{ext}"
     sub = subject_code or "_unclassified"
     if scope == "college_shared":
         return f"{institution_id}/resources/{sub}/college_shared/{file_uuid}{ext}"
@@ -138,6 +140,24 @@ async def delete_from_r2(storage_path: str) -> bool:
         return False
 
 
+async def download_from_r2(storage_path: str) -> tuple[Any, str] | None:
+    """Fetch an object from R2.
+
+    Returns (file-like body, content_type) or None if missing/unreachable.
+    """
+    client = get_r2_client()
+    if not client:
+        return None
+
+    try:
+        resp = client.get_object(Bucket=settings.R2_BUCKET_NAME, Key=storage_path)
+        content_type: str = resp.get("ContentType", "application/octet-stream")
+        return resp["Body"], content_type
+    except Exception as e:
+        logger.warning("R2 get failed for %s: %s", storage_path, e)
+        return None
+
+
 _MIME_MAP = {
     ".pdf": "application/pdf",
     ".ppt": "application/vnd.ms-powerpoint",
@@ -148,6 +168,11 @@ _MIME_MAP = {
     ".csv": "text/csv",
     ".xls": "application/vnd.ms-excel",
     ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".png": "image/png",
+    ".webp": "image/webp",
+    ".gif": "image/gif",
 }
 
 

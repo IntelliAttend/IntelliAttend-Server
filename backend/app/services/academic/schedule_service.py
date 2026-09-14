@@ -388,9 +388,9 @@ async def _build_weekly_from_raw(raw: list[dict[str, Any]]) -> list[dict[str, An
         tasks.append(get_cached_doc("classrooms", cid))
 
     results = await asyncio.gather(*tasks, return_exceptions=True)
-    lookup = {}
+    lookup: dict[str, dict[str, Any]] = {}
     for doc_id, r in zip(list(subject_ids) + list(section_ids) + list(classroom_ids), results):
-        if isinstance(r, Exception) or r is None:
+        if isinstance(r, Exception) or r is None or not isinstance(r, dict):
             continue
         lookup[doc_id] = r
 
@@ -401,9 +401,9 @@ async def _build_weekly_from_raw(raw: list[dict[str, Any]]) -> list[dict[str, An
         day = s.get("day_of_week") or s.get("day", "")
         if day not in grouped:
             continue
-        sub = lookup.get(s.get("subject_id", ""), {})  # type: ignore[arg-type]
-        sec = lookup.get(s.get("section_id", ""), {})  # type: ignore[arg-type]
-        cls_room = lookup.get(s.get("classroom_id", ""), {})  # type: ignore[arg-type]
+        sub = lookup.get(s.get("subject_id", ""), {})
+        sec = lookup.get(s.get("section_id", ""), {})
+        cls_room = lookup.get(s.get("classroom_id", ""), {})
         grouped[day].append(
             {
                 "slot_id": s.get("id") or s.get("slot_id", ""),

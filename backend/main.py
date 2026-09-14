@@ -402,6 +402,7 @@ from app.api.v1 import (
     faculty,
     health,
     notifications,
+    public_branding,
     schedule,
     session,
     student,
@@ -411,6 +412,7 @@ from app.api.v1 import (
 )
 from app.api.v1.board_update import router as board_update_router
 from app.api.v1.permissions import router as permissions_router
+from app.modules.admin_reports.holidays_router import router as holidays_router
 from app.modules.admin_reports.router import router as admin_reports_router
 from app.modules.allocation.router import router as v2_allocation_router
 from app.modules.dashboard.router import router as v2_dashboard_router
@@ -705,12 +707,14 @@ app.include_router(
 )
 
 app.include_router(admin_reports_router, tags=["Admin: Reports"])
+app.include_router(holidays_router, tags=["Admin: Holidays"])
 
 # V1 Faculty Resources Router
 app.include_router(resource_router, tags=["Faculty: Resources"])
 
 # V1 Admin Board Config Router
 app.include_router(admin_config.router, prefix="/api/v1/admin", tags=["Admin: Board Config"])
+app.include_router(public_branding.router, prefix="/api/v1", tags=["Public: Promo Poster"])
 app.include_router(whatsapp.router, prefix="/api/v1", tags=["WhatsApp"])
 
 # V1 Student Resources Router

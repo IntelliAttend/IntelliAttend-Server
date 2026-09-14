@@ -98,7 +98,8 @@ class SessionSweeper:
                 try:
                     if isinstance(raw, str):
                         return datetime.fromisoformat(raw)
-                    return raw.replace(tzinfo=UTC) if raw.tzinfo is None else raw
+                    result: datetime = raw.replace(tzinfo=UTC) if raw.tzinfo is None else raw
+                    return result
                 except Exception:
                     continue
         return None
@@ -108,15 +109,110 @@ class SessionSweeper:
         """End active sessions that exceed timetable end_time + grace.
 
         Two termination paths:
-          1. Sessions with timetable end_time → end_time + 10min grace
-          2. Sessions without end_time (ad-hoc) → activated_at + 180min absolute timeout
+          1. Sessions with timetable slot end_time → end_time + grace
+          2. Sessions without slot (ad-hoc) → started_at + ACTIVE_SESSION_TIMEOUT_MINUTES
         """
-        raise NotImplementedError("PostgreSQL migration pending")
+        from sqlalchemy import select
+
+        from app.core.constants import SessionStatus
+        from app.core.database import get_session_factory
+        from app.models.attendance_session import AttendanceSession
+        from app.models.timetable_slot import TimetableSlot
+
+        factory = get_session_factory()
+        async with factory() as db:
+            # Find ACTIVE sessions
+            stmt = select(AttendanceSession).where(
+                AttendanceSession.status == SessionStatus.ACTIVE
+            )
+            result = await db.execute(stmt)
+            active_sessions = result.scalars().all()
+
+            expired_ids = []
+            for s in active_sessions:
+                # Path 1: Has slot → use slot end_time + grace
+                if s.slot_id and s.started_at:
+                    slot_result = await db.execute(
+                        select(TimetableSlot).where(TimetableSlot.id == s.slot_id)
+                    )
+                    slot = slot_result.scalar_one_or_none()
+
+                    if slot and slot.end_time:
+                        # Combine session date with slot end_time to get absolute deadline
+                        slot_end_dt = datetime.combine(
+                            s.started_at.date(), slot.end_time
+                        ).replace(tzinfo=UTC)
+                        deadline = slot_end_dt + timedelta(minutes=GRACE_AFTER_END_MINUTES)
+                        if now > deadline:
+                            expired_ids.append(s.id)
+                            logger.info(
+                                "Sweeper: session %s expired (slot end %s + %sm grace)",
+                                s.id, slot_end_dt.isoformat(), GRACE_AFTER_END_MINUTES,
+                            )
+                    else:
+                        # No slot end_time — use absolute timeout
+                        if s.started_at and (now - s.started_at) > timedelta(minutes=ACTIVE_SESSION_TIMEOUT_MINUTES):
+                            expired_ids.append(s.id)
+                            logger.info(
+                                "Sweeper: session %s expired (no slot, >%sm active)",
+                                s.id, ACTIVE_SESSION_TIMEOUT_MINUTES,
+                            )
+
+                # Path 2: No slot — use absolute timeout from started_at
+                elif s.started_at and (now - s.started_at) > timedelta(minutes=ACTIVE_SESSION_TIMEOUT_MINUTES):
+                    expired_ids.append(s.id)
+                    logger.info(
+                        "Sweeper: session %s expired (no slot, >%sm active)",
+                        s.id, ACTIVE_SESSION_TIMEOUT_MINUTES,
+                    )
+
+            # Terminate expired sessions
+            for session_id in expired_ids:
+                await SessionSweeper._end_session(session_id, status="expired")
+
+            if expired_ids:
+                logger.info("Sweeper: terminated %d expired active sessions", len(expired_ids))
 
     @staticmethod
     async def _cleanup_stale_sessions(now: datetime, now_ms: int):
-        """Clean up sessions stuck in PRE-ALLOCATED, SCHEDULED, or IGNITING."""
-        raise NotImplementedError("PostgreSQL migration pending")
+        """Clean up sessions stuck in IDLE/PREPARING/IGNITING."""
+        from sqlalchemy import select
+
+        from app.core.constants import SessionStatus
+        from app.core.database import get_session_factory
+        from app.models.attendance_session import AttendanceSession
+
+        factory = get_session_factory()
+        stale_statuses = [SessionStatus.IDLE, SessionStatus.PREPARING, SessionStatus.IGNITING]
+        stale_limits = {
+            SessionStatus.IDLE: timedelta(minutes=SCHEDULED_STALE_MINUTES),
+            SessionStatus.PREPARING: timedelta(minutes=SCHEDULED_STALE_MINUTES),
+            SessionStatus.IGNITING: timedelta(minutes=IGNITING_STALE_MINUTES),
+        }
+
+        async with factory() as db:
+            stmt = select(AttendanceSession).where(
+                AttendanceSession.status.in_(stale_statuses)
+            )
+            result = await db.execute(stmt)
+            stale_sessions = result.scalars().all()
+
+            stale_ids = []
+            for s in stale_sessions:
+                limit = stale_limits.get(s.status, timedelta(minutes=15))
+                # Check against created_at (when the session was created)
+                if s.created_at and (now - s.created_at) > limit:
+                    stale_ids.append(s.id)
+                    logger.info(
+                        "Sweeper: session %s stale in %s (created %s, limit %s)",
+                        s.id, s.status, s.created_at.isoformat(), limit,
+                    )
+
+            for session_id in stale_ids:
+                await SessionSweeper._end_session(session_id, status="stale")
+
+            if stale_ids:
+                logger.info("Sweeper: cleaned up %d stale sessions", len(stale_ids))
 
     @staticmethod
     async def _end_session(session_id: str, status: str = "expired"):

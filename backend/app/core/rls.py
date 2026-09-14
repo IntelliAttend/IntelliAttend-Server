@@ -91,8 +91,8 @@ def install_rls_listener(session_factory) -> None:
                     text("SET LOCAL app.current_department_id = :dept"),
                     {"dept": department_id},
                 )
-        except Exception:
-            logger.warning("RLS listener failed (non-fatal)", exc_info=True)
+        except Exception as e:
+            logger.warning("RLS session var set failed (non-fatal): %s", e)
 
 
 # ═══════════════════════════════════════════════════════════════════════════

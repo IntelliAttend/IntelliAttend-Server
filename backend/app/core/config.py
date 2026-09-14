@@ -74,6 +74,10 @@ class Settings(BaseSettings):
     REDIS_URL: str = "redis://localhost:6379"
     REDIS_CACHE_TTL_HOURS: int = 24
 
+    # Timezone — used to convert user-selected dates to UTC for DB queries.
+    # Must be a valid IANA timezone name (e.g. "Asia/Kolkata", "America/New_York").
+    TIMEZONE: str = "Asia/Kolkata"
+
     # Administrative
     ADMIN_NOTIFICATION_EMAIL: str = "admin@mrcet.ac.in"
 
@@ -123,6 +127,10 @@ class Settings(BaseSettings):
     # WebSocket
     WS_BASE_URL: str = "ws://localhost:8000"
     WS_RECONNECT_DELAY_SECONDS: int = 3
+
+    # Public base URL used to build board-facing absolute URLs (e.g. promo posters).
+    # Falls back to the request's own base URL when empty.
+    PUBLIC_BASE_URL: str = ""
 
     # Board
     BOARD_TOKEN_EXPIRY_HOURS: int = 4

@@ -9,27 +9,27 @@ import io
 import logging
 from datetime import date, datetime, timedelta
 
-from openpyxl import Workbook  # type: ignore[import-untyped]
-from openpyxl.styles import (  # type: ignore[import-untyped]
+from openpyxl import Workbook
+from openpyxl.styles import (
     Alignment,
     Border,
     Font,
     PatternFill,
     Side,
 )
-from openpyxl.utils import get_column_letter  # type: ignore[import-untyped]
-from sqlalchemy import func, select
+from openpyxl.utils import get_column_letter
+from sqlalchemy import func, or_, select
 
 from app.core.database import get_session_factory
 from app.models.attendance_session import AttendanceRecord, AttendanceSession
 from app.models.department import Section
 from app.models.enrollment import Enrollment
+from app.models.institution_holiday import InstitutionHoliday
 from app.models.student_profile import StudentProfile
 from app.models.user import User
+from app.modules.admin_reports.date_utils import local_date_to_utc_range, utc_to_local_date
 
 logger = logging.getLogger(__name__)
-
-HOLIDAYS = {date(2026, 8, 10)}
 
 MONTH_NAMES = {
     1: "JAN",
@@ -47,14 +47,32 @@ MONTH_NAMES = {
 }
 
 
-def get_working_days(start: date, end: date) -> list[date]:
+def get_working_days(start: date, end: date, holidays: set[date] | None = None) -> list[date]:
+    """Get working days (Mon-Sat) excluding holidays."""
+    if holidays is None:
+        holidays = set()
     days = []
     d = start
     while d <= end:
-        if d.weekday() != 6 and d not in HOLIDAYS:
+        if d.weekday() != 6 and d not in holidays:
             days.append(d)
         d += timedelta(days=1)
     return days
+
+
+async def get_holidays_for_range(
+    session, institution_id: str | None, start: date, end: date
+) -> set[date]:
+    """Fetch institution holidays from DB for the given date range."""
+    if not institution_id:
+        return set()
+    stmt = select(InstitutionHoliday.date).where(
+        InstitutionHoliday.institution_id == institution_id,
+        InstitutionHoliday.date >= start,
+        InstitutionHoliday.date <= end,
+    )
+    result = await session.execute(stmt)
+    return {row[0] for row in result.all()}
 
 
 def group_days_by_month(days: list[date]) -> dict[tuple[int, int], list[date]]:
@@ -116,11 +134,15 @@ async def _get_section_students(
 async def _get_attendance_map(
     session, section_id: str, start_dt: datetime, end_dt: datetime
 ) -> dict[str, dict[str, str]]:
+    # Accept any session where attendance was submitted or formally closed
     session_stmt = select(AttendanceSession).where(
         AttendanceSession.section_id == section_id,
         AttendanceSession.started_at >= start_dt,
         AttendanceSession.started_at < end_dt,
-        AttendanceSession.status == "CLOSED",
+        or_(
+            AttendanceSession.status == "CLOSED",
+            AttendanceSession.submitted_at.isnot(None),
+        ),
     )
     sessions_result = await session.execute(session_stmt)
     all_sessions = sessions_result.scalars().all()
@@ -139,13 +161,12 @@ async def _get_attendance_map(
     for rec in all_records:
         s_obj = session_lookup.get(rec.session_id)
         if s_obj and s_obj.started_at:
-            d = _parse_date(s_obj.started_at)
-            if d:
-                date_key = d.isoformat()
-                if date_key not in attendance_map:
-                    attendance_map[date_key] = {}
-                if attendance_map[date_key].get(rec.student_id) != "present":
-                    attendance_map[date_key][rec.student_id] = rec.status
+            local_d = utc_to_local_date(s_obj.started_at)
+            date_key = local_d.isoformat()
+            if date_key not in attendance_map:
+                attendance_map[date_key] = {}
+            if attendance_map[date_key].get(rec.student_id) != "present":
+                attendance_map[date_key][rec.student_id] = rec.status
 
     return attendance_map
 
@@ -212,6 +233,7 @@ def _build_sheet(
 
         monthly_present: dict[tuple[int, int], int] = {}
         total_present = 0
+        days_with_session = 0
 
         for d in working_days:
             col = day_col_map[d]
@@ -223,15 +245,23 @@ def _build_sheet(
                 mk = (d.year, d.month)
                 monthly_present[mk] = monthly_present.get(mk, 0) + 1
                 total_present += 1
-                val = monthly_present[mk]  # type: ignore[assignment]
+                days_with_session += 1
+                val = monthly_present[mk]
+            elif day_att:
+                # Session existed but student has no record → absent
+                days_with_session += 1
+                val = "AB"  # type: ignore[assignment]
             else:
-                val = "AB"
+                # No session recorded for this day at all
+                val = "NR"  # type: ignore[assignment]
 
             cell = ws.cell(row=row, column=col, value=val)
             cell.alignment = Alignment(horizontal="center")
             cell.border = thin
             if val == "AB":
                 cell.font = Font(color="FF0000")
+            elif val == "NR":
+                cell.font = Font(color="94A3B8")
 
         for key in sorted_months:
             cell = ws.cell(row=row, column=month_col_map[key], value=monthly_present.get(key, 0))
@@ -244,7 +274,8 @@ def _build_sheet(
         cell.border = thin
         cell.font = Font(bold=True)
 
-        pct = round((total_present / len(working_days)) * 100, 3) if working_days else 0
+        # Percentage based only on days with actual sessions (exclude NR days)
+        pct = round((total_present / days_with_session) * 100, 3) if days_with_session > 0 else 0
         cell = ws.cell(row=row, column=pct_col, value=pct)
         cell.alignment = Alignment(horizontal="center")
         cell.border = thin
@@ -261,6 +292,7 @@ async def generate_attendance_excel(
     start_date: date,
     end_date: date,
     student_filter: str = "active",
+    institution_id: str | None = None,
 ) -> bytes:
     """Generate attendance Excel for one or more sections.
 
@@ -268,12 +300,15 @@ async def generate_attendance_excel(
     """
     factory = get_session_factory()
     async with factory() as session:
-        working_days = get_working_days(start_date, end_date)
+        # Fetch holidays from DB for this institution
+        holidays = await get_holidays_for_range(session, institution_id, start_date, end_date)
+        working_days = get_working_days(start_date, end_date, holidays)
         if not working_days:
             raise ValueError("No working days in the selected date range")
 
-        start_dt = datetime.combine(start_date, datetime.min.time())
-        end_dt = datetime.combine(end_date + timedelta(days=1), datetime.min.time())
+        # Convert local date range to UTC boundaries for DB queries
+        start_dt, _ = local_date_to_utc_range(start_date)
+        _, end_dt = local_date_to_utc_range(end_date + timedelta(days=1))
 
         wb = Workbook()
         first = True

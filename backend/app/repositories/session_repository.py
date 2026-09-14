@@ -147,14 +147,21 @@ class SessionRepository(BaseRepository):
             return row if isinstance(row, AttendanceSession) else None
 
     async def create_or_reopen(self, data: dict[str, Any]) -> AttendanceSession:
-        """Create a new session, or reopen a CLOSED one with the same ID.
+        """Create a new session, or reopen a CLOSED/ACTIVE one with the same ID.
 
         Deterministic session IDs mean re-starting the same slot on the same day
-        produces the same ID. If a previous session is CLOSED, reset it to PREPARING
+        produces the same ID. If a previous session exists, reset it to PREPARING
         instead of failing with a unique constraint violation.
+
+        When reopening, all stale attendance_records are deleted so the new run
+        starts with a clean slate — otherwise old records bleed into the new
+        session's report.
         """
+        from sqlalchemy import delete as sa_delete
         from sqlalchemy import select
         from sqlalchemy import update as sa_update
+
+        from app.models.attendance_session import AttendanceRecord
 
         session_id = data["id"]
         async with self.session_factory() as db:
@@ -167,7 +174,12 @@ class SessionRepository(BaseRepository):
 
             if existing:
                 if existing.status == SessionStatus.CLOSED:
-                    # Reopen: reset to PREPARING with fresh metadata
+                    # Reopen: purge stale records, then reset to PREPARING
+                    await db.execute(
+                        sa_delete(AttendanceRecord).where(
+                            AttendanceRecord.session_id == session_id
+                        )
+                    )
                     now = datetime.now(UTC).replace(tzinfo=None)
                     await db.execute(
                         sa_update(AttendanceSession)
@@ -188,16 +200,25 @@ class SessionRepository(BaseRepository):
                         )
                     )
                     await db.commit()
+                    logger.info(
+                        "Session %s reopened: purged %s old records, reset to PREPARING",
+                        session_id,
+                        "stale",
+                    )
                     refreshed = (
                         await db.execute(
                             select(AttendanceSession).where(AttendanceSession.id == session_id)
                         )
                     ).scalar_one_or_none()
                     assert isinstance(refreshed, AttendanceSession)
-                    logger.info("Session %s reopened from CLOSED → PREPARING", session_id)
                     return refreshed
                 elif existing.status in (SessionStatus.ACTIVE, SessionStatus.IGNITING):
-                    # Session is ACTIVE/IGNITING — reset to PREPARING for new OTP
+                    # Session is ACTIVE/IGNITING — purge records, reset for new OTP
+                    await db.execute(
+                        sa_delete(AttendanceRecord).where(
+                            AttendanceRecord.session_id == session_id
+                        )
+                    )
                     now = datetime.now(UTC).replace(tzinfo=None)
                     await db.execute(
                         sa_update(AttendanceSession)
@@ -218,17 +239,17 @@ class SessionRepository(BaseRepository):
                         )
                     )
                     await db.commit()
+                    logger.info(
+                        "Session %s reset from %s → PREPARING (records purged)",
+                        session_id,
+                        existing.status,
+                    )
                     refreshed = (
                         await db.execute(
                             select(AttendanceSession).where(AttendanceSession.id == session_id)
                         )
                     ).scalar_one_or_none()
                     assert isinstance(refreshed, AttendanceSession)
-                    logger.info(
-                        "Session %s reset from %s → PREPARING for new OTP",
-                        session_id,
-                        existing.status,
-                    )
                     return refreshed
                 else:
                     # Session exists in other state (IDLE, PREPARING, PAUSED) — return as-is
