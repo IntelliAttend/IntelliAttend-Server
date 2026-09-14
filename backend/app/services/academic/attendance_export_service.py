@@ -66,13 +66,17 @@ async def get_holidays_for_range(
     """Fetch institution holidays from DB for the given date range."""
     if not institution_id:
         return set()
-    stmt = select(InstitutionHoliday.date).where(
-        InstitutionHoliday.institution_id == institution_id,
-        InstitutionHoliday.date >= start,
-        InstitutionHoliday.date <= end,
-    )
-    result = await session.execute(stmt)
-    return {row[0] for row in result.all()}
+    try:
+        stmt = select(InstitutionHoliday.date).where(
+            InstitutionHoliday.institution_id == institution_id,
+            InstitutionHoliday.date >= start,
+            InstitutionHoliday.date <= end,
+        )
+        result = await session.execute(stmt)
+        return {row[0] for row in result.all()}
+    except Exception:
+        logger.debug("institution_holidays table not available, skipping holiday filter")
+        return set()
 
 
 def group_days_by_month(days: list[date]) -> dict[tuple[int, int], list[date]]:
