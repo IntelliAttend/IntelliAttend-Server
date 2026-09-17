@@ -8,7 +8,7 @@ router = APIRouter(prefix="/v2/admin/sessions", tags=["Admin: Sessions"])
 
 @router.get("")
 async def list_sessions(
-    limit: int = Query(100, ge=1, le=500),
+    limit: int = Query(100, ge=1, le=10000),
     offset: int = Query(0, ge=0),
     status_filter: str | None = Query(None, alias="status"),
     ctx: AuthContext = Depends(authorize()),

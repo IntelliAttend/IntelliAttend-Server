@@ -1221,7 +1221,7 @@ async def _pg_upsert_session(session_id: str, data: dict) -> None:
                     index_elements=["id"],
                     set_={
                         "status": data.get("status", "igniting"),
-                        "started_at": datetime.now(UTC),
+                        "started_at": datetime.now(UTC).replace(tzinfo=None),
                         "room_id": data.get("room_id"),
                         "slot_id": data.get("slot_id"),
                         "academic_year": data.get("academic_year"),
