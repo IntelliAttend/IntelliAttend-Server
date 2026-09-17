@@ -5,8 +5,9 @@ global:
 scrape_configs:
   - job_name: "intelliattend-api"
     static_configs:
-      - targets: ["spatial-auth-backend:8000"]
+      - targets: ["172.17.0.1:8000"]
     metrics_path: /metrics
     scrape_interval: 10s
-    authorization:
-      credentials_file: /etc/prometheus/metrics_token
+    # Auth is handled by the API's METRICS_ALLOWED_IPS allowlist (docker bridge
+    # gateway 172.17.0.1) — no bearer token needed when the allowlist is set.
+    # See backend/main.py MetricsAuthMiddleware.

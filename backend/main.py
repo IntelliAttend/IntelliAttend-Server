@@ -279,7 +279,8 @@ class MetricsAuthMiddleware(BaseHTTPMiddleware):
 
     async def dispatch(self, request: Request, call_next):
         if request.url.path.startswith("/metrics"):
-            allowed_ips = getattr(settings, "METRICS_ALLOWED_IPS", "").split(",")
+            # METRICS_ALLOWED_IPS may be unset (None) — treat as empty list.
+            allowed_ips = (getattr(settings, "METRICS_ALLOWED_IPS", "") or "").split(",")
             allowed_ips = [ip.strip() for ip in allowed_ips if ip.strip()]
 
             if allowed_ips:
