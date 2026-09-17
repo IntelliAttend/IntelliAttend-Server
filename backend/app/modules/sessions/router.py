@@ -40,7 +40,7 @@ async def get_session_detail(
     session_id: str,
     ctx: AuthContext = Depends(authorize()),
 ):
-    return await SessionService.get_session_detail(session_id)
+    return await SessionService.get_session_detail(session_id, ctx)
 
 
 @router.put("/{session_id}/attendance")

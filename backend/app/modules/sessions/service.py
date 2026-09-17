@@ -126,7 +126,40 @@ class SessionService:
         ]
 
     @staticmethod
-    async def get_session_detail(session_id: str) -> dict:
+    async def get_session_detail(session_id: str, ctx: AuthContext | None = None) -> dict:
+        """Fetch full session detail.
+
+        Authorization (when ctx is provided):
+          - Faculty: only sessions they own (session.faculty_id == ctx.user_id)
+          - Admin / principal / HOD / super_admin: any session
+          - Other roles: denied
+
+        The admin panel's SessionDetail is also used on the faculty dashboard
+        route, so faculty must be scoped to their own sessions here too.
+        """
+        from app.core.constants import UserRole
+
+        if ctx is not None:
+            if ctx.role == UserRole.FACULTY:
+                owns = None
+                factory = get_session_factory()
+                async with factory() as check_db:
+                    owns = await check_db.get(AttendanceSession, session_id)
+                if owns is None:
+                    raise HTTPException(status_code=404, detail="Session not found")
+                if owns.faculty_id != ctx.user_id:
+                    raise HTTPException(
+                        status_code=403,
+                        detail="You can only view attendance for sessions you own",
+                    )
+            elif ctx.role not in (
+                UserRole.ADMIN,
+                UserRole.SUPER_ADMIN,
+                UserRole.PRINCIPAL,
+                UserRole.HOD,
+            ):
+                raise HTTPException(status_code=403, detail="Not authorized to view session")
+
         factory = get_session_factory()
         async with factory() as db:
             # Fetch the session with joined course, faculty, section, room
