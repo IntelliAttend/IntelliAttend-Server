@@ -135,6 +135,12 @@ class Settings(BaseSettings):
     # Board
     BOARD_TOKEN_EXPIRY_HOURS: int = 4
 
+    # Session sweeper: absolute max age (minutes) for an ACTIVE/IGNITING
+    # session before the sweeper force-closes it regardless of slot_id.
+    # Covers ad-hoc sessions (slot_id=NULL) and slot-validation fail-open.
+    # 180 min = the legacy sweeper's timeout for any active session.
+    ACTIVE_SESSION_MAX_AGE_MINUTES: int = 180
+
     # Metrics
     METRICS_SYSTEM_INTERVAL_SECONDS: int = 60
     METRICS_AUTH_TOKEN: str | None = None

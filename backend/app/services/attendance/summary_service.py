@@ -10,6 +10,7 @@ from datetime import UTC, datetime
 
 from sqlalchemy import func, select
 
+from app.core.constants import SessionStatus
 from app.core.database import get_session_factory
 from app.models.attendance_session import AttendanceRecord, AttendanceSession, AttendanceSummary
 from app.models.enrollment import Enrollment
@@ -48,8 +49,6 @@ class AttendanceSummaryService:
 
         # Fallback: resolve from enrollment if session doesn't have academic_year/semester
         if not academic_year or not semester:
-            from app.models.enrollment import Enrollment
-
             factory = get_session_factory()
             async with factory() as db:
                 enrollment_result = await db.execute(
@@ -93,13 +92,14 @@ class AttendanceSummaryService:
                 return 0
 
             # 2. Get all session IDs for this course+section in this semester
+            #    NOTE: statuses are stored UPPERCASE (SessionStatus.CLOSED)
             sessions_result = await db.execute(
                 select(AttendanceSession.id).where(
                     AttendanceSession.course_code == course_code,
                     AttendanceSession.section_id == section_id,
                     AttendanceSession.academic_year == academic_year,
                     AttendanceSession.semester == semester,
-                    AttendanceSession.status == "closed",
+                    AttendanceSession.status == SessionStatus.CLOSED,
                 )
             )
             all_session_ids = [row[0] for row in sessions_result.all()]

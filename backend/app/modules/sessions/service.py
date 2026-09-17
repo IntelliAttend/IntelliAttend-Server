@@ -1,8 +1,10 @@
 import logging
+from datetime import UTC, datetime, timedelta
 
 from fastapi import HTTPException
 from sqlalchemy import func, select
 
+from app.core.config import settings
 from app.core.database import get_session_factory
 from app.models.attendance_session import AttendanceRecord, AttendanceSession
 from app.models.department import Course, Room, Section
@@ -12,6 +14,14 @@ from app.models.student_profile import StudentProfile
 from app.models.user import User
 
 logger = logging.getLogger(__name__)
+
+
+def _as_naive_utc(value: str) -> datetime:
+    """Parse an ISO timestamp (with or without offset) as naive UTC for comparison."""
+    dt = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+    if dt.tzinfo is not None:
+        dt = dt.astimezone(UTC).replace(tzinfo=None)
+    return dt
 
 
 class SessionService:
@@ -96,7 +106,21 @@ class SessionService:
     @staticmethod
     async def list_active_sessions() -> list[dict]:
         # Status is stored as uppercase in database (ACTIVE, not active)
-        return await SessionService.list_sessions(status_filter="ACTIVE")
+        sessions = await SessionService.list_sessions(status_filter="ACTIVE")
+
+        # Defensive: a row stuck ACTIVE past the sweeper's absolute max age is
+        # stale — the sweeper would have force-closed it (or failed to). Never
+        # surface it to the faculty/admin panel as "live" (see 2026-09-17
+        # incident: sessions stayed ACTIVE for 2 days after a close-path bug).
+        cutoff = datetime.now(UTC).replace(tzinfo=None) - timedelta(
+            minutes=settings.ACTIVE_SESSION_MAX_AGE_MINUTES
+        )
+        return [
+            s
+            for s in sessions
+            if (s["started_at"] or s["created_at"]) is not None
+            and _as_naive_utc(s["started_at"] or s["created_at"]) >= cutoff
+        ]
 
     @staticmethod
     async def get_session_detail(session_id: str) -> dict:
@@ -178,9 +202,7 @@ class SessionService:
                 "started_at": attn_session.started_at.isoformat()
                 if attn_session.started_at
                 else None,
-                "ended_at": attn_session.ended_at.isoformat()
-                if attn_session.ended_at
-                else None,
+                "ended_at": attn_session.ended_at.isoformat() if attn_session.ended_at else None,
                 "created_at": attn_session.created_at.isoformat()
                 if attn_session.created_at
                 else None,

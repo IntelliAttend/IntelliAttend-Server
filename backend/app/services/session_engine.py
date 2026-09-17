@@ -424,25 +424,32 @@ class SessionEngine:
 
         Called by TaskSupervisor every 5 minutes.
 
-        Two-pass approach:
+        Three-pass approach:
         1. Close sessions from previous days (regardless of slot_id).
         2. Close sessions whose slot time has passed (slot-based expiry).
+        3. Close same-day sessions past an absolute max-age (covers sessions
+           with slot_id=NULL, e.g. ad-hoc sessions, that Pass 1/2 never expire).
         """
         closed_count = 0
         try:
             from datetime import UTC, datetime, timedelta
 
             from app.api.v1.session import _is_slot_current
+            from app.core.config import settings
 
             now = datetime.now(UTC)
             # Use IST dates for comparison (institution timezone)
             today_ist_date = (now + timedelta(hours=5, minutes=30)).date()
+            # Absolute max age: guards against sessions that slip past slot
+            # checks (slot_id=NULL, fail-open validation, missing slot rows).
+            max_age = timedelta(minutes=settings.ACTIVE_SESSION_MAX_AGE_MINUTES)
 
-            active_sessions = await self._repo.find_many(
-                filters={"status": SessionStatus.ACTIVE}, limit=50
-            )
+            # No limit — every cycle must see ALL active/igniting sessions,
+            # otherwise a large backlog can starve the sweep (see 2026-09-17:
+            # limit=50 left 10 expired sessions unscanned for a full cycle).
+            active_sessions = await self._repo.find_many(filters={"status": SessionStatus.ACTIVE})
             igniting_sessions = await self._repo.find_many(
-                filters={"status": SessionStatus.IGNITING}, limit=50
+                filters={"status": SessionStatus.IGNITING}
             )
 
             for session in active_sessions + igniting_sessions:
@@ -486,6 +493,30 @@ class SessionEngine:
                         logger.warning(
                             "SessionManager: failed to close session %s: %s", session.id, e
                         )
+                    continue
+
+                # Pass 3: Absolute max-age fallback (same-day, no slot, or
+                # slot check that failed open). Uses started_at when present,
+                # otherwise created_at.
+                started_at = getattr(session, "started_at", None) or created_at
+                if started_at:
+                    started_utc = (
+                        started_at if started_at.tzinfo else started_at.replace(tzinfo=UTC)
+                    )
+                    if now - started_utc > max_age:
+                        logger.info(
+                            "SessionManager: auto-closing session %s (status=%s, no slot, >%dmin old)",
+                            session.id,
+                            session.status,
+                            settings.ACTIVE_SESSION_MAX_AGE_MINUTES,
+                        )
+                        try:
+                            await self.end_session(session.id, force=True)
+                            closed_count += 1
+                        except Exception as e:
+                            logger.warning(
+                                "SessionManager: failed to close session %s: %s", session.id, e
+                            )
         except Exception as e:
             logger.error("SessionManager: expire_stale_sessions failed: %s", e)
 

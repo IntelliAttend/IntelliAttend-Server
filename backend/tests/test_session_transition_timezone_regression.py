@@ -15,8 +15,8 @@ timestamps written to `AttendanceSession` must be tz-naive UTC.
 See also: `session_repository.end_session`, `api/v1/faculty.py` batch marking.
 """
 
-from datetime import UTC, datetime
-from unittest.mock import AsyncMock, patch
+from datetime import UTC, datetime, timedelta
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
@@ -137,3 +137,101 @@ class TestTransitionWritesNaiveTimestamps:
             await engine.transition("test-session-123", SessionStatus.CLOSED)
 
         repo.update.assert_not_awaited()
+
+
+class TestExpireStaleSessions:
+    """Sweeper hardening: no limit truncation + absolute max-age fallback."""
+
+    def _session_with(
+        self,
+        sid: str,
+        status: str,
+        slot_id: int | None,
+        age_hours: float,
+    ) -> AttendanceSession:
+        started = datetime.now(UTC).replace(tzinfo=None) - timedelta(hours=age_hours)
+        session = AttendanceSession(
+            id=sid,
+            course_code="CS101",
+            section_id="SEC-A",
+            faculty_id="faculty@example.com",
+            status=status,
+            version=1,
+            slot_id=slot_id,
+            created_at=started,
+            started_at=started,
+        )
+        return session
+
+    @pytest.mark.asyncio
+    async def test_closes_old_null_slot_session_via_max_age(self):
+        """Same-day ACTIVE session with slot_id=NULL and >max-age must close."""
+        old = self._session_with("adhoc-old", SessionStatus.ACTIVE, None, age_hours=4)
+        repo = AsyncMock()
+        repo.find_many.side_effect = lambda filters=None, **kw: (
+            [old] if filters.get("status") == SessionStatus.ACTIVE else []
+        )
+
+        engine = _make_engine(repo)
+        with (
+            patch(
+                "app.services.runtime_state_store.runtime_state_store",
+                AsyncMock(),
+            ),
+            patch.object(
+                engine, "end_session", new=AsyncMock(return_value=MagicMock())
+            ) as mock_end,
+        ):
+            closed = await engine.expire_stale_sessions()
+
+        assert closed == 1
+        mock_end.assert_awaited_once_with("adhoc-old", force=True)
+
+    @pytest.mark.asyncio
+    async def test_does_not_close_fresh_null_slot_session(self):
+        """A recent same-day NULL-slot session must survive the sweep."""
+        fresh = self._session_with("adhoc-new", SessionStatus.ACTIVE, None, age_hours=1)
+        repo = AsyncMock()
+        repo.find_many.side_effect = lambda filters=None, **kw: (
+            [fresh] if filters.get("status") == SessionStatus.ACTIVE else []
+        )
+
+        engine = _make_engine(repo)
+        with (
+            patch(
+                "app.services.runtime_state_store.runtime_state_store",
+                AsyncMock(),
+            ),
+            patch.object(engine, "end_session", new=AsyncMock()) as mock_end,
+        ):
+            closed = await engine.expire_stale_sessions()
+
+        assert closed == 0
+        mock_end.assert_not_awaited()
+
+    @pytest.mark.asyncio
+    async def test_scans_more_than_50_sessions(self):
+        """Removed limit=50 must not truncate the ACTIVE sweep list."""
+        sessions = [
+            self._session_with(f"sess-{i}", SessionStatus.ACTIVE, None, age_hours=10)
+            for i in range(60)
+        ]
+        repo = AsyncMock()
+        repo.find_many.side_effect = lambda filters=None, **kw: (
+            sessions if filters.get("status") == SessionStatus.ACTIVE else []
+        )
+
+        engine = _make_engine(repo)
+        with (
+            patch(
+                "app.services.runtime_state_store.runtime_state_store",
+                AsyncMock(),
+            ),
+            patch.object(
+                engine, "end_session", new=AsyncMock(return_value=MagicMock())
+            ) as mock_end,
+        ):
+            closed = await engine.expire_stale_sessions()
+
+        assert closed == 60
+        assert mock_end.await_count == 60
