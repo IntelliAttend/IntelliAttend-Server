@@ -153,11 +153,16 @@ class SessionEngine:
 
         session.version += 1
         session.status = target_status
+        # IMPORTANT: ended_at/started_at are typed TIMESTAMP WITHOUT TIME ZONE
+        # in the ORM model. asyncpg rejects tz-aware values bound to naive
+        # columns ("can't subtract offset-naive and offset-aware datetimes"),
+        # which broke ALL session closes in production (see hotfix commit).
+        # Store naive UTC, matching every other write in the codebase.
         if target_status == SessionStatus.CLOSED:
-            session.ended_at = datetime.now(UTC)
+            session.ended_at = datetime.now(UTC).replace(tzinfo=None)
             session.board_id = None  # Clear binding — no longer active on any board
         elif target_status == SessionStatus.ACTIVE and session.started_at is None:
-            session.started_at = datetime.now(UTC)
+            session.started_at = datetime.now(UTC).replace(tzinfo=None)
 
         session = await self._repo.update(session)
 

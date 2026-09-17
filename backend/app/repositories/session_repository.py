@@ -86,7 +86,10 @@ class SessionRepository(BaseRepository):
             stmt = (
                 sa_update(AttendanceSession)
                 .where(AttendanceSession.id == session_id)
-                .values(status=SessionStatus.CLOSED, ended_at=datetime.now(UTC))
+                .values(
+                    status=SessionStatus.CLOSED,
+                    ended_at=datetime.now(UTC).replace(tzinfo=None),
+                )
             )
             await session.execute(stmt)
             await session.commit()
