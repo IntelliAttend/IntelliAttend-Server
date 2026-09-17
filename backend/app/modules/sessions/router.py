@@ -1,9 +1,19 @@
 from fastapi import APIRouter, Depends, Query
+from pydantic import BaseModel, Field
 
 from app.core.authorization import AuthContext, authorize
 from app.modules.sessions.service import SessionService
 
 router = APIRouter(prefix="/v2/admin/sessions", tags=["Admin: Sessions"])
+
+
+class AttendanceUpdateItem(BaseModel):
+    student_id: str = Field(min_length=1)
+    status: str = Field(pattern="^(present|absent)$")
+
+
+class AttendanceUpdateRequest(BaseModel):
+    attendance: list[AttendanceUpdateItem]
 
 
 @router.get("")
@@ -31,3 +41,17 @@ async def get_session_detail(
     ctx: AuthContext = Depends(authorize()),
 ):
     return await SessionService.get_session_detail(session_id)
+
+
+@router.put("/{session_id}/attendance")
+async def update_session_attendance(
+    session_id: str,
+    body: AttendanceUpdateRequest,
+    ctx: AuthContext = Depends(authorize()),
+):
+    """Edit attendance for a session. Admin can edit any session; faculty only their own."""
+    return await SessionService.update_session_attendance(
+        session_id,
+        [item.model_dump() for item in body.attendance],
+        ctx,
+    )
