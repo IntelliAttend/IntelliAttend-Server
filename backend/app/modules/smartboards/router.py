@@ -2,6 +2,7 @@ import json
 import logging
 
 from fastapi import APIRouter, Depends, HTTPException, status
+from pydantic import BaseModel
 
 from app.core.authorization import AuthContext, authorize
 from app.modules.smartboards.schemas import (
@@ -18,6 +19,10 @@ from app.services.admin.board_admin_service import BoardAdminService
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/v2/admin/smartboards", tags=["Admin: SmartBoards"])
+
+
+class BoardStatusUpdate(BaseModel):
+    is_active: bool
 
 
 @router.post("/{board_id}/trigger-update")
@@ -494,6 +499,33 @@ async def reset_board_password(
         )
     logger.info("Board %s password reset by admin=%s", board_id, ctx.uid)
     return result
+
+
+# Alias used by the admin panel (older deployments call POST /reset).
+@router.post("/{board_id}/reset")
+async def reset_board_password_alias(
+    board_id: str,
+    ctx: AuthContext = Depends(authorize()),
+):
+    """Alias for POST /{board_id}/reset-password — panel compatibility."""
+    return await reset_board_password(board_id, ctx)
+
+
+@router.patch("/{board_id}/status")
+async def toggle_board_status(
+    board_id: str,
+    body: BoardStatusUpdate,
+    ctx: AuthContext = Depends(authorize()),
+):
+    """Enable or disable a SmartBoard without deleting it (PG + Firebase Auth)."""
+    result = await BoardAdminService.set_board_active(board_id, body.is_active)
+    if not result:
+        raise HTTPException(
+            status_code=404,
+            detail=f"Board {board_id} not found",
+        )
+    logger.info("Board %s set active=%s by admin=%s", board_id, body.is_active, ctx.uid)
+    return {"success": True, "board": result}
 
 
 @router.post("/{board_id}/deregister")
