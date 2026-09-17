@@ -548,10 +548,24 @@ class _WSTicketBody(BaseModel):
 
 @app.post("/api/v1/websocket/ticket")
 async def create_ws_ticket_global(
-    ctx: AuthContext = Depends(authorize(permissions=[Permission.SMARTBOARD_DISPATCH])),
+    ctx: AuthContext = Depends(authorize()),
     body: _WSTicketBody | None = None,
 ):
-    """Short-lived WebSocket ticket for SmartBoard Flutter client."""
+    """Short-lived WebSocket ticket for SmartBoard Flutter client.
+
+    Boards obtain tickets for themselves (role=board). Admins/ops holding the
+    SMARTBOARD_DISPATCH permission may also generate them. Previously this
+    required SMARTBOARD_DISPATCH unconditionally, which boards do not have —
+    their ticket request returned 403 and the board could never connect WS
+    (notifications stayed "queued for delivery upon reconnect").
+    """
+    from app.core.constants import UserRole
+
+    if ctx.role != UserRole.BOARD and Permission.SMARTBOARD_DISPATCH not in ctx.permissions:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Not authorized to request a board WebSocket ticket",
+        )
     from uuid import uuid4
 
     from app.core.redis import redis_client as ticket_redis
