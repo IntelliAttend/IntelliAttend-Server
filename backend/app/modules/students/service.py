@@ -314,7 +314,7 @@ class StudentService:
             if sp:
                 from datetime import datetime, timezone
 
-                sp.deleted_at = datetime.now(UTC).replace(tzinfo=None)
+                sp.deleted_at = datetime.now(UTC)
 
             await session.commit()
             logger.info("Archived student user %s", student_id)

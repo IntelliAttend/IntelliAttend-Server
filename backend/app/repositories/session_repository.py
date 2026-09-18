@@ -88,7 +88,7 @@ class SessionRepository(BaseRepository):
                 .where(AttendanceSession.id == session_id)
                 .values(
                     status=SessionStatus.CLOSED,
-                    ended_at=datetime.now(UTC).replace(tzinfo=None),
+                    ended_at=datetime.now(UTC),
                 )
             )
             await session.execute(stmt)
@@ -183,7 +183,7 @@ class SessionRepository(BaseRepository):
                             AttendanceRecord.session_id == session_id
                         )
                     )
-                    now = datetime.now(UTC).replace(tzinfo=None)
+                    now = datetime.now(UTC)
                     await db.execute(
                         sa_update(AttendanceSession)
                         .where(AttendanceSession.id == session_id)
@@ -222,7 +222,7 @@ class SessionRepository(BaseRepository):
                             AttendanceRecord.session_id == session_id
                         )
                     )
-                    now = datetime.now(UTC).replace(tzinfo=None)
+                    now = datetime.now(UTC)
                     await db.execute(
                         sa_update(AttendanceSession)
                         .where(AttendanceSession.id == session_id)

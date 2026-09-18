@@ -67,7 +67,7 @@ class RoomService:
                 raise ValueError("ROOM_EXISTS")
 
             room_id = _generate_room_id(data["building"], data["room_number"])
-            now = datetime.now(UTC).replace(tzinfo=None)
+            now = datetime.now(UTC)
             room = Room(
                 id=room_id,
                 institution_id=data.get("institution_id"),
@@ -108,7 +108,7 @@ class RoomService:
             for key, value in data.items():
                 if value is not None and hasattr(room, key):
                     setattr(room, key, value)
-            room.updated_at = datetime.now(UTC).replace(tzinfo=None)
+            room.updated_at = datetime.now(UTC)
             await session.commit()
 
     @staticmethod
@@ -136,7 +136,7 @@ class RoomService:
                 raise ValueError("ROOM_HAS_ACTIVE_SESSIONS")
 
             room.status = "archived"
-            room.updated_at = datetime.now(UTC).replace(tzinfo=None)
+            room.updated_at = datetime.now(UTC)
             await session.commit()
 
     @staticmethod
@@ -195,5 +195,5 @@ class RoomService:
             room.latitude = lat
             room.longitude = lng
             room.geofence_radius = radius
-            room.updated_at = datetime.now(UTC).replace(tzinfo=None)
+            room.updated_at = datetime.now(UTC)
             await session.commit()

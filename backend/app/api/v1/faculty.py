@@ -1124,8 +1124,8 @@ async def mark_batch_attendance(
                 faculty_id=ctx.user_id,
                 status="CLOSED",
                 session_type="manual",
-                started_at=datetime.now(UTC).replace(tzinfo=None),
-                ended_at=datetime.now(UTC).replace(tzinfo=None),
+                started_at=datetime.now(UTC),
+                ended_at=datetime.now(UTC),
             )
             db_session.add(new_session)
             await db_session.commit()

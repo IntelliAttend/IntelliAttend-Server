@@ -134,7 +134,7 @@ class NotificationFanoutService:
         institution_id: str,
     ) -> str:
         notif_id = str(uuid4())
-        now = datetime.now(UTC).replace(tzinfo=None)
+        now = datetime.now(UTC)
 
         resolved = await NotificationFanoutService.resolve_targets(
             institution_id=institution_id,
@@ -268,7 +268,7 @@ class NotificationFanoutService:
             result = await session.execute(stmt)
             master = result.scalar_one()
             master.status = "ACTIVE"
-            master.updated_at = datetime.now(UTC).replace(tzinfo=None)
+            master.updated_at = datetime.now(UTC)
             await session.commit()
 
         logger.info(

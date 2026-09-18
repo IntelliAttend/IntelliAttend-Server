@@ -8,7 +8,7 @@ from app.models.base import Base
 
 
 def _utcnow():
-    return datetime.now(UTC).replace(tzinfo=None)
+    return datetime.now(UTC)
 
 
 class FacultyAllocation(Base):

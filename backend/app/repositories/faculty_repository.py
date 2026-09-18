@@ -21,5 +21,5 @@ class FacultyRepository(BaseRepository):
         return await self.find_one({"firebase_uid": uid})
 
     async def update_faculty(self, faculty_id: str, updates: dict[str, Any]) -> None:
-        updates["updated_at"] = datetime.now(UTC).replace(tzinfo=None)
+        updates["updated_at"] = datetime.now(UTC)
         await self.update(faculty_id, updates)

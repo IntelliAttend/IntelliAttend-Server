@@ -107,7 +107,7 @@ class SessionEngine:
             smartboard_id=smartboard_id,
         )
 
-        now = datetime.now(UTC).replace(tzinfo=None)
+        now = datetime.now(UTC)
         data = {
             "id": session_id,
             "course_code": course_code,
@@ -153,16 +153,14 @@ class SessionEngine:
 
         session.version += 1
         session.status = target_status
-        # IMPORTANT: ended_at/started_at are typed TIMESTAMP WITHOUT TIME ZONE
-        # in the ORM model. asyncpg rejects tz-aware values bound to naive
-        # columns ("can't subtract offset-naive and offset-aware datetimes"),
-        # which broke ALL session closes in production (see hotfix commit).
-        # Store naive UTC, matching every other write in the codebase.
+        # Store timezone-aware UTC timestamps.
+        # DB columns are TIMESTAMP WITH TIME ZONE — asyncpg handles tz-aware
+        # values correctly and PostgreSQL converts to session timezone (IST).
         if target_status == SessionStatus.CLOSED:
-            session.ended_at = datetime.now(UTC).replace(tzinfo=None)
+            session.ended_at = datetime.now(UTC)
             session.board_id = None  # Clear binding — no longer active on any board
         elif target_status == SessionStatus.ACTIVE and session.started_at is None:
-            session.started_at = datetime.now(UTC).replace(tzinfo=None)
+            session.started_at = datetime.now(UTC)
 
         session = await self._repo.update(session)
 
@@ -456,6 +454,7 @@ class SessionEngine:
                 # Pass 1: Close sessions from previous days (covers slot_id=None too)
                 created_at = getattr(session, "created_at", None)
                 if created_at:
+                    # Ensure timezone-aware UTC for comparison
                     created_utc = (
                         created_at if created_at.tzinfo else created_at.replace(tzinfo=UTC)
                     )
@@ -549,7 +548,7 @@ class SessionEngine:
 
             if record:
                 record.status = new_status
-                record.scanned_at = datetime.now(UTC).replace(tzinfo=None)
+                record.scanned_at = datetime.now(UTC)
             else:
                 record = AttendanceRecord(
                     session_id=session_id,
@@ -557,7 +556,7 @@ class SessionEngine:
                     status=new_status,
                     confidence_score=1.0,
                     device_id=f"CORRECTION_{admin_id}",
-                    scanned_at=datetime.now(UTC).replace(tzinfo=None),
+                    scanned_at=datetime.now(UTC),
                 )
                 db.add(record)
 

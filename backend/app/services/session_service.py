@@ -52,7 +52,7 @@ class SessionService:
         session.version += 1
         session.status = target
         if target == SessionStatus.CLOSED:
-            session.ended_at = datetime.now(UTC).replace(tzinfo=None)
+            session.ended_at = datetime.now(UTC)
 
         await self.session_repo.update(session)
 

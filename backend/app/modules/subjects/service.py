@@ -102,7 +102,7 @@ class SubjectService:
             if not course:
                 raise ValueError("SUBJECT_NOT_FOUND")
 
-            course.deleted_at = datetime.now(UTC).replace(tzinfo=None)
+            course.deleted_at = datetime.now(UTC)
             await session.commit()
 
         await invalidate_all_hydration()

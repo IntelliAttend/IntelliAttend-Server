@@ -20,12 +20,12 @@ class DeviceToken(Base):
     platform: Mapped[str] = mapped_column(String(20), nullable=True)
     last_seen: Mapped[datetime] = mapped_column(
         nullable=False,
-        default=lambda: datetime.now(UTC).replace(tzinfo=None),
+        default=lambda: datetime.now(UTC),
     )
     active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     created_at: Mapped[datetime] = mapped_column(
         nullable=False,
-        default=lambda: datetime.now(UTC).replace(tzinfo=None),
+        default=lambda: datetime.now(UTC),
     )
 
     __table_args__ = (Index("ix_device_tokens_token", "token", unique=True),)

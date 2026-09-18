@@ -20,10 +20,10 @@ class FacultyProfile(Base):
     designation: Mapped[str] = mapped_column(String(100), nullable=True)
     deleted_at: Mapped[datetime] = mapped_column(nullable=True)
     created_at: Mapped[datetime] = mapped_column(
-        nullable=False, default=lambda: datetime.now(UTC).replace(tzinfo=None)
+        nullable=False, default=lambda: datetime.now(UTC)
     )
     updated_at: Mapped[datetime] = mapped_column(
-        nullable=False, default=lambda: datetime.now(UTC).replace(tzinfo=None)
+        nullable=False, default=lambda: datetime.now(UTC)
     )
 
     user = relationship("User", back_populates="faculty_profile")

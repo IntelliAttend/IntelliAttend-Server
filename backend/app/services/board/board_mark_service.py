@@ -113,7 +113,7 @@ class BoardMarkService:
         if finalize:
             try:
                 if session.submitted_at is None:
-                    session.submitted_at = datetime.now(UTC).replace(tzinfo=None)
+                    session.submitted_at = datetime.now(UTC)
                     await SessionRepository().update(session)
                     logger.info(
                         "Session %s attendance finalized at %s", session_id, session.submitted_at

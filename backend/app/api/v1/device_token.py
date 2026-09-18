@@ -25,7 +25,7 @@ async def register_device_token(
     ctx: AuthContext = Depends(authorize()),
     db: AsyncSession = Depends(get_db),
 ):
-    now = datetime.now(UTC).replace(tzinfo=None)
+    now = datetime.now(UTC)
 
     result = await db.execute(select(DeviceToken).where(DeviceToken.token == req.token))
     existing = result.scalar_one_or_none()

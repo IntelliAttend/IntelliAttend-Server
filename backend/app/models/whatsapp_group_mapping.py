@@ -23,10 +23,10 @@ class WhatsAppGroupMapping(Base):
     group_name: Mapped[str] = mapped_column(String(200), nullable=True)
     enabled: Mapped[bool] = mapped_column(nullable=False, default=True)
     created_at: Mapped[datetime] = mapped_column(
-        nullable=False, default=lambda: datetime.now(UTC).replace(tzinfo=None)
+        nullable=False, default=lambda: datetime.now(UTC)
     )
     updated_at: Mapped[datetime] = mapped_column(
-        nullable=False, default=lambda: datetime.now(UTC).replace(tzinfo=None)
+        nullable=False, default=lambda: datetime.now(UTC)
     )
 
     __table_args__ = (

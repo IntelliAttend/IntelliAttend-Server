@@ -97,7 +97,7 @@ class AttendanceRepository(BaseRepository[AttendanceRecord]):
         from datetime import datetime, timezone
 
         async with self.session_factory() as session:
-            now = datetime.now(UTC).replace(tzinfo=None)
+            now = datetime.now(UTC)
 
             stmt = (
                 pg_insert(AttendanceRecord)

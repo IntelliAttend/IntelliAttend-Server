@@ -100,7 +100,7 @@ class BoardAdminService:
                 )
 
         # Create User + BoardProfile in PostgreSQL
-        now = datetime.now(UTC).replace(tzinfo=None)
+        now = datetime.now(UTC)
         async with factory() as session:
             user = User(
                 id=board_id,
@@ -490,7 +490,7 @@ class BoardAdminService:
                     bp.room_id = room_id
                 if device_name is not None:
                     bp.device_name = device_name
-                bp.updated_at = datetime.now(UTC).replace(tzinfo=None)
+                bp.updated_at = datetime.now(UTC)
 
             await session.commit()
 
@@ -519,7 +519,7 @@ class BoardAdminService:
                 return False
 
             firebase_uid = user.firebase_uid
-            user.deleted_at = datetime.now(UTC).replace(tzinfo=None)
+            user.deleted_at = datetime.now(UTC)
             user.is_active = False
             user.auth_status = "disabled"
             user.firebase_uid = None
@@ -529,7 +529,7 @@ class BoardAdminService:
             bp = result.scalar_one_or_none()
             if bp:
                 bp.status = "deactivated"
-                bp.updated_at = datetime.now(UTC).replace(tzinfo=None)
+                bp.updated_at = datetime.now(UTC)
 
             await session.commit()
 
@@ -645,11 +645,11 @@ class BoardAdminService:
             user.deleted_at = None
             user.is_active = True
             user.auth_status = "pending"  # app must re-register with new password
-            user.updated_at = datetime.now(UTC).replace(tzinfo=None)
+            user.updated_at = datetime.now(UTC)
 
             if bp:
                 bp.status = "reset"
-                bp.updated_at = datetime.now(UTC).replace(tzinfo=None)
+                bp.updated_at = datetime.now(UTC)
 
             await session.commit()
 
@@ -680,7 +680,7 @@ class BoardAdminService:
             if not user or user.role != "board":
                 return None
 
-            now = datetime.now(UTC).replace(tzinfo=None)
+            now = datetime.now(UTC)
             user.is_active = is_active
             user.auth_status = "active" if is_active else "disabled"
             user.updated_at = now
@@ -722,14 +722,14 @@ class BoardAdminService:
 
             user.firebase_uid = None
             user.auth_status = "pending"
-            user.updated_at = datetime.now(UTC).replace(tzinfo=None)
+            user.updated_at = datetime.now(UTC)
 
             stmt = select(BoardProfile).where(BoardProfile.user_id == board_id)
             result = await session.execute(stmt)
             bp = result.scalar_one_or_none()
             if bp:
                 bp.status = "reset"
-                bp.updated_at = datetime.now(UTC).replace(tzinfo=None)
+                bp.updated_at = datetime.now(UTC)
 
             await session.commit()
 
@@ -779,7 +779,7 @@ class BoardAdminService:
                 session.add(bp)
             else:
                 bp.room_id = room_id
-                bp.updated_at = datetime.now(UTC).replace(tzinfo=None)
+                bp.updated_at = datetime.now(UTC)
 
             await session.commit()
 

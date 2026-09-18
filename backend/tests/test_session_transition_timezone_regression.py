@@ -41,11 +41,11 @@ def _make_session(status: str = SessionStatus.ACTIVE) -> AttendanceSession:
         faculty_id="faculty@example.com",
         status=status,
         version=3,
-        created_at=datetime.now(UTC).replace(tzinfo=None),
-        started_at=datetime.now(UTC).replace(tzinfo=None),
+        created_at=datetime.now(UTC),
+        started_at=datetime.now(UTC),
     )
     session.ended_at = None
-    session.submitted_at = datetime.now(UTC).replace(tzinfo=None)
+    session.submitted_at = datetime.now(UTC)
     return session
 
 
@@ -149,7 +149,7 @@ class TestExpireStaleSessions:
         slot_id: int | None,
         age_hours: float,
     ) -> AttendanceSession:
-        started = datetime.now(UTC).replace(tzinfo=None) - timedelta(hours=age_hours)
+        started = datetime.now(UTC) - timedelta(hours=age_hours)
         session = AttendanceSession(
             id=sid,
             course_code="CS101",

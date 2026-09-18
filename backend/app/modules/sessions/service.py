@@ -115,7 +115,7 @@ class SessionService:
         # stale — the sweeper would have force-closed it (or failed to). Never
         # surface it to the faculty/admin panel as "live" (see 2026-09-17
         # incident: sessions stayed ACTIVE for 2 days after a close-path bug).
-        cutoff = datetime.now(UTC).replace(tzinfo=None) - timedelta(
+        cutoff = datetime.now(UTC) - timedelta(
             minutes=settings.ACTIVE_SESSION_MAX_AGE_MINUTES
         )
         return [
@@ -302,7 +302,7 @@ class SessionService:
             ):
                 raise HTTPException(status_code=403, detail="Not authorized to modify attendance")
 
-            now = datetime.now(UTC).replace(tzinfo=None)
+            now = datetime.now(UTC)
 
             # Upsert each record idempotently (unique on session_id+student_id)
             for item in attendance:

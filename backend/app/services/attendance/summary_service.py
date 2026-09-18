@@ -136,7 +136,7 @@ class AttendanceSummaryService:
                 )
                 existing = existing_result.scalar_one_or_none()
 
-                now = datetime.now(UTC).replace(tzinfo=None)
+                now = datetime.now(UTC)
 
                 if existing:
                     existing.total_sessions = total_sessions
