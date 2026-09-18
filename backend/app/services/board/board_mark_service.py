@@ -63,7 +63,7 @@ class BoardMarkService:
             ended = session.ended_at
             if ended.tzinfo is None:
                 ended = ended.replace(tzinfo=UTC)
-            grace_window = ended + timedelta(minutes=120)
+            grace_window = ended + timedelta(minutes=360)
             if now <= grace_window:
                 is_recently_closed = True
                 logger.info(

@@ -99,7 +99,10 @@ async def legacy_section_websocket(websocket: WebSocket, section_id: str):
     try:
         while True:
             data = await websocket.receive_text()
-            message = json.loads(data)
+            try:
+                message = json.loads(data)
+            except (json.JSONDecodeError, ValueError):
+                continue
             if message.get("type") == "ping":
                 await websocket.send_json({"type": "pong"})
             elif message.get("type") == "state_request":
@@ -283,7 +286,10 @@ async def unified_websocket(websocket: WebSocket):
     try:
         while True:
             data = await websocket.receive_text()
-            message = json.loads(data)
+            try:
+                message = json.loads(data)
+            except (json.JSONDecodeError, ValueError):
+                continue
             msg_type = message.get("type")
 
             if msg_type == "ping":
@@ -712,7 +718,11 @@ async def board_websocket(websocket: WebSocket, board_id: str):
         try:
             while True:
                 data = await websocket.receive_text()
-                message = json.loads(data)
+                try:
+                    message = json.loads(data)
+                except (json.JSONDecodeError, ValueError) as e:
+                    logger.warning("BOARD WS bad JSON from board=%s: %s", board_id, e)
+                    continue
                 msg_type = message.get("type")
 
                 if msg_type == "ping":
@@ -1172,7 +1182,10 @@ async def session_websocket(websocket: WebSocket, session_id: str):
         try:
             while True:
                 data = await websocket.receive_text()
-                message = json.loads(data)
+                try:
+                    message = json.loads(data)
+                except (json.JSONDecodeError, ValueError):
+                    continue
                 msg_type = message.get("type")
 
                 if msg_type == "ping":
