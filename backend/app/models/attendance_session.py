@@ -4,7 +4,7 @@ Attendance models — sessions, records, summary
 
 from datetime import UTC, datetime, timezone
 
-from sqlalchemy import DateTime, JSON, BigInteger, ForeignKey, Index, String, Text, UniqueConstraint
+from sqlalchemy import JSON, BigInteger, DateTime, ForeignKey, Index, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.models.base import Base
