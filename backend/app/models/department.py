@@ -1,6 +1,6 @@
 from datetime import UTC, datetime, timezone
 
-from sqlalchemy import JSON, ForeignKey, Index, String
+from sqlalchemy import JSON, DateTime, ForeignKey, Index, String
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.models.base import Base
@@ -73,12 +73,12 @@ class Course(Base):
     )
     credits: Mapped[int] = mapped_column(nullable=True)
     regulation_code: Mapped[str] = mapped_column(String(20), nullable=True)
-    deleted_at: Mapped[datetime] = mapped_column(nullable=True)
+    deleted_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
-        nullable=False, default=lambda: datetime.now(UTC)
+        DateTime(timezone=True), nullable=False, default=lambda: datetime.now(UTC)
     )
     updated_at: Mapped[datetime] = mapped_column(
-        nullable=False, default=lambda: datetime.now(UTC)
+        DateTime(timezone=True), nullable=False, default=lambda: datetime.now(UTC)
     )
 
     institution = relationship("Institution", back_populates="courses")
@@ -129,12 +129,12 @@ class Device(Base):
     is_rooted: Mapped[bool] = mapped_column(nullable=False, default=False)
     last_seen_at: Mapped[datetime] = mapped_column(nullable=True)
     status: Mapped[str] = mapped_column(String(20), nullable=False, default="active")
-    deleted_at: Mapped[datetime] = mapped_column(nullable=True)
+    deleted_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
-        nullable=False, default=lambda: datetime.now(UTC)
+        DateTime(timezone=True), nullable=False, default=lambda: datetime.now(UTC)
     )
     updated_at: Mapped[datetime] = mapped_column(
-        nullable=False, default=lambda: datetime.now(UTC)
+        DateTime(timezone=True), nullable=False, default=lambda: datetime.now(UTC)
     )
 
     # Hot-path indexes: device-trust verification filters on (user_id,

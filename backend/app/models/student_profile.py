@@ -4,6 +4,7 @@ from sqlalchemy import (
     BigInteger,
     CheckConstraint,
     Date,
+    DateTime,
     Float,
     ForeignKey,
     SmallInteger,
@@ -68,12 +69,12 @@ class StudentProfile(Base):
     btech_cgpa: Mapped[float] = mapped_column(Float, nullable=True)
     backlogs_count: Mapped[int] = mapped_column(SmallInteger, nullable=True)
 
-    deleted_at: Mapped[datetime] = mapped_column(nullable=True)
+    deleted_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
-        nullable=False, default=lambda: datetime.now(UTC)
+        DateTime(timezone=True), nullable=False, default=lambda: datetime.now(UTC)
     )
     updated_at: Mapped[datetime] = mapped_column(
-        nullable=False, default=lambda: datetime.now(UTC)
+        DateTime(timezone=True), nullable=False, default=lambda: datetime.now(UTC)
     )
 
     __table_args__ = (CheckConstraint("year BETWEEN 1 AND 5", name="ck_student_profiles_year"),)
