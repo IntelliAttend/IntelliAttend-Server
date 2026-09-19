@@ -510,7 +510,11 @@ class BoardAdminService:
 
     @staticmethod
     async def delete_board(board_id: str) -> bool:
-        """Soft-delete a board user and remove Firebase account."""
+        """Soft-delete a board user and remove Firebase account.
+
+        Firebase and Redis operations are best-effort: if they fail, the DB
+        soft-delete still succeeds and the operation returns True.
+        """
         factory = get_session_factory()
         firebase_uid = None
         async with factory() as session:
@@ -533,15 +537,17 @@ class BoardAdminService:
 
             await session.commit()
 
-        # Delete Firebase user to prevent orphaned accounts
+        # Delete Firebase user to prevent orphaned accounts (best-effort)
         if firebase_uid:
             try:
                 firebase_auth.delete_user(firebase_uid)
                 logger.info("Deleted Firebase user %s for board %s", firebase_uid, board_id)
             except Exception as e:
-                logger.warning("Failed to delete Firebase user %s: %s", firebase_uid, e)
+                logger.warning(
+                    "Failed to delete Firebase user %s (continuing): %s", firebase_uid, e
+                )
 
-        # Purge Redis state so heartbeat/presence cease immediately
+        # Purge Redis state so heartbeat/presence cease immediately (best-effort)
         try:
             from app.core.redis import redis_client
 
@@ -555,7 +561,12 @@ class BoardAdminService:
         except Exception as e:
             logger.warning("Failed to purge Redis keys for board %s: %s", board_id, e)
 
-        await BoardHydrationService.invalidate(board_id)
+        # Invalidate hydration cache (best-effort)
+        try:
+            await BoardHydrationService.invalidate(board_id)
+        except Exception as e:
+            logger.warning("Failed to invalidate hydration for board %s: %s", board_id, e)
+
         return True
 
     @staticmethod
@@ -572,10 +583,14 @@ class BoardAdminService:
           auth_status=pending so the app re-registers with the new password).
 
         Returns panel-compatible credentials: new_temporary_password, device_name, room_id.
+
+        Firebase operations are best-effort: if they fail, the DB is still updated
+        and the new password is returned. A warning is logged but the operation succeeds.
         """
         factory = get_session_factory()
         new_password = BoardAdminService._generate_temp_password()
         fb_uid: str | None = None
+        firebase_error: str | None = None
 
         async with factory() as session:
             # Load board user regardless of soft-delete state
@@ -599,6 +614,7 @@ class BoardAdminService:
                 room_id = bp.room_id
 
             # --- Firebase: update (and enable) existing user, or recreate it ---
+            # Best-effort: if Firebase fails, log warning and continue with DB update
             if fb_uid:
                 try:
                     firebase_auth.update_user(
@@ -609,8 +625,13 @@ class BoardAdminService:
                 except firebase_auth.UserNotFoundError:
                     fb_uid = None  # Firebase user deleted — recreate below
                 except Exception as e:
-                    logger.error("Failed to reset Firebase password for %s: %s", board_id, e)
-                    raise ValueError(f"FIREBASE_PASSWORD_RESET_FAILED: {e}")
+                    logger.warning(
+                        "Failed to reset Firebase password for %s (continuing): %s",
+                        board_id,
+                        e,
+                    )
+                    firebase_error = f"Firebase password update failed: {e}"
+                    # Continue — DB will be updated, password returned
 
             if not fb_uid:
                 # Firebase user was deleted (e.g. prior delete_board). Recreate it
@@ -623,21 +644,39 @@ class BoardAdminService:
                     )
                     fb_uid = fb_user.uid
                 except Exception as e:
-                    logger.error("Failed to recreate Firebase user for %s: %s", board_id, e)
-                    raise ValueError(f"FIREBASE_RECREATION_FAILED: {e}")
+                    logger.warning(
+                        "Failed to recreate Firebase user for %s (continuing): %s",
+                        board_id,
+                        e,
+                    )
+                    firebase_error = firebase_error or f"Firebase user creation failed: {e}"
+                    # Continue — DB will be updated, password returned
 
             # Self-test: verify the new password works before returning it
-            if not BoardAdminService._verify_firebase_credentials(board_email, new_password):
+            # Skip if Firebase operations already failed or Firebase not configured
+            if not firebase_error and not BoardAdminService._verify_firebase_credentials(
+                board_email, new_password
+            ):
                 logger.warning(
                     "Credential self-test failed for %s after reset — retrying", board_id
                 )
                 new_password = BoardAdminService._generate_temp_password()
                 if fb_uid:
-                    firebase_auth.update_user(fb_uid, password=new_password, disabled=False)
-                if not BoardAdminService._verify_firebase_credentials(board_email, new_password):
-                    raise ValueError(
-                        "FIREBASE_CREDENTIAL_VERIFICATION_FAILED: "
-                        "Could not verify reset credentials. Check Firebase configuration."
+                    try:
+                        firebase_auth.update_user(fb_uid, password=new_password, disabled=False)
+                    except Exception as e:
+                        logger.warning("Retry password update failed for %s: %s", board_id, e)
+                        firebase_error = f"Firebase retry failed: {e}"
+                if not firebase_error and not BoardAdminService._verify_firebase_credentials(
+                    board_email, new_password
+                ):
+                    logger.warning(
+                        "Credential self-test failed again for %s — returning password anyway",
+                        board_id,
+                    )
+                    firebase_error = (
+                        firebase_error
+                        or "Credential verification failed — password may not work until Firebase propagates"
                     )
 
             # --- Reactivate the PostgreSQL user so the app can re-register ---
@@ -656,9 +695,12 @@ class BoardAdminService:
         await BoardHydrationService.invalidate(board_id)
 
         logger.info(
-            "Reset credentials for board %s (re-enabled, firebase_uid=%s)", board_id, fb_uid
+            "Reset credentials for board %s (re-enabled, firebase_uid=%s, firebase_error=%s)",
+            board_id,
+            fb_uid,
+            firebase_error,
         )
-        return {
+        result = {
             "board_id": board_id,
             "email": board_email,
             "new_temporary_password": new_password,
@@ -666,6 +708,9 @@ class BoardAdminService:
             "room_id": room_id,
             "message": "Board credentials reset. Device must re-register with new credentials.",
         }
+        if firebase_error:
+            result["firebase_warning"] = firebase_error
+        return result
 
     @staticmethod
     async def set_board_active(board_id: str, is_active: bool) -> dict[str, Any] | None:

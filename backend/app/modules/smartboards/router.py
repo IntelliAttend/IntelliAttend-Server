@@ -488,10 +488,7 @@ async def reset_board_password(
     ctx: AuthContext = Depends(authorize()),
 ):
     """Reset a board's password and force re-registration. Returns new temporary credentials."""
-    try:
-        result = await BoardAdminService.reset_board_password(board_id)
-    except ValueError as e:
-        raise HTTPException(status_code=500, detail=str(e))
+    result = await BoardAdminService.reset_board_password(board_id)
     if not result:
         raise HTTPException(
             status_code=404,
