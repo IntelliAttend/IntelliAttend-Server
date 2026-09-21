@@ -72,7 +72,7 @@ class PinService:
         salt = secrets.token_hex(16)  # 128-bit random salt
         pin_hash = _hash_pin(pin, salt)
         lookup = _lookup_hash(pin)
-        expires_at = datetime.now(UTC) + timedelta(hours=PIN_TTL_HOURS)
+        expires_at = (datetime.now(UTC) + timedelta(hours=PIN_TTL_HOURS)).replace(tzinfo=None)
 
         factory = get_session_factory()
         async with factory() as db:
@@ -86,7 +86,7 @@ class PinService:
                 existing.pin_salt = salt
                 existing.pin_lookup_hash = lookup
                 existing.expires_at = expires_at
-                existing.updated_at = datetime.now(UTC)
+                existing.updated_at = datetime.now(UTC).replace(tzinfo=None)
             else:
                 db.add(
                     FacultyPin(
