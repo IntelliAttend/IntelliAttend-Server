@@ -5,13 +5,14 @@ global:
 scrape_configs:
   - job_name: "intelliattend-api"
     static_configs:
-      # Resolve the API container by its docker-compose service name on the
-      # shared intelliattend-net bridge. Scrapes arrive at the API from the
-      # 172.18.0.0/16 bridge, which must be in METRICS_ALLOWED_IPS.
-      - targets: ["intelliattend-api-prod:8000"]
+      # Prometheus runs with host networking, so it reaches the published API
+      # port through the docker0 bridge gateway (172.17.0.1). The API receives
+      # the scrape from a docker bridge source (172.17.0.0/16 or 172.18.0.0/16)
+      # which must be listed in METRICS_ALLOWED_IPS.
+      - targets: ["172.17.0.1:8000"]
     metrics_path: /metrics
     scrape_interval: 10s
     # Auth is handled by the API's METRICS_ALLOWED_IPS allowlist. Set it to the
-    # docker bridge CIDR, e.g. METRICS_ALLOWED_IPS=172.18.0.0/16 (CIDR ranges are
-    # supported by MetricsAuthMiddleware in backend/main.py). No bearer token is
-    # needed when the allowlist is set.
+    # docker bridge CIDRs, e.g. METRICS_ALLOWED_IPS=172.18.0.0/16,172.17.0.0/16
+    # (CIDR ranges are supported by MetricsAuthMiddleware in backend/main.py).
+    # No bearer token is needed when the allowlist is set.
