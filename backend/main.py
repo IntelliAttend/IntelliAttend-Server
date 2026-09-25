@@ -275,6 +275,8 @@ class MetricsAuthMiddleware(BaseHTTPMiddleware):
     """
     Protects the /metrics endpoint with basic auth or IP whitelist.
     In production, only allow Prometheus scraper (configured via METRICS_ALLOWED_IPS).
+    Entries may be exact IPs or CIDR ranges (e.g. 172.18.0.0/16) so docker bridge
+    gateway IPs (which can shift between deployments) do not break scraping.
     """
 
     async def dispatch(self, request: Request, call_next):
@@ -285,7 +287,7 @@ class MetricsAuthMiddleware(BaseHTTPMiddleware):
 
             if allowed_ips:
                 client_ip = request.client.host if request.client else ""
-                if client_ip not in allowed_ips:
+                if not self._ip_allowed(client_ip, allowed_ips):
                     return JSONResponse(
                         status_code=status.HTTP_403_FORBIDDEN,
                         content={"detail": "Metrics endpoint access denied"},
@@ -302,6 +304,28 @@ class MetricsAuthMiddleware(BaseHTTPMiddleware):
                         )
 
         return await call_next(request)
+
+    @staticmethod
+    def _ip_allowed(client_ip: str, allowed: list[str]) -> bool:
+        """Match an exact IP or any CIDR range in the allowed list."""
+        import ipaddress
+
+        if not client_ip:
+            return False
+        try:
+            addr = ipaddress.ip_address(client_ip)
+        except ValueError:
+            return False
+        for entry in allowed:
+            try:
+                if "/" in entry:
+                    if addr in ipaddress.ip_network(entry, strict=False):
+                        return True
+                elif entry == client_ip:
+                    return True
+            except ValueError:
+                continue
+        return False
 
 
 app.add_middleware(MetricsAuthMiddleware)

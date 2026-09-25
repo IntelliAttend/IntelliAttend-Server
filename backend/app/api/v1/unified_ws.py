@@ -469,7 +469,7 @@ async def _send_faculty_sync(websocket: WebSocket, session_id: str) -> None:
         try:
             from app.services.runtime_state_store import runtime_state_store
 
-            cached = await runtime_state_store.get(f"session:{session_id}")
+            cached = await runtime_state_store.get_session_state(session_id)
             if cached and "expected_count" in cached:
                 total_students = int(cached["expected_count"])
         except Exception as e:
@@ -529,7 +529,7 @@ async def _send_board_sync(
         try:
             from app.services.runtime_state_store import runtime_state_store
 
-            cached = await runtime_state_store.get(f"session:{session_id}")
+            cached = await runtime_state_store.get_session_state(session_id)
             if cached and "expected_count" in cached:
                 total_students = int(cached["expected_count"])
         except Exception as e:
@@ -748,6 +748,50 @@ async def board_websocket(websocket: WebSocket, board_id: str):
 
                 elif msg_type == "UPDATE_VERIFIED":
                     await _handle_update_verified(websocket, message, board_id)
+
+                elif msg_type == "join_session":
+                    sid = message.get("session_id") or ""
+                    if not sid:
+                        logger.warning(
+                            "BOARD WS join_session: board=%s missing session_id", board_id
+                        )
+                        continue
+                    try:
+                        from app.repositories.session_repository import SessionRepository
+
+                        sess = await SessionRepository().find_one(id=sid)
+                        if not sess:
+                            logger.warning(
+                                "BOARD WS join_session: board=%s session=%s not found",
+                                board_id,
+                                sid,
+                            )
+                            continue
+                        session_id = sid
+                        manager.join_room(websocket, f"attendance:{session_id}")
+                        try:
+                            presence_key = f"presence:board:{board_id}"
+                            presence_data = json.dumps(
+                                {
+                                    "board_id": board_id,
+                                    "session_id": session_id,
+                                    "role": "board",
+                                    "token": _presence_token,
+                                }
+                            )
+                            await ws_redis.setex(presence_key, 300, presence_data)
+                        except Exception as e:
+                            logger.warning("BOARD WS presence update failed: %s", e)
+                        logger.info(
+                            "BOARD WS JOINED SESSION: board=%s attendance:%s",
+                            board_id,
+                            session_id,
+                        )
+                        await _send_board_sync(websocket, session_id, board_id=board_id)
+                    except Exception as e:
+                        logger.warning(
+                            "BOARD WS join_session failed: board=%s error=%s", board_id, e
+                        )
 
         except WebSocketDisconnect as e:
             logger.info("BOARD WS DISCONNECTED: board=%s code=%d", board_id, e.code)

@@ -21,6 +21,27 @@ Long-lived branches: `school-dev` (development, local MacBook stack) and `school
 
 ---
 
+## SmartBoard lifecycle ops rule (2026-09 incident — MANDATORY)
+
+Deleting a board's Firebase login account **permanently bricks the physical
+device**: the app's stored email+password return `EMAIL_NOT_FOUND` and the
+board is stuck on the login screen (silent on the network) until someone
+re-enters credentials on-device or re-provisions.
+
+- **NEVER** call `BoardAdminService.delete_board(..., purge_firebase=True)`
+  (the v2 admin `DELETE /boards/{id}?purge_firebase=true`) as "cleanup".
+- Prefer the safe paths, in order:
+  1. `set_board_active(False)` — disable without deleting the account.
+  2. `deregister_board()` — force re-registration (keeps Firebase account).
+  3. `reset_board_password()` (admin "Reset Password") — recreates the Firebase
+     account with the SAME email + new password; the device re-registers on-device.
+  4. `delete_board(purge_firebase=False)` — soft-delete only; account kept, restorable.
+- Only use `purge_firebase=True` when the hardware is being retired for good.
+- Audit the fleet periodically: `python scripts/audit_board_firebase.py`
+  (fails if any active board's Firebase account is missing/disabled/mismatched).
+
+---
+
 ## graphify
 
 This project has a knowledge graph at graphify-out/ with god nodes, community structure, and cross-file relationships.
