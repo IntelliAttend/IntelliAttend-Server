@@ -10,7 +10,7 @@ import logging
 from datetime import date, datetime, timedelta
 from typing import Any
 
-from sqlalchemy import or_, select
+from sqlalchemy import func, or_, select
 
 from app.core.database import get_session_factory
 from app.models.attendance_session import AttendanceRecord, AttendanceSession
@@ -24,7 +24,8 @@ logger = logging.getLogger(__name__)
 
 
 async def list_faculty_sections(faculty_id: str) -> list[dict[str, Any]]:
-    """Distinct (course_code, section_id, section_name) taught by this faculty."""
+    """Distinct (course_code, section_id, section_name) taught by this faculty,
+    including the active roster size per section (for the picker UI)."""
     factory = get_session_factory()
     async with factory() as session:
         rows = (
@@ -37,11 +38,21 @@ async def list_faculty_sections(faculty_id: str) -> list[dict[str, Any]]:
         result: list[dict[str, Any]] = []
         for course_code, section_id in rows:
             sec = await session.get(Section, section_id)
+            student_count = (
+                await session.scalar(
+                    select(func.count(func.distinct(Enrollment.student_id)))
+                    .where(
+                        Enrollment.section_id == section_id,
+                        Enrollment.status == "active",
+                    )
+                )
+            ) or 0
             result.append(
                 {
                     "course_code": course_code,
                     "section_id": section_id,
                     "section_name": sec.name if sec else section_id,
+                    "student_count": student_count,
                 }
             )
         return result
@@ -300,11 +311,18 @@ async def get_faculty_student_details(
                         record_map[rec.student_id][dk] = rec.status
 
         student_details = []
+        all_session_dates = sorted(
+            set(
+                utc_to_local_date(sess.started_at).isoformat()
+                for sess in all_sessions
+                if sess.started_at
+            )
+        )
         for s in students:
             att = record_map.get(s["user_id"], {})
-            total_days = len(
-                set(utc_to_local_date(sess.started_at).isoformat() for sess in all_sessions if sess.started_at)
-            )
+            for dk in all_session_dates:
+                att.setdefault(dk, "absent")
+            total_days = len(all_session_dates)
             present_days = sum(1 for v in att.values() if v == "present")
             student_details.append(
                 {
@@ -319,7 +337,7 @@ async def get_faculty_student_details(
                 }
             )
 
-        dates = sorted(set(utc_to_local_date(s.started_at).isoformat() for s in all_sessions if s.started_at))
+        dates = all_session_dates
 
         return {
             "section_id": section_id,
