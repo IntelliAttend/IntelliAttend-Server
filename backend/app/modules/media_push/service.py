@@ -72,7 +72,7 @@ class MediaPushService:
                 conditions.append(User.id.in_(section_board_ids))
 
             if config.timetable_condition:
-                now = datetime.now(UTC).replace(tzinfo=None)
+                now = datetime.now(UTC)
                 today_dow = now.weekday()
                 current_time = now.time()
 

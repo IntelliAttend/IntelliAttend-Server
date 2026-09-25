@@ -29,7 +29,7 @@ from app.services.whatsapp_service import (
     send_faculty_pin,
 )
 
-FUTURE_EXPIRY = datetime.now(UTC).replace(tzinfo=None) + timedelta(hours=72)
+FUTURE_EXPIRY = datetime.now(UTC) + timedelta(hours=72)
 ISO_EXPIRY = FUTURE_EXPIRY.isoformat()
 
 

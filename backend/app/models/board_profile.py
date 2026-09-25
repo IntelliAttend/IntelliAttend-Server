@@ -77,12 +77,12 @@ class BoardProfile(Base):
     ram_free_gb: Mapped[float | None] = mapped_column(Float, nullable=True)
     network_latency_ms: Mapped[int | None] = mapped_column(Integer, nullable=True)
 
-    deleted_at: Mapped[datetime] = mapped_column(nullable=True)
+    deleted_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
-        nullable=False, default=lambda: datetime.now(UTC).replace(tzinfo=None)
+        DateTime(timezone=True), nullable=False, default=lambda: datetime.now(UTC)
     )
     updated_at: Mapped[datetime] = mapped_column(
-        nullable=False, default=lambda: datetime.now(UTC).replace(tzinfo=None)
+        DateTime(timezone=True), nullable=False, default=lambda: datetime.now(UTC)
     )
 
     user = relationship("User", back_populates="board_profile")

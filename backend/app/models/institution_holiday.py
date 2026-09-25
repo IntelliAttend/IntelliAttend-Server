@@ -21,7 +21,7 @@ class InstitutionHoliday(Base):
     date: Mapped[datetime] = mapped_column(Date, nullable=False)
     name: Mapped[str] = mapped_column(String(100), nullable=False)
     created_at: Mapped[datetime] = mapped_column(
-        nullable=False, default=lambda: datetime.now(UTC).replace(tzinfo=None)
+        nullable=False, default=lambda: datetime.now(UTC)
     )
 
     __table_args__ = (

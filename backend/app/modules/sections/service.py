@@ -202,7 +202,7 @@ class SectionService:
                 raise ValueError("SECTION_EXISTS")
 
             section_id = f"{data['academic_year']}-{data['semester'][:3].upper()}-{data['name'].replace(' ', '').upper()[:10]}"
-            now = datetime.now(UTC).replace(tzinfo=None)
+            now = datetime.now(UTC)
             section = Section(
                 id=section_id,
                 program_id=data.get("program_id"),
@@ -236,7 +236,7 @@ class SectionService:
             for key, value in data.items():
                 if value is not None and hasattr(section, key):
                     setattr(section, key, value)
-            section.updated_at = datetime.now(UTC).replace(tzinfo=None)
+            section.updated_at = datetime.now(UTC)
             await session.commit()
 
     @staticmethod

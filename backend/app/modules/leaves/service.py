@@ -282,7 +282,7 @@ class LeaveService:
 
             req.status = new_status
             req.reviewed_by = reviewer_id
-            req.reviewed_at = datetime.now(UTC).replace(tzinfo=None)
+            req.reviewed_at = datetime.now(UTC)
             req.review_comment = comment
             await session.commit()
             return {"id": req.id, "status": req.status}

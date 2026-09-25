@@ -39,7 +39,7 @@ jobs:
             echo "::error::Force pushes to school-main are not allowed. Use a PR from school-dev."
             exit 1
           fi
-          MSG="${{ github.event.head_commit.message }}"
+          MSG="$(git log -1 --pretty=%B "${{ github.sha }}")"
           # Merge commits (2+ parents) are fine; squash-merges carry "(#N)" in the subject.
           PARENTS=$(git rev-list --parents -n 1 "${{ github.sha }}" | wc -w | tr -d ' ')
           if [ "$PARENTS" -gt 2 ] || [[ "$MSG" == *"(#"* ]]; then
@@ -158,6 +158,7 @@ jobs:
           LOG_LEVEL=INFO
           WS_BASE_URL=wss://api.intelliattend.app
           METRICS_AUTH_TOKEN=${{ secrets.METRICS_AUTH_TOKEN }}
+          METRICS_ALLOWED_IPS=172.17.0.1
           GLITCHTIP_DSN=
           R2_ACCOUNT_ID=${{ secrets.R2_ACCOUNT_ID }}
           R2_ACCESS_KEY_ID=${{ secrets.R2_ACCESS_KEY_ID }}

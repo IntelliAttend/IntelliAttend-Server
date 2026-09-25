@@ -202,7 +202,7 @@ async def update_group_mapping(
 
         from datetime import UTC, datetime
 
-        mapping.updated_at = datetime.now(UTC).replace(tzinfo=None)
+        mapping.updated_at = datetime.now(UTC)
         await db.commit()
         await db.refresh(mapping)
         return GroupMappingResponse.model_validate(mapping)

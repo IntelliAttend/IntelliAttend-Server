@@ -46,7 +46,7 @@ def make_mock_session(
     session.status = status
     session.slot_id = slot_id
     session.version = version
-    session.created_at = created_at or datetime.now(UTC).replace(tzinfo=None)
+    session.created_at = created_at or datetime.now(UTC)
     session.ended_at = ended_at
     return session
 
@@ -658,7 +658,7 @@ class TestEdgeCases:
         session = make_mock_session(
             status="ACTIVE",
             slot_id=101,
-            created_at=datetime.now(UTC).replace(tzinfo=None),  # Naive datetime based on today
+            created_at=datetime.now(UTC),  # Naive datetime based on today
         )
 
         with patch(

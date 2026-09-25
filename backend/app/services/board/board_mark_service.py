@@ -63,7 +63,7 @@ class BoardMarkService:
             ended = session.ended_at
             if ended.tzinfo is None:
                 ended = ended.replace(tzinfo=UTC)
-            grace_window = ended + timedelta(minutes=120)
+            grace_window = ended + timedelta(minutes=360)
             if now <= grace_window:
                 is_recently_closed = True
                 logger.info(
@@ -113,7 +113,7 @@ class BoardMarkService:
         if finalize:
             try:
                 if session.submitted_at is None:
-                    session.submitted_at = datetime.now(UTC).replace(tzinfo=None)
+                    session.submitted_at = datetime.now(UTC)
                     await SessionRepository().update(session)
                     logger.info(
                         "Session %s attendance finalized at %s", session_id, session.submitted_at

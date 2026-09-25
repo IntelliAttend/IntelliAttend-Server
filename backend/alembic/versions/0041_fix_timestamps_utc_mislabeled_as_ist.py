@@ -1,6 +1,6 @@
 """fix session timestamps: UTC values mislabeled as IST
 
-Root cause: Old code did datetime.now(UTC).replace(tzinfo=None), producing naive
+Root cause: Old code did datetime.now(UTC), producing naive
 UTC datetimes. PostgreSQL (session TZ=Asia/Kolkata) interpreted them as IST,
 storing them with +05:30 offset. Result: all timestamps are 5.5 hours behind
 reality.

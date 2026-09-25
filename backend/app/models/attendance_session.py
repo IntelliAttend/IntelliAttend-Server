@@ -4,7 +4,7 @@ Attendance models — sessions, records, summary
 
 from datetime import UTC, datetime, timezone
 
-from sqlalchemy import JSON, BigInteger, ForeignKey, Index, String, Text, UniqueConstraint
+from sqlalchemy import JSON, BigInteger, DateTime, ForeignKey, Index, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.models.base import Base
@@ -36,17 +36,17 @@ class AttendanceSession(Base):
     status: Mapped[str] = mapped_column(String(20), nullable=False, default="scheduled")
     verification_policy: Mapped[dict] = mapped_column(JSON, nullable=True)
     otp_hash: Mapped[str] = mapped_column(String(64), nullable=True)
-    qr_expires_at: Mapped[datetime] = mapped_column(nullable=True)
-    started_at: Mapped[datetime] = mapped_column(nullable=True)
-    ended_at: Mapped[datetime] = mapped_column(nullable=True)
-    submitted_at: Mapped[datetime] = mapped_column(nullable=True)
+    qr_expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=True)
+    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=True)
+    ended_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=True)
+    submitted_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=True)
     board_id: Mapped[str] = mapped_column(String(128), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
-        nullable=False, default=lambda: datetime.now(UTC).replace(tzinfo=None)
+        DateTime(timezone=True), nullable=False, default=lambda: datetime.now(UTC)
     )
     version: Mapped[int] = mapped_column(nullable=False, default=0)
     updated_at: Mapped[datetime] = mapped_column(
-        nullable=False, default=lambda: datetime.now(UTC).replace(tzinfo=None)
+        DateTime(timezone=True), nullable=False, default=lambda: datetime.now(UTC)
     )
 
     # Hot-path indexes: session lookups filter on these column pairs on every
@@ -77,10 +77,10 @@ class AttendanceRecord(Base):
     ip_address: Mapped[str] = mapped_column(String(45), nullable=True)
     user_agent: Mapped[str] = mapped_column(Text, nullable=True)
     scanned_at: Mapped[datetime] = mapped_column(
-        nullable=False, default=lambda: datetime.now(UTC).replace(tzinfo=None)
+        DateTime(timezone=True), nullable=False, default=lambda: datetime.now(UTC)
     )
     created_at: Mapped[datetime] = mapped_column(
-        nullable=False, default=lambda: datetime.now(UTC).replace(tzinfo=None)
+        DateTime(timezone=True), nullable=False, default=lambda: datetime.now(UTC)
     )
 
     __table_args__ = (
@@ -109,7 +109,7 @@ class AttendanceSummary(Base):
     academic_year: Mapped[str] = mapped_column(String(9), nullable=False)
     semester: Mapped[str] = mapped_column(String(20), nullable=False)
     updated_at: Mapped[datetime] = mapped_column(
-        nullable=False, default=lambda: datetime.now(UTC).replace(tzinfo=None)
+        DateTime(timezone=True), nullable=False, default=lambda: datetime.now(UTC)
     )
 
     __table_args__ = (

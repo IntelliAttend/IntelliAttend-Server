@@ -279,7 +279,7 @@ class SyllabusService:
             res = await session.execute(stmt)
             existing = res.scalar_one_or_none()
 
-            now = datetime.now(UTC).replace(tzinfo=None)
+            now = datetime.now(UTC)
 
             if existing:
                 existing.is_completed = is_completed

@@ -137,7 +137,7 @@ class AllocationService:
                     "DUPLICATE: Allocation already exists for this faculty/course/section/semester"
                 )
 
-            now = datetime.now(UTC).replace(tzinfo=None)
+            now = datetime.now(UTC)
             alloc = FacultyAllocation(
                 institution_id=data["institution_id"],
                 faculty_id=data["faculty_id"],
@@ -194,7 +194,7 @@ class AllocationService:
                 if value is not None and hasattr(alloc, key):
                     setattr(alloc, key, value)
 
-            alloc.updated_at = datetime.now(UTC).replace(tzinfo=None)
+            alloc.updated_at = datetime.now(UTC)
             await session.commit()
             await session.refresh(alloc)
 
@@ -212,7 +212,7 @@ class AllocationService:
                 raise ValueError("Allocation not found")
 
             alloc.is_active = False
-            alloc.updated_at = datetime.now(UTC).replace(tzinfo=None)
+            alloc.updated_at = datetime.now(UTC)
             await session.commit()
             return True
 

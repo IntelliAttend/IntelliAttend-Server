@@ -86,10 +86,45 @@ class BoardRuntime:
         except Exception as e:
             logger.warning("BoardRuntime.update_presence failed for %s: %s", board_id, e)
 
+    async def _board_is_alive(self, board_id: str) -> bool:
+        """Return True if the board is demonstrably alive via Redis.
+
+        The PostgreSQL `board_heartbeats` table alone is NOT a reliable
+        liveness signal: WS-connected SmartBoards intentionally skip the
+        HTTP heartbeat (see SmartBoard heartbeat_service §3), so a live
+        board can sit in the DB table for hours. We therefore consult the
+        live Redis keys:
+
+        - `presence:board:{board_id}` — refreshed on every board WS ping
+          (TTL 300s).
+        - `board:heartbeat:{board_id}` — refreshed on every HTTP heartbeat
+          (TTL 2700s).
+
+        A board that has neither key is genuinely unreachable.
+        """
+        r = redis_core.redis_client
+        if not r:
+            return False
+        try:
+            if await r.exists(f"presence:board:{board_id}"):
+                return True
+            if await r.exists(f"board:heartbeat:{board_id}"):
+                return True
+        except Exception as e:
+            logger.warning("BoardRuntime._board_is_alive failed for %s: %s", board_id, e)
+            return False
+        return False
+
     async def check_stale_boards(self) -> list[str]:
         """Return board_ids with heartbeats older than 35 minutes.
 
         Called by TaskSupervisor every 30 minutes.
+
+        A board is only considered terminable if BOTH the PostgreSQL
+        heartbeat is stale AND the board shows no live Redis presence /
+        heartbeat key. This prevents force-terminating a live session when
+        the board is healthy over WebSocket but has (by design) skipped
+        HTTP heartbeats.
         """
         from sqlalchemy import func, select
 
@@ -121,12 +156,30 @@ class BoardRuntime:
                 age = (now - hb.last_heartbeat_at).total_seconds()
                 if age > STALE_THRESHOLD_SECONDS:
                     stale_ids.append(hb.board_id)
+                    # Staleness alert (silent-board detection): log every board
+                    # that has gone quiet, even if it has no bound session to
+                    # terminate. Surface these during school hours so a board
+                    # stuck on the login screen is caught early.
+                    logger.warning(
+                        "BoardManager: board=%s silent for %.0fs (last heartbeat %s) — "
+                        "check device power / Firebase credentials",
+                        hb.board_id,
+                        age,
+                        hb.last_heartbeat_at.isoformat(),
+                    )
 
             if stale_ids:
                 from app.services.runtime_state_store import runtime_state_store
 
                 for bid in stale_ids:
                     try:
+                        if await self._board_is_alive(bid):
+                            logger.info(
+                                "BoardManager: board=%s DB heartbeat stale but Redis "
+                                "presence/heartbeat fresh — skipping termination",
+                                bid,
+                            )
+                            continue
                         sid = await runtime_state_store.get_board_binding(bid)
                         if sid:
                             await session_engine.end_session(sid, force=True)

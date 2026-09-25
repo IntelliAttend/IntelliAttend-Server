@@ -1,7 +1,8 @@
 import json
 import logging
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
+from pydantic import BaseModel
 
 from app.core.authorization import AuthContext, authorize
 from app.modules.smartboards.schemas import (
@@ -18,6 +19,10 @@ from app.services.admin.board_admin_service import BoardAdminService
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/v2/admin/smartboards", tags=["Admin: SmartBoards"])
+
+
+class BoardStatusUpdate(BaseModel):
+    is_active: bool
 
 
 @router.post("/{board_id}/trigger-update")
@@ -465,16 +470,43 @@ async def send_board_command(
 async def delete_board(
     board_id: str,
     ctx: AuthContext = Depends(authorize()),
+    purge_firebase: bool = Query(False, description="Also delete the Firebase login account. This permanently bricks the physical device until re-provisioned — only for retiring hardware."),
 ):
-    """Delete a SmartBoard: soft-deletes DB records and removes Firebase account."""
-    deleted = await BoardAdminService.delete_board(board_id)
+    """Delete a SmartBoard: soft-deletes DB records.
+
+    By default the Firebase login account is KEPT so the board can be restored
+    via reset-password without on-device re-entry. Passing purge_firebase=true
+    additionally deletes the Firebase account (permanently bricks the device).
+    """
+    deleted = await BoardAdminService.delete_board(board_id, purge_firebase=purge_firebase)
     if not deleted:
         raise HTTPException(
             status_code=404,
             detail=f"Board {board_id} not found",
         )
-    logger.info("Board %s deleted by admin=%s", board_id, ctx.uid)
-    return {"status": "deleted", "board_id": board_id}
+    if purge_firebase:
+        logger.warning(
+            "Board %s deleted WITH Firebase purge by admin=%s — device will require re-provisioning",
+            board_id,
+            ctx.uid,
+        )
+    else:
+        logger.info(
+            "Board %s soft-deleted (Firebase account kept) by admin=%s",
+            board_id,
+            ctx.uid,
+        )
+    return {
+        "status": "deleted",
+        "board_id": board_id,
+        "purge_firebase": purge_firebase,
+        "message": (
+            "Board deleted. Firebase login account kept — the device can be restored "
+            "via reset-password without on-device re-entry."
+            if not purge_firebase
+            else "Board deleted and Firebase account purged. The device must be re-provisioned."
+        ),
+    }
 
 
 @router.post("/{board_id}/reset-password")
@@ -483,10 +515,7 @@ async def reset_board_password(
     ctx: AuthContext = Depends(authorize()),
 ):
     """Reset a board's password and force re-registration. Returns new temporary credentials."""
-    try:
-        result = await BoardAdminService.reset_board_password(board_id)
-    except ValueError as e:
-        raise HTTPException(status_code=500, detail=str(e))
+    result = await BoardAdminService.reset_board_password(board_id)
     if not result:
         raise HTTPException(
             status_code=404,
@@ -494,6 +523,33 @@ async def reset_board_password(
         )
     logger.info("Board %s password reset by admin=%s", board_id, ctx.uid)
     return result
+
+
+# Alias used by the admin panel (older deployments call POST /reset).
+@router.post("/{board_id}/reset")
+async def reset_board_password_alias(
+    board_id: str,
+    ctx: AuthContext = Depends(authorize()),
+):
+    """Alias for POST /{board_id}/reset-password — panel compatibility."""
+    return await reset_board_password(board_id, ctx)
+
+
+@router.patch("/{board_id}/status")
+async def toggle_board_status(
+    board_id: str,
+    body: BoardStatusUpdate,
+    ctx: AuthContext = Depends(authorize()),
+):
+    """Enable or disable a SmartBoard without deleting it (PG + Firebase Auth)."""
+    result = await BoardAdminService.set_board_active(board_id, body.is_active)
+    if not result:
+        raise HTTPException(
+            status_code=404,
+            detail=f"Board {board_id} not found",
+        )
+    logger.info("Board %s set active=%s by admin=%s", board_id, body.is_active, ctx.uid)
+    return {"success": True, "board": result}
 
 
 @router.post("/{board_id}/deregister")

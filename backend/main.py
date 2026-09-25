@@ -275,16 +275,19 @@ class MetricsAuthMiddleware(BaseHTTPMiddleware):
     """
     Protects the /metrics endpoint with basic auth or IP whitelist.
     In production, only allow Prometheus scraper (configured via METRICS_ALLOWED_IPS).
+    Entries may be exact IPs or CIDR ranges (e.g. 172.18.0.0/16) so docker bridge
+    gateway IPs (which can shift between deployments) do not break scraping.
     """
 
     async def dispatch(self, request: Request, call_next):
         if request.url.path.startswith("/metrics"):
-            allowed_ips = getattr(settings, "METRICS_ALLOWED_IPS", "").split(",")
+            # METRICS_ALLOWED_IPS may be unset (None) — treat as empty list.
+            allowed_ips = (getattr(settings, "METRICS_ALLOWED_IPS", "") or "").split(",")
             allowed_ips = [ip.strip() for ip in allowed_ips if ip.strip()]
 
             if allowed_ips:
                 client_ip = request.client.host if request.client else ""
-                if client_ip not in allowed_ips:
+                if not self._ip_allowed(client_ip, allowed_ips):
                     return JSONResponse(
                         status_code=status.HTTP_403_FORBIDDEN,
                         content={"detail": "Metrics endpoint access denied"},
@@ -301,6 +304,28 @@ class MetricsAuthMiddleware(BaseHTTPMiddleware):
                         )
 
         return await call_next(request)
+
+    @staticmethod
+    def _ip_allowed(client_ip: str, allowed: list[str]) -> bool:
+        """Match an exact IP or any CIDR range in the allowed list."""
+        import ipaddress
+
+        if not client_ip:
+            return False
+        try:
+            addr = ipaddress.ip_address(client_ip)
+        except ValueError:
+            return False
+        for entry in allowed:
+            try:
+                if "/" in entry:
+                    if addr in ipaddress.ip_network(entry, strict=False):
+                        return True
+                elif entry == client_ip:
+                    return True
+            except ValueError:
+                continue
+        return False
 
 
 app.add_middleware(MetricsAuthMiddleware)
@@ -547,10 +572,24 @@ class _WSTicketBody(BaseModel):
 
 @app.post("/api/v1/websocket/ticket")
 async def create_ws_ticket_global(
-    ctx: AuthContext = Depends(authorize(permissions=[Permission.SMARTBOARD_DISPATCH])),
+    ctx: AuthContext = Depends(authorize()),
     body: _WSTicketBody | None = None,
 ):
-    """Short-lived WebSocket ticket for SmartBoard Flutter client."""
+    """Short-lived WebSocket ticket for SmartBoard Flutter client.
+
+    Boards obtain tickets for themselves (role=board). Admins/ops holding the
+    SMARTBOARD_DISPATCH permission may also generate them. Previously this
+    required SMARTBOARD_DISPATCH unconditionally, which boards do not have —
+    their ticket request returned 403 and the board could never connect WS
+    (notifications stayed "queued for delivery upon reconnect").
+    """
+    from app.core.constants import UserRole
+
+    if ctx.role != UserRole.BOARD and Permission.SMARTBOARD_DISPATCH not in ctx.permissions:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Not authorized to request a board WebSocket ticket",
+        )
     from uuid import uuid4
 
     from app.core.redis import redis_client as ticket_redis
@@ -561,7 +600,7 @@ async def create_ws_ticket_global(
     ticket_data = json.dumps(
         {
             "user_id": ctx.user_id,
-            "board_id": ctx.room_id or ctx.user_id,
+            "board_id": ctx.user_id,
             "role": "board",
             "session_id": session_id,
         }

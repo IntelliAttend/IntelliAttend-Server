@@ -38,7 +38,7 @@ async def _update_delivery_tracking(
     action: str,
     db_session: AsyncSession,
 ):
-    now = datetime.now(UTC).replace(tzinfo=None)
+    now = datetime.now(UTC)
 
     stmt = select(NotificationDelivery).where(
         NotificationDelivery.notification_id == notification_id,
@@ -238,7 +238,7 @@ async def update_notification_status(
     stmt = (
         update(NotificationMaster)
         .where(NotificationMaster.id == notification_id)
-        .values(status=new_status, updated_at=datetime.now(UTC).replace(tzinfo=None))
+        .values(status=new_status, updated_at=datetime.now(UTC))
     )
     await db_session.execute(stmt)
     await db_session.commit()
@@ -298,7 +298,7 @@ async def mark_read(
     db_session: AsyncSession = Depends(get_db),
     ctx: AuthContext = Depends(authorize()),
 ) -> dict[str, str]:
-    now = datetime.now(UTC).replace(tzinfo=None)
+    now = datetime.now(UTC)
     stmt = select(StoredNotification).where(
         StoredNotification.id == notification_id,
         StoredNotification.user_id == ctx.user_id,
@@ -326,7 +326,7 @@ async def acknowledge_notification(
     db_session: AsyncSession = Depends(get_db),
     ctx: AuthContext = Depends(authorize()),
 ) -> dict[str, str]:
-    now = datetime.now(UTC).replace(tzinfo=None)
+    now = datetime.now(UTC)
     stmt = select(StoredNotification).where(
         StoredNotification.id == notification_id,
         StoredNotification.user_id == ctx.user_id,
@@ -354,7 +354,7 @@ async def dismiss_notification(
     db_session: AsyncSession = Depends(get_db),
     ctx: AuthContext = Depends(authorize()),
 ) -> dict[str, str]:
-    now = datetime.now(UTC).replace(tzinfo=None)
+    now = datetime.now(UTC)
     stmt = select(StoredNotification).where(
         StoredNotification.id == notification_id,
         StoredNotification.user_id == ctx.user_id,

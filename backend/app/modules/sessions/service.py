@@ -1,8 +1,13 @@
 import logging
+from datetime import UTC, datetime, timedelta
 
 from fastapi import HTTPException
 from sqlalchemy import func, select
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 
+from app.core.authorization import AuthContext
+from app.core.config import settings
+from app.core.constants import UserRole
 from app.core.database import get_session_factory
 from app.models.attendance_session import AttendanceRecord, AttendanceSession
 from app.models.department import Course, Room, Section
@@ -12,6 +17,14 @@ from app.models.student_profile import StudentProfile
 from app.models.user import User
 
 logger = logging.getLogger(__name__)
+
+
+def _as_naive_utc(value: str) -> datetime:
+    """Parse an ISO timestamp (with or without offset) as naive UTC for comparison."""
+    dt = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+    if dt.tzinfo is not None:
+        dt = dt.astimezone(UTC).replace(tzinfo=None)
+    return dt
 
 
 class SessionService:
@@ -96,10 +109,57 @@ class SessionService:
     @staticmethod
     async def list_active_sessions() -> list[dict]:
         # Status is stored as uppercase in database (ACTIVE, not active)
-        return await SessionService.list_sessions(status_filter="ACTIVE")
+        sessions = await SessionService.list_sessions(status_filter="ACTIVE")
+
+        # Defensive: a row stuck ACTIVE past the sweeper's absolute max age is
+        # stale — the sweeper would have force-closed it (or failed to). Never
+        # surface it to the faculty/admin panel as "live" (see 2026-09-17
+        # incident: sessions stayed ACTIVE for 2 days after a close-path bug).
+        cutoff = datetime.now(UTC) - timedelta(
+            minutes=settings.ACTIVE_SESSION_MAX_AGE_MINUTES
+        )
+        return [
+            s
+            for s in sessions
+            if (s["started_at"] or s["created_at"]) is not None
+            and _as_naive_utc(s["started_at"] or s["created_at"]) >= cutoff
+        ]
 
     @staticmethod
-    async def get_session_detail(session_id: str) -> dict:
+    async def get_session_detail(session_id: str, ctx: AuthContext | None = None) -> dict:
+        """Fetch full session detail.
+
+        Authorization (when ctx is provided):
+          - Faculty: only sessions they own (session.faculty_id == ctx.user_id)
+          - Admin / principal / HOD / super_admin: any session
+          - Other roles: denied
+
+        The admin panel's SessionDetail is also used on the faculty dashboard
+        route, so faculty must be scoped to their own sessions here too.
+        """
+        from app.core.constants import UserRole
+
+        if ctx is not None:
+            if ctx.role == UserRole.FACULTY:
+                owns = None
+                factory = get_session_factory()
+                async with factory() as check_db:
+                    owns = await check_db.get(AttendanceSession, session_id)
+                if owns is None:
+                    raise HTTPException(status_code=404, detail="Session not found")
+                if owns.faculty_id != ctx.user_id:
+                    raise HTTPException(
+                        status_code=403,
+                        detail="You can only view attendance for sessions you own",
+                    )
+            elif ctx.role not in (
+                UserRole.ADMIN,
+                UserRole.SUPER_ADMIN,
+                UserRole.PRINCIPAL,
+                UserRole.HOD,
+            ):
+                raise HTTPException(status_code=403, detail="Not authorized to view session")
+
         factory = get_session_factory()
         async with factory() as db:
             # Fetch the session with joined course, faculty, section, room
@@ -178,9 +238,7 @@ class SessionService:
                 "started_at": attn_session.started_at.isoformat()
                 if attn_session.started_at
                 else None,
-                "ended_at": attn_session.ended_at.isoformat()
-                if attn_session.ended_at
-                else None,
+                "ended_at": attn_session.ended_at.isoformat() if attn_session.ended_at else None,
                 "created_at": attn_session.created_at.isoformat()
                 if attn_session.created_at
                 else None,
@@ -206,3 +264,124 @@ class SessionService:
                     for r in records
                 ],
             }
+
+    @staticmethod
+    async def update_session_attendance(
+        session_id: str,
+        attendance: list[dict],
+        ctx: AuthContext,
+    ) -> dict:
+        """Edit attendance for a session (upsert present/absent per student).
+
+        Authorization:
+          - Admin / principal / HOD / super_admin: any session.
+          - Faculty: only sessions owned by that faculty (session.faculty_id == ctx.user_id).
+
+        An edit implies the attendance is final, so `submitted_at` is set if missing.
+        """
+        allowed_statuses = {"present", "absent"}
+
+        factory = get_session_factory()
+        async with factory() as db:
+            session = await db.get(AttendanceSession, session_id)
+            if not session:
+                raise HTTPException(status_code=404, detail="Session not found")
+
+            # Authorization
+            if ctx.role == UserRole.FACULTY:
+                if session.faculty_id != ctx.user_id:
+                    raise HTTPException(
+                        status_code=403,
+                        detail="You can only modify attendance for sessions you own",
+                    )
+            elif ctx.role not in (
+                UserRole.ADMIN,
+                UserRole.SUPER_ADMIN,
+                UserRole.PRINCIPAL,
+                UserRole.HOD,
+            ):
+                raise HTTPException(status_code=403, detail="Not authorized to modify attendance")
+
+            now = datetime.now(UTC)
+
+            # Upsert each record idempotently (unique on session_id+student_id)
+            for item in attendance:
+                student_id = (item.get("student_id") or "").strip()
+                status = (item.get("status") or "").lower()
+                if not student_id or status not in allowed_statuses:
+                    raise HTTPException(
+                        status_code=400,
+                        detail=f"Invalid attendance entry: {item}",
+                    )
+                stmt = (
+                    pg_insert(AttendanceRecord)
+                    .values(
+                        session_id=session_id,
+                        student_id=student_id,
+                        status=status,
+                        confidence_score=1.0,
+                        device_id=f"ADMIN_EDIT_{ctx.user_id}",
+                        scanned_at=now,
+                    )
+                    .on_conflict_do_update(
+                        index_elements=["session_id", "student_id"],
+                        set_={
+                            "status": status,
+                            "confidence_score": 1.0,
+                            "device_id": f"ADMIN_EDIT_{ctx.user_id}",
+                            "scanned_at": now,
+                        },
+                    )
+                )
+                await db.execute(stmt)
+
+            # An edit implies final attendance
+            if session.submitted_at is None:
+                session.submitted_at = now
+
+            await db.commit()
+
+            # Recompute present/absent counts for the response
+            counts = await db.execute(
+                select(AttendanceRecord.status, func.count())
+                .where(AttendanceRecord.session_id == session_id)
+                .group_by(AttendanceRecord.status)
+            )
+        count_map = dict(counts.all())
+
+        # Invalidate student attendance caches so percentages refresh
+        try:
+            from app.services.common.cache_invalidator import invalidate_attendance_students
+
+            await invalidate_attendance_students(session.course_code, session.section_id)
+        except Exception as e:
+            logger.warning("Attendance cache invalidation failed for %s: %s", session_id, e)
+
+        # Broadcast so connected clients (board / faculty app) update in real-time
+        try:
+            from app.services.system.websocket_manager import manager
+
+            event = {
+                "type": "attendance_updated",
+                "session_id": session_id,
+                "present": count_map.get("present", 0),
+                "absent": count_map.get("absent", 0),
+                "timestamp": datetime.now(UTC).isoformat(),
+            }
+            await manager.broadcast_to_attendance(session_id, event)
+        except Exception as e:
+            logger.warning("Attendance broadcast failed for %s: %s", session_id, e)
+
+        logger.info(
+            "Attendance edited: session=%s by=%s role=%s entries=%d",
+            session_id,
+            ctx.user_id,
+            ctx.role,
+            len(attendance),
+        )
+        return {
+            "session_id": session_id,
+            "updated": len(attendance),
+            "present": count_map.get("present", 0),
+            "absent": count_map.get("absent", 0),
+        }
