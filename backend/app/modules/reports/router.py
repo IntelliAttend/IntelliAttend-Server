@@ -1,13 +1,59 @@
 import logging
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
 
 from app.core.authorization import AuthContext, authorize
+from app.modules.reports.attendance_report import (
+    get_faculty_daily_summary,
+    get_faculty_student_details,
+    list_faculty_sections,
+)
 from app.modules.reports.service import ReportsService
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/v1/faculty/reports", tags=["Faculty: Reports"])
+
+
+@router.get("/sections")
+async def get_my_sections(
+    ctx: AuthContext = Depends(authorize()),
+):
+    """Sections (with course code) the requesting faculty teaches — for the
+    attendance-report screen's section picker."""
+    return await list_faculty_sections(ctx.user_id)
+
+
+@router.get("/daily-summary")
+async def faculty_daily_summary(
+    target_date: str = Query(..., description="Date (YYYY-MM-DD)"),
+    student_filter: str = Query("active", description="active|detained|all"),
+    ctx: AuthContext = Depends(authorize()),
+):
+    """Daily attendance summary restricted to the faculty's own sections."""
+    try:
+        return await get_faculty_daily_summary(ctx.user_id, target_date, student_filter)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@router.get("/student-details")
+async def faculty_student_details(
+    section_id: str = Query(...),
+    start_date: str = Query(...),
+    end_date: str = Query(...),
+    student_filter: str = Query("active", description="active|detained|all"),
+    ctx: AuthContext = Depends(authorize()),
+):
+    """Per-student attendance details for one of the faculty's sections."""
+    try:
+        return await get_faculty_student_details(
+            ctx.user_id, section_id, start_date, end_date, student_filter
+        )
+    except PermissionError:
+        raise HTTPException(status_code=403, detail="Section not assigned to this faculty")
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
 
 
 @router.get("/overview")

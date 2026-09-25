@@ -93,13 +93,14 @@ Contributing bug:
 
 ### Verification / deploy
 - [x] `ruff check` passes on all changed files; `ruff format` applied; `py_compile` OK; mypy adds 0 new errors (25 pre-existing baseline untouched).
-- [x] New unit tests added: `backend/tests/test_smartboard_stability_fixes.py` (runs in CI; local run blocked by pre-existing local venv/conftest DATABASE_URL issues, logic verified standalone).
-- [ ] Deploy per repo protocol: **never push to `school-main` directly** — create `feature/*` → PR → `school-dev` → validate → PR → `school-main`. `git pull --rebase` before pushing (Auto-Deploy version bumps cause conflicts).
-- [ ] On deploy, set production env `METRICS_ALLOWED_IPS=172.18.0.0/16,172.17.0.0/16` in `/opt/intelliattend/backend/.env` (currently `172.17.0.1`, which never matches the real scrape source `172.18.0.1`).
-- [ ] Rebuild + restart `intelliattend-api-prod` image (Dockerfile change requires rebuild, not just restart).
-- [ ] Restart `prometheus` container to pick up the new scrape target.
-- [ ] After deploy, confirm on production: no new `WRONGTYPE`, no `stale board … auto-terminated` for WS-alive boards, `/metrics` returns 200.
-- [ ] Ops: re-provision the 5 never-signed-in Firebase board accounts (`W7XCE`, `LWSSH`, `HG8JX`, `DD2NP`, `4L2TU`) or deactivate the 3 active-with-no-heartbeat boards; rotate passwords for Sep-21-swapped boards; confirm boards are powered on (no heartbeats since 2026-09-24 15:48 IST).
+- [x] New unit tests added: `backend/tests/test_smartboard_stability_fixes.py` — **14/14 pass in CI** (3 CI jobs red on the base branch are pre-existing: baseline mypy errors since 2026-09-14, timezone-regression tests since 2026-09-21, CodeQL toolcache download error).
+- [x] **Deployed to production 2026-09-25:** feature → PR #66 → `school-dev` → PR #67 → `school-main` → `deploy-do.yml` success (guard passed, deploy job success).
+- [x] **Post-deploy prod steps done:** `METRICS_ALLOWED_IPS=172.18.0.0/16,172.17.0.0/16` applied via `docker compose -p intelliattend-prod up -d --no-deps api` (docker restart does NOT re-read .env); Prometheus reloaded.
+- [x] **Prometheus target regression fixed** (PR #68/#69): Prometheus runs with host networking and cannot resolve the compose DNS name; repo `prometheus.yml` target is `172.17.0.1:8000` (permitted by the CIDR allowlist). **Prometheus target UP.**
+- [x] **Fleet audit run (2026-09-25):** 426 boards — **0 active problems**; 395 deactivated boards flagged (historical churn, no action needed).
+- [x] **SmartBoard client PR #63 merged** to `school-main` (explicit re-register message) → Auto-Deploy builds installer; boards pick it up on next auto-update.
+- [x] Post-deploy verification: 0 WRONGTYPE, 0 stale auto-terminations since deploy. (No boards dialing in at verification time, Fri ~11:00 IST — likely powered off.)
+- [ ] Remaining ops (team/on-site): 3 active-but-silent boards (`W7XCE` room_4213, `LWSSH` room_4210, `HG8JX` room_4009B) have never-signed-in Firebase accounts — enter credentials on-device, `reset_board_password`, or `set_board_active(False)` to retire. Also confirm boards power on (none connected since 2026-09-24 15:48 IST).
 
 ---
 
