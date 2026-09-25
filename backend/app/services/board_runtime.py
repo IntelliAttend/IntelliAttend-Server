@@ -156,6 +156,17 @@ class BoardRuntime:
                 age = (now - hb.last_heartbeat_at).total_seconds()
                 if age > STALE_THRESHOLD_SECONDS:
                     stale_ids.append(hb.board_id)
+                    # Staleness alert (silent-board detection): log every board
+                    # that has gone quiet, even if it has no bound session to
+                    # terminate. Surface these during school hours so a board
+                    # stuck on the login screen is caught early.
+                    logger.warning(
+                        "BoardManager: board=%s silent for %.0fs (last heartbeat %s) — "
+                        "check device power / Firebase credentials",
+                        hb.board_id,
+                        age,
+                        hb.last_heartbeat_at.isoformat(),
+                    )
 
             if stale_ids:
                 from app.services.runtime_state_store import runtime_state_store

@@ -82,7 +82,12 @@ Contributing bug:
 - [ ] Optional hardening (deferred): increase `pongTimeout` / add reconnect jitter if churn persists after deploy.
 
 ### Ops / data remediation
-- [ ] Re-provision Firebase credentials for the 5 never-signed-in board accounts (`W7XCE`, `LWSSH`, `HG8JX`, `DD2NP`, `4L2TU`); deactivate dead boards so they stop claiming rooms.
+- [x] **Prevention guardrail (server code):** `BoardAdminService.delete_board()` now takes `purge_firebase: bool = False`. Firebase account is KEPT by default (soft-delete only → restorable via `reset_board_password`); `purge_firebase=True` is required to actually delete the Firebase account (bricks the device). v2 admin router `DELETE /boards/{id}` accepts `?purge_firebase=true` with a warning log.
+- [x] **Staleness alert:** `check_stale_boards()` now logs a WARNING for every silent board (age in seconds + last heartbeat), even with no bound session — catches login-screen-stuck boards early.
+- [x] **Fleet audit script:** `backend/scripts/audit_board_firebase.py` — verifies every active board's Firebase account exists / enabled / email matches; exit 1 on active mismatches, 2 on deactivated-only. Run `python scripts/audit_board_firebase.py`.
+- [x] **SmartBoard client message:** `token_manager.dart` now distinguishes `EMAIL_NOT_FOUND`/`USER_NOT_FOUND`/`USER_DISABLED` → "Board login account no longer exists or is disabled. Please re-register this board with administration." (`dart analyze` clean).
+- [x] **Ops rule documented:** `AGENTS.md` — "SmartBoard lifecycle ops rule": never purge Firebase on delete; use `set_board_active(False)` → `deregister_board()` → `reset_board_password()` → `delete_board(purge_firebase=False)` in that order.
+- [ ] Re-provision the 5 never-signed-in board accounts (`W7XCE`, `LWSSH`, `HG8JX`, `DD2NP`, `4L2TU`); deactivate dead boards so they stop claiming rooms. Run the audit script first.
 - [ ] Re-key/rotate passwords for the 2026-09-21 swapped boards to match stored board passwords.
 - [ ] Verify boards are powered on (no heartbeats since 2026-09-24 15:48 IST as of 2026-09-25 09:46 IST).
 

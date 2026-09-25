@@ -76,3 +76,57 @@ class TestMetricsIpAllowed:
     )
     def test_ip_allowed(self, client_ip, allowed, expected):
         assert MetricsAuthMiddleware._ip_allowed(client_ip, allowed) is expected
+
+
+class TestDeleteBoardGuardrail:
+    """delete_board must keep the Firebase account unless purge_firebase=True."""
+
+    @staticmethod
+    def _build_mocks():
+        user = MagicMock()
+        user.role = "board"
+        user.firebase_uid = "fb-uid-1"
+        bp = MagicMock()
+        result = MagicMock()
+        result.scalar_one_or_none.return_value = bp
+        session = AsyncMock()
+        session.get.return_value = user
+        session.execute.return_value = result
+
+        factory = MagicMock()
+        factory.return_value.__aenter__.return_value = session
+
+        return factory
+
+    async def _run_delete(self, purge_firebase):
+        from app.services.admin.board_admin_service import BoardAdminService
+
+        factory = self._build_mocks()
+        with (
+            patch(
+                "app.services.admin.board_admin_service.get_session_factory",
+                return_value=factory,
+            ),
+            patch(
+                "app.services.admin.board_admin_service.firebase_auth.delete_user"
+            ) as mock_fb_delete,
+            patch("app.core.redis.redis_client", None),
+            patch(
+                "app.services.admin.board_admin_service.BoardHydrationService.invalidate",
+                new=AsyncMock(),
+            ),
+        ):
+            ok = await BoardAdminService.delete_board(
+                "IASB-TEST1", purge_firebase=purge_firebase
+            )
+        return ok, mock_fb_delete
+
+    def test_delete_keeps_firebase_account_by_default(self):
+        ok, mock_fb_delete = _run(self._run_delete(False))
+        assert ok is True
+        mock_fb_delete.assert_not_called()
+
+    def test_delete_purges_firebase_only_when_explicit(self):
+        ok, mock_fb_delete = _run(self._run_delete(True))
+        assert ok is True
+        mock_fb_delete.assert_called_once_with("fb-uid-1")

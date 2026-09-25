@@ -509,8 +509,18 @@ class BoardAdminService:
         return await BoardAdminService.get_board(board_id)
 
     @staticmethod
-    async def delete_board(board_id: str) -> bool:
-        """Soft-delete a board user and remove Firebase account.
+    async def delete_board(board_id: str, purge_firebase: bool = False) -> bool:
+        """Soft-delete a board user and optionally remove the Firebase account.
+
+        DANGER (2026-09 incident): deleting the Firebase account permanently
+        bricks the physical device — the app's stored email+password no longer
+        authenticate (EMAIL_NOT_FOUND) and the board is stuck on the login
+        screen until someone re-enters credentials on-device or re-provisions.
+
+        By default (purge_firebase=False) the Firebase account is KEPT so a
+        soft-deleted board can be restored via reset_board_password() without
+        on-device re-entry. Pass purge_firebase=True only when the hardware is
+        being retired for good.
 
         Firebase and Redis operations are best-effort: if they fail, the DB
         soft-delete still succeeds and the operation returns True.
@@ -537,15 +547,26 @@ class BoardAdminService:
 
             await session.commit()
 
-        # Delete Firebase user to prevent orphaned accounts (best-effort)
-        if firebase_uid:
+        # Delete Firebase user ONLY on explicit purge (best-effort).
+        # Keeping the account lets the board reconnect if restored.
+        if firebase_uid and purge_firebase:
             try:
                 firebase_auth.delete_user(firebase_uid)
-                logger.info("Deleted Firebase user %s for board %s", firebase_uid, board_id)
+                logger.warning(
+                    "Deleted Firebase user %s for board %s (purge_firebase=True)",
+                    firebase_uid,
+                    board_id,
+                )
             except Exception as e:
                 logger.warning(
                     "Failed to delete Firebase user %s (continuing): %s", firebase_uid, e
                 )
+        else:
+            logger.info(
+                "Soft-deleted board %s (kept Firebase account; purge_firebase=%s)",
+                board_id,
+                purge_firebase,
+            )
 
         # Purge Redis state so heartbeat/presence cease immediately (best-effort)
         try:
