@@ -256,14 +256,24 @@ async def get_student_details(
                     if record_map[rec.student_id].get(dk) != "present":
                         record_map[rec.student_id][dk] = rec.status
 
-        # Build per-student details — use local dates for consistency
+        # Build per-student details — use local dates for consistency.
+        # Students without an explicit mark on a session date are recorded as
+        # "absent" (mirrors the daily-summary aggregation), so the dossier grid
+        # shows P/A for every student on every session date and "-" only on days
+        # with no session at all.
+        all_session_dates = sorted(
+            set(
+                utc_to_local_date(sess.started_at).isoformat()
+                for sess in all_sessions
+                if sess.started_at
+            )
+        )
         student_details = []
         for s in students:
             att = record_map.get(s["user_id"], {})
-            total_days = len(
-                set(utc_to_local_date(sess.started_at).isoformat()
-                    for sess in all_sessions if sess.started_at)
-            )
+            for dk in all_session_dates:
+                att.setdefault(dk, "absent")
+            total_days = len(all_session_dates)
             present_days = sum(1 for v in att.values() if v == "present")
             student_details.append(
                 {
@@ -279,8 +289,7 @@ async def get_student_details(
             )
 
         # Get dates list — use local dates
-        dates = sorted(set(utc_to_local_date(s.started_at).isoformat()
-                           for s in all_sessions if s.started_at))
+        dates = all_session_dates
 
         return {
             "section_id": section_id,
