@@ -32,4 +32,6 @@ HEALTHCHECK --interval=30s --timeout=10s --start-period=5s --retries=3 \
     CMD curl -f http://localhost:8000/api/v1/health || exit 1
 
 # Run application
-CMD ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8000", "--workers", "4", "--ws-ping-interval", "0"]
+# ws-ping-interval/timeout: enable server-side WebSocket pings so half-open
+# board connections are detected and closed instead of lingering silently.
+CMD ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8000", "--workers", "4", "--ws-ping-interval", "10", "--ws-ping-timeout", "30"]
