@@ -80,6 +80,12 @@ class BoardMarkService:
         repo = AttendanceRepository()
         marked_present = 0
         marked_absent = 0
+        failed_present: list[str] = []
+        failed_absent: list[str] = []
+
+        # Ensure the id sequence is ahead of the table max so PK collisions
+        # (a silent-data-loss bug) cannot happen. Cheap SELECT + optional setval.
+        await repo.ensure_sequence_ahead()
 
         # 2. Write present students to AttendanceRecord
         for student_id in present_student_ids:
@@ -93,7 +99,8 @@ class BoardMarkService:
                 )
                 marked_present += 1
             except Exception as e:
-                logger.warning("Board mark present failed for %s: %s", student_id, e)
+                failed_present.append(student_id)
+                logger.error("Board mark present failed for %s: %s", student_id, e)
 
         # 3. Write absent students to AttendanceRecord
         for student_id in absent_student_ids:
@@ -107,7 +114,24 @@ class BoardMarkService:
                 )
                 marked_absent += 1
             except Exception as e:
-                logger.warning("Board mark absent failed for %s: %s", student_id, e)
+                failed_absent.append(student_id)
+                logger.error("Board mark absent failed for %s: %s", student_id, e)
+
+        failed_count = len(failed_present) + len(failed_absent)
+        total_requested = len(present_student_ids) + len(absent_student_ids)
+        partial_failure = failed_count > 0
+
+        if partial_failure:
+            logger.error(
+                "Board mark PARTIAL FAILURE: session=%s written=%d failed=%d "
+                "(present_failed=%d absent_failed=%d). Check attendance_records "
+                "sequence integrity. Some student records were NOT stored.",
+                session_id,
+                marked_present + marked_absent,
+                failed_count,
+                len(failed_present),
+                len(failed_absent),
+            )
 
         # 4. Mark session as submitted if finalizing
         if finalize:
@@ -133,20 +157,27 @@ class BoardMarkService:
         )
 
         logger.info(
-            "Board marked attendance: session=%s present=%d absent=%d board=%s finalize=%s",
+            "Board marked attendance: session=%s present=%d absent=%d board=%s "
+            "finalize=%s failed=%d",
             session_id,
             marked_present,
             marked_absent,
             board_id,
             finalize,
+            failed_count,
         )
 
         return {
-            "success": True,
+            "success": not partial_failure,
+            "partial_failure": partial_failure,
             "session_id": session_id,
             "present": marked_present,
             "absent": marked_absent,
             "total": marked_present + marked_absent,
+            "requested_total": total_requested,
+            "failed_count": failed_count,
+            "failed_present": failed_present,
+            "failed_absent": failed_absent,
             "finalized": finalize,
         }
 

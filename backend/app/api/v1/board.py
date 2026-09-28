@@ -1068,16 +1068,19 @@ async def submit_attendance(
         )
 
         logger.info(
-            "REST attendance submitted: session=%s present=%d absent=%d",
+            "REST attendance submitted: session=%s present=%d absent=%d failed=%d",
             request.session_id,
             result["present"],
             result["absent"],
+            result.get("failed_count", 0),
         )
 
         return {
-            "status": "success",
+            "status": "success" if result.get("success") else "partial_failure",
             "present": result["present"],
             "absent": result["absent"],
+            "requested_total": result.get("requested_total", 0),
+            "failed_count": result.get("failed_count", 0),
         }
 
     except ValueError as e:

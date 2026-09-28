@@ -140,6 +140,19 @@ async def lifespan(app: FastAPI):
         "metrics_sampler", sample_system_metrics, interval=15, owner="Observability"
     )
 
+    # Sequence integrity guard — prevents silent attendance data loss from a
+    # desynced attendance_records id sequence (PK collisions).
+    try:
+        from app.services.system.sequence_integrity_service import (
+            register_tasks,
+            run_startup_check,
+        )
+
+        await run_startup_check()
+        register_tasks(supervisor)
+    except Exception as e:
+        logger.warning("Sequence integrity service not available: %s", e)
+
     await supervisor.start_all()
 
     # Start L1 session cache PubSub invalidator (was dead code before)

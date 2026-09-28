@@ -327,8 +327,8 @@ async def sync_offline_vault(
         try:
             await BoardMarkService.mark_students(
                 session_id=sid,
-                present_emails=students,
-                absent_emails=[],
+                present_student_ids=students,
+                absent_student_ids=[],
                 finalize=False,
             )
             results.extend([{"student_id": s, "status": "success"} for s in students])
