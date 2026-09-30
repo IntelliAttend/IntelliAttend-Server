@@ -149,6 +149,12 @@ class SessionEngine:
                 },
             )
 
+        # Idempotent transition: if already in the target state, no-op. This is
+        # safe when a shared lab-room board re-ignites a session that another
+        # board already activated — we must NOT re-transition (or purge) it.
+        if session.status == target_status:
+            return SessionHandle.from_model(session)
+
         SessionStatus.assert_can_transition(session.status, target_status)
 
         session.version += 1

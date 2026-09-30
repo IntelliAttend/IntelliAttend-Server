@@ -161,7 +161,7 @@ class SessionRepository(BaseRepository):
         session's report.
         """
         from sqlalchemy import delete as sa_delete
-        from sqlalchemy import select
+        from sqlalchemy import func, select
         from sqlalchemy import update as sa_update
 
         from app.models.attendance_session import AttendanceRecord
@@ -216,7 +216,35 @@ class SessionRepository(BaseRepository):
                     assert isinstance(refreshed, AttendanceSession)
                     return refreshed
                 elif existing.status in (SessionStatus.ACTIVE, SessionStatus.IGNITING):
-                    # Session is ACTIVE/IGNITING — purge records, reset for new OTP
+                    # Count committed attendance records for this session.
+                    record_count = (
+                        await db.execute(
+                            select(func.count(AttendanceRecord.id)).where(
+                                AttendanceRecord.session_id == session_id
+                            )
+                        )
+                    ).scalar_one()
+
+                    # A re-ignition must NEVER wipe already-submitted attendance.
+                    # This happens in shared lab rooms where two boards bind to the
+                    # same room: both boards derive the SAME deterministic session_id
+                    # for a scheduled slot, so the second board's request_ignition
+                    # lands on this ACTIVE/IGNITING session and would purge records
+                    # that the first board already submitted. Instead of destroying
+                    # data, return the existing session so the board continues it.
+                    if existing.submitted_at is not None or record_count > 0:
+                        logger.warning(
+                            "Session %s already has attendance (submitted_at=%s, records=%d) "
+                            "— re-ignition refused purge to avoid data loss. Returning "
+                            "existing ACTIVE/IGNITING session.",
+                            session_id,
+                            existing.submitted_at,
+                            record_count,
+                        )
+                        return existing
+
+                    # Session is ACTIVE/IGNITING with no committed attendance —
+                    # purge records, reset for new OTP
                     await db.execute(
                         sa_delete(AttendanceRecord).where(
                             AttendanceRecord.session_id == session_id
