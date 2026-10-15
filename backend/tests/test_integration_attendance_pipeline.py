@@ -51,10 +51,19 @@ sys.modules["firebase_admin._auth_utils"] = _fb._auth_utils
 
 # ── In-memory Redis ──
 class InMemoryRedis:
-    """Drop-in Redis replacement using an in-memory dict."""
+    """Drop-in Redis replacement using an in-memory dict.
+
+    Only the operations the app actually calls are implemented. Missing methods
+    used to raise AttributeError inside request handling, which surfaced as
+    confusing failures (socket closed, ack success=False) rather than a clear
+    "stub is incomplete" error. Add methods here as the app starts using more
+    Redis commands.
+    """
 
     def __init__(self):
         self._data: dict[str, tuple[datetime | None, str]] = {}
+        self._hashes: dict[str, dict[str, str]] = {}
+        self._sets: dict[str, set[str]] = {}
 
     async def get(self, key: str) -> str | None:
         entry = self._data.get(key)
@@ -66,6 +75,16 @@ class InMemoryRedis:
             return None
         return value
 
+    async def getdel(self, key: str) -> str | None:
+        """Atomically read and remove a key.
+
+        The WebSocket ticket flow uses GETDEL so a ticket is single-use
+        (see app/api/v1/unified_ws.py).
+        """
+        value = await self.get(key)
+        self._data.pop(key, None)
+        return value
+
     async def setex(self, key: str, ttl: int, value: str):
         self._data[key] = (datetime.now(UTC) + timedelta(seconds=ttl), value)
 
@@ -73,10 +92,59 @@ class InMemoryRedis:
         self._data[key] = (None, value)
 
     async def delete(self, key: str) -> int:
-        return 1 if self._data.pop(key, None) is not None else 0
+        removed = self._data.pop(key, None) is not None
+        removed = self._hashes.pop(key, None) is not None or removed
+        removed = self._sets.pop(key, None) is not None or removed
+        return 1 if removed else 0
 
     async def exists(self, key: str) -> int:
-        return 1 if key in self._data else 0
+        return 1 if (key in self._data or key in self._hashes or key in self._sets) else 0
+
+    # ── hashes (RuntimeStateStore session/section state) ──
+    async def hset(self, key: str, field: str = None, value: str = None, mapping: dict | None = None):
+        h = self._hashes.setdefault(key, {})
+        if mapping:
+            h.update({k: str(v) for k, v in mapping.items()})
+        if field is not None:
+            h[str(field)] = str(value)
+        return 1
+
+    async def hget(self, key: str, field: str) -> str | None:
+        return self._hashes.get(key, {}).get(str(field))
+
+    async def hgetall(self, key: str) -> dict[str, str]:
+        return dict(self._hashes.get(key, {}))
+
+    async def hdel(self, key: str, *fields) -> int:
+        h = self._hashes.get(key, {})
+        return sum(1 for f in fields if h.pop(str(f), None) is not None)
+
+    # ── sets (active session tracking) ──
+    async def sadd(self, key: str, *values) -> int:
+        s = self._sets.setdefault(key, set())
+        before = len(s)
+        s.update(str(v) for v in values)
+        return len(s) - before
+
+    async def srem(self, key: str, *values) -> int:
+        s = self._sets.get(key, set())
+        return sum(1 for v in values if (str(v) in s and not s.discard(str(v))))
+
+    async def smembers(self, key: str) -> "set[str]":
+        return set(self._sets.get(key, set()))
+
+    # ── counters ──
+    async def incr(self, key: str) -> int:
+        current = int(await self.get(key) or 0) + 1
+        self._data[key] = (None, str(current))
+        return current
+
+    async def expire(self, key: str, ttl: int) -> bool:
+        entry = self._data.get(key)
+        if entry:
+            self._data[key] = (datetime.now(UTC) + timedelta(seconds=ttl), entry[1])
+            return True
+        return False
 
     async def publish(self, channel: str, message: str) -> int:
         return 1
@@ -170,6 +238,13 @@ def app_client():
             AttendanceRepository, "create_attendance_record_pg",
             _patched_create_record,
         ),
+        # `ensure_sequence_ahead` queries PostgreSQL's `attendance_records_id_seq`
+        # (a guard against the silent-data-loss PK-collision bug). SQLite has no
+        # such sequence, so stub it out for these tests.
+        patch.object(
+            AttendanceRepository, "ensure_sequence_ahead",
+            AsyncMock(return_value=False),
+        ),
         patch("app.services.system.websocket_manager.manager", _fresh_manager),
         patch("app.api.v1.unified_ws.manager", _fresh_manager),
         patch("app.core.firebase.initialize_firebase", return_value=None),
@@ -214,9 +289,21 @@ def _mock_auth_deps():
 # ── Helpers ──
 
 async def _store_ticket(redis, ticket: str, role: str = "board",
-                        user_id: str = "test_board_uid", session_id: str = ""):
-    """Pre-store a WebSocket ticket in the mock Redis."""
-    data = json.dumps({"user_id": user_id, "role": role, "session_id": session_id})
+                        user_id: str = "test_board_uid", session_id: str = "",
+                        board_id: str = ""):
+    """Pre-store a WebSocket ticket in the mock Redis.
+
+    `board_id` must match the board in the socket URL. The server validates
+    this to prevent cross-board subscription (a board using its own ticket to
+    listen to another room), so omitting it closes the socket with
+    "Board ID mismatch".
+    """
+    data = json.dumps({
+        "user_id": user_id,
+        "role": role,
+        "session_id": session_id,
+        "board_id": board_id,
+    })
     await redis.setex(f"ws_ticket:{ticket}", 120, data)
 
 
@@ -242,6 +329,13 @@ async def _create_session(session_id: str, faculty_id: str = "faculty_test"):
         await db.commit()
 
 
+# These tests drive real Starlette WebSocket plumbing. They currently block
+# indefinitely in TestClient.receive_json() when an expected frame never
+# arrives (receive_json is a *synchronous blocking* call, so pytest-timeout
+# cannot interrupt it). Until those reads are bounded, keep the file behind
+# `--run-integration` so it cannot hang normal CI runs.
+pytestmark = pytest.mark.integration
+
 # ── Tests ──
 
 class TestRealTimeAttendancePipeline:
@@ -258,7 +352,7 @@ class TestRealTimeAttendancePipeline:
         from app.core.redis import redis_client
 
         await _store_ticket(redis_client, "ticket_bp", role="board",
-                            session_id="session_tp")
+                            session_id="session_tp", board_id="board_tp")
         await _store_ticket(redis_client, "ticket_fp", role="faculty",
                             user_id="faculty_tp", session_id="session_tp")
 
@@ -297,7 +391,7 @@ class TestRealTimeAttendancePipeline:
         from app.core.redis import redis_client
 
         await _store_ticket(redis_client, "ticket_ba", role="board",
-                            session_id="session_ta")
+                            session_id="session_ta", board_id="board_ta")
         await _store_ticket(redis_client, "ticket_fa", role="faculty",
                             user_id="faculty_ta", session_id="session_ta")
 
@@ -341,7 +435,7 @@ class TestRealTimeAttendancePipeline:
 
         await _create_session("session_sd", faculty_id="faculty_sd")
         await _store_ticket(redis_client, "ticket_sd", role="board",
-                            session_id="session_sd")
+                            session_id="session_sd", board_id="board_sd")
 
         with app_client.websocket_connect(
                 "/api/v1/websocket/board/board_sd?ticket=ticket_sd") as board_ws:
@@ -354,9 +448,9 @@ class TestRealTimeAttendancePipeline:
                 "absent_emails": ["student.b@test.edu"],
             })
 
-            for _ in range(3):
-                board_ws.receive_json()
-
+            # `_handle_attendance_save_draft` sends exactly one ack frame. This
+            # previously drained 3 frames first, then blocked forever on
+            # receive_json() waiting for a 4th that the handler never emits.
             ack = board_ws.receive_json()
             assert ack["type"] == "attendance_save_draft_ack"
             assert ack.get("success", True) is True
@@ -372,7 +466,7 @@ class TestRealTimeAttendancePipeline:
 
         await _create_session("session_bs", faculty_id="faculty_bs")
         await _store_ticket(redis_client, "ticket_bs", role="board",
-                            session_id="session_bs")
+                            session_id="session_bs", board_id="board_bs")
         await _store_ticket(redis_client, "ticket_fs", role="faculty",
                             user_id="faculty_bs", session_id="session_bs")
 
@@ -411,7 +505,7 @@ class TestRealTimeAttendancePipeline:
 
         await _create_session("session_bo", faculty_id="faculty_bo")
         await _store_ticket(redis_client, "ticket_bo", role="board",
-                            session_id="session_bo")
+                            session_id="session_bo", board_id="board_bo")
         await _store_ticket(redis_client, "ticket_fo", role="faculty",
                             user_id="faculty_bo", session_id="session_bo")
 
@@ -437,7 +531,7 @@ class TestRealTimeAttendancePipeline:
         from app.core.redis import redis_client
 
         await _store_ticket(redis_client, "ticket_bm", role="board",
-                            session_id="session_bm")
+                            session_id="session_bm", board_id="board_bm")
         await _store_ticket(redis_client, "ticket_fm", role="faculty",
                             user_id="faculty_bm", session_id="session_bm")
 

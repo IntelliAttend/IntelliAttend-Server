@@ -63,6 +63,9 @@ hiredis>=2.3.2
 pytest>=7.4.0
 pytest-asyncio>=0.21.0
 pytest-cov>=4.1.0
+# Backstop so a blocking test fails instead of hanging the run. Must be a
+# declared dependency (not an ad-hoc CI pip install) or local runs hang.
+pytest-timeout>=2.3.0
 black>=23.10.0
 ruff>=0.1.0
 google-api-python-client>=2.111.0

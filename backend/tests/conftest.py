@@ -14,7 +14,11 @@ logging.Logger.event = logger_event
 # Mock Environment Variables for all tests
 os.environ["QR_SECRET_KEY"] = "test_qr_secret_key_for_unit_tests"
 os.environ["JWT_SECRET"] = "test_secret_key_for_unit_tests"
-os.environ["DATABASE_URL"] = "sqlite:///:memory:"
+# The app builds its engine with `create_async_engine`, so the URL MUST use an
+# async driver. A plain "sqlite://" URL makes SQLAlchemy raise
+# InvalidRequestError("The asyncio extension requires an async driver") at import
+# time, which cascades into every test that imports app.api.v1.session.
+os.environ["DATABASE_URL"] = "sqlite+aiosqlite:///:memory:"
 os.environ["FIREBASE_PROJECT_ID"] = "intelliattend-a2564"
 # Set a dummy path for credentials to avoid some libraries complaining,
 # but we will mock the actual client calls.
@@ -38,6 +42,42 @@ sys.modules["firebase_admin._auth_utils"] = _fb._auth_utils
 import pytest
 
 from app.core.observability.tracing import shutdown_observability
+
+
+def pytest_addoption(parser):
+    parser.addoption(
+        "--run-integration",
+        action="store_true",
+        default=False,
+        help="Run integration/performance tests that require live Redis/PostgreSQL.",
+    )
+
+
+def pytest_configure(config):
+    config.addinivalue_line(
+        "markers", "integration: requires live Redis/PostgreSQL"
+    )
+    config.addinivalue_line(
+        "markers", "performance: long-running performance/soak benchmark"
+    )
+
+
+def pytest_collection_modifyitems(config, items):
+    """Skip infra-dependent tests unless --run-integration is passed.
+
+    These suites talk to live Redis/PostgreSQL. Without that infrastructure they
+    block indefinitely on connection attempts instead of failing fast, which
+    hangs the whole run. Gating them here (a real conftest hook) keeps the
+    default `pytest` invocation fast and hermetic.
+    """
+    if config.getoption("--run-integration"):
+        return
+    skip_integration = pytest.mark.skip(
+        reason="need --run-integration option to run (requires live Redis/PostgreSQL)"
+    )
+    for item in items:
+        if "integration" in item.keywords or "performance" in item.keywords:
+            item.add_marker(skip_integration)
 
 
 @pytest.fixture(scope="session", autouse=True)

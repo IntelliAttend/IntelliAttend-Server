@@ -88,18 +88,42 @@ class TestTimeHelpers:
 # 2. SLOT CURRENT VALIDATION TESTS
 # ═══════════════════════════════════════════════════════════════════
 
+def _patch_slot_lookup(row):
+    """Patch the PostgreSQL lookup backing `_is_slot_current`.
+
+    `_is_slot_current` was rewritten (commit 9c929cfe) to read
+    `timetable_slots` directly via raw SQL instead of going through
+    `TimetableAssignmentService`. Patching that service no longer has any
+    effect: the mock is bypassed, the real query fails, and the function
+    takes its fail-open path (returning True), which made several negative
+    assertions fail.
+
+    This patches the DB boundary instead and yields the single row the
+    function expects: `(day_of_week:int, start_time, end_time)`.
+    """
+    fake_result = MagicMock()
+    fake_result.fetchone.return_value = row
+
+    fake_session = MagicMock()
+    fake_session.execute = AsyncMock(return_value=fake_result)
+
+    fake_cm = MagicMock()
+    fake_cm.__aenter__ = AsyncMock(return_value=fake_session)
+    fake_cm.__aexit__ = AsyncMock(return_value=False)
+
+    fake_factory = MagicMock(return_value=fake_cm)
+
+    return patch("app.core.database.get_session_factory", return_value=fake_factory)
+
+
 class TestIsSlotCurrent:
     """Simulate real-world slot validation scenarios."""
 
     @pytest.mark.asyncio
     async def test_slot_matches_current_time(self):
         """P3 slot (14:00-15:00) — current time is 14:30 → valid."""
-        mock_slot = {
-            "id": "101",
-            "day_of_week": "Wednesday",
-            "start_time": "14:00",
-            "end_time": "15:00",
-        }
+        # Row shape: (day_of_week int, start_time, end_time); 3 = Wednesday
+        slot_row = (3, "14:00", "15:00")
 
         with patch(
             "app.api.v1.session._get_ist_now_minutes",
@@ -107,23 +131,15 @@ class TestIsSlotCurrent:
         ), patch(
             "app.api.v1.session._get_ist_now_day_of_week",
             return_value=3,  # Wednesday
-        ), patch(
-            "app.services.academic.timetable_assignment_service.TimetableAssignmentService.get_by_id",
-            new_callable=AsyncMock,
-            return_value=mock_slot,
-        ):
+        ), _patch_slot_lookup(slot_row):
             from app.api.v1.session import _is_slot_current
             assert await _is_slot_current(101) is True
 
     @pytest.mark.asyncio
     async def test_slot_expired(self):
         """P1 slot (09:00-10:00) — current time is 14:30 → stale."""
-        mock_slot = {
-            "id": "101",
-            "day_of_week": "Wednesday",
-            "start_time": "09:00",
-            "end_time": "10:00",
-        }
+        # Row shape: (day_of_week int, start_time, end_time)
+        slot_row = (3, "09:00", "10:00")
 
         with patch(
             "app.api.v1.session._get_ist_now_minutes",
@@ -131,23 +147,15 @@ class TestIsSlotCurrent:
         ), patch(
             "app.api.v1.session._get_ist_now_day_of_week",
             return_value=3,
-        ), patch(
-            "app.services.academic.timetable_assignment_service.TimetableAssignmentService.get_by_id",
-            new_callable=AsyncMock,
-            return_value=mock_slot,
-        ):
+        ), _patch_slot_lookup(slot_row):
             from app.api.v1.session import _is_slot_current
             assert await _is_slot_current(101) is False
 
     @pytest.mark.asyncio
     async def test_slot_within_grace_period_before_start(self):
         """Current time is 08:35, slot starts at 09:00 (within 30-min grace) → valid."""
-        mock_slot = {
-            "id": "101",
-            "day_of_week": "Wednesday",
-            "start_time": "09:00",
-            "end_time": "10:00",
-        }
+        # Row shape: (day_of_week int, start_time, end_time)
+        slot_row = (3, "09:00", "10:00")
 
         with patch(
             "app.api.v1.session._get_ist_now_minutes",
@@ -155,23 +163,15 @@ class TestIsSlotCurrent:
         ), patch(
             "app.api.v1.session._get_ist_now_day_of_week",
             return_value=3,
-        ), patch(
-            "app.services.academic.timetable_assignment_service.TimetableAssignmentService.get_by_id",
-            new_callable=AsyncMock,
-            return_value=mock_slot,
-        ):
+        ), _patch_slot_lookup(slot_row):
             from app.api.v1.session import _is_slot_current
             assert await _is_slot_current(101) is True
 
     @pytest.mark.asyncio
     async def test_slot_outside_grace_period_before_start(self):
         """Current time is 08:29, slot starts at 09:00 (outside 30-min grace) → stale."""
-        mock_slot = {
-            "id": "101",
-            "day_of_week": "Wednesday",
-            "start_time": "09:00",
-            "end_time": "10:00",
-        }
+        # Row shape: (day_of_week int, start_time, end_time)
+        slot_row = (3, "09:00", "10:00")
 
         with patch(
             "app.api.v1.session._get_ist_now_minutes",
@@ -179,23 +179,15 @@ class TestIsSlotCurrent:
         ), patch(
             "app.api.v1.session._get_ist_now_day_of_week",
             return_value=3,
-        ), patch(
-            "app.services.academic.timetable_assignment_service.TimetableAssignmentService.get_by_id",
-            new_callable=AsyncMock,
-            return_value=mock_slot,
-        ):
+        ), _patch_slot_lookup(slot_row):
             from app.api.v1.session import _is_slot_current
             assert await _is_slot_current(101) is False
 
     @pytest.mark.asyncio
     async def test_slot_within_grace_period_after_end(self):
         """Current time is 10:25, slot ended at 10:00 (within 30-min grace) → valid."""
-        mock_slot = {
-            "id": "101",
-            "day_of_week": "Wednesday",
-            "start_time": "09:00",
-            "end_time": "10:00",
-        }
+        # Row shape: (day_of_week int, start_time, end_time)
+        slot_row = (3, "09:00", "10:00")
 
         with patch(
             "app.api.v1.session._get_ist_now_minutes",
@@ -203,23 +195,15 @@ class TestIsSlotCurrent:
         ), patch(
             "app.api.v1.session._get_ist_now_day_of_week",
             return_value=3,
-        ), patch(
-            "app.services.academic.timetable_assignment_service.TimetableAssignmentService.get_by_id",
-            new_callable=AsyncMock,
-            return_value=mock_slot,
-        ):
+        ), _patch_slot_lookup(slot_row):
             from app.api.v1.session import _is_slot_current
             assert await _is_slot_current(101) is True
 
     @pytest.mark.asyncio
     async def test_slot_outside_grace_period_after_end(self):
         """Current time is 10:31, slot ended at 10:00 (outside 30-min grace) → stale."""
-        mock_slot = {
-            "id": "101",
-            "day_of_week": "Wednesday",
-            "start_time": "09:00",
-            "end_time": "10:00",
-        }
+        # Row shape: (day_of_week int, start_time, end_time)
+        slot_row = (3, "09:00", "10:00")
 
         with patch(
             "app.api.v1.session._get_ist_now_minutes",
@@ -227,23 +211,15 @@ class TestIsSlotCurrent:
         ), patch(
             "app.api.v1.session._get_ist_now_day_of_week",
             return_value=3,
-        ), patch(
-            "app.services.academic.timetable_assignment_service.TimetableAssignmentService.get_by_id",
-            new_callable=AsyncMock,
-            return_value=mock_slot,
-        ):
+        ), _patch_slot_lookup(slot_row):
             from app.api.v1.session import _is_slot_current
             assert await _is_slot_current(101) is False
 
     @pytest.mark.asyncio
     async def test_wrong_day_of_week(self):
         """Slot is for Monday, but today is Wednesday → stale."""
-        mock_slot = {
-            "id": "101",
-            "day_of_week": "Monday",
-            "start_time": "14:00",
-            "end_time": "15:00",
-        }
+        # Row shape: (day_of_week int, start_time, end_time); 1 = Monday
+        slot_row = (1, "14:00", "15:00")
 
         with patch(
             "app.api.v1.session._get_ist_now_minutes",
@@ -251,22 +227,14 @@ class TestIsSlotCurrent:
         ), patch(
             "app.api.v1.session._get_ist_now_day_of_week",
             return_value=3,  # Wednesday
-        ), patch(
-            "app.services.academic.timetable_assignment_service.TimetableAssignmentService.get_by_id",
-            new_callable=AsyncMock,
-            return_value=mock_slot,
-        ):
+        ), _patch_slot_lookup(slot_row):
             from app.api.v1.session import _is_slot_current
             assert await _is_slot_current(101) is False
 
     @pytest.mark.asyncio
     async def test_slot_not_found(self):
         """Slot doesn't exist in DB → treat as stale."""
-        with patch(
-            "app.services.academic.timetable_assignment_service.TimetableAssignmentService.get_by_id",
-            new_callable=AsyncMock,
-            return_value=None,
-        ):
+        with _patch_slot_lookup(None):
             from app.api.v1.session import _is_slot_current
             assert await _is_slot_current(999) is False
 
@@ -274,8 +242,7 @@ class TestIsSlotCurrent:
     async def test_slot_validation_error_fail_open(self):
         """Exception during validation → fail-open (allow session)."""
         with patch(
-            "app.services.academic.timetable_assignment_service.TimetableAssignmentService.get_by_id",
-            new_callable=AsyncMock,
+            "app.core.database.get_session_factory",
             side_effect=Exception("DB connection lost"),
         ):
             from app.api.v1.session import _is_slot_current
@@ -694,12 +661,8 @@ class TestEdgeCases:
     @pytest.mark.asyncio
     async def test_boundary_time_exactly_at_slot_end(self):
         """Current time is exactly at slot end → should be within grace period."""
-        mock_slot = {
-            "id": "101",
-            "day_of_week": "Wednesday",
-            "start_time": "09:00",
-            "end_time": "10:00",
-        }
+        # Row shape: (day_of_week int, start_time, end_time)
+        slot_row = (3, "09:00", "10:00")
 
         with patch(
             "app.api.v1.session._get_ist_now_minutes",
@@ -707,11 +670,7 @@ class TestEdgeCases:
         ), patch(
             "app.api.v1.session._get_ist_now_day_of_week",
             return_value=3,
-        ), patch(
-            "app.services.academic.timetable_assignment_service.TimetableAssignmentService.get_by_id",
-            new_callable=AsyncMock,
-            return_value=mock_slot,
-        ):
+        ), _patch_slot_lookup(slot_row):
             from app.api.v1.session import _is_slot_current
             # At exactly end time, within grace (end + 30 = 10:30)
             assert await _is_slot_current(101) is True
@@ -719,12 +678,8 @@ class TestEdgeCases:
     @pytest.mark.asyncio
     async def test_boundary_time_exactly_at_grace_limit(self):
         """Current time is exactly at grace limit → should be valid."""
-        mock_slot = {
-            "id": "101",
-            "day_of_week": "Wednesday",
-            "start_time": "09:00",
-            "end_time": "10:00",
-        }
+        # Row shape: (day_of_week int, start_time, end_time)
+        slot_row = (3, "09:00", "10:00")
 
         with patch(
             "app.api.v1.session._get_ist_now_minutes",
@@ -732,23 +687,15 @@ class TestEdgeCases:
         ), patch(
             "app.api.v1.session._get_ist_now_day_of_week",
             return_value=3,
-        ), patch(
-            "app.services.academic.timetable_assignment_service.TimetableAssignmentService.get_by_id",
-            new_callable=AsyncMock,
-            return_value=mock_slot,
-        ):
+        ), _patch_slot_lookup(slot_row):
             from app.api.v1.session import _is_slot_current
             assert await _is_slot_current(101) is True
 
     @pytest.mark.asyncio
     async def test_boundary_time_one_minute_past_grace(self):
         """Current time is 1 min past grace limit → should be stale."""
-        mock_slot = {
-            "id": "101",
-            "day_of_week": "Wednesday",
-            "start_time": "09:00",
-            "end_time": "10:00",
-        }
+        # Row shape: (day_of_week int, start_time, end_time)
+        slot_row = (3, "09:00", "10:00")
 
         with patch(
             "app.api.v1.session._get_ist_now_minutes",
@@ -756,10 +703,6 @@ class TestEdgeCases:
         ), patch(
             "app.api.v1.session._get_ist_now_day_of_week",
             return_value=3,
-        ), patch(
-            "app.services.academic.timetable_assignment_service.TimetableAssignmentService.get_by_id",
-            new_callable=AsyncMock,
-            return_value=mock_slot,
-        ):
+        ), _patch_slot_lookup(slot_row):
             from app.api.v1.session import _is_slot_current
             assert await _is_slot_current(101) is False

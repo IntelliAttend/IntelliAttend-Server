@@ -106,21 +106,14 @@ jobs:
           REDIS_ENABLED: "true"
           REDIS_URL: redis://localhost:6379/0
           LOG_LEVEL: DEBUG
+        # The full suite runs. Infra-dependent suites (integration/performance)
+        # skip themselves via the hooks in tests/conftest.py unless
+        # --run-integration is passed. Do NOT add --ignore flags here: that
+        # silently disabled ~83% of the suite, including the attendance
+        # regression and production-invariant tests.
+        # --timeout is a backstop so a blocking test fails instead of hanging CI.
         run: |
-          pytest tests/ \
-            --ignore=tests/performance \
-            --ignore=tests/test_attendance_flow_fixes.py \
-            --ignore=tests/test_integration_attendance_pipeline.py \
-            --ignore=tests/test_session_context_simulation.py \
-            --ignore=tests/test_board_attendance_paths.py \
-            --ignore=tests/test_e2e_simulation.py \
-            --ignore=tests/test_registration_flow_simulation.py \
-            --ignore=tests/test_session_ignition_validation.py \
-            --ignore=tests/test_update_flow.py \
-            --ignore=tests/architecture \
-            --ignore=tests/integration \
-            --ignore=tests/invariants \
-            -v --timeout=30
+          pytest tests/ -v --timeout=60
 
       - name: Upload coverage to Codecov
         if: github.event_name == 'push' && github.ref == 'refs/heads/school-main'

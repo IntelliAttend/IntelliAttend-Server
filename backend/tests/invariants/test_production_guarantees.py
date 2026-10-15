@@ -38,10 +38,56 @@ class TestSessionCannotReopen:
         with pytest.raises(Exception):
             SessionStatus.assert_can_transition(SessionStatus.ACTIVE, SessionStatus.PREPARING)
 
-    def test_active_to_igniting_rejected(self):
-        """ACTIVE → IGNITING must raise an error."""
-        with pytest.raises(Exception):
-            SessionStatus.assert_can_transition(SessionStatus.ACTIVE, SessionStatus.IGNITING)
+    def test_active_to_igniting_allowed_for_otp_regeneration(self):
+        """ACTIVE → IGNITING is intentionally permitted.
+
+        Commit 7020b07c ("allow ACTIVE -> IGNITING transition for OTP
+        regeneration") added this edge so faculty can re-issue an OTP for a
+        session that is already running. This test previously asserted the
+        opposite; it was written before that feature and was pinning a
+        superseded design.
+
+        The real safety property is that re-ignition must NOT lose already
+        captured attendance — that is covered by
+        `test_reignition_preserves_attendance` below.
+        """
+        SessionStatus.assert_can_transition(SessionStatus.ACTIVE, SessionStatus.IGNITING)
+
+    def test_reignition_preserves_attendance(self):
+        """Re-ignition must never purge attendance that was already captured.
+
+        `SessionRepository.create_or_reopen` may DELETE rows, but only for a
+        CLOSED session being reopened, and only *after* a guard that returns the
+        existing session early when `submitted_at` is set or any
+        `attendance_records` row exists. That guard was added by the
+        "purge-protection" hotfixes after real production attendance loss.
+
+        This asserts the guard is still present and still precedes the delete,
+        which is the property that actually protects data.
+        """
+        import inspect
+
+        from app.repositories import session_repository as sr
+
+        src = inspect.getsource(sr.SessionRepository.create_or_reopen)
+
+        # Re-ignition support must still exist for ACTIVE/IGNITING.
+        assert "SessionStatus.ACTIVE" in src
+        assert "SessionStatus.IGNITING" in src
+
+        # The purge-protection guard must be present ...
+        assert "record_count" in src, "purge-protection record count guard missing"
+        assert "submitted_at is not None or record_count > 0" in src, (
+            "purge-protection guard weakened — could delete real attendance"
+        )
+        assert "re-ignition refused purge" in src
+
+        # ... and it must run BEFORE the delete that purges stale records.
+        guard_at = src.index("record_count > 0")
+        delete_at = src.index("sa_delete(AttendanceRecord)")
+        assert guard_at < delete_at, (
+            "attendance DELETE must be preceded by the purge-protection guard"
+        )
 
     def test_igniting_to_preparing_rejected(self):
         """IGNITING → PREPARING must raise an error."""
