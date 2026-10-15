@@ -78,6 +78,10 @@ jobs:
           format: 'sarif'
           output: 'trivy-results.sarif'
           severity: 'CRITICAL,HIGH'
+          # Without exit-code the action only reports; the step always passes
+          # and the security gate can never fail on real findings.
+          exit-code: '1'
+          ignore-unfixed: true
 
       - name: Upload Trivy scan results
         uses: github/codeql-action/upload-sarif@v4
@@ -101,9 +105,23 @@ jobs:
           echo "Code Analysis: ${{ needs.code-scan.result }}"
           echo "Container Scan: ${{ needs.container-scan.result }}"
 
-          # Fail if any critical issues
-          if [ "${{ needs.dependency-scan.result }}" = "failure" ]; then
-            echo "Dependency scan failed"
+          # Fail if any scan reported real findings. Previously only
+          # dependency-scan was checked, so container findings could never
+          # block a merge.
+          failed=0
+          for job in dependency-scan code-scan container-scan; do
+            case "$job" in
+              dependency-scan) result="${{ needs.dependency-scan.result }}" ;;
+              code-scan)       result="${{ needs.code-scan.result }}" ;;
+              container-scan)  result="${{ needs.container-scan.result }}" ;;
+            esac
+            if [ "$result" = "failure" ]; then
+              echo "::error::$job failed"
+              failed=1
+            fi
+          done
+
+          if [ "$failed" -ne 0 ]; then
             exit 1
           fi
 
