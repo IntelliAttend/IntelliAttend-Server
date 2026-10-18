@@ -33,6 +33,9 @@ class SessionService:
         limit: int = 100,
         offset: int = 0,
         status_filter: str | None = None,
+        section_id: str | None = None,
+        date_from: str | None = None,
+        date_to: str | None = None,
     ) -> list[dict]:
         factory = get_session_factory()
         async with factory() as session:
@@ -82,6 +85,26 @@ class SessionService:
             )
             if status_filter:
                 stmt = stmt.where(AttendanceSession.status == status_filter)
+            if section_id:
+                stmt = stmt.where(AttendanceSession.section_id == section_id)
+            if date_from or date_to:
+                # The frontend sends IST calendar dates (YYYY-MM-DD). created_at
+                # is stored in UTC. Convert the IST day boundaries to UTC so the
+                # filter matches the session's IST date (the same convention the
+                # frontend uses when it derives a session's date for display).
+                from datetime import UTC, datetime, timedelta
+
+                IST_OFFSET = timedelta(hours=5, minutes=30)
+                if date_from:
+                    d0 = datetime.fromisoformat(date_from).replace(tzinfo=UTC) - IST_OFFSET
+                    stmt = stmt.where(AttendanceSession.created_at >= d0)
+                if date_to:
+                    d1 = (
+                        datetime.fromisoformat(date_to).replace(tzinfo=UTC)
+                        + timedelta(days=1)
+                        - IST_OFFSET
+                    )
+                    stmt = stmt.where(AttendanceSession.created_at < d1)
 
             result = await session.execute(stmt)
             rows = result.all()

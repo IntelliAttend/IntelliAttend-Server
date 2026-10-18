@@ -21,10 +21,18 @@ async def list_sessions(
     limit: int = Query(100, ge=1, le=10000),
     offset: int = Query(0, ge=0),
     status_filter: str | None = Query(None, alias="status"),
+    section_id: str | None = Query(None),
+    date_from: str | None = Query(None, alias="date_from"),
+    date_to: str | None = Query(None, alias="date_to"),
     ctx: AuthContext = Depends(authorize()),
 ):
     return await SessionService.list_sessions(
-        limit=limit, offset=offset, status_filter=status_filter
+        limit=limit,
+        offset=offset,
+        status_filter=status_filter,
+        section_id=section_id,
+        date_from=date_from,
+        date_to=date_to,
     )
 
 

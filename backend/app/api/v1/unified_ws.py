@@ -894,18 +894,21 @@ async def _handle_attendance_submit(
         await websocket.send_json(
             {
                 "type": "attendance_submit_ack",
-                "success": True,
+                "success": result.get("success", True),
                 "session_id": sid,
                 "present": result["present"],
                 "absent": result["absent"],
+                "requested_total": result.get("requested_total", 0),
+                "failed_count": result.get("failed_count", 0),
             }
         )
 
         logger.info(
-            "WS attendance submitted: session=%s present=%d absent=%d",
+            "WS attendance submitted: session=%s present=%d absent=%d failed=%d",
             sid,
             result["present"],
             result["absent"],
+            result.get("failed_count", 0),
         )
 
     except ValueError as e:
@@ -979,18 +982,21 @@ async def _handle_attendance_save_draft(
         await websocket.send_json(
             {
                 "type": "attendance_save_draft_ack",
-                "success": True,
+                "success": result.get("success", True),
                 "session_id": sid,
                 "present": result["present"],
                 "absent": result["absent"],
+                "requested_total": result.get("requested_total", 0),
+                "failed_count": result.get("failed_count", 0),
             }
         )
 
         logger.info(
-            "WS attendance draft saved: session=%s present=%d absent=%d",
+            "WS attendance draft saved: session=%s present=%d absent=%d failed=%d",
             sid,
             result["present"],
             result["absent"],
+            result.get("failed_count", 0),
         )
 
     except ValueError as e:

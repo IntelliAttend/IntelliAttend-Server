@@ -57,7 +57,7 @@ class AttendanceRepository(BaseRepository[AttendanceRecord]):
 
         Args:
             student_id: Student identifier
-            limit: Maximum records to return
+            limit: Maximum number of records to return
 
         Returns:
             List of attendance records
@@ -65,6 +65,48 @@ class AttendanceRepository(BaseRepository[AttendanceRecord]):
         return await self.find_many(
             filters={"student_id": student_id}, limit=limit, order_by="marked_at", descending=True
         )
+
+    async def ensure_sequence_ahead(self) -> bool:
+        """Ensure the attendance_records id sequence is ahead of MAX(id).
+
+        PostgreSQL sequences do NOT rewind when rows are deleted or when rows
+        are inserted with explicit ids (e.g. seed/import scripts). If the
+        sequence lags behind MAX(id), every new insert collides on the primary
+        key and fails with a unique-violation on ``id`` — which the old code
+        silently swallowed, causing attendance records to be lost while the
+        board still saw an HTTP 200.
+
+        This guard re-syncs the sequence to MAX(id) before bulk marks so a
+        desync can never cause silent data loss again. Returns True if a fix
+        was applied (sequence was behind), False if already in sync.
+        """
+        from sqlalchemy import text
+
+        async with self.session_factory() as session:
+            result = await session.execute(
+                text(
+                    "SELECT (SELECT last_value FROM attendance_records_id_seq) AS seq_last, "
+                    "       (SELECT COALESCE(max(id), 1) FROM attendance_records) AS tbl_max"
+                )
+            )
+            row = result.mappings().one()
+            seq_last = int(row["seq_last"])
+            tbl_max = int(row["tbl_max"])
+
+            if seq_last >= tbl_max:
+                return False
+
+            await session.execute(
+                text("SELECT setval('attendance_records_id_seq', :v, true)"), {"v": tbl_max}
+            )
+            await session.commit()
+            logger.warning(
+                "attendance_records_id_seq desync repaired: last_value=%d -> %d (table max). "
+                "This prevents PK collisions on attendance inserts.",
+                seq_last,
+                tbl_max,
+            )
+            return True
 
     async def create_attendance_record_pg(
         self,

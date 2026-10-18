@@ -161,7 +161,7 @@ class SessionRepository(BaseRepository):
         session's report.
         """
         from sqlalchemy import delete as sa_delete
-        from sqlalchemy import select
+        from sqlalchemy import func, select
         from sqlalchemy import update as sa_update
 
         from app.models.attendance_session import AttendanceRecord
@@ -176,6 +176,42 @@ class SessionRepository(BaseRepository):
             ).scalar_one_or_none()
 
             if existing:
+                # ── Purge-protection for LIVE sessions ────────────────────
+                # A re-ignition must NOT wipe committed attendance from a
+                # session that is still LIVE (ACTIVE/IGNITING/PREPARING). This
+                # happens in shared lab rooms where two boards bind to the same
+                # room and derive the SAME deterministic session_id for a
+                # scheduled slot; the second board's request_ignition would
+                # otherwise purge the records the first board already submitted.
+                #
+                # A CLOSED session is explicitly NOT protected here — the client
+                # supports a legitimate same-slot restart (deterministic IDs mean
+                # restarting the same class reuses the id), so ending a class and
+                # restarting it must purge old records and start clean.
+                if existing.status in (
+                    SessionStatus.ACTIVE,
+                    SessionStatus.IGNITING,
+                    SessionStatus.PREPARING,
+                ):
+                    record_count = (
+                        await db.execute(
+                            select(func.count(AttendanceRecord.id)).where(
+                                AttendanceRecord.session_id == session_id
+                            )
+                        )
+                    ).scalar_one()
+                    if existing.submitted_at is not None or record_count > 0:
+                        logger.warning(
+                            "Session %s already has attendance (submitted_at=%s, records=%d) "
+                            "— re-ignition refused purge to avoid data loss. Returning "
+                            "existing %s session.",
+                            session_id,
+                            existing.submitted_at,
+                            record_count,
+                            existing.status,
+                        )
+                        return existing
+
                 if existing.status == SessionStatus.CLOSED:
                     # Reopen: purge stale records, then reset to PREPARING
                     await db.execute(
@@ -216,7 +252,8 @@ class SessionRepository(BaseRepository):
                     assert isinstance(refreshed, AttendanceSession)
                     return refreshed
                 elif existing.status in (SessionStatus.ACTIVE, SessionStatus.IGNITING):
-                    # Session is ACTIVE/IGNITING — purge records, reset for new OTP
+                    # Session is ACTIVE/IGNITING with no committed attendance —
+                    # purge records, reset for new OTP
                     await db.execute(
                         sa_delete(AttendanceRecord).where(
                             AttendanceRecord.session_id == session_id

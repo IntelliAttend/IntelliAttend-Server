@@ -1,18 +1,25 @@
 """
-Regression test — session close timezone bug (production incident 2026-09-17).
+Regression test — session timestamp timezone handling.
 
-Root cause: `transition()` wrote tz-aware `datetime.now(UTC)` into ORM columns
-typed `TIMESTAMP WITHOUT TIME ZONE`. asyncpg rejects tz-aware values bound to
-naive-typed columns:
+History (this file has been rewritten twice; read before changing):
 
-    asyncpg.exceptions.DataError: invalid input for query argument $2: ...
-    (can't subtract offset-naive and offset-aware datetimes)
+1. 2026-09-17 (c192c236): `transition()` wrote tz-aware values into columns the
+   author believed were `TIMESTAMP WITHOUT TIME ZONE`, so every session close
+   failed with `asyncpg.DataError: can't subtract offset-naive and
+   offset-aware datetimes`. The fix at the time was to strip tzinfo.
 
-Every session close (sweeper, board terminate, faculty end) failed with a 500,
-leaving sessions ACTIVE in PostgreSQL for days. This test locks the fix: all
-timestamps written to `AttendanceSession` must be tz-naive UTC.
+2. 2026-09-18 (b98af0a3, newer and deployed): stripping tzinfo caused the
+   *opposite* bug — naive UTC values were interpreted as IST by a
+   `Asia/Kolkata` session, shifting every timestamp by +5:30. The engine was
+   changed back to tz-aware `datetime.now(UTC)`.
 
-See also: `session_repository.end_session`, `api/v1/faculty.py` batch marking.
+3. Migrations 0040/0041 confirm the columns are genuinely `timestamptz`:
+   they use `EXTRACT(timezone FROM started_at)`, which is only valid on
+   `timestamptz`.
+
+Current contract: `AttendanceSession.started_at` / `ended_at` are
+`DateTime(timezone=True)` and MUST be written as tz-aware UTC. This test locks
+that in so the 2026-09-17 regression cannot silently return.
 """
 
 from datetime import UTC, datetime, timedelta
@@ -56,10 +63,10 @@ def _make_engine(repo: AsyncMock) -> SessionEngine:
     return engine
 
 
-class TestTransitionWritesNaiveTimestamps:
+class TestTransitionWritesTimezoneAwareTimestamps:
     @pytest.mark.asyncio
     async def test_transition_to_closed_writes_naive_ended_at(self):
-        """end_session must persist a tz-NAIVE ended_at (asyncpg requirement)."""
+        """Closing a session must persist a tz-AWARE UTC ended_at."""
         model = _make_session(SessionStatus.ACTIVE)
         repo = AsyncMock()
         repo.get_by_id.return_value = model
@@ -76,19 +83,22 @@ class TestTransitionWritesNaiveTimestamps:
         assert handle.status == SessionStatus.CLOSED
         assert model.status == SessionStatus.CLOSED
         assert model.ended_at is not None
-        assert model.ended_at.tzinfo is None, (
-            "ended_at must be tz-naive — tz-aware values raise asyncpg DataError "
-            "when bound to a TIMESTAMP WITHOUT TIME ZONE column"
+        assert model.ended_at.tzinfo is not None, (
+            "ended_at must be tz-aware UTC — the column is timestamptz and "
+            "naive values get misread as IST, shifting them by +5:30"
+        )
+        assert model.ended_at.utcoffset() == timedelta(0), (
+            "ended_at must be stored as UTC"
         )
 
-        # The repo.update must have received the ORM object with the naive value
+        # The repo.update must have received the ORM object with the aware value
         repo.update.assert_awaited_once()
         persisted = repo.update.await_args.args[0]
-        assert persisted.ended_at.tzinfo is None
+        assert persisted.ended_at.tzinfo is not None
 
     @pytest.mark.asyncio
     async def test_transition_to_active_writes_naive_started_at_when_unset(self):
-        """Activating a session without started_at must write a tz-NAIVE value."""
+        """Activating a session without started_at must write a tz-AWARE UTC value."""
         model = _make_session(SessionStatus.IGNITING)
         model.started_at = None
         repo = AsyncMock()
@@ -104,7 +114,10 @@ class TestTransitionWritesNaiveTimestamps:
 
         assert handle.status == SessionStatus.ACTIVE
         assert model.started_at is not None
-        assert model.started_at.tzinfo is None, "started_at must be tz-naive"
+        assert model.started_at.tzinfo is not None, (
+            "started_at must be tz-aware UTC (column is timestamptz)"
+        )
+        assert model.started_at.utcoffset() == timedelta(0)
 
     @pytest.mark.asyncio
     async def test_transition_to_active_keeps_existing_started_at(self):
@@ -122,7 +135,9 @@ class TestTransitionWritesNaiveTimestamps:
             await engine.transition("test-session-123", SessionStatus.ACTIVE)
 
         assert model.started_at is not None
-        assert model.started_at.tzinfo is None
+        assert model.started_at.tzinfo is not None, (
+            "existing started_at must remain tz-aware UTC"
+        )
 
     @pytest.mark.asyncio
     async def test_transition_rejects_illegal_transition(self):
