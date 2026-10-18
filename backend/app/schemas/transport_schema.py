@@ -1,0 +1,52 @@
+"""Transport domain schemas — bus attendance MVP (docs/PROTOCOL.md)."""
+
+from datetime import datetime
+from typing import Literal
+
+from pydantic import BaseModel, Field
+
+
+class DeviceLoginRequest(BaseModel):
+    device_uid: str = Field(min_length=4, max_length=48)
+    pairing_secret: str = Field(min_length=1, max_length=255)
+
+
+class DeviceLoginResponse(BaseModel):
+    access_token: str
+    token_type: str = "bearer"
+    expires_in: int  # seconds
+    device_uid: str
+
+
+class TapRequest(BaseModel):
+    card_uid: str = Field(
+        min_length=4,
+        max_length=32,
+        pattern=r"^[0-9A-F]{4,32}$",  # normalised uppercase hex, UID only
+    )
+    # 0/absent = unsynced device (NTP not yet heard). Server never trusts
+    # an unsynced device clock (AGENTS rule 3, migrations 0040/0041).
+    detected_at_utc: int | None = Field(default=None, ge=0, le=4102444800)
+    device_generated_at_ms: int | None = Field(default=None, ge=0)
+
+
+class TapResponse(BaseModel):
+    status: Literal["boarded", "alighted", "duplicate"]
+    card_uid: str
+    direction: Literal["IN", "OUT"]
+    trip_id: int
+    boarding_id: int
+
+
+class PositionRequest(BaseModel):
+    lat: float = Field(ge=-90, le=90)
+    lng: float = Field(ge=-180, le=180)
+    speed_kph: float | None = Field(default=None, ge=0, le=250)
+    hdop: float | None = Field(default=None, ge=0, le=50)
+    sats: int | None = Field(default=None, ge=0, le=64)
+    recorded_at_utc: int | None = Field(default=None, ge=0, le=4102444800)
+
+
+class PositionAccepted(BaseModel):
+    trip_id: int
+    recorded_at_utc: datetime | None  # echo of device time when provided
