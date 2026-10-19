@@ -113,6 +113,41 @@ class BusBoarding(Base):
     )
 
 
+class BusTapEvent(Base):
+    """Append-only tap EVENT log — the geotagged history that
+    bus_boardings cannot be: the boardings table is an upsert (one row
+    per card per trip, IN flips to OUT), so entry and exit would share
+    one location. Here every real tap keeps its own lat/lng.
+
+    Replay contract: only taps answered "boarded"/"alighted" append an
+    event; "duplicate" replays (offline queue flushes) return early in
+    TransportService.record_tap and never reach this table — offline
+    replays stay idempotent. UID only (AGENTS rule 1)."""
+
+    __tablename__ = "bus_tap_events"
+
+    id: Mapped[int] = mapped_column(BigIntegerPK, primary_key=True, autoincrement=True)
+    trip_id: Mapped[int] = mapped_column(
+        BigInteger, ForeignKey("bus_trips.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    device_id: Mapped[int] = mapped_column(
+        BigInteger, ForeignKey("bus_devices.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    card_uid: Mapped[str] = mapped_column(String(32), nullable=False, index=True)
+    direction: Mapped[str] = mapped_column(String(8), nullable=False)  # IN | OUT
+    lat: Mapped[float | None] = mapped_column(Double, nullable=True)
+    lng: Mapped[float | None] = mapped_column(Double, nullable=True)
+    detected_at_utc: Mapped[datetime | None] = mapped_column(
+        UTCDateTime(timezone=True), nullable=True
+    )
+    received_at: Mapped[datetime] = mapped_column(
+        UTCDateTime(timezone=True),
+        nullable=False,
+        default=lambda: datetime.now(UTC),
+        index=True,
+    )
+
+
 class BusPosition(Base):
     __tablename__ = "bus_positions"
 

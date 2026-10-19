@@ -16,8 +16,10 @@ from app.schemas.transport_schema import (
     DeviceLoginResponse,
     PositionAccepted,
     PositionRequest,
+    TapEventOut,
     TapRequest,
     TapResponse,
+    TrackPointOut,
 )
 
 router = APIRouter()
@@ -71,4 +73,30 @@ async def device_position(
     return PositionAccepted(
         trip_id=trip_id or 0,
         recorded_at_utc=device_time,
+    )
+
+
+@router.get("/device/tap-events", response_model=list[TapEventOut])
+async def device_tap_events(
+    trip_id: int | None = None,
+    limit: int = 200,
+    device=Depends(current_bus_device),
+) -> list[TapEventOut]:
+    """Geotagged tap history for the companion map (newest first).
+    Defaults to the device's active trip; each event carries the
+    phone-filled lat/lng at relay time."""
+    return await TransportService.tap_events(
+        device, trip_id=trip_id, limit=min(limit, 500)
+    )
+
+
+@router.get("/device/track", response_model=list[TrackPointOut])
+async def device_track(
+    trip_id: int | None = None,
+    limit: int = 500,
+    device=Depends(current_bus_device),
+) -> list[TrackPointOut]:
+    """Phone-GPS route polyline for the companion map (oldest first)."""
+    return await TransportService.track(
+        device, trip_id=trip_id, limit=min(limit, 2000)
     )

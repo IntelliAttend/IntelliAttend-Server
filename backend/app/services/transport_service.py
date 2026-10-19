@@ -23,12 +23,20 @@ from sqlalchemy import select
 
 from app.core.database import get_session_factory
 from app.core.security import create_access_token, decode_token
-from app.models.transport import BusBoarding, BusDevice, BusPosition, BusTrip
+from app.models.transport import (
+    BusBoarding,
+    BusDevice,
+    BusPosition,
+    BusTapEvent,
+    BusTrip,
+)
 from app.schemas.transport_schema import (
     DeviceLoginResponse,
     PositionRequest,
+    TapEventOut,
     TapRequest,
     TapResponse,
+    TrackPointOut,
 )
 
 logger = logging.getLogger(__name__)
@@ -52,6 +60,28 @@ def _epoch_to_utc(seconds: int | None) -> datetime | None:
         return EPOCH + timedelta(seconds=seconds)
     except OverflowError:
         return None
+
+
+def _tap_event(
+    device_id: int,
+    trip_id: int,
+    req: TapRequest,
+    *,
+    direction: str,
+    detected: datetime | None,
+) -> BusTapEvent:
+    """Geotagged tap-event row. lat/lng only when the phone supplied
+    both — half a fix is worse than no fix on a map."""
+    has_fix = req.lat is not None and req.lng is not None
+    return BusTapEvent(
+        trip_id=trip_id,
+        device_id=device_id,
+        card_uid=req.card_uid,
+        direction=direction,
+        lat=req.lat if has_fix else None,
+        lng=req.lng if has_fix else None,
+        detected_at_utc=detected,
+    )
 
 
 class TransportService:
@@ -187,6 +217,9 @@ class TransportService:
                     device_generated_at_ms=req.device_generated_at_ms,
                 )
                 session.add(row)
+                session.add(
+                    _tap_event(device.id, trip_id, req, direction="IN", detected=detected)
+                )
                 await session.commit()
                 return TapResponse(
                     status="boarded",
@@ -202,6 +235,9 @@ class TransportService:
                 existing.device_generated_at_ms = (
                     req.device_generated_at_ms or existing.device_generated_at_ms
                 )
+                session.add(
+                    _tap_event(device.id, trip_id, req, direction="OUT", detected=detected)
+                )
                 await session.commit()
                 return TapResponse(
                     status="alighted",
@@ -211,7 +247,9 @@ class TransportService:
                     boarding_id=existing.id,
                 )
 
-            # Already OUT: replays (offline queue) land here — idempotent.
+            # Already OUT: replays (offline queue) land here — idempotent,
+            # and deliberately NOT appended to the event log (a replayed
+            # tap is the same physical event, not a new geotag).
             return TapResponse(
                 status="duplicate",
                 card_uid=req.card_uid,
@@ -219,6 +257,71 @@ class TransportService:
                 trip_id=trip_id,
                 boarding_id=existing.id,
             )
+
+    # ------------------------------------------------------- map feeds
+    @staticmethod
+    async def tap_events(
+        device: BusDevice, trip_id: int | None = None, limit: int = 200
+    ) -> list[TapEventOut]:
+        """Geotagged tap events, newest first — feeds the companion map
+        (which entry/exit happened at which coordinates). Defaults to
+        the device's active trip."""
+        trip = trip_id or device.active_trip_id
+        async with get_session_factory()() as session:
+            stmt = select(BusTapEvent).where(BusTapEvent.device_id == device.id)
+            if trip:
+                stmt = stmt.where(BusTapEvent.trip_id == trip)
+            rows = (
+                (
+                    await session.execute(
+                        stmt.order_by(BusTapEvent.received_at.desc()).limit(limit)
+                    )
+                )
+                .scalars()
+                .all()
+            )
+        return [
+            TapEventOut(
+                id=r.id,
+                trip_id=r.trip_id,
+                card_uid=r.card_uid,
+                direction=r.direction,
+                lat=r.lat,
+                lng=r.lng,
+                detected_at_utc=r.detected_at_utc,
+                received_at=r.received_at,
+            )
+            for r in rows
+        ]
+
+    @staticmethod
+    async def track(
+        device: BusDevice, trip_id: int | None = None, limit: int = 500
+    ) -> list[TrackPointOut]:
+        """Phone-GPS route polyline points, oldest first."""
+        trip = trip_id or device.active_trip_id
+        async with get_session_factory()() as session:
+            stmt = select(BusPosition).where(BusPosition.device_id == device.id)
+            if trip:
+                stmt = stmt.where(BusPosition.trip_id == trip)
+            rows = (
+                (
+                    await session.execute(
+                        stmt.order_by(BusPosition.received_at.asc()).limit(limit)
+                    )
+                )
+                .scalars()
+                .all()
+            )
+        return [
+            TrackPointOut(
+                lat=r.lat,
+                lng=r.lng,
+                speed_kph=r.speed_kph,
+                received_at=r.received_at,
+            )
+            for r in rows
+        ]
 
     # -------------------------------------------------------- positions
     @staticmethod

@@ -11,8 +11,9 @@ config = context.config
 if config.config_file_name is not None:
     fileConfig(config.config_file_name)
 
-# Alembic needs a sync driver URL (strip asyncpg:// → psycopg2://)
-_sync_url = settings.DATABASE_URL.replace("+asyncpg", "")
+# Alembic needs a sync driver URL (strip asyncpg:// → psycopg2://,
+# aiosqlite:// → sqlite://)
+_sync_url = settings.DATABASE_URL.replace("+asyncpg", "").replace("+aiosqlite", "")
 config.set_main_option("sqlalchemy.url", _sync_url)
 
 target_metadata = Base.metadata

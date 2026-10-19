@@ -28,6 +28,10 @@ class TapRequest(BaseModel):
     # an unsynced device clock (AGENTS rule 3, migrations 0040/0041).
     detected_at_utc: int | None = Field(default=None, ge=0, le=4102444800)
     device_generated_at_ms: int | None = Field(default=None, ge=0)
+    # Phone-filled geotag at relay time (same bounded-skew posture as
+    # the UTC fill: the phone stamps what it knows when it knows it).
+    lat: float | None = Field(default=None, ge=-90, le=90)
+    lng: float | None = Field(default=None, ge=-180, le=180)
 
 
 class TapResponse(BaseModel):
@@ -50,3 +54,25 @@ class PositionRequest(BaseModel):
 class PositionAccepted(BaseModel):
     trip_id: int
     recorded_at_utc: datetime | None  # echo of device time when provided
+
+
+class TapEventOut(BaseModel):
+    """One geotagged tap event for the companion map view."""
+
+    id: int
+    trip_id: int
+    card_uid: str
+    direction: Literal["IN", "OUT"]
+    lat: float | None
+    lng: float | None
+    detected_at_utc: datetime | None
+    received_at: datetime
+
+
+class TrackPointOut(BaseModel):
+    """One phone-GPS position for the route polyline."""
+
+    lat: float
+    lng: float
+    speed_kph: float | None
+    received_at: datetime
