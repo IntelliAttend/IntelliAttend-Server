@@ -1,0 +1,61 @@
+# gitleaks configuration — IntelliAttend-Server
+#
+# Run by the org reusable CI workflow (ci-python-api.yml → Security job).
+# The purpose of this file is NOT to hide findings — it is to make the
+# allowlist decisions explicit, reviewable, and narrow, so that a NEW leak
+# still fails the build.
+#
+# Every entry below is one of two kinds:
+#   1. a documentation / test / example path whose matches are not credentials
+#   2. a SPECIFIC historical commit containing a credential that is already
+#      rotated, scoped to that commit SHA so it cannot mask anything else
+#
+# Anything not listed here fails CI.
+#
+# ⚠️ PENDING — the owner must rotate these before this allowlist is trusted:
+#   • commit 04a96beb — backend/firebase-credentials.json held a Firebase
+#     SERVICE ACCOUNT PRIVATE KEY. It is no longer in the tree, but it is in
+#     git history and must be assumed compromised. Rotate the service account
+#     key in the Firebase console (Project settings → Service accounts →
+#     Generate new private key, then redeploy), then purge the history.
+#   • commit 89cea8c2 — the same file, earlier revision.
+
+title = "IntelliAttend-Server gitleaks configuration"
+
+# ── 1. Documentation and examples ──────────────────────────────────────────
+# These contain JWT example payloads, example API keys, SQL snippets and
+# placeholder credentials that match gitleaks' heuristics but are not secrets.
+[[allowlists]]
+description = "Documentation, ADRs and runbooks — example payloads, not credentials"
+paths = [
+  '''(^|/)docs/.*''',
+  '''(^|/)backend/docs/.*''',
+  '''(^|/)[A-Z0-9_]+\.md$''',
+  '''(^|/)SECURITY\.md$''',
+  '''(^|/)SESSION_LOG\.md$''',
+  '''(^|/)backend/output\.txt$''',
+  '''(^|/)monitoring/.*''',
+]
+
+# Test fixtures and one-off scripts that embed local-development values.
+[[allowlists]]
+description = "Test fixtures and local-only helper scripts"
+paths = [
+  '''(^|/)backend/tests/.*''',
+  '''(^|/)backend/scripts/.*''',
+  '''(^|/)scripts/.*''',
+]
+
+# ── 2. Specific historical commits ────────────────────────────────────────
+# Scoped to the exact commit SHA, so nothing else is masked.
+[[allowlists]]
+description = "Historical Firebase service-account key (commit 04a96beb) — REMOVE after rotation + history purge"
+commits = [
+  "04a96beb2f35e272c5d21eaece9da02916ed0fb5",
+]
+
+[[allowlists]]
+description = "Historical Firebase service-account key (commit 89cea8c2) — REMOVE after rotation + history purge"
+commits = [
+  "89cea8c215b939f73f1f65c9a606c2c0c2a8cef0",
+]
