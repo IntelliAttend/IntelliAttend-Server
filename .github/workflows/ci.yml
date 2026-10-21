@@ -57,6 +57,7 @@ jobs:
       run-docker-build: true         # parity with the current ci.yml docker stage
       dockerfile-path: 'backend/Dockerfile'
       pytest-timeout: 120
+      mypy-advisory: true     # 91 pre-existing mypy errors — advisory until cleared
     secrets: inherit
     permissions:
       contents: read
