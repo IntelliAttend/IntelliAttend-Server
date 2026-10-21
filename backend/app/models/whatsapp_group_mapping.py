@@ -22,12 +22,8 @@ class WhatsAppGroupMapping(Base):
     group_jid: Mapped[str] = mapped_column(String(128), nullable=False)
     group_name: Mapped[str] = mapped_column(String(200), nullable=True)
     enabled: Mapped[bool] = mapped_column(nullable=False, default=True)
-    created_at: Mapped[datetime] = mapped_column(
-        nullable=False, default=lambda: datetime.now(UTC)
-    )
-    updated_at: Mapped[datetime] = mapped_column(
-        nullable=False, default=lambda: datetime.now(UTC)
-    )
+    created_at: Mapped[datetime] = mapped_column(nullable=False, default=lambda: datetime.now(UTC))
+    updated_at: Mapped[datetime] = mapped_column(nullable=False, default=lambda: datetime.now(UTC))
 
     __table_args__ = (
         Index(

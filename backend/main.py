@@ -498,7 +498,9 @@ async def health_check_db():
     factory = get_session_factory()
     try:
         async with factory() as session:
-            result = await session.execute(text("SELECT 1 as ok, current_database(), current_user, inet_server_addr()"))
+            result = await session.execute(
+                text("SELECT 1 as ok, current_database(), current_user, inet_server_addr()")
+            )
             row = result.one()
             return {
                 "status": "ok",
@@ -522,16 +524,34 @@ async def health_diag():
     factory = get_session_factory()
     try:
         async with factory() as session:
-            r = await session.execute(text("SELECT id, email, role, firebase_uid, institution_id, name FROM users LIMIT 5"))
+            r = await session.execute(
+                text(
+                    "SELECT id, email, role, firebase_uid, institution_id, name FROM users LIMIT 5"
+                )
+            )
             rows = r.fetchall()
-            results["users"] = [{"id": str(row[0]), "email": row[1], "role": row[2], "firebase_uid": row[3], "institution_id": row[4], "name": row[5]} for row in rows]
+            results["users"] = [
+                {
+                    "id": str(row[0]),
+                    "email": row[1],
+                    "role": row[2],
+                    "firebase_uid": row[3],
+                    "institution_id": row[4],
+                    "name": row[5],
+                }
+                for row in rows
+            ]
             results["user_count"] = len(rows)
     except Exception as e:
         results["users_error"] = f"{type(e).__name__}: {e}"
 
     try:
         async with factory() as session:
-            r = await session.execute(text("SELECT column_name FROM information_schema.columns WHERE table_name = 'users' ORDER BY ordinal_position"))
+            r = await session.execute(
+                text(
+                    "SELECT column_name FROM information_schema.columns WHERE table_name = 'users' ORDER BY ordinal_position"
+                )
+            )
             results["user_columns"] = [row[0] for row in r.fetchall()]
     except Exception as e:
         results["columns_error"] = f"{type(e).__name__}: {e}"
@@ -542,9 +562,15 @@ async def health_diag():
 
             from app.models.user import User
 
-            r = await session.execute(select(User).where(User.firebase_uid == "b3SQ25mLRWhriYc4c9FZKKoqvbC3"))
+            r = await session.execute(
+                select(User).where(User.firebase_uid == "b3SQ25mLRWhriYc4c9FZKKoqvbC3")
+            )
             user = r.scalar_one_or_none()
-            results["firebase_lookup"] = {"found": user is not None, "email": user.email if user else None, "role": user.role if user else None}
+            results["firebase_lookup"] = {
+                "found": user is not None,
+                "email": user.email if user else None,
+                "role": user.role if user else None,
+            }
     except Exception as e:
         results["firebase_lookup_error"] = f"{type(e).__name__}: {e}"
 

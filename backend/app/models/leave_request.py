@@ -30,9 +30,7 @@ class LeaveRequest(Base):
     reviewed_by: Mapped[str] = mapped_column(String(128), nullable=True)
     reviewed_at: Mapped[datetime] = mapped_column(nullable=True)
     review_comment: Mapped[str] = mapped_column(Text, nullable=True)
-    created_at: Mapped[datetime] = mapped_column(
-        nullable=False, default=lambda: datetime.now(UTC)
-    )
+    created_at: Mapped[datetime] = mapped_column(nullable=False, default=lambda: datetime.now(UTC))
     updated_at: Mapped[datetime] = mapped_column(
         nullable=False,
         default=lambda: datetime.now(UTC),
