@@ -122,9 +122,7 @@ class SessionSweeper:
         factory = get_session_factory()
         async with factory() as db:
             # Find ACTIVE sessions
-            stmt = select(AttendanceSession).where(
-                AttendanceSession.status == SessionStatus.ACTIVE
-            )
+            stmt = select(AttendanceSession).where(AttendanceSession.status == SessionStatus.ACTIVE)
             result = await db.execute(stmt)
             active_sessions = result.scalars().all()
 
@@ -139,31 +137,39 @@ class SessionSweeper:
 
                     if slot and slot.end_time:
                         # Combine session date with slot end_time to get absolute deadline
-                        slot_end_dt = datetime.combine(
-                            s.started_at.date(), slot.end_time
-                        ).replace(tzinfo=UTC)
+                        slot_end_dt = datetime.combine(s.started_at.date(), slot.end_time).replace(
+                            tzinfo=UTC
+                        )
                         deadline = slot_end_dt + timedelta(minutes=GRACE_AFTER_END_MINUTES)
                         if now > deadline:
                             expired_ids.append(s.id)
                             logger.info(
                                 "Sweeper: session %s expired (slot end %s + %sm grace)",
-                                s.id, slot_end_dt.isoformat(), GRACE_AFTER_END_MINUTES,
+                                s.id,
+                                slot_end_dt.isoformat(),
+                                GRACE_AFTER_END_MINUTES,
                             )
                     else:
                         # No slot end_time — use absolute timeout
-                        if s.started_at and (now - s.started_at) > timedelta(minutes=ACTIVE_SESSION_TIMEOUT_MINUTES):
+                        if s.started_at and (now - s.started_at) > timedelta(
+                            minutes=ACTIVE_SESSION_TIMEOUT_MINUTES
+                        ):
                             expired_ids.append(s.id)
                             logger.info(
                                 "Sweeper: session %s expired (no slot, >%sm active)",
-                                s.id, ACTIVE_SESSION_TIMEOUT_MINUTES,
+                                s.id,
+                                ACTIVE_SESSION_TIMEOUT_MINUTES,
                             )
 
                 # Path 2: No slot — use absolute timeout from started_at
-                elif s.started_at and (now - s.started_at) > timedelta(minutes=ACTIVE_SESSION_TIMEOUT_MINUTES):
+                elif s.started_at and (now - s.started_at) > timedelta(
+                    minutes=ACTIVE_SESSION_TIMEOUT_MINUTES
+                ):
                     expired_ids.append(s.id)
                     logger.info(
                         "Sweeper: session %s expired (no slot, >%sm active)",
-                        s.id, ACTIVE_SESSION_TIMEOUT_MINUTES,
+                        s.id,
+                        ACTIVE_SESSION_TIMEOUT_MINUTES,
                     )
 
             # Terminate expired sessions
@@ -191,9 +197,7 @@ class SessionSweeper:
         }
 
         async with factory() as db:
-            stmt = select(AttendanceSession).where(
-                AttendanceSession.status.in_(stale_statuses)
-            )
+            stmt = select(AttendanceSession).where(AttendanceSession.status.in_(stale_statuses))
             result = await db.execute(stmt)
             stale_sessions = result.scalars().all()
 
@@ -205,7 +209,10 @@ class SessionSweeper:
                     stale_ids.append(s.id)
                     logger.info(
                         "Sweeper: session %s stale in %s (created %s, limit %s)",
-                        s.id, s.status, s.created_at.isoformat(), limit,
+                        s.id,
+                        s.status,
+                        s.created_at.isoformat(),
+                        limit,
                     )
 
             for session_id in stale_ids:

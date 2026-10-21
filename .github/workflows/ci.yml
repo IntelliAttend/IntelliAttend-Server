@@ -35,8 +35,13 @@ jobs:
       - name: Run Ruff linter
         run: ruff check backend/
 
+      # `--check` is essential. Without it, `ruff format` REWRITES the files
+      # in the runner's working tree and exits 0 whether or not anything
+      # changed — the rewrite is discarded when the runner is torn down, so
+      # the step could never fail a build and never reported drift, despite
+      # being named "formatter check". This is a real format gate.
       - name: Run Ruff formatter check
-        run: ruff format backend/
+        run: ruff format --check backend/
 
   typecheck:
     name: Type Check

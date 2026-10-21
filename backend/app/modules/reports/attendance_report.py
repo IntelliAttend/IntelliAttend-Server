@@ -40,8 +40,7 @@ async def list_faculty_sections(faculty_id: str) -> list[dict[str, Any]]:
             sec = await session.get(Section, section_id)
             student_count = (
                 await session.scalar(
-                    select(func.count(func.distinct(Enrollment.student_id)))
-                    .where(
+                    select(func.count(func.distinct(Enrollment.student_id))).where(
                         Enrollment.section_id == section_id,
                         Enrollment.status == "active",
                     )
@@ -133,17 +132,14 @@ async def get_faculty_daily_summary(
             student_sets.setdefault(sec_id, set()).add(stud_id)
 
         utc_start, utc_end = local_date_to_utc_range(d)
-        session_stmt = (
-            select(AttendanceSession)
-            .where(
-                AttendanceSession.section_id.in_(section_ids),
-                AttendanceSession.started_at >= utc_start,
-                AttendanceSession.started_at < utc_end,
-                or_(
-                    AttendanceSession.status == "CLOSED",
-                    AttendanceSession.submitted_at.isnot(None),
-                ),
-            )
+        session_stmt = select(AttendanceSession).where(
+            AttendanceSession.section_id.in_(section_ids),
+            AttendanceSession.started_at >= utc_start,
+            AttendanceSession.started_at < utc_end,
+            or_(
+                AttendanceSession.status == "CLOSED",
+                AttendanceSession.submitted_at.isnot(None),
+            ),
         )
         all_sessions = (await session.execute(session_stmt)).scalars().all()
 
@@ -204,9 +200,7 @@ async def get_faculty_daily_summary(
                     "present": present,
                     "absent": total - present,
                     "percentage": round((present / total) * 100, 1) if total > 0 else 0.0,
-                    "sessions_count": len(
-                        [s for s in all_sessions if s.section_id == sec_id]
-                    ),
+                    "sessions_count": len([s for s in all_sessions if s.section_id == sec_id]),
                     "recorded": True,
                 }
             )

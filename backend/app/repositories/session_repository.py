@@ -215,9 +215,7 @@ class SessionRepository(BaseRepository):
                 if existing.status == SessionStatus.CLOSED:
                     # Reopen: purge stale records, then reset to PREPARING
                     await db.execute(
-                        sa_delete(AttendanceRecord).where(
-                            AttendanceRecord.session_id == session_id
-                        )
+                        sa_delete(AttendanceRecord).where(AttendanceRecord.session_id == session_id)
                     )
                     now = datetime.now(UTC)
                     await db.execute(
@@ -255,9 +253,7 @@ class SessionRepository(BaseRepository):
                     # Session is ACTIVE/IGNITING with no committed attendance —
                     # purge records, reset for new OTP
                     await db.execute(
-                        sa_delete(AttendanceRecord).where(
-                            AttendanceRecord.session_id == session_id
-                        )
+                        sa_delete(AttendanceRecord).where(AttendanceRecord.session_id == session_id)
                     )
                     now = datetime.now(UTC)
                     await db.execute(

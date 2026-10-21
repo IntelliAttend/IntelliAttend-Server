@@ -20,13 +20,9 @@ class InstitutionHoliday(Base):
     )
     date: Mapped[datetime] = mapped_column(Date, nullable=False)
     name: Mapped[str] = mapped_column(String(100), nullable=False)
-    created_at: Mapped[datetime] = mapped_column(
-        nullable=False, default=lambda: datetime.now(UTC)
-    )
+    created_at: Mapped[datetime] = mapped_column(nullable=False, default=lambda: datetime.now(UTC))
 
     __table_args__ = (
-        UniqueConstraint(
-            "institution_id", "date", name="uq_institution_holidays_inst_date"
-        ),
+        UniqueConstraint("institution_id", "date", name="uq_institution_holidays_inst_date"),
         Index("ix_institution_holidays_inst_date", "institution_id", "date"),
     )

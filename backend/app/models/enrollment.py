@@ -22,9 +22,7 @@ class Enrollment(Base):
     academic_year: Mapped[str] = mapped_column(String(9), nullable=False)
     semester: Mapped[str] = mapped_column(String(20), nullable=False)
     status: Mapped[str] = mapped_column(String(20), nullable=False, default="active")
-    enrolled_at: Mapped[datetime] = mapped_column(
-        nullable=False, default=lambda: datetime.now(UTC)
-    )
+    enrolled_at: Mapped[datetime] = mapped_column(nullable=False, default=lambda: datetime.now(UTC))
     dropped_at: Mapped[datetime] = mapped_column(nullable=True)
 
     __table_args__ = (
@@ -69,12 +67,8 @@ class TimetableSlot(Base):
     slot_definition_id: Mapped[int] = mapped_column(
         ForeignKey("slot_definitions.id", ondelete="SET NULL"), nullable=True
     )
-    created_at: Mapped[datetime] = mapped_column(
-        nullable=False, default=lambda: datetime.now(UTC)
-    )
-    updated_at: Mapped[datetime] = mapped_column(
-        nullable=False, default=lambda: datetime.now(UTC)
-    )
+    created_at: Mapped[datetime] = mapped_column(nullable=False, default=lambda: datetime.now(UTC))
+    updated_at: Mapped[datetime] = mapped_column(nullable=False, default=lambda: datetime.now(UTC))
 
 
 class TimetableOverride(Base):
@@ -91,6 +85,4 @@ class TimetableOverride(Base):
     room_id: Mapped[str] = mapped_column(
         String(50), ForeignKey("rooms.id", ondelete="SET NULL"), nullable=True
     )
-    created_at: Mapped[datetime] = mapped_column(
-        nullable=False, default=lambda: datetime.now(UTC)
-    )
+    created_at: Mapped[datetime] = mapped_column(nullable=False, default=lambda: datetime.now(UTC))

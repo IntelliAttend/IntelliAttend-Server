@@ -213,7 +213,9 @@ async def set_promo_poster(
         file_name=file.filename,
     )
     if not storage_path:
-        raise HTTPException(status_code=500, detail="Failed to upload promotional poster to storage")
+        raise HTTPException(
+            status_code=500, detail="Failed to upload promotional poster to storage"
+        )
 
     public_url = _promo_public_url(request, inst, storage_path)
 
