@@ -1,37 +1,31 @@
 # ─────────────────────────────────────────────────────────────────────────────
-# IntelliAttend-Server — Tier-2 wrapper (CI) + targeted guard PATCH note
+# IntelliAttend-Server — local, self-contained CI (traditional setup).
 #
-# Server's deploy engineering (deploy-do.yml / deploy-staging.yml / release.yml
-# / security.yml) is the best in the org and is KEPT as-is. Only two changes
-# are recommended:
+# Every job lives in this file. No org-level reusable workflows: the previous
+# `uses: IntelliAttend/.github/...@ci-v1|cd-v1` calls left the whole pipeline
+# dead the moment that shared repo disappeared (0s "workflow file" failures).
+# A pipeline that can vanish without a commit here is not a pipeline.
+# Same rationale as IntelliAttend-AdminPanel/.github/workflows/ci.yml.
 #
-# PATCH 1 — deploy-do.yml: replace the inline message-text guard with the org
-#           reusable (ancestry-based), i.e. swap this job:
+# Jobs:
+#   1. lint              — ruff over backend/ (config: backend/pyproject.toml)
+#   2. type-check        — mypy, ADVISORY: pre-existing errors never block CI
+#   3. test              — pytest backend/tests. Self-contained: conftest pins
+#                          DATABASE_URL to in-memory sqlite and mocks Firebase,
+#                          so no Postgres/Redis services are needed. The
+#                          `integration` and `performance` markers are
+#                          deselected — those need live infrastructure.
+#   4. build             — production Docker image canary (backend/Dockerfile is
+#                          what deploy-do.yml ships, so a failure here is a
+#                          deploy failure caught before it reaches production)
+#   5. security          — gitleaks secret scan against .gitleaks.toml
+#   6. integration-guard — school-dev is PR-only (rejects direct pushes)
+#   7. backport          — school-main → school-dev reconciliation after a
+#                          production push (hotfix path)
 #
-#             guard:
-#               name: Guard — PR discipline check
-#               runs-on: ubuntu-latest
-#               steps:
-#                 - uses: actions/checkout@v4
-#                   with: { fetch-depth: 2 }
-#                 - run: | ...message substring juggling...
-#                        (present today: `MSG == *"(#"*` — the weakest dialect)
-#
-#           for:
-#
-#             guard:
-#               name: Guard — production push discipline
-#               uses: IntelliAttend/.github/.github/workflows/push-guard.yml@cd-v1
-#               with:
-#                 production-branch: school-main
-#                 integration-branch: school-dev
-#
-# PATCH 2 — add promote-backport to the production path (same chain as the
-#           wrappers above) so hotfix streams auto-reconcile into school-dev.
-#
-# CI below becomes a thin call to the org reusable — Server keeps the same
-# checks it had, minus copy-maintained duplication:
-# ═══════════════════════════════════════════════════════════════════════════
+# Deploy engineering (deploy-do.yml / deploy-staging.yml / release.yml /
+# security.yml / ops-shell.yml) is untouched — it was already self-contained.
+# ─────────────────────────────────────────────────────────────────────────────
 
 name: CI
 
@@ -45,47 +39,195 @@ concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
-jobs:
-  ci:
-    uses: IntelliAttend/.github/.github/workflows/ci-python-api.yml@ci-v1
-    with:
-      python-version: '3.11'
-      working-directory: 'backend'
-      requirements-path: 'backend/requirements.txt'
-      run-mypy: true
-      run-tests: true
-      run-docker-build: true         # parity with the current ci.yml docker stage
-      dockerfile-path: 'backend/Dockerfile'
-      pytest-timeout: 120
-      mypy-advisory: true     # 91 pre-existing mypy errors — advisory until cleared
-    secrets: inherit
-    permissions:
-      contents: read
+permissions:
+  contents: read
 
+jobs:
+  lint:
+    name: Lint
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: pip
+          cache-dependency-path: backend/requirements.txt
+
+      - name: Install dependencies
+        run: pip install -r backend/requirements.txt
+
+      - name: Ruff
+        working-directory: backend
+        run: ruff check .
+
+  type-check:
+    name: Type Check
+    runs-on: ubuntu-latest
+    # ADVISORY (was `mypy-advisory: true`): the codebase carries pre-existing
+    # mypy errors, so the job reports them without blocking the pipeline.
+    # Set continue-on-error to false once the backlog is cleared.
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: pip
+          cache-dependency-path: backend/requirements.txt
+
+      - name: Install dependencies
+        run: pip install -r backend/requirements.txt mypy
+
+      - name: Mypy
+        working-directory: backend
+        run: mypy app
+
+  test:
+    name: Test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: pip
+          cache-dependency-path: backend/requirements.txt
+
+      - name: Install dependencies
+        run: pip install -r backend/requirements.txt
+
+      - name: Pytest
+        working-directory: backend
+        # pyproject.toml already sets testpaths and timeout = 120.
+        run: pytest tests -m "not integration and not performance"
+
+  build:
+    name: Build (docker)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build production image
+        run: docker build -f backend/Dockerfile backend
+
+  security:
+    name: Security (gitleaks)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # Full history, so a secret planted in an old commit is still found.
+          fetch-depth: 0
+
+      - name: Install gitleaks
+        run: |
+          mkdir -p "$HOME/bin"
+          curl -sSfL https://github.com/gitleaks/gitleaks/releases/download/v8.18.4/gitleaks_8.18.4_linux_x64.tar.gz \
+            | tar -xz -C "$HOME/bin" gitleaks
+          echo "$HOME/bin" >> "$GITHUB_PATH"
+          "$HOME/bin/gitleaks" version
+
+      - name: Scan for secrets
+        run: gitleaks detect --source . --config .gitleaks.toml --redact --no-banner
 
   # L1 enforcement — the integration branch is PR-only.
   #
-  # The push guard protects production; this protects the gate TO production.
-  # A direct push to school-dev would land unreviewed code that the promotion
-  # PR then carries into production. It runs inside CI so a violating push
-  # turns CI red on school-dev itself, where the author sees it.
+  # The deploy guards protect production; this protects the gate TO production.
+  # It runs on push so a violating push turns CI red on school-dev itself, where
+  # the author sees it. A commit is legitimate when a MERGED pull request
+  # contains it — that covers merge, squash and rebase merges alike, and a
+  # direct push has no associated merged PR. Fails CLOSED if the API is down.
   integration-guard:
+    name: Guard — school-dev is PR-only
     if: github.event_name == 'push' && github.ref_name == 'school-dev'
-    uses: IntelliAttend/.github/.github/workflows/guard-integration.yml@cd-v1
-    with:
-      integration-branch: 'school-dev'
-    secrets: inherit
+    runs-on: ubuntu-latest
     permissions:
       contents: read
+      pull-requests: read
 
+    steps:
+      - name: Reject direct pushes to school-dev
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          SHA="${{ github.sha }}"
+          MERGED="$(gh api "repos/${{ github.repository }}/commits/$SHA/pulls" \
+            --jq '[.[] | select(.merged_at != null)] | length' || echo 0)"
+          if [ "$MERGED" -gt 0 ]; then
+            echo "Push discipline OK: commit is in a merged pull request."
+            exit 0
+          fi
+          echo "::error::Direct push to school-dev rejected."
+          echo "::error::Commit: $(git log -1 --pretty=%s "$SHA" 2>/dev/null || echo '(fetch failed)')"
+          echo "::error::Open a PR: feature/* -> school-dev -> school-main."
+          exit 1
+
+  # Port-back discipline — production hotfixes must return to school-dev.
+  #
+  # Content, not ancestry, decides: a normal promotion adds a merge commit to
+  # school-main whose tree is identical to school-dev's, so the job exits as a
+  # no-op. Only a genuine hotfix push to school-main (single-parent, (#hotfix))
+  # changes production content without school-dev — then this opens the
+  # reconciliation PR so the fix is never stranded in production.
   backport:
+    name: Backport — reconcile school-main into school-dev
     if: github.event_name == 'push' && github.ref_name == 'school-main'
-    needs: [ci]
-    uses: IntelliAttend/.github/.github/workflows/promote-backport.yml@cd-v1
-    with:
-      production-branch: school-main
-      integration-branch: school-dev
-    secrets: inherit
+    needs: [build]
+    runs-on: ubuntu-latest
     permissions:
       contents: write
       pull-requests: write
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Open reconciliation PR if school-main has content school-dev lacks
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          git fetch --quiet origin school-dev
+
+          if git diff --quiet origin/school-dev origin/school-main; then
+            echo "school-main and school-dev trees are identical; nothing to backport."
+            exit 0
+          fi
+
+          BRANCH="backport/school-main-into-school-dev"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout -B "$BRANCH" origin/school-main
+          git merge origin/school-dev --no-edit \
+            -m "chore: reconcile school-main into school-dev (automated backport)"
+          git push --quiet origin "$BRANCH" --force
+
+          OPEN="$(gh pr list --repo "${{ github.repository }}" \
+            --head "$BRANCH" --base school-dev --state open --json number --jq 'length')"
+          if [ "$OPEN" -gt 0 ]; then
+            echo "Reconciliation PR already open."
+            exit 0
+          fi
+
+          PR_URL="https://github.com/${{ github.repository }}/compare/school-dev...$BRANCH?expand=1"
+          if gh pr create --repo "${{ github.repository }}" \
+            --base school-dev --head "$BRANCH" \
+            --title "Backport: reconcile school-main into school-dev" \
+            --body "Automated port-back after a school-main push (hotfix path). Review and merge so school-dev contains everything running in production."; then
+            echo "Reconciliation PR opened."
+            exit 0
+          fi
+
+          echo "::warning::Could not auto-create the reconciliation PR (Actions PR creation likely disabled in repo settings). Branch pushed; create it manually: $PR_URL"
+          {
+            echo "### Backport needed — manual step required"
+            echo "school-main has content school-dev lacks. The reconciliation branch was pushed."
+            echo ""
+            echo "[Create the reconciliation PR]($PR_URL)"
+          } >> "$GITHUB_STEP_SUMMARY"
