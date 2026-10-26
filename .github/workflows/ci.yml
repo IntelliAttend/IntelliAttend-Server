@@ -65,10 +65,12 @@ jobs:
   type-check:
     name: Type Check
     runs-on: ubuntu-latest
-    # ADVISORY (was `mypy-advisory: true`): the codebase carries pre-existing
+    # ADVISORY (was `mypy-advisory: true`): the codebase carries ~106 pre-existing
     # mypy errors, so the job reports them without blocking the pipeline.
-    # Set continue-on-error to false once the backlog is cleared.
-    continue-on-error: true
+    # `continue-on-error` sits on the STEP, not the job: at job level the check
+    # itself renders red on the PR even though the workflow stays green, which
+    # trains everyone to ignore red. Flip the step to false once the backlog is
+    # cleared.
     steps:
       - uses: actions/checkout@v4
 
@@ -83,6 +85,7 @@ jobs:
 
       - name: Mypy
         working-directory: backend
+        continue-on-error: true   # advisory: pre-existing errors never block
         run: mypy app
 
   test:
@@ -103,7 +106,10 @@ jobs:
       - name: Pytest
         working-directory: backend
         # pyproject.toml already sets testpaths and timeout = 120.
-        run: pytest tests -m "not integration and not performance"
+        # `python -m pytest` (not bare `pytest`) puts backend/ on sys.path, so
+        # `import app` inside conftest resolves — a bare pytest run only adds
+        # backend/tests and dies with ModuleNotFoundError: No module named 'app'.
+        run: python -m pytest tests -m "not integration and not performance"
 
   build:
     name: Build (docker)
