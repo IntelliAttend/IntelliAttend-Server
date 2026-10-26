@@ -28,6 +28,8 @@ jobs:
   deploy-staging:
     name: Isolated staging deploy
     runs-on: ubuntu-latest
+    # Staging environment accepts deployments from school-dev only.
+    environment: test
     steps:
       - uses: actions/checkout@v4
 

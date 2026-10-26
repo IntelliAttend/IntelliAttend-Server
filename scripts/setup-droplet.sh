@@ -2,9 +2,19 @@
 # ============================================================
 # IntelliAttend — DigitalOcean Droplet Setup Script
 # Run this on a fresh Ubuntu 24.04 droplet as root
+#
+# Required environment variable (never hardcode it):
+#   POSTGRES_PASSWORD  password for the intelliattend DB role
+#   e.g.  POSTGRES_PASSWORD='...' ./scripts/setup-droplet.sh
 # ============================================================
 
 set -e
+
+if [ -z "${POSTGRES_PASSWORD:-}" ]; then
+    echo "ERROR: POSTGRES_PASSWORD is not set." >&2
+    echo "Refusing to run with a hardcoded database password." >&2
+    exit 1
+fi
 
 echo "🔧 IntelliAttend DigitalOcean Setup"
 echo "===================================="
@@ -59,7 +69,8 @@ chown deploy:deploy /opt/intelliattend
 # ── Step 8: Create PostgreSQL database ──────────────────────
 echo ""
 echo "🗄️  Creating PostgreSQL database..."
-sudo -u postgres psql -c "CREATE USER intelliattend WITH PASSWORD 'intelliattend_prod';" 2>/dev/null || true
+PG_PW_ESCAPED=${POSTGRES_PASSWORD//\'/\'\'}
+sudo -u postgres psql -c "CREATE USER intelliattend WITH PASSWORD '${PG_PW_ESCAPED}';" 2>/dev/null || true
 sudo -u postgres psql -c "CREATE DATABASE intelliattend OWNER intelliattend;" 2>/dev/null || true
 sudo -u postgres psql -c "GRANT ALL PRIVILEGES ON DATABASE intelliattend TO intelliattend;" 2>/dev/null || true
 
