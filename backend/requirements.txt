@@ -18,7 +18,7 @@ scipy>=1.11.0
 # Authentication & Security
 PyJWT>=2.8.0
 passlib[bcrypt]>=1.7.4
-python-dotenv>=1.0.0
+python-dotenv>=1.2.4
 
 # QR Code Generation
 qrcode[pil]>=7.4.2
