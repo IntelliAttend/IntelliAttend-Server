@@ -1,6 +1,6 @@
 # gitleaks configuration — IntelliAttend-Server
 #
-# Run by the org reusable CI workflow (ci-python-api.yml → Security job).
+# Run by this repository's own CI (.github/workflows/ci.yml → Security job).
 # The purpose of this file is NOT to hide findings — it is to make the
 # allowlist decisions explicit, reviewable, and narrow, so that a NEW leak
 # still fails the build.
@@ -12,6 +12,15 @@
 #
 # Anything not listed here fails CI.
 #
+# ⚠️ IMPORTANT — singular [allowlist], not [[allowlists]]:
+#   CI pins gitleaks v8.18.4, which only reads the singular [allowlist]
+#   table. Plural [[allowlists]] blocks are SILENTLY IGNORED by that
+#   version (this bit us once: a production Postgres password stayed
+#   unflagged because the allowlists/rules interaction was misunderstood).
+#   All allowlist entries therefore live in the single [allowlist] table
+#   at the bottom of this file. OR semantics: a finding is skipped if its
+#   path OR its commit matches.
+#
 # ⚠️ PENDING — the owner must rotate these before this allowlist is trusted:
 #   • commit 04a96beb — backend/firebase-credentials.json held a Firebase
 #     SERVICE ACCOUNT PRIVATE KEY. It is no longer in the tree, but it is in
@@ -19,15 +28,49 @@
 #     key in the Firebase console (Project settings → Service accounts →
 #     Generate new private key, then redeploy), then purge the history.
 #   • commit 89cea8c2 — the same file, earlier revision.
+#   • commits ac27a2e1 / 68aa839c — scripts/setup-droplet.sh shipped the
+#     bootstrap Postgres password for role intelliattend (value in git
+#     history only — do not re-add it). If production still uses that
+#     password, rotate it (ALTER ROLE) and update the droplet.
+#   • commits a85c47f3 / a7ba31e3 — docker-compose.prod.yml once carried
+#     default values (intelliattend_redis_secret, change_me_in_production,
+#     glitchtip_secret). Verify the droplet env does not still use them.
 
 title = "IntelliAttend-Server gitleaks configuration"
 
-# ── 1. Documentation and examples ──────────────────────────────────────────
-# These contain JWT example payloads, example API keys, SQL snippets and
-# placeholder credentials that match gitleaks' heuristics but are not secrets.
-[[allowlists]]
-description = "Documentation, ADRs and runbooks — example payloads, not credentials"
+# ── Custom rules for credential shapes gitleaks' defaults miss ─────────────
+# Added because default heuristics did not flag:
+#   - CREATE USER ... with a literal PASSWORD value (scripts/setup-droplet.sh)
+#   - redis --requirepass <literal>      (compose files)
+#   - POSTGRES_PASSWORD: <literal>       (compose files)
+
+[[rules]]
+id = "sql-create-user-password"
+description = "PostgreSQL CREATE/ALTER USER with a literal PASSWORD value"
+keywords = ["PASSWORD"]
+regex = "(?i)PASSWORD\\s+'([^$']+)'"
+
+[[rules]]
+id = "redis-requirepass-literal"
+description = "redis-server --requirepass with a literal (non-variable) password"
+keywords = ["--requirepass"]
+regex = "--requirepass\\s+[\"']?([^$\"'\\s][^\"'\\s]*)"
+
+[[rules]]
+id = "env-password-assignment"
+description = "Well-known *_PASSWORD / *_SECRET / *_TOKEN variable assigned a literal value"
+keywords = ["PASSWORD", "SECRET", "TOKEN"]
+regex = "(?i)(POSTGRES|REDIS|MYSQL|MONGO|DATABASE|ADMIN|ROOT)_(PASSWORD|PASSWD|SECRET|TOKEN)\\s*[:=]\\s*[\"']?([A-Za-z0-9_\\-@#!%]{6,})"
+
+# ── Global allowlist (singular — see header) ───────────────────────────────
+
+[allowlist]
+description = "Paths and commits whose matches are not live credentials"
 paths = [
+  # This file documents rule patterns and historical incident notes; it
+  # must be allowlisted or its own comments would trip the rules above.
+  '''(^|/)\.gitleaks\.toml$''',
+  # Documentation, ADRs, runbooks — example payloads, not credentials
   '''(^|/)docs/.*''',
   '''(^|/)backend/docs/.*''',
   '''(^|/)[A-Z0-9_]+\.md$''',
@@ -35,27 +78,33 @@ paths = [
   '''(^|/)SESSION_LOG\.md$''',
   '''(^|/)backend/output\.txt$''',
   '''(^|/)monitoring/.*''',
-]
-
-# Test fixtures and one-off scripts that embed local-development values.
-[[allowlists]]
-description = "Test fixtures and local-only helper scripts"
-paths = [
+  # Test fixtures and local-only helper scripts (backend/scripts keeps its
+  # own entry; top-level scripts/ is deliberately NOT allowlisted — a
+  # production Postgres password hid in scripts/setup-droplet.sh)
   '''(^|/)backend/tests/.*''',
   '''(^|/)backend/scripts/.*''',
-  '''(^|/)scripts/.*''',
+  # Development-only compose files — throwaway local credentials only.
+  # Production compose files are NOT allowlisted.
+  '''(^|/)docker-compose\.dev\.yml$''',
+  '''(^|/)docker-compose\.local\.yml$''',
+  '''(^|/)docker-compose\.school-dev\.yml$''',
+  # A virtualenv was committed once (e4676c3d); site-packages only.
+  '''(^|/)\.venv/.*''',
+  '''(^|/)\.venv311/.*''',
 ]
-
-# ── 2. Specific historical commits ────────────────────────────────────────
-# Scoped to the exact commit SHA, so nothing else is masked.
-[[allowlists]]
-description = "Historical Firebase service-account key (commit 04a96beb) — REMOVE after rotation + history purge"
 commits = [
+  # Historical Firebase service-account key — REMOVE after rotation + purge
   "04a96beb2f35e272c5d21eaece9da02916ed0fb5",
-]
-
-[[allowlists]]
-description = "Historical Firebase service-account key (commit 89cea8c2) — REMOVE after rotation + history purge"
-commits = [
   "89cea8c215b939f73f1f65c9a606c2c0c2a8cef0",
+  # Bootstrap Postgres password 'intelliattend_prod' in scripts/setup-droplet.sh
+  # (ac27a2e1 added scripts/setup-droplet.sh, 68aa839c added a stray
+  #  scripts/scripts/setup-droplet.sh copy) — REMOVE after verifying/rotating
+  #  the droplet password
+  "ac27a2e1477beb322b029e854266e9b37f4dd8f9",
+  "68aa839cab110bc37b7ef80a4e4337a6141135c3",
+  # Old docker-compose.prod.yml default values (intelliattend_redis_secret,
+  # change_me_in_production, glitchtip_secret) — REMOVE after confirming the
+  # droplet env does not still use them
+  "a85c47f3714271413090432b09886035e95d4fc1",
+  "a7ba31e34ca2104adbcf103ef305c62b347343ba",
 ]
