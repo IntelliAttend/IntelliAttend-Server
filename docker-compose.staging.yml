@@ -117,10 +117,13 @@ services:
     extra_hosts:
       - "host.docker.internal:host-gateway"
     environment:
-      # 'staging' is safe for this codebase: != "development" disables the
-      # dev-only endpoints (app/api/dev.py), != "production" keeps
-      # non-prod logging/tracing, and /health/ready self-reports it.
-      - ENVIRONMENT=staging
+      # EXACT production parity (prod compose sets ENVIRONMENT=production):
+      # log_config.py switches to the JsonFormatter used in production,
+      # tracing.py drops the local console span exporter, and != "development"
+      # still keeps app/api/dev.py gated off. Verified: these are the only
+      # ENVIRONMENT branches in the codebase (no HTTPS/cookie gating exists),
+      # so the flag is safe behind plain-HTTP localhost.
+      - ENVIRONMENT=production
       - DEBUG=False
       - GOOGLE_APPLICATION_CREDENTIALS=/app/hostbackend/serviceAccountKey.json
     volumes:

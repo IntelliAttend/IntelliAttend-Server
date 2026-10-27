@@ -65,7 +65,8 @@ scripts\staging-setup.ps1
 # build + start (first boot auto-restores the prod dump)
 docker compose -f docker-compose.staging.yml --env-file backend/.env.staging up --build -d
 
-# apply alembic migrations (dump is stamped at 0029; code head is 0042)
+# apply alembic migrations (dump is stamped at 0042 = code head, no-op on a
+# fresh clone — the step exists so older snapshots still upgrade cleanly)
 scripts\staging-migrate.ps1
 
 # health, resources, restored row counts (exit 0 = healthy)
@@ -97,14 +98,15 @@ logging/tracing, and `/health/ready` self-reports `env=staging`.
 | Action | Command | What happens |
 |---|---|---|
 | First boot / fresh clone | `... up --build -d` | Empty volume → `staging-init-restore.sh` restores the prod dump |
-| Apply migrations | `scripts\staging-migrate.ps1` | `alembic upgrade head` in a one-off api container (0029 → 0042; retries while db initializes) |
+| Apply migrations | `scripts\staging-migrate.ps1` | `alembic upgrade head` in a one-off api container (no-op when the dump is already stamped `0042`; retries while db initializes) |
 | Verify | `scripts\staging-status.ps1` | Health + `users` / table counts |
 | Reset to snapshot | `scripts\staging-reseed.ps1` | `down -v` → `up --build` → auto-restore → migrations → health wait (type `RESEED`) |
 | Backup staging | `scripts\staging-backup.ps1` | `pg_dump -Fc` → `D:\IntelliAttend-Staging-Backups\` (byte-safe `docker cp`) |
 
-The snapshot: `backup/intelliattend_school.dump` (3.03 MB, 2026-10-26 —
-the only credential-free DB source; fresher dumps via SSH need vault
-access from Bala).
+The snapshot: `backup/intelliattend_school.dump` (8.18 MB custom format,
+production backup of 2026-10-27 08:30 — replaced the stale 2026-08-02 repo
+snapshot; the archived old file lives in `D:\IntelliAttend-Staging-Backups\`.
+Even fresher live dumps via SSH still need vault access from Bala).
 
 ## 6. Security rules (staging is still production data)
 
