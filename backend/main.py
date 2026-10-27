@@ -140,6 +140,17 @@ async def lifespan(app: FastAPI):
         "metrics_sampler", sample_system_metrics, interval=15, owner="Observability"
     )
 
+    # Session warming — pre-hydrate roster/devices for upcoming classes (T-3).
+    # warming_loop() runs its own while True / 60s cycle, so register it as a
+    # CONTINUOUS task (interval=None); interval tasks re-invoke a function
+    # that is expected to return.
+    try:
+        from app.services.cron.session_warming import warming_loop
+
+        supervisor.register("session_warming", warming_loop, owner="SessionWarming")
+    except Exception as e:
+        logger.warning("Session warming not available: %s", e)
+
     # Sequence integrity guard — prevents silent attendance data loss from a
     # desynced attendance_records id sequence (PK collisions).
     try:
@@ -444,10 +455,12 @@ from app.api.v1 import (
     schedule,
     session,
     student,
+    students_list,
     transport,
     unified_ws,
     user_notifications,
     whatsapp,
+    workspace,
 )
 from app.api.v1.board_update import router as board_update_router
 from app.api.v1.permissions import router as permissions_router
@@ -759,6 +772,8 @@ app.include_router(notifications.router, prefix="/api/v1/board", tags=["Board No
 app.include_router(device_token.router, prefix="/api/v1", tags=["Device Tokens"])
 app.include_router(user_notifications.router, prefix="/api/v1", tags=["Notifications"])
 app.include_router(student.router, tags=["Student Self-Service"])
+app.include_router(students_list.router, tags=["Students List"])
+app.include_router(workspace.router, tags=["Workspace"])
 app.include_router(hod_router, prefix="/api", tags=["HOD"])
 app.include_router(principal_router, prefix="/api", tags=["Principal"])
 

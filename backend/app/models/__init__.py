@@ -38,6 +38,7 @@ from app.models.syllabus import (
 )
 from app.models.transport import BusBoarding, BusDevice, BusPosition, BusTrip
 from app.models.user import User
+from app.models.workspace import SessionWorkspace
 
 __all__ = [
     "Base",
@@ -82,4 +83,5 @@ __all__ = [
     "SubjectTextbook",
     "CourseOutcome",
     "TopicCompletion",
+    "SessionWorkspace",
 ]
