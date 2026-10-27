@@ -1,0 +1,163 @@
+# docker-compose.staging.yml — LOCAL PRODUCTION-PARITY STAGING STACK
+#
+# Purpose: run the same architecture as the production droplet on a
+# developer machine (same images, same healthchecks, same limits, same
+# logging policy) with an isolated database cloned from the production
+# snapshot at backup/intelliattend_school.dump.
+#
+# Usage (always pass the env file — it provides ${...} interpolation):
+#   scripts/staging-setup.ps1                       # one-time: writes backend/.env.staging
+#   docker compose -f docker-compose.staging.yml `
+#     --env-file backend/.env.staging up --build -d
+#   scripts/staging-status.ps1                      # health + resource report
+#
+# Differences from docker-compose.prod.yml (each is deliberate, documented):
+#   + db-staging container      — prod runs Postgres natively on the droplet
+#                                 host; a laptop must not assume a host install
+#                                 (and this machine already has a native PG18
+#                                 on 5432 — staging maps 5433 instead)
+#   + healthcheck on Postgres   — startup ordering guarantee
+#   restart: unless-stopped     — a laptop must not resurrect stacks at boot;
+#                                 prod uses always (it is a server)
+#   NO direct serviceAccountKey file mount — a missing bind SOURCE becomes a
+#                                 directory and crashes firebase.py at import.
+#                                 Instead ./backend is mounted read-only at
+#                                 /app/hostbackend and GOOGLE_APPLICATION_CREDENTIALS
+#                                 points inside it: key present → real creds;
+#                                 key absent → absolute path doesn't exist →
+#                                 firebase.py falls back to Application-Default
+#                                 and the API still boots (vault-key optional).
+#
+# Names: project intelliattend-staging (volumes/networks isolated from any
+# dev stack), DB intelliattend_school_staging (same name deploy-staging.yml
+# already uses for the remote staging target).
+
+name: intelliattend-staging
+
+services:
+  db-staging:
+    image: postgres:16-alpine
+    container_name: intelliattend-db-staging
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-intelliattend}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?backend/.env.staging missing - run scripts/staging-setup.ps1}
+      POSTGRES_DB: ${POSTGRES_DB:-intelliattend_school_staging}
+    ports:
+      - "5433:5432"
+    volumes:
+      - intelliattend_pgstaging:/var/lib/postgresql/data
+      # First boot (empty volume) auto-restores the production snapshot —
+      # same mechanism backup/init-db.sh documents for the droplet.
+      - ./backup/intelliattend_school.dump:/docker-entrypoint-initdb.d/01-restore.dump:ro
+      - ./scripts/staging-init-restore.sh:/docker-entrypoint-initdb.d/01-restore.sh:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+      start_period: 30s
+    restart: unless-stopped
+    networks:
+      - intelliattend-staging-net
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    deploy:
+      resources:
+        limits:
+          cpus: '1'
+          memory: 1G
+
+  redis-staging:
+    image: redis:7-alpine
+    container_name: intelliattend-redis-staging
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?backend/.env.staging missing - run scripts/staging-setup.ps1}
+    # Same command line as docker-compose.prod.yml (appendonly, cap, policy).
+    # NOTE: single-$ — command runs exec-form (no shell), so compose must
+    # interpolate the password at config time, exactly like prod does.
+    # (CMD-SHELL healthchecks below correctly use $$ for container-shell expansion.)
+    command: redis-server --appendonly yes --appendfsync everysec --maxmemory 512mb --maxmemory-policy allkeys-lru --requirepass ${REDIS_PASSWORD:?backend/.env.staging missing - run scripts/staging-setup.ps1} --bind 0.0.0.0
+    # Prod parity: Redis is NOT published to the host — API reaches it over
+    # the compose network only.
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli -a \"$${REDIS_PASSWORD}\" ping | grep PONG"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+    volumes:
+      - intelliattend_redisstaging:/data
+    networks:
+      - intelliattend-staging-net
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    deploy:
+      resources:
+        limits:
+          cpus: '1'
+          memory: 512M
+
+  api-staging:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    image: intelliattend-api:staging
+    container_name: intelliattend-api-staging
+    restart: unless-stopped
+    ports:
+      - "8000:8000"
+    env_file:
+      - ./backend/.env.staging
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    environment:
+      # 'staging' is safe for this codebase: != "development" disables the
+      # dev-only endpoints (app/api/dev.py), != "production" keeps
+      # non-prod logging/tracing, and /health/ready self-reports it.
+      - ENVIRONMENT=staging
+      - DEBUG=False
+      - GOOGLE_APPLICATION_CREDENTIALS=/app/hostbackend/serviceAccountKey.json
+    volumes:
+      - ./backend/logs:/app/logs
+      - ./backend/static:/app/static
+      - ./backend/updates:/app/updates
+      # Whole-dir read-only mount (see header): file-based mounts create a
+      # directory when the source is missing, which crashes firebase.py.
+      - ./backend:/app/hostbackend:ro
+    depends_on:
+      db-staging:
+        condition: service_healthy
+      redis-staging:
+        condition: service_started
+    networks:
+      - intelliattend-staging-net
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    deploy:
+      resources:
+        limits:
+          cpus: '2'
+          memory: 1G
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/api/v1/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 30s
+
+networks:
+  intelliattend-staging-net:
+    driver: bridge
+
+volumes:
+  intelliattend_pgstaging:
+  intelliattend_redisstaging:

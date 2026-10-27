@@ -1,0 +1,7 @@
+# Staging parity stack — line-ending safety
+# The restore script runs inside postgres:16-alpine (busybox sh, LF only).
+*.sh text eol=lf
+*.yml text eol=lf
+*.yaml text eol=lf
+# Database dumps are binary — never line-convert them.
+*.dump binary
