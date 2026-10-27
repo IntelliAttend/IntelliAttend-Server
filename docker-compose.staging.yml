@@ -19,10 +19,14 @@
 #   + healthcheck on Postgres   — startup ordering guarantee
 #   restart: unless-stopped     — a laptop must not resurrect stacks at boot;
 #                                 prod uses always (it is a server)
-#   NO serviceAccountKey mount  — missing bind sources become directories and
-#                                 crash firebase.py at import; the app boots
-#                                 via its Application-Default fallback instead.
-#                                 Real key later: drop into backend/ + rebuild.
+#   NO direct serviceAccountKey file mount — a missing bind SOURCE becomes a
+#                                 directory and crashes firebase.py at import.
+#                                 Instead ./backend is mounted read-only at
+#                                 /app/hostbackend and GOOGLE_APPLICATION_CREDENTIALS
+#                                 points inside it: key present → real creds;
+#                                 key absent → absolute path doesn't exist →
+#                                 firebase.py falls back to Application-Default
+#                                 and the API still boots (vault-key optional).
 #
 # Names: project intelliattend-staging (volumes/networks isolated from any
 # dev stack), DB intelliattend_school_staging (same name deploy-staging.yml
@@ -118,12 +122,14 @@ services:
       # non-prod logging/tracing, and /health/ready self-reports it.
       - ENVIRONMENT=staging
       - DEBUG=False
-      - GOOGLE_APPLICATION_CREDENTIALS=/app/serviceAccountKey.json
+      - GOOGLE_APPLICATION_CREDENTIALS=/app/hostbackend/serviceAccountKey.json
     volumes:
       - ./backend/logs:/app/logs
       - ./backend/static:/app/static
       - ./backend/updates:/app/updates
-      # NOTE: serviceAccountKey.json is intentionally NOT mounted (see header).
+      # Whole-dir read-only mount (see header): file-based mounts create a
+      # directory when the source is missing, which crashes firebase.py.
+      - ./backend:/app/hostbackend:ro
     depends_on:
       db-staging:
         condition: service_healthy

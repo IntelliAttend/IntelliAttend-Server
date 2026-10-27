@@ -39,7 +39,7 @@ Deliberate differences (each documented in `docker-compose.staging.yml`):
 |---|---|
 | Postgres as container, port **5433** | Laptop must not assume a host install; this machine already runs native PG **18 on 5432** |
 | `restart: unless-stopped` | A laptop must not resurrect stacks at boot; prod `always` = server |
-| No `serviceAccountKey.json` mount | A missing bind source becomes a directory and crashes `firebase.py` at import; app boots via its Application-Default fallback instead |
+| `serviceAccountKey.json` via whole-dir mount | `./backend` is mounted read-only at `/app/hostbackend`; `GOOGLE_APPLICATION_CREDENTIALS` points inside it. Key present → real Firebase creds; key absent (clones without the vault key) → path doesn't exist → Application-Default fallback, API still boots. A *file* mount would become a directory on missing sources and crash `firebase.py`. |
 | No tunnel / LAN exposure | Everything stays on localhost |
 
 Everything else — images, healthchecks, `deploy.resources` limits, log
@@ -117,22 +117,22 @@ access from Bala).
 - Off by default on staging: SMTP, WhatsApp/OpenWA, ClamAV, R2, OTEL,
   GlitchTip — nothing external is ever messaged or billed.
 
-## 7. Firebase (optional, vault-blocked)
+## 7. Firebase key (gitignored, obtained locally)
 
 The API **boots without** `backend/serviceAccountKey.json`
 (`app/core/firebase.py` falls back to Application Default and logs a
-warning). Firebase token verification degrades until the real key arrives
-from Bala's vault. When it does:
+warning) — but Firebase token verification (WS auth / login) fails until
+the real key is present (copy from the `Remote_Server_Backup` configs or
+Bala's vault; gitignored, never committed).
+
+When the key exists at `backend/serviceAccountKey.json`, it is picked up
+automatically: `./backend` is bind-mounted read-only at
+`/app/hostbackend` and `GOOGLE_APPLICATION_CREDENTIALS` points at
+`/app/hostbackend/serviceAccountKey.json`. Just recreate the API:
 
 ```powershell
-# place key at backend/serviceAccountKey.json (gitignored), then:
-docker compose -f docker-compose.staging.yml --env-file backend/.env.staging build api-staging
-docker compose -f docker-compose.staging.yml --env-file backend/.env.staging up -d
+docker compose -f docker-compose.staging.yml --env-file backend/.env.staging up -d api-staging
 ```
-
-(`.dockerignore` does not exclude it, so `COPY . .` picks it up on
-rebuild; the compose file deliberately does **not** bind-mount it — see
-header of `docker-compose.staging.yml`.)
 
 ## 8. Troubleshooting
 
