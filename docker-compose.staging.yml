@@ -11,6 +11,11 @@
 #     --env-file backend/.env.staging up --build -d
 #   scripts/staging-status.ps1                      # health + resource report
 #
+# TWO TARGETS, ONE FILE (host ports are ${STAGING_*_PORT} variables):
+#   laptop   → defaults: API :8000, Postgres :5433   (localhost only, no tunnel)
+#   droplet  → set STAGING_API_PORT=8001 (the droplet's :8000 is PRODUCTION)
+#              .github/workflows/deploy-staging.yml does exactly this.
+#
 # Differences from docker-compose.prod.yml (each is deliberate, documented):
 #   + db-staging container      — prod runs Postgres natively on the droplet
 #                                 host; a laptop must not assume a host install
@@ -43,7 +48,7 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?backend/.env.staging missing - run scripts/staging-setup.ps1}
       POSTGRES_DB: ${POSTGRES_DB:-intelliattend_school_staging}
     ports:
-      - "5433:5432"
+      - "${STAGING_DB_PORT:-5433}:5432"
     volumes:
       - intelliattend_pgstaging:/var/lib/postgresql/data
       # First boot (empty volume) auto-restores the production snapshot —
@@ -111,7 +116,11 @@ services:
     container_name: intelliattend-api-staging
     restart: unless-stopped
     ports:
-      - "8000:8000"
+      # Host port is INJECTED so this one file serves two targets:
+      #   laptop  → default :8000 (localhost only, no tunnel; prod parity)
+      #   droplet → STAGING_API_PORT=8001 (the droplet's :8000 is PRODUCTION)
+      # Container port stays 8000 — the app never changes, only the mapping.
+      - "${STAGING_API_PORT:-8000}:8000"
     env_file:
       - ./backend/.env.staging
     extra_hosts:

@@ -114,6 +114,52 @@ Tag v* → Create Release → Push to GHCR
 
 ---
 
+## 🏗️ Phase 2 — Staging as a True Test Environment (IN PROGRESS)
+
+> Goal: every merge to `school-dev` automatically proves itself on a full,
+> prod-like replica before it can be promoted to `school-main`.
+> Current staging rating: **5/10** (great isolation, weak verification).
+
+### P0 — Build now
+- [ ] **Auto-deploy staging on merge** — `deploy-staging.yml` triggers on push to
+      `school-dev` (paths: `backend/**`), not just manual `workflow_dispatch`
+- [ ] **Stack parity** — new `docker-compose.staging.yml` running **api + Redis**
+      (prod runs both; staging was a bare `docker run` with no Redis)
+- [ ] **Migrations in deploy** — run `alembic upgrade head` against the staging
+      DB as part of the staging pipeline (currently manual-only)
+- [ ] **Post-deploy smoke suite** — `scripts/staging_smoke.py` (stdlib only):
+      health/redis ready, `/openapi.json` contains key routes, protected
+      endpoints return 401 — NOT 500. Workflow already fails on error.
+- [ ] **Staging seed script** — `scripts/staging_seed.sh` (roles → sections →
+      timetable → attendance) so the staging DB is never an empty school
+
+### P1 — Staging URL + frontend wiring (needs manual DNS step)
+- [ ] **HTTPS subdomain** — serve staging via Caddy as
+      `api-staging.intelliattend.app` → droplet `68.183.83.100`
+      *Manual prerequisite: add Cloudflare A record `api-staging` → 68.183.83.100*
+- [ ] **Close raw port 8001** to the public once the subdomain works
+      (today `:8001` is open HTTP on the internet)
+- [ ] **Staging AdminPanel build** — deploy with
+      `VITE_API_BASE_URL=https://api-staging.intelliattend.app` to a Pages
+      preview so the whole ecosystem can be clicked through against staging
+- [ ] **CORS** — add the staging frontend origin to `CORS_ORIGINS`
+- [ ] **Mobile/SmartBoard debug flavor** pointing at the staging URL
+
+### P2 — Verification depth
+- [ ] **Contract tests** — snapshot response schemas of key endpoints; CI fails
+      if a field disappears/renames (protects old apps in the field)
+- [ ] **Staging health alerting** — uptime check on `/health` → Telegram/WhatsApp
+- [ ] **Document the promote flow** in the runbook:
+      local `make test-backend` → CI green → staging auto-deploy + smoke green
+      → human check on staging → PR `school-dev`→`school-main` → prod
+
+### Known migration note
+`backend/.env.staging` on the droplet must set `REDIS_URL=redis://redis:6379/0`
+after the compose migration (service DNS name `redis` on the staging network).
+The compose file pins this in `environment:` so the host file cannot break it.
+
+---
+
 ## 📁 Files Created/Modified
 
 | File | Purpose |
