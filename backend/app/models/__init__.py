@@ -27,7 +27,6 @@ from app.models.notification_preference import NotificationPreference
 from app.models.resource import Resource
 from app.models.slot_definition import SlotDefinition
 from app.models.student_profile import StudentProfile
-from app.models.transport import BusBoarding, BusDevice, BusPosition, BusTrip
 from app.models.syllabus import (
     CourseOutcome,
     LabExperiment,
@@ -37,6 +36,7 @@ from app.models.syllabus import (
     SyllabusUnit,
     TopicCompletion,
 )
+from app.models.transport import BusBoarding, BusDevice, BusPosition, BusTrip
 from app.models.user import User
 
 __all__ = [

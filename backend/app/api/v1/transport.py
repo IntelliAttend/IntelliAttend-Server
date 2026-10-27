@@ -10,7 +10,6 @@ from datetime import UTC, datetime, timedelta
 
 from fastapi import APIRouter, Depends, Header
 
-from app.services.transport_service import TransportService
 from app.schemas.transport_schema import (
     DeviceLoginRequest,
     DeviceLoginResponse,
@@ -21,6 +20,7 @@ from app.schemas.transport_schema import (
     TapResponse,
     TrackPointOut,
 )
+from app.services.transport_service import TransportService
 
 router = APIRouter()
 logger = logging.getLogger(__name__)

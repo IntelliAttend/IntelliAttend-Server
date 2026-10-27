@@ -130,7 +130,6 @@ class TransportService:
                 )
             device.last_seen_at = datetime.now(UTC)
             await session.commit()
-            trip_id = device.active_trip_id
 
         token = create_access_token(
             data={"sub": device_uid, "type": "bus_device"},
