@@ -5,7 +5,9 @@
 .DESCRIPTION
   docker compose down -v (removes staging volumes) then up --build.
   First boot of an empty volume auto-restores backup/intelliattend_school.dump
-  via scripts/staging-init-restore.sh (docker-entrypoint-initdb.d).
+  via scripts/staging-init-restore.sh (docker-entrypoint-initdb.d),
+  then scripts/staging-migrate.ps1 applies alembic migrations (the dump
+  is stamped at 0029; code head is 0042).
   Waits for the API health endpoint and prints a row summary.
 
 .EXAMPLE
@@ -44,6 +46,10 @@ Invoke-Compose @('down', '-v')
 
 Write-Host "== compose up --build ==" -ForegroundColor Cyan
 Invoke-Compose @('up', '-d', '--build')
+
+Write-Host "== migrations (alembic upgrade head) ==" -ForegroundColor Cyan
+& $PSScriptRoot\staging-migrate.ps1
+if ($LASTEXITCODE -ne 0) { throw "staging-migrate.ps1 failed (exit $LASTEXITCODE)" }
 
 # ── Wait for API (restore of a 3MB dump + migrations can take a while) ──
 Write-Host "== waiting for api health (max 240s) ==" -ForegroundColor Cyan

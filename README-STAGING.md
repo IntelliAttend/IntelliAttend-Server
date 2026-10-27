@@ -65,6 +65,9 @@ scripts\staging-setup.ps1
 # build + start (first boot auto-restores the prod dump)
 docker compose -f docker-compose.staging.yml --env-file backend/.env.staging up --build -d
 
+# apply alembic migrations (dump is stamped at 0029; code head is 0042)
+scripts\staging-migrate.ps1
+
 # health, resources, restored row counts (exit 0 = healthy)
 scripts\staging-status.ps1
 ```
@@ -94,8 +97,9 @@ logging/tracing, and `/health/ready` self-reports `env=staging`.
 | Action | Command | What happens |
 |---|---|---|
 | First boot / fresh clone | `... up --build -d` | Empty volume → `staging-init-restore.sh` restores the prod dump |
+| Apply migrations | `scripts\staging-migrate.ps1` | `alembic upgrade head` in a one-off api container (0029 → 0042; retries while db initializes) |
 | Verify | `scripts\staging-status.ps1` | Health + `users` / table counts |
-| Reset to snapshot | `scripts\staging-reseed.ps1` | `down -v` → `up --build` → auto-restore → health wait (type `RESEED`) |
+| Reset to snapshot | `scripts\staging-reseed.ps1` | `down -v` → `up --build` → auto-restore → migrations → health wait (type `RESEED`) |
 | Backup staging | `scripts\staging-backup.ps1` | `pg_dump -Fc` → `D:\IntelliAttend-Staging-Backups\` (byte-safe `docker cp`) |
 
 The snapshot: `backup/intelliattend_school.dump` (3.03 MB, 2026-10-26 —
@@ -144,6 +148,7 @@ docker compose -f docker-compose.staging.yml --env-file backend/.env.staging up 
 | API restart-loop, Firebase errors | Check logs: `... logs api-staging`; missing key is a warning, not fatal — look for other errors |
 | Restore errors on first boot | `... logs db-staging`; `pg_restore ... \|\| true` tolerates object-exists noise (same as prod `backup/init-db.sh`) |
 | Frontend CORS errors | `CORS_ORIGINS` must contain `http://localhost:5173` (setup script sets it) |
+| 500s: `column ... does not exist` / `relation ... does not exist` | Migrations not yet applied after restore → `scripts\staging-migrate.ps1` |
 | Want a clean slate | `scripts\staging-reseed.ps1` |
 
 ## 9. Out of scope (needs Bala / vault)
