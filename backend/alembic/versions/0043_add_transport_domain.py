@@ -15,8 +15,8 @@ Create Date: 2026-10-18
 from alembic import op
 import sqlalchemy as sa
 
-revision = "0042_transport"
-down_revision = "0041_fix_tz"
+revision = "0043_transport"
+down_revision = "0042"
 branch_labels = None
 depends_on = None
 
