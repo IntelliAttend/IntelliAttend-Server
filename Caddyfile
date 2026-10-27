@@ -46,3 +46,38 @@
         format json
     }
 }
+
+# ─────────────────────────────────────────────────────────────────────────────
+# STAGING — api-staging.intelliattend.app  (TEMPLATE — review before enabling)
+#
+# To enable (P1 in .github/CI_CD_TODO.md):
+#   1. Add Cloudflare A record:  api-staging  →  68.183.83.100  (intelliattend.app zone)
+#   2. Uncomment the block below and adjust the reverse_proxy target to however
+#      Caddy reaches the staging API on this host:
+#        - Caddy on the HOST:      reverse_proxy localhost:8001
+#        - Caddy in a CONTAINER:   reverse_proxy host.docker.internal:8001
+#          (the prod block above proxies `spatial-auth-backend:8000`, a Docker
+#           hostname — so Caddy most likely runs in a container/network)
+#   3. Reload Caddy:  caddy reload --config /path/to/Caddyfile  (or restart its container)
+#   4. THEN close public port 8001 in the DO firewall (staging goes HTTPS-only).
+#
+# {$CADDY_STAGING_DOMAIN:api-staging.intelliattend.app} {
+#     tls { issuer acme }
+#     reverse_proxy localhost:8001 {
+#         header_up Host {host}
+#         header_up X-Real-IP {remote_host}
+#         header_up X-Forwarded-For {remote_host}
+#         header_up X-Forwarded-Proto {scheme}
+#         health_uri /api/v1/health
+#         health_interval 30s
+#         health_timeout 5s
+#     }
+#     header {
+#         X-Content-Type-Options "nosniff"
+#         X-Frame-Options "DENY"
+#         X-XSS-Protection "1; mode=block"
+#         Referrer-Policy "strict-origin-when-cross-origin"
+#         -Server
+#     }
+# }
+# ─────────────────────────────────────────────────────────────────────────────
