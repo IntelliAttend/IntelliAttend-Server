@@ -43,16 +43,20 @@ Write-Host "== containers ==" -ForegroundColor Cyan
 Invoke-Compose @('ps')
 
 # ── 2. API health ───────────────────────────────────────────
+# NOTE: health.router is mounted WITHOUT an /api/v1 prefix (main.py:581):
+#   /api/v1/health  -> lightweight handler (compose healthcheck target)
+#   /health         -> full report incl. env self-report
+#   /health/ready   -> postgres + redis readiness (503 when degraded)
 Write-Host ""
 Write-Host "== api health ==" -ForegroundColor Cyan
 $apiHealthy = $false
-foreach ($url in @('http://localhost:8000/api/v1/health', 'http://localhost:8000/api/v1/health/ready')) {
+foreach ($url in @('http://localhost:8000/api/v1/health', 'http://localhost:8000/health', 'http://localhost:8000/health/ready')) {
     try {
         $r = Invoke-WebRequest -Uri $url -UseBasicParsing -TimeoutSec 8
         $body = $r.Content
         if ($body.Length -gt 300) { $body = $body.Substring(0, 300) + '...' }
         Write-Host ("  OK   {0} -> {1} {2}" -f $url, $r.StatusCode, $body) -ForegroundColor Green
-        if ($url -like '*health' -and $r.StatusCode -eq 200) { $apiHealthy = $true }
+        if ($url -like '*/api/v1/health' -and $r.StatusCode -eq 200) { $apiHealthy = $true }
     }
     catch {
         Write-Host ("  FAIL {0} -> {1}" -f $url, $_.Exception.Message) -ForegroundColor Red

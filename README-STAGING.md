@@ -77,7 +77,7 @@ scripts\staging-status.ps1
 
 | Thing | Value |
 |---|---|
-| API | `http://localhost:8000` (health: `/api/v1/health`, `/api/v1/health/ready`) |
+| API | `http://localhost:8000` — `/api/v1/health` (compose healthcheck), `/health` (full + `env` self-report), `/health/ready` (pg+redis, 503 when degraded). Health router mounts **without** the `/api/v1` prefix (main.py:581). |
 | Postgres (host tooling) | `localhost:5433`, db `intelliattend_school_staging`, user `intelliattend` |
 | Postgres (container↔container) | `db-staging:5432` |
 | Redis | container-only `redis-staging:6379` (password auth) |
