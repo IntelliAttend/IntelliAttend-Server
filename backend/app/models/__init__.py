@@ -36,6 +36,7 @@ from app.models.syllabus import (
     SyllabusUnit,
     TopicCompletion,
 )
+from app.models.transport import BusBoarding, BusDevice, BusPosition, BusTrip
 from app.models.user import User
 
 __all__ = [

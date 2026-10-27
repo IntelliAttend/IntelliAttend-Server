@@ -444,6 +444,7 @@ from app.api.v1 import (
     schedule,
     session,
     student,
+    transport,
     unified_ws,
     user_notifications,
     whatsapp,
@@ -797,6 +798,9 @@ app.include_router(whatsapp.router, prefix="/api/v1", tags=["WhatsApp"])
 
 # V1 Student Resources Router
 app.include_router(student_resource_router, tags=["Student: Resources"])
+
+# Transport (bus attendance) — /api/v1/transport/* (M1 MVP)
+app.include_router(transport.router, prefix="/api/v1/transport", tags=["Transport: Bus"])
 
 
 # ── Slot Definitions (Time blueprint) ─────────────────────────────────────────
