@@ -108,6 +108,26 @@ production backup of 2026-10-27 08:30 — replaced the stale 2026-08-02 repo
 snapshot; the archived old file lives in `D:\IntelliAttend-Staging-Backups\`.
 Even fresher live dumps via SSH still need vault access from Bala).
 
+## 5b. Frontend (production-parity serving)
+
+Production serves the AdminPanel as a **static build** (droplet
+`/opt/intelliattend/admin-portal/` behind Cloudflare/Caddy) — no HMR, no
+dev server. Staging mirrors that with Vite's preview mode:
+
+```powershell
+cd D:\IntelliAttend-Staging\IntelliAttend-AdminPanel
+npm run build        # tsc + vite build (VITE_API_BASE_URL is baked in)
+npm run preview      # static bundle on http://localhost:5173
+```
+
+`.env.local` must contain `VITE_API_BASE_URL=http://localhost:8000` and
+`VITE_WS_URL=ws://localhost:8000/ws` **before the build** — the built
+bundle calls the API with absolute URLs, so no dev proxy is involved
+(deep routes work via SPA fallback).
+
+For frontend development (HMR) swap `preview` for `npm run dev` — same
+port, same env; only the serving mechanism differs.
+
 ## 6. Security rules (staging is still production data)
 
 - `backend/.env.staging` is **gitignored** (`.env.*` except `*.example`).
