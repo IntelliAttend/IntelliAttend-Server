@@ -117,7 +117,9 @@ dev server. Staging mirrors that with Vite's preview mode:
 ```powershell
 cd D:\IntelliAttend-Staging\IntelliAttend-AdminPanel
 npm run build        # tsc + vite build (VITE_API_BASE_URL is baked in)
-npm run preview      # static bundle on http://localhost:5173
+npx vite preview --host 127.0.0.1 --port 5173 --strictPort
+# ^ bind IPv4 explicitly — Windows/WSL `wslrelay` can hijack ::1 and break
+#   localhost even when the API itself is healthy (kill wslrelay if it reappears)
 ```
 
 `.env.local` must contain `VITE_API_BASE_URL=http://localhost:8000` and
