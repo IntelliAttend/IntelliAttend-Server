@@ -28,7 +28,7 @@ Pillow>=10.1.0
 slowapi>=0.1.9
 
 # WebSockets
-websockets>=12.0
+websockets>=17.4
 
 # Background Jobs (optional for future)
 apscheduler>=3.10.4
