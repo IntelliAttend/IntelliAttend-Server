@@ -16,7 +16,7 @@ numpy>=1.26.0
 scipy>=1.11.0
 
 # Authentication & Security
-PyJWT>=2.8.0
+PyJWT>=2.15.1
 passlib[bcrypt]>=1.7.4
 python-dotenv>=1.2.4
 
