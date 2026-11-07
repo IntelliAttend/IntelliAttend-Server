@@ -117,7 +117,7 @@ class SessionService:
             )
 
         # 2. Hardware Binding Enforcement (Zero-Trust v5.0)
-        from app.services.smartboard_service import SmartBoardService
+        from app.services.board.smartboard_service import SmartBoardService
 
         if board_mac:
             # We treat the input as a device_hash for the v5.0 .EXE apps
@@ -146,7 +146,7 @@ class SessionService:
         )
 
         # B. The Reactive Hook (SSoT Authority)
-        from app.services.active_sessions_service import ActiveSessionsService
+        from app.services.auth.active_sessions_service import ActiveSessionsService
 
         active_session_data = await ActiveSessionsService.get_active_session(session_id)
 
@@ -276,7 +276,7 @@ class SessionService:
         Verifies hardware binding if device_hash is provided (v5.0).
         """
         from app.core.security import create_access_token
-        from app.services.smartboard_service import SmartBoardService
+        from app.services.board.smartboard_service import SmartBoardService
 
         # 1. Hardware Verification (Zero-Trust)
         if device_hash:
@@ -341,8 +341,8 @@ class SessionService:
         import asyncio
 
         from app.repositories.faculty_repository import FacultyRepository
-        from app.services.active_sessions_service import ActiveSessionsService
-        from app.services.schedule_service import ScheduleService
+        from app.services.academic.schedule_service import ScheduleService
+        from app.services.auth.active_sessions_service import ActiveSessionsService
 
         faculty_repo = FacultyRepository()
         tasks = [
@@ -587,7 +587,7 @@ class SessionService:
         Requires attendance to have been submitted (submitted_at set) unless force=True.
         Raises HTTPException 400 with ATTENDANCE_NOT_SUBMITTED if not submitted.
         """
-        from app.services.active_sessions_service import ActiveSessionsService
+        from app.services.auth.active_sessions_service import ActiveSessionsService
 
         # Check that attendance has been submitted before allowing end
         if not force:
@@ -637,7 +637,7 @@ class SessionService:
         self, session_id: str, new_status: str, device_info: dict | None = None
     ):
         """Update session status (active/paused/ended)"""
-        from app.services.active_sessions_service import ActiveSessionsService
+        from app.services.auth.active_sessions_service import ActiveSessionsService
 
         session = await self.session_repo.get_by_id(session_id)
         if not session:
