@@ -1,6 +1,6 @@
 # Gate D — Migration Dashboard
 
-> Updated: After board.py Redis migration + session.py create_session migration.
+> Updated: After PR #109 (54 dead files removed) + board.py Redis migration + session.py create_session migration.
 > Architecture is FROZEN. This dashboard tracks elimination of violations.
 
 ---
@@ -51,8 +51,6 @@
 
 | File                          | Redis | Status |
 | ----------------------------- | ----- | ------ |
-| ignition_service.py           | 16    | 🔴 TO DELETE |
-| active_sessions_service.py    | 10    | 🔴 TO DELETE |
 | auth/active_sessions_service.py| 10   | 🔴 TO DELETE |
 | board_config_service.py       | 8     | 🟡 Migrate to BoardRuntime |
 | session_recovery.py           | 7     | 🟡 Migrate to RuntimeStateStore |
@@ -74,7 +72,7 @@
 ### Phase 2: P1 — Service Elimination
 4. ActiveSessionsService → SessionEngine
 5. DeviceRepository → add `update()` method
-6. ignition_service.py → delete (replaced by IgnitionEngine)
+6. ✅ ignition_service.py → deleted (replaced by IgnitionEngine, PR #109)
 
 ### Phase 3: P2 — Service Layer Migration
 7. board_config_service.py → BoardRuntime

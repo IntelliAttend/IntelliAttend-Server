@@ -15,22 +15,18 @@ _REDIRECTS = {
     # "app.services.session_service" → NOT redirected — uses real app/services/session_service.py
     "app.services.active_sessions_service": "app.services.auth.active_sessions_service",
     "app.services.otp_service": "app.services.auth.otp_service",
-    "app.services.token_validator": "app.services.auth.token_validator",
     # academic/
     "app.services.faculty_service": "app.services.academic.faculty_service",
-    "app.services.student_service": "app.services.academic.student_service",
     "app.services.schedule_service": "app.services.academic.schedule_service",
-    "app.services.academic_assignment_service": "app.services.academic.academic_assignment_service",
-    # attendance/
     # board/
-    "app.services.board_auth_service": "app.services.board.board_auth_service",
     "app.services.smartboard_service": "app.services.board.smartboard_service",
     # admin/
     "app.services.admin_service": "app.services.admin.admin_service",
-    "app.services.admin_management_service": "app.services.admin.admin_management_service",
-    # infra/
-    "app.services.device_service": "app.services.infra.device_service",
 }
+# NOTE: entries whose target modules were deleted (token_validator, student_service,
+# academic_assignment_service, board_auth_service, admin_management_service,
+# device_service) were removed in PR #109's cleanup — a redirect to a missing
+# module can never resolve, and no code imports those old paths.
 
 
 def _apply_redirects():
