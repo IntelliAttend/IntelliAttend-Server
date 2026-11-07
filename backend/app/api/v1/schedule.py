@@ -5,7 +5,7 @@ Schedule API routes
 from fastapi import APIRouter, Depends, HTTPException, status
 
 from app.core.authorization import AuthContext, authorize
-from app.services.schedule_service import ScheduleService
+from app.services.academic.schedule_service import ScheduleService
 
 router = APIRouter()
 

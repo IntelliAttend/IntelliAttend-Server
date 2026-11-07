@@ -670,7 +670,7 @@ class SessionEngine:
 
         # 1. Hardware Verification (Zero-Trust)
         if device_hash:
-            from app.services.smartboard_service import SmartBoardService
+            from app.services.board.smartboard_service import SmartBoardService
 
             if not await SmartBoardService.verify_device_binding(room_id, device_hash):
                 raise HTTPException(

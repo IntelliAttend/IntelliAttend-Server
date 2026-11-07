@@ -234,7 +234,7 @@ class TimetableService:
 
     @staticmethod
     async def create_slot(data: dict) -> str:
-        from app.services.admin_service import AdminService
+        from app.services.admin.admin_service import AdminService
         from app.services.common.cache_invalidator import invalidate_timetable_slot
 
         # Resolve section_id
@@ -281,7 +281,7 @@ class TimetableService:
 
     @staticmethod
     async def update_slot(slot_id: str, data: dict) -> None:
-        from app.services.admin_service import AdminService
+        from app.services.admin.admin_service import AdminService
         from app.services.common.cache_invalidator import invalidate_timetable_slot
 
         prepared_data = {}
@@ -324,7 +324,7 @@ class TimetableService:
 
     @staticmethod
     async def delete_slot(slot_id: str) -> None:
-        from app.services.admin_service import AdminService
+        from app.services.admin.admin_service import AdminService
         from app.services.common.cache_invalidator import invalidate_timetable_slot
 
         # Invalidate before deleting, since invalidation relies on the slot existing in DB to find users
