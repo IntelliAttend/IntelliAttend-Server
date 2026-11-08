@@ -259,30 +259,54 @@ institutions  <- tenant registry (slug, timezone, status, isolation_mode)
 Derived from the route surface and the client apps. `requires` is a hard dependency enforced at
 activation time.
 
-| Module | Requires | Backend surface | Client apps |
-|---|---|---|---|
-| `attendance_core` | — | sessions, attendance, timetable, sections, faculties, students, enrollments | Faculty, Student, Parent |
-| `smartboard` | `attendance_core` | board profiles, config, hydration, updates, WS, telemetry | SmartBoard |
-| `admin_console` | `attendance_core` | admin/principal/HOD management and reports | AdminPanel |
-| `notifications` | `attendance_core` | notifications, preferences, WhatsApp mappings | Parent, Faculty |
-| `transport` | — | bus devices, trips, boardings, positions | BusUnit |
-| `campus_perimeter` | `attendance_core` | perimeter scan/gatepass (routes not yet in this backend) | Watchman |
-| `syllabus` | `admin_console` | curriculum, units, topic completion | AdminPanel, Faculty |
-| `resources` | — | resource library, push-to-board | Faculty, Student, SmartBoard |
-| `media_push` | `smartboard` | media push sessions | AdminPanel, SmartBoard |
-| `leaves` | `attendance_core` | leave requests and approvals | Faculty, Student |
+| Module | Requires | Status | Backend surface | Client apps |
+|---|---|---|---|---|
+| `attendance_core` | — | shipping | sessions, attendance, timetable, sections, faculties, students, enrollments | Faculty, Admin |
+| `admin_console` | `attendance_core` | shipping | operator surface for the academic graph | Admin |
+| `examinations` | `attendance_core` | **reserved** | exam calendar, seating, exam-day screen. No routes in this backend yet | Admin, Faculty, SmartBoard |
+| `smartboard` | `attendance_core` | shipping | board profiles, config, hydration, updates, WS, telemetry | SmartBoard |
+| `media_push` | `smartboard` | shipping | media push sessions. Only meaningful when boards exist | Admin, SmartBoard |
+| `notifications` | `attendance_core` | shipping | notifications, preferences, WhatsApp mappings | Parent, Faculty |
+| `student_app` | `attendance_core` | shipping | student phone. Off for K-12 tenants who do not issue student devices | Student |
+| `transport` | — | shipping | bus devices, trips, boardings, positions. No tenant column yet — do not sell to a second school until that lands | BusUnit |
+| `campus_perimeter` | `attendance_core` | **reserved** | watchman placement and crowd control. No routes yet | Watchman |
+| `syllabus` | `admin_console` | shipping | curriculum, units, topic completion | Admin, Faculty |
+| `leaves` | `attendance_core` | shipping | leave requests and approvals | Faculty, Student |
+| `resources` | — | shipping | resource library. Push-to-board still requires `smartboard` | Faculty, Student |
 
-### Bundles
+The registry in code is `app.core.tenancy.entitlements`. A module code that is not in that enum
+does not exist. Status `reserved` means the slot is named so later work has a place to land;
+`validate_activation` refuses to sell it until routes exist.
 
-| Bundle | Modules | Notes |
+**Timetable shape is not a module.** Period count, Saturday working, exam-week grids and
+department overrides are variation: typed settings resolved down the scope chain
+(`INSTITUTION_MODEL.md` §4). Selling "timetable customization" as a module would fork the
+academic engine.
+
+### Plans
+
+A plan is a sale preset. It expands into module codes **once, at activation**. Routers never
+branch on the plan name. A later deploy that adds a module does not grant it to tenants who
+already bought the plan; an operator activates that module, or applies the plan again.
+
+| Plan | Adds, on top of the plan above | What the buyer gets today |
 |---|---|---|
-| **Lite** | `attendance_core` + `smartboard` | Setup surfaces enabled in the API, hidden in the admin UI; ops-assisted provisioning |
-| **Core** | `attendance_core` + `admin_console` | Attendance captured by faculty; no boards assumed |
-| **Transport** | `transport` | Bus fleet only; no classroom surface |
-| **Complete** | all modules | Plus add-ons à la carte |
+| **Campus Core** | `attendance_core`, `admin_console`, `examinations` | Sessions, timetable, people, the operator console. Examinations is deferred until it ships. No boards, no bus, no student phone, no watchman |
+| **Smart Campus** | `smartboard`, `media_push` | Campus Core plus the classroom board and the features that exist only because a board is in the room |
+| **Campus Enterprise** | every module in the catalog | Smart Campus plus notifications, student app, transport, syllabus, leaves, resources, and — when they ship — examinations and the watchman app |
 
-`smartboard` is not standalone: a board cannot render without sections, a timetable grid and faculty
-allocations. Model this as a dependency, never as a second small app.
+Anything in a higher plan can also be sold alone, provided its `requires` set is present.
+`transport` has no dependency: a fleet-only customer is a valid sale and is not a Campus Core
+tenant, because they have no academic graph.
+
+`smartboard` is not a product by itself. A board cannot render without sections, a timetable
+grid and faculty allocations. That is a dependency, not a second small app.
+
+### What "off" means
+
+Disabling a row in `institution_modules` hides that module's routes. It does not delete the
+module's tables. Turning the module back on returns the same rows. Tenant decommission is a
+separate, explicit operation. A module toggle is not a data-loss event.
 
 ---
 
@@ -557,8 +581,8 @@ Phase 6  platform        ──────────────▶ school #2
 Phase 7  modules         ──────────────▶ transport and perimeter at par
 ```
 
-Phase 5 is deliberately small and additive; it may ship before Phase 3 if the Lite tier is needed
-commercially sooner.
+Phase 5 is deliberately small and additive. The catalog and `institution_modules` can land
+before Phase 3. Route gating waits until a request actually carries the module set.
 
 ---
 
@@ -566,11 +590,11 @@ commercially sooner.
 
 1. **Board-only provisioning** — in-product wizard or fully ops-assisted?
 2. **Admin-only attendance capture** — faculty mobile app, or no capture at all?
-3. **Commercial model** — per-module expiry/subscription, or one-time toggles?
+3. **Commercial model** — decided: three plans (`campus_core`, `smart_campus`, `campus_enterprise`) plus à la carte modules. Expiry (`expires_at`) is in the table; billing is not. Open only: who is allowed to apply a plan.
 4. **Design partner** — which school is tenant #2, and what is its real module mix?
 5. **Transport timing** — this quarter or later? It needs its own migration track.
 6. **`mrcet`** — stays tenant #1 in the pool, or becomes `isolation_mode='dedicated'`?
-7. **Vanity domains** — sell them individually, or include them in the Complete bundle?
+7. **Vanity domains** — sell them individually, or include them in Campus Enterprise?
 
 ---
 

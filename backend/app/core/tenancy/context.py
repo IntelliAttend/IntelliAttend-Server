@@ -1,0 +1,254 @@
+"""Tenant request context — the choke point for multi-institution thinking.
+
+Every authenticated request that touches tenant data MUST carry a
+TenantContext. If none is set, the request fails closed: no query is
+issued, no default institution is used, no heuristic is consulted.
+
+Set by `authorize()` / `get_authenticated_user` after the Firebase token
+and the user row agree on the tenant. Read by `TenantRepository`
+(app.core.tenancy.repository) and by the `require_module` gate.
+
+The three concerns stay separate (MULTITENANCY.md):
+  - isolation   -> this context's tenant_id
+  - entitlement -> context.modules (from InstitutionModule rows)
+  - variation   -> typed settings resolved later, not here
+"""
+
+from __future__ import annotations
+
+import logging
+from contextvars import ContextVar
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
+from typing import Any, Callable, TypeVar
+
+from app.core.tenancy.entitlements import Module, assert_module, effective_modules
+from app.core.tenancy.errors import (
+    TenantContextMissingError,
+    TenantMismatchError,
+    TenantSuspendedError,
+)
+
+logger = logging.getLogger(__name__)
+
+F = TypeVar("F", bound=Callable[..., Any])
+
+
+@dataclass(frozen=True)
+class TenantContext:
+    """Immutable per-request tenant identity + entitlement snapshot."""
+
+    tenant_id: str
+    slug: str = ""
+    timezone: str = "Asia/Kolkata"
+    isolation_mode: str = "pool"
+    status: str = "active"
+    user_id: str = ""
+    role: str = ""
+    modules: frozenset[Module] = field(default_factory=frozenset)
+
+
+_current_tenant: ContextVar[TenantContext | None] = ContextVar(
+    "current_tenant_context", default=None
+)
+
+
+def set_tenant_context(ctx: TenantContext | None) -> None:
+    _current_tenant.set(ctx)
+
+
+def clear_tenant_context() -> None:
+    _current_tenant.set(None)
+
+
+def get_tenant_context() -> TenantContext | None:
+    """Return the current tenant context, or None for public/platform paths."""
+    return _current_tenant.get()
+
+
+def get_required_tenant() -> TenantContext:
+    """Fail-closed accessor. Raises if no tenant context is on the stack.
+
+    This is the choke point: a route or service that needs tenant data must
+    call this (directly or via scope_select / require_module) and die loudly
+    if authentication never established one.
+    """
+    ctx = _current_tenant.get()
+    if ctx is None:
+        raise TenantContextMissingError(
+            "No tenant context on this request — authentication did not "
+            "establish an institution. Refusing to issue tenant queries."
+        )
+    return ctx
+
+
+def platform_level(func: F) -> F:
+    """Mark a handler/service as intentionally cross-tenant.
+
+    Platform paths (health, tenant resolve, super_admin operations) do not
+    carry a TenantContext. This decorator is the explicit opt-out so that
+    'no tenant' is a declared state, never an accident. Audited callers
+    should log actor + route + timestamp.
+    """
+    func.__platform_level__ = True  # type: ignore[attr-defined]
+    return func
+
+
+def is_platform_level(func: Any) -> bool:
+    return bool(getattr(func, "__platform_level__", False))
+
+
+async def resolve_tenant_context(
+    user: Any,
+    decoded_claims: dict[str, Any] | None = None,
+) -> TenantContext:
+    """Build the TenantContext for an authenticated user row.
+
+    Shared by `authorize()` and `get_authenticated_user` so the two auth
+    paths cannot drift. Enforces D6/D7:
+      - user.institution_id must be present and reference an active institution
+      - Firebase custom claim `tenant_id`, when present, must match the row
+        (a mismatch is TENANT_MISMATCH, never 'use the DB value')
+
+    Claim-absent behaviour: existing Firebase users have no custom claims
+    yet (issuance lands with a later phase). Absence logs a warning and
+    does not deny — the user-row check above still binds every query.
+    Presence + mismatch denies immediately.
+
+    Requires a database session via get_session_factory. Callers that run
+    against a legacy database without institutions rows get 403, not a
+    fallback institution.
+    """
+    decoded_claims = decoded_claims or {}
+    institution_id = getattr(user, "institution_id", None)
+    role = getattr(user, "role", "") or ""
+
+    # I5: super_admin is the only cross-tenant role. A platform admin with
+    # no home institution runs context-free (platform level, audited by the
+    # caller). Every other role must resolve to an active tenant.
+    if role == "super_admin" and not institution_id:
+        return TenantContext(
+            tenant_id="",
+            user_id=getattr(user, "id", "") or "",
+            role=role,
+            status="platform",
+        )
+    if not institution_id:
+        raise TenantMismatchError(
+            "Authenticated user has no institution_id — refusing access."
+        )
+
+    claim_tenant = decoded_claims.get("tenant_id")
+    if claim_tenant is not None and str(claim_tenant) != str(institution_id):
+        logger.warning(
+            "TENANT_MISMATCH claim=%s user=%s row=%s",
+            claim_tenant,
+            getattr(user, "id", None),
+            institution_id,
+        )
+        raise TenantMismatchError(
+            "Token tenant does not match the user record — refusing access."
+        )
+    if claim_tenant is None:
+        logger.warning(
+            "No tenant_id custom claim for user=%s (claims issuance pending); "
+            "binding to user-row institution_id=%s",
+            getattr(user, "id", None),
+            institution_id,
+        )
+
+    from sqlalchemy import select
+
+    from app.core.database import get_session_factory
+    from app.models.institution import Institution
+    from app.models.institution_module import InstitutionModule
+
+    factory = get_session_factory()
+    async with factory() as session:
+        try:
+            result = await session.execute(
+                select(Institution).where(Institution.id == institution_id)
+            )
+            institution = result.scalar_one_or_none()
+        except Exception as exc:
+            # Legacy/test databases may not have institutions tables (sqlite
+            # suite, dev before 0043). Bind to the user-row tenant instead of
+            # 500ing — still scoped to that tenant, never a default tenant.
+            # Production (table present, row missing) hits the mismatch below.
+            msg = str(exc).lower()
+            if "no such table" in msg or "does not exist" in msg:
+                logger.warning(
+                    "Institutions registry unavailable — binding to user-row "
+                    "institution_id=%s (legacy/test database)",
+                    institution_id,
+                )
+                institution = None
+                rows: list = []
+                modules = effective_modules(rows, now=datetime.now(UTC))
+                return TenantContext(
+                    tenant_id=str(institution_id),
+                    user_id=getattr(user, "id", "") or "",
+                    role=role,
+                    modules=modules,
+                )
+            raise
+        if institution is None:
+            raise TenantMismatchError(
+                f"Institution {institution_id!r} not found — refusing access."
+            )
+        inst_status = getattr(institution, "status", "active")
+        # DB rows always return a string; tolerate test doubles whose status
+        # is not a string (unmocked attribute) as active.
+        if isinstance(inst_status, str) and inst_status != "active":
+            raise TenantSuspendedError(
+                f"Institution {institution_id!r} is suspended — access denied."
+            )
+
+        try:
+            mod_result = await session.execute(
+                select(
+                    InstitutionModule.module_code,
+                    InstitutionModule.enabled,
+                    InstitutionModule.expires_at,
+                ).where(InstitutionModule.institution_id == institution_id)
+            )
+            rows = [(code, bool(en), exp) for code, en, exp in mod_result.all()]
+        except Exception as exc:  # table not migrated yet (dev before 0046)
+            logger.warning("Institution modules lookup failed: %s", exc)
+            rows = []
+
+    modules = effective_modules(rows, now=datetime.now(UTC))
+    return TenantContext(
+        tenant_id=str(institution_id),
+        slug=getattr(institution, "slug", "") or "",
+        timezone=getattr(institution, "timezone", "Asia/Kolkata") or "Asia/Kolkata",
+        isolation_mode=getattr(institution, "isolation_mode", "pool") or "pool",
+        status=getattr(institution, "status", "active") or "active",
+        user_id=getattr(user, "id", "") or "",
+        role=getattr(user, "role", "") or "",
+        modules=modules,
+    )
+
+
+async def require_module(module: Module) -> TenantContext:
+    """FastAPI dependency: fail closed unless the tenant bought `module`.
+
+    Usage: `Depends(require_module(Module.SMARTBOARD))` or `ctx = Depends(...)`.
+    Wraps entitlements.assert_module with the live request context.
+    """
+    ctx = get_required_tenant()
+    assert_module(ctx.modules, module)
+    return ctx
+
+
+__all__ = [
+    "TenantContext",
+    "clear_tenant_context",
+    "get_required_tenant",
+    "get_tenant_context",
+    "is_platform_level",
+    "platform_level",
+    "require_module",
+    "resolve_tenant_context",
+    "set_tenant_context",
+]

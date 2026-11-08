@@ -246,7 +246,11 @@ def authorize(
                 detail="Token missing UID",
             )
 
-        # Step 2: Look up user in PostgreSQL
+        # Step 2: Look up user in PostgreSQL by firebase_uid only.
+        # Email lookup exists solely to link a never-linked account: it fires
+        # only when the row's firebase_uid is still NULL, and the tenant comes
+        # from the row — never from the email domain. Roll-number fallback is
+        # deleted (cross-tenant impersonation vector, MULTITENANCY.md I4).
         from app.repositories.user_repository import UserRepository
 
         repo = UserRepository()
@@ -255,10 +259,14 @@ def authorize(
         if not user:
             email = decoded.get("email")
             if email:
-                user = await repo.get_user_by_email(email)
-            if not user and email and "@" in email.lower():
-                roll = email.split("@")[0].upper()
-                user = await repo.get_user_by_roll_number(roll)
+                candidate = await repo.get_user_by_email(email)
+                if candidate is not None and not getattr(candidate, "firebase_uid", None):
+                    user = candidate
+                    logger.warning(
+                        "Linking unlinked account email=%s uid=%s (one-time backfill)",
+                        email,
+                        uid,
+                    )
 
         if not user:
             raise HTTPException(
@@ -269,6 +277,33 @@ def authorize(
         # Backfill firebase_uid if missing
         if not user.firebase_uid and uid:
             await repo.backfill_firebase_uid(user.id, uid)
+
+        # Tenancy choke point (MULTITENANCY.md D6/D7): bind the request to the
+        # user's institution. Claim-vs-row mismatch and suspended tenants
+        # fail closed before any product query is issued. Sets TenantContext
+        # for repository helpers + RLS plumbing.
+        from app.core.tenancy.context import resolve_tenant_context, set_tenant_context
+        from app.core.tenancy.errors import TenantMismatchError, TenantSuspendedError
+
+        try:
+            tenant_context = await resolve_tenant_context(user, decoded)
+        except TenantMismatchError:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail={
+                    "error_code": "TENANT_MISMATCH",
+                    "message": "Token tenant does not match the user record.",
+                },
+            ) from None
+        except TenantSuspendedError:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail={
+                    "error_code": "TENANT_SUSPENDED",
+                    "message": "This institution is suspended — access denied.",
+                },
+            ) from None
+        set_tenant_context(tenant_context)
 
         # Step 3: Auth status check
         if require_active:
@@ -291,6 +326,35 @@ def authorize(
 
         # Step 4: Build AuthContext with role-specific enrichment
         ctx = await _build_auth_context(user, decoded)
+
+        # Step 4b (tenancy choke point): bind the request to the institution.
+        # Enforces claim-vs-row match, active-institution status, and loads
+        # the entitlement snapshot. Failures map to D7 responses before any
+        # product query is issued. Sets the TenantContext + RLS context vars.
+        from app.core.tenancy.context import resolve_tenant_context, set_tenant_context
+        from app.core.tenancy.errors import TenantMismatchError, TenantSuspendedError
+
+        super_admin_tenant: Any = None
+        try:
+            super_admin_tenant = await resolve_tenant_context(user, decoded)
+        except TenantMismatchError:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail={
+                    "error_code": "TENANT_MISMATCH",
+                    "message": "Token tenant does not match the user record.",
+                },
+            ) from None
+        except TenantSuspendedError:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail={
+                    "error_code": "TENANT_SUSPENDED",
+                    "message": "This institution is suspended — access denied.",
+                },
+            ) from None
+        if super_admin_tenant is not None and super_admin_tenant.tenant_id:
+            set_tenant_context(super_admin_tenant)
 
         # Step 5: Permission check
         if permissions:

@@ -340,7 +340,176 @@ board never receives another room's roster.
 
 ---
 
-## 8. Where does a new requirement go?
+## 8. Academic archetypes: school and college are the same engine
+
+A K-12 school and a B.Tech college differ in **how a student is grouped, how the curriculum is
+chosen, and how progress is measured**. They do not need different engines.
+
+### 8.1 The difference that matters
+
+| Dimension | K-12 school | Higher education (B.Tech) |
+|---|---|---|
+| Home grouping | class/grade section (8A) | program + admission batch + division (AIML 2023 A) |
+| Curriculum | fixed per grade/board | regulation (R22/R24) + study plan, core/elective/lab |
+| Course choice | none; stream choice in 11–12 | electives, minors, honours, backlogs; CBCS |
+| Term | term/quarter, annual | semester (odd/even), 8 semesters over 4 years |
+| Progression | annual grade promotion | credit-based; detention, backlog, lateral entry |
+| Timetable | one timetable per section | per-offering; student timetable is a union, free periods are valid |
+| Attendance | daily or period, section roster | per session, offering roster, 75% per course |
+| Teacher | class teacher + subject teachers | course faculty + mentor/advisor |
+| Student device | usually none; parent app | student app |
+
+The mistake to avoid: modelling "school" and "college" as two products. The correct move is to
+model **curriculum + enrollment policy + progression rule**, and let the same timetable and
+attendance engines read the result.
+
+### 8.2 The unified entities
+
+```
+program                 B.Tech CSE (AI & ML)      | Class 8 (CBSE)
+ └── regulation          R22 / R24                 | Syllabus 2026
+      └── curriculum_item (term_no, course, category, credits, weekly_hours,
+                           enrollment_policy, prerequisites)
+batch                   2023 admission cohort     | 2026 grade cohort
+ └── section             A / B / C                 | 8A / 8B
+      └── student_group   lab batch / tutorial     | activity group (optional)
+academic_term           2026-27 I-Sem             | Term 1 / Term 2
+course_offering         (term, course, section or open pool, coordinator, capacity, kind)
+enrollment              student ↔ offering        | auto for every section offering
+```
+
+`course_offering` is the missing table in the current schema. A timetable entry, an attendance
+session and an enrollment must all point at the same offering; that is what makes electives,
+team teaching, lab groups and substitute faculty consistent.
+
+### 8.3 Enrollment policy: the one switch
+
+Every `curriculum_item` (and every offering) declares how students join it:
+
+| Policy | Meaning | Used by |
+|---|---|---|
+| `cohort_auto` | every student in the section/batch is enrolled automatically | K-12 subjects; B.Tech core |
+| `student_choice` | student selects from a pool during a window; capacity + eligibility rules | B.Tech electives; 11–12 streams |
+| `prerequisite` | enrollment allowed only if prerequisite courses are passed | higher ed |
+| `opt_in` | optional add-on (honours, minor, certificate) | higher ed |
+
+K-12 is not a special case: it is a curriculum where **every item is `cohort_auto`**. Higher ed is
+a curriculum with **core `cohort_auto` items and `student_choice` items**. The registration
+service, the timetable projection and the attendance roster are identical code paths.
+
+### 8.4 Progression
+
+- **K-12** uses `progression_rule = annual_grade`: at the end of the year the section moves to the
+  next grade. Promotion can be blocked, but the rule is one step per year.
+- **Higher ed** uses `progression_rule = credit_based`: the student advances by earning credits,
+  not by time. A student in semester 5 may still be clearing a semester 3 backlog. Lateral entry
+  starts at semester 3.
+
+`student_term_progress` records `term_id`, `credits_registered`, `credits_earned`, `cgpa`,
+`backlogs`, `status` (promoted / detained / readmitted / graduated). The schedule projection
+reads the student's current registrations, never the nominal batch year alone.
+
+### 8.5 Attendance semantics
+
+| | K-12 | Higher ed |
+|---|---|---|
+| Scope | daily attendance and/or period attendance | per course session |
+| Roster source | section | offering enrollment |
+| Threshold | school policy, often 75% | 75% per course, condonation rules |
+| Snapshot | section roster at the start of the day/period | offering roster at session start |
+
+Make `attendance_scope` and `roster_source` explicit on the offering/policy. At session start,
+**snapshot the roster** into the session so a later elective change cannot rewrite history.
+
+### 8.6 Timetable semantics
+
+- K-12: the section's offerings fill the week. One section timetable, one class teacher, one
+  roster.
+- Higher ed: core offerings are section-based; electives are pooled across sections. The student's
+  timetable is the **union of their registered offerings**, and free periods are valid. Elective
+  registration must reject a choice that clashes with a core period.
+
+Timetable entries therefore reference `offering_id`, not `section_id` alone. The section remains
+on the entry as a projection hint and for K-12 compatibility.
+
+### 8.7 Worked example: MRCET B.Tech
+
+- Batch 2023, B.Tech CSE (AI & ML), regulation R22, currently semester I-Sem 2026-27.
+- Sections 4A–4E are the home divisions for core courses.
+- Labs split each section into groups A/B; the lab offering has two entries, one per group.
+- An elective pool is offered to all four sections; a student in 4A may sit with 4C.
+- The student's timetable = 4A core + chosen electives + lab group. The projection is computed,
+  not stored per student.
+- Attendance is per offering session; percentage is per course; 75% triggers the shortage report.
+- A backlog in a semester 3 course is registered as an offering in the current term; it appears in
+  the same projection.
+
+### 8.8 Worked example: a K-12 school
+
+- Class 8, section A, fixed subjects for the year.
+- Every curriculum item is `cohort_auto`; the section is enrolled in all offerings in one step.
+- The timetable is the section's weekly grid; the class teacher sees the whole roster.
+- Attendance is daily and per period; parents receive absence notifications.
+- There is no course choice, no credits, no CGPA; progression is annual.
+- `student_app` is not entitled; only the parent app and the board are.
+
+The same tables, the same resolver, the same projection endpoints. Only the configuration differs.
+
+### 8.9 Migration: what changes
+
+| Current | Becomes |
+|---|---|
+| `sections.academic_year` / `semester` | `academic_terms` + `course_offerings`; section is a stable cohort |
+| `enrollments(course_code, section_id, year, semester)` | `enrollments(offering_id)`; course/section derived |
+| `timetable_slots(course_code, section_id, ...)` | `timetable_entries(offering_id, section_id, group_id, version_id)` |
+| `attendance_sessions(section_id, course_code)` | `attendance_sessions(offering_id)` + roster snapshot |
+| no curriculum plan | `curriculum_items` per regulation and term |
+| no progression | `student_term_progress` + `progression_rules` |
+| no lab groups | `student_groups` + `student_group_members` |
+
+Compatibility: keep `course_code`/`section_id` on enrollments and sessions as derived columns
+until every reader is migrated. Do not drop them in the same release that adds offerings.
+
+### 8.10 Invariants ("no more issues")
+
+These are release gates, not aspirations:
+
+1. Every student has exactly one active home section within a program/batch.
+2. Every enrollment references an offering whose term is the active term; closed terms are
+   immutable.
+3. A student cannot hold two enrollments for the same course in the same term.
+4. Elective registration rejects capacity overflow, unmet prerequisites and timetable clashes.
+5. No faculty and no room is double-booked in the same period for the same institution.
+6. A session roster is a snapshot; attendance records reference only snapshot students.
+7. Attendance percentage is computed per offering and threshold policy is applied consistently.
+8. A published timetable version is immutable; changes create a new version with `effective_from`.
+9. No session is scheduled on a holiday unless the calendar day explicitly allows it.
+10. A `calendar_day.follows_day` resolves to the referenced day's timetable, not the weekday's.
+11. Cross-tenant reads return zero rows; cross-tenant writes are rejected.
+12. A K-12 section has a complete curriculum for the term; a higher-ed student's credit load is
+    within the program's min/max unless flagged.
+
+### 8.11 Acceptance tests
+
+Add `backend/scripts/validate_tenant.py` (invariant checks) and a CI test that seeds two
+tenants: `k12_demo` and `btech_demo`. The test must pass:
+
+- bootstrap by hostname returns only public branding and modules
+- `/me/context` returns the right term, roles and capabilities
+- a student's schedule is the union of core + elective, with the lab group filtered
+- a faculty schedule includes substitutions and team-teaching offerings
+- a board context resolves the room's current and next period
+- registering an elective with a clash is rejected
+- publishing a new timetable version increments the version and is visible to clients
+- a holiday and a "follows Monday" day resolve correctly
+- a backlog course appears for a semester-5 student
+- a cross-tenant request returns 404/403, never data
+
+The tenant is not "ready" until this suite passes for its archetype.
+
+---
+
+## 9. Where does a new requirement go?
 
 Use this table before writing a migration:
 
@@ -349,7 +518,10 @@ Use this table before writing a migration:
 | A different period grid | `period_grids` + `periods` (scoped) | a new column, a fork |
 | A different working week | `time_patterns` | hardcoded weekday checks |
 | A holiday, exam or event | `calendar_days` | a Python `HOLIDAYS` set |
-| A curriculum revision | `regulations` + `course_offerings` | editing `courses` in place |
+| A curriculum revision | `regulations` + `curriculum_items` + `course_offerings` | editing `courses` in place |
+| K-12 vs B.Tech course choice | `curriculum_items.enrollment_policy` | a per-archetype code path |
+| An elective / minor / honours pool | `course_offerings` + `student_choice` | a core column |
+| A backlog or lateral entry | `student_term_progress` + a current-term offering | assuming the batch year decides the semester |
 | A lab/tutorial split | `student_groups` | a section-name convention |
 | A feature the school bought | `institution_modules` | an env var |
 | A number (radius, timeout, threshold) | typed `institution_settings` | `os.environ` or a constant |
@@ -364,7 +536,7 @@ about *one module*, it stays inside that module.
 
 ---
 
-## 9. Onboarding and templates
+## 10. Onboarding and templates
 
 New tenants should not need an engineer. The onboarding wizard:
 
@@ -386,7 +558,7 @@ Two accelerators:
 
 ---
 
-## 10. Migration path from today
+## 11. Migration path from today
 
 The current schema is a good skeleton: `departments`, `programs`, `sections`, `courses`,
 `rooms`, `slot_definitions`, `timetable_slots`, `timetable_overrides`, `enrollments`,
@@ -409,7 +581,7 @@ period; add `timetable_version` so an old session is never re-interpreted with a
 
 ---
 
-## 11. Assumptions to confirm with MRCET
+## 12. Assumptions to confirm with MRCET
 
 These change the shape of Phase 1–3, not the principles:
 
@@ -426,7 +598,7 @@ These change the shape of Phase 1–3, not the principles:
 
 ---
 
-## 12. Non-goals
+## 13. Non-goals
 
 - Per-school database schemas or per-school deployments. `isolation_mode = dedicated` is an
   escape hatch for a legal requirement, not the default.

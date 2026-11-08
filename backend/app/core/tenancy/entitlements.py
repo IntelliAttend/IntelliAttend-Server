@@ -1,0 +1,269 @@
+"""Commercial catalog.
+
+Three things are never the same decision:
+
+- isolation — whose rows (institution_id)
+- entitlement — which module was bought (this file)
+- variation — how that module runs (typed settings, scope chain)
+
+Plans are sale presets. They expand into module codes once, at activation.
+Code gates on module codes only. A deploy that adds a module does not grant
+it to tenants who already bought a plan; someone applies the plan again, or
+activates the module on its own.
+
+Turning a module off hides its routes. It does not delete its tables.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import datetime
+from enum import StrEnum
+
+from app.core.tenancy.errors import (
+    ModuleNotEnabledError,
+    ModuleNotShippingError,
+    UnknownModuleError,
+    UnknownPlanError,
+    UnsatisfiedDependencyError,
+)
+
+
+class ModuleStatus(StrEnum):
+    SHIPPING = "shipping"
+    RESERVED = "reserved"
+
+
+class Module(StrEnum):
+    ATTENDANCE_CORE = "attendance_core"
+    ADMIN_CONSOLE = "admin_console"
+    EXAMINATIONS = "examinations"
+    SMARTBOARD = "smartboard"
+    MEDIA_PUSH = "media_push"
+    NOTIFICATIONS = "notifications"
+    STUDENT_APP = "student_app"
+    TRANSPORT = "transport"
+    CAMPUS_PERIMETER = "campus_perimeter"
+    SYLLABUS = "syllabus"
+    LEAVES = "leaves"
+    RESOURCES = "resources"
+
+
+class Plan(StrEnum):
+    CAMPUS_CORE = "campus_core"
+    SMART_CAMPUS = "smart_campus"
+    CAMPUS_ENTERPRISE = "campus_enterprise"
+
+
+@dataclass(frozen=True)
+class ModuleSpec:
+    code: Module
+    requires: frozenset[Module]
+    clients: tuple[str, ...]
+    status: ModuleStatus
+    summary: str
+
+
+# Timetable shape (period count, Saturday working, exam-week grid) is variation
+# inside attendance_core. It is not a module a school buys.
+VARIATION_NOT_MODULES: frozenset[str] = frozenset(
+    {"timetable_customization", "period_grid", "branding"}
+)
+
+
+CATALOG: dict[Module, ModuleSpec] = {
+    Module.ATTENDANCE_CORE: ModuleSpec(
+        Module.ATTENDANCE_CORE,
+        frozenset(),
+        ("Faculty", "Admin"),
+        ModuleStatus.SHIPPING,
+        "Sessions, attendance, timetable, sections, faculty, students, enrollments.",
+    ),
+    Module.ADMIN_CONSOLE: ModuleSpec(
+        Module.ADMIN_CONSOLE,
+        frozenset({Module.ATTENDANCE_CORE}),
+        ("Admin",),
+        ModuleStatus.SHIPPING,
+        "Operator surface for the academic graph: timetable, sessions, people, reports.",
+    ),
+    Module.EXAMINATIONS: ModuleSpec(
+        Module.EXAMINATIONS,
+        frozenset({Module.ATTENDANCE_CORE}),
+        ("Admin", "Faculty", "SmartBoard"),
+        ModuleStatus.RESERVED,
+        "Exam calendar, seating, and the exam-day screen. Slot reserved; no routes yet.",
+    ),
+    Module.SMARTBOARD: ModuleSpec(
+        Module.SMARTBOARD,
+        frozenset({Module.ATTENDANCE_CORE}),
+        ("SmartBoard",),
+        ModuleStatus.SHIPPING,
+        "Room display of the resolved period, roster, and live session.",
+    ),
+    Module.MEDIA_PUSH: ModuleSpec(
+        Module.MEDIA_PUSH,
+        frozenset({Module.SMARTBOARD}),
+        ("Admin", "SmartBoard"),
+        ModuleStatus.SHIPPING,
+        "Push media to a board. Absent when the tenant has no boards.",
+    ),
+    Module.NOTIFICATIONS: ModuleSpec(
+        Module.NOTIFICATIONS,
+        frozenset({Module.ATTENDANCE_CORE}),
+        ("Parent", "Faculty"),
+        ModuleStatus.SHIPPING,
+        "Parent and faculty notifications, including WhatsApp mappings.",
+    ),
+    Module.STUDENT_APP: ModuleSpec(
+        Module.STUDENT_APP,
+        frozenset({Module.ATTENDANCE_CORE}),
+        ("Student",),
+        ModuleStatus.SHIPPING,
+        "Student phone. Off for K-12 tenants who do not issue student devices.",
+    ),
+    Module.TRANSPORT: ModuleSpec(
+        Module.TRANSPORT,
+        frozenset(),
+        ("BusUnit",),
+        ModuleStatus.SHIPPING,
+        "Bus devices, trips, boardings, positions. Independent of the classroom.",
+    ),
+    Module.CAMPUS_PERIMETER: ModuleSpec(
+        Module.CAMPUS_PERIMETER,
+        frozenset({Module.ATTENDANCE_CORE}),
+        ("Watchman",),
+        ModuleStatus.RESERVED,
+        "Watchman placement and crowd control. Slot reserved; no routes yet.",
+    ),
+    Module.SYLLABUS: ModuleSpec(
+        Module.SYLLABUS,
+        frozenset({Module.ADMIN_CONSOLE}),
+        ("Admin", "Faculty"),
+        ModuleStatus.SHIPPING,
+        "Curriculum, units, and topic completion.",
+    ),
+    Module.LEAVES: ModuleSpec(
+        Module.LEAVES,
+        frozenset({Module.ATTENDANCE_CORE}),
+        ("Faculty", "Student"),
+        ModuleStatus.SHIPPING,
+        "Leave requests and approvals.",
+    ),
+    Module.RESOURCES: ModuleSpec(
+        Module.RESOURCES,
+        frozenset(),
+        ("Faculty", "Student"),
+        ModuleStatus.SHIPPING,
+        "Resource library. Push-to-board still requires the smartboard module.",
+    ),
+}
+
+
+# Each plan is the previous plan plus its own modules. Enterprise names every
+# module, including reserved ones. Activation grants only what is shipping.
+_CORE = frozenset({Module.ATTENDANCE_CORE, Module.ADMIN_CONSOLE, Module.EXAMINATIONS})
+_SMART = _CORE | frozenset({Module.SMARTBOARD, Module.MEDIA_PUSH})
+_ENTERPRISE = frozenset(CATALOG)
+
+PLAN_MODULES: dict[Plan, frozenset[Module]] = {
+    Plan.CAMPUS_CORE: _CORE,
+    Plan.SMART_CAMPUS: _SMART,
+    Plan.CAMPUS_ENTERPRISE: _ENTERPRISE,
+}
+
+
+def spec(code: Module) -> ModuleSpec:
+    return CATALOG[code]
+
+
+def parse_module(code: str) -> Module:
+    try:
+        return Module(code)
+    except ValueError as exc:
+        raise UnknownModuleError(f"unknown module code: {code}") from exc
+
+
+def parse_plan(code: str) -> Plan:
+    try:
+        return Plan(code)
+    except ValueError as exc:
+        raise UnknownPlanError(f"unknown plan code: {code}") from exc
+
+
+@dataclass(frozen=True)
+class Activation:
+    """What a sale actually turns on in this deploy, and what waits for a later release."""
+
+    granted: frozenset[Module]
+    deferred: frozenset[Module]
+
+
+def activate_plan(plan: Plan) -> Activation:
+    """Expand a plan for a new sale. Reserved modules are recorded as deferred, not granted.
+
+    Existing tenants are untouched. Call this only when a sale or an explicit
+    upgrade says so.
+    """
+    selected = PLAN_MODULES[plan]
+    granted = frozenset(code for code in selected if spec(code).status is ModuleStatus.SHIPPING)
+    deferred = selected - granted
+    return Activation(granted=granted, deferred=deferred)
+
+
+def validate_activation(requested: set[Module]) -> None:
+    """Reject a sale that would store a broken or unshipped set.
+
+    Call this before writing institution_modules. A rejected sale writes nothing.
+    """
+    for code in requested:
+        definition = spec(code)
+        if definition.status is ModuleStatus.RESERVED:
+            raise ModuleNotShippingError(code.value)
+        missing = definition.requires - requested
+        if missing:
+            raise UnsatisfiedDependencyError(code.value, sorted(m.value for m in missing)[0])
+
+
+def effective_modules(
+    rows: list[tuple[str, bool, datetime | None]],
+    *,
+    now: datetime,
+) -> frozenset[Module]:
+    """Modules a request may use.
+
+    `rows` are `(module_code, enabled, expires_at)` as stored. Unknown codes,
+    disabled rows, expired rows, and rows whose dependency is not effective
+    are omitted. The omission is fail-closed: a broken row never grants access.
+    """
+    candidates: set[Module] = set()
+    for code, enabled, expires_at in rows:
+        if not enabled:
+            continue
+        if expires_at is not None and expires_at <= now:
+            continue
+        try:
+            module = parse_module(code)
+        except UnknownModuleError:
+            continue
+        if spec(module).status is not ModuleStatus.SHIPPING:
+            continue
+        candidates.add(module)
+
+    changed = True
+    while changed:
+        changed = False
+        for module in list(candidates):
+            if not spec(module).requires <= candidates:
+                candidates.remove(module)
+                changed = True
+    return frozenset(candidates)
+
+
+def assert_module(granted: frozenset[Module] | None, required: Module) -> None:
+    """Gate used by routers once the request context exists.
+
+    A missing context fails closed. This function is not attached to live
+    routes yet: the request context that fills `granted` is a later phase.
+    """
+    if granted is None or required not in granted:
+        raise ModuleNotEnabledError(required.value)

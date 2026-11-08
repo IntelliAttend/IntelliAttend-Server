@@ -2,7 +2,7 @@ import json
 import logging
 from datetime import UTC, datetime
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile, status
 
 from app.core.authorization import AuthContext, authorize
 from app.core.config import settings
@@ -34,7 +34,11 @@ PROMO_MAX_BYTES = 10 * 1024 * 1024
 
 
 async def _resolve_institution_id(ctx: AuthContext) -> str:
-    """Resolve the institution scoping the current admin user."""
+    """Resolve the institution scoping the current admin user.
+
+    Fail-closed: no hardcoded fallback. A user with no institution_id is a
+    data error, not something to paper over with "mrcet_001".
+    """
     if ctx.institution_id:
         return ctx.institution_id
     from sqlalchemy import select
@@ -47,7 +51,15 @@ async def _resolve_institution_id(ctx: AuthContext) -> str:
         stmt = select(User.institution_id).where(User.id == ctx.user_id)
         result = await session.execute(stmt)
         inst = result.scalar_one_or_none()
-    return inst or "mrcet_001"
+    if not inst:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail={
+                "error_code": "TENANT_MISMATCH",
+                "message": "User has no institution — access denied.",
+            },
+        )
+    return inst
 
 
 def _promo_public_url(request: Request, institution_id: str, storage_path: str) -> str:

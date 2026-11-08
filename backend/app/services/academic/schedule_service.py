@@ -274,11 +274,15 @@ class ScheduleService:
                 ),
             )
 
-        # 5. Check Timing Window (Configurable)
+        # 5. Check Timing Window (Configurable). Tenant comes from the
+        # authenticated request context only — no inference from faculty_id.
         current_time = target_date.strftime("%H:%M")
         from app.services.infra.config_service import ConfigService
 
-        tenant_id = await ConfigService.resolve_tenant_id(faculty_id)
+        try:
+            tenant_id = await ConfigService.resolve_tenant_id(faculty_id)
+        except ValueError:
+            tenant_id = None
         config = await ConfigService.get_institution_config(tenant_id) if tenant_id else None
 
         slot_start = slot_data.get("start_time", "")
@@ -286,7 +290,10 @@ class ScheduleService:
             # Try resolving from slot_definitions
             from app.services.academic.slot_definition_service import SlotDefinitionService
 
-            defs = await SlotDefinitionService.get_definitions(tenant_id)
+            try:
+                defs = await SlotDefinitionService.get_definitions(tenant_id)
+            except ValueError:
+                defs = None
             slot_def = SlotDefinitionService.resolve_slot(assignment.get("slot_id", ""), defs or {})
             if slot_def:
                 slot_start = slot_def.get("start", "")

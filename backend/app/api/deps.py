@@ -54,12 +54,13 @@ async def get_authenticated_user(
         repo = UserRepository()
         user = await repo.get_user_by_firebase_uid(uid)
 
+        # One-time linking only: an account that has never been linked
+        # (firebase_uid NULL) may be found by the token's verified email.
+        # The tenant still comes from the row — never from the email domain.
         if not user and email:
-            user = await repo.get_user_by_email(email)
-
-        if not user and email and "@" in email.lower():
-            roll = email.split("@")[0].upper()
-            user = await repo.get_user_by_roll_number(roll)
+            candidate = await repo.get_user_by_email(email)
+            if candidate is not None and not getattr(candidate, "firebase_uid", None):
+                user = candidate
 
         if not user:
             raise HTTPException(
@@ -131,6 +132,32 @@ async def get_authenticated_user(
                     user_profile.board_id = user.id
                     user_profile.room_id = bp.room_id
                     user_profile.classroom_id = bp.room_id
+
+        # Tenancy choke point: bind this request to the user's institution
+        # before returning. Mismatch / suspension fail closed (403).
+        from app.core.tenancy.context import resolve_tenant_context, set_tenant_context
+        from app.core.tenancy.errors import TenantMismatchError, TenantSuspendedError
+
+        try:
+            tenant_context = await resolve_tenant_context(user, decoded)
+        except TenantMismatchError:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail={
+                    "error_code": "TENANT_MISMATCH",
+                    "message": "Token tenant does not match the user record.",
+                },
+            ) from None
+        except TenantSuspendedError:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail={
+                    "error_code": "TENANT_SUSPENDED",
+                    "message": "This institution is suspended — access denied.",
+                },
+            ) from None
+        if tenant_context.tenant_id:
+            set_tenant_context(tenant_context)
 
         auth_cache[id_token] = user_profile
         request.state.user_id = email or uid

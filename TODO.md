@@ -83,12 +83,14 @@ tenant A cannot return tenant B rows even without RLS.
 
 ### 2. Entitlements as data
 
-- [ ] Create `institution_modules (institution_id, module_code, enabled_at, disabled_at)`
-- [ ] Add the module registry in code (`attendance_core`, `smartboard`, `admin_console`,
-      `notifications`, `transport`, `campus_perimeter`)
-- [ ] Enforce `requires` dependencies at activation time
-- [ ] Seed MRCET with only the modules it currently uses
-- [ ] Add router-level `require_module()` guard; return `403 MODULE_NOT_ENABLED`
+- [x] Create `institution_modules` (activation only; disable does not delete data)
+- [x] Module and plan registry in `app.core.tenancy.entitlements`
+      (Campus Core / Smart Campus / Campus Enterprise; examinations and watchman reserved)
+- [x] Reject activation when `requires` is missing or the module is not shipping
+- [x] Seed `mrcet` with the surfaces the monolith already exposes. This is a record of
+      current behaviour, not a signed commercial plan
+- [ ] Attach `assert_module` at `include_router` once the request carries a module set.
+      Attaching it now would 403 the API, because nothing fills that set yet
 
 ### 3. Tenant-scoped settings
 

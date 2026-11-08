@@ -37,6 +37,7 @@ from app.core.observability.metrics import (
 )
 from app.core.observability.tracing import shutdown_observability
 from app.core.redis import close_redis, init_redis
+from app.core.tenancy.errors import TenancyError
 from app.services.registration_pipeline_service import RegistrationPipelineError
 
 # Configure structured logging
@@ -249,6 +250,34 @@ async def http_exception_handler(request: Request, exc: HTTPException):
             "message": exc.detail
             if isinstance(exc.detail, str)
             else exc.detail.get("message", str(exc.detail)),
+            "trace_id": request_trace_id.get(),
+        },
+    )
+
+
+# Tenancy failures (MULTITENANCY.md D7). Cross-tenant reads are 404 so an
+# attacker cannot confirm another tenant's IDs exist; module absence is 403
+# so the client knows to hide the surface; mismatch/suspension are 403.
+_TENANCY_STATUS = {
+    "MODULE_NOT_ENABLED": 403,
+    "TENANT_MISMATCH": 403,
+    "TENANT_SUSPENDED": 403,
+    "TENANT_CONTEXT_MISSING": 403,
+    "TENANT_NOT_FOUND": 404,
+    "NOT_FOUND": 404,
+}
+
+
+@app.exception_handler(TenancyError)
+async def tenancy_error_handler(request: Request, exc: TenancyError):
+    status_code = _TENANCY_STATUS.get(exc.code, 403)
+    logger.warning("Tenancy error %s: %s", exc.code, exc)
+    return JSONResponse(
+        status_code=status_code,
+        content={
+            "success": False,
+            "error_code": exc.code,
+            "message": str(exc),
             "trace_id": request_trace_id.get(),
         },
     )
