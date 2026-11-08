@@ -9,6 +9,47 @@ invariant is a bug even if it passes tests.
 
 ---
 
+## Architecture at a glance
+
+IntelliAttend runs as a **modular monolith on one pooled PostgreSQL database**. Three concerns are
+deliberately kept separate; conflating them is what turns five schools into five products.
+
+```
+                         ISOLATION          ENTITLEMENT         VARIATION
+                      "whose data?"      "what did they buy?"  "how do they want it?"
+                        institution_id       module_code          config keys
+```
+
+Eight client apps, one deployable, one database:
+
+```
++------------------------------------+
+|  8 client apps                     |
+|  Faculty Student Parent Admin      |
+|  SmartBoard BusUnit Watchman       |
++------------------------------------+
+                  |
+                  v
++------------------------------------+
+|   FastAPI  (modular monolith)      |
+|   auth / tenancy spine             |
+|   attendance smartboard admin ...  |
++--------+------------------+--------+
+         |                  |
+         v                  v
++-----------------+  +-----------------+
+| PostgreSQL      |  | Redis           |
+| pooled, 1 schema|  | t:{tenant}:*    |
++-----------------+  +-----------------+
+```
+
+Identity comes from Firebase custom claims (`tenant_id`, `role`) — see §6 for the full request path.
+
+Tenants are rows, not deployments. A school that demands physical separation gets its own database
+and nothing in the application changes (D1).
+
+---
+
 ## 0. How to use this
 
 - **New endpoint?** It must be classified in the route manifest (see §8) and satisfy §3.
@@ -55,6 +96,17 @@ Escape hatch: `institutions.isolation_mode` may be `pool` or `dedicated`. A dedi
 own database without changing the application, because the application never assumes a shared
 database — it assumes *a* database with one tenant. Build this column in Phase 1; implement the
 dedicated path only when a customer pays for it.
+
+```
+  admin.{school}.domain ───┐
+                           ├──▶ FastAPI (one deployable, modular monolith)
+  api.intelliattend.app ───┘         │
+                                     ├──▶ PostgreSQL (pooled, one schema)
+                                     │       └── escape hatch:
+                                     │           isolation_mode = 'dedicated'
+                                     │           → own database, same code
+                                     └──▶ Redis (t:{tenant}:* keys and rooms)
+```
 
 **Consequence to internalise:** in the pool model the application layer is the security boundary.
 RLS only catches bugs; it does not make the system safe on its own.
@@ -128,7 +180,32 @@ without an archaeology project. No microservices now.
 - **I9 — Time is tenant-local.** Jobs and "today"/"now" logic use the tenant's timezone, not the
   server's.
 
-### 3.1 Intentional exceptions (must be justified in the manifest)
+### 3.1 How tenancy is carried in the data model
+
+`institution_id` is denormalised onto every tenant-owned table rather than resolved by join at query
+time — joins are exactly the thing that gets forgotten.
+
+```
+institutions  <- tenant registry (slug, timezone, status, isolation_mode)
+ |
+ +-- users --+-- student_profiles --+-- enrollments *
+ |           |                      +-- attendance_records *
+ |           +-- faculty_profiles -- faculty_pins *
+ |           +-- board_profiles * -- board_heartbeats *, board_drift_logs *
+ |
+ +-- departments -- programs -- sections -- timetable_slots *
+ |                              +-- attendance_sessions -- attendance_summaries *
+ |
+ +-- slot_definitions        (per-school timetable grid)
+ +-- institution_holidays    (per-school calendar)
+ +-- institution_modules     (entitlement)
+
+ *  no institution_id today; reaches a tenant only via a parent FK
+ !  no tenant path at all: bus_devices, bus_trips, bus_boardings,
+    bus_tap_events, bus_positions, media_push_sessions
+```
+
+### 3.2 Intentional exceptions (must be justified in the manifest)
 
 | Table | Reason |
 |---|---|
@@ -162,6 +239,7 @@ activation time.
 |---|---|---|
 | **Lite** | `attendance_core` + `smartboard` | Setup surfaces enabled in the API, hidden in the admin UI; ops-assisted provisioning |
 | **Core** | `attendance_core` + `admin_console` | Attendance captured by faculty; no boards assumed |
+| **Transport** | `transport` | Bus fleet only; no classroom surface |
 | **Complete** | all modules | Plus add-ons à la carte |
 
 `smartboard` is not standalone: a board cannot render without sections, a timetable grid and faculty
@@ -184,6 +262,26 @@ institution_modules (
 )
 ```
 
+Definitions ship with the deploy; activation changes per sale:
+
+```
+  code: module registry (ships with the deploy)
+    Module.SMARTBOARD   requires attendance_core, apps [SmartBoard]
+            │
+            │  joined with
+            ▼
+  DB: institution_modules                        (changes per sale)
+    mrcet | smartboard | enabled
+    mrcet | admin      | enabled
+    acme  | transport  | enabled
+            │
+            ▼  resolved once per request, cached at t:{tenant}:entitlements
+  AuthContext.modules = {attendance_core, smartboard}
+            │
+            ├──▶ include_router(..., require_module("x"))    one line per module
+            └──▶ GET /api/v1/tenant/bootstrap  → clients hide surfaces
+```
+
 - Module codes are a `StrEnum` in code, with a manifest declaring `requires`, `client_apps`,
   `setup_surfaces`, and `is_addon`. The DB stores only activation.
 - Resolution: once per request, into `AuthContext.modules: set[str]`, cached at
@@ -201,19 +299,45 @@ must never live in `institution_modules.config`.
 
 ## 6. Target request lifecycle
 
+Three gates, three different failure modes. Each one fails closed.
+
 ```
-Firebase ID token
-  → verify signature/expiry
-  → read claims: uid, tenant_id, role
-  → load user row by firebase_uid
-  → assert claim.tenant_id == user.institution_id            (403 TENANT_MISMATCH)
-  → assert institution.status == 'active'                    (403 TENANT_SUSPENDED)
-  → load entitlements → AuthContext.modules
-  → install tenant context (contextvar)
-  → acquire connection, SET LOCAL app.current_institution_id
-  → handler → TenantRepository scopes reads, stamps writes
-  → commit (RLS WITH CHECK as final gate)
+Client (Firebase ID token)
+  |
+  v
++--------------------------------------------------------------+
+| 1  verify token      -> claims { uid, tenant_id, role }      |
+| 2  load user         -> by firebase_uid (no email fallback)  |
+| 3  tenant check      -> claim.tenant_id == institution_id    |
+| 4  tenant status     -> institutions.status == 'active'      |
+| 5  entitlements      -> ctx.modules = {...}                  |
+| 6  DB scope          -> SET LOCAL app.current_institution_id |
++--------------------------------------------------------------+
+  |    any failure above -> 403, no query issued
+  v
++--------------------------------------------------------------+
+| TenantRepository                                             |
+|   SELECT          inject institution_id == ctx.tenant_id     |
+|   INSERT/UPDATE   stamp institution_id, reject mismatches    |
+|   no tenant ctx   raise, unless @platform_level              |
++--------------------------------------------------------------+
+  |    a missed WHERE fails here (exception or empty result)
+  v
++--------------------------------------------------------------+
+| PostgreSQL  FORCE ROW LEVEL SECURITY   (app_rw, non-owner)   |
+|   USING      institution_id = current_setting(...)           |
+|   WITH CHECK institution_id = current_setting(...)           |
++--------------------------------------------------------------+
+       a missing INSERT column is rejected by the database
 ```
+
+| Gate | Catches | Fails by |
+|---|---|---|
+| Claims check | a token for the wrong school | 403 before any query |
+| `TenantRepository` | a forgotten `WHERE` among the 434 query sites | exception or empty result |
+| RLS `WITH CHECK` | a forgotten `institution_id` on write | database rejects the row |
+
+RLS is not the primary boundary; it is the net that catches bugs, which is why it lands in Phase 3.
 
 Data-access chokepoint:
 
@@ -225,6 +349,27 @@ class TenantRepository:
 ```
 
 `@platform_level` is an explicit opt-out, enumerated in the route manifest, and audited.
+
+### 6.1 Target code layout
+
+```
+backend/app/core/tenancy/
+    context.py        # TenantContext contextvar + fail-closed accessor
+    manifest.py       # every route classified: tenant|platform|public|device|ticket
+    entitlements.py   # Module enum, requires-graph, resolver, cache
+    repository.py     # TenantRepository: scope reads, stamp writes
+    errors.py         # TenantContextMissing, TenantMismatch, ModuleNotEnabled
+
+backend/alembic/versions/
+    xxxx_institution_modules.py
+    xxxx_institution_columns.py   # backfill + NOT NULL + composite indexes
+    xxxx_force_rls.py             # app_rw role, FORCE, WITH CHECK
+
+backend/tests/tenancy/
+    test_cross_tenant.py          # tenant A token + tenant B ids -> 404
+    test_route_manifest.py        # unclassified route fails the build
+    test_entitlements.py          # module off -> 403 on the whole surface
+```
 
 ---
 
@@ -257,6 +402,17 @@ guarded by `authorize()` and therefore need an explicit class before Phase 2 can
 | **5 — Entitlements** | Module manifest, `institution_modules`, `require_module`, `/tenant/bootstrap` | A tenant can be onboarded with a strict module subset |
 | **6 — Platform** | Onboarding API, suspend/archive/decommission, quotas, per-tenant credentials | School #2 onboarded through the API only |
 | **7 — Modules** | Transport and perimeter brought to tenant standard | Each add-on module passes the same suite |
+
+```
+Phase 0  contract        ──────────────▶ reviewed and merged
+Phase 1  schema          ──────────────▶ mrcet becomes a real tenant
+Phase 2  enforcement     ──────────────▶ cross-tenant suite green
+Phase 3  RLS backstop    ──────────────▶ leak blocked by the database
+Phase 4  infra tenancy   ──────────────▶ two tenants coexist on staging
+Phase 5  entitlements    ──────────────▶ subset onboarding works
+Phase 6  platform        ──────────────▶ school #2 onboarded via API only
+Phase 7  modules         ──────────────▶ transport and perimeter at par
+```
 
 Phase 5 is deliberately small and additive; it may ship before Phase 3 if the Lite tier is needed
 commercially sooner.
