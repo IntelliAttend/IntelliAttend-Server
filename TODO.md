@@ -31,6 +31,32 @@ It tracks the metadata gaps found in the 2026-11-08 audit of the production-copy
 
 ---
 
+## P0 — Institution operating model
+
+Design contract: [`docs/architecture/INSTITUTION_MODEL.md`](docs/architecture/INSTITUTION_MODEL.md).
+An institution is a configuration graph (identity → structure → time → delivery → policy), not a
+row. Clients receive resolved, role-scoped projections of that graph.
+
+- [ ] Confirm the seven MRCET assumptions (`INSTITUTION_MODEL.md` §11): campuses, shifts,
+      departmental grids, lab/elective usage, timetable ownership, section stability, term dates
+- [ ] **Phase 1 — time:** `academic_terms` + `calendar_days` (kind, `follows_day`, scope);
+      backfill 2026-27; replace the 16 hardcoded `Asia/Kolkata` call sites with
+      `institutions.timezone`
+- [ ] **Phase 2 — grids:** `period_grids` + `periods` scoped to institution/campus/department;
+      backfill from `slot_definitions`; keep compatibility reads
+- [ ] **Phase 3 — versions:** `timetable_versions` + `timetable_entries`; dual-write
+      `timetable_slots`; publish version 1; add `timetable_version` to `attendance_sessions`
+- [ ] **Phase 4 — delivery:** `course_offerings`, `offering_faculty`, `student_groups` and
+      group membership; point enrollments and entries at offerings
+- [ ] **Phase 5 — context API:** `tenant/bootstrap`, `me/context`, `me/schedule`,
+      `boards/{id}/context`; every payload carries `tenant_id`, `term_id`, `timetable_version`
+- [ ] **Phase 6 — policy:** typed `institution_settings` (schema + default + override) and the
+      capability registry; modules read from `institution_modules`
+- [ ] Add the onboarding archetypes (`k12_school`, `engineering_college`, `university`,
+      `coaching_center`) as seed presets, plus tenant clone and config export/import
+- [ ] Add the "first day" smoke test: resolve a faculty, student and board projection for a new
+      tenant and refuse to mark it ready if any is empty
+
 ## P0 — Structural metadata (next)
 
 ### 1. Tenant-scope the core academic chain

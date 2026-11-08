@@ -1,7 +1,8 @@
 # Multitenancy foundation
 
 Status: **draft for review** · Branch: `feature/multitenancy-foundation` · Owner: platform
-Supersedes: nothing · Related: [`MULTITENANCY_ROUTE_INVENTORY.md`](./MULTITENANCY_ROUTE_INVENTORY.md)
+Supersedes: nothing · Related: [`MULTITENANCY_ROUTE_INVENTORY.md`](./MULTITENANCY_ROUTE_INVENTORY.md),
+[`INSTITUTION_MODEL.md`](./INSTITUTION_MODEL.md)
 
 This document is the contract for running IntelliAttend as a multi-school platform. It records the
 decisions, the invariants that follow from them, and the order of work. Code that violates an
