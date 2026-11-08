@@ -91,6 +91,10 @@ class SubjectSyllabus(Base):
 
     __tablename__ = "subject_syllabi"
 
+    institution_id: Mapped[str] = mapped_column(
+        String(20), ForeignKey("institutions.id", ondelete="CASCADE"), nullable=True, index=True
+    )
+
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
     # FK to courses.code (the base subject record)
     course_code: Mapped[str] = mapped_column(
@@ -150,6 +154,10 @@ class SyllabusUnit(Base):
 
     __tablename__ = "syllabus_units"
 
+    institution_id: Mapped[str] = mapped_column(
+        String(20), ForeignKey("institutions.id", ondelete="CASCADE"), nullable=True, index=True
+    )
+
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
     course_code: Mapped[str] = mapped_column(
         String(20), ForeignKey("courses.code", ondelete="CASCADE"), nullable=False, index=True
@@ -189,6 +197,10 @@ class LabExperiment(Base):
 
     __tablename__ = "lab_experiments"
 
+    institution_id: Mapped[str] = mapped_column(
+        String(20), ForeignKey("institutions.id", ondelete="CASCADE"), nullable=True, index=True
+    )
+
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
     course_code: Mapped[str] = mapped_column(
         String(20), ForeignKey("courses.code", ondelete="CASCADE"), nullable=False, index=True
@@ -217,6 +229,10 @@ class SubjectTextbook(Base):
     """
 
     __tablename__ = "subject_textbooks"
+
+    institution_id: Mapped[str] = mapped_column(
+        String(20), ForeignKey("institutions.id", ondelete="CASCADE"), nullable=True, index=True
+    )
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
     course_code: Mapped[str] = mapped_column(
@@ -250,6 +266,10 @@ class CourseOutcome(Base):
     """
 
     __tablename__ = "course_outcomes"
+
+    institution_id: Mapped[str] = mapped_column(
+        String(20), ForeignKey("institutions.id", ondelete="CASCADE"), nullable=True, index=True
+    )
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
     course_code: Mapped[str] = mapped_column(
@@ -291,6 +311,10 @@ class TopicCompletion(Base):
     """
 
     __tablename__ = "topic_completions"
+
+    institution_id: Mapped[str] = mapped_column(
+        String(20), ForeignKey("institutions.id", ondelete="CASCADE"), nullable=True, index=True
+    )
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
     # Which unit this topic belongs to

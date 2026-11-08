@@ -10,6 +10,9 @@ class StoredNotification(Base):
     __tablename__ = "stored_notifications"
 
     id = Column(String(36), primary_key=True)
+    institution_id = Column(
+        String(20), ForeignKey("institutions.id", ondelete="CASCADE"), nullable=True, index=True
+    )
     user_id = Column(String(128), ForeignKey("users.id"), nullable=False, index=True)
     notification_id = Column(String(36), ForeignKey("notifications.id"), nullable=True, index=True)
     type = Column(String(50), nullable=False, default="info")

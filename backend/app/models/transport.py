@@ -34,6 +34,9 @@ class BusDevice(Base):
     __tablename__ = "bus_devices"
 
     id: Mapped[int] = mapped_column(BigIntegerPK, primary_key=True, autoincrement=True)
+    institution_id: Mapped[str] = mapped_column(
+        String(20), ForeignKey("institutions.id", ondelete="CASCADE"), nullable=True, index=True
+    )
     device_uid: Mapped[str] = mapped_column(
         String(48), unique=True, nullable=False, index=True
     )  # "bus-<last 3 MAC octets>", stable across Wi-Fi restarts
@@ -67,6 +70,9 @@ class BusTrip(Base):
     __tablename__ = "bus_trips"
 
     id: Mapped[int] = mapped_column(BigIntegerPK, primary_key=True, autoincrement=True)
+    institution_id: Mapped[str] = mapped_column(
+        String(20), ForeignKey("institutions.id", ondelete="CASCADE"), nullable=True, index=True
+    )
     device_id: Mapped[int] = mapped_column(
         BigInteger, ForeignKey("bus_devices.id", ondelete="CASCADE"), nullable=False, index=True
     )
@@ -90,6 +96,9 @@ class BusBoarding(Base):
     )
 
     id: Mapped[int] = mapped_column(BigIntegerPK, primary_key=True, autoincrement=True)
+    institution_id: Mapped[str] = mapped_column(
+        String(20), ForeignKey("institutions.id", ondelete="CASCADE"), nullable=True, index=True
+    )
     trip_id: Mapped[int] = mapped_column(
         BigInteger, ForeignKey("bus_trips.id", ondelete="CASCADE"), nullable=False, index=True
     )
@@ -127,6 +136,9 @@ class BusTapEvent(Base):
     __tablename__ = "bus_tap_events"
 
     id: Mapped[int] = mapped_column(BigIntegerPK, primary_key=True, autoincrement=True)
+    institution_id: Mapped[str] = mapped_column(
+        String(20), ForeignKey("institutions.id", ondelete="CASCADE"), nullable=True, index=True
+    )
     trip_id: Mapped[int] = mapped_column(
         BigInteger, ForeignKey("bus_trips.id", ondelete="CASCADE"), nullable=False, index=True
     )
@@ -152,6 +164,9 @@ class BusPosition(Base):
     __tablename__ = "bus_positions"
 
     id: Mapped[int] = mapped_column(BigIntegerPK, primary_key=True, autoincrement=True)
+    institution_id: Mapped[str] = mapped_column(
+        String(20), ForeignKey("institutions.id", ondelete="CASCADE"), nullable=True, index=True
+    )
     device_id: Mapped[int] = mapped_column(
         BigInteger,
         ForeignKey("bus_devices.id", ondelete="CASCADE"),

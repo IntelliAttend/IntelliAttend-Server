@@ -83,6 +83,8 @@ class BoardNotificationService:
                     if value is not None:
                         payload_data[field] = value
 
+            from app.core.tenancy.repository import stamp_if_context
+
             notif = StoredNotification(
                 id=notif_id,
                 user_id=data.smart_board_id,
@@ -92,6 +94,7 @@ class BoardNotificationService:
                 body=data.body,
                 data=payload_data,
             )
+            stamp_if_context(notif)
             session.add(notif)
             await session.commit()
 

@@ -51,6 +51,7 @@ from app.core.tenancy.repository import (
     belongs_to_current_tenant,
     guard_fetch_or_none,
     scope_select,
+    stamp_if_context,
     stamp_instance,
 )
 
@@ -86,6 +87,7 @@ __all__ = [
     "resolve_tenant_context",
     "scope_select",
     "set_tenant_context",
+    "stamp_if_context",
     "stamp_instance",
     "validate_activation",
 ]

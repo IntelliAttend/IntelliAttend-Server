@@ -65,6 +65,9 @@ class AttendanceRecord(Base):
     __tablename__ = "attendance_records"
 
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    institution_id: Mapped[str] = mapped_column(
+        String(20), ForeignKey("institutions.id", ondelete="CASCADE"), nullable=True
+    )
     session_id: Mapped[str] = mapped_column(
         String(36), ForeignKey("attendance_sessions.id", ondelete="RESTRICT"), nullable=False
     )
@@ -94,6 +97,9 @@ class AttendanceSummary(Base):
     __tablename__ = "attendance_summary"
 
     id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
+    institution_id: Mapped[str] = mapped_column(
+        String(20), ForeignKey("institutions.id", ondelete="CASCADE"), nullable=True
+    )
     student_id: Mapped[str] = mapped_column(
         String(128), ForeignKey("users.id", ondelete="CASCADE"), nullable=False
     )

@@ -10,6 +10,9 @@ class Enrollment(Base):
     __tablename__ = "enrollments"
 
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    institution_id: Mapped[str] = mapped_column(
+        String(20), ForeignKey("institutions.id", ondelete="CASCADE"), nullable=True
+    )
     student_id: Mapped[str] = mapped_column(
         String(128), ForeignKey("users.id", ondelete="CASCADE"), nullable=False
     )
@@ -48,6 +51,9 @@ class TimetableSlot(Base):
     __tablename__ = "timetable_slots"
 
     id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
+    institution_id: Mapped[str] = mapped_column(
+        String(20), ForeignKey("institutions.id", ondelete="CASCADE"), nullable=True
+    )
     course_code: Mapped[str] = mapped_column(
         String(20), ForeignKey("courses.code", ondelete="RESTRICT"), nullable=False
     )
@@ -75,6 +81,9 @@ class TimetableOverride(Base):
     __tablename__ = "timetable_overrides"
 
     id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
+    institution_id: Mapped[str] = mapped_column(
+        String(20), ForeignKey("institutions.id", ondelete="CASCADE"), nullable=True
+    )
     slot_id: Mapped[int] = mapped_column(
         ForeignKey("timetable_slots.id", ondelete="CASCADE"), nullable=False
     )

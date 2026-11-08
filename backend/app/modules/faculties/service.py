@@ -129,6 +129,8 @@ class FacultyService:
             session.add(user)
             await session.flush()
 
+            from app.core.tenancy.repository import stamp_if_context
+
             profile = FacultyProfile(
                 user_id=user.id,
                 employee_id=data.get("employee_id"),
@@ -137,6 +139,7 @@ class FacultyService:
                 created_at=now,
                 updated_at=now,
             )
+            stamp_if_context(profile)
             session.add(profile)
             await session.commit()
 

@@ -129,6 +129,7 @@ async def _log_heartbeat_to_db(
     from app.core.database import get_session_factory
     from app.models.board_heartbeat import BoardHeartbeat
     from app.models.board_profile import BoardProfile
+    from app.models.user import User
 
     factory = get_session_factory()
     try:
@@ -140,6 +141,12 @@ async def _log_heartbeat_to_db(
                 app_version=app_version,
                 last_heartbeat_at=datetime.now(UTC),
             )
+            # Derive tenant from the board user row (device auth has no
+            # request context). Unresolved boards keep NULL for the
+            # validator instead of inheriting a default tenant.
+            board_user = await session.get(User, board_id)
+            if board_user is not None:
+                hb.institution_id = board_user.institution_id
             session.add(hb)
 
             stmt = select(BoardProfile).where(BoardProfile.user_id == board_id)

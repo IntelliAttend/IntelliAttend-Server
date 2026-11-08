@@ -93,6 +93,21 @@ def belongs_to_current_tenant(obj: Any, *, platform: bool = False) -> bool:
     return str(obj.institution_id) == str(ctx.tenant_id)
 
 
+def stamp_if_context(obj: Any) -> None:
+    """Stamp when a TenantContext exists; otherwise leave the row unset.
+
+    Transitional helper while creation sites move to full stamping (the
+    0048 NOT NULL migration). Request-scoped writers get the tenant;
+    device-auth and background writers leave NULL for the validator to
+    flag instead of 500ing. A mismatching value still raises.
+    """
+    from app.core.tenancy.context import get_tenant_context
+
+    if get_tenant_context() is None:
+        return
+    stamp_instance(obj)
+
+
 def guard_fetch_or_none(obj: Any | None) -> Any | None:
     """Fetch-by-id helper: return obj only if it is visible and tenant-safe.
 
@@ -108,5 +123,6 @@ __all__ = [
     "belongs_to_current_tenant",
     "guard_fetch_or_none",
     "scope_select",
+    "stamp_if_context",
     "stamp_instance",
 ]

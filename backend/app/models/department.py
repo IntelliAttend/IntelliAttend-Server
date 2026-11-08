@@ -26,6 +26,9 @@ class Program(Base):
     __tablename__ = "programs"
 
     id: Mapped[str] = mapped_column(String(20), primary_key=True)
+    institution_id: Mapped[str] = mapped_column(
+        String(20), ForeignKey("institutions.id", ondelete="CASCADE"), nullable=True
+    )
     department_id: Mapped[str] = mapped_column(
         String(20), ForeignKey("departments.id", ondelete="CASCADE"), nullable=False
     )
@@ -41,6 +44,9 @@ class Section(Base):
     __tablename__ = "sections"
 
     id: Mapped[str] = mapped_column(String(50), primary_key=True)
+    institution_id: Mapped[str] = mapped_column(
+        String(20), ForeignKey("institutions.id", ondelete="CASCADE"), nullable=True
+    )
     program_id: Mapped[str] = mapped_column(
         String(20), ForeignKey("programs.id", ondelete="RESTRICT"), nullable=True
     )
@@ -106,6 +112,9 @@ class Device(Base):
     __tablename__ = "devices"
 
     id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
+    institution_id: Mapped[str] = mapped_column(
+        String(20), ForeignKey("institutions.id", ondelete="CASCADE"), nullable=True
+    )
     user_id: Mapped[str] = mapped_column(
         String(128), ForeignKey("users.id", ondelete="CASCADE"), nullable=False
     )

@@ -203,6 +203,8 @@ class SectionService:
 
             section_id = f"{data['academic_year']}-{data['semester'][:3].upper()}-{data['name'].replace(' ', '').upper()[:10]}"
             now = datetime.now(UTC)
+            from app.core.tenancy.repository import stamp_if_context
+
             section = Section(
                 id=section_id,
                 program_id=data.get("program_id"),
@@ -212,6 +214,7 @@ class SectionService:
                 created_at=now,
                 updated_at=now,
             )
+            stamp_if_context(section)
             session.add(section)
             await session.commit()
             await session.refresh(section)

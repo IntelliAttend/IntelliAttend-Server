@@ -61,25 +61,30 @@ row. Clients receive resolved, role-scoped projections of that graph.
 
 ### 1. Tenant-scope the core academic chain
 
-These tables still have no `institution_id` and reach a tenant only through a parent FK.
-Until this lands, RLS can protect only 22 of 65 tables.
+DONE (0047, expand-contract): 28 tables carry `institution_id` + FK +
+index, backfilled from the parent chain, zero NULLs on the consolidated
+DB (`scripts/validate_tenant_scope.py`). Columns stay nullable until the
+0048 NOT NULL follow-up — device-context writers (bus auto-provision, board
+heartbeats) must stamp first. `configs` / `feature_flags` are global
+single-row tables pending the tenant-settings move (§3); `attendance_summary_staging`
+does not exist as a table.
 
-- [ ] `programs` — add `institution_id`, backfill from `departments`, NOT NULL, composite index
-- [ ] `sections` — add `institution_id`, backfill via `programs → departments`
-- [ ] `enrollments` — add `institution_id`, backfill via `student → section`
-- [ ] `student_profiles` — add `institution_id`, backfill via `users`
-- [ ] `faculty_profiles` — add `institution_id`, backfill via `users`
-- [ ] `attendance_records` — add `institution_id`, backfill via `attendance_sessions`
-- [ ] `attendance_summary` / `attendance_summary_staging` — add `institution_id`
-- [ ] `timetable_slots` — add `institution_id` and `academic_year` / `semester`
-- [ ] `board_profiles` / `board_heartbeats` / `board_update_logs` — add `institution_id`
-- [ ] `configs` / `feature_flags` / `devices` — make tenant-scoped
-- [ ] `bus_devices`, `bus_trips`, `bus_boardings`, `bus_positions`, `bus_tap_events` — add
-      `institution_id` before transport is sold to a second school
-- [ ] Add composite indexes `(institution_id, <lookup key>)` on every tenant-scoped table
+- [x] `programs` — add `institution_id`, backfill from `departments`
+- [x] `sections` — add `institution_id`, backfill via `programs → departments`
+- [x] `enrollments` — add `institution_id`, backfill via `student → section`
+- [x] `student_profiles` — add `institution_id`, backfill via `users`
+- [x] `faculty_profiles` + `faculty_pins` — add `institution_id`, backfill via `users`
+- [x] `attendance_records` — add `institution_id`, backfill via `attendance_sessions`
+- [x] `attendance_summary` — add `institution_id`
+- [x] `timetable_slots` + `timetable_overrides` — add `institution_id`
+- [x] `board_profiles` / `board_heartbeats` / `board_drift_logs` / `board_update_logs` — add `institution_id`
+- [x] `devices` + `stored_notifications` — add `institution_id`; `configs` / `feature_flags` pending settings move
+- [x] `bus_devices`, `bus_trips`, `bus_boardings`, `bus_positions`, `bus_tap_events` — add `institution_id`
+- [x] `media_push_sessions`, `subject_syllabi`, `syllabus_units`, `lab_experiments`, `subject_textbooks`, `course_outcomes`, `topic_completions` — add `institution_id`
+- [ ] 0048 follow-up: creation-site audit → `NOT NULL` + composite indexes on hot paths
 
-**Acceptance:** every row has a non-NULL `institution_id`; no cross-tenant FK path; a query for
-tenant A cannot return tenant B rows even without RLS.
+**Acceptance (0047):** every row has a non-NULL `institution_id` (validated);
+no cross-tenant FK path; a query for tenant A cannot return tenant B rows even without RLS.
 
 ### 2. Entitlements as data
 

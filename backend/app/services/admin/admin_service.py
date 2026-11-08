@@ -106,11 +106,14 @@ class AdminService:
                 updated_at=now,
             )
             session.add(user)
+            from app.core.tenancy.repository import stamp_if_context
+
             fp = FacultyProfile(
                 user_id=data.email,
                 department_id=data.department_id,
                 designation=data.designation,
             )
+            stamp_if_context(fp)
             session.add(fp)
             await session.commit()
 
@@ -160,6 +163,8 @@ class AdminService:
 
         factory = get_session_factory()
         async with factory() as session:
+            from app.core.tenancy.repository import stamp_if_context
+
             slot = TimetableSlot(
                 course_code=course_code,
                 faculty_id=faculty_id,
@@ -170,6 +175,7 @@ class AdminService:
                 start_time=time(sh, sm),
                 end_time=time(eh, em),
             )
+            stamp_if_context(slot)
             session.add(slot)
             await session.commit()
             await session.refresh(slot)

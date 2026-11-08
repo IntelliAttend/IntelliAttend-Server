@@ -16,6 +16,10 @@ from app.models.base import Base
 class FacultyPin(Base):
     __tablename__ = "faculty_pins"
 
+    institution_id: Mapped[str] = mapped_column(
+        String(20), ForeignKey("institutions.id", ondelete="CASCADE"), nullable=True
+    )
+
     faculty_id: Mapped[str] = mapped_column(
         String(128), ForeignKey("users.id", ondelete="CASCADE"), primary_key=True
     )
