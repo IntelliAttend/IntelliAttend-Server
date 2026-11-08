@@ -731,3 +731,45 @@ Applied result on `intelliattend_dev`: one institution (`mrcet`, code `MRCET`, d
 `mrcet.ac.in`), 2,679 users all in `mrcet`, **1,045 live students** (2nd 349 / 3rd 349 / 4th 347),
 0 cross-tenant records, 21 test tenants removed, 0 rows with a NULL tenant. The 1,140 soft-deleted
 students from the other eight departments were kept as soft-deleted rows, not purged.
+
+### B.8 Tenant registry and academic metadata (applied locally 2026-11-08)
+
+`institutions` is now a real registry row, not just a name: `slug` (`mrcet`, format-checked),
+`timezone` (`Asia/Kolkata`) and `isolation_mode` (`pool`, `dedicated` reserved) join `code`,
+`status` and `name`. `institution_domains` holds every hostname: the primary
+`mrcet.intelliattend.app` and the legacy `mrcet.ac.in` as an unverified vanity domain.
+`institutions.domain` remains for compatibility and is no longer the source of truth.
+
+Migration `0043_tenant_metadata` adds those fields and the domain table. The local copy was sitting
+on the `0042` branch point, so `0045_merge_heads` also merges the previously unapplied transport
+branch (`0043_transport` → `0044_tap_events`); `alembic upgrade head` has one target again. Those
+transport tables still have no `institution_id` (hazard 5).
+
+`backend/scripts/repair_academic_metadata.py` corrected deterministic drift and refuses to commit
+unless the invariants hold. Applied on the copy:
+
+| Defect | Rows fixed |
+|---|---|
+| `student_profiles.enrollment_year` held a graduation year | 634 |
+| Live students with NULL program/department despite a section | 5 |
+| Sessions with `2026` / `Fall` or empty term | 12 |
+| `courses.regulation_code` NULL or `R24A` where the code says R22/R24 | 123 |
+| `timetable_slots.slot_definition_id` NULL with an exact time match | 152 |
+| `rooms.floor` NULL where the room number encodes the floor | 3 |
+
+What still needs source data or a later phase, and must not be invented:
+
+- `institution_holidays` is empty. The 2026-27 MRCET calendar is required before holiday-aware
+  attendance is meaningful.
+- 11 of 20 rooms have no coordinates; 708 of 1,045 live students have no date of birth, gender,
+  personal email or parent details. That is source data, not a migration.
+- `institution_modules` and the code-side module registry are Phase 5. Without them there is no
+  entitlement metadata to gate `transport`, `syllabus` or add-ons.
+- 42 tables still have no `institution_id`, including `sections`, `programs`, `enrollments`,
+  `student_profiles`, `attendance_records`, `timetable_slots` and `board_profiles`. They reach a
+  tenant only through a parent FK. This is the Phase 1 schema-completion work (I1).
+- `notification_preferences` and `whatsapp_group_mappings` are empty; `attendance_audit`,
+  `attendance_decisions`, `audit_logs` and `security_events` have no rows.
+- 10 timetable slots do not match the grid by exact start/end time, and 100 sessions have no
+  `slot_id`. Three courses (`LIB`, `OVE`, `TUT`) intentionally keep a NULL regulation.
+
