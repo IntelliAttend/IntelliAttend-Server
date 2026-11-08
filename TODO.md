@@ -1,0 +1,158 @@
+# TODO — Multitenancy & Metadata
+
+**Branch:** `feature/multitenancy-foundation`
+**Scope:** local `intelliattend_dev` only. Production is untouched until the cut-over item below.
+**Contract:** [`docs/architecture/MULTITENANCY.md`](docs/architecture/MULTITENANCY.md)
+**Last updated:** 2026-11-08
+
+This is the working checklist for making IntelliAttend a real multitenant school OS.
+It tracks the metadata gaps found in the 2026-11-08 audit of the production-copy database.
+
+---
+
+## Done on this branch
+
+- [x] Tenant boundary contract: isolation model, enforcement, failure semantics (`7e6b41ca`)
+- [x] Route inventory: 288 operations, 45 unguarded (`7e6b41ca`)
+- [x] Seven architecture diagrams embedded in the contract (`7309c9cf`)
+- [x] D8 addressing/domains + §8 (`efdd7462`)
+- [x] D9 naming standard, role split, RLS blocker, Appendix B (`803cf808`)
+- [x] Local DB renamed `intelliattend_school` → `intelliattend_dev`
+- [x] Roles: `intelliattend_owner` (DDL), `intelliattend_app` (DML, NOBYPASSRLS),
+      `intelliattend_readonly`, `intelliattend_backup`
+- [x] Tenant consolidation: `mrcet_001` absorbed into `mrcet`, 21 inert test tenants deleted,
+      NULL-tenant rows assigned (`8fd9dc95`)
+- [x] Tenant registry: `institutions.slug / timezone / isolation_mode`,
+      `institution_domains` with `mrcet.intelliattend.app` + `mrcet.ac.in` (`c9243d6e`)
+- [x] Academic metadata repair: enrollment year (634), student program/department links (5),
+      session terms (12), course regulations (123), timetable grid links (152), room floors (3)
+      (`c9243d6e`)
+- [x] Transport branch merged so `alembic upgrade head` has a single target (`0045_merge_heads`)
+
+---
+
+## P0 — Structural metadata (next)
+
+### 1. Tenant-scope the core academic chain
+
+These tables still have no `institution_id` and reach a tenant only through a parent FK.
+Until this lands, RLS can protect only 22 of 65 tables.
+
+- [ ] `programs` — add `institution_id`, backfill from `departments`, NOT NULL, composite index
+- [ ] `sections` — add `institution_id`, backfill via `programs → departments`
+- [ ] `enrollments` — add `institution_id`, backfill via `student → section`
+- [ ] `student_profiles` — add `institution_id`, backfill via `users`
+- [ ] `faculty_profiles` — add `institution_id`, backfill via `users`
+- [ ] `attendance_records` — add `institution_id`, backfill via `attendance_sessions`
+- [ ] `attendance_summary` / `attendance_summary_staging` — add `institution_id`
+- [ ] `timetable_slots` — add `institution_id` and `academic_year` / `semester`
+- [ ] `board_profiles` / `board_heartbeats` / `board_update_logs` — add `institution_id`
+- [ ] `configs` / `feature_flags` / `devices` — make tenant-scoped
+- [ ] `bus_devices`, `bus_trips`, `bus_boardings`, `bus_positions`, `bus_tap_events` — add
+      `institution_id` before transport is sold to a second school
+- [ ] Add composite indexes `(institution_id, <lookup key>)` on every tenant-scoped table
+
+**Acceptance:** every row has a non-NULL `institution_id`; no cross-tenant FK path; a query for
+tenant A cannot return tenant B rows even without RLS.
+
+### 2. Entitlements as data
+
+- [ ] Create `institution_modules (institution_id, module_code, enabled_at, disabled_at)`
+- [ ] Add the module registry in code (`attendance_core`, `smartboard`, `admin_console`,
+      `notifications`, `transport`, `campus_perimeter`)
+- [ ] Enforce `requires` dependencies at activation time
+- [ ] Seed MRCET with only the modules it currently uses
+- [ ] Add router-level `require_module()` guard; return `403 MODULE_NOT_ENABLED`
+
+### 3. Tenant-scoped settings
+
+- [ ] Move branding/contact/address/logo out of the single global `configs.settings` row
+- [ ] Add tenant settings (timezone, locale, attendance radius, session timeout, thresholds)
+- [ ] Make `feature_flags` per tenant; keep platform defaults as fallback
+- [ ] Delete `institutions.domain` once all callers read `institution_domains`
+
+### 4. Academic calendar and terms
+
+- [ ] Create `academic_terms (institution_id, academic_year, semester, starts_on, ends_on)`
+- [ ] Link `sections`, `enrollments`, `attendance_sessions`, `faculty_allocations` to a term ID
+- [ ] Fix `faculty_allocations.semester` (integer `1`) vs `sections.semester` (text `I-Sem`)
+- [ ] Add `sections.year_of_study` instead of relying on the section-name digit
+- [ ] Seed `institution_holidays` from the real 2026-27 MRCET calendar
+
+---
+
+## P1 — RLS and runtime role
+
+- [ ] Rewrite migration `0037` policies: replace boolean gates on unset
+      `app.current_user_role` with real `institution_id = current_setting('app.institution_id')`
+- [ ] Enable `FORCE ROW LEVEL SECURITY` on every tenant table
+- [ ] Switch the API runtime role from `intelliattend_owner` to `intelliattend_app`
+- [ ] Test: app role sees exactly MRCET rows; cannot `CREATE` / `ALTER`; cross-tenant read → 0 rows
+- [ ] Add an RLS regression test to CI
+
+**Blocker:** with `intelliattend_app` today, 29 tables return 0 rows because the 0037 policies
+gate on an unset setting. Owner access hides this. Hazard 17.
+
+---
+
+## P1 — Production cut-over
+
+Do not start without a deploy window and approval.
+
+- [ ] Stop the API container
+- [ ] Rename production DB `intelliattend_school` → `intelliattend_prod`
+- [ ] Drop the stray empty `intelliattend` database
+- [ ] Rename production role `intelliattend` → `intelliattend_owner`
+- [ ] Create `intelliattend_app` / `readonly` / `backup` with the same grants as local
+- [ ] Update `.env` / compose to the new DB and role names
+- [ ] Run `backend/scripts/consolidate_tenant.py --execute --allow-non-dev` in the window
+- [ ] Run `backend/scripts/repair_academic_metadata.py --execute --allow-non-dev`
+- [ ] `alembic upgrade head` as owner; verify one institution and 1,045 live students
+- [ ] Restart and check `/api/v1/health/db` + a board heartbeat
+
+---
+
+## P2 — Identity and naming cleanups
+
+- [ ] Migrate `institutions.id` from `mrcet` to an opaque immutable ID (ULID/UUID) with a
+      mapping table; keep `slug` for DNS and `name` for display
+- [ ] Delete `SERVER_PUBLIC_URL`; keep only `PUBLIC_BASE_URL`
+- [ ] Delete `spatial-auth-backend` / `titan-*` names; use `intelliattend-api` only
+- [ ] Replace the `Caddyfile` single-vhost with wildcard TLS + tenant-domain lookup
+- [ ] Remove `mrcet_001` fallbacks in `admin_config.py` and stale seeds in
+      `seed_r22_curriculum.py`
+- [ ] Delete the owner-only runtime connection string from local `.env` after Phase 3
+
+---
+
+## Needs real source data (cannot be invented)
+
+- [ ] 2026-27 MRCET holiday calendar → `institution_holidays` (currently 0 rows)
+- [ ] Coordinates for 11 of 20 rooms (all rooms have capacity 60, but sections run 64–72)
+- [ ] DOB, gender, personal email and parent details for 708 of 1,045 live students
+- [ ] Correct capacity / section size decision (capacity 60 vs 72 students in 4A)
+- [ ] Real reason for 10 timetable slots that do not match the period grid
+- [ ] `notification_preferences` and `whatsapp_group_mappings` defaults (currently 0 rows)
+- [ ] Decide whether `attendance_audit`, `attendance_decisions`, `audit_logs` and
+      `security_events` should be populated, or are intentionally unused
+
+---
+
+## Open decisions (`MULTITENANCY.md` §10)
+
+- [ ] Board-only provisioning flow
+- [ ] Admin-only attendance capture
+- [ ] Commercial model / per-module pricing
+- [ ] Design partner / tenant #2
+- [ ] Transport timing
+- [ ] Does `mrcet` stay pooled or become `dedicated`?
+- [ ] Vanity domains sold individually or bundled
+
+---
+
+## Guardrails
+
+- Never push directly to `school-main`; work goes `feature/*` → PR → `school-dev` → PR → `school-main`.
+- Never call `delete_board(..., purge_firebase=True)` for cleanup — it bricks the device.
+- Run Alembic against the local dev DB first; production is a deliberate manual step.
+- These 6 commits are local and unpushed; confirm before opening a PR.
