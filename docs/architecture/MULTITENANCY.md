@@ -702,3 +702,32 @@ Also verified, and the reason the runtime role is still the owner: with the app 
 returned zero rows (`slot_definitions`, `sections`, `enrollments`, `attendance_sessions`, …).
 `slot_definitions` is empty for the app role and has 8 rows for the owner. This is hazard 17, not a
 data-loss event — `pg_stat_user_tables` confirms 8 live tuples throughout.
+
+### B.7 Tenant consolidation (applied locally 2026-11-08)
+
+The MRCET pilot was split across two institution rows. `mrcet` held the departments, programs,
+sections, rooms, boards and the 4th-year cohort; `mrcet_001` held the 2nd/3rd-year cohorts plus
+every attendance session. Neither was a complete tenant: 52,037 attendance records had a `mrcet`
+student attached to a session whose faculty belonged to `mrcet_001`.
+
+`backend/scripts/consolidate_tenant.py` performs the merge and is a dry run unless `--execute` is
+passed. It reassigns every tenant-scoped row, derives `attendance_sessions`, `board_configs` and
+`users` rows that had no tenant, deletes the inert test tenants, and aborts unless these invariants
+hold: exactly one institution, no NULL or foreign `institution_id`, no attendance record whose
+student and session disagree, and no student attached to another tenant's section.
+
+```bash
+DATABASE_URL=postgresql://intelliattend_owner:<pw>@localhost:5432/intelliattend_dev \
+  python -m scripts.consolidate_tenant \
+    --source mrcet_001 --target mrcet \
+    --delete-test-tenants \
+    --target-name "Malla Reddy College of Engineering & Technology" \
+    --execute
+```
+
+The script refuses a non-development database unless `--allow-non-dev` is passed.
+
+Applied result on `intelliattend_dev`: one institution (`mrcet`, code `MRCET`, domain
+`mrcet.ac.in`), 2,679 users all in `mrcet`, **1,045 live students** (2nd 349 / 3rd 349 / 4th 347),
+0 cross-tenant records, 21 test tenants removed, 0 rows with a NULL tenant. The 1,140 soft-deleted
+students from the other eight departments were kept as soft-deleted rows, not purged.
