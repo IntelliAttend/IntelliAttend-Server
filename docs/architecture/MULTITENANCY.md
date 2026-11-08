@@ -44,6 +44,8 @@ Eight client apps, one deployable, one database:
 ```
 
 Identity comes from Firebase custom claims (`tenant_id`, `role`) — see §6 for the full request path.
+The web console for the `mrcet` tenant lives at **`mrcet.intelliattend.app`** and resolves to that
+tenant by hostname; every non-browser client uses `api.intelliattend.app` (§8).
 
 Tenants are rows, not deployments. A school that demands physical separation gets its own database
 and nothing in the application changes (D1).
@@ -52,8 +54,8 @@ and nothing in the application changes (D1).
 
 ## 0. How to use this
 
-- **New endpoint?** It must be classified in the route manifest (see §8) and satisfy §3.
-- **New tenant-owned table?** It must carry `institution_id` unless §3 I2 says otherwise.
+- **New endpoint?** It must be classified in the route manifest (see §7) and satisfy §3.
+- **New tenant-owned table?** It must carry `institution_id` unless §3.2 lists it as an exception.
 - **New "a school wants it different"?** It resolves to a module add-on, a typed config key, or a
   role — never a code branch (D4).
 - **Reviewing a PR?** §3 is the checklist.
@@ -98,14 +100,14 @@ database — it assumes *a* database with one tenant. Build this column in Phase
 dedicated path only when a customer pays for it.
 
 ```
-  admin.{school}.domain ───┐
-                           ├──▶ FastAPI (one deployable, modular monolith)
-  api.intelliattend.app ───┘         │
-                                     ├──▶ PostgreSQL (pooled, one schema)
-                                     │       └── escape hatch:
-                                     │           isolation_mode = 'dedicated'
-                                     │           → own database, same code
-                                     └──▶ Redis (t:{tenant}:* keys and rooms)
+  mrcet.intelliattend.app ───┐
+                             ├──▶ FastAPI (one deployable, modular monolith)
+  api.intelliattend.app ─────┘         │
+                                       ├──▶ PostgreSQL (pooled, one schema)
+                                       │       └── escape hatch:
+                                       │           isolation_mode = 'dedicated'
+                                       │           → own database, same code
+                                       └──▶ Redis (t:{tenant}:* keys and rooms)
 ```
 
 **Consequence to internalise:** in the pool model the application layer is the security boundary.
@@ -157,19 +159,37 @@ without an archaeology project. No microservices now.
 | Tenant suspended / archived | `403 TENANT_SUSPENDED` | Clear, actionable, distinct from account state |
 | Token tenant ≠ user tenant | `403 TENANT_MISMATCH` | Fail closed, log as a security event |
 
+### D8 — Addressing: subdomain per tenant for the web, one API host for everything else
+
+- Default web address is `{slug}.intelliattend.app` — e.g. **`mrcet.intelliattend.app`**.
+  `api`, `www`, `app`, `admin`, `staging`, `api-staging`, `status` and `mail` are reserved labels
+  and never tenant slugs.
+- Every non-browser client (mobile apps, SmartBoards, bus units) uses the single
+  `api.intelliattend.app` host. Physical devices must never depend on a per-tenant DNS name.
+- **A hostname may *look up* a tenant before login; only the token may *authorize* one after
+  login.** Host header → `institution_domains` → public branding only; authorization still comes
+  from the `tenant_id` claim (§6).
+- Vanity domains (`attendance.mrcet.ac.in`) are an optional paid add-on: CNAME plus TXT
+  verification, TLS issued on demand.
+- Mobile clients bind a tenant explicitly (school code at first launch), never by inferring it from
+  the email domain — that is the heuristic I4 forbids.
+
+Schemas, edge configuration and onboarding: §8.
+
 ---
 
 ## 3. Invariants
 
 - **I1 — Tenant ownership is explicit.** Every tenant-owned table has `institution_id NOT NULL` and a
-  FK to `institutions`. Tables that intentionally do not are listed in §3.1 with a reason.
+  FK to `institutions`. Tables that intentionally do not are listed in §3.2 with a reason.
 - **I2 — Reads are scoped or declared.** Every `SELECT` over tenant data is tenant-scoped
   automatically, or the handler is explicitly marked `@platform_level`. There is no third state.
 - **I3 — Writes are stamped, never trusted.** `institution_id` is set by the data-access layer from
   the request context. A client-supplied `institution_id` is ignored (and logged) on writes.
 - **I4 — No heuristic tenant resolution.** No inference from email domain, roll number, request
-  host, or "the only tenant in the DB". Tenant comes from the verified token claim, cross-checked
-  against the user row.
+  host, or "the only tenant in the DB". The one permitted host lookup is an exact match against
+  `institution_domains`, and it selects *branding only* — authorization always comes from the
+  verified token claim, cross-checked against the user row (D8).
 - **I5 — `super_admin` is the only cross-tenant role.** Cross-tenant access is audited with actor,
   tenant(s), route, and timestamp. School `admin` is institution-scoped, full stop.
 - **I6 — Module gating happens at registration,** not per-handler, so a new route in a gated module
@@ -390,17 +410,121 @@ guarded by `authorize()` and therefore need an explicit class before Phase 2 can
 
 ---
 
-## 8. Phase plan
+## 8. Addressing and domains
+
+### 8.1 The rule
+
+> A hostname may look up a tenant before login. Only the token may authorize one after login.
+
+A hostname is an explicit, unique mapping in `institution_domains`, not a guess. A user who logs in
+at the wrong school's address gets `403 TENANT_MISMATCH`, never another school's data.
+
+### 8.2 Hostname model
+
+| Purpose | Pattern | Example | Ops cost |
+|---|---|---|---|
+| Admin console (default) | `{slug}.intelliattend.app` | **`mrcet.intelliattend.app`** | zero — wildcard DNS + wildcard TLS |
+| API (all clients) | `api.intelliattend.app` | one host, always | zero |
+| Vanity domain (paid) | whatever the school owns | `attendance.mrcet.ac.in` | on-demand TLS + verification |
+| Mobile / boards / bus units | `api.intelliattend.app` | fixed | zero |
+
+Reserved labels, never usable as slugs: `api`, `www`, `app`, `admin`, `staging`, `api-staging`,
+`status`, `mail`.
+
+### 8.3 Per client surface
+
+| Client | Finds its tenant by | Why |
+|---|---|---|
+| AdminPanel (web) | hostname → `GET /api/v1/tenant/resolve`, then login | branded URL; the browser has a host |
+| Faculty / Student / Parent / Watchman | explicit school code at first launch, remembered | mobile apps have no useful host; no email-domain inference (I4) |
+| SmartBoard | provisioning: `board_profiles` row + Firebase account | a board on a school LAN must not depend on DNS or renew certificates |
+| BusUnit | device credential scoped to `institution_id` | same reason |
+
+**Never give boards or bus devices per-tenant hostnames.** School networks have flaky DNS and the
+devices cannot repair themselves; one stable API host is the only workable option.
+
+### 8.4 Resolution flow (admin web)
+
+```
+Browser: mrcet.intelliattend.app
+   |
+   v
+GET /api/v1/tenant/resolve        (public, no PII, rate-limited)
+   |  Host header -> institution_domains -> tenant
+   v
+{ tenant_id, name, logo, modules, timezone }     <- branding only
+   |
+   v
+Firebase login  ->  token with tenant_id claim
+   |
+   v
+API: claim.tenant_id == user.institution_id ?    <- authorization
+```
+
+### 8.5 Schema
+
+```sql
+ALTER TABLE institutions
+  ADD COLUMN slug VARCHAR(40) NOT NULL UNIQUE;
+
+CREATE TABLE institution_domains (
+  id             TEXT PRIMARY KEY,
+  institution_id TEXT NOT NULL REFERENCES institutions(id) ON DELETE CASCADE,
+  domain         TEXT NOT NULL UNIQUE,           -- lowercase, no scheme, no port
+  is_primary     BOOLEAN NOT NULL DEFAULT FALSE,
+  verified_at    TIMESTAMPTZ NULL,
+  tls_status     TEXT NOT NULL DEFAULT 'pending', -- pending | issued | failed
+  created_at     TIMESTAMPTZ NOT NULL
+);
+```
+
+The default `{slug}.intelliattend.app` row is written automatically at tenant creation; vanity
+domains are inserted as `unverified` until the TXT check passes.
+
+### 8.6 Edge configuration (Caddy)
+
+- One wildcard site for `*.intelliattend.app` — a single certificate covers every future school.
+- `on_demand_tls` with an `ask` endpoint backed by `institution_domains`, so a vanity domain only
+  receives a certificate after TXT verification.
+- CORS must move from the static `CORS_ORIGINS` list to an origin regex covering
+  `https://*.intelliattend.app` plus verified vanity domains. The static list breaks at school #2.
+
+### 8.7 Links
+
+OTP, password-reset and notification links are generated against the tenant's primary domain, not
+`PUBLIC_BASE_URL`. `PUBLIC_BASE_URL` remains the canonical API host only.
+
+### 8.8 Onboarding
+
+```
+super-admin creates tenant -> slug issued -> nothing to do      (wildcard covers it)
+
+tenant buys vanity domain  -> school adds CNAME -> we verify TXT
+                           -> tls_status = issued (on demand)
+```
+
+### 8.9 Gotchas
+
+1. **Wildcard TLS requires DNS-01.** HTTP-01 cannot issue `*.intelliattend.app`; configure a DNS
+   provider plugin (Cloudflare is already the planned DNS for staging).
+2. **Email deliverability becomes per-school.** Start with a platform sender and tenant-branded
+   links; plan per-tenant SPF/DKIM as a `notifications` module config key (D4).
+3. **The Host header is client-controlled.** `/tenant/resolve` must exact-match the domains table
+   and return branding only — no user data and no authorization decision.
+
+---
+
+## 9. Phase plan
 
 | Phase | Work | Exit criteria |
 |---|---|---|
 | **0 — Contract** | This document; route inventory; manifest skeleton | Reviewed and merged |
-| **1 — Foundation** | Schema completion (23 parent-FK models reviewed, 5 transport tables fixed); `institution_id NOT NULL`; composite indexes; backfill `mrcet`; delete all heuristic tenant resolution; `institutions` becomes real (slug, timezone, isolation_mode, status) | Single-tenant production behaviour unchanged; `mrcet` is a proper tenant |
+| **1 — Foundation** | Schema completion (23 parent-FK models reviewed, 5 transport tables fixed); `institution_id NOT NULL`; composite indexes; backfill `mrcet`; delete all heuristic tenant resolution; `institutions` becomes real (slug, timezone, isolation_mode, status); `institution_domains` seeded with the default `{slug}.intelliattend.app` | Single-tenant production behaviour unchanged; `mrcet` is a proper tenant and resolves at `mrcet.intelliattend.app` |
 | **2 — Enforcement** | `TenantRepository` / tenant context; fail-closed default; route manifest; Firebase claims; delete email/roll fallbacks | Cross-tenant test suite green; every route classified |
 | **3 — Backstop** | `app_rw` non-owner role; `FORCE ROW LEVEL SECURITY`; `SET LOCAL` per transaction; `WITH CHECK`; staging soak | Deliberate leak test blocked by the database |
 | **4 — Infra** | Redis prefixes; WS room tenancy; per-tenant jobs with failure isolation; tenant timezone | Two tenants run side-by-side with no cross-talk |
 | **5 — Entitlements** | Module manifest, `institution_modules`, `require_module`, `/tenant/bootstrap` | A tenant can be onboarded with a strict module subset |
-| **6 — Platform** | Onboarding API, suspend/archive/decommission, quotas, per-tenant credentials | School #2 onboarded through the API only |
+| **6 — Platform** | Onboarding API, suspend/archive/decommission, quotas, per-tenant credentials, domain + TLS onboarding | School #2 onboarded through the API only, resolving at its own address |
 | **7 — Modules** | Transport and perimeter brought to tenant standard | Each add-on module passes the same suite |
 
 ```
@@ -419,15 +543,15 @@ commercially sooner.
 
 ---
 
-## 9. Open decisions
+## 10. Open decisions
 
 1. **Board-only provisioning** — in-product wizard or fully ops-assisted?
 2. **Admin-only attendance capture** — faculty mobile app, or no capture at all?
 3. **Commercial model** — per-module expiry/subscription, or one-time toggles?
-4. **Client addressing** — `{slug}.domain` subdomains or tenant selection at login?
-5. **Design partner** — which school is tenant #2, and what is its real module mix?
-6. **Transport timing** — this quarter or later? It needs its own migration track.
-7. **`mrcet`** — stays tenant #1 in the pool, or becomes `isolation_mode='dedicated'`?
+4. **Design partner** — which school is tenant #2, and what is its real module mix?
+5. **Transport timing** — this quarter or later? It needs its own migration track.
+6. **`mrcet`** — stays tenant #1 in the pool, or becomes `isolation_mode='dedicated'`?
+7. **Vanity domains** — sell them individually, or include them in the Complete bundle?
 
 ---
 
@@ -447,3 +571,10 @@ commercially sooner.
 8. `bus_*` tables have no tenant path and `bus_devices.device_uid` is globally unique. `media_push_sessions` has no tenant path at all — only a bare `created_by` string.
 9. Redis document cache keys (`doc:`, `manifest:`, `timetable:`) are not tenant-scoped.
 10. `institutions.status` is never enforced, so suspension is not real today.
+11. `CORS_ORIGINS` is a static list — it must become an origin regex covering
+    `https://*.intelliattend.app` plus verified vanity domains before school #2.
+12. `PUBLIC_BASE_URL` is a single global value used to build links; it must become the canonical API
+    host, with user-facing links built from the tenant's primary domain (§8.7).
+13. Wildcard TLS for `*.intelliattend.app` requires a DNS-01 solver; HTTP-01 cannot issue it.
+14. `institutions.domain` is nullable and non-unique — it cannot serve as the tenant address; the
+    `slug` + `institution_domains` model in §8.5 replaces it.
