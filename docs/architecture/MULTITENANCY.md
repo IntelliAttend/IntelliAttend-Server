@@ -176,6 +176,24 @@ without an archaeology project. No microservices now.
 
 Schemas, edge configuration and onboarding: §8.
 
+### D9 — Naming: environment in the resource name, humans keep the slug
+
+- **The database is named `intelliattend_<env>`**: `intelliattend_prod`, `intelliattend_staging`,
+  `intelliattend_dev`, `intelliattend_test`. `intelliattend_school` names a tenant, not the
+  platform, and is retired.
+- **Four roles, one job each.** `intelliattend_owner` (schema owner, DDL and Alembic),
+  `intelliattend_app` (runtime, RLS-bound, never the table owner), `intelliattend_readonly` (BI),
+  `intelliattend_backup` (`pg_dump`). The API must never connect as the owner: if it does, `FORCE
+  ROW LEVEL SECURITY` is a self-imposed promise rather than a boundary.
+- **`id` is opaque, `slug` is human, `name` is display.** `institutions.id` is an immutable
+  identifier (ULID or UUID); `slug` is the DNS and support handle (D8); `name` is free text.
+  Human-typed primary keys are how one college ended up with both `mrcet` and `mrcet_001`.
+- **One name per concept.** `PUBLIC_BASE_URL` only — delete `SERVER_PUBLIC_URL`. `intelliattend-api`
+  only — delete `spatial-auth-backend` and `titan-*`. Settings are read from `settings`, never from
+  `os.environ`, so every knob appears in one place.
+
+Privilege matrix, identifier rules and the production cut-over: Appendix B.
+
 ---
 
 ## 3. Invariants
@@ -519,7 +537,7 @@ tenant buys vanity domain  -> school adds CNAME -> we verify TXT
 | Phase | Work | Exit criteria |
 |---|---|---|
 | **0 — Contract** | This document; route inventory; manifest skeleton | Reviewed and merged |
-| **1 — Foundation** | Schema completion (23 parent-FK models reviewed, 5 transport tables fixed); `institution_id NOT NULL`; composite indexes; backfill `mrcet`; delete all heuristic tenant resolution; `institutions` becomes real (slug, timezone, isolation_mode, status); `institution_domains` seeded with the default `{slug}.intelliattend.app` | Single-tenant production behaviour unchanged; `mrcet` is a proper tenant and resolves at `mrcet.intelliattend.app` |
+| **1 — Foundation** | Schema completion (23 parent-FK models reviewed, 5 transport tables fixed); `institution_id NOT NULL`; composite indexes; backfill `mrcet`; delete all heuristic tenant resolution; `institutions` becomes real (slug, timezone, isolation_mode, status); `institution_domains` seeded with the default `{slug}.intelliattend.app`; naming standard applied — `intelliattend_<env>` database and owner/app role split (D9) | Single-tenant production behaviour unchanged; `mrcet` is a proper tenant and resolves at `mrcet.intelliattend.app` |
 | **2 — Enforcement** | `TenantRepository` / tenant context; fail-closed default; route manifest; Firebase claims; delete email/roll fallbacks | Cross-tenant test suite green; every route classified |
 | **3 — Backstop** | `app_rw` non-owner role; `FORCE ROW LEVEL SECURITY`; `SET LOCAL` per transaction; `WITH CHECK`; staging soak | Deliberate leak test blocked by the database |
 | **4 — Infra** | Redis prefixes; WS room tenancy; per-tenant jobs with failure isolation; tenant timezone | Two tenants run side-by-side with no cross-talk |
@@ -578,3 +596,109 @@ commercially sooner.
 13. Wildcard TLS for `*.intelliattend.app` requires a DNS-01 solver; HTTP-01 cannot issue it.
 14. `institutions.domain` is nullable and non-unique — it cannot serve as the tenant address; the
     `slug` + `institution_domains` model in §8.5 replaces it.
+15. A single role owns every table and is also the runtime user, so `FORCE ROW LEVEL SECURITY`
+    cannot be proven. Split owner and app before Phase 3 (D9, Appendix B.2).
+16. The production database is named `intelliattend_school`, and a stray empty `intelliattend`
+    database sits beside it on the same cluster. The name encodes one tenant (D9).
+17. The 29 RLS policies from migration `0037` are **boolean gates**, not tenant filters: they test
+    `current_setting('app.current_user_role', true) <> ''`, and nothing ever sets that variable
+    because the session listener is disabled. A non-owner role therefore sees **zero rows** on all
+    29 tables. Production works only because the runtime role owns the tables and so bypasses RLS.
+    Do not point `DATABASE_URL` at `intelliattend_app` until Phase 3 ships tenant-scoped policies
+    plus per-session `SET LOCAL` (measured 2026-11-08: owner sees 8 slot definitions / 15 sections /
+    10,865 enrollments; `intelliattend_app` sees 0 of each).
+
+---
+
+## Appendix B — Naming standard
+
+### B.1 Databases
+
+| Environment | Database | Owner |
+|---|---|---|
+| Production | `intelliattend_prod` | `intelliattend_owner` |
+| Staging | `intelliattend_staging` | `intelliattend_owner` |
+| Local development | `intelliattend_dev` | `intelliattend_owner` |
+| Automated tests | `intelliattend_test` | `intelliattend_owner` |
+
+Rules: lowercase snake_case, ASCII only, environment always present, one database per environment,
+and no tenant name ever appears in a database name.
+
+The suffix is a safety device, not decoration: a seed or migration script pointed at the wrong host
+fails with `database "intelliattend_dev" does not exist` instead of running against production.
+
+### B.2 Roles
+
+| Role | Used by | Privileges |
+|---|---|---|
+| `intelliattend_owner` | Alembic, migrations, schema changes | owns tables; `CREATE/ALTER/DROP`; never used at runtime |
+| `intelliattend_app` | the API | `SELECT/INSERT/UPDATE/DELETE`; subject to RLS; no DDL; no `BYPASSRLS` |
+| `intelliattend_readonly` | BI and support queries | `SELECT` only |
+| `intelliattend_backup` | `pg_dump` | `SELECT` plus sequence access |
+
+> **The runtime switch to `intelliattend_app` is gated on Phase 3.** The 29 RLS-enabled tables
+> return zero rows to any non-owner while `app.current_user_role` is unset, because migration
+> `0037`'s policies are boolean gates rather than tenant filters (hazard 17). Until Phase 3 ships
+> tenant-scoped policies and per-session `SET LOCAL`, the API connects as the owner.
+
+```ini
+# application (.env) — interim, until Phase 3
+DATABASE_URL=postgresql+asyncpg://intelliattend_owner:<pw>@<host>:5432/intelliattend_<env>
+
+# after Phase 3: the API connects as the non-owner app role
+# DATABASE_URL=postgresql+asyncpg://intelliattend_app:<pw>@<host>:5432/intelliattend_<env>
+```
+
+```bash
+# migrations only (environment variable overrides .env)
+DATABASE_URL=postgresql+asyncpg://intelliattend_owner:<pw>@<host>:5432/intelliattend_<env> \
+  python -m alembic upgrade head
+```
+
+`ALTER DEFAULT PRIVILEGES FOR ROLE intelliattend_owner` grants `intelliattend_app` DML on tables
+created by later migrations, so a new table does not need a manual grant.
+
+### B.3 Identifiers
+
+| Thing | Rule | Example |
+|---|---|---|
+| `institutions.id` | opaque, immutable, never reused | `01JBX…` (ULID) |
+| `institutions.slug` | `^[a-z][a-z0-9-]{2,31}$`, reserved labels excluded (D8) | `mrcet` |
+| `institutions.name` | free text, display only | `Malla Reddy College of Engineering & Technology` |
+| table names | plural snake_case | `attendance_sessions` |
+| column names | singular snake_case | `institution_id` |
+| Redis keys | `t:{institution_id}:{domain}:{key}` | `t:01JBX…:session:abc` |
+| dump files | `intelliattend_{env}_{YYYYMMDD_HHMMSS}.dump` | `intelliattend_prod_20261108_031243.dump` |
+
+### B.4 Configuration variables
+
+One name per concept: `DATABASE_URL`, `REDIS_URL`, `PUBLIC_BASE_URL`, `CORS_ORIGINS`. No
+`os.environ` reads outside `app/core/config.py`, and no second name for an existing setting.
+
+### B.5 Production cut-over (one deploy window, about a minute)
+
+```sql
+-- API container stopped, no active connections
+ALTER DATABASE intelliattend_school RENAME TO intelliattend_prod;
+DROP DATABASE intelliattend;                              -- empty leftover
+ALTER ROLE intelliattend RENAME TO intelliattend_owner;   -- ownership follows the OID
+ALTER ROLE intelliattend_owner NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION;
+```
+
+Then create `intelliattend_app`, `_readonly` and `_backup`, grant per B.2, keep `DATABASE_URL` on
+`intelliattend_owner` for now, restart, and confirm `GET /api/v1/health/db` reports
+`{"database":"intelliattend_prod","user":"intelliattend_owner"}`. A rename is a catalog change; the
+173 MB of data is not rewritten. Flipping the runtime user to `intelliattend_app` is a Phase 3
+change, not part of the rename (hazard 17).
+
+### B.6 Local state already applied (2026-11-08)
+
+Database `intelliattend_dev`, owned by `intelliattend_owner`; all four roles exist with the
+privileges in B.2. The API currently connects as `intelliattend_owner` and Alembic runs as the
+owner at revision `0042`. Verified: `intelliattend_app` cannot create or alter tables, and
+`intelliattend_readonly` cannot write.
+
+Also verified, and the reason the runtime role is still the owner: with the app role, 29 tables
+returned zero rows (`slot_definitions`, `sections`, `enrollments`, `attendance_sessions`, …).
+`slot_definitions` is empty for the app role and has 8 rows for the owner. This is hazard 17, not a
+data-loss event — `pg_stat_user_tables` confirms 8 live tuples throughout.
