@@ -81,8 +81,15 @@ jobs:
               cd /opt/intelliattend-staging
               git remote set-url origin https://github.com/IntelliAttend/IntelliAttend-Server.git 2>/dev/null || true
             fi
-            cd /opt/intelliattend-staging
-            git --git-dir=/opt/intelliattend-staging --work-tree=/opt/intelliattend-staging checkout -B deploy-staging deploy-staging 2>/dev/null || git checkout deploy-staging
+            # Bare repo at /opt/intelliattend-staging (push target); the working
+            # files live in a linked worktree so checkout never collides with
+            # the bare repo's own directory.
+            if [ ! -d /opt/intelliattend-staging-work ]; then
+              git -C /opt/intelliattend-staging worktree add -f /opt/intelliattend-staging-work deploy-staging
+            else
+              git -C /opt/intelliattend-staging-work checkout -B deploy-staging deploy-staging
+            fi
+            cd /opt/intelliattend-staging-work
             # Staging env file is separate from production's .env
             if [ ! -f backend/.env.staging ]; then
               echo "ERROR: backend/.env.staging missing on host. Create it with STAGING_DATABASE_URL and non-prod credentials."
@@ -105,7 +112,7 @@ jobs:
         run: |
           ssh $SSH_OPTS ${{ secrets.DO_USER }}@${{ secrets.DO_HOST }} << 'BUILD'
             set -e
-            cd /opt/intelliattend-staging
+            cd /opt/intelliattend-staging-work
             export COMPOSE_PROJECT_NAME=intelliattend-staging
             export COMPOSE_FILE=docker-compose.staging.yml
             # The heredoc is quoted ('BUILD'), so workflow-level env does NOT
@@ -134,7 +141,7 @@ jobs:
         run: |
           ssh $SSH_OPTS ${{ secrets.DO_USER }}@${{ secrets.DO_HOST }} << 'SEED'
             set -e
-            cd /opt/intelliattend-staging
+            cd /opt/intelliattend-staging-work
             export COMPOSE_PROJECT_NAME=intelliattend-staging
             bash scripts/staging_seed.sh
           SEED
