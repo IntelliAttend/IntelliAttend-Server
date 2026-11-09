@@ -1,7 +1,7 @@
 # Architecture context — read this first
 
 **Branch:** `feature/multitenancy-foundation`
-**Status:** draft for review · **Last updated:** 2026-11-08
+**Status:** choke point + schema completion landed (unpushed) · **Last updated:** 2026-11-09
 **Scope:** design and local changes only. Production is untouched until the cut-over in
 [`MULTITENANCY.md`](./MULTITENANCY.md) Appendix B.5.
 
@@ -137,7 +137,7 @@ payload carries `tenant_id`, `term_id` and `timetable_version` so stale data can
 
 ---
 
-## 6. Current state (2026-11-08)
+## 6. Current state (2026-11-09)
 
 Done on this branch:
 
@@ -146,24 +146,76 @@ Done on this branch:
 - `institutions.slug / timezone / isolation_mode`, `institution_domains`
 - deterministic academic metadata repair
 - transport branch merged so `alembic upgrade head` has one target
-- commercial catalog in code: three plans, twelve modules, two of them reserved
+- commercial catalog in code: three plans, twelve modules, two reserved
   (`app.core.tenancy.entitlements`). `institution_modules` stores activation only.
-  Routes are not gated yet — the request context that would enforce it does not exist
+- **Enforcement choke point (committed):** `TenantContext` + `TenantRepository`
+  + route manifest live in `app/core/tenancy/`. Both auth paths
+  (`authorization.authorize()`, `api/deps.get_authenticated_user()`) resolve and
+  fail closed (D7). Heuristics deleted: email-domain guess, roll-number fallback,
+  `DEFAULT_INSTITUTION`, `mrcet_001` fallback. `tests/tenancy/` proves it (28 tests).
+- **Schema completion (committed):** migration `0047` adds `institution_id` + FK +
+  index to 28 tables (core academic chain, `bus_*` ×5, `media_push_sessions`,
+  syllabus ×6, board ×4). Backfill verified: **zero NULLs** on the local DB
+  (`scripts/validate_tenant_scope.py`). Columns are nullable by design until 0048.
 
-Open, in order:
+Still open, in order:
 
-1. confirm the MRCET assumptions (`INSTITUTION_MODEL.md` §12)
-2. terms + calendar + tenant timezone (Phase 1)
-3. period grids scoped by department (Phase 2)
-4. versioned timetable + offerings + groups (Phases 3–4)
-5. context API + client contract (Phase 5)
-6. wire `require_module` once request context exists; capabilities and typed settings (Phase 6)
-7. tenant-scope the 42 tables + RLS (I1)
-8. production cut-over
+1. confirm the MRCET assumptions (`INSTITUTION_MODEL.md` §12) — shape decisions
+   that must land before Phase 1–3 tables are modelled
+2. **0048 NOT NULL sweep** — after bus auto-provision / board heartbeats stamp
+   their tenant through device-context paths; plus composite indexes on hot paths
+3. terms + calendar + tenant timezone (Phase 1)
+4. period grids scoped by department (Phase 2)
+5. versioned timetable + offerings + groups (Phases 3–4)
+6. context API + client contract (Phase 5): `tenant/bootstrap`, `me/context`,
+   `me/schedule`, `boards/{id}/context`
+7. wire `require_module` at `include_router` (I6) + capabilities + typed settings (Phase 6)
+8. RLS backstop (I1 Phase 3) — rewrite `0037` policies, FORCE, switch to `intelliattend_app`
+9. production cut-over
 
 ---
 
-## 7. How to work here
+## 7. Business needs this foundation must serve
+
+The architecture exists to make these decisions once, cleanly, so every
+future tenant and add-on is configuration — never a fork:
+
+- **Three sellable tiers, defined once:** Campus Core (`attendance_core` +
+  `admin_console`), Smart Campus (+ `smartboard` + `media_push`), Campus
+  Enterprise (every shipping module). A plan expands into module codes once, at
+  activation; routers never branch on plan names. À la carte is allowed when
+  `requires` is satisfied — e.g. `transport` stands alone for a fleet-only sale.
+- **SmartBoard is a dependency, not a product:** a board cannot render without
+  sections, a period grid, and faculty allocations. `smartboard` therefore
+  `requires attendance_core`. Schools without boards get Campus Core; the same
+  Core gets boards with one module activation.
+- **Examinations is a reserved slot** (`examinations`, requires Core). The
+  exam calendar, seating, and exam-day screen have no routes yet, so the module
+  is recorded as *deferred* — never sold as live. It ships into the reserved
+  slot without touching core.
+- **Watchman / perimeter (`campus_perimeter`)** is the next reserved slot:
+  a Watchman client, placement, and crowd control, gated the same way. No
+  routes yet; the slot, dependency (`attendance_core`), and plan membership
+  are already in the catalog.
+- **Transport is independent** (`requires` nothing): bus pairing, trips,
+  boardings, positions — valid for a customer with no academic graph. Its
+  `bus_*` tables now carry `institution_id` (0047), so a second school can be
+  onboarded without a schema change.
+- **Timetable shape is variation, not a module.** Period count, Saturday
+  working, exam-week grids, and per-department grids are typed settings
+  resolved down the scope chain (institution → campus → department →
+  program → section). Selling "timetable customization" would fork the engine.
+- **One engine for school and college.** K-12 is a curriculum where every item
+  is `cohort_auto`; higher-ed adds `student_choice` electives, credit-based
+  progression, and per-offering attendance. Same tables, same resolver, same
+  projections — only configuration differs.
+- **No data loss on entitlement change.** Disabling a module hides its routes;
+  it never deletes its tables. Turning it back on restores the same rows.
+  Tenant decommission is a separate, explicit operation.
+
+---
+
+## 8. How to work here
 
 ```bash
 # local stack
@@ -174,10 +226,49 @@ cd backend && ../.venv/bin/python -m uvicorn main:app --port 8014
 # checks
 cd backend && ../.venv/bin/python -m scripts.repair_academic_metadata        # dry run
 cd backend && ../.venv/bin/python -m scripts.inventory_routes                # route inventory
+cd backend && ../.venv/bin/python -m scripts.validate_tenant_scope          # NULL / cross-tenant gate
+cd backend && ../.venv/bin/python -m pytest tests/tenancy -q                # choke point + catalog + manifest
 ```
 
 - Local DB: `intelliattend_dev` (`intelliattend_owner` / `intelliattend_owner_dev`).
 - Snapshots: `~/Dev/IntelliAttend-local-db/*.dump`.
-- Alembic: always local first; one head (`0045_merge_heads`).
+- Alembic: always local first; single head (`0047_tenant_scope_core`).
+- New tenant table? It must carry `institution_id` from day one; then stamp it
+  at the creation site (`stamp_if_context` for request paths, explicit tenant
+  for device paths). New route? It is `TENANT` by default — confirm in the manifest.
 - Untracked user files (`backend/app/core/exceptions.py`, `backend/app/middleware.py`,
   `docs/API_contract.md`, `docs/runbooks/`) are not ours; leave them alone.
+
+---
+
+## 9. Open needs & decisions
+
+These are blocking or shaping items, not trivia. Track them here so they
+survive context changes:
+
+- **MRCET assumptions (need from the customer):** campuses, shifts,
+  departmental grids, lab/elective usage, timetable ownership, section
+  stability, 2026-27 term + holiday calendar (see `INSTITUTION_MODEL.md` §12).
+  Answers 1–6 shape the Phase 1–3 tables; answer 7 unblocks calendar-aware
+  attendance.
+- **0048 NOT NULL:** requires device-context stamping to exist first —
+  bus auto-provision needs a paired `institution_id`, board heartbeats already
+  derive it from the board user row. Do not flip rentable `NOT NULL` before then.
+- **RLS (Phase 3):** rewrite `0037` boolean gates → tenant filters + `SET LOCAL`,
+  prove with a deliberate leak test, *then* switch the runtime to
+  `intelliattend_app`. Hazard 17 in `MULTITENANCY.md` explains why the order
+  matters. RLS is the net; the application layer is the boundary.
+- **Claims issuance:** `tenant_id` custom claims must be issued for every
+  Firebase user, at which point claim-absent stops being advisory. Today it
+  logs a warning and binds to the user row.
+- **Tenant settings (TODO §3):** `configs` / `feature_flags` are still global
+  single-row tables. Move branding/contact/thresholds into typed
+  `institution_settings` before a second tenant — never a per-school env var.
+- **Tenant #2:** onboard only when the exit checks pass — cross-tenant suite
+  green, every scoped row tenant-covered, RLS leak test blocked, context API
+  resolving a fresh tenant's faculty/student/board. That is the industry-standard
+  gate; there is no shortcut through it.
+- **Pre-existing failures (do not chase):**
+  `tests/test_registration_flow_simulation.py` — migrations use the Postgres-only
+  `~` operator (`slug` check) which fails on SQLite at table creation. Fails on
+  the clean baseline too; unrelated to tenancy work.
