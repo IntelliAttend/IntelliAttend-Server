@@ -50,6 +50,12 @@ class SetModuleRequest(BaseModel):
     module_code: str
     enabled: bool
     plan_code: str | None = None
+    with_dependencies: bool = False
+
+
+class UpdateProfileRequest(BaseModel):
+    name: str | None = None
+    timezone: str | None = None
 
 
 class SetStatusRequest(BaseModel):

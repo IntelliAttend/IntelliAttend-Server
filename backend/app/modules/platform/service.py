@@ -353,8 +353,12 @@ async def create_institution(session: Any, *, name: str, slug: str, timezone: st
 
 
 @platform_level
-async def set_module(session: Any, *, institution_id: str, module_code: str, enabled: bool, plan_code: str | None, actor_id: str, actor_email: str | None) -> dict[str, Any]:
-    """Activate/deactivate. Enabling validates `requires`; disabling never deletes rows."""
+async def set_module(session: Any, *, institution_id: str, module_code: str, enabled: bool, plan_code: str | None = None, with_dependencies: bool = False, actor_id: str, actor_email: str | None) -> dict[str, Any]:
+    """Activate/deactivate. Enabling validates `requires`; disabling never deletes rows.
+
+    with_dependencies: when a module is enabled, also enable its full
+    `requires` chain in the same write (the "add all prerequisites" button).
+    """
     from app.core.tenancy.errors import TenancyError
 
     inst = await session.get(Institution, institution_id)
@@ -367,10 +371,42 @@ async def set_module(session: Any, *, institution_id: str, module_code: str, ena
             if m
         }
         wanted = set(current) | {module_code}
+        chain: list[str] = []
+        if with_dependencies:
+            pending = [module_code]
+            while pending:
+                code = pending.pop()
+                requires = list(CATALOG[parse_module(code)].requires)
+                for dep in requires:
+                    if dep.value not in wanted:
+                        wanted.add(dep.value)
+                        chain.append(dep.value)
+                        pending.append(dep.value)
         try:
             validate_activation({parse_module(c) for c in wanted})
         except TenancyError as exc:
             raise HTTPException(status_code=400, detail={"error_code": exc.code, "message": str(exc)}) from None
+        now = datetime.now(UTC)
+        for code in [module_code, *chain]:
+            existing = await session.get(InstitutionModule, (institution_id, code))
+            if existing is None:
+                session.add(
+                    InstitutionModule(
+                        institution_id=institution_id, module_code=code, enabled=True,
+                        plan_code=plan_code, activated_at=now,
+                    )
+                )
+            else:
+                existing.enabled = True
+                existing.disabled_at = None
+                if plan_code:
+                    existing.plan_code = plan_code
+        await record_audit(
+            session, actor_id=actor_id, actor_email=actor_email, institution_id=institution_id,
+            action="MODULE_ACTIVATED", detail={"module": module_code, "with_dependencies": chain},
+        )
+        await session.commit()
+        return {"institution_id": institution_id, "module_code": module_code, "enabled": True, "activated_chain": chain}
     row = await session.get(InstitutionModule, (institution_id, module_code))
     now = datetime.now(UTC)
     if row is None:
@@ -454,6 +490,28 @@ async def list_support(session: Any, *, limit: int = 20) -> list[dict[str, Any]]
         {"id": r.id, "actor": r.actor_email or r.actor_id, "tenant": r.institution_id, "action": r.action, "detail": r.detail, "at": r.created_at.isoformat() if r.created_at else None}
         for r in rows
     ]
+
+
+@platform_level
+async def update_profile(session: Any, *, institution_id: str, name: str | None, timezone: str | None, actor_id: str, actor_email: str | None) -> dict[str, Any]:
+    """Edit tenant identity fields (name, timezone). Audited."""
+    inst = await session.get(Institution, institution_id)
+    if inst is None:
+        raise HTTPException(status_code=404, detail={"error_code": "NOT_FOUND"})
+    changed: dict[str, Any] = {}
+    if name is not None:
+        inst.name = name
+        changed["name"] = name
+    if timezone is not None:
+        inst.timezone = timezone
+        changed["timezone"] = timezone
+    inst.updated_at = datetime.now(UTC)
+    await record_audit(
+        session, actor_id=actor_id, actor_email=actor_email, institution_id=institution_id,
+        action="TENANT_PROFILE", detail=changed,
+    )
+    await session.commit()
+    return {"id": institution_id, "name": inst.name, "timezone": inst.timezone}
 
 
 @platform_level

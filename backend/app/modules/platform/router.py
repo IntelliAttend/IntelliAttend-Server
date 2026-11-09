@@ -10,6 +10,7 @@ from app.modules.platform.schemas import (
     SetCapabilityRequest,
     SetModuleRequest,
     SetStatusRequest,
+    UpdateProfileRequest,
 )
 
 router = APIRouter(tags=["Platform"])
@@ -88,7 +89,20 @@ async def set_module(institution_id: str, body: SetModuleRequest, ctx: AuthConte
     async with factory() as session:
         return await service.set_module(
             session, institution_id=institution_id, module_code=body.module_code,
-            enabled=body.enabled, plan_code=body.plan_code, actor_id=actor_id, actor_email=actor_email,
+            enabled=body.enabled, plan_code=body.plan_code, with_dependencies=body.with_dependencies,
+            actor_id=actor_id, actor_email=actor_email,
+        )
+
+
+@router.post("/api/v1/platform/institutions/{institution_id}/profile")
+async def update_profile(institution_id: str, body: UpdateProfileRequest, ctx: AuthContext = Depends(authorize())):
+    service.require_super_admin(ctx)
+    actor_id, actor_email = _actor(ctx)
+    factory = get_session_factory()
+    async with factory() as session:
+        return await service.update_profile(
+            session, institution_id=institution_id, name=body.name,
+            timezone=body.timezone, actor_id=actor_id, actor_email=actor_email,
         )
 
 
