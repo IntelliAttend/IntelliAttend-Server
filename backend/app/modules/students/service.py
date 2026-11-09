@@ -205,6 +205,8 @@ class StudentService:
             )
             session.add(user)
 
+            from app.core.tenancy.repository import stamp_if_context
+
             sp = StudentProfile(
                 user_id=user_id,
                 roll_number=roll,
@@ -232,6 +234,7 @@ class StudentService:
                 btech_cgpa=data.get("btech_cgpa"),
                 backlogs_count=data.get("backlogs_count"),
             )
+            stamp_if_context(sp)
             session.add(sp)
             await session.commit()
             logger.info("Created student %s (%s)", user_id, roll)

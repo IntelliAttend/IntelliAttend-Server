@@ -301,6 +301,9 @@ class SyllabusService:
                     created_at=now,
                     updated_at=now,
                 )
+                from app.core.tenancy.repository import stamp_if_context
+
+                stamp_if_context(new_completion)
                 session.add(new_completion)
 
             await session.commit()

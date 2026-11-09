@@ -59,6 +59,16 @@ FastAPI + PostgreSQL backend for **K-12 school attendance** with SmartBoard live
 
 ## Documentation Map
 
+### 🏗️ Platform & Multitenancy
+
+| Doc | Description |
+|-----|-------------|
+| [Context (read first)](architecture/CONTEXT.md) | Entry point: platform model, rules, vocabulary, doc map |
+| [Multitenancy Contract](architecture/MULTITENANCY.md) | Isolation, entitlements, identity, RLS, naming, cut-over |
+| [Institution Model](architecture/INSTITUTION_MODEL.md) | What an institution is; structure/time/delivery/policy, school vs college, context API, invariants |
+| [Route Inventory](architecture/MULTITENANCY_ROUTE_INVENTORY.md) | 288 operations and which are unguarded |
+| [Branch TODO](../TODO.md) | Ordered work and acceptance gates |
+
 ### 🏫 School Domain
 
 | Doc | Description |

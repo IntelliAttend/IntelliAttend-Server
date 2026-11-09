@@ -64,9 +64,31 @@ def get_session_factory():
 
 
 async def get_session() -> AsyncGenerator[AsyncSession, None]:
-    """Dependency: get a database session."""
+    """Dependency: get a database session bound to the request tenant.
+
+    Attaches the TenantContext to session.info and, on PostgreSQL, sets the
+    RLS session variable for this transaction (Phase 3 backstop plumbing —
+    policies themselves land separately and are not switched here).
+    SQLite (tests) skips the SET LOCAL.
+    """
+    from sqlalchemy import text
+
+    from app.core.tenancy.context import get_tenant_context
+
     factory = get_session_factory()
     async with factory() as session:
+        ctx = get_tenant_context()
+        if ctx is not None and ctx.tenant_id:
+            session.info["tenant_id"] = ctx.tenant_id
+            try:
+                bind = session.get_bind()
+                if bind is not None and bind.dialect.name == "postgresql":
+                    await session.execute(
+                        text("SET LOCAL app.current_institution_id = :inst"),
+                        {"inst": ctx.tenant_id},
+                    )
+            except Exception as exc:
+                logger.debug("RLS session var set skipped: %s", exc)
         try:
             yield session
         finally:

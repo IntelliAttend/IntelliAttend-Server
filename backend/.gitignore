@@ -159,3 +159,7 @@ db_exploration_report.json
 # Installer binaries — managed by BoardUpdateService (upload/ci-upload endpoints)
 updates/
 static/smartboard/
+
+# Firebase service account (from dev host, never committed)
+serviceAccountKey.json
+firebase-service-account.json

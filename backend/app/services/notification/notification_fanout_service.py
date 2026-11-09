@@ -196,6 +196,7 @@ class NotificationFanoutService:
                 session.add(
                     StoredNotification(
                         id=str(uuid4()),
+                        institution_id=institution_id,
                         user_id=uid,
                         notification_id=notif_id,
                         type=request.notification_type,

@@ -119,7 +119,7 @@ class TransportService:
                 raise HTTPException(status_code=403, detail="Device disabled")
 
             if device.active_trip_id is None:
-                trip = BusTrip(device_id=device.id)
+                trip = BusTrip(device_id=device.id, institution_id=device.institution_id)
                 session.add(trip)
                 await session.flush()
                 device.active_trip_id = trip.id
@@ -191,7 +191,7 @@ class TransportService:
                 # Bench M1 convenience: login/heartbeat opened the trip, but a
                 # replays-only device may arrive without one. Keep the flow
                 # self-healing instead of 409-friendly-failure.
-                trip = BusTrip(device_id=device.id)
+                trip = BusTrip(device_id=device.id, institution_id=device.institution_id)
                 session.add(trip)
                 await session.flush()
                 trip_id = trip.id

@@ -18,16 +18,14 @@ DAY_NAMES = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday",
 class TimetableService:
     @staticmethod
     async def list_slots() -> list[dict]:
-        from datetime import datetime
-        from zoneinfo import ZoneInfo
-
+        from app.core import time as time_mod
         from app.models.enrollment import TimetableOverride
         from app.services.common.timetable_override_cache import (
             get_cached_overrides,
             set_cached_overrides,
         )
 
-        target_date = datetime.now(ZoneInfo("Asia/Kolkata"))
+        target_date = time_mod.now()
         today = target_date.date()
 
         # Check Redis for cached overrides first
@@ -150,16 +148,14 @@ class TimetableService:
             return cached
 
         # Cache miss — query PostgreSQL
-        from datetime import datetime
-        from zoneinfo import ZoneInfo
-
+        from app.core import time as time_mod
         from app.models.enrollment import TimetableOverride
         from app.services.common.timetable_override_cache import (
             get_cached_overrides,
             set_cached_overrides,
         )
 
-        target_date = datetime.now(ZoneInfo("Asia/Kolkata"))
+        target_date = time_mod.now()
         today = target_date.date()
         overrides = await get_cached_overrides(today)
         if overrides is None:
