@@ -130,3 +130,19 @@ async def close_support(body: CloseSupportRequest, ctx: AuthContext = Depends(au
     factory = get_session_factory()
     async with factory() as session:
         return await service.close_support(session, session_id=body.session_id, actor_id=actor_id, actor_email=actor_email)
+
+
+@router.get("/api/v1/platform/institutions/{institution_id}/users")
+async def institution_users(institution_id: str, limit: int = 100, role: str = "", ctx: AuthContext = Depends(authorize())):
+    service.require_super_admin(ctx)
+    factory = get_session_factory()
+    async with factory() as session:
+        return await service.list_users(session, institution_id=institution_id, limit=limit, role=role)
+
+
+@router.get("/api/v1/platform/support-sessions")
+async def list_support(limit: int = 20, ctx: AuthContext = Depends(authorize())):
+    service.require_super_admin(ctx)
+    factory = get_session_factory()
+    async with factory() as session:
+        return await service.list_support(session, limit=limit)

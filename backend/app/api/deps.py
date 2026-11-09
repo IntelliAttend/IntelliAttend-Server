@@ -51,6 +51,31 @@ async def get_authenticated_user(
                 detail={"message": "Invalid Firebase token: UID missing"},
             )
 
+        # Platform operators resolve from `platform_admins` (no school row).
+        if decoded.get("platform_admin"):
+            from app.core.tenancy.platform_auth import resolve_platform_admin
+
+            admin = await resolve_platform_admin(uid)
+            if admin is None:
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail={"error_code": "PLATFORM_REQUIRED"},
+                )
+            platform_profile = UserProfile(
+                id=admin.id,
+                user_id=admin.id,
+                name=admin.name,
+                email=admin.email,
+                role="super_admin",
+                auth_status=admin.status,
+                section_id=None,
+                institution_id=None,
+                department_id=None,
+            )
+            auth_cache[id_token] = platform_profile
+            request.state.user_id = uid
+            return platform_profile
+
         repo = UserRepository()
         user = await repo.get_user_by_firebase_uid(uid)
 
@@ -199,6 +224,10 @@ async def get_active_user(
                 "Please complete registration.",
             },
         )
+    # Platform operators have no `users` row — their status was already
+    # validated in get_authenticated_user. Never look them up in `users`.
+    if current_user.role == "super_admin" and current_user.institution_id is None:
+        return current_user
     repo = UserRepository()
     user = await repo.get_by_id(current_user.id)
     if user is None or user.deleted_at is not None or not user.is_active:

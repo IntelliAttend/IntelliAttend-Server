@@ -93,6 +93,25 @@ async def dashboard(session: Any) -> dict[str, Any]:
         boards_online, boards_total = 0, 0
 
     recent = (await session.execute(select(PlatformAuditEvent).order_by(PlatformAuditEvent.created_at.desc()).limit(10))).scalars().all()
+
+    # Attention: the super admin's action queue — tenants that need a toggle,
+    # an onboarding step, or a review. Each item names the fix.
+    attention: list[dict[str, Any]] = []
+    try:
+        from app.models.user import User
+
+        for inst in (await session.execute(select(Institution).order_by(Institution.name))).scalars().all():
+            if inst.status != "active":
+                attention.append({"tenant": inst.id, "kind": "status", "text": f"{inst.name} is {inst.status} — review before reactivation"})
+                continue
+            users = int(await session.scalar(select(func.count(User.id)).where(User.institution_id == inst.id)) or 0)
+            if users == 0:
+                attention.append({"tenant": inst.id, "kind": "onboarding", "text": f"{inst.name} has no people yet — import users to finish onboarding"})
+        if boards_total > 0 and boards_online == 0:
+            attention.append({"tenant": None, "kind": "fleet", "text": f"{boards_total} boards deployed, 0 online — check power / network / provisioning"})
+    except Exception:
+        pass
+
     return {
         "live_tenants": live,
         "suspended": suspended,
@@ -100,7 +119,7 @@ async def dashboard(session: Any) -> dict[str, Any]:
         "modules_shipping": shipping,
         "boards_online": boards_online,
         "boards_total": boards_total,
-        "attention": [],
+        "attention": attention,
         "recent_activity": [
             {
                 "id": r.id,
@@ -315,6 +334,43 @@ async def list_audit(session: Any, *, institution_id: str = "", limit: int = 50)
             "id": r.id, "actor": r.actor_email or r.actor_id, "tenant": r.institution_id,
             "action": r.action, "detail": r.detail, "at": r.created_at.isoformat() if r.created_at else None,
         }
+        for r in rows
+    ]
+
+
+@platform_level
+async def list_users(session: Any, *, institution_id: str, limit: int = 100, role: str = "") -> list[dict[str, Any]]:
+    """Read-only roster of ONE tenant, for the operator. Never a workflow UI."""
+    from app.models.user import User
+
+    inst = await session.get(Institution, institution_id)
+    if inst is None:
+        raise HTTPException(status_code=404, detail={"error_code": "NOT_FOUND"})
+    stmt = (
+        select(User.id, User.email, User.name, User.role, User.auth_status)
+        .where(User.institution_id == institution_id)
+        .order_by(User.role, User.email)
+        .limit(limit)
+    )
+    if role:
+        stmt = stmt.where(User.role == role)
+    rows = (await session.execute(stmt)).all()
+    return [{"id": r.id, "email": r.email, "name": r.name, "role": r.role, "status": r.auth_status} for r in rows]
+
+
+@platform_level
+async def list_support(session: Any, *, limit: int = 20) -> list[dict[str, Any]]:
+    """Recent support open/close events from the ledger."""
+    rows = (
+        await session.execute(
+            select(PlatformAuditEvent)
+            .where(PlatformAuditEvent.action.in_(("SUPPORT_OPENED", "SUPPORT_CLOSED")))
+            .order_by(PlatformAuditEvent.created_at.desc())
+            .limit(limit)
+        )
+    ).scalars().all()
+    return [
+        {"id": r.id, "actor": r.actor_email or r.actor_id, "tenant": r.institution_id, "action": r.action, "detail": r.detail, "at": r.created_at.isoformat() if r.created_at else None}
         for r in rows
     ]
 
