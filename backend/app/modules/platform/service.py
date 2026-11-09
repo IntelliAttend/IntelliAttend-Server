@@ -457,6 +457,68 @@ async def list_support(session: Any, *, limit: int = 20) -> list[dict[str, Any]]
 
 
 @platform_level
+async def get_matrix(session: Any, *, institution_id: str, template: str = "departmental") -> dict[str, Any]:
+    """Persona × capability matrix, resolved from the module ceiling + overrides."""
+    from app.core.tenancy.capabilities import PERSONAS, persona_matrix
+    from app.core.tenancy.entitlements import effective_modules
+    from app.models.role_capability import RoleCapability
+
+    inst = await session.get(Institution, institution_id)
+    if inst is None:
+        raise HTTPException(status_code=404, detail={"error_code": "NOT_FOUND"})
+    rows = (await session.execute(select(InstitutionModule.module_code, InstitutionModule.enabled, InstitutionModule.expires_at).where(InstitutionModule.institution_id == institution_id))).all()
+    modules = effective_modules([(c, bool(e), x) for c, e, x in rows], now=datetime.now(UTC))
+    overrides: dict[tuple[str, str], bool] = {
+        (r.persona, r.capability): bool(r.allowed)
+        for r in (await session.execute(select(RoleCapability).where(RoleCapability.institution_id == institution_id))).scalars().all()
+    }
+    return {
+        "institution_id": institution_id,
+        "template": template,
+        "personas": sorted(PERSONAS),
+        "matrix": persona_matrix(template=template, modules=modules, overrides=overrides),
+    }
+
+
+@platform_level
+async def set_capability(
+    session: Any, *, institution_id: str, persona: str, capability: str, allowed: bool,
+    actor_id: str, actor_email: str | None,
+) -> dict[str, Any]:
+    """One switch in the matrix. Audited; never deletes other rows."""
+    from app.core.tenancy.capabilities import PERSONAS, Capability
+    from app.models.role_capability import RoleCapability
+
+    inst = await session.get(Institution, institution_id)
+    if inst is None:
+        raise HTTPException(status_code=404, detail={"error_code": "NOT_FOUND"})
+    if persona not in PERSONAS:
+        raise HTTPException(status_code=400, detail={"error_code": "UNKNOWN_PERSONA"})
+    try:
+        cap = Capability(capability)
+    except ValueError:
+        raise HTTPException(status_code=400, detail={"error_code": "UNKNOWN_CAPABILITY"}) from None
+    row = await session.get(RoleCapability, (institution_id, persona, cap.value))
+    now = datetime.now(UTC)
+    if row is None:
+        row = RoleCapability(
+            institution_id=institution_id, persona=persona, capability=cap.value,
+            allowed=allowed, updated_by=actor_id, updated_at=now,
+        )
+        session.add(row)
+    else:
+        row.allowed = allowed
+        row.updated_by = actor_id
+        row.updated_at = now
+    await record_audit(
+        session, actor_id=actor_id, actor_email=actor_email, institution_id=institution_id,
+        action="CAPABILITY_SET", detail={"persona": persona, "capability": cap.value, "allowed": allowed},
+    )
+    await session.commit()
+    return {"institution_id": institution_id, "persona": persona, "capability": cap.value, "allowed": allowed}
+
+
+@platform_level
 async def open_support(session: Any, *, institution_id: str, reason: str, actor_id: str, actor_email: str | None) -> dict[str, Any]:
     """Open a 30-minute read-only support session (audit-only until the WS ticket lands)."""
     expires = datetime.now(UTC) + timedelta(minutes=30)

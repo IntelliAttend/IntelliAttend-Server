@@ -63,3 +63,9 @@ class OpenSupportRequest(BaseModel):
 
 class CloseSupportRequest(BaseModel):
     session_id: str
+
+
+class SetCapabilityRequest(BaseModel):
+    persona: str
+    capability: str
+    allowed: bool

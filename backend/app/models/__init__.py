@@ -32,6 +32,7 @@ from app.models.period_grid import Period, PeriodGrid, TimePattern
 from app.models.platform_admin import PlatformAdmin
 from app.models.platform_audit import PlatformAuditEvent
 from app.models.resource import Resource
+from app.models.role_capability import RoleCapability
 from app.models.slot_definition import SlotDefinition
 from app.models.student_profile import StudentProfile
 from app.models.syllabus import (
@@ -55,6 +56,7 @@ __all__ = [
     "InstitutionModule",
     "PlatformAdmin",
     "PlatformAuditEvent",
+    "RoleCapability",
     "User",
     "StudentProfile",
     "FacultyProfile",

@@ -144,11 +144,65 @@ def default_capabilities(template: str, persona: str) -> frozenset[Capability]:
     return TEMPLATES.get(template, {}).get(persona, frozenset())
 
 
+PERSONAS: frozenset[str] = frozenset(
+    {"principal", "admin", "hod", "faculty", "student", "registrar", "accounts", "exam_cell", "watchman"}
+)
+"""Person-types a tenant operator can toggle — user.role values plus office personas."""
+
+
+def resolve_capabilities(
+    *,
+    template: str,
+    persona: str,
+    modules: frozenset,
+    overrides: dict[str, bool] | None = None,
+) -> frozenset[Capability]:
+    """Effective capabilities: template default ∩ module ceiling, then overrides.
+
+    The module ceiling is the hard limit: a persona cannot hold a capability
+    whose module the tenant did not buy, even if a template grants it.
+    """
+    ceiling = capabilities_for_modules(modules)
+    base = default_capabilities(template, persona) & ceiling
+    if not overrides:
+        return base
+    result = set(base)
+    for cap, allowed in overrides.items():
+        try:
+            kind = Capability(cap)
+        except ValueError:
+            continue
+        if allowed:
+            if kind in ceiling:
+                result.add(kind)
+        else:
+            result.discard(kind)
+    return frozenset(result)
+
+
+def persona_matrix(
+    *,
+    template: str,
+    modules: frozenset,
+    overrides: dict[tuple[str, str], bool] | None = None,
+) -> dict[str, dict[str, bool]]:
+    """{persona: {capability: allowed}} — the platform edit surface."""
+    overrides = overrides or {}
+    out: dict[str, dict[str, bool]] = {}
+    for persona in sorted(PERSONAS):
+        effective = resolve_capabilities(template=template, persona=persona, modules=modules)
+        out[persona] = {c.value: (c in effective) for c in Capability}
+    return out
+
+
 __all__ = [
     "ALL_CAPABILITIES",
     "CAPABILITY_MODULE",
+    "PERSONAS",
     "Capability",
     "TEMPLATES",
     "capabilities_for_modules",
     "default_capabilities",
+    "persona_matrix",
+    "resolve_capabilities",
 ]

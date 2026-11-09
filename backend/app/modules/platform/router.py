@@ -7,6 +7,7 @@ from app.modules.platform.schemas import (
     CloseSupportRequest,
     CreateInstitutionRequest,
     OpenSupportRequest,
+    SetCapabilityRequest,
     SetModuleRequest,
     SetStatusRequest,
 )
@@ -146,3 +147,24 @@ async def list_support(limit: int = 20, ctx: AuthContext = Depends(authorize()))
     factory = get_session_factory()
     async with factory() as session:
         return await service.list_support(session, limit=limit)
+
+
+@router.get("/api/v1/platform/institutions/{institution_id}/capabilities")
+async def get_capabilities(institution_id: str, template: str = "departmental", ctx: AuthContext = Depends(authorize())):
+    service.require_super_admin(ctx)
+    factory = get_session_factory()
+    async with factory() as session:
+        return await service.get_matrix(session, institution_id=institution_id, template=template)
+
+
+@router.post("/api/v1/platform/institutions/{institution_id}/capabilities")
+async def set_capability(institution_id: str, body: SetCapabilityRequest, ctx: AuthContext = Depends(authorize())):
+    service.require_super_admin(ctx)
+    actor_id, actor_email = _actor(ctx)
+    factory = get_session_factory()
+    async with factory() as session:
+        return await service.set_capability(
+            session, institution_id=institution_id, persona=body.persona,
+            capability=body.capability, allowed=body.allowed,
+            actor_id=actor_id, actor_email=actor_email,
+        )
