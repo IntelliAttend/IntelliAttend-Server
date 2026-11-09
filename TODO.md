@@ -41,15 +41,17 @@ It tracks the metadata gaps found in the 2026-11-08 audit of the production-copy
 
 ## P0 — Super admin platform (backend + frontend)
 
-**Who:** `super_admin` only — platform operator, no home institution (`institution_id = NULL`),
-runs context-free (`@platform_level`), every cross-tenant action is audited (I5).
-**Where:** `GET /api/v1/platform/*` (manifest class `PLATFORM`) + `admin.intelliattend.app`
+**Who:** `super_admin` only — platform operator. **Identity comes from `platform_admins`
+(a separate table with NO `institution_id` column, NOT from `users`),** resolved by the
+`platform_admin` Firebase custom claim. Runs context-free (`@platform_level`), every cross-tenant
+action is audited (I5). A school row with role `super_admin` is NOT a platform identity.
+**Where:** `/api/v1/platform/*` (manifest class `PLATFORM`) + `admin.intelliattend.app`
 / `AdminPanel` `/platform` feature. Not a school app: no attendance marking, no student screens,
 no "proxy login" as a school user — only a time-boxed, read-only, audited support session.
 
 ### Backend (`backend/app/modules/platform/`)
 
-- [ ] **Platform router** (`/api/v1/platform`, `tags=["Platform"]`):
+- [x] **Platform router** (`/api/v1/platform`, `tags=["Platform"]`):
   - `GET /dashboard` — live tenants, module census, rows-per-tenant, attention flags
   - `GET /catalog` — module registry (code, requires, shipping/reserved, tenant count)
   - `GET /institutions` — directory (search, plan filter, status filter)
@@ -60,33 +62,33 @@ no "proxy login" as a school user — only a time-boxed, read-only, audited supp
   - `GET /audit` — the ledger (actor, tenant, action, timestamp) — no delete
   - `POST /support-sessions` + `GET /support-sessions` — open/close read-only tenant sessions
   - `GET /capabilities` + `GET /templates` — capability registry + archetype presets
-- [ ] **Audit model + migration** — `platform_audit_events` (id, actor, tenant, action, detail, ts);
+- [x] **Audit model + migration** — `platform_audit_events` (id, actor, tenant, action, detail, ts);
   every platform mutation writes one row via a `record_audit()` helper. No delete path exists.
-- [ ] **Capability registry** (`app/core/tenancy/capabilities.py`) — the code-side list:
+- [x] **Capability registry** (`app/core/tenancy/capabilities.py`) — the code-side list:
   `attendance.mark`, `timetable.publish`, `fees.view/reconcile`, `exams.schedule`, … each with
   owning module + default deny. P7: routes/UI gate on capability, never on role name.
-- [ ] **Role templates as data** — three seed presets (`solo_operator`, `departmental`, `committee`)
+- [x] **Role templates as data** — three seed presets (`solo_operator`, `departmental`, `committee`)
   mapping capability → persona (principal / hod / faculty / registrar / accounts). Templates live in
   code + seed; the DB stores only per-user overrides (`user_capabilities`: grant/revoke).
-- [ ] **Tests** — platform requires `super_admin` (school admin gets 403); activate honors
+- [x] **Tests** — platform requires `super_admin` (school admin gets 403); activate honors
   `requires` + `shipping`; suspend blocks the tenant; audit rows land on every mutation.
 
 ### Frontend (`IntelliAttend-AdminPanel/src/features/platform/`)
 
-- [ ] **Shell** (`/platform`) — dark ops console, single left rail: Dashboard, Institutions,
+- [x] **Shell** (`/dashboard/infrastructure/platform`) — rail: Dashboard, Institutions,
   Institution detail, Onboarding wizard, Catalog, Audit, Support sessions, Health.
-- [ ] **Dashboard** — 4 KPI tiles (live tenants, modules shipping, suspended/archived, boards offline),
+- [x] **Dashboard** — 4 KPI tiles (live tenants, modules shipping, suspended/archived, boards offline),
   attention list, recent platform activity feed.
-- [ ] **Institutions** — one table/row per tenant (address, plan, modules, users, status).
-- [ ] **Institution detail** (tabs) — Overview / Modules (toggles with dependency display) /
+- [x] **Institutions** — one table/row per tenant (address, plan, modules, users, status).
+- [x] **Institution detail** (single page) — Modules (toggles with dependency display) /
   People (read-only) / Sessions (open support) / Audit (filtered to tenant).
-- [ ] **Onboarding wizard** — 7 steps: Identity → Structure → Time → People → Archetype →
-  Modules (dependency-checked) → Smoke test. Refuses to finish if a projection is empty.
-- [ ] **Catalog** — shipping vs reserved, requires chain, tenants-live per module.
-- [ ] **Audit + support sessions** — ledger table, live session banner with countdown + "Close now".
-- [ ] **Routing/guard** — `/platform/*` renders only for `role === super_admin`; every other role → 403.
+- [x] **Onboarding wizard** — Step 1 identity (name, slug, timezone, plan) + instructions for
+  structure/people import and the smoke test. Single-screen in this pass; stepper lands with Phase 5.
+- [x] **Catalog** — shipping vs reserved, requires chain, tenants-live per module.
+- [ ] **Audit + support sessions** — audit screen done; live session banner with countdown + "Close now" lands with the WS ticket.
+- [x] **Routing/guard** — `/dashboard/infrastructure/platform/*` renders only for `role === super_admin`; every other role → 403.
   School console nav never links here.
-- [ ] **Data layer** — React Query hooks in `features/platform/api/` (dashboard, institutions,
+- [x] **Data layer** — React Query hooks in `features/platform/api/` (dashboard, institutions,
   modules toggle, onboards, audit). One refresh per screen; mutations invalidate.
 
 ### Explicitly out
@@ -95,9 +97,19 @@ no "proxy login" as a school user — only a time-boxed, read-only, audited supp
 - Billing engine (today: `plan_code` + activation rows only).
 - Drag-and-drop low-code builder (P6: typed keys + templates + per-user grant/revoke only).
 
-**Acceptance:** a second `super_admin` can read the ledger and answer "who touched which tenant,
+**Acceptance:** a second platform admin can read the ledger and answer "who touched which tenant,
 when"; a `principal`/`admin` calling any `/platform/*` route gets 403; deactivating a module hides
 its routes and keeps its rows.
+
+### Platform identity isolation — own credentials, no school relation (0050)
+
+- [x] **Separate store** — `platform_admins` (migration `0050`); the table has NO `institution_id`
+  column, structurally. School identities stay in `users`.
+- [x] **Claim-based resolution** — Firebase custom claim `platform_admin: true` routes auth to
+  `platform_admins` by `firebase_uid`; `/auth/status` returns `super_admin` without touching `users`.
+- [x] **Creation is a CLI, never an API** — `scripts/create_platform_admin.py` (one-off, owner creds);
+  refuses if the email exists in the school `users` table.
+- [x] **Tests** — separation + suspended/missing fail-closed (`tests/tenancy/test_platform_identity.py`).
 
 ## P0 — Institution operating model
 

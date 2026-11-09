@@ -246,6 +246,29 @@ def authorize(
                 detail="Token missing UID",
             )
 
+        # Step 1b: platform identity (company operators only). Resolved from
+        # `platform_admins` — never from `users` — so school data cannot name a
+        # super admin. Claim `platform_admin` must be present AND the row must
+        # be active. No tenant context exists for these requests (I5).
+        if decoded.get("platform_admin"):
+            from app.core.tenancy.platform_auth import resolve_platform_admin
+
+            platform_admin = await resolve_platform_admin(uid)
+            if platform_admin is None:
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail={"error_code": "PLATFORM_REQUIRED"},
+                )
+            platform_ctx = await _build_platform_context(platform_admin, decoded)
+            request.state.user_id = platform_ctx.user_id
+            request.state.user_role = platform_ctx.role
+            request.state.user_institution_id = None
+            request.state.user_department_id = None
+            from app.core.rls import set_rls_context
+
+            set_rls_context(user_id=platform_ctx.user_id, role=platform_ctx.role, institution_id=None, department_id=None)
+            return platform_ctx
+
         # Step 2: Look up user in PostgreSQL by firebase_uid only.
         # Email lookup exists solely to link a never-linked account: it fires
         # only when the row's firebase_uid is still NULL, and the tenant comes
@@ -392,6 +415,21 @@ def authorize(
 # ═══════════════════════════════════════════════════════════════════════════
 # Internal helpers
 # ═══════════════════════════════════════════════════════════════════════════
+
+
+async def _build_platform_context(platform_admin: Any, decoded: dict) -> AuthContext:
+    """Build AuthContext from a platform operator row (no institution)."""
+    return AuthContext(
+        uid=decoded.get("uid", ""),
+        user_id=platform_admin.id,
+        email=platform_admin.email,
+        name=platform_admin.name,
+        role="super_admin",
+        institution_id=None,
+        department_id=None,
+        auth_status=platform_admin.status,
+        permissions=[],
+    )
 
 
 async def _build_auth_context(user: Any, decoded: dict) -> AuthContext:

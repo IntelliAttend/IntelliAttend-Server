@@ -190,6 +190,28 @@ class AuthService:
         email = decoded_token.get("email", "")
         uid = decoded_token.get("uid", "")
 
+        # Platform operators resolve from `platform_admins` (no `users` row,
+        # no institution) — the claim decides the store, never a school lookup.
+        if decoded_token.get("platform_admin"):
+            from app.core.tenancy.platform_auth import resolve_platform_admin
+
+            admin = await resolve_platform_admin(uid)
+            if admin is None:
+                return {
+                    "auth_status": "not_found",
+                    "name": None,
+                    "role": None,
+                    "section_id": None,
+                    "user_id": None,
+                }
+            return {
+                "auth_status": admin.status,
+                "name": admin.name,
+                "role": "super_admin",
+                "section_id": None,
+                "user_id": admin.id,
+            }
+
         user_repo = UserRepository()
 
         user_data = await user_repo.get_user_by_firebase_uid(uid)
