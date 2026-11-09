@@ -94,6 +94,36 @@ async def dashboard(session: Any) -> dict[str, Any]:
 
     recent = (await session.execute(select(PlatformAuditEvent).order_by(PlatformAuditEvent.created_at.desc()).limit(10))).scalars().all()
 
+    # God view — the omniscience rollup. Every tile traces to a DB query.
+    users_by_role: dict[str, int] = {}
+    sessions_today = 0
+    users_total = 0
+    expiring: list[dict[str, Any]] = []
+    try:
+        from app.models.attendance_session import AttendanceSession
+        from app.models.user import User
+
+        for role, count in (await session.execute(select(User.role, func.count(User.id)).group_by(User.role))).all():
+            users_by_role[str(role)] = int(count)
+        users_total = sum(users_by_role.values())
+        today = datetime.now(UTC).date()
+        sessions_today = int(
+            await session.scalar(select(func.count(AttendanceSession.id)).where(func.date(AttendanceSession.created_at) == today)) or 0
+        )
+        soon = datetime.now(UTC) + timedelta(days=30)
+        for row in (
+            await session.execute(
+                select(InstitutionModule.institution_id, InstitutionModule.module_code, InstitutionModule.expires_at).where(
+                    InstitutionModule.expires_at.is_not(None), InstitutionModule.expires_at <= soon, InstitutionModule.enabled.is_(True)
+                )
+            )
+        ).all():
+            expiring.append(
+                {"tenant": row[0], "module": row[1], "expires_at": row[2].isoformat() if row[2] else None}
+            )
+    except Exception:
+        pass
+
     # Attention: the super admin's action queue — tenants that need a toggle,
     # an onboarding step, or a review. Each item names the fix.
     attention: list[dict[str, Any]] = []
@@ -119,6 +149,11 @@ async def dashboard(session: Any) -> dict[str, Any]:
         "modules_shipping": shipping,
         "boards_online": boards_online,
         "boards_total": boards_total,
+        "boards_dark": max(boards_total - boards_online, 0),
+        "users_total": users_total,
+        "users_by_role": users_by_role,
+        "sessions_today": sessions_today,
+        "expiring": expiring,
         "attention": attention,
         "recent_activity": [
             {
@@ -195,11 +230,48 @@ async def get_institution(session: Any, institution_id: str) -> dict[str, Any]:
     }
     mods = (await session.execute(select(InstitutionModule).where(InstitutionModule.institution_id == institution_id))).scalars().all()
     domains = (await session.execute(select(InstitutionDomain.domain).where(InstitutionDomain.institution_id == institution_id))).scalars().all()
+
+    # Snapshot: today's usage + fleet health for this ONE tenant (god view drill-down).
+    from app.models.attendance_session import AttendanceSession
+    from app.models.board_heartbeat import BoardHeartbeat
+    from app.models.board_profile import BoardProfile
+    from app.models.user import User
+
+    users_by_role_t: dict[str, int] = {}
+    for role, count in (
+        await session.execute(
+            select(User.role, func.count(User.id)).where(User.institution_id == institution_id).group_by(User.role)
+        )
+    ).all():
+        users_by_role_t[str(role)] = int(count)
+    today = datetime.now(UTC).date()
+    sessions_today_t = int(
+        await session.scalar(
+            select(func.count(AttendanceSession.id)).where(
+                AttendanceSession.institution_id == institution_id, func.date(AttendanceSession.created_at) == today
+            )
+        )
+        or 0
+    )
+    boards_total_t = int(await session.scalar(select(func.count(BoardProfile.id)).where(BoardProfile.institution_id == institution_id)) or 0)
+    boards_online_t = int(
+        await session.scalar(
+            select(func.count(BoardHeartbeat.id)).where(
+                BoardHeartbeat.institution_id == institution_id,
+                BoardHeartbeat.last_heartbeat_at >= datetime.now(UTC) - timedelta(minutes=10),
+            )
+        )
+        or 0
+    )
     detail = dict(row)
     detail.update(
         {
             "isolation_mode": inst.isolation_mode,
             "created_at": inst.created_at,
+            "users_by_role": users_by_role_t,
+            "sessions_today": sessions_today_t,
+            "boards_total": boards_total_t,
+            "boards_online": boards_online_t,
             "domains": list(domains),
             "modules": [
                 {

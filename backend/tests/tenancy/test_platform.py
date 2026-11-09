@@ -83,6 +83,21 @@ async def test_activate_rejects_missing_dependency():
         assert exc.value.detail["error_code"] == "MODULE_DEPENDENCY"
 
 
+async def test_dashboard_returns_god_view_shape():
+    from app.modules.platform import service
+
+    _, factory = await _session()
+    async with factory() as session:
+        d = await service.dashboard(session)
+    assert set(d) >= {
+        "live_tenants", "suspended", "archived", "modules_shipping",
+        "boards_online", "boards_total", "boards_dark",
+        "users_total", "users_by_role", "sessions_today",
+        "expiring", "attention", "recent_activity",
+    }
+    assert isinstance(d["users_by_role"], dict) and isinstance(d["expiring"], list)
+
+
 async def test_suspend_fills_audit_row():
     from app.models.institution import Institution
     from app.modules.platform import service
