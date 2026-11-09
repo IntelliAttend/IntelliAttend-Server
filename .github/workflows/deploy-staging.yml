@@ -82,7 +82,7 @@ jobs:
               git remote set-url origin https://github.com/IntelliAttend/IntelliAttend-Server.git 2>/dev/null || true
             fi
             cd /opt/intelliattend-staging
-            git checkout -B deploy-staging origin/deploy-staging 2>/dev/null || git checkout deploy-staging
+            git --git-dir=/opt/intelliattend-staging --work-tree=/opt/intelliattend-staging checkout -B deploy-staging origin/deploy-staging 2>/dev/null || git checkout deploy-staging
             # Staging env file is separate from production's .env
             if [ ! -f backend/.env.staging ]; then
               echo "ERROR: backend/.env.staging missing on host. Create it with STAGING_DATABASE_URL and non-prod credentials."
