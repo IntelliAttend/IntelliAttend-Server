@@ -38,7 +38,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  SSH_OPTS: -o ServerAliveInterval=15 -o ServerAliveCountMax=3 -o TCPKeepAlive=yes
+  SSH_OPTS: -o ServerAliveInterval=15 -o ServerAliveCountMax=3 -o TCPKeepAlive=yes -i ~/.ssh/deploy_key
   APP_DIR: /opt/intelliattend-staging
   COMPOSE_FILE: docker-compose.staging.yml
   COMPOSE_PROJECT_NAME: intelliattend-staging
