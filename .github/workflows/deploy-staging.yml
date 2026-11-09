@@ -65,11 +65,14 @@ jobs:
 
       - name: Sync code into isolated directory
         run: |
-          # Push the checked-out commit to the isolated staging repo on the host
+          # Push into the bare staging repo under a dedicated INCOMING ref.
+          # The working branch (deploy-staging) is checked out in a linked
+          # worktree, which the bare repo then refuses pushes to — so the
+          # incoming code travels as deploy-push and PREP resets onto it.
           remote_url="ssh://${{ secrets.DO_USER }}@${{ secrets.DO_HOST }}${{ env.APP_DIR }}"
           git fetch --unshallow origin 2>/dev/null || true
           GIT_SSH_COMMAND="ssh -i ~/.ssh/deploy_key -o StrictHostKeyChecking=accept-new" \
-            git push --force "$remote_url" "HEAD:refs/heads/deploy-staging"
+            git push --force "$remote_url" "HEAD:refs/heads/deploy-push"
 
       - name: Prepare environment (first run creates dirs/db)
         run: |
@@ -85,9 +88,10 @@ jobs:
             # files live in a linked worktree so checkout never collides with
             # the bare repo's own directory.
             if [ ! -d /opt/intelliattend-staging-work ]; then
-              git -C /opt/intelliattend-staging worktree add -f /opt/intelliattend-staging-work deploy-staging
+              git -C /opt/intelliattend-staging worktree add -f /opt/intelliattend-staging-work deploy-push
             else
-              git -C /opt/intelliattend-staging-work checkout -B deploy-staging deploy-staging
+              git -C /opt/intelliattend-staging-work fetch /opt/intelliattend-staging '+refs/heads/deploy-push:refs/remotes/host/deploy-push'
+              git -C /opt/intelliattend-staging-work reset --hard host/deploy-push
             fi
             cd /opt/intelliattend-staging-work
             # Staging env file is separate from production's .env
