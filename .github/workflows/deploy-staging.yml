@@ -128,6 +128,14 @@ jobs:
             # Remove the legacy bare container from the old docker-run workflow (owns :8001)
             docker rm -f intelliattend-api-staging 2>/dev/null || true
 
+            # DB up first: first boot auto-restores the production snapshot
+            # (docker-entrypoint-initdb.d/*.sh) into the staging volume.
+            docker compose --env-file backend/.env.staging up -d db-staging redis-staging
+
+            # Legacy snapshot rows (test tenants, duplicated mrcet rows) would
+            # violate 0043's slug format check — consolidate before migrating.
+            docker compose --env-file backend/.env.staging run --rm api-staging python -m scripts.consolidate_tenant --source mrcet_001 --target mrcet --delete-test-tenants --allow-non-dev --execute
+
             # Service is api-staging (renamed in docker-compose.staging.yml),
             # not `api` — that is the name docker-compose.prod.yml uses.
             # --env-file carries interpolation vars (POSTGRES_PASSWORD, ...)

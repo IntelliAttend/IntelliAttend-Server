@@ -79,6 +79,7 @@ sqlalchemy>=2.1.6
 alembic>=1.13.0
 greenlet>=3.0
 psycopg2-binary>=2.9
+psycopg[binary]>=3.1
 
 # Cloud Storage (R2 / S3 compatible)
 boto3>=1.43.118
