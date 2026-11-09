@@ -155,7 +155,16 @@ async def list_institutions(session: Any, q: str = "", status: str = "") -> list
         from app.models.user import User
 
         user_count = int(await session.scalar(select(func.count(User.id)).where(User.institution_id == inst.id)) or 0)
-        plan = (await session.execute(select(InstitutionModule.plan_code).where(InstitutionModule.institution_id == inst.id).order_by(InstitutionModule.activated_at.desc()))).scalar_one_or_none()
+        # First row wins: one plan_code per tenant, stored on the newest activation.
+        plan_row = (
+            await session.execute(
+                select(InstitutionModule.plan_code)
+                .where(InstitutionModule.institution_id == inst.id)
+                .order_by(InstitutionModule.activated_at.desc())
+                .limit(1)
+            )
+        ).first()
+        plan = plan_row[0] if plan_row else None
         out.append(
             {
                 "id": inst.id,
