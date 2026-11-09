@@ -230,15 +230,19 @@ async def resolve_tenant_context(
     )
 
 
-async def require_module(module: Module) -> TenantContext:
-    """FastAPI dependency: fail closed unless the tenant bought `module`.
+def require_module(module: Module):
+    """FastAPI dependency factory: fail closed unless the tenant bought `module`.
 
-    Usage: `Depends(require_module(Module.SMARTBOARD))` or `ctx = Depends(...)`.
-    Wraps entitlements.assert_module with the live request context.
+    Usage: `Depends(require_module(Module.SMARTBOARD))`.
+    Returns a parameter-less callable so FastAPI mounts it at registration.
     """
-    ctx = get_required_tenant()
-    assert_module(ctx.modules, module)
-    return ctx
+
+    async def _gate() -> TenantContext:
+        ctx = get_required_tenant()
+        assert_module(ctx.modules, module)
+        return ctx
+
+    return _gate
 
 
 __all__ = [

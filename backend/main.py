@@ -775,41 +775,55 @@ async def start_existing_session(
 
 
 # V1 API Routes — School Operating System
+# Gate: a tenant without the module gets 403 MODULE_NOT_ENABLED (D7). The menu
+# hides, and the API now refuses. Module -> routers wiring (I6).
+from app.core.tenancy.context import require_module as _require_module
+from app.core.tenancy.entitlements import Module as _Module
+
+_G_CORE = [Depends(_require_module(_Module.ATTENDANCE_CORE))]
+_G_ADMIN = [Depends(_require_module(_Module.ADMIN_CONSOLE))]
+_G_LEAVES = [Depends(_require_module(_Module.LEAVES))]
+_G_BOARD = [Depends(_require_module(_Module.SMARTBOARD))]
+_G_NOTIFY = [Depends(_require_module(_Module.NOTIFICATIONS))]
+_G_RESOURCES = [Depends(_require_module(_Module.RESOURCES))]
+_G_SYLLABUS = [Depends(_require_module(_Module.SYLLABUS))]
+_G_TRANSPORT = [Depends(_require_module(_Module.TRANSPORT))]
+
 app.include_router(auth.router, prefix="/api/v1/auth", tags=["Authentication"])
 app.include_router(permissions_router, prefix="/api/v1/auth", tags=["Authorization"])
-app.include_router(session.router, prefix="/api/v1/session", tags=["Sessions"])
-app.include_router(schedule.router, prefix="/api/v1/schedule", tags=["Schedule"])
-app.include_router(device.router, prefix="/api/v1/device", tags=["SmartBoard Registration"])
-app.include_router(board.router, prefix="/api/v1/board", tags=["SmartBoard"])
-app.include_router(board_update_router, prefix="/api/v1/board", tags=["Board Updates"])
+app.include_router(session.router, prefix="/api/v1/session", tags=["Sessions"], dependencies=_G_CORE)
+app.include_router(schedule.router, prefix="/api/v1/schedule", tags=["Schedule"], dependencies=_G_CORE)
+app.include_router(device.router, prefix="/api/v1/device", tags=["SmartBoard Registration"], dependencies=_G_BOARD)
+app.include_router(board.router, prefix="/api/v1/board", tags=["SmartBoard"], dependencies=_G_BOARD)
+app.include_router(board_update_router, prefix="/api/v1/board", tags=["Board Updates"], dependencies=_G_BOARD)
 app.include_router(unified_ws.router, tags=["WebSocket"])
-app.include_router(faculty.router, prefix="/api/v1/faculty", tags=["Faculty"])
-app.include_router(faculty_leaves_router, prefix="/api/v1/faculty", tags=["Faculty: Leaves"])
-app.include_router(student_leaves_router, prefix="/api/v1/student", tags=["Student: Leaves"])
-app.include_router(notifications.router, prefix="/api/v1/board", tags=["Board Notifications"])
-app.include_router(device_token.router, prefix="/api/v1", tags=["Device Tokens"])
-app.include_router(user_notifications.router, prefix="/api/v1", tags=["Notifications"])
-app.include_router(student.router, tags=["Student Self-Service"])
-app.include_router(hod_router, prefix="/api", tags=["HOD"])
-app.include_router(principal_router, prefix="/api", tags=["Principal"])
+app.include_router(faculty.router, prefix="/api/v1/faculty", tags=["Faculty"], dependencies=_G_CORE)
+app.include_router(faculty_leaves_router, prefix="/api/v1/faculty", tags=["Faculty: Leaves"], dependencies=_G_LEAVES)
+app.include_router(student_leaves_router, prefix="/api/v1/student", tags=["Student: Leaves"], dependencies=_G_LEAVES)
+app.include_router(notifications.router, prefix="/api/v1/board", tags=["Board Notifications"], dependencies=_G_NOTIFY)
+app.include_router(device_token.router, prefix="/api/v1", tags=["Device Tokens"], dependencies=_G_BOARD)
+app.include_router(user_notifications.router, prefix="/api/v1", tags=["Notifications"], dependencies=_G_NOTIFY)
+app.include_router(student.router, tags=["Student Self-Service"], dependencies=_G_CORE)
+app.include_router(hod_router, prefix="/api", tags=["HOD"], dependencies=_G_CORE)
+app.include_router(principal_router, prefix="/api", tags=["Principal"], dependencies=_G_CORE)
 
 # V2 Admin Module Routers
-app.include_router(v2_dashboard_router, prefix="/api", tags=["V2 Admin: Dashboard"])
-app.include_router(v2_enrollments_router, prefix="/api", tags=["V2 Admin: Enrollments"])
-app.include_router(v2_faculties_router, prefix="/api", tags=["V2 Admin: Faculties"])
-app.include_router(v2_rooms_router, prefix="/api", tags=["V2 Admin: Rooms"])
-app.include_router(v2_sessions_router, prefix="/api", tags=["V2 Admin: Sessions"])
-app.include_router(v2_settings_router, prefix="/api", tags=["V2 Admin: Settings"])
-app.include_router(v2_students_router, prefix="/api", tags=["V2 Admin: Students"])
-app.include_router(v2_subjects_router, prefix="/api", tags=["V2 Admin: Subjects"])
-app.include_router(v2_timetable_router, prefix="/api", tags=["V2 Admin: Timetable"])
-app.include_router(v2_admin_leaves_router, prefix="/api", tags=["V2 Admin: Leaves"])
-app.include_router(v2_smartboards_router, prefix="/api", tags=["V2 Admin: SmartBoards"])
-app.include_router(v2_media_push_router, prefix="/api", tags=["V2 Admin: Media Push"])
-app.include_router(v2_sections_router, prefix="/api", tags=["V2 Admin: Sections"])
-app.include_router(v2_departments_router, prefix="/api", tags=["V2 Admin: Departments"])
-app.include_router(v2_syllabus_router, prefix="/api", tags=["Syllabus & Curriculum"])
-app.include_router(v2_allocation_router, prefix="/api", tags=["V2 Admin: Allocations"])
+app.include_router(v2_dashboard_router, prefix="/api", tags=["V2 Admin: Dashboard"], dependencies=_G_ADMIN)
+app.include_router(v2_enrollments_router, prefix="/api", tags=["V2 Admin: Enrollments"], dependencies=_G_ADMIN)
+app.include_router(v2_faculties_router, prefix="/api", tags=["V2 Admin: Faculties"], dependencies=_G_ADMIN)
+app.include_router(v2_rooms_router, prefix="/api", tags=["V2 Admin: Rooms"], dependencies=_G_ADMIN)
+app.include_router(v2_sessions_router, prefix="/api", tags=["V2 Admin: Sessions"], dependencies=_G_CORE)
+app.include_router(v2_settings_router, prefix="/api", tags=["V2 Admin: Settings"], dependencies=_G_ADMIN)
+app.include_router(v2_students_router, prefix="/api", tags=["V2 Admin: Students"], dependencies=_G_ADMIN)
+app.include_router(v2_subjects_router, prefix="/api", tags=["V2 Admin: Subjects"], dependencies=_G_ADMIN)
+app.include_router(v2_timetable_router, prefix="/api", tags=["V2 Admin: Timetable"], dependencies=_G_ADMIN)
+app.include_router(v2_admin_leaves_router, prefix="/api", tags=["V2 Admin: Leaves"], dependencies=_G_LEAVES)
+app.include_router(v2_smartboards_router, prefix="/api", tags=["V2 Admin: SmartBoards"], dependencies=_G_BOARD)
+app.include_router(v2_media_push_router, prefix="/api", tags=["V2 Admin: Media Push"], dependencies=[Depends(_require_module(_Module.MEDIA_PUSH))])
+app.include_router(v2_sections_router, prefix="/api", tags=["V2 Admin: Sections"], dependencies=_G_ADMIN)
+app.include_router(v2_departments_router, prefix="/api", tags=["V2 Admin: Departments"], dependencies=_G_ADMIN)
+app.include_router(v2_syllabus_router, prefix="/api", tags=["Syllabus & Curriculum"], dependencies=_G_SYLLABUS)
+app.include_router(v2_allocation_router, prefix="/api", tags=["V2 Admin: Allocations"], dependencies=_G_ADMIN)
 
 # Platform (super-admin ops) — /api/v1/platform/* (class: PLATFORM, audited)
 app.include_router(platform_router, tags=["Platform"])
@@ -817,27 +831,27 @@ app.include_router(platform_router, tags=["Platform"])
 # Me (tenant projections) — /api/v1/me/* (class: TENANT)
 app.include_router(me_router, tags=["Me"])
 
-app.include_router(v2_reports_router, tags=["Faculty: Reports"])
+app.include_router(v2_reports_router, tags=["Faculty: Reports"], dependencies=_G_CORE)
 app.include_router(
-    v2_user_notifications_router, prefix="/api", tags=["V2 Admin: User Notifications"]
+    v2_user_notifications_router, prefix="/api", tags=["V2 Admin: User Notifications"], dependencies=_G_NOTIFY
 )
 
-app.include_router(admin_reports_router, tags=["Admin: Reports"])
-app.include_router(holidays_router, tags=["Admin: Holidays"])
+app.include_router(admin_reports_router, tags=["Admin: Reports"], dependencies=_G_ADMIN)
+app.include_router(holidays_router, tags=["Admin: Holidays"], dependencies=_G_ADMIN)
 
 # V1 Faculty Resources Router
-app.include_router(resource_router, tags=["Faculty: Resources"])
+app.include_router(resource_router, tags=["Faculty: Resources"], dependencies=_G_RESOURCES)
 
 # V1 Admin Board Config Router
-app.include_router(admin_config.router, prefix="/api/v1/admin", tags=["Admin: Board Config"])
+app.include_router(admin_config.router, prefix="/api/v1/admin", tags=["Admin: Board Config"], dependencies=_G_BOARD)
 app.include_router(public_branding.router, prefix="/api/v1", tags=["Public: Promo Poster"])
-app.include_router(whatsapp.router, prefix="/api/v1", tags=["WhatsApp"])
+app.include_router(whatsapp.router, prefix="/api/v1", tags=["WhatsApp"], dependencies=_G_NOTIFY)
 
 # V1 Student Resources Router
-app.include_router(student_resource_router, tags=["Student: Resources"])
+app.include_router(student_resource_router, tags=["Student: Resources"], dependencies=_G_RESOURCES)
 
 # Transport (bus attendance) — /api/v1/transport/* (M1 MVP)
-app.include_router(transport.router, prefix="/api/v1/transport", tags=["Transport: Bus"])
+app.include_router(transport.router, prefix="/api/v1/transport", tags=["Transport: Bus"], dependencies=_G_TRANSPORT)
 
 
 # ── Slot Definitions (Time blueprint) ─────────────────────────────────────────
