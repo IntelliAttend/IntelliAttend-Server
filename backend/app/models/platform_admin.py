@@ -30,7 +30,9 @@ class PlatformAdmin(Base):
     status: Mapped[str] = mapped_column(String(20), nullable=False, default="active")
     mfa_enrolled: Mapped[bool] = mapped_column(nullable=False, default=False)
     last_login_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
-    created_at: Mapped[datetime] = mapped_column(nullable=False, default=lambda: datetime.now(UTC))
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=lambda: datetime.now(UTC)
+    )
 
     __table_args__ = (
         CheckConstraint("status IN ('active', 'suspended')", name="ck_platform_admins_status"),

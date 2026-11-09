@@ -28,6 +28,7 @@ from app.models.notification_delivery import NotificationDelivery
 from app.models.notification_master import NotificationMaster
 from app.models.notification_metric import NotificationMetric
 from app.models.notification_preference import NotificationPreference
+from app.models.period_grid import Period, PeriodGrid, TimePattern
 from app.models.platform_admin import PlatformAdmin
 from app.models.platform_audit import PlatformAuditEvent
 from app.models.resource import Resource
@@ -70,6 +71,9 @@ __all__ = [
     "TimetableSlot",
     "FacultyAllocation",
     "SlotDefinition",
+    "PeriodGrid",
+    "Period",
+    "TimePattern",
     "AttendanceSession",
     "AttendanceRecord",
     "AttendanceSummary",
