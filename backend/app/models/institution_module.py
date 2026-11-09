@@ -27,7 +27,13 @@ class InstitutionModule(Base):
     enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     plan_code: Mapped[str | None] = mapped_column(String(40), nullable=True)
     config: Mapped[dict[str, Any]] = mapped_column(
-        JSONB, nullable=False, default=dict, server_default=text("'{}'::jsonb")
+        JSONB,
+        nullable=False,
+        default=dict,
+        # Literal `'{}'`, not `'{}'::jsonb`: PostgreSQL coerces the unknown
+        # literal to jsonb anyway, while the cast is a syntax error on SQLite
+        # (the test suite's engine).
+        server_default=text("'{}'"),
     )
     activated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=lambda: datetime.now(UTC)

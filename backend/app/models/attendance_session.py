@@ -33,6 +33,9 @@ class AttendanceSession(Base):
     session_type: Mapped[str] = mapped_column(String(20), nullable=False, default="regular")
     academic_year: Mapped[str] = mapped_column(String(9), nullable=True)
     semester: Mapped[str] = mapped_column(String(20), nullable=True)
+    term_id: Mapped[str | None] = mapped_column(
+        String(64), ForeignKey("academic_terms.id", ondelete="SET NULL"), nullable=True
+    )
     status: Mapped[str] = mapped_column(String(20), nullable=False, default="scheduled")
     verification_policy: Mapped[dict] = mapped_column(JSON, nullable=True)
     otp_hash: Mapped[str] = mapped_column(String(64), nullable=True)

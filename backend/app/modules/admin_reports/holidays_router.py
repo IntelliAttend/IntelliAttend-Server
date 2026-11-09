@@ -11,7 +11,7 @@ from sqlalchemy import delete, select
 
 from app.core.authorization import AuthContext, authorize
 from app.core.database import get_session_factory
-from app.models.institution_holiday import InstitutionHoliday
+from app.models.calendar_day import CalendarDay
 
 logger = logging.getLogger(__name__)
 
@@ -21,6 +21,8 @@ router = APIRouter(prefix="/api/v2/admin/holidays", tags=["Admin: Holidays"])
 class HolidayCreate(BaseModel):
     date: str  # YYYY-MM-DD
     name: str
+    kind: str = "holiday"  # holiday | working | exam | event
+    follows_day: int | None = None  # 1=Mon..7=Sun substitution rule
 
 
 class HolidayBulkCreate(BaseModel):
@@ -35,14 +37,12 @@ async def list_holidays(
     """List holidays for the current institution."""
     factory = get_session_factory()
     async with factory() as session:
-        stmt = select(InstitutionHoliday).where(
-            InstitutionHoliday.institution_id == ctx.institution_id
-        )
+        stmt = select(CalendarDay).where(CalendarDay.institution_id == ctx.institution_id)
         if year:
             from sqlalchemy import extract
 
-            stmt = stmt.where(extract("year", InstitutionHoliday.date) == year)
-        stmt = stmt.order_by(InstitutionHoliday.date)
+            stmt = stmt.where(extract("year", CalendarDay.date) == year)
+        stmt = stmt.order_by(CalendarDay.date)
         result = await session.execute(stmt)
         holidays = result.scalars().all()
         return [
@@ -70,18 +70,21 @@ async def create_holiday(
     async with factory() as session:
         # Check for duplicate
         existing = await session.execute(
-            select(InstitutionHoliday).where(
-                InstitutionHoliday.institution_id == ctx.institution_id,
-                InstitutionHoliday.date == d,
+            select(CalendarDay).where(
+                CalendarDay.institution_id == ctx.institution_id,
+                CalendarDay.date == d,
+                CalendarDay.scope_type == "institution",
             )
         )
         if existing.scalar_one_or_none():
             raise HTTPException(status_code=409, detail="Holiday already exists for this date")
 
-        holiday = InstitutionHoliday(
+        holiday = CalendarDay(
             institution_id=ctx.institution_id,
             date=d,
             name=body.name,
+            kind=body.kind,
+            follows_day=body.follows_day,
         )
         session.add(holiday)
         await session.commit()
@@ -107,19 +110,21 @@ async def create_holidays_bulk(
                 continue
 
             existing = await session.execute(
-                select(InstitutionHoliday).where(
-                    InstitutionHoliday.institution_id == ctx.institution_id,
-                    InstitutionHoliday.date == d,
+                select(CalendarDay).where(
+                    CalendarDay.institution_id == ctx.institution_id,
+                    CalendarDay.date == d,
                 )
             )
             if existing.scalar_one_or_none():
                 skipped.append({"date": h.date, "reason": "already exists"})
                 continue
 
-            holiday = InstitutionHoliday(
+            holiday = CalendarDay(
                 institution_id=ctx.institution_id,
                 date=d,
                 name=h.name,
+                kind=h.kind,
+                follows_day=h.follows_day,
             )
             session.add(holiday)
             created.append({"date": h.date, "name": h.name})
@@ -137,9 +142,9 @@ async def delete_holiday(
     factory = get_session_factory()
     async with factory() as session:
         result = await session.execute(
-            delete(InstitutionHoliday).where(
-                InstitutionHoliday.id == holiday_id,
-                InstitutionHoliday.institution_id == ctx.institution_id,
+            delete(CalendarDay).where(
+                CalendarDay.id == holiday_id,
+                CalendarDay.institution_id == ctx.institution_id,
             )
         )
         await session.commit()

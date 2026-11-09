@@ -743,10 +743,10 @@ async def _handle_pin_ignition(
         )
 
     # Step 3: Find current timetable slot for this faculty in this room
-    from app.api.v1.session import _get_ist_now_day_of_week, _get_ist_now_minutes
+    from app.api.v1.session import _now_day_of_week, _now_minutes
 
-    current_day = _get_ist_now_day_of_week()
-    current_minutes = _get_ist_now_minutes()
+    current_day = _now_day_of_week()
+    current_minutes = _now_minutes()
 
     async with factory() as db:
         from app.models.enrollment import TimetableSlot

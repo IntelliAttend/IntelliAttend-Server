@@ -22,9 +22,9 @@ from sqlalchemy import func, or_, select
 
 from app.core.database import get_session_factory
 from app.models.attendance_session import AttendanceRecord, AttendanceSession
+from app.models.calendar_day import CalendarDay
 from app.models.department import Section
 from app.models.enrollment import Enrollment
-from app.models.institution_holiday import InstitutionHoliday
 from app.models.student_profile import StudentProfile
 from app.models.user import User
 from app.modules.admin_reports.date_utils import local_date_to_utc_range, utc_to_local_date
@@ -67,15 +67,17 @@ async def get_holidays_for_range(
     if not institution_id:
         return set()
     try:
-        stmt = select(InstitutionHoliday.date).where(
-            InstitutionHoliday.institution_id == institution_id,
-            InstitutionHoliday.date >= start,
-            InstitutionHoliday.date <= end,
+        stmt = select(CalendarDay.date).where(
+            CalendarDay.institution_id == institution_id,
+            CalendarDay.kind == "holiday",
+            CalendarDay.scope_type == "institution",
+            CalendarDay.date >= start,
+            CalendarDay.date <= end,
         )
         result = await session.execute(stmt)
         return {row[0] for row in result.all()}
     except Exception:
-        logger.debug("institution_holidays table not available, skipping holiday filter")
+        logger.debug("calendar_days table not available, skipping holiday filter")
         return set()
 
 

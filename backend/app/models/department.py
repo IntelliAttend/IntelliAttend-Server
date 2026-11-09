@@ -53,6 +53,11 @@ class Section(Base):
     name: Mapped[str] = mapped_column(String(100), nullable=False)
     academic_year: Mapped[str] = mapped_column(String(9), nullable=False)
     semester: Mapped[str] = mapped_column(String(20), nullable=False)
+    # Links to the term row; nullable for expand/contract (migration 0048
+    # backfills it). Once no writer leaves it NULL, make it NOT NULL (0049).
+    term_id: Mapped[str | None] = mapped_column(
+        String(64), ForeignKey("academic_terms.id", ondelete="SET NULL"), nullable=True
+    )
     created_at: Mapped[datetime] = mapped_column(nullable=False, default=lambda: datetime.now(UTC))
     updated_at: Mapped[datetime] = mapped_column(nullable=False, default=lambda: datetime.now(UTC))
 

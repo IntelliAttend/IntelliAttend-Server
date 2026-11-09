@@ -3,7 +3,7 @@
 **Branch:** `feature/multitenancy-foundation`
 **Scope:** local `intelliattend_dev` only. Production is untouched until the cut-over item below.
 **Contract:** [`docs/architecture/MULTITENANCY.md`](docs/architecture/MULTITENANCY.md)
-**Last updated:** 2026-11-08
+**Last updated:** 2026-11-09
 
 This is the working checklist for making IntelliAttend a real multitenant school OS.
 It tracks the metadata gaps found in the 2026-11-08 audit of the production-copy database.
@@ -27,9 +27,77 @@ It tracks the metadata gaps found in the 2026-11-08 audit of the production-copy
 - [x] Academic metadata repair: enrollment year (634), student program/department links (5),
       session terms (12), course regulations (123), timetable grid links (152), room floors (3)
       (`c9243d6e`)
+- [x] Entitlement choke point (`TenantContext`/`TenantRepository`, heuristics deleted, `tests/tenancy/` 28 green), committed local-only
+- [x] Schema completion 0047 (28 tables tenant-pathed + FK + index, zero NULLs via `validate_tenant_scope.py`), committed local-only
+- [x] Architecture context updated (`docs/architecture/CONTEXT.md`, §7 business needs + §9 open needs), committed local-only
 - [x] Transport branch merged so `alembic upgrade head` has a single target (`0045_merge_heads`)
+- [x] Phase 1 time model (`0048_academic_terms_calendar`): `academic_terms` seeded,
+      `calendar_days` renamed from `institution_holidays` (+ kind/follows_day/scope),
+      `term_id` linked on the four term-bearing tables, tenant-local clock in
+      `app/core/time.py` replacing all 16 hardcoded `Asia/Kolkata` sites,
+      `scripts/validate_time_model.py` gate, `tests/tenancy/test_time_model.py` 14 green
 
 ---
+
+## P0 — Super admin platform (backend + frontend)
+
+**Who:** `super_admin` only — platform operator, no home institution (`institution_id = NULL`),
+runs context-free (`@platform_level`), every cross-tenant action is audited (I5).
+**Where:** `GET /api/v1/platform/*` (manifest class `PLATFORM`) + `admin.intelliattend.app`
+/ `AdminPanel` `/platform` feature. Not a school app: no attendance marking, no student screens,
+no "proxy login" as a school user — only a time-boxed, read-only, audited support session.
+
+### Backend (`backend/app/modules/platform/`)
+
+- [ ] **Platform router** (`/api/v1/platform`, `tags=["Platform"]`):
+  - `GET /dashboard` — live tenants, module census, rows-per-tenant, attention flags
+  - `GET /catalog` — module registry (code, requires, shipping/reserved, tenant count)
+  - `GET /institutions` — directory (search, plan filter, status filter)
+  - `GET /institutions/{id}` — detail (identity, modules, counts, terms)
+  - `POST /institutions` — onboard (creates `institutions` + default domain + seed modules from plan)
+  - `POST /institutions/{id}/modules` — activate/deactivate (no delete of data)
+  - `POST /institutions/{id}/suspend|archive` — status flip → 403 `TENANT_SUSPENDED`
+  - `GET /audit` — the ledger (actor, tenant, action, timestamp) — no delete
+  - `POST /support-sessions` + `GET /support-sessions` — open/close read-only tenant sessions
+  - `GET /capabilities` + `GET /templates` — capability registry + archetype presets
+- [ ] **Audit model + migration** — `platform_audit_events` (id, actor, tenant, action, detail, ts);
+  every platform mutation writes one row via a `record_audit()` helper. No delete path exists.
+- [ ] **Capability registry** (`app/core/tenancy/capabilities.py`) — the code-side list:
+  `attendance.mark`, `timetable.publish`, `fees.view/reconcile`, `exams.schedule`, … each with
+  owning module + default deny. P7: routes/UI gate on capability, never on role name.
+- [ ] **Role templates as data** — three seed presets (`solo_operator`, `departmental`, `committee`)
+  mapping capability → persona (principal / hod / faculty / registrar / accounts). Templates live in
+  code + seed; the DB stores only per-user overrides (`user_capabilities`: grant/revoke).
+- [ ] **Tests** — platform requires `super_admin` (school admin gets 403); activate honors
+  `requires` + `shipping`; suspend blocks the tenant; audit rows land on every mutation.
+
+### Frontend (`IntelliAttend-AdminPanel/src/features/platform/`)
+
+- [ ] **Shell** (`/platform`) — dark ops console, single left rail: Dashboard, Institutions,
+  Institution detail, Onboarding wizard, Catalog, Audit, Support sessions, Health.
+- [ ] **Dashboard** — 4 KPI tiles (live tenants, modules shipping, suspended/archived, boards offline),
+  attention list, recent platform activity feed.
+- [ ] **Institutions** — one table/row per tenant (address, plan, modules, users, status).
+- [ ] **Institution detail** (tabs) — Overview / Modules (toggles with dependency display) /
+  People (read-only) / Sessions (open support) / Audit (filtered to tenant).
+- [ ] **Onboarding wizard** — 7 steps: Identity → Structure → Time → People → Archetype →
+  Modules (dependency-checked) → Smoke test. Refuses to finish if a projection is empty.
+- [ ] **Catalog** — shipping vs reserved, requires chain, tenants-live per module.
+- [ ] **Audit + support sessions** — ledger table, live session banner with countdown + "Close now".
+- [ ] **Routing/guard** — `/platform/*` renders only for `role === super_admin`; every other role → 403.
+  School console nav never links here.
+- [ ] **Data layer** — React Query hooks in `features/platform/api/` (dashboard, institutions,
+  modules toggle, onboards, audit). One refresh per screen; mutations invalidate.
+
+### Explicitly out
+
+- Marking attendance / editing student rows / "proxy login" as the school user.
+- Billing engine (today: `plan_code` + activation rows only).
+- Drag-and-drop low-code builder (P6: typed keys + templates + per-user grant/revoke only).
+
+**Acceptance:** a second `super_admin` can read the ledger and answer "who touched which tenant,
+when"; a `principal`/`admin` calling any `/platform/*` route gets 403; deactivating a module hides
+its routes and keeps its rows.
 
 ## P0 — Institution operating model
 
@@ -39,9 +107,16 @@ row. Clients receive resolved, role-scoped projections of that graph.
 
 - [ ] Confirm the seven MRCET assumptions (`INSTITUTION_MODEL.md` §12): campuses, shifts,
       departmental grids, lab/elective usage, timetable ownership, section stability, term dates
-- [ ] **Phase 1 — time:** `academic_terms` + `calendar_days` (kind, `follows_day`, scope);
-      backfill 2026-27; replace the 16 hardcoded `Asia/Kolkata` call sites with
-      `institutions.timezone`
+- [x] **Phase 1 — time (done, `0048_academic_terms_calendar`):** `academic_terms` +
+      `calendar_days` (kind, `follows_day`, scope — renamed from `institution_holidays`);
+      `term_id` linked on `sections` / `enrollments` / `attendance_sessions` /
+      `faculty_allocations` (15 / 10,865 / 3,732 / 149 rows, zero unlinked); 2026-27 I-Sem
+      seeded with `source='convention'` (Jul 1–Dec 31, flagged unconfirmed);
+      all 16 hardcoded `Asia/Kolkata` call sites now go through `app/core/time.py`
+      (tenant context timezone → `settings.TIMEZONE` fallback). Validate with
+      `scripts/validate_time_model.py`.
+- [ ] Confirm the real 2026-27 term dates with MRCET, then flip
+      `academic_terms.source` → `confirmed` (dates are a labelled default, not school data)
 - [ ] **Phase 2 — grids:** `period_grids` + `periods` scoped to institution/campus/department;
       backfill from `slot_definitions`; keep compatibility reads
 - [ ] **Phase 3 — versions:** `timetable_versions` + `timetable_entries`; dual-write
@@ -86,7 +161,7 @@ progression rule**; the timetable and attendance engines are shared.
 DONE (0047, expand-contract): 28 tables carry `institution_id` + FK +
 index, backfilled from the parent chain, zero NULLs on the consolidated
 DB (`scripts/validate_tenant_scope.py`). Columns stay nullable until the
-0048 NOT NULL follow-up — device-context writers (bus auto-provision, board
+0049 NOT NULL follow-up — device-context writers (bus auto-provision, board
 heartbeats) must stamp first. `configs` / `feature_flags` are global
 single-row tables pending the tenant-settings move (§3); `attendance_summary_staging`
 does not exist as a table.
@@ -103,7 +178,7 @@ does not exist as a table.
 - [x] `devices` + `stored_notifications` — add `institution_id`; `configs` / `feature_flags` pending settings move
 - [x] `bus_devices`, `bus_trips`, `bus_boardings`, `bus_positions`, `bus_tap_events` — add `institution_id`
 - [x] `media_push_sessions`, `subject_syllabi`, `syllabus_units`, `lab_experiments`, `subject_textbooks`, `course_outcomes`, `topic_completions` — add `institution_id`
-- [ ] 0048 follow-up: creation-site audit → `NOT NULL` + composite indexes on hot paths
+- [ ] 0049 follow-up: creation-site audit → `NOT NULL` + composite indexes on hot paths
 
 **Acceptance (0047):** every row has a non-NULL `institution_id` (validated);
 no cross-tenant FK path; a query for tenant A cannot return tenant B rows even without RLS.
@@ -128,11 +203,20 @@ no cross-tenant FK path; a query for tenant A cannot return tenant B rows even w
 
 ### 4. Academic calendar and terms
 
-- [ ] Create `academic_terms (institution_id, academic_year, semester, starts_on, ends_on)`
-- [ ] Link `sections`, `enrollments`, `attendance_sessions`, `faculty_allocations` to a term ID
-- [ ] Fix `faculty_allocations.semester` (integer `1`) vs `sections.semester` (text `I-Sem`)
+DONE (0048, expand-contract): `academic_terms` created and seeded from the
+observed vocabulary (`2026-27 / I-Sem`, `source='convention'`), `term_id`
+added + linked on all four tables, `institution_holidays` renamed to
+`calendar_days` with `kind` / `follows_day` / scope columns.
+`scripts/validate_time_model.py` gates it.
+
+- [x] Create `academic_terms (institution_id, academic_year, semester, starts_on, ends_on)`
+- [x] Link `sections`, `enrollments`, `attendance_sessions`, `faculty_allocations` to a term ID
+- [x] Normalise `faculty_allocations.semester` (integer `1`) into the term vocabulary
+      (mapped `1 → I-Sem`, `2 → II-Sem` during the link; the column type still differs —
+      decide in Phase 4 whether the column becomes text or the term is the only vocabulary)
+- [ ] Confirm real term dates → `academic_terms.source = 'confirmed'`
 - [ ] Add `sections.year_of_study` instead of relying on the section-name digit
-- [ ] Seed `institution_holidays` from the real 2026-27 MRCET calendar
+- [ ] Seed `calendar_days` from the real 2026-27 MRCET calendar (kind `holiday`)
 
 ---
 
@@ -182,7 +266,7 @@ Do not start without a deploy window and approval.
 
 ## Needs real source data (cannot be invented)
 
-- [ ] 2026-27 MRCET holiday calendar → `institution_holidays` (currently 0 rows)
+- [ ] 2026-27 MRCET holiday calendar → `calendar_days` (currently 0 rows; table renamed in 0048)
 - [ ] Coordinates for 11 of 20 rooms (all rooms have capacity 60, but sections run 64–72)
 - [ ] DOB, gender, personal email and parent details for 708 of 1,045 live students
 - [ ] Correct capacity / section size decision (capacity 60 vs 72 students in 4A)

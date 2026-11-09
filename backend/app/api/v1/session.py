@@ -10,6 +10,7 @@ from datetime import time as dt_time
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, status
 from pydantic import BaseModel
 
+from app.core import time as time_mod
 from app.core.authorization import AuthContext, authorize
 from app.core.constants import SessionStatus
 from app.core.limiter import limiter
@@ -52,31 +53,25 @@ def _parse_time_to_minutes(time_val) -> int:
     return 0
 
 
-def _get_ist_now_minutes() -> int:
-    """Get current time in IST (Asia/Kolkata = UTC+5:30) as minutes since midnight."""
-    utc_now = datetime.now(UTC)
-    ist_now = utc_now + timedelta(hours=5, minutes=30)
-    return ist_now.hour * 60 + ist_now.minute
+def _now_minutes() -> int:
+    """Current time as minutes since midnight, in the institution's timezone."""
+    return time_mod.minutes_since_midnight()
 
 
-def _get_ist_now_day_of_week() -> int:
-    """Get current day of week in IST (1=Monday, 7=Sunday)."""
-    utc_now = datetime.now(UTC)
-    ist_now = utc_now + timedelta(hours=5, minutes=30)
-    return ist_now.isoweekday()
+def _now_day_of_week() -> int:
+    """Current day of week in the institution's timezone (1=Monday, 7=Sunday)."""
+    return time_mod.day_of_week()
 
 
-def _get_ist_now_date():
-    """Get current date in IST (Asia/Kolkata = UTC+5:30)."""
-    utc_now = datetime.now(UTC)
-    ist_now = utc_now + timedelta(hours=5, minutes=30)
-    return ist_now.date()
+def _now_date():
+    """Current date in the institution's timezone."""
+    return time_mod.today()
 
 
 async def _is_slot_current(slot_id, grace_minutes: int = _SLOT_END_GRACE_MINUTES) -> bool:
     """Check if a timetable slot's time window is currently active.
 
-    Returns True if the current IST time falls within:
+    Returns True if the current local time falls within:
         [slot.start_time - START_GRACE, slot.end_time + grace_minutes]
 
     Args:
@@ -112,7 +107,7 @@ async def _is_slot_current(slot_id, grace_minutes: int = _SLOT_END_GRACE_MINUTES
         slot_day_int, start_time_raw, end_time_raw = row
 
         # Validate day of week (PG stores 1=Monday..7=Sunday)
-        current_day = _get_ist_now_day_of_week()
+        current_day = _now_day_of_week()
         if slot_day_int is not None and int(slot_day_int) != current_day:
             logger.debug("Slot %s day=%s but today=%s — stale", slot_id, slot_day_int, current_day)
             return False
@@ -130,7 +125,7 @@ async def _is_slot_current(slot_id, grace_minutes: int = _SLOT_END_GRACE_MINUTES
 
         start_minutes = _parse_time_to_minutes(start_str)
         end_minutes = _parse_time_to_minutes(end_str)
-        current_minutes = _get_ist_now_minutes()
+        current_minutes = _now_minutes()
 
         window_start = start_minutes - _SLOT_START_GRACE_MINUTES
         window_end = end_minutes + grace_minutes
@@ -158,7 +153,7 @@ async def _validate_session_freshness(session, repo) -> object:
     """Validate a session is still contextually relevant (not stale).
 
     Checks:
-    1. Session must be from today (in IST)
+    1. Session must be from today (institution timezone)
     2. CLOSED sessions must have ended within the stale threshold
     3. ACTIVE/IGNITING sessions must have a slot that matches current time
 
@@ -166,22 +161,22 @@ async def _validate_session_freshness(session, repo) -> object:
     """
     now = datetime.now(UTC)
 
-    # Check 1: Session must be from today (IST dates — the institution timezone)
+    # Check 1: Session must be from today (institution timezone)
     created_at = getattr(session, "created_at", None)
     if created_at:
         # Normalize: if created_at is naive, treat as UTC
         created_utc = created_at if created_at.tzinfo else created_at.replace(tzinfo=UTC)
-        # Convert both to IST dates for comparison
+        # Compare both as institution-local dates
         created_ist_date = (created_utc + timedelta(hours=5, minutes=30)).date()
-        today_ist_date = _get_ist_now_date()
-        if created_ist_date < today_ist_date:
+        today_local_date = _now_date()
+        if created_ist_date < today_local_date:
             status_val_early = SessionStatus.normalize(getattr(session, "status", None))
             if status_val_early in (SessionStatus.ACTIVE, SessionStatus.IGNITING):
                 logger.info(
-                    "CURRENT_STATE: auto-closing stale session %s from %s (today IST=%s)",
+                    "CURRENT_STATE: auto-closing stale session %s from %s (today local=%s)",
                     session.id,
                     created_ist_date,
-                    today_ist_date,
+                    today_local_date,
                 )
                 try:
                     await session_engine.end_session(session.id, force=True)

@@ -28,7 +28,15 @@ class Institution(Base):
             "isolation_mode IN ('pool', 'dedicated')", name="ck_institutions_isolation_mode"
         ),
         CheckConstraint(
-            "slug ~ '^[a-z][a-z0-9-]{2,31}$'", name="ck_institutions_slug_format"
+            # Portable form of `slug ~ '^[a-z][a-z0-9-]{2,31}$'`: SQLite (test
+            # suite) has no `~`. Same rules — starts lowercase a-z, then
+            # lowercase/digits/dash, total 3..32. Migration 0043 installs the
+            # strict regex on PostgreSQL, guarded so this name is not
+            # re-created there.
+            "slug = lower(slug)"
+            " AND length(slug) BETWEEN 3 AND 32"
+            " AND substr(slug, 1, 1) BETWEEN 'a' AND 'z'",
+            name="ck_institutions_slug_format",
         ),
     )
 

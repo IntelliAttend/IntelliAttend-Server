@@ -1,3 +1,4 @@
+from app.models.academic_term import AcademicTerm
 from app.models.attendance_session import (
     AttendanceRecord,
     AttendanceSession,
@@ -9,6 +10,7 @@ from app.models.board_drift_log import BoardDriftLog
 from app.models.board_heartbeat import BoardHeartbeat
 from app.models.board_profile import BoardProfile
 from app.models.board_update_log import BoardUpdateLog
+from app.models.calendar_day import CalendarDay
 from app.models.department import Course, Department, Device, Program, Room, Section
 from app.models.device_token import DeviceToken
 from app.models.enrollment import Enrollment, TimetableSlot
@@ -26,6 +28,7 @@ from app.models.notification_delivery import NotificationDelivery
 from app.models.notification_master import NotificationMaster
 from app.models.notification_metric import NotificationMetric
 from app.models.notification_preference import NotificationPreference
+from app.models.platform_audit import PlatformAuditEvent
 from app.models.resource import Resource
 from app.models.slot_definition import SlotDefinition
 from app.models.student_profile import StudentProfile
@@ -43,9 +46,12 @@ from app.models.user import User
 
 __all__ = [
     "Base",
+    "AcademicTerm",
+    "CalendarDay",
     "Institution",
     "InstitutionDomain",
     "InstitutionModule",
+    "PlatformAuditEvent",
     "User",
     "StudentProfile",
     "FacultyProfile",

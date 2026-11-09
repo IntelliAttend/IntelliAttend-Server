@@ -236,7 +236,8 @@ institutions  <- tenant registry (slug, timezone, status, isolation_mode)
  |                              +-- attendance_sessions -- attendance_summaries *
  |
  +-- slot_definitions        (per-school timetable grid)
- +-- institution_holidays    (per-school calendar)
+ +-- calendar_days           (per-school calendar; renamed from institution_holidays in 0048,
+ |                            adds kind / follows_day / scope)
  +-- institution_modules     (entitlement)
 
  *  no institution_id today; reaches a tenant only via a parent FK
@@ -784,8 +785,8 @@ unless the invariants hold. Applied on the copy:
 
 What still needs source data or a later phase, and must not be invented:
 
-- `institution_holidays` is empty. The 2026-27 MRCET calendar is required before holiday-aware
-  attendance is meaningful.
+- `calendar_days` (renamed from `institution_holidays` in `0048`) is empty. The 2026-27 MRCET
+  calendar is required before holiday-aware attendance is meaningful.
 - 11 of 20 rooms have no coordinates; 708 of 1,045 live students have no date of birth, gender,
   personal email or parent details. That is source data, not a migration.
 - `institution_modules` and the code-side module registry are Phase 5. Without them there is no

@@ -126,10 +126,10 @@ class TestIsSlotCurrent:
         slot_row = (3, "14:00", "15:00")
 
         with patch(
-            "app.api.v1.session._get_ist_now_minutes",
+            "app.api.v1.session._now_minutes",
             return_value=14 * 60 + 30,  # 14:30
         ), patch(
-            "app.api.v1.session._get_ist_now_day_of_week",
+            "app.api.v1.session._now_day_of_week",
             return_value=3,  # Wednesday
         ), _patch_slot_lookup(slot_row):
             from app.api.v1.session import _is_slot_current
@@ -142,10 +142,10 @@ class TestIsSlotCurrent:
         slot_row = (3, "09:00", "10:00")
 
         with patch(
-            "app.api.v1.session._get_ist_now_minutes",
+            "app.api.v1.session._now_minutes",
             return_value=14 * 60 + 30,  # 14:30
         ), patch(
-            "app.api.v1.session._get_ist_now_day_of_week",
+            "app.api.v1.session._now_day_of_week",
             return_value=3,
         ), _patch_slot_lookup(slot_row):
             from app.api.v1.session import _is_slot_current
@@ -158,10 +158,10 @@ class TestIsSlotCurrent:
         slot_row = (3, "09:00", "10:00")
 
         with patch(
-            "app.api.v1.session._get_ist_now_minutes",
+            "app.api.v1.session._now_minutes",
             return_value=8 * 60 + 35,  # 08:35
         ), patch(
-            "app.api.v1.session._get_ist_now_day_of_week",
+            "app.api.v1.session._now_day_of_week",
             return_value=3,
         ), _patch_slot_lookup(slot_row):
             from app.api.v1.session import _is_slot_current
@@ -174,10 +174,10 @@ class TestIsSlotCurrent:
         slot_row = (3, "09:00", "10:00")
 
         with patch(
-            "app.api.v1.session._get_ist_now_minutes",
+            "app.api.v1.session._now_minutes",
             return_value=8 * 60 + 29,  # 08:29
         ), patch(
-            "app.api.v1.session._get_ist_now_day_of_week",
+            "app.api.v1.session._now_day_of_week",
             return_value=3,
         ), _patch_slot_lookup(slot_row):
             from app.api.v1.session import _is_slot_current
@@ -190,10 +190,10 @@ class TestIsSlotCurrent:
         slot_row = (3, "09:00", "10:00")
 
         with patch(
-            "app.api.v1.session._get_ist_now_minutes",
+            "app.api.v1.session._now_minutes",
             return_value=10 * 60 + 25,  # 10:25
         ), patch(
-            "app.api.v1.session._get_ist_now_day_of_week",
+            "app.api.v1.session._now_day_of_week",
             return_value=3,
         ), _patch_slot_lookup(slot_row):
             from app.api.v1.session import _is_slot_current
@@ -206,10 +206,10 @@ class TestIsSlotCurrent:
         slot_row = (3, "09:00", "10:00")
 
         with patch(
-            "app.api.v1.session._get_ist_now_minutes",
+            "app.api.v1.session._now_minutes",
             return_value=10 * 60 + 31,  # 10:31
         ), patch(
-            "app.api.v1.session._get_ist_now_day_of_week",
+            "app.api.v1.session._now_day_of_week",
             return_value=3,
         ), _patch_slot_lookup(slot_row):
             from app.api.v1.session import _is_slot_current
@@ -222,10 +222,10 @@ class TestIsSlotCurrent:
         slot_row = (1, "14:00", "15:00")
 
         with patch(
-            "app.api.v1.session._get_ist_now_minutes",
+            "app.api.v1.session._now_minutes",
             return_value=14 * 60 + 30,
         ), patch(
-            "app.api.v1.session._get_ist_now_day_of_week",
+            "app.api.v1.session._now_day_of_week",
             return_value=3,  # Wednesday
         ), _patch_slot_lookup(slot_row):
             from app.api.v1.session import _is_slot_current
@@ -665,10 +665,10 @@ class TestEdgeCases:
         slot_row = (3, "09:00", "10:00")
 
         with patch(
-            "app.api.v1.session._get_ist_now_minutes",
+            "app.api.v1.session._now_minutes",
             return_value=10 * 60,  # Exactly 10:00
         ), patch(
-            "app.api.v1.session._get_ist_now_day_of_week",
+            "app.api.v1.session._now_day_of_week",
             return_value=3,
         ), _patch_slot_lookup(slot_row):
             from app.api.v1.session import _is_slot_current
@@ -682,10 +682,10 @@ class TestEdgeCases:
         slot_row = (3, "09:00", "10:00")
 
         with patch(
-            "app.api.v1.session._get_ist_now_minutes",
+            "app.api.v1.session._now_minutes",
             return_value=10 * 60 + 30,  # 10:30 = end + 30min grace
         ), patch(
-            "app.api.v1.session._get_ist_now_day_of_week",
+            "app.api.v1.session._now_day_of_week",
             return_value=3,
         ), _patch_slot_lookup(slot_row):
             from app.api.v1.session import _is_slot_current
@@ -698,10 +698,10 @@ class TestEdgeCases:
         slot_row = (3, "09:00", "10:00")
 
         with patch(
-            "app.api.v1.session._get_ist_now_minutes",
+            "app.api.v1.session._now_minutes",
             return_value=10 * 60 + 31,  # 10:31 = 1 min past grace
         ), patch(
-            "app.api.v1.session._get_ist_now_day_of_week",
+            "app.api.v1.session._now_day_of_week",
             return_value=3,
         ), _patch_slot_lookup(slot_row):
             from app.api.v1.session import _is_slot_current

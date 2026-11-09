@@ -24,6 +24,9 @@ class Enrollment(Base):
     )
     academic_year: Mapped[str] = mapped_column(String(9), nullable=False)
     semester: Mapped[str] = mapped_column(String(20), nullable=False)
+    term_id: Mapped[str | None] = mapped_column(
+        String(64), ForeignKey("academic_terms.id", ondelete="SET NULL"), nullable=True
+    )
     status: Mapped[str] = mapped_column(String(20), nullable=False, default="active")
     enrolled_at: Mapped[datetime] = mapped_column(nullable=False, default=lambda: datetime.now(UTC))
     dropped_at: Mapped[datetime] = mapped_column(nullable=True)

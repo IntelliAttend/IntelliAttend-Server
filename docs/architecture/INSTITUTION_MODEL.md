@@ -562,12 +562,13 @@ Two accelerators:
 
 The current schema is a good skeleton: `departments`, `programs`, `sections`, `courses`,
 `rooms`, `slot_definitions`, `timetable_slots`, `timetable_overrides`, `enrollments`,
-`institution_holidays`. The work is to separate term, grid and version, and to resolve reads.
+`calendar_days` (formerly `institution_holidays`). The work is to separate term, grid and
+version, and to resolve reads.
 
 | Phase | Work | Risk |
 |---|---|---|
 | 0 | Institution registry, domains, roles (done) | low |
-| 1 | `academic_terms` + `calendar_days`; backfill 2026-27; read timezone from `institutions` | low |
+| 1 | `academic_terms` + `calendar_days`; backfill 2026-27; read timezone from `institutions` (**done, `0048`**) | low |
 | 2 | `period_grids` + `periods`; backfill from `slot_definitions`; scope to department | medium |
 | 3 | `timetable_versions` + `timetable_entries`; dual-write `timetable_slots`; publish v1 | high |
 | 4 | `course_offerings`, `offering_faculty`, `student_groups`; move enrollments | medium |

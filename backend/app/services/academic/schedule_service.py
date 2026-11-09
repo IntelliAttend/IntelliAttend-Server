@@ -10,9 +10,10 @@ import json
 import logging
 from datetime import datetime
 from typing import Any
-from zoneinfo import ZoneInfo
 
 from fastapi import HTTPException, status
+
+from app.core import time as time_mod
 
 logger = logging.getLogger(__name__)
 
@@ -71,7 +72,7 @@ class ScheduleService:
         from app.models.enrollment import TimetableOverride, TimetableSlot
         from app.models.user import User
 
-        now = datetime.now(ZoneInfo("Asia/Kolkata"))
+        now = time_mod.now()
         target_date = now.date()
         day_of_week = now.isoweekday()  # 1=Mon..7=Sun
 
@@ -196,7 +197,7 @@ class ScheduleService:
         from app.models.user import User
 
         try:
-            target_date = datetime.now(ZoneInfo("Asia/Kolkata"))
+            target_date = time_mod.now()
             today = target_date.date()
             factory = get_session_factory()
             async with factory() as session:
@@ -263,7 +264,7 @@ class ScheduleService:
             logger.warning("Failed to check existing session for slot %s: %s", slot_id, e)
 
         # 4. Verify Day of Week
-        target_date = datetime.now(ZoneInfo("Asia/Kolkata"))
+        target_date = time_mod.now()
         day_name = ScheduleService._get_day_name(target_date)
         if slot_data.get("day_of_week") != day_name and slot_data.get("day") != day_name:
             raise HTTPException(

@@ -84,8 +84,9 @@ payload carries `tenant_id`, `term_id` and `timetable_version` so stale data can
    or attendance.
 3. **Every change is a version.** A published timetable, a policy and a term are immutable;
    changes create a new version with `effective_from`.
-4. **Time is tenant-local.** Use `institutions.timezone`; the 16 hardcoded `Asia/Kolkata` call
-   sites are a known bug.
+4. **Time is tenant-local.** Use `institutions.timezone` through `app/core/time.py`
+   (`current_timezone()` → `now()` / `today()`); the 16 formerly hardcoded `Asia/Kolkata`
+   call sites are fixed. Never inline a timezone again.
 5. **Cross-tenant reads return zero rows.** Missing tenant context fails closed; never fall back
    to a default institution.
 6. **No free-form settings.** Every key has a schema, a default and a validator.
@@ -156,22 +157,28 @@ Done on this branch:
 - **Schema completion (committed):** migration `0047` adds `institution_id` + FK +
   index to 28 tables (core academic chain, `bus_*` ×5, `media_push_sessions`,
   syllabus ×6, board ×4). Backfill verified: **zero NULLs** on the local DB
-  (`scripts/validate_tenant_scope.py`). Columns are nullable by design until 0048.
+  (`scripts/validate_tenant_scope.py`). Columns are nullable by design until 0049.
+- **Time model (committed):** migration `0048` creates `academic_terms` + renames
+  `institution_holidays` → `calendar_days` (kind / `follows_day` / scope), links
+  `term_id` onto the four term-bearing tables (zero unlinked), and seeds
+  2026-27 I-Sem with `source='convention'`. All "now"/"today" call sites go through
+  `app/core/time.py` — tenant timezone, then `settings.TIMEZONE`. Gate:
+  `scripts/validate_time_model.py`.
 
 Still open, in order:
 
 1. confirm the MRCET assumptions (`INSTITUTION_MODEL.md` §12) — shape decisions
-   that must land before Phase 1–3 tables are modelled
-2. **0048 NOT NULL sweep** — after bus auto-provision / board heartbeats stamp
+   that must land before Phase 2–4 tables are modelled; then confirm the real
+   term dates (`academic_terms.source` → `confirmed`)
+2. **0049 NOT NULL sweep** — after bus auto-provision / board heartbeats stamp
    their tenant through device-context paths; plus composite indexes on hot paths
-3. terms + calendar + tenant timezone (Phase 1)
-4. period grids scoped by department (Phase 2)
-5. versioned timetable + offerings + groups (Phases 3–4)
-6. context API + client contract (Phase 5): `tenant/bootstrap`, `me/context`,
+3. period grids scoped by department (Phase 2)
+4. versioned timetable + offerings + groups (Phases 3–4)
+5. context API + client contract (Phase 5): `tenant/bootstrap`, `me/context`,
    `me/schedule`, `boards/{id}/context`
-7. wire `require_module` at `include_router` (I6) + capabilities + typed settings (Phase 6)
-8. RLS backstop (I1 Phase 3) — rewrite `0037` policies, FORCE, switch to `intelliattend_app`
-9. production cut-over
+6. wire `require_module` at `include_router` (I6) + capabilities + typed settings (Phase 6)
+7. RLS backstop (I1 Phase 3) — rewrite `0037` policies, FORCE, switch to `intelliattend_app`
+8. production cut-over
 
 ---
 
@@ -227,12 +234,13 @@ cd backend && ../.venv/bin/python -m uvicorn main:app --port 8014
 cd backend && ../.venv/bin/python -m scripts.repair_academic_metadata        # dry run
 cd backend && ../.venv/bin/python -m scripts.inventory_routes                # route inventory
 cd backend && ../.venv/bin/python -m scripts.validate_tenant_scope          # NULL / cross-tenant gate
+cd backend && ../.venv/bin/python -m scripts.validate_time_model          # terms / calendar gate
 cd backend && ../.venv/bin/python -m pytest tests/tenancy -q                # choke point + catalog + manifest
 ```
 
 - Local DB: `intelliattend_dev` (`intelliattend_owner` / `intelliattend_owner_dev`).
 - Snapshots: `~/Dev/IntelliAttend-local-db/*.dump`.
-- Alembic: always local first; single head (`0047_tenant_scope_core`).
+- Alembic: always local first; single head (`0048_academic_terms_calendar`).
 - New tenant table? It must carry `institution_id` from day one; then stamp it
   at the creation site (`stamp_if_context` for request paths, explicit tenant
   for device paths). New route? It is `TENANT` by default — confirm in the manifest.
@@ -251,7 +259,7 @@ survive context changes:
   stability, 2026-27 term + holiday calendar (see `INSTITUTION_MODEL.md` §12).
   Answers 1–6 shape the Phase 1–3 tables; answer 7 unblocks calendar-aware
   attendance.
-- **0048 NOT NULL:** requires device-context stamping to exist first —
+- **0049 NOT NULL:** requires device-context stamping to exist first —
   bus auto-provision needs a paired `institution_id`, board heartbeats already
   derive it from the board user row. Do not flip rentable `NOT NULL` before then.
 - **RLS (Phase 3):** rewrite `0037` boolean gates → tenant filters + `SET LOCAL`,
