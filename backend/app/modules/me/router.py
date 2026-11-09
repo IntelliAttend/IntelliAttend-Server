@@ -37,7 +37,10 @@ async def my_capabilities(ctx: AuthContext = Depends(authorize())):
 
     factory = get_session_factory()
     async with factory() as session:
-        rows = (
+        factory = get_session_factory()
+    try:
+        async with factory() as session:
+            rows = (
             await session.execute(
                 select(InstitutionModule.module_code, InstitutionModule.enabled, InstitutionModule.expires_at).where(
                     InstitutionModule.institution_id == ctx.institution_id
@@ -57,6 +60,16 @@ async def my_capabilities(ctx: AuthContext = Depends(authorize())):
         capabilities = resolve_capabilities(
             template="departmental", persona=persona, modules=modules, overrides=overrides
         )
+    except Exception:
+        # Pre-0052 schema (rollout window): template defaults, never 500.
+        return {
+            "tenant_id": ctx.institution_id,
+            "persona": None,
+            "modules": [],
+            "capabilities": [],
+            "template": "departmental",
+            "schema": "pre-0052",
+        }
     return {
         "tenant_id": ctx.institution_id,
         "persona": persona,
