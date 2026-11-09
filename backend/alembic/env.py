@@ -11,9 +11,13 @@ config = context.config
 if config.config_file_name is not None:
     fileConfig(config.config_file_name)
 
-# Alembic needs a sync driver URL (strip asyncpg:// → psycopg2://,
-# aiosqlite:// → sqlite://)
-_sync_url = settings.DATABASE_URL.replace("+asyncpg", "").replace("+aiosqlite", "")
+# Alembic needs a sync driver URL (asyncpg:// → psycopg2://,
+# aiosqlite:// → sqlite://). Pin psycopg2 explicitly: bare postgresql://
+# makes SQLAlchemy pick the psycopg-v3 dialect, which the image (and
+# requirements.txt) does not ship.
+_sync_url = (
+    settings.DATABASE_URL.replace("+asyncpg", "+psycopg2").replace("+aiosqlite", "")
+)
 config.set_main_option("sqlalchemy.url", _sync_url)
 
 target_metadata = Base.metadata
