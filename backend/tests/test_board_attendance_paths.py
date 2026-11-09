@@ -603,9 +603,28 @@ class TestSubmitAttendanceREST:
 
         import main as app_module
 
+        # Mirror production module gating: the tenant owns every shipping
+        # module, so authorize()'s resolve step returns a full tenant.
+        from app.core.tenancy import context as tenancy_ctx
+        from app.core.tenancy.entitlements import Module
+
+        async def _full_tenant_resolve(_user, _decoded, **_kw):
+            ctx_inst = _user.institution_id if hasattr(_user, 'institution_id') else user.institution_id
+            return tenancy_ctx.TenantContext(
+                tenant_id=ctx_inst, user_id=_user.id, role=_user.role,
+                modules=frozenset(
+                    {
+                        Module.ATTENDANCE_CORE, Module.ADMIN_CONSOLE, Module.SMARTBOARD,
+                        Module.MEDIA_PUSH, Module.NOTIFICATIONS, Module.STUDENT_APP,
+                        Module.SYLLABUS, Module.LEAVES, Module.RESOURCES, Module.TRANSPORT,
+                    }
+                ),
+            )
+
         patches = [
             patch.object(authz, "_verify_firebase_token", fake_verify),
             patch.object(authz, "_build_auth_context", fake_build_ctx),
+            patch.object(tenancy_ctx, "resolve_tenant_context", _full_tenant_resolve),
             patch.object(
                 UserRepository, "get_user_by_firebase_uid",
                 AsyncMock(return_value=user),
@@ -745,9 +764,28 @@ class TestReconciliationEndpoint:
 
         import main as app_module
 
+        # Mirror production module gating: the tenant owns every shipping
+        # module, so authorize()'s resolve step returns a full tenant.
+        from app.core.tenancy import context as tenancy_ctx
+        from app.core.tenancy.entitlements import Module
+
+        async def _full_tenant_resolve(_user, _decoded, **_kw):
+            ctx_inst = _user.institution_id if hasattr(_user, 'institution_id') else user.institution_id
+            return tenancy_ctx.TenantContext(
+                tenant_id=ctx_inst, user_id=_user.id, role=_user.role,
+                modules=frozenset(
+                    {
+                        Module.ATTENDANCE_CORE, Module.ADMIN_CONSOLE, Module.SMARTBOARD,
+                        Module.MEDIA_PUSH, Module.NOTIFICATIONS, Module.STUDENT_APP,
+                        Module.SYLLABUS, Module.LEAVES, Module.RESOURCES, Module.TRANSPORT,
+                    }
+                ),
+            )
+
         patches = [
             patch.object(authz, "_verify_firebase_token", fake_verify),
             patch.object(authz, "_build_auth_context", fake_build_ctx),
+            patch.object(tenancy_ctx, "resolve_tenant_context", _full_tenant_resolve),
             patch.object(
                 UserRepository, "get_user_by_firebase_uid",
                 AsyncMock(return_value=user),

@@ -491,9 +491,9 @@ from app.modules.hod.router import router as hod_router
 from app.modules.leaves.admin_router import router as v2_admin_leaves_router
 from app.modules.leaves.faculty_router import router as faculty_leaves_router
 from app.modules.leaves.student_router import router as student_leaves_router
+from app.modules.me.router import router as me_router
 from app.modules.media_push.router import router as v2_media_push_router
 from app.modules.platform.router import router as platform_router
-from app.modules.me.router import router as me_router
 from app.modules.principal.router import router as principal_router
 from app.modules.reports.router import router as v2_reports_router
 from app.modules.resources.router import router as resource_router
@@ -777,17 +777,17 @@ async def start_existing_session(
 # V1 API Routes — School Operating System
 # Gate: a tenant without the module gets 403 MODULE_NOT_ENABLED (D7). The menu
 # hides, and the API now refuses. Module -> routers wiring (I6).
-from app.core.tenancy.context import require_module as _require_module
+from app.core.tenancy.context import gated_route as _gated_route
 from app.core.tenancy.entitlements import Module as _Module
 
-_G_CORE = [Depends(_require_module(_Module.ATTENDANCE_CORE))]
-_G_ADMIN = [Depends(_require_module(_Module.ADMIN_CONSOLE))]
-_G_LEAVES = [Depends(_require_module(_Module.LEAVES))]
-_G_BOARD = [Depends(_require_module(_Module.SMARTBOARD))]
-_G_NOTIFY = [Depends(_require_module(_Module.NOTIFICATIONS))]
-_G_RESOURCES = [Depends(_require_module(_Module.RESOURCES))]
-_G_SYLLABUS = [Depends(_require_module(_Module.SYLLABUS))]
-_G_TRANSPORT = [Depends(_require_module(_Module.TRANSPORT))]
+_G_CORE = [Depends(_gated_route(_Module.ATTENDANCE_CORE))]
+_G_ADMIN = [Depends(_gated_route(_Module.ADMIN_CONSOLE))]
+_G_LEAVES = [Depends(_gated_route(_Module.LEAVES))]
+_G_BOARD = [Depends(_gated_route(_Module.SMARTBOARD))]
+_G_NOTIFY = [Depends(_gated_route(_Module.NOTIFICATIONS))]
+_G_RESOURCES = [Depends(_gated_route(_Module.RESOURCES))]
+_G_SYLLABUS = [Depends(_gated_route(_Module.SYLLABUS))]
+_G_TRANSPORT = [Depends(_gated_route(_Module.TRANSPORT))]
 
 app.include_router(auth.router, prefix="/api/v1/auth", tags=["Authentication"])
 app.include_router(permissions_router, prefix="/api/v1/auth", tags=["Authorization"])
@@ -819,7 +819,7 @@ app.include_router(v2_subjects_router, prefix="/api", tags=["V2 Admin: Subjects"
 app.include_router(v2_timetable_router, prefix="/api", tags=["V2 Admin: Timetable"], dependencies=_G_ADMIN)
 app.include_router(v2_admin_leaves_router, prefix="/api", tags=["V2 Admin: Leaves"], dependencies=_G_LEAVES)
 app.include_router(v2_smartboards_router, prefix="/api", tags=["V2 Admin: SmartBoards"], dependencies=_G_BOARD)
-app.include_router(v2_media_push_router, prefix="/api", tags=["V2 Admin: Media Push"], dependencies=[Depends(_require_module(_Module.MEDIA_PUSH))])
+app.include_router(v2_media_push_router, prefix="/api", tags=["V2 Admin: Media Push"], dependencies=[Depends(_gated_route(_Module.MEDIA_PUSH))])
 app.include_router(v2_sections_router, prefix="/api", tags=["V2 Admin: Sections"], dependencies=_G_ADMIN)
 app.include_router(v2_departments_router, prefix="/api", tags=["V2 Admin: Departments"], dependencies=_G_ADMIN)
 app.include_router(v2_syllabus_router, prefix="/api", tags=["Syllabus & Curriculum"], dependencies=_G_SYLLABUS)

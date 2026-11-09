@@ -22,6 +22,8 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any, Callable, TypeVar
 
+from fastapi import Depends
+
 from app.core.tenancy.entitlements import Module, assert_module, effective_modules
 from app.core.tenancy.errors import (
     TenantContextMissingError,
@@ -235,6 +237,9 @@ def require_module(module: Module):
 
     Usage: `Depends(require_module(Module.SMARTBOARD))`.
     Returns a parameter-less callable so FastAPI mounts it at registration.
+    NOTE: router-level dependencies run BEFORE endpoint auth, so a bare gate
+    sees no TenantContext. Use `gated_route()` (chains off authorize()) for
+    router registration.
     """
 
     async def _gate() -> TenantContext:
@@ -243,6 +248,24 @@ def require_module(module: Module):
         return ctx
 
     return _gate
+
+
+def gated_route(module: Module):
+    """Router-registration gate that runs AFTER authentication.
+
+    Chains off a shared `authorize()` dependency (FastAPI caches sub-dependency
+    results per request, so authorize() runs once): authorize sets the
+    TenantContext, then this gate asserts the module. This is the I6 pattern
+    for `include_router(..., dependencies=[Depends(gated_route(...))])`.
+    """
+    from app.core.authorization import AuthContext, authorize
+
+    async def _route(ctx: AuthContext = Depends(authorize())) -> TenantContext:
+        tctx = get_required_tenant()
+        assert_module(tctx.modules, module)
+        return tctx
+
+    return _route
 
 
 __all__ = [
