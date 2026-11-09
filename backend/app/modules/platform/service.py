@@ -36,6 +36,20 @@ from app.models.platform_audit import PlatformAuditEvent
 logger = logging.getLogger(__name__)
 
 
+# ── Client surfaces: which apps exist per tenant, in which order ─────────────
+# Code, name, implied_by_module (None = always available), default priority.
+CLIENT_SURFACES: tuple[dict[str, Any], ...] = (
+    {"code": "admin_web", "name": "Admin Web Console", "implies": "admin_console", "priority": 1},
+    {"code": "faculty_mobile", "name": "Faculty Mobile App", "implies": "attendance_core", "priority": 2},
+    {"code": "student_mobile", "name": "Student Mobile App", "implies": "student_app", "priority": 3},
+    {"code": "parent_mobile", "name": "Parent Mobile App", "implies": "notifications", "priority": 3},
+    {"code": "smartboard", "name": "SmartBoard (classroom display)", "implies": "smartboard", "priority": 2},
+    {"code": "bus_unit", "name": "Bus Unit (fleet device)", "implies": "transport", "priority": 4},
+    {"code": "watchman_mobile", "name": "Watchman Mobile App", "implies": "campus_perimeter", "priority": 4},
+    {"code": "public_web", "name": "Public Web (promos, info)", "implies": None, "priority": 5},
+)
+
+
 async def record_audit(
     session: Any,
     *,
@@ -490,6 +504,93 @@ async def list_support(session: Any, *, limit: int = 20) -> list[dict[str, Any]]
         {"id": r.id, "actor": r.actor_email or r.actor_id, "tenant": r.institution_id, "action": r.action, "detail": r.detail, "at": r.created_at.isoformat() if r.created_at else None}
         for r in rows
     ]
+
+
+@platform_level
+async def list_clients(session: Any, *, institution_id: str) -> list[dict[str, Any]]:
+    """Every surface with its resolved enabled state + priority.
+
+    Resolution: explicit row wins; otherwise implied_by_module (module on ->
+    surface on) or always-on for the public web. Priority 1 runs first.
+    """
+    from app.core.tenancy.entitlements import effective_modules
+    from app.models.institution_client import InstitutionClient
+
+    inst = await session.get(Institution, institution_id)
+    if inst is None:
+        raise HTTPException(status_code=404, detail={"error_code": "NOT_FOUND"})
+    rows = (await session.execute(select(InstitutionModule.module_code, InstitutionModule.enabled, InstitutionModule.expires_at).where(InstitutionModule.institution_id == institution_id))).all()
+    modules = effective_modules([(c, bool(e), x) for c, e, x in rows], now=datetime.now(UTC))
+    stored = {
+        r.client_code: r
+        for r in (await session.execute(select(InstitutionClient).where(InstitutionClient.institution_id == institution_id))).scalars().all()
+    }
+    out = []
+    for spec in CLIENT_SURFACES:
+        row = stored.get(spec["code"])
+        if row is not None:
+            enabled, priority = bool(row.enabled), int(row.priority)
+        else:
+            implies = spec["implies"]
+            enabled = implies is None or implies in {str(m) for m in modules}
+            priority = int(spec["priority"])
+        out.append(
+            {
+                "code": spec["code"],
+                "name": spec["name"],
+                "implies": spec["implies"],
+                "enabled": enabled,
+                "priority": priority,
+                "modules_serving": sorted(s.code.value for s in CATALOG.values() if spec["name"].split()[0] in s.clients),
+            }
+        )
+    return sorted(out, key=lambda s: (s["priority"], s["code"]))
+
+
+@platform_level
+async def set_client(
+    session: Any, *, institution_id: str, client_code: str, enabled: bool | None,
+    priority: int | None, actor_id: str, actor_email: str | None,
+) -> dict[str, Any]:
+    """One switch (or priority) on one surface. Audited."""
+    from app.models.institution_client import InstitutionClient
+
+    inst = await session.get(Institution, institution_id)
+    if inst is None:
+        raise HTTPException(status_code=404, detail={"error_code": "NOT_FOUND"})
+    spec = next((s for s in CLIENT_SURFACES if s["code"] == client_code), None)
+    if spec is None:
+        raise HTTPException(status_code=400, detail={"error_code": "UNKNOWN_CLIENT"})
+    row = await session.get(InstitutionClient, (institution_id, client_code))
+    now = datetime.now(UTC)
+    if row is None:
+        row = InstitutionClient(
+            institution_id=institution_id,
+            client_code=client_code,
+            enabled=True if enabled is None else enabled,
+            priority=int(spec["priority"]) if priority is None else priority,
+            updated_by=actor_id,
+            updated_at=now,
+        )
+        session.add(row)
+    else:
+        if enabled is not None:
+            row.enabled = enabled
+        if priority is not None:
+            row.priority = priority
+        row.updated_by = actor_id
+        row.updated_at = now
+    await record_audit(
+        session, actor_id=actor_id, actor_email=actor_email, institution_id=institution_id,
+        action="CLIENT_SET", detail={"client": client_code, "enabled": row.enabled, "priority": row.priority},
+    )
+    await session.commit()
+    return {
+        "institution_id": institution_id,
+        "client_code": client_code,
+        "enabled": bool(row.enabled),
+        "priority": int(row.priority),
+    }
 
 
 @platform_level

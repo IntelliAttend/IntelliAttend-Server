@@ -18,6 +18,7 @@ from app.models.faculty_allocation import FacultyAllocation
 from app.models.faculty_period_alert import FacultyPeriodAlert
 from app.models.faculty_profile import FacultyProfile
 from app.models.institution import Institution
+from app.models.institution_client import InstitutionClient
 from app.models.institution_domain import InstitutionDomain
 from app.models.institution_module import InstitutionModule
 from app.models.leave_request import LeaveRequest
@@ -52,6 +53,7 @@ __all__ = [
     "AcademicTerm",
     "CalendarDay",
     "Institution",
+    "InstitutionClient",
     "InstitutionDomain",
     "InstitutionModule",
     "PlatformAdmin",

@@ -8,6 +8,7 @@ from app.modules.platform.schemas import (
     CreateInstitutionRequest,
     OpenSupportRequest,
     SetCapabilityRequest,
+    SetClientRequest,
     SetModuleRequest,
     SetStatusRequest,
     UpdateProfileRequest,
@@ -145,6 +146,26 @@ async def close_support(body: CloseSupportRequest, ctx: AuthContext = Depends(au
     factory = get_session_factory()
     async with factory() as session:
         return await service.close_support(session, session_id=body.session_id, actor_id=actor_id, actor_email=actor_email)
+
+
+@router.get("/api/v1/platform/institutions/{institution_id}/clients")
+async def list_clients(institution_id: str, ctx: AuthContext = Depends(authorize())):
+    service.require_super_admin(ctx)
+    factory = get_session_factory()
+    async with factory() as session:
+        return await service.list_clients(session, institution_id=institution_id)
+
+
+@router.post("/api/v1/platform/institutions/{institution_id}/clients")
+async def set_client(institution_id: str, body: SetClientRequest, ctx: AuthContext = Depends(authorize())):
+    service.require_super_admin(ctx)
+    actor_id, actor_email = _actor(ctx)
+    factory = get_session_factory()
+    async with factory() as session:
+        return await service.set_client(
+            session, institution_id=institution_id, client_code=body.client_code,
+            enabled=body.enabled, priority=body.priority, actor_id=actor_id, actor_email=actor_email,
+        )
 
 
 @router.get("/api/v1/platform/institutions/{institution_id}/users")

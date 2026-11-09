@@ -58,6 +58,12 @@ class UpdateProfileRequest(BaseModel):
     timezone: str | None = None
 
 
+class SetClientRequest(BaseModel):
+    client_code: str
+    enabled: bool | None = None
+    priority: int | None = None
+
+
 class SetStatusRequest(BaseModel):
     status: str = Field(pattern=r"^(active|suspended|archived)$")
 
