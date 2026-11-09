@@ -130,13 +130,15 @@ jobs:
 
             # Service is api-staging (renamed in docker-compose.staging.yml),
             # not `api` — that is the name docker-compose.prod.yml uses.
-            docker compose build api-staging
+            # --env-file carries interpolation vars (POSTGRES_PASSWORD, ...)
+            # that .env.staging holds and compose needs at parse time.
+            docker compose --env-file backend/.env.staging build api-staging
 
             # Schema must match the code being staged — same command prod uses,
             # but pointed at the staging DB via backend/.env.staging.
-            docker compose run --rm api-staging alembic upgrade head
+            docker compose --env-file backend/.env.staging run --rm api-staging alembic upgrade head
 
-            docker compose up -d
+            docker compose --env-file backend/.env.staging up -d
             echo "Staging stack up: api-staging + redis-staging (project intelliattend-staging, host :8001)"
           BUILD
 
