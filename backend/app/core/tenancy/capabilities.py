@@ -190,7 +190,10 @@ def persona_matrix(
     overrides = overrides or {}
     out: dict[str, dict[str, bool]] = {}
     for persona in sorted(PERSONAS):
-        effective = resolve_capabilities(template=template, persona=persona, modules=modules)
+        per_persona = {cap: allowed for (p, cap), allowed in overrides.items() if p == persona}
+        effective = resolve_capabilities(
+            template=template, persona=persona, modules=modules, overrides=per_persona
+        )
         out[persona] = {c.value: (c in effective) for c in Capability}
     return out
 

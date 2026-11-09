@@ -98,6 +98,29 @@ async def test_dashboard_returns_god_view_shape():
     assert isinstance(d["users_by_role"], dict) and isinstance(d["expiring"], list)
 
 
+async def test_capability_toggle_persists_into_matrix():
+    from app.modules.platform import service
+
+    _, factory = await _session()
+    async with factory() as session:
+        await service.create_institution(
+            session, name="Garden School", slug="garden", timezone="Asia/Kolkata",
+            plan="campus_core", actor_id="ops1", actor_email="ops@x.com",
+        )
+        await service.set_capability(
+            session, institution_id="garden", persona="faculty",
+            capability="session.create", allowed=False, actor_id="ops1", actor_email="ops@x.com",
+        )
+        matrix = await service.get_matrix(session, institution_id="garden")
+        assert matrix["matrix"]["faculty"]["session.create"] is False
+        await service.set_capability(
+            session, institution_id="garden", persona="faculty",
+            capability="session.create", allowed=True, actor_id="ops1", actor_email="ops@x.com",
+        )
+        matrix = await service.get_matrix(session, institution_id="garden")
+        assert matrix["matrix"]["faculty"]["session.create"] is True
+
+
 async def test_suspend_fills_audit_row():
     from app.models.institution import Institution
     from app.modules.platform import service

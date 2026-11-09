@@ -430,20 +430,30 @@ async def set_module(session: Any, *, institution_id: str, module_code: str, ena
             m for (m,) in (await session.execute(select(InstitutionModule.module_code).where(InstitutionModule.institution_id == institution_id, InstitutionModule.enabled.is_(True)))).all()
             if m
         }
-        wanted = set(current) | {module_code}
-        chain: list[str] = []
-        if with_dependencies:
-            pending = [module_code]
-            while pending:
-                code = pending.pop()
-                requires = list(CATALOG[parse_module(code)].requires)
-                for dep in requires:
-                    if dep.value not in wanted:
-                        wanted.add(dep.value)
-                        chain.append(dep.value)
-                        pending.append(dep.value)
+        # Only THIS module's dependency closure is validated. Pre-existing
+        # inconsistencies in other rows (e.g. syllabus on while admin is off)
+        # are pruned at read time by effective_modules — they must not block
+        # unrelated changes.
+        closure: set[str] = set()
+        pending = [module_code]
+        while pending:
+            code = pending.pop()
+            if code in closure:
+                continue
+            closure.add(code)
+            for dep in list(CATALOG[parse_module(code)].requires):
+                if dep.value not in closure:
+                    pending.append(dep.value)
+        chain: list[str] = sorted(closure - {module_code} - set(current)) if with_dependencies else []
+        wanted = set(current) | {module_code} | set(chain)
+        missing = sorted(closure - wanted)
+        if missing:
+            raise HTTPException(
+                status_code=400,
+                detail={"error_code": "MODULE_DEPENDENCY", "message": f"module {module_code} requires {missing[0]}"},
+            ) from None
         try:
-            validate_activation({parse_module(c) for c in wanted})
+            validate_activation({parse_module(c) for c in closure})
         except TenancyError as exc:
             raise HTTPException(status_code=400, detail={"error_code": exc.code, "message": str(exc)}) from None
         now = datetime.now(UTC)
