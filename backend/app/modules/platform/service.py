@@ -49,6 +49,52 @@ CLIENT_SURFACES: tuple[dict[str, Any], ...] = (
     {"code": "public_web", "name": "Public Web (promos, info)", "implies": None, "priority": 5},
 )
 
+# Functions inside each surface. Every function is backed by exactly one
+# module; reserved/unshipped modules are hidden (never rendered at all).
+SURFACE_FUNCTIONS: dict[str, tuple[dict[str, str], ...]] = {
+    "admin_web": (
+        {"code": "dashboard", "label": "Dashboard & reports", "module": "attendance_core"},
+        {"code": "people", "label": "Students & faculty", "module": "admin_console"},
+        {"code": "timetable", "label": "Timetable & sessions", "module": "attendance_core"},
+        {"code": "settings", "label": "Settings", "module": "admin_console"},
+        {"code": "leaves", "label": "Leave approvals", "module": "leaves"},
+    ),
+    "faculty_mobile": (
+        {"code": "schedule", "label": "My schedule", "module": "attendance_core"},
+        {"code": "mark", "label": "Mark attendance", "module": "attendance_core"},
+        {"code": "leaves", "label": "Apply leave", "module": "leaves"},
+        {"code": "notify", "label": "Notifications", "module": "notifications"},
+        {"code": "resources", "label": "Resources", "module": "resources"},
+        {"code": "curriculum", "label": "Curriculum & topics", "module": "syllabus"},
+    ),
+    "student_mobile": (
+        {"code": "dashboard", "label": "Dashboard", "module": "attendance_core"},
+        {"code": "attendance", "label": "My attendance", "module": "attendance_core"},
+        {"code": "timetable", "label": "Timetable", "module": "attendance_core"},
+        {"code": "leave", "label": "Apply leave", "module": "leaves"},
+        {"code": "resources", "label": "Resources", "module": "resources"},
+        {"code": "fees", "label": "Fees & receipts", "module": "fees"},
+    ),
+    "parent_mobile": (
+        {"code": "child", "label": "Child status & schedule", "module": "notifications"},
+        {"code": "attendance", "label": "Attendance view", "module": "notifications"},
+        {"code": "notify", "label": "Notifications", "module": "notifications"},
+    ),
+    "smartboard": (
+        {"code": "live", "label": "Live period & roster", "module": "smartboard"},
+        {"code": "media", "label": "Media push & promo poster", "module": "media_push"},
+        {"code": "notify", "label": "Board notifications", "module": "notifications"},
+    ),
+    "bus_unit": (
+        {"code": "pair", "label": "Pairing", "module": "transport"},
+        {"code": "trips", "label": "Trips & taps", "module": "transport"},
+        {"code": "position", "label": "Position reporting", "module": "transport"},
+    ),
+    "public_web": (
+        {"code": "promo", "label": "Promo posters", "module": "media_push"},
+    ),
+}
+
 
 async def record_audit(
     session: Any,
@@ -545,6 +591,41 @@ async def list_clients(session: Any, *, institution_id: str) -> list[dict[str, A
             }
         )
     return sorted(out, key=lambda s: (s["priority"], s["code"]))
+
+
+@platform_level
+async def list_functions(session: Any, *, institution_id: str, client_code: str) -> list[dict[str, Any]]:
+    """Functions inside one surface — only shipping-backed ones are shown.
+
+    A reserved or unknown module never renders: the function simply does not
+    exist yet for this tenant (e.g. Student → Fees, until the fees module ships).
+    """
+    from app.core.tenancy.entitlements import effective_modules
+
+    inst = await session.get(Institution, institution_id)
+    if inst is None:
+        raise HTTPException(status_code=404, detail={"error_code": "NOT_FOUND"})
+    if client_code not in SURFACE_FUNCTIONS:
+        raise HTTPException(status_code=400, detail={"error_code": "UNKNOWN_CLIENT"})
+    rows = (await session.execute(select(InstitutionModule.module_code, InstitutionModule.enabled, InstitutionModule.expires_at).where(InstitutionModule.institution_id == institution_id))).all()
+    enabled = effective_modules([(c, bool(e), x) for c, e, x in rows], now=datetime.now(UTC))
+    out = []
+    for fn in SURFACE_FUNCTIONS[client_code]:
+        try:
+            spec_ = CATALOG[parse_module(fn["module"])]
+        except Exception:
+            continue  # module unknown (e.g. fees predating the catalog) — hide
+        if spec_.status is not ModuleStatus.SHIPPING:
+            continue  # reserved — not built yet, never rendered
+        out.append(
+            {
+                "code": fn["code"],
+                "label": fn["label"],
+                "module": fn["module"],
+                "enabled": parse_module(fn["module"]) in enabled,
+            }
+        )
+    return out
 
 
 @platform_level

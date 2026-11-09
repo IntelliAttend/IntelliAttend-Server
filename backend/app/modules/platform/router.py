@@ -168,6 +168,14 @@ async def set_client(institution_id: str, body: SetClientRequest, ctx: AuthConte
         )
 
 
+@router.get("/api/v1/platform/institutions/{institution_id}/clients/{client_code}/functions")
+async def list_functions(institution_id: str, client_code: str, ctx: AuthContext = Depends(authorize())):
+    service.require_super_admin(ctx)
+    factory = get_session_factory()
+    async with factory() as session:
+        return await service.list_functions(session, institution_id=institution_id, client_code=client_code)
+
+
 @router.get("/api/v1/platform/institutions/{institution_id}/users")
 async def institution_users(institution_id: str, limit: int = 100, role: str = "", ctx: AuthContext = Depends(authorize())):
     service.require_super_admin(ctx)

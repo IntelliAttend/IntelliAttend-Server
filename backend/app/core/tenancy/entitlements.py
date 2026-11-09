@@ -47,6 +47,7 @@ class Module(StrEnum):
     SYLLABUS = "syllabus"
     LEAVES = "leaves"
     RESOURCES = "resources"
+    FEES = "fees"
 
 
 class Plan(StrEnum):
@@ -155,6 +156,13 @@ CATALOG: dict[Module, ModuleSpec] = {
         ("Faculty", "Student"),
         ModuleStatus.SHIPPING,
         "Resource library. Push-to-board still requires the smartboard module.",
+    ),
+    Module.FEES: ModuleSpec(
+        Module.FEES,
+        frozenset({Module.ATTENDANCE_CORE}),
+        ("Admin", "Parent", "Student"),
+        ModuleStatus.RESERVED,
+        "Fee structures, invoices, payments, receipts. Slot reserved; no routes yet.",
     ),
 }
 

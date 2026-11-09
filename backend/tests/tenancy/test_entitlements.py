@@ -52,7 +52,7 @@ def test_enterprise_defers_modules_that_have_no_routes() -> None:
     activation = activate_plan(Plan.CAMPUS_ENTERPRISE)
     assert Module.TRANSPORT in activation.granted
     assert Module.STUDENT_APP in activation.granted
-    assert activation.deferred == frozenset({Module.EXAMINATIONS, Module.CAMPUS_PERIMETER})
+    assert activation.deferred == frozenset({Module.EXAMINATIONS, Module.CAMPUS_PERIMETER, Module.FEES})
     for code in activation.deferred:
         assert spec(code).status is ModuleStatus.RESERVED
 
