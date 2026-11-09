@@ -492,6 +492,7 @@ from app.modules.leaves.admin_router import router as v2_admin_leaves_router
 from app.modules.leaves.faculty_router import router as faculty_leaves_router
 from app.modules.leaves.student_router import router as student_leaves_router
 from app.modules.media_push.router import router as v2_media_push_router
+from app.modules.platform.router import router as platform_router
 from app.modules.principal.router import router as principal_router
 from app.modules.reports.router import router as v2_reports_router
 from app.modules.resources.router import router as resource_router
@@ -808,6 +809,9 @@ app.include_router(v2_sections_router, prefix="/api", tags=["V2 Admin: Sections"
 app.include_router(v2_departments_router, prefix="/api", tags=["V2 Admin: Departments"])
 app.include_router(v2_syllabus_router, prefix="/api", tags=["Syllabus & Curriculum"])
 app.include_router(v2_allocation_router, prefix="/api", tags=["V2 Admin: Allocations"])
+
+# Platform (super-admin ops) — /api/v1/platform/* (class: PLATFORM, audited)
+app.include_router(platform_router, tags=["Platform"])
 
 app.include_router(v2_reports_router, tags=["Faculty: Reports"])
 app.include_router(

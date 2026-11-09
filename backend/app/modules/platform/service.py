@@ -1,0 +1,362 @@
+"""Platform service — super-admin operations across every tenant.
+
+Every function here is @platform_level: it runs with NO TenantContext and
+must never call scope_select/stamp_instance (those require one). Cross-tenant
+access is the point; the ledger is the control. Every mutation writes a
+PlatformAuditEvent row before returning — see record_audit().
+"""
+
+from __future__ import annotations
+
+import logging
+import uuid
+from datetime import UTC, datetime, timedelta
+from typing import Any
+
+from fastapi import HTTPException
+from sqlalchemy import func, select
+
+from app.core.tenancy.capabilities import TEMPLATES
+from app.core.tenancy.context import platform_level
+from app.core.tenancy.entitlements import (
+    CATALOG,
+    Module,
+    ModuleStatus,
+    Plan,
+    activate_plan,
+    parse_module,
+    parse_plan,
+    validate_activation,
+)
+from app.models.institution import Institution
+from app.models.institution_domain import InstitutionDomain
+from app.models.institution_module import InstitutionModule
+from app.models.platform_audit import PlatformAuditEvent
+
+logger = logging.getLogger(__name__)
+
+
+async def record_audit(
+    session: Any,
+    *,
+    actor_id: str,
+    actor_email: str | None,
+    institution_id: str | None,
+    action: str,
+    detail: dict[str, Any] | None = None,
+) -> PlatformAuditEvent:
+    """Append one ledger row. Called by every platform mutation."""
+    row = PlatformAuditEvent(
+        id=f"pa_{uuid.uuid4().hex[:24]}",
+        actor_id=actor_id,
+        actor_email=actor_email,
+        institution_id=institution_id,
+        action=action,
+        detail=detail or {},
+        created_at=datetime.now(UTC),
+    )
+    session.add(row)
+    await session.flush()
+    return row
+
+
+def require_super_admin(ctx: Any) -> None:
+    """Guard: only the platform operator. School admins get 403 (I5)."""
+    if getattr(ctx, "role", "") != "super_admin":
+        raise HTTPException(status_code=403, detail={"error_code": "PLATFORM_REQUIRED"})
+
+
+@platform_level
+async def dashboard(session: Any) -> dict[str, Any]:
+    """KPI tiles + attention + recent activity for the home screen."""
+    live = int(await session.scalar(select(func.count(Institution.id)).where(Institution.status == "active")) or 0)
+    suspended = int(await session.scalar(select(func.count(Institution.id)).where(Institution.status == "suspended")) or 0)
+    archived = int(await session.scalar(select(func.count(Institution.id)).where(Institution.status == "archived")) or 0)
+    shipping = sum(1 for s in CATALOG.values() if s.status is ModuleStatus.SHIPPING)
+
+    # Boards online in the last 10 minutes (platform-wide rollup).
+    from app.models.board_heartbeat import BoardHeartbeat
+    from app.models.board_profile import BoardProfile
+
+    cutoff = datetime.now(UTC) - timedelta(minutes=10)
+    boards_online = 0
+    boards_total = 0
+    try:
+        boards_online = int(
+            await session.scalar(
+                select(func.count(BoardHeartbeat.id)).where(BoardHeartbeat.last_heartbeat_at >= cutoff)
+            )
+            or 0
+        )
+        boards_total = int(await session.scalar(select(func.count(BoardProfile.id))) or 0)
+    except Exception:
+        boards_online, boards_total = 0, 0
+
+    recent = (await session.execute(select(PlatformAuditEvent).order_by(PlatformAuditEvent.created_at.desc()).limit(10))).scalars().all()
+    return {
+        "live_tenants": live,
+        "suspended": suspended,
+        "archived": archived,
+        "modules_shipping": shipping,
+        "boards_online": boards_online,
+        "boards_total": boards_total,
+        "attention": [],
+        "recent_activity": [
+            {
+                "id": r.id,
+                "actor": r.actor_email or r.actor_id,
+                "action": r.action,
+                "tenant": r.institution_id,
+                "at": r.created_at.isoformat() if r.created_at else None,
+            }
+            for r in recent
+        ],
+    }
+
+
+@platform_level
+async def list_institutions(session: Any, q: str = "", status: str = "") -> list[dict[str, Any]]:
+    """One row per tenant with plan, module and user counts."""
+    stmt = select(Institution).order_by(Institution.name)
+    if status:
+        stmt = stmt.where(Institution.status == status)
+    rows = (await session.execute(stmt)).scalars().all()
+    out = []
+    for inst in rows:
+        if q and q.lower() not in f"{inst.name} {inst.slug} {inst.id}".lower():
+            continue
+        mod_count = int(
+            await session.scalar(
+                select(func.count(InstitutionModule.institution_id)).where(
+                    InstitutionModule.institution_id == inst.id, InstitutionModule.enabled.is_(True)
+                )
+            )
+            or 0
+        )
+        from app.models.user import User
+
+        user_count = int(await session.scalar(select(func.count(User.id)).where(User.institution_id == inst.id)) or 0)
+        plan = (await session.execute(select(InstitutionModule.plan_code).where(InstitutionModule.institution_id == inst.id).order_by(InstitutionModule.activated_at.desc()))).scalar_one_or_none()
+        out.append(
+            {
+                "id": inst.id,
+                "slug": inst.slug,
+                "name": inst.name,
+                "timezone": inst.timezone,
+                "status": inst.status,
+                "plan_code": plan,
+                "module_count": mod_count,
+                "user_count": user_count,
+                "board_count": 0,
+                "address": f"{inst.slug}.intelliattend.app",
+            }
+        )
+    return out
+
+
+@platform_level
+async def get_institution(session: Any, institution_id: str) -> dict[str, Any]:
+    inst = await session.get(Institution, institution_id)
+    if inst is None:
+        raise HTTPException(status_code=404, detail={"error_code": "NOT_FOUND"})
+    summary = (await list_institutions(session))
+    row = next((r for r in summary if r["id"] == institution_id), None) or {
+        "id": inst.id, "slug": inst.slug, "name": inst.name, "timezone": inst.timezone,
+        "status": inst.status, "plan_code": None, "module_count": 0, "user_count": 0,
+        "board_count": 0, "address": f"{inst.slug}.intelliattend.app",
+    }
+    mods = (await session.execute(select(InstitutionModule).where(InstitutionModule.institution_id == institution_id))).scalars().all()
+    domains = (await session.execute(select(InstitutionDomain.domain).where(InstitutionDomain.institution_id == institution_id))).scalars().all()
+    detail = dict(row)
+    detail.update(
+        {
+            "isolation_mode": inst.isolation_mode,
+            "created_at": inst.created_at,
+            "domains": list(domains),
+            "modules": [
+                {
+                    "module_code": m.module_code,
+                    "enabled": bool(m.enabled),
+                    "plan_code": m.plan_code,
+                    "expires_at": m.expires_at.isoformat() if m.expires_at else None,
+                }
+                for m in mods
+            ],
+        }
+    )
+    return detail
+
+
+@platform_level
+async def catalog(session: Any) -> list[dict[str, Any]]:
+    """Module registry with tenant census."""
+    out = []
+    for code, spec_ in CATALOG.items():
+        tenants = int(
+            await session.scalar(
+                select(func.count(InstitutionModule.institution_id)).where(
+                    InstitutionModule.module_code == code.value, InstitutionModule.enabled.is_(True)
+                )
+            )
+            or 0
+        )
+        out.append(
+            {
+                "module_code": code.value,
+                "status": spec_.status.value,
+                "requires": sorted(m.value for m in spec_.requires),
+                "clients": list(spec_.clients),
+                "summary": spec_.summary,
+                "tenants_live": tenants,
+            }
+        )
+    return out
+
+
+@platform_level
+async def create_institution(session: Any, *, name: str, slug: str, timezone: str, plan: str, actor_id: str, actor_email: str | None) -> dict[str, Any]:
+    """Onboard one tenant: identity + default domain + seed modules from a plan."""
+    if await session.get(Institution, slug) is not None:
+        raise HTTPException(status_code=409, detail={"error_code": "SLUG_TAKEN"})
+    plan_enum = parse_plan(plan)
+    activation = activate_plan(plan_enum)
+    now = datetime.now(UTC)
+    inst = Institution(id=slug, slug=slug, name=name, timezone=timezone, status="active")
+    session.add(inst)
+    session.add(
+        InstitutionDomain(
+            id=f"dom_{uuid.uuid4().hex[:24]}",
+            institution_id=slug,
+            domain=f"{slug}.intelliattend.app",
+            is_primary=True,
+            tls_status="issued",
+            verified_at=now,
+            created_at=now,
+        )
+    )
+    for code in activation.granted:
+        session.add(
+            InstitutionModule(
+                institution_id=slug,
+                module_code=code.value,
+                enabled=True,
+                plan_code=plan_enum.value,
+                activated_at=now,
+            )
+        )
+    await record_audit(
+        session, actor_id=actor_id, actor_email=actor_email, institution_id=slug,
+        action="TENANT_CREATED", detail={"name": name, "plan": plan_enum.value, "granted": sorted(c.value for c in activation.granted)},
+    )
+    await session.commit()
+    return {"id": slug, "slug": slug, "name": name, "address": f"{slug}.intelliattend.app"}
+
+
+@platform_level
+async def set_module(session: Any, *, institution_id: str, module_code: str, enabled: bool, plan_code: str | None, actor_id: str, actor_email: str | None) -> dict[str, Any]:
+    """Activate/deactivate. Enabling validates `requires`; disabling never deletes rows."""
+    from app.core.tenancy.errors import TenancyError
+
+    inst = await session.get(Institution, institution_id)
+    if inst is None:
+        raise HTTPException(status_code=404, detail={"error_code": "NOT_FOUND"})
+    parse_module(module_code)
+    if enabled:
+        current = {
+            m for (m,) in (await session.execute(select(InstitutionModule.module_code).where(InstitutionModule.institution_id == institution_id, InstitutionModule.enabled.is_(True)))).all()
+            if m
+        }
+        wanted = set(current) | {module_code}
+        try:
+            validate_activation({parse_module(c) for c in wanted})
+        except TenancyError as exc:
+            raise HTTPException(status_code=400, detail={"error_code": exc.code, "message": str(exc)}) from None
+    row = await session.get(InstitutionModule, (institution_id, module_code))
+    now = datetime.now(UTC)
+    if row is None:
+        row = InstitutionModule(institution_id=institution_id, module_code=module_code, enabled=enabled, plan_code=plan_code, activated_at=now)
+        session.add(row)
+    else:
+        row.enabled = enabled
+        row.disabled_at = None if enabled else now
+        if plan_code:
+            row.plan_code = plan_code
+    await record_audit(
+        session, actor_id=actor_id, actor_email=actor_email, institution_id=institution_id,
+        action="MODULE_ACTIVATED" if enabled else "MODULE_DEACTIVATED", detail={"module": module_code},
+    )
+    await session.commit()
+    return {"institution_id": institution_id, "module_code": module_code, "enabled": enabled}
+
+
+@platform_level
+async def set_status(session: Any, *, institution_id: str, status: str, actor_id: str, actor_email: str | None) -> dict[str, Any]:
+    inst = await session.get(Institution, institution_id)
+    if inst is None:
+        raise HTTPException(status_code=404, detail={"error_code": "NOT_FOUND"})
+    inst.status = status
+    inst.updated_at = datetime.now(UTC)
+    await record_audit(
+        session, actor_id=actor_id, actor_email=actor_email, institution_id=institution_id,
+        action="TENANT_STATUS", detail={"status": status},
+    )
+    await session.commit()
+    return {"id": institution_id, "status": status}
+
+
+@platform_level
+async def list_audit(session: Any, *, institution_id: str = "", limit: int = 50) -> list[dict[str, Any]]:
+    stmt = select(PlatformAuditEvent).order_by(PlatformAuditEvent.created_at.desc()).limit(limit)
+    if institution_id:
+        stmt = stmt.where(PlatformAuditEvent.institution_id == institution_id)
+    rows = (await session.execute(stmt)).scalars().all()
+    return [
+        {
+            "id": r.id, "actor": r.actor_email or r.actor_id, "tenant": r.institution_id,
+            "action": r.action, "detail": r.detail, "at": r.created_at.isoformat() if r.created_at else None,
+        }
+        for r in rows
+    ]
+
+
+@platform_level
+async def open_support(session: Any, *, institution_id: str, reason: str, actor_id: str, actor_email: str | None) -> dict[str, Any]:
+    """Open a 30-minute read-only support session (audit-only until the WS ticket lands)."""
+    expires = datetime.now(UTC) + timedelta(minutes=30)
+    event = await record_audit(
+        session, actor_id=actor_id, actor_email=actor_email, institution_id=institution_id,
+        action="SUPPORT_OPENED", detail={"reason": reason, "expires_at": expires.isoformat()},
+    )
+    await session.commit()
+    return {"session_id": event.id, "institution_id": institution_id, "expires_at": expires.isoformat(), "read_only": True}
+
+
+@platform_level
+async def close_support(session: Any, *, session_id: str, actor_id: str, actor_email: str | None) -> dict[str, Any]:
+    await record_audit(
+        session, actor_id=actor_id, actor_email=actor_email, institution_id=None,
+        action="SUPPORT_CLOSED", detail={"session_id": session_id},
+    )
+    await session.commit()
+    return {"session_id": session_id, "closed": True}
+
+
+def list_templates() -> dict[str, Any]:
+    return {name: {persona: sorted(caps) for persona, caps in personas.items()} for name, personas in TEMPLATES.items()}
+
+
+__all__ = [
+    "catalog",
+    "close_support",
+    "create_institution",
+    "dashboard",
+    "get_institution",
+    "list_audit",
+    "list_institutions",
+    "list_templates",
+    "open_support",
+    "record_audit",
+    "require_super_admin",
+    "set_module",
+    "set_status",
+]

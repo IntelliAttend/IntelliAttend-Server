@@ -10,6 +10,14 @@ Isolation, entitlement, and variation stay in separate modules:
 Row-level security (Phase 3) is not enabled by importing this package.
 """
 
+from app.core.tenancy.capabilities import (
+    ALL_CAPABILITIES,
+    CAPABILITY_MODULE,
+    TEMPLATES,
+    Capability,
+    capabilities_for_modules,
+    default_capabilities,
+)
 from app.core.tenancy.context import (
     TenantContext,
     clear_tenant_context,
@@ -56,7 +64,10 @@ from app.core.tenancy.repository import (
 )
 
 __all__ = [
+    "ALL_CAPABILITIES",
+    "CAPABILITY_MODULE",
     "ROUTE_MANIFEST",
+    "Capability",
     "Module",
     "ModuleNotEnabledError",
     "ModuleNotShippingError",
@@ -69,14 +80,17 @@ __all__ = [
     "TenantContextMissingError",
     "TenantMismatchError",
     "TenantSuspendedError",
+    "TEMPLATES",
     "UnknownModuleError",
     "UnknownPlanError",
     "UnsatisfiedDependencyError",
     "activate_plan",
     "assert_module",
     "belongs_to_current_tenant",
+    "capabilities_for_modules",
     "classify",
     "clear_tenant_context",
+    "default_capabilities",
     "effective_modules",
     "get_required_tenant",
     "get_tenant_context",
