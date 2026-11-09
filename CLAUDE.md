@@ -2,7 +2,14 @@
 
 ## What This Is
 
-Python/FastAPI backend for the IntelliAttend K-12 school attendance system. Handles authentication, attendance logic, timetable management, WebSocket real-time updates, and Redis caching.
+Python/FastAPI backend for IntelliAttend, a **multitenant school operating system** serving K-12
+schools and higher-education institutions (production `school-main` still runs the K-12 school;
+the MRCET engineering-college pilot is the first higher-ed tenant). Handles authentication,
+attendance logic, timetable management, WebSocket real-time updates, and Redis caching.
+
+**Read before changing tenant, academic, timetable or attendance models:** `docs/architecture/CONTEXT.md`
+(entry point), then `MULTITENANCY.md` (isolation, entitlements, naming) and `INSTITUTION_MODEL.md`
+(what an institution is, school vs college, context API).
 
 ## Architecture
 

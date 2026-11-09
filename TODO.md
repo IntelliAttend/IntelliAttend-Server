@@ -37,7 +37,7 @@ Design contract: [`docs/architecture/INSTITUTION_MODEL.md`](docs/architecture/IN
 An institution is a configuration graph (identity → structure → time → delivery → policy), not a
 row. Clients receive resolved, role-scoped projections of that graph.
 
-- [ ] Confirm the seven MRCET assumptions (`INSTITUTION_MODEL.md` §11): campuses, shifts,
+- [ ] Confirm the seven MRCET assumptions (`INSTITUTION_MODEL.md` §12): campuses, shifts,
       departmental grids, lab/elective usage, timetable ownership, section stability, term dates
 - [ ] **Phase 1 — time:** `academic_terms` + `calendar_days` (kind, `follows_day`, scope);
       backfill 2026-27; replace the 16 hardcoded `Asia/Kolkata` call sites with
@@ -57,7 +57,29 @@ row. Clients receive resolved, role-scoped projections of that graph.
 - [ ] Add the "first day" smoke test: resolve a faculty, student and board projection for a new
       tenant and refuse to mark it ready if any is empty
 
-## P0 — Structural metadata (next)
+### Academic archetypes — one engine, one switch
+
+`INSTITUTION_MODEL.md` §8. School and college differ only in **curriculum + enrollment policy +
+progression rule**; the timetable and attendance engines are shared.
+
+- [ ] Add `curriculum_items` — `regulation_id`, `term_no`, `course_code`, `category`
+      (core/elective/lab), `credits`, `weekly_hours`, `enrollment_policy`
+      (`cohort_auto` / `student_choice` / `prerequisite` / `opt_in`), `prerequisites`
+- [ ] Add `course_offerings` — `(term_id, course_code, section_id | pool_id, coordinator_id,
+      capacity, kind)`; timetable entries, enrollments and attendance sessions all reference it
+- [ ] Add `progression_rules` + `student_term_progress` — `annual_grade` for K-12,
+      `credit_based` (credits registered/earned, CGPA, backlogs, promoted/detained) for higher ed
+- [ ] Elective registration service — selection window, capacity + waitlist, prerequisite check,
+      **timetable-clash rejection**, rollback on failure
+- [ ] Make `attendance_scope` (`daily` / `period` / `session`) and `roster_source`
+      (`section` / `offering`) explicit; snapshot the roster into the session at start
+- [ ] Remove the "batch year decides the semester" assumption: a semester-5 backlog registers as a
+      current-term offering and appears in the same projection
+- [ ] Add `scripts/validate_tenant.py` — runs the 12 invariants (`INSTITUTION_MODEL.md` §8.10)
+- [ ] Add the `k12_demo` + `btech_demo` acceptance suite (`§8.11`) to CI; a tenant is not ready
+      until its archetype passes
+
+## P0 — Tenant scope of existing tables (I1)
 
 ### 1. Tenant-scope the core academic chain
 
