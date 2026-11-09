@@ -18,14 +18,24 @@ two period rows for one old slot.
 
 from datetime import UTC, date, datetime, time
 
-from sqlalchemy import JSON, Boolean, CheckConstraint, ForeignKey, Index, String, Time, UniqueConstraint, text
+from sqlalchemy import (
+    JSON,
+    Boolean,
+    CheckConstraint,
+    ForeignKey,
+    Index,
+    String,
+    Time,
+    UniqueConstraint,
+    text,
+)
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.models.base import Base
 
 ISO_WEEKDAYS = frozenset(range(1, 8))
-DEFAULT_WORKING_DAYS = list((1, 2, 3, 4, 5, 6))
+DEFAULT_WORKING_DAYS = [1, 2, 3, 4, 5, 6]
 
 
 def validate_working_days(days: list[int] | tuple[int, ...]) -> list[int]:
