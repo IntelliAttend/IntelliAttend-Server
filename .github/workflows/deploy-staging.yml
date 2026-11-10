@@ -181,23 +181,35 @@ jobs:
             bash scripts/staging_seed.sh
           SEED
 
+      # Both probes run ON the droplet (curl over localhost) — the droplet's
+      # firewall only opens 80/443/8000; GitHub runners cannot reach :8001
+      # directly, and opening it would expose the staging API publicly.
       - name: Health check staging
         run: |
-          for i in $(seq 1 30); do
-            # -m/--connect-timeout: a dropped SYN would otherwise hang a bare
-            # curl for ~2 min per attempt (seen on GH runners).
-            if curl -sf -m 8 --connect-timeout 4 http://${{ secrets.DO_HOST }}:8001/api/v1/health > /dev/null 2>&1; then
-              echo "Staging healthy at :8001 (attempt $i)"
-              exit 0
-            fi
-            sleep 3
-          done
-          echo "::error::Staging health check failed — inspect containers on the host."
-          exit 1
+          ssh $SSH_OPTS ${{ secrets.DO_USER }}@${{ secrets.DO_HOST }} bash -s << 'HEALTH'
+            for i in $(seq 1 30); do
+              # -m/--connect-timeout: a dropped SYN would otherwise hang a
+              # bare curl for ~2 min per attempt.
+              if curl -sf -m 8 --connect-timeout 4 http://127.0.0.1:8001/api/v1/health > /dev/null 2>&1; then
+                echo "Staging healthy at :8001 (attempt $i)"
+                exit 0
+              fi
+              sleep 3
+            done
+            echo "::error::Staging health check failed — inspect containers on the host."
+            exit 1
+          HEALTH
 
       - name: Smoke suite (contract + auth guards + redis readiness)
         run: |
-          python3 scripts/staging_smoke.py "http://${{ secrets.DO_HOST }}:8001"
+          scp -i ~/.ssh/deploy_key -q \
+            "${GITHUB_WORKSPACE}/scripts/staging_smoke.py" \
+            ${{ secrets.DO_USER }}@${{ secrets.DO_HOST }}:/tmp/staging_smoke.py
+          ssh $SSH_OPTS ${{ secrets.DO_USER }}@${{ secrets.DO_HOST }} bash -s << 'SMOKE'
+            set -e
+            python3 /tmp/staging_smoke.py http://127.0.0.1:8001
+            rm -f /tmp/staging_smoke.py
+          SMOKE
 
       - name: Summary
         if: always()
