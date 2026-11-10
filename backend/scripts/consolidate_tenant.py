@@ -227,6 +227,20 @@ def main() -> int:
         )
         print(f"\nusers without a tenant assigned: {cur.rowcount}")
 
+        # Tenant-less sections are pre-multitenancy orphans (e.g. snapshot
+        # rows created before institution_id was mandatory). They break the
+        # 0048 academic-term backfill's no-unlinked-rows guard, so assign
+        # them to the target like users above.
+        cur.execute(
+            """
+            update sections u
+            set institution_id = %s
+            where u.institution_id is null
+            """,
+            (args.target,),
+        )
+        print(f"sections without a tenant assigned: {cur.rowcount}")
+
         cur.execute(
             """
             update attendance_sessions s

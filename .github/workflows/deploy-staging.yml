@@ -132,17 +132,30 @@ jobs:
             # (docker-entrypoint-initdb.d/*.sh) into the staging volume.
             docker compose --env-file backend/.env.staging up -d db-staging redis-staging
 
-            # Migrate to 0042 first: consolidate_tenant queries
-            # attendance_sessions.board_id (added in 0032) and must still run
-            # BEFORE the 0043 tenant-metadata fork (its slug check). 0042 is
-            # the last revision on the shared stem. The fresh volume starts at
-            # the production snapshot's single 0029 row.
-            docker compose --env-file backend/.env.staging run --rm api-staging alembic upgrade 0042
+            # Phase 1 (only when the restored snapshot sits below 0042):
+            # migrate the shared stem to 0042, then stamp-purge. The prod
+            # snapshot historically carries a bare '0029' stamp-ahead row;
+            # alembic matches it to 0029_add_lab_group_id as a prefix but
+            # keeps it as an orphan row, and any later upgrade fails
+            # planning ("overlaps"). A completed upgrade to 0042 makes
+            # stamping 0042 truthful; the purge collapses to one clean row.
+            # Reruns already at/above 0042 skip this phase — `upgrade 0042`
+            # is not idempotent backwards.
+            CUR_REV=$(docker compose --env-file backend/.env.staging -p intelliattend-staging run --rm -T api-staging alembic current | head -n1 | cut -d' ' -f1)
+            echo "staging DB revision: $CUR_REV"
+            case "$CUR_REV" in
+              000*|001*|002*|003*|004[0-2])
+                docker compose --env-file backend/.env.staging -p intelliattend-staging run --rm -T api-staging alembic upgrade 0042
+                docker compose --env-file backend/.env.staging -p intelliattend-staging run --rm -T api-staging alembic stamp 0042 --purge
+                ;;
+              *) echo "revision >= 0042 already applied — skipping stem phase" ;;
+            esac
 
             # Legacy snapshot rows (test tenants, duplicated mrcet rows) would
-            # violate 0043's slug format check — consolidate before migrating.
-            # The tool self-discovers tenant tables and is idempotent.
-            docker compose --env-file backend/.env.staging run --rm api-staging python -m scripts.consolidate_tenant --source mrcet_001 --target mrcet --delete-test-tenants --allow-non-dev --execute
+            # violate 0043's slug format check and 0048's term-linking guard —
+            # consolidate before migrating. The tool self-discovers tenant
+            # tables and is idempotent.
+            docker compose --env-file backend/.env.staging -p intelliattend-staging run --rm -T api-staging python -m scripts.consolidate_tenant --source mrcet_001 --target mrcet --delete-test-tenants --allow-non-dev --execute
 
             # Service is api-staging (renamed in docker-compose.staging.yml),
             # not `api` — that is the name docker-compose.prod.yml uses.
