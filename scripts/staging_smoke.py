@@ -44,7 +44,7 @@ PROTECTED_GETS = [
     "/api/v2/admin/timetable-slots",
     "/api/v2/admin/leaves",
     "/api/v2/admin/smartboards",
-    "/api/v1/session",
+    "/api/v1/session/active",  # GET /api/v1/session does not exist; active is the guarded sessions list
 ]
 
 TIMEOUT = 15
