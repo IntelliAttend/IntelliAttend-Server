@@ -132,8 +132,16 @@ jobs:
             # (docker-entrypoint-initdb.d/*.sh) into the staging volume.
             docker compose --env-file backend/.env.staging up -d db-staging redis-staging
 
+            # Migrate to 0042 first: consolidate_tenant queries
+            # attendance_sessions.board_id (added in 0032) and must still run
+            # BEFORE the 0043 tenant-metadata fork (its slug check). 0042 is
+            # the last revision on the shared stem. The fresh volume starts at
+            # the production snapshot's single 0029 row.
+            docker compose --env-file backend/.env.staging run --rm api-staging alembic upgrade 0042
+
             # Legacy snapshot rows (test tenants, duplicated mrcet rows) would
             # violate 0043's slug format check — consolidate before migrating.
+            # The tool self-discovers tenant tables and is idempotent.
             docker compose --env-file backend/.env.staging run --rm api-staging python -m scripts.consolidate_tenant --source mrcet_001 --target mrcet --delete-test-tenants --allow-non-dev --execute
 
             # Service is api-staging (renamed in docker-compose.staging.yml),
