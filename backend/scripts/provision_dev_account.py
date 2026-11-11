@@ -128,32 +128,54 @@ async def find_existing_user(email: str):
         return result.scalar_one_or_none()
 
 
-async def create_user_row(
+async def upsert_user_row(
     email: str,
     name: str,
     role: str,
     institution_id: str | None,
     department_id: str | None,
     firebase_uid: str,
-) -> None:
+) -> str:
+    """Create or update the users row for this developer. Returns 'created' or 'updated'."""
     factory = get_session_factory()
     async with factory() as session:
-        # users.id follows the repo convention of using the email as the id.
-        user = User(
-            id=email,
-            email=email,
-            name=name,
-            role=role,
-            firebase_uid=firebase_uid,
-            auth_status="active",
-            first_login_completed=False,
-            is_test_account=True,
-            is_active=True,
-            institution_id=institution_id,
-            department_id=department_id,
-        )
-        session.add(user)
+        result = await session.execute(select(User).where(User.email == email))
+        user = result.scalar_one_or_none()
+
+        if user is not None:
+            # Existing staging account - update it in place so re-running the
+            # script is idempotent (the users.id primary key is the email).
+            user.name = name
+            user.role = role
+            user.firebase_uid = firebase_uid
+            user.auth_status = "active"
+            user.is_test_account = True
+            user.is_active = True
+            if institution_id is not None:
+                user.institution_id = institution_id
+            if department_id is not None:
+                user.department_id = department_id
+            action = "updated"
+        else:
+            # users.id follows the repo convention of using the email as the id.
+            user = User(
+                id=email,
+                email=email,
+                name=name,
+                role=role,
+                firebase_uid=firebase_uid,
+                auth_status="active",
+                first_login_completed=False,
+                is_test_account=True,
+                is_active=True,
+                institution_id=institution_id,
+                department_id=department_id,
+            )
+            session.add(user)
+            action = "created"
+
         await session.commit()
+        return action
 
 
 async def main() -> None:
@@ -210,8 +232,19 @@ async def main() -> None:
 
     existing = await find_existing_user(email)
     if existing:
-        print(f"\n  NOTE: a users row already exists for this email (id={existing.id}).")
-        print("        The script will update that row instead of inserting a duplicate.")
+        if existing.is_test_account:
+            print(f"\n  NOTE: an existing developer test account was found (id={existing.id}).")
+            print("        It will be updated in place (idempotent re-run).")
+        else:
+            print(
+                f"\n  NOTE: a NON-test users row already exists for this email (id={existing.id})."
+            )
+            print("        It is a real account - it will NOT be modified.")
+            _fail(
+                f"REFUSING TO MODIFY the existing real account {existing.id}. "
+                "Use a dedicated dev address (for example "
+                "dev.<name>@mrcet.intelliattend.com)."
+            )
 
     if not args.apply:
         print("\nDRY RUN complete - nothing was written. Re-run with --apply to provision.")
@@ -220,6 +253,25 @@ async def main() -> None:
     # ---- Firebase Auth user ----
     try:
         fb_user = firebase_auth.get_user_by_email(email)
+        # SAFETY: the Firebase project is shared with production, so this email
+        # may already belong to a real person's account. Only take over an
+        # account that this script itself provisioned, i.e. one whose staging
+        # users row is flagged is_test_account. Never reset the password of a
+        # real (non-test) account.
+        if existing is None or not existing.is_test_account:
+            _fail(
+                f"REFUSING TO TOUCH an existing Firebase account for {email} "
+                f"(uid={fb_user.uid}). It is not a developer test account, so it "
+                "may belong to a real person in the shared Firebase project. "
+                "Use a dedicated dev address (for example "
+                "dev.<name>@mrcet.intelliattend.com)."
+            )
+        if existing.firebase_uid != fb_user.uid:
+            _fail(
+                f"REFUSING TO TOUCH {email}: the Firebase account (uid={fb_user.uid}) "
+                f"does not match the uid recorded on the staging users row "
+                f"({existing.firebase_uid})."
+            )
         print(f"\n[1/2] Firebase user exists ({fb_user.uid}); updating password.")
         firebase_auth.update_user(fb_user.uid, password=password, display_name=args.name)
         firebase_uid = fb_user.uid
@@ -255,7 +307,7 @@ async def main() -> None:
 
     # ---- PostgreSQL users row ----
     print(f"\n[2/2] Writing users row to {db_name} ...")
-    await create_user_row(
+    action = await upsert_user_row(
         email=email,
         name=args.name,
         role=args.role,
@@ -269,6 +321,8 @@ async def main() -> None:
     print("=" * 72)
     print(f"  firebase_uid : {firebase_uid}")
     print(f"  email        : {email}")
+    print(f"  role         : {args.role}")
+    print(f"  users row    : {action}")
     print(f"  password     : {password}")
     print(
         "\n  Hand the password to the developer through the password manager "
