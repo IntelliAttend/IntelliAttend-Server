@@ -1,0 +1,107 @@
+# yaml-language-server: $schema=https://www.coderabbit.ai/integrations/schema.v2.json
+#
+# CodeRabbit review configuration for IntelliAttend-Server.
+#
+# The platform is multi-tenant: one database, many campuses. The rules below
+# are the ones this repository has already been bitten by - each one is here
+# because it cost a real defect, not because it is a style preference.
+
+reviews:
+  profile: default
+  enabled: true
+  auto_review: true
+  path_instructions:
+    # ── the tenant boundary ──────────────────────────────────────────────
+    - path: "backend/app/api/**"
+      instructions: |
+        Every read of tenant data must be scoped by campus.
+        - Use `scope_select(Model)` for queries, and `guard_fetch_or_none()`
+          for `session.get(Model, pk)` - a primary-key fetch bypasses every
+          filter and is an IDOR surface whenever the caller supplies the id.
+        - A join across tenant-owned tables must filter `institution_id` on
+          EVERY joined table, not just the first. Section codes and course
+          codes are only unique inside a campus.
+        - Never read a tenant-owned row by an id that came straight from the
+          request body, query string or websocket payload without guarding
+          it.
+        - Never branch on a tenant value in application code. A tenant-specific
+          rule belongs in `institution_settings`, which is a typed registry
+          with a default and a validator.
+
+    - path: "backend/app/core/tenancy/**"
+      instructions: |
+        This module is the tenant boundary. It must fail closed.
+        - A missing tenant context must raise, never fall back to "no filter".
+        - The platform context is the only cross-tenant exemption, and every
+          read under it must be audited.
+        - `guard_fetch_or_none` passes through when there is no tenant on the
+          stack (device authentication derives the tenant from the row) and
+          when the context is platform-level. Do not add a third pass-through.
+
+    - path: "backend/app/core/tenant_session.py"
+      instructions: |
+        The tenant variables are set on EVERY transaction, on every path that
+        opens a session.
+        - Do NOT set `app.current_user_role` here. The old `0037` policy reads
+          it permissively and PostgreSQL OR's permissive policies, so setting
+          it would arm that gate in the window before migration `0066` is
+          applied. Leave it unset so the gate stays closed.
+
+    - path: "backend/app/core/redis.py"
+      instructions: |
+        One Redis serves every campus. Any key holding tenant data must go
+        through `tenant_key()`. A key built from an id that is only unique
+        inside a campus - a section code, a course code, a room code - leaks
+        between campuses. A key built from a globally unique id (a UUID) is
+        safe, but namespace it anyway so the rule survives a refactor.
+
+    # ── migrations ───────────────────────────────────────────────────────
+    - path: "backend/alembic/versions/**"
+      instructions: |
+        - A revision id must be at most 32 characters. `alembic_version.
+          version_num` is `varchar(32)`, and a longer id can never be
+          stamped or applied.
+        - `CREATE POLICY` does NOT switch row-level security on. It must be
+          followed by `ALTER TABLE ... ENABLE ROW LEVEL SECURITY`, and then
+          `FORCE ROW LEVEL SECURITY` so the owner is subject to it too.
+        - A foreign key must point at a unique column. If a child table
+          references `report_definitions.code`, that column needs a unique
+          constraint or the migration cannot be applied to an empty database.
+
+    # ── the spine ────────────────────────────────────────────────────────
+    - path: "backend/app/core/workflow.py"
+      instructions: |
+        One approval contract for the whole platform. Do not add a
+        feature-specific approval flow; add a seeded workflow definition.
+
+    - path: "backend/app/core/outbox.py"
+      instructions: |
+        Cross-module effects go through the outbox, in the same transaction
+        as the state change that caused them. Do not call another module's
+        service directly from inside a transaction.
+
+    - path: "backend/app/services/**"
+      instructions: |
+        - No tenant-specific literal anywhere: no institution id, no domain,
+          no email address, no academic year. Read it from
+          `institution_settings` or from the tenant context.
+        - A computed gate is recomputed at decision time, never stored as a
+          tick. If a value can be derived from the facts, derive it.
+
+    # ── tests ────────────────────────────────────────────────────────────
+    - path: "backend/tests/**"
+      instructions: |
+        - A test that proves a security property must fail if the property
+          breaks. Assert on the behaviour, not on the shape of the code.
+        - A test that runs as the table owner proves nothing about
+          row-level security - an owner bypasses the policy. Run it as the
+          runtime role.
+        - Prefer a synchronous connection for tests of PostgreSQL behaviour:
+          it runs on every platform without an event-loop policy.
+
+    # ── the platform console ─────────────────────────────────────────────
+    - path: "backend/app/modules/platform/**"
+      instructions: |
+        This module reads across tenants on purpose. Every such read must be
+        audited in `platform_audit_events`, and the caller must be
+        platform-level. Do not extend it to ordinary tenant routes.
