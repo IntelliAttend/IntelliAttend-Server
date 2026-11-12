@@ -68,7 +68,7 @@ for f in ROOT.rglob("*.py"):
     except SyntaxError as exc:
         # A file the audit cannot read is a file the audit cannot vouch for.
         # Skipping it silently would make the gate meaningless.
-        unparsed.append(f"{f.relative_to(ROOT)} (line {exc.lineno})")
+        unparsed.append(f"{f.relative_to(ROOT).as_posix()} (line {exc.lineno})")
         continue
 
     scoped_models: set[str] = set()
@@ -99,21 +99,21 @@ for f in ROOT.rglob("*.py"):
                 name = ast.unparse(arg).split(".")[0]
                 if name in tenant_owned and ast.unparse(arg) not in scoped_models:
                     unscoped_select.append(
-                        (str(f.relative_to(ROOT)), node.lineno, ast.unparse(arg))
+                        (f.relative_to(ROOT).as_posix(), node.lineno, ast.unparse(arg))
                     )
 
         if func.endswith(".get") and len(node.args) >= 1:
             name = ast.unparse(node.args[0]).split(".")[0]
             if name in tenant_owned and id(node) not in guarded_pks:
                 pk_fetches.append(
-                    (str(f.relative_to(ROOT)), node.lineno, ast.unparse(node.args[0]))
+                    (f.relative_to(ROOT).as_posix(), node.lineno, ast.unparse(node.args[0]))
                 )
 
         if func == "text":
             sql = ast.unparse(node.args[0]).lower() if node.args else ""
             for table in table_names:
                 if table.lower() in sql:
-                    raw_sql.append((str(f.relative_to(ROOT)), node.lineno, table))
+                    raw_sql.append((f.relative_to(ROOT).as_posix(), node.lineno, table))
 
 
 def report(title: str, rows: list[tuple[str, int, str]]) -> None:
@@ -133,6 +133,8 @@ def fingerprint(rows: list[tuple[str, int, str]]) -> list[str]:
     Line numbers move whenever an unrelated line is added above, so the
     baseline compares *what* was found, not *where*.
     """
+    # as_posix() so the fingerprint is identical on Windows and Linux:
+    # a backslash separator would make every finding look new to CI.
     return sorted(f"{path}::{model}" for path, _, model in rows)
 
 

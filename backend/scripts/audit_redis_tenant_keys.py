@@ -112,7 +112,7 @@ for f in ROOT.rglob("*.py"):
     try:
         tree = ast.parse(text)
     except SyntaxError as exc:
-        print(f"!! could not parse {f.relative_to(ROOT)} (line {exc.lineno})")
+        print(f"!! could not parse {f.relative_to(ROOT).as_posix()} (line {exc.lineno})")
         continue
 
     clients = redis_client_names(tree)
@@ -140,7 +140,7 @@ for f in ROOT.rglob("*.py"):
         if method in {"hget"}:
             continue
         bucket = unsafe if classify(key_src) == "unsafe" else review
-        bucket.append((str(f.relative_to(ROOT)), node.lineno, key_src, recv))
+        bucket.append((f.relative_to(ROOT).as_posix(), node.lineno, key_src, recv))
 
 print("=== UNSAFE: tenant-scoped key without a namespace ===")
 for path, line, key, recv in sorted(unsafe):
