@@ -1,4 +1,5 @@
 from app.models.academic_term import AcademicTerm
+from app.models.admission import Admission
 from app.models.attendance_session import (
     AttendanceRecord,
     AttendanceSession,
@@ -11,18 +12,55 @@ from app.models.board_heartbeat import BoardHeartbeat
 from app.models.board_profile import BoardProfile
 from app.models.board_update_log import BoardUpdateLog
 from app.models.calendar_day import CalendarDay
+from app.models.checklist import (
+    ChecklistInstance,
+    ChecklistItem,
+    ChecklistTemplate,
+)
 from app.models.department import Course, Department, Device, Program, Room, Section
 from app.models.device_token import DeviceToken
+from app.models.discipline import (
+    DisciplineCategory,
+    DisciplineRecord,
+    DisciplineType,
+)
+from app.models.document_series import DocumentSeries
+from app.models.domain_event import DomainEventRecord
 from app.models.enrollment import Enrollment, TimetableSlot
+from app.models.exam import (
+    ExamCycle,
+    ExamMark,
+    ExamRegistration,
+    ExamSeating,
+    ExamSubject,
+    ExamType,
+    GradeBand,
+    GradeScale,
+)
+from app.models.exit import ExitClearance, ExitDocument, ExitRequest
 from app.models.faculty_allocation import FacultyAllocation
 from app.models.faculty_period_alert import FacultyPeriodAlert
 from app.models.faculty_profile import FacultyProfile
+from app.models.fee import (
+    FeeAdjustment,
+    FeeAgreement,
+    FeeAgreementLine,
+    FeeFirm,
+    FeeHead,
+    FeeReceipt,
+    FeeRefund,
+    FeeStructure,
+    FeeStructureLine,
+)
 from app.models.institution import Institution
 from app.models.institution_client import InstitutionClient
 from app.models.institution_domain import InstitutionDomain
 from app.models.institution_module import InstitutionModule
+from app.models.institution_setting import InstitutionSetting
+from app.models.integration import ApiKey, WebhookDelivery, WebhookEndpoint
 from app.models.leave_request import LeaveRequest
 from app.models.media_push import MediaPushSession
+from app.models.messaging import DndEntry, NotificationChannel, SmsMessage
 from app.models.notification import StoredNotification
 from app.models.notification_audience import NotificationAudience, NotificationAudienceMember
 from app.models.notification_delivery import NotificationDelivery
@@ -32,6 +70,17 @@ from app.models.notification_preference import NotificationPreference
 from app.models.period_grid import Period, PeriodGrid, TimePattern
 from app.models.platform_admin import PlatformAdmin
 from app.models.platform_audit import PlatformAuditEvent
+from app.models.progression import (
+    AlumniRecord,
+    StudentPromotion,
+    StudentTransfer,
+)
+from app.models.report import (
+    ReportColumnDef,
+    ReportDefinition,
+    ReportSavedView,
+    ReportTemplate,
+)
 from app.models.resource import Resource
 from app.models.role_capability import RoleCapability
 from app.models.slot_definition import SlotDefinition
@@ -47,15 +96,68 @@ from app.models.syllabus import (
 )
 from app.models.transport import BusBoarding, BusDevice, BusPosition, BusTrip
 from app.models.user import User
+from app.models.withdrawal import StudentWithdrawal
+from app.models.workflow import (
+    WorkflowDefinition,
+    WorkflowInstance,
+    WorkflowTransition,
+)
 
 __all__ = [
     "Base",
+    "AlumniRecord",
+    "ApiKey",
+    "DisciplineCategory",
+    "DisciplineRecord",
+    "DisciplineType",
+    "DndEntry",
+    "ExamCycle",
+    "ExamMark",
+    "ExamRegistration",
+    "ExamSeating",
+    "ExamSubject",
+    "ExamType",
+    "ExitClearance",
+    "ExitDocument",
+    "ExitRequest",
+    "FeeAdjustment",
+    "GradeBand",
+    "WebhookDelivery",
+    "WebhookEndpoint",
+    "StudentWithdrawal",
+    "ReportColumnDef",
+    "ReportDefinition",
+    "ReportSavedView",
+    "ReportTemplate",
+    "NotificationChannel",
+    "SmsMessage",
+    "StudentPromotion",
+    "StudentTransfer",
+    "GradeScale",
+    "FeeAgreement",
+    "FeeAgreementLine",
+    "FeeFirm",
+    "FeeHead",
+    "FeeReceipt",
+    "FeeRefund",
+    "FeeStructure",
+    "FeeStructureLine",
+    "Admission",
+    "ChecklistInstance",
+    "ChecklistItem",
+    "ChecklistTemplate",
+    "DomainEventRecord",
+    "DocumentSeries",
+    "WorkflowDefinition",
+    "WorkflowInstance",
+    "WorkflowTransition",
     "AcademicTerm",
     "CalendarDay",
     "Institution",
     "InstitutionClient",
     "InstitutionDomain",
     "InstitutionModule",
+    "InstitutionSetting",
     "PlatformAdmin",
     "PlatformAuditEvent",
     "RoleCapability",

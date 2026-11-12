@@ -77,6 +77,48 @@ class Permission(str, Enum):
     LEAVE_APPROVE = "leave:approve"
     LEAVE_VIEW = "leave:view"
 
+    # ── Workflow ───────────────────────────────────────────────────
+    # The generic approval engine. Workflow-specific gates (admission.approve,
+    # refund:approve, tc:issue, ...) are seeded per flow and checked
+    # against the actor's capability list, not against a role name.
+    WORKFLOW_VIEW = "workflow:view"
+    WORKFLOW_ACT = "workflow:act"
+    WORKFLOW_ADMIN = "workflow:admin"
+
+    # ── Student Lifecycle ──────────────────────────────────────────
+    ADMISSION_SUBMIT = "admission:submit"
+    ADMISSION_FEE = "admission:fee"
+    ADMISSION_APPROVE = "admission:approve"
+    ADMISSION_ENROL = "admission:enrol"
+    PROMOTION_APPROVE = "promotion:approve"
+    TC_SUBMIT = "tc:submit"
+    TC_CLEAR = "tc:clear"
+    TC_APPROVE = "tc:approve"
+    TC_ISSUE = "tc:issue"
+    FEE_VIEW = "fee:view"
+    FEE_MANAGE = "fee:manage"
+    FEE_COLLECT = "fee:collect"
+    REFUND_SUBMIT = "refund:submit"
+    REFUND_APPROVE = "refund:approve"
+    REFUND_PAY = "refund:pay"
+    EXAM_VIEW = "exam:view"
+    EXAM_MANAGE = "exam:manage"
+    EXAM_SCHEDULE = "exam:schedule"
+    EXAM_APPROVE = "exam:approve"
+    EXAM_CONDUCT = "exam:conduct"
+    EXAM_EVALUATE = "exam:evaluate"
+    EXAM_PUBLISH = "exam:publish"
+    REPORT_MANAGE = "report:manage"
+    REPORT_EXPORT = "report:export"
+    DISCIPLINE_VIEW = "discipline:view"
+    DISCIPLINE_MANAGE = "discipline:manage"
+    WITHDRAWAL_VIEW = "withdrawal:view"
+    WITHDRAWAL_APPROVE = "withdrawal:approve"
+    INTEGRATION_VIEW = "integration:view"
+    INTEGRATION_MANAGE = "integration:manage"
+    ACADEMIC_VIEW = "academic:view"
+    ACADEMIC_MANAGE = "academic:manage"
+
 
 class UserMode(str, Enum):
     PLATFORM = "platform"  # Default for Super Admin

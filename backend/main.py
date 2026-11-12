@@ -102,6 +102,10 @@ async def lifespan(app: FastAPI):
             await asyncio.sleep(settings.METRICS_SYSTEM_INTERVAL_SECONDS)
 
     # Register background tasks with supervisor
+    # The outbox dispatcher retries events whose inline delivery failed.
+    from app.core.outbox_dispatcher import dispatch_loop
+
+    supervisor.register("outbox", dispatch_loop, interval=60, owner="OutboxDispatcher")
     supervisor.register("heartbeat", realtime_gateway.heartbeat_loop, owner="RealtimeGateway")
     supervisor.register("backplane", realtime_gateway.start_backplane, owner="RealtimeGateway")
     supervisor.register(
@@ -440,6 +444,27 @@ async def trace_id_middleware(request: Request, call_next):
         request_trace_id.reset(token)
 
 
+@app.middleware("http")
+async def tenant_context_middleware(request: Request, call_next):
+    """Clear the tenant context when the request is over.
+
+    ``authorize()`` puts the tenant on a context variable. A request that
+    ends with that variable still set means any later work on the same
+    task - a background job, a scheduler tick, a websocket message - can
+    read or write under a tenant that is no longer the caller's.
+
+    Clearing it here means the context always describes *this* request.
+    The request handler and its background tasks have already finished by
+    the time this runs.
+    """
+    from app.core.tenancy.context import clear_tenant_context
+
+    try:
+        return await call_next(request)
+    finally:
+        clear_tenant_context()
+
+
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.CORS_ORIGINS,
@@ -478,23 +503,41 @@ from app.api.v1 import (
     user_notifications,
     whatsapp,
 )
+from app.api.v1 import (
+    workflow as workflow_api,
+)
 from app.api.v1.board_update import router as board_update_router
 from app.api.v1.permissions import router as permissions_router
+from app.modules.academics.router import router as academics_router
 from app.modules.admin_reports.holidays_router import router as holidays_router
 from app.modules.admin_reports.router import router as admin_reports_router
+from app.modules.admissions.router import router as admissions_router
 from app.modules.allocation.router import router as v2_allocation_router
 from app.modules.dashboard.router import router as v2_dashboard_router
 from app.modules.departments.router import router as v2_departments_router
+from app.modules.discipline.router import router as discipline_router
 from app.modules.enrollments.router import router as v2_enrollments_router
+from app.modules.exams.router import router as exams_router
+from app.modules.exit.router import router as exit_router
 from app.modules.faculties.router import router as v2_faculties_router
+from app.modules.fees.router import router as fees_router
 from app.modules.hod.router import router as hod_router
+from app.modules.integrations.router import (
+    public_router as public_api_router,
+)
+from app.modules.integrations.router import (
+    router as integrations_router,
+)
 from app.modules.leaves.admin_router import router as v2_admin_leaves_router
 from app.modules.leaves.faculty_router import router as faculty_leaves_router
 from app.modules.leaves.student_router import router as student_leaves_router
 from app.modules.me.router import router as me_router
 from app.modules.media_push.router import router as v2_media_push_router
+from app.modules.messaging.router import router as messaging_router
 from app.modules.platform.router import router as platform_router
 from app.modules.principal.router import router as principal_router
+from app.modules.progression.router import router as progression_router
+from app.modules.reporting.router import router as reporting_router
 from app.modules.reports.router import router as v2_reports_router
 from app.modules.resources.router import router as resource_router
 from app.modules.rooms.router import router as v2_rooms_router
@@ -508,6 +551,7 @@ from app.modules.subjects.router import router as v2_subjects_router
 from app.modules.syllabus.router import router as v2_syllabus_router
 from app.modules.timetable.router import router as v2_timetable_router
 from app.modules.user_notifications.router import router as v2_user_notifications_router
+from app.modules.withdrawal.router import router as withdrawal_router
 
 
 # Phase 4.2: Zero-Cold-Start Health Heartbeat
@@ -774,6 +818,18 @@ async def start_existing_session(
     }
 
 
+# Event subscribers register themselves on import. Importing the module
+# is what wires the handlers into the EventBus.
+from app.modules.admissions import subscribers as _admission_subscribers
+from app.modules.fees import subscribers as _fee_subscribers
+from app.modules.integrations import subscribers as _integration_subscribers
+from app.modules.progression import subscribers as _progression_subscribers
+
+_admission_subscribers.register()
+_fee_subscribers.register()
+_integration_subscribers.register()
+_progression_subscribers.register()
+
 # V1 API Routes — School Operating System
 # Gate: a tenant without the module gets 403 MODULE_NOT_ENABLED (D7). The menu
 # hides, and the API now refuses. Module -> routers wiring (I6).
@@ -818,6 +874,20 @@ app.include_router(v2_students_router, prefix="/api", tags=["V2 Admin: Students"
 app.include_router(v2_subjects_router, prefix="/api", tags=["V2 Admin: Subjects"], dependencies=_G_ADMIN)
 app.include_router(v2_timetable_router, prefix="/api", tags=["V2 Admin: Timetable"], dependencies=_G_ADMIN)
 app.include_router(v2_admin_leaves_router, prefix="/api", tags=["V2 Admin: Leaves"], dependencies=_G_LEAVES)
+app.include_router(workflow_api.router, dependencies=_G_CORE)
+app.include_router(admissions_router, dependencies=_G_CORE)
+app.include_router(fees_router, dependencies=_G_CORE)
+app.include_router(exit_router, dependencies=_G_CORE)
+app.include_router(exams_router, dependencies=_G_CORE)
+app.include_router(progression_router, dependencies=_G_CORE)
+app.include_router(reporting_router, dependencies=_G_ADMIN)
+app.include_router(discipline_router, dependencies=_G_ADMIN)
+app.include_router(academics_router, dependencies=_G_ADMIN)
+app.include_router(messaging_router, dependencies=_G_NOTIFY)
+app.include_router(withdrawal_router, dependencies=_G_ADMIN)
+app.include_router(integrations_router, dependencies=_G_ADMIN)
+app.include_router(public_api_router)
+app.include_router(workflow_api.documents_router, dependencies=_G_CORE)
 app.include_router(v2_smartboards_router, prefix="/api", tags=["V2 Admin: SmartBoards"], dependencies=_G_BOARD)
 app.include_router(v2_media_push_router, prefix="/api", tags=["V2 Admin: Media Push"], dependencies=[Depends(_gated_route(_Module.MEDIA_PUSH))])
 app.include_router(v2_sections_router, prefix="/api", tags=["V2 Admin: Sections"], dependencies=_G_ADMIN)
@@ -869,7 +939,14 @@ async def _resolve_institution_from_ctx(user_id: str) -> str:
         stmt = select(User.institution_id).where(User.id == user_id)
         result = await session.execute(stmt)
         inst = result.scalar_one_or_none()
-        return inst or "mrcet_001"  # fallback to default
+        if not inst:
+            # No default tenant. A row with no institution belongs to
+            # no school, and guessing one would leak data across tenants.
+            raise HTTPException(
+                status_code=403,
+                detail="User has no institution - refusing to guess a tenant.",
+            )
+        return inst
 
 
 @app.get("/api/v1/admin/slot-definitions")

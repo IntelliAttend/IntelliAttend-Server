@@ -89,7 +89,7 @@ class StudentOnboarding(BaseModel):
     name: str = Field(..., min_length=3, max_length=200)
     roll_number: str = Field(..., min_length=5, max_length=20, pattern="^[A-Z0-9]+$")
     email: str = Field(..., pattern=r"^[a-zA-Z0-9_.+-]+@[a-zA-Z0-9-]+\.[a-zA-Z0-9-.]+$")
-    department_id: str = Field(..., description="ID of the department (e.g., mrcet_cse)")
+    department_id: str = Field(..., description="ID of the department (e.g., dept_cse)")
     section_id: str = Field(..., description="Section code (e.g., CSE-A)")
     year: int = Field(..., ge=1, le=5)
     phone_number: str | None = None

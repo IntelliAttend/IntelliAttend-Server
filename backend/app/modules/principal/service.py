@@ -13,6 +13,25 @@ from app.models.student_profile import StudentProfile
 from app.models.user import User
 
 
+async def _institution_name(institution_id: str | None) -> str:
+    """The institution's real display name. Never a literal."""
+    if not institution_id:
+        return ""
+    from sqlalchemy import select
+
+    from app.core.database import get_session_factory
+    from app.models.institution import Institution
+
+    factory = get_session_factory()
+    async with factory() as session:
+        row = (
+            await session.execute(
+                select(Institution.name).where(Institution.id == institution_id)
+            )
+        ).scalar_one_or_none()
+    return row or ""
+
+
 class PrincipalService:
     # ── Profile ──────────────────────────────────────────────────────────
     @staticmethod
@@ -21,7 +40,7 @@ class PrincipalService:
             "id": ctx.user_id,
             "name": ctx.name,
             "email": ctx.email,
-            "institution_name": ctx.institution_id or "MRCET",
+            "institution_name": await _institution_name(ctx.institution_id),
             "designation": "Principal",
         }
 

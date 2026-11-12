@@ -79,7 +79,7 @@ class Settings(BaseSettings):
     TIMEZONE: str = "Asia/Kolkata"
 
     # Administrative
-    ADMIN_NOTIFICATION_EMAIL: str = "admin@mrcet.ac.in"
+    ADMIN_NOTIFICATION_EMAIL: str = ""
 
     # Email
     EMAIL_ENABLED: bool = False

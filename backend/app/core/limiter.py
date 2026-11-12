@@ -31,5 +31,14 @@ def get_auth_key(request: Request):
     return get_remote_address(request)
 
 
-# Global limiter instance
+# Global limiter instance.
 limiter = Limiter(key_func=get_ip_key)
+
+# A second limiter keyed by the account the client names.
+#
+# The header is client-controlled, so on its own it is not a limit: a caller
+# can rotate it and get a fresh bucket every time. It is still useful for
+# the NAT case (many students behind one school gateway), so it is applied
+# *in addition to* the per-IP limiter rather than instead of it. The IP
+# ceiling is the real control.
+auth_limiter = Limiter(key_func=get_auth_key)
