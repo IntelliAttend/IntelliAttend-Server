@@ -4,6 +4,7 @@ from datetime import UTC
 from sqlalchemy import func, select
 
 from app.core.database import get_session_factory
+from app.core.tenancy.repository import guard_fetch_or_none
 from app.models.attendance_session import AttendanceSummary
 from app.models.department import Department, Section
 from app.models.enrollment import Enrollment
@@ -13,7 +14,6 @@ from app.services.common.hydration_base import invalidate_hydration_cache
 from app.services.notification_service import NotificationService
 
 logger = logging.getLogger(__name__)
-
 
 class StudentService:
     @staticmethod
@@ -183,18 +183,21 @@ class StudentService:
     async def create_student(data: dict) -> dict:
         factory = get_session_factory()
         async with factory() as session:
+            from app.core.identity import student_identity
+
             roll = data["roll_number"].upper()
-            user_id = f"{roll.lower()}@mrcet.ac.in"
+            # The identity is derived from the tenant, never from a literal
+            # school domain, so two schools can both have a "26-001".
+            user_id, email_domain = await student_identity(session, roll)
 
             # Check if user exists
-            existing_user = await session.get(User, user_id)
+            existing_user = guard_fetch_or_none(await session.get(User, user_id))
             if existing_user:
                 raise ValueError("STUDENT_EXISTS")
 
             user = User(
                 id=user_id,
-                institution_id="mrcet",
-                email=data["email"],
+                email=data.get("email") or user_id,
                 role="student",
                 name=data["name"],
                 phone=data.get("phone"),
@@ -244,7 +247,7 @@ class StudentService:
     async def update_student(student_id: str, data: dict) -> None:
         factory = get_session_factory()
         async with factory() as session:
-            user = await session.get(User, student_id)
+            user = guard_fetch_or_none(await session.get(User, student_id))
             if not user or user.role != "student":
                 raise ValueError("STUDENT_NOT_FOUND")
 
@@ -306,7 +309,7 @@ class StudentService:
     async def delete_student(student_id: str) -> None:
         factory = get_session_factory()
         async with factory() as session:
-            user = await session.get(User, student_id)
+            user = guard_fetch_or_none(await session.get(User, student_id))
             if not user or user.role != "student":
                 raise ValueError("STUDENT_NOT_FOUND")
 
@@ -340,7 +343,7 @@ class StudentService:
     async def toggle_status(user_id: str, current_status: str, admin_uid: str) -> str:
         factory = get_session_factory()
         async with factory() as session:
-            user = await session.get(User, user_id)
+            user = guard_fetch_or_none(await session.get(User, user_id))
             if not user:
                 raise ValueError("USER_NOT_FOUND")
 

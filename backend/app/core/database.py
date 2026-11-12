@@ -23,6 +23,13 @@ convention = {
 
 metadata = MetaData(naming_convention=convention)
 
+# The tenant session variables must be set on every transaction, on every
+# path that opens a session - not only on the FastAPI dependency path.
+# See app/core/tenant_session.py for why.
+from app.core.tenant_session import install_tenant_session_hooks  # noqa: E402
+
+install_tenant_session_hooks()
+
 _engine = None
 _async_session_factory = None
 

@@ -30,6 +30,26 @@ _cache: dict[str, tuple[float, dict[str, str]]] = {}
 _invalidator_task: asyncio.Task | None = None
 
 
+def _belongs_to_current_tenant(state: dict[str, str]) -> bool:
+    """Reject session state that belongs to another campus.
+
+    A hash written before the tenant stamp existed carries no
+    ``institution_id``; those expire within the session TTL, so they are
+    allowed rather than silently breaking a live classroom.
+    """
+    owner = state.get("institution_id")
+    if not owner:
+        return True
+
+    from app.core.tenancy.context import get_tenant_context
+
+    ctx = get_tenant_context()
+    if ctx is None or ctx.status == "platform":
+        # No tenant on the stack: a platform-level or device-level reader.
+        return True
+    return owner == ctx.tenant_id
+
+
 async def get_session_hset(
     session_id: str,
     redis: aioredis.Redis | None = None,
@@ -51,6 +71,10 @@ async def get_session_hset(
     if entry:
         expires_at, data = entry
         if now < expires_at:
+            # The L1 hit skips Redis, so it must still be checked: the cache
+            # is shared by every campus in this process.
+            if not _belongs_to_current_tenant(data):
+                return None
             return data
         del _cache[session_id]
 
@@ -72,6 +96,12 @@ async def get_session_hset(
         if isinstance(v, bytes):
             v = v.decode()
         data[k] = v
+
+    # A session id is globally unique, so a caller from another campus could
+    # name another campus's session. The hash carries the owning
+    # institution; a mismatch means this session is not ours to read.
+    if not _belongs_to_current_tenant(data):
+        return None
 
     _cache[session_id] = (now + L1_TTL_SECONDS, data)
     return data

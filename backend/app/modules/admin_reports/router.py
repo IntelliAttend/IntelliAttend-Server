@@ -12,6 +12,7 @@ from sqlalchemy import case, func, or_, select
 
 from app.core.authorization import AuthContext, authorize
 from app.core.database import get_session_factory
+from app.core.tenancy.repository import guard_fetch_or_none
 from app.models.attendance_session import AttendanceRecord, AttendanceSession
 from app.models.department import Section
 from app.models.enrollment import Enrollment
@@ -91,7 +92,7 @@ async def get_daily_summary(
             sections: list[dict[str, Any]] = []
             for section_id, students in sorted(student_sets.items()):
                 total = len(students)
-                sec = await session.get(Section, section_id)
+                sec = guard_fetch_or_none(await session.get(Section, section_id))
                 sections.append(
                     {
                         "section_id": section_id,
@@ -140,7 +141,7 @@ async def get_daily_summary(
         for section_id, students in sorted(student_sets.items()):
             total = len(students)
             present = len(section_present.get(section_id, set()))
-            sec = await session.get(Section, section_id)
+            sec = guard_fetch_or_none(await session.get(Section, section_id))
             sections.append(
                 {
                     "section_id": section_id,

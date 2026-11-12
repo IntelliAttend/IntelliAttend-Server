@@ -335,12 +335,12 @@ class ScheduleService:
     @staticmethod
     async def get_master_timetable():
         from app.core.json_serializer import safe_json_dumps
-        from app.core.redis import redis_client
+        from app.core.redis import redis_client, tenant_key
 
         # Try to get from Redis first
         if redis_client:
             try:
-                cached = await redis_client.get("timetable:master")
+                cached = await redis_client.get(tenant_key("timetable:master"))
                 if cached:
                     return json.loads(cached)
             except Exception as e:
@@ -364,7 +364,9 @@ class ScheduleService:
                 if redis_client:
                     try:
                         await redis_client.set(
-                            "timetable:master", safe_json_dumps(assignments), ex=3600
+                            tenant_key("timetable:master"),
+                            safe_json_dumps(assignments),
+                            ex=3600,
                         )
                     except Exception as e:
                         logger.error("Redis write error in get_master_timetable: %s", e)

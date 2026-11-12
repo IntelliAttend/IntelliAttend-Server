@@ -5,6 +5,7 @@ from datetime import UTC, datetime, timedelta
 from sqlalchemy import case, func, select
 
 from app.core.authorization import AuthContext
+from app.core.tenancy.repository import guard_fetch_or_none
 from app.models.attendance_session import AttendanceRecord, AttendanceSession
 from app.models.department import Department
 from app.models.faculty_allocation import FacultyAllocation
@@ -22,7 +23,7 @@ class HodService:
             fp = await _get_faculty_profile(session, ctx.user_id)
             dept_name = ""
             if fp and fp.department_id:
-                d = await session.get(Department, fp.department_id)
+                d = guard_fetch_or_none(await session.get(Department, fp.department_id))
                 dept_name = d.name if d else ""
             return {
                 "id": ctx.user_id,

@@ -35,8 +35,16 @@ def test_plans_are_nested() -> None:
 
 def test_campus_core_is_the_academic_surface_without_boards() -> None:
     activation = activate_plan(Plan.CAMPUS_CORE)
-    assert activation.granted == frozenset({Module.ATTENDANCE_CORE, Module.ADMIN_CONSOLE})
-    assert activation.deferred == frozenset({Module.EXAMINATIONS})
+    assert activation.granted == frozenset(
+        {
+            Module.ATTENDANCE_CORE,
+            Module.ADMIN_CONSOLE,
+            Module.ADMISSIONS,
+            Module.FEES,
+            Module.EXAMINATIONS,
+        }
+    )
+    assert activation.deferred == frozenset()
     assert Module.SMARTBOARD not in activation.granted
 
 
@@ -52,14 +60,14 @@ def test_enterprise_defers_modules_that_have_no_routes() -> None:
     activation = activate_plan(Plan.CAMPUS_ENTERPRISE)
     assert Module.TRANSPORT in activation.granted
     assert Module.STUDENT_APP in activation.granted
-    assert activation.deferred == frozenset({Module.EXAMINATIONS, Module.CAMPUS_PERIMETER, Module.FEES})
+    assert activation.deferred == frozenset({Module.CAMPUS_PERIMETER})
     for code in activation.deferred:
         assert spec(code).status is ModuleStatus.RESERVED
 
 
 def test_a_new_deploy_does_not_silently_grant_a_reserved_module() -> None:
     with pytest.raises(ModuleNotShippingError):
-        validate_activation({Module.ATTENDANCE_CORE, Module.ADMIN_CONSOLE, Module.EXAMINATIONS})
+        validate_activation({Module.ATTENDANCE_CORE, Module.CAMPUS_PERIMETER})
 
 
 def test_addon_without_its_base_is_rejected() -> None:
@@ -98,7 +106,9 @@ def test_effective_modules_drop_expired_disabled_and_broken_rows() -> None:
         ],
         now=now,
     )
-    assert granted == frozenset({Module.ATTENDANCE_CORE, Module.ADMIN_CONSOLE})
+    assert granted == frozenset(
+        {Module.ATTENDANCE_CORE, Module.ADMIN_CONSOLE, Module.EXAMINATIONS}
+    )
 
 
 def test_missing_context_fails_closed() -> None:

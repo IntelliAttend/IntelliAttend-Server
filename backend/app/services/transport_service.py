@@ -23,6 +23,7 @@ from sqlalchemy import select
 
 from app.core.database import get_session_factory
 from app.core.security import create_access_token, decode_token
+from app.core.tenancy.repository import guard_fetch_or_none
 from app.models.transport import (
     BusBoarding,
     BusDevice,
@@ -42,10 +43,9 @@ from app.schemas.transport_schema import (
 logger = logging.getLogger(__name__)
 
 EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
-AUTO_PROVISION = os.getenv("TRANSPORT_AUTO_PROVISION", "true").lower() == "true"
+AUTO_PROVISION = os.getenv("TRANSPORT_AUTO_PROVISION", "false").lower() == "true"
 TOKEN_TTL_HOURS = 1
 BEARER_PREFIX = "Bearer "
-
 
 def _epoch_to_utc(seconds: int | None) -> datetime | None:
     """Device epoch -> aware UTC datetime. 0/None means unsynced -> NULL.
@@ -60,7 +60,6 @@ def _epoch_to_utc(seconds: int | None) -> datetime | None:
         return EPOCH + timedelta(seconds=seconds)
     except OverflowError:
         return None
-
 
 def _tap_event(
     device_id: int,
@@ -82,7 +81,6 @@ def _tap_event(
         lng=req.lng if has_fix else None,
         detected_at_utc=detected,
     )
-
 
 class TransportService:
     # ------------------------------------------------------------ auth
@@ -195,7 +193,13 @@ class TransportService:
                 session.add(trip)
                 await session.flush()
                 trip_id = trip.id
-                async_session_device = await session.get(BusDevice, device.id)
+                async_session_device = guard_fetch_or_none(
+                    await session.get(BusDevice, device.id)
+                )
+                if async_session_device is None:
+                    raise HTTPException(
+                        status_code=404, detail="DEVICE_NOT_FOUND"
+                    )
                 async_session_device.active_trip_id = trip_id
 
             existing = (

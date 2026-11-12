@@ -21,6 +21,7 @@ from openpyxl.utils import get_column_letter
 from sqlalchemy import func, or_, select
 
 from app.core.database import get_session_factory
+from app.core.tenancy.repository import guard_fetch_or_none
 from app.models.attendance_session import AttendanceRecord, AttendanceSession
 from app.models.calendar_day import CalendarDay
 from app.models.department import Section
@@ -320,7 +321,7 @@ async def generate_attendance_excel(
         first = True
 
         for section_id in section_ids:
-            section = await session.get(Section, section_id)
+            section = guard_fetch_or_none(await session.get(Section, section_id))
             if not section:
                 logger.warning("Section %s not found, skipping", section_id)
                 continue

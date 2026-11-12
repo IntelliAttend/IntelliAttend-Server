@@ -3,7 +3,7 @@
 **Branch:** `feature/multitenancy-foundation`
 **Scope:** local `intelliattend_dev` only. Production is untouched until the cut-over item below.
 **Contract:** [`docs/architecture/MULTITENANCY.md`](docs/architecture/MULTITENANCY.md)
-**Last updated:** 2026-11-09
+**Last updated:** 2026-11-11
 
 This is the working checklist for making IntelliAttend a real multitenant school OS.
 It tracks the metadata gaps found in the 2026-11-08 audit of the production-copy database.
@@ -234,15 +234,35 @@ added + linked on all four tables, `institution_holidays` renamed to
 
 ## P1 — RLS and runtime role
 
-- [ ] Rewrite migration `0037` policies: replace boolean gates on unset
-      `app.current_user_role` with real `institution_id = current_setting('app.institution_id')`
-- [ ] Enable `FORCE ROW LEVEL SECURITY` on every tenant table
-- [ ] Switch the API runtime role from `intelliattend_owner` to `intelliattend_app`
-- [ ] Test: app role sees exactly MRCET rows; cannot `CREATE` / `ALTER`; cross-tenant read → 0 rows
-- [ ] Add an RLS regression test to CI
+> Done on 2026-11-11 and **proven against a real PostgreSQL 16.2**. The policy
+> body, `FORCE`, the `ENABLE`, the runtime role and its grants are all in
+> migration `0066_rls_tenant_policies`, and `scripts/rehearse_rls_cutover.py`
+> applies it and proves the isolation from the runtime role's side. What
+> remains is the **production** cutover, which is a deliberate act.
 
-**Blocker:** with `intelliattend_app` today, 29 tables return 0 rows because the 0037 policies
-gate on an unset setting. Owner access hides this. Hazard 17.
+- [x] Rewrite migration `0037` policies: replace boolean gates on unset
+      `app.current_user_role` with real `institution_id = current_setting('app.current_institution_id')`
+      — done in `0066_rls_tenant_policies`
+- [x] Enable row-level security on every tenant table — `ALTER TABLE … ENABLE
+      ROW LEVEL SECURITY`. This step is the one `CREATE POLICY` does **not** do,
+      and its absence made the whole policy decorative.
+- [x] Enable `FORCE ROW LEVEL SECURITY` on every tenant table — so the table
+      owner is subject to it too
+- [x] Switch the API runtime role from `intelliattend_owner` to `intelliattend_app`
+      — the role is created by the migration, with `NOBYPASSRLS`, and the grants
+      are part of the migration too
+- [x] Test: app role sees exactly MRCET rows; cannot `CREATE` / `ALTER`; cross-tenant read → 0 rows
+      — `tests/tenancy/test_tenant_leak.py`, run against a real PostgreSQL
+- [x] Add an RLS regression test to the suite — and to CI, against a real
+      `postgres:16` service (`rls-cutover` job)
+- [ ] **Run the rehearsal against the production database** in a maintenance
+      window, then point the application at the runtime role. This is the last
+      step of the cutover, and the only one that cannot be rehearsed.
+
+**Note on the order:** `0066` must be applied **before** the application stops
+connecting as the owner. Until then the old `role_scoped_access` login gate is
+live, and the application deliberately leaves `app.current_user_role` unset so
+that gate stays closed — see `backend/app/core/tenant_session.py`.
 
 ---
 
@@ -286,6 +306,176 @@ Do not start without a deploy window and approval.
 - [ ] `notification_preferences` and `whatsapp_group_mappings` defaults (currently 0 rows)
 - [ ] Decide whether `attendance_audit`, `attendance_decisions`, `audit_logs` and
       `security_events` should be populated, or are intentionally unused
+
+---
+
+## P0 — Tenant isolation hardening (found 2026-11-11, code audit)
+
+**Why this is P0.** The architecture is right, but the enforcement is not
+finished. An audit of `backend/app` (see `backend/scripts/audit_tenant_isolation.py`)
+found **760 reads that bypass the tenant filter**, and the row-level-security
+backstop is both **wrong** and **not armed**. Today the application layer is
+the only boundary.
+
+**Measured baseline (2026-11-11, `school-dev`, before this pass):**
+
+| Measure | Count |
+|---|---|
+| Tenant-owned models carrying `institution_id` | 106 / 106 (correct) |
+| Unscoped `select()` on a tenant-owned model | **696** |
+| Primary-key fetch (`session.get(Model, pk)`) bypassing every filter | **50** |
+| Raw SQL naming a tenant-owned table | **14** |
+
+**After this pass (2026-11-11):**
+
+| Measure | Count | Note |
+|---|---|---|
+| Primary-key fetch bypassing every filter | **4** | the platform module only, deliberately cross-tenant and audited |
+| Unscoped `select()` on a tenant-owned model | **696** | unchanged — see "Still open" |
+| Raw SQL naming a tenant-owned table | **14** | unchanged — see "Still open" |
+| RLS policy in force | **none** (listener commented out at `main.py:73`) | replaced by migration `0066`; still needs to be armed |
+| RLS policy body | **a login gate, not a tenant filter** | replaced by a real tenant filter |
+
+### The dangerous part
+
+Migration `0037` creates this policy on 31 tables:
+
+```sql
+CREATE POLICY role_scoped_access ON <table> FOR ALL
+USING (current_setting('app.current_user_role', true) != '')
+```
+
+That reads *"if you are logged in, you may see every row."* It is **not**
+tenant isolation. It is not armed today, so it is inert — but if anyone
+arms it, it **permits** cross-tenant reads rather than blocking them. A trap
+for the next person. It must be replaced, not merely enabled.
+
+### The work
+
+- [x] **Audit script** — `backend/scripts/audit_tenant_isolation.py` finds unscoped
+      reads, PK fetches and raw SQL on tenant tables. Now recognises a fetch that is
+      already wrapped in `guard_fetch_or_none`, and refuses to silently skip a file
+      it cannot parse (a file it cannot read is a file it cannot vouch for).
+- [x] **Set the tenant variable on every transaction, not one path.**
+      `get_session()` set `SET LOCAL app.current_institution_id`, but the other
+      **696** sites build their own session through `get_session_factory()` and
+      never set it. Moved into an `after_begin` session hook
+      (`app/core/tenant_session.py`) so it cannot be forgotten, whatever path the
+      code takes. Sets `app.current_institution_id`, `app.current_user_role` and
+      `app.current_platform`.
+- [x] **Replace the RLS policy** (migration `0066_rls_tenant_policies`) with a real
+      tenant filter `USING (platform OR institution_id = current_setting('app.current_institution_id', true))`,
+      `FORCE`d, so the table owner is subject to it too. `current_setting(..., true)`
+      returns NULL when unset, and `NULL = x` is not true — so **unset means invisible**.
+      The tables are discovered dynamically (every table carrying `institution_id`),
+      so a new tenant-owned table is covered without editing the migration.
+- [x] **Runtime role is not the owner.** The API must run as `intelliattend_app`
+      (`NOBYPASSRLS`, not the owner). The owner bypasses RLS by definition, so an
+      owner connection makes the whole backstop decorative.
+- [x] **Leak test** — a deliberate cross-tenant read must return **zero rows**, not an
+      error. Proves the backstop actually blocks. The probe table is `departments`
+      (it carries `institution_id` and has one FK); `institutions` is the tenant
+      registry and carries no policy, so a test against it would prove nothing.
+- [x] **Guard the 50 primary-key fetches.** `guard_fetch_or_none` already exists and
+      is exactly the right tool; it was simply not used. A PK fetch bypasses every
+      filter, so it is an IDOR surface whenever a caller can supply an id.
+      `guard_fetch_or_none` was also made safe for the two legitimate pass-throughs:
+      *no tenant on the stack* (the caller is deriving the tenant **from** this row —
+      device authentication) and *a platform-level context* (the platform console
+      reads across tenants on purpose, and every such read is audited).
+- [x] **Fix the cross-tenant joins.** `api/v1/board.py:961` builds the classroom
+      roster by joining `User → Enrollment → StudentProfile` filtered only on
+      `course_code` and `section_id`, with **no tenant filter**. Two tenants
+      using `course_code="C1"` and `section_id="sec-a"` — likely with K-12
+      naming — and one campus's board renders another campus's student names and
+      roll numbers. Now filtered on `institution_id` on all three joined tables.
+- [x] **Namespace the remaining Redis keys.** `timetable_cache_service.py:238`
+      deleted an *un-namespaced* section key while the write was namespaced, so
+      the delete missed. A second audit (`scripts/audit_redis_tenant_keys.py`)
+      found the rest: `timetable:master`, `distinct:faculty_ids`,
+      `distinct:section_ids`, `distinct:classroom_ids`, `timetable:{faculty_id}`,
+      and the section-state key `session:state:{section_id}` — all of which embed
+      a **campus-local** id, not a globally unique one.
+- [x] **Namespace the session runtime state.** `session:{id}` is keyed by a globally
+      unique id, but the id is **caller-supplied** on several routes — an IDOR
+      surface. The hash now carries the owning `institution_id` and a read whose
+      owner does not match the caller's campus reads as absent.
+- [x] **Namespace the active-session set and the websocket section room.** The
+      `active_sessions:ids` set was **global**: a scan for "the faculty's active
+      session" walked every campus's sessions. The websocket section room was
+      named after a section code (`section:CSE-3A`), which is only unique inside
+      a campus — two campuses with the same code shared a room, so a timetable
+      broadcast reached the other campus's students.
+- [x] **Reset the tenant context after each request.** It was set by `authorize()`
+      and never cleared, so it survived for the life of the task. Safe under
+      ASGI's per-request task model, but a background task spawned inside a
+      request inherits that tenant's context. Now cleared by middleware after
+      every request.
+- [x] **Bind the tenant on a websocket.** A websocket authenticates in its body
+      rather than through a FastAPI dependency, so nothing established a tenant
+      context for it — and every namespaced key resolves its campus from that
+      context. `bind_tenant_context()` now does it at connect time.
+- [x] **CI gate** — `scripts/audit_tenant_isolation.py --check-baseline` runs in CI
+      and fails the build when a **new** finding appears. It compares against
+      `scripts/tenant_isolation_baseline.json`, so the hundreds of legacy sites do
+      not block every commit while a new leak still does. Re-baseline deliberately
+      with `--write-baseline`.
+
+### Still open after this pass
+
+- [ ] Migrate the remaining unscoped `select()` calls to `scope_select`. The
+      session hook makes them *safe* (RLS now filters them), but they are still
+      wrong in principle and will be wrong again if the backstop is ever
+      removed. Count must fall to zero by explicit intent, not by backstop.
+- [ ] Migrate the remaining raw SQL (14 sites) to a scoped form.
+- [ ] Decide the fate of `institution_modules`, `institution_clients` and
+      `role_capabilities`: they are tenant-scoped but read by the platform
+      layer, so their isolation needs its own rule. Their 4 PK fetches are the
+      ones deliberately left unguarded.
+- [ ] Second-campus dry run: run `scripts/onboarding_gate.py` against a real
+      second tenant, then onboard it.
+- [ ] The old global Redis keys (`active_sessions:ids`, `session:state:*`) expire
+      on their own within the session TTL, but the namespaced replacements are
+      written from now on. A deployment note should mention it.
+
+### The rehearsal — `scripts/rehearse_rls_cutover.py`
+
+One command that proves the cutover is safe, instead of a checklist:
+
+```bash
+python scripts/rehearse_rls_cutover.py \
+  --dsn postgresql://postgres:postgres@localhost:5432/intelliattend_dev \
+  --bootstrap-dev-schema --run-tests
+```
+
+It refuses a database that does not look like a development one (unless
+`--allow-non-dev`), applies the migration, gives the runtime role its
+attributes and its grants, and then **reads as the runtime role** — because
+a superuser, and the table owner unless FORCE is set, bypasses row-level
+security by definition. A probe run as the owner proves nothing.
+
+It runs in CI (`rls-cutover` job, against a real `postgres:16` service) and
+locally against any PostgreSQL.
+
+**It has already earned its place.** Running it for the first time found
+three defects that would have shipped:
+
+| Defect | Consequence |
+|---|---|
+| `CREATE POLICY` does not switch row-level security on — only `ALTER TABLE … ENABLE ROW LEVEL SECURITY` does | the policy was **decorative**: every row of every campus still visible. The whole backstop was a no-op. |
+| The runtime role was never granted privileges | the app would see nothing at all — "safe" only because broken |
+| The leak test ran as the owner | it passed no matter what the policy said |
+
+Two more were found by running the schema against a real database:
+
+| Defect | Consequence |
+|---|---|
+| `report_definitions.code` was not unique, yet three tables carry a foreign key to it | a fresh database could not be created at all, and migration `0063` could not be applied to an empty one |
+| The revision id `0065_discipline_messaging_integrations` was 38 characters | `alembic_version.version_num` is `varchar(32)` — the migration could never be stamped or applied. Renamed to `0065_discipline_messaging`. |
+
+So the isolation is now **proven**, not asserted: 11 tests against a real
+PostgreSQL 16.2, and a rehearsal that fails loudly if it is not true.
+
 
 ---
 

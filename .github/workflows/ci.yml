@@ -111,6 +111,99 @@ jobs:
         # backend/tests and dies with ModuleNotFoundError: No module named 'app'.
         run: python -m pytest tests -m "not integration and not performance"
 
+  # ─────────────────────────────────────────────────────────────────────────────
+  # Tenant isolation gate.
+  #
+  # The audit finds the three ways a query escapes its campus:
+  #   * an unscoped select() on a tenant-owned model
+  #   * a primary-key fetch (session.get(Model, pk)) that bypasses every filter
+  #   * raw SQL naming a tenant-owned table
+  #
+  # It runs with a BASELINE, not zero. The existing code has hundreds of
+  # legacy sites; the rule is that the number may not go UP. A commit that
+  # adds a new leak fails here even though the old ones are still there.
+  #
+  # The baseline lives in backend/scripts/tenant_isolation_baseline.json.
+  # Re-baseline deliberately (and only deliberately) with:
+  #   python scripts/audit_tenant_isolation.py --write-baseline
+  # ─────────────────────────────────────────────────────────────────────────────
+  tenant-isolation:
+    name: Tenant isolation
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: pip
+          cache-dependency-path: backend/requirements.txt
+
+      - name: Install dependencies
+        run: pip install -r backend/requirements.txt
+
+      - name: Audit tenant isolation
+        working-directory: backend
+        run: python scripts/audit_tenant_isolation.py --check-baseline
+
+  # ─────────────────────────────────────────────────────────────────────────────
+  # The row-level-security cutover, rehearsed.
+  #
+  # The policy, the FORCE, the runtime role and the leak test only mean
+  # something when they are run against a real PostgreSQL. SQLite has no
+  # row-level security at all, so the default suite cannot check any of it.
+  #
+  # This job applies migration 0066 to a real database and then proves the
+  # isolation from the runtime role's side: as that role, a campus sees its
+  # own rows, another campus's rows are invisible, an unset campus sees
+  # nothing, and the platform exemption is explicit.
+  #
+  # It has already earned its place: it caught that CREATE POLICY does not
+  # switch row-level security on, so the policy was decorative.
+  # ─────────────────────────────────────────────────────────────────────────────
+  rls-cutover:
+    name: RLS cutover rehearsal
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          # The container is created and destroyed by the runner and holds
+          # nothing. `trust` means no password is set at all, so there is no
+          # credential in this file for the secret scanner to find - and
+          # nothing to allowlist, which would risk masking a real one later.
+          POSTGRES_HOST_AUTH_METHOD: trust
+          POSTGRES_DB: intelliattend_dev
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: pip
+          cache-dependency-path: backend/requirements.txt
+
+      - name: Install dependencies
+        run: pip install -r backend/requirements.txt
+
+      - name: Rehearse the cutover and run the row-level-security tests
+        working-directory: backend
+        env:
+          DATABASE_URL: postgresql://postgres@localhost:5432/intelliattend_dev
+        run: |
+          python scripts/rehearse_rls_cutover.py \
+            --dsn postgresql://postgres@localhost:5432/intelliattend_dev \
+            --bootstrap-dev-schema \
+            --run-tests
+
   build:
     name: Build (docker)
     runs-on: ubuntu-latest
@@ -119,7 +212,6 @@ jobs:
 
       - name: Build production image
         run: docker build -f backend/Dockerfile backend
-
   security:
     name: Security (gitleaks)
     runs-on: ubuntu-latest

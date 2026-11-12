@@ -18,7 +18,25 @@ os.environ["JWT_SECRET"] = "test_secret_key_for_unit_tests"
 # async driver. A plain "sqlite://" URL makes SQLAlchemy raise
 # InvalidRequestError("The asyncio extension requires an async driver") at import
 # time, which cascades into every test that imports app.api.v1.session.
-os.environ["DATABASE_URL"] = "sqlite+aiosqlite:///:memory:"
+#
+# The row-level-security tests need a REAL PostgreSQL - SQLite has no row-level
+# security at all, so they would prove nothing. Set INTELLIATTEND_TEST_POSTGRES=1
+# and point DATABASE_URL at a migrated database to run them:
+#
+#     INTELLIATTEND_TEST_POSTGRES=1 DATABASE_URL=postgresql://... \
+#         python -m pytest tests/tenancy -m postgres
+#
+# Without that flag the suite stays on in-memory SQLite and the postgres-marked
+# tests skip themselves.
+if os.environ.get("INTELLIATTEND_TEST_POSTGRES") == "1":
+    _pg_url = os.environ.get("DATABASE_URL", "")
+    if not _pg_url.startswith("postgres"):
+        raise RuntimeError(
+            "INTELLIATTEND_TEST_POSTGRES=1 needs DATABASE_URL to point at a "
+            f"PostgreSQL database, got {_pg_url!r}"
+        )
+else:
+    os.environ["DATABASE_URL"] = "sqlite+aiosqlite:///:memory:"
 os.environ["FIREBASE_PROJECT_ID"] = "intelliattend-a2564"
 # Set a dummy path for credentials to avoid some libraries complaining,
 # but we will mock the actual client calls.

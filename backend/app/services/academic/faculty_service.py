@@ -49,9 +49,9 @@ class FacultyService:
         """
         import json
 
-        from app.core.redis import redis_client
+        from app.core.redis import redis_client, tenant_key
 
-        cache_key = f"timetable:{faculty_id}"
+        cache_key = tenant_key(f"timetable:{faculty_id}")
 
         # 1. Tier 1: Redis Cache
         if redis_client:
@@ -90,7 +90,7 @@ class FacultyService:
         """
         import json
 
-        from app.core.redis import redis_client
+        from app.core.redis import redis_client, tenant_key
         from app.services.academic.timetable_assignment_service import TimetableAssignmentService
 
         # Stage 1: Broad Parallel Fetch — try new schema first
@@ -198,7 +198,7 @@ class FacultyService:
             if redis_client:
                 try:
                     await redis_client.set(
-                        f"timetable:{faculty_id}",
+                        tenant_key(f"timetable:{faculty_id}"),
                         json.dumps(full_payload),
                         ex=settings.REDIS_CACHE_TTL_HOURS * 3600,
                     )
@@ -222,10 +222,10 @@ class FacultyService:
         legacy view. This bumps faculty_manifests manifest_hash so mobile
         apps detect the change on their next sync check.
         """
-        from app.core.redis import redis_client
+        from app.core.redis import redis_client, tenant_key
         from app.services.notification_service import NotificationService
 
-        cache_key = f"timetable:{faculty_id}"
+        cache_key = tenant_key(f"timetable:{faculty_id}")
 
         # 1. Clear Redis cache
         if redis_client:

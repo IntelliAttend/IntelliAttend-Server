@@ -6,6 +6,7 @@ from sqlalchemy import select
 
 from app.core.database import get_session_factory
 from app.core.security import create_access_token, decode_token
+from app.core.tenancy.repository import guard_fetch_or_none
 from app.models.board_profile import BoardProfile
 from app.models.user import User
 from app.schemas.device_schema import (
@@ -209,11 +210,11 @@ class AccountableDeviceService:
             if bp.room_id:
                 from app.models.department import Department, Room
 
-                room = await session.get(Room, bp.room_id)
+                room = guard_fetch_or_none(await session.get(Room, bp.room_id))
                 if room:
                     building = room.building
                     if room.department_id:
-                        dept = await session.get(Department, room.department_id)
+                        dept = guard_fetch_or_none(await session.get(Department, room.department_id))
                         department = dept.name if dept else None
             await session.commit()
 

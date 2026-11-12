@@ -398,11 +398,11 @@ class TimetableAssignmentService:
 
         Falls back to a day-filtered Firestore query (not full scan).
         """
-        from app.core.redis import redis_client
+        from app.core.redis import redis_client, tenant_key
 
         if redis_client:
             try:
-                cached = await redis_client.smembers("distinct:faculty_ids")  # type: ignore[misc]
+                cached = await redis_client.smembers(tenant_key("distinct:faculty_ids"))  # type: ignore[misc]
                 if cached:
                     return list(cached)
             except Exception as e:
@@ -428,11 +428,11 @@ class TimetableAssignmentService:
     @staticmethod
     async def get_distinct_section_ids() -> list[str]:
         """Get all distinct section_id values — reads from Redis cache first."""
-        from app.core.redis import redis_client
+        from app.core.redis import redis_client, tenant_key
 
         if redis_client:
             try:
-                cached = await redis_client.smembers("distinct:section_ids")  # type: ignore[misc]
+                cached = await redis_client.smembers(tenant_key("distinct:section_ids"))  # type: ignore[misc]
                 if cached:
                     return list(cached)
             except Exception as e:
@@ -455,11 +455,11 @@ class TimetableAssignmentService:
     @staticmethod
     async def get_distinct_classroom_ids() -> list[str]:
         """Get all distinct classroom_id values — reads from Redis cache first."""
-        from app.core.redis import redis_client
+        from app.core.redis import redis_client, tenant_key
 
         if redis_client:
             try:
-                cached = await redis_client.smembers("distinct:classroom_ids")  # type: ignore[misc]
+                cached = await redis_client.smembers(tenant_key("distinct:classroom_ids"))  # type: ignore[misc]
                 if cached:
                     return list(cached)
             except Exception as e:

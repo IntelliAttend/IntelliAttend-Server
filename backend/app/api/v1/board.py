@@ -21,6 +21,7 @@ from app.core import redis as _redis_module
 from app.core.authorization import AuthContext, authorize
 from app.core.constants import SessionStatus
 from app.core.json_serializer import safe_json_dumps
+from app.core.tenancy.repository import guard_fetch_or_none
 from app.schemas.board_hydration_schema import BoardHydrateResponse
 from app.services.board.board_hydration_service import BoardHydrationService
 from app.services.runtime_state_store import runtime_state_store
@@ -144,7 +145,7 @@ async def _log_heartbeat_to_db(
             # Derive tenant from the board user row (device auth has no
             # request context). Unresolved boards keep NULL for the
             # validator instead of inheriting a default tenant.
-            board_user = await session.get(User, board_id)
+            board_user = guard_fetch_or_none(await session.get(User, board_id))
             if board_user is not None:
                 hb.institution_id = board_user.institution_id
             session.add(hb)
@@ -947,7 +948,7 @@ async def initiate_session(
             context_ids = otp_result.context_ids if hasattr(otp_result, "context_ids") else {}
             section_id = context_ids.get("section_id") if context_ids else None
             course_code = context_ids.get("subject_id") if context_ids else None
-            if section_id and course_code:
+            if section_id and course_code and ctx.institution_id:
                 from sqlalchemy import select
 
                 from app.core.database import get_session_factory
@@ -957,6 +958,10 @@ async def initiate_session(
 
                 factory = get_session_factory()
                 async with factory() as db:
+                    # A section id and a course code are only unique *within*
+                    # a campus. Without the tenant filter on every joined
+                    # table this returns the roster of whichever other
+                    # campus happens to use the same identifiers.
                     stmt = (
                         select(User.id, User.name, StudentProfile.roll_number)
                         .join(Enrollment, User.id == Enrollment.student_id)
@@ -965,6 +970,9 @@ async def initiate_session(
                             Enrollment.status == "active",
                             Enrollment.course_code == course_code,
                             StudentProfile.section_id == section_id,
+                            User.institution_id == ctx.institution_id,
+                            Enrollment.institution_id == ctx.institution_id,
+                            StudentProfile.institution_id == ctx.institution_id,
                         )
                         .order_by(User.name)
                     )

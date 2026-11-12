@@ -81,6 +81,45 @@ async def legacy_section_websocket(websocket: WebSocket, section_id: str):
             )
             return
 
+        # The section in the URL must be the student's own section. Without
+        # this, a student could name any section and read its live state.
+        from app.core.tenancy.websocket_auth import section_is_visible
+
+        own_section_id = getattr(user_doc, "section_id", None)
+        if own_section_id is None:
+            from sqlalchemy import select
+
+            from app.core.database import get_session_factory
+            from app.models.student_profile import StudentProfile
+
+            factory = get_session_factory()
+            async with factory() as db:
+                own_section_id = (
+                    await db.execute(
+                        select(StudentProfile.section_id).where(
+                            StudentProfile.user_id == user_id
+                        )
+                    )
+                ).scalar_one_or_none()
+
+        caller_tenant = getattr(user_doc, "institution_id", None)
+        if not await section_is_visible(
+            section_id, tenant_id=caller_tenant, own_section_id=own_section_id
+        ):
+            await manager.connect(websocket)
+            await websocket.close(code=1008, reason="Section not accessible")
+            logger.warning(
+                "WS(legacy) AUTH FAILED: student=%s may not watch section=%s",
+                user_id,
+                section_id,
+            )
+            return
+
+        # Put the caller's campus on the context for this socket.
+        from app.core.tenancy.websocket_auth import bind_tenant_context
+
+        await bind_tenant_context(str(user_id), role)
+
         await manager.connect(websocket)
         manager.join_room(websocket, f"section:{section_id}")
         manager.join_room(websocket, f"user:{user_id}")
@@ -228,10 +267,36 @@ async def unified_websocket(websocket: WebSocket):
     # ── Auth succeeded ────────────────────────────────────────────────
     logger.info("WS AUTH OK: user=%s role=%s", user_id, role)
 
+    # Put the caller's campus on the context. A websocket has no FastAPI
+    # dependency to establish one, and every namespaced Redis key and
+    # tenant-scoped query resolves its campus from this context.
+    from app.core.tenancy.websocket_auth import bind_tenant_context
+
+    await bind_tenant_context(str(user_id), role)
+
     # ── Accept and assign rooms ───────────────────────────────────────
     await manager.connect(websocket)
 
     if role == "student":
+        # The client may name a session, but it must be a session in the
+        # student's own section and tenant. Otherwise one student could read
+        # another tenant's attendance roster.
+        if query_session_id:
+            from app.core.tenancy.websocket_auth import session_is_visible, user_tenant
+
+            caller_tenant = await user_tenant(str(user_id))
+            if not await session_is_visible(
+                query_session_id, tenant_id=caller_tenant, section_id=section_id or None
+            ):
+                await manager.connect(websocket)
+                await websocket.close(code=1008, reason="Session not accessible")
+                logger.warning(
+                    "WS AUTH FAILED: student=%s may not watch session=%s",
+                    user_id,
+                    query_session_id,
+                )
+                return
+
         manager.join_room(websocket, f"section:{section_id}")
         manager.join_room(websocket, f"user:{user_id}")
         logger.info("WS JOINED ROOM: student=%s room=section:%s", user_id, section_id)
@@ -387,12 +452,19 @@ async def _resolve_faculty_session(faculty_id: str) -> str | None:
     Scans the active_sessions SET in Redis and matches against faculty_id
     stored in the session hash. Validates that the session's slot is still
     current (within time window with grace period) before returning it.
+
+    The SET is namespaced per campus, and the session hash carries the
+    owning ``institution_id``, so the scan can only ever see this
+    campus's sessions.
     """
     try:
-        from app.core.redis import redis_client
+        from app.core.redis import redis_client, tenant_key
+        from app.services.runtime_state_store import ACTIVE_SESSIONS_SET
 
         if redis_client:
-            active_ids = cast(set[bytes], await redis_client.smembers("active_sessions:ids"))  # type: ignore
+            active_ids = cast(
+                set[bytes], await redis_client.smembers(tenant_key(ACTIVE_SESSIONS_SET))
+            )  # type: ignore
             for sid in active_ids:
                 sid_str = sid.decode() if isinstance(sid, bytes) else sid
                 session_data = cast(
@@ -438,7 +510,9 @@ async def _send_current_session_state(websocket: WebSocket, section_id: str) -> 
     try:
         from app.services.runtime_state_store import runtime_state_store
 
-        session_state = await runtime_state_store.get(f"session:state:{section_id}")
+        # Namespaced per campus: a section code like "CSE-3A" is not
+        # unique across campuses.
+        session_state = await runtime_state_store.get_section_state(section_id)
         if session_state:
             session_state["event"] = "STATE_RECOVERED"
             await websocket.send_json(session_state)
@@ -639,7 +713,31 @@ async def board_websocket(websocket: WebSocket, board_id: str):
             )
             return
 
+        # The session the ticket names must be running on THIS board and in
+        # the board's own tenant. A client-supplied session_id would
+        # otherwise let one tenant read another tenant's roster.
+        if session_id:
+            from app.core.tenancy.websocket_auth import session_is_visible, user_tenant
+
+            caller_tenant = await user_tenant(user_id)
+            if not await session_is_visible(
+                session_id, tenant_id=caller_tenant, board_id=board_id
+            ):
+                await websocket.accept()
+                await websocket.close(code=1008, reason="Session not accessible")
+                logger.warning(
+                    "BOARD WS AUTH FAILED: board=%s may not watch session=%s",
+                    board_id,
+                    session_id,
+                )
+                return
+
         logger.info("BOARD WS AUTH OK: board=%s user=%s role=%s", board_id, user_id, role)
+
+        # Put the board's campus on the context for this socket.
+        from app.core.tenancy.websocket_auth import bind_tenant_context
+
+        await bind_tenant_context(str(user_id), role)
 
         await manager.connect(websocket)
         manager.join_room(websocket, f"board:{board_id}")
@@ -1215,6 +1313,7 @@ async def session_websocket(websocket: WebSocket, session_id: str):
         ticket_data = json.loads(raw)
         role = ticket_data.get("role", "board")
         user_id = ticket_data.get("user_id", "")
+        ticket_session_id = ticket_data.get("session_id", "")
 
         if role not in ("board", "smartboard", "faculty"):
             await websocket.accept()
@@ -1222,7 +1321,38 @@ async def session_websocket(websocket: WebSocket, session_id: str):
             logger.warning("SESSION WS AUTH FAILED: session=%s role=%s", session_id, role)
             return
 
+        # The session in the URL must be the session the ticket was issued
+        # for. Without this, any valid ticket unlocks any session's roster.
+        if ticket_session_id and str(ticket_session_id) != str(session_id):
+            await websocket.accept()
+            await websocket.close(code=1008, reason="Session mismatch")
+            logger.warning(
+                "SESSION WS AUTH FAILED: url_session=%s ticket_session=%s mismatch",
+                session_id,
+                ticket_session_id,
+            )
+            return
+
+        # And it must be in the caller's own tenant.
+        from app.core.tenancy.websocket_auth import session_is_visible, user_tenant
+
+        caller_tenant = await user_tenant(user_id)
+        if not await session_is_visible(session_id, tenant_id=caller_tenant):
+            await websocket.accept()
+            await websocket.close(code=1008, reason="Session not accessible")
+            logger.warning(
+                "SESSION WS AUTH FAILED: user=%s may not watch session=%s",
+                user_id,
+                session_id,
+            )
+            return
+
         logger.info("SESSION WS AUTH OK: user=%s role=%s session=%s", user_id, role, session_id)
+
+        # Put the caller's campus on the context for this socket.
+        from app.core.tenancy.websocket_auth import bind_tenant_context
+
+        await bind_tenant_context(str(user_id), role)
 
         await manager.connect(websocket)
         manager.join_room(websocket, f"attendance:{session_id}")

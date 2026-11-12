@@ -474,7 +474,8 @@ async def push_resource_to_current_smartboard(
         return {"success": False, "error": "ACCESS_DENIED"}
 
     # Try to find active session from Redis first
-    from app.core.redis import redis_client
+    from app.core.redis import redis_client, tenant_key
+    from app.services.runtime_state_store import ACTIVE_SESSIONS_SET
 
     session_id = None
     room_id = None
@@ -482,7 +483,11 @@ async def push_resource_to_current_smartboard(
 
     if redis_client:
         try:
-            active_ids = await redis_client.smembers("active_sessions:ids")  # type: ignore
+            # Namespaced per campus: the scan must not walk another
+            # campus's sessions.
+            active_ids = await redis_client.smembers(
+                tenant_key(ACTIVE_SESSIONS_SET)
+            )  # type: ignore
             for sid in active_ids:
                 sid_str = sid.decode() if isinstance(sid, bytes) else sid
                 session_data = await redis_client.hgetall(f"session:{sid_str}")  # type: ignore

@@ -13,6 +13,7 @@ from typing import Any
 from sqlalchemy import func, or_, select
 
 from app.core.database import get_session_factory
+from app.core.tenancy.repository import guard_fetch_or_none
 from app.models.attendance_session import AttendanceRecord, AttendanceSession
 from app.models.department import Section
 from app.models.enrollment import Enrollment, TimetableSlot
@@ -37,7 +38,7 @@ async def list_faculty_sections(faculty_id: str) -> list[dict[str, Any]]:
         ).all()
         result: list[dict[str, Any]] = []
         for course_code, section_id in rows:
-            sec = await session.get(Section, section_id)
+            sec = guard_fetch_or_none(await session.get(Section, section_id))
             student_count = (
                 await session.scalar(
                     select(func.count(func.distinct(Enrollment.student_id))).where(
@@ -147,7 +148,7 @@ async def get_faculty_daily_summary(
         if not all_sessions:
             for sec_id, students in sorted(student_sets.items()):
                 total = len(students)
-                sec = await session.get(Section, sec_id)
+                sec = guard_fetch_or_none(await session.get(Section, sec_id))
                 sections.append(
                     {
                         "section_id": sec_id,
@@ -191,7 +192,7 @@ async def get_faculty_daily_summary(
         for sec_id, students in sorted(student_sets.items()):
             total = len(students)
             present = len(section_present.get(sec_id, set()))
-            sec = await session.get(Section, sec_id)
+            sec = guard_fetch_or_none(await session.get(Section, sec_id))
             sections.append(
                 {
                     "section_id": sec_id,

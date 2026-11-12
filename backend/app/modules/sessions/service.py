@@ -9,6 +9,7 @@ from app.core.authorization import AuthContext
 from app.core.config import settings
 from app.core.constants import UserRole
 from app.core.database import get_session_factory
+from app.core.tenancy.repository import guard_fetch_or_none
 from app.models.attendance_session import AttendanceRecord, AttendanceSession
 from app.models.department import Course, Room, Section
 from app.models.enrollment import TimetableSlot
@@ -165,7 +166,7 @@ class SessionService:
                 owns = None
                 factory = get_session_factory()
                 async with factory() as check_db:
-                    owns = await check_db.get(AttendanceSession, session_id)
+                    owns = guard_fetch_or_none(await check_db.get(AttendanceSession, session_id))
                 if owns is None:
                     raise HTTPException(status_code=404, detail="Session not found")
                 if owns.faculty_id != ctx.user_id:
@@ -304,7 +305,7 @@ class SessionService:
 
         factory = get_session_factory()
         async with factory() as db:
-            session = await db.get(AttendanceSession, session_id)
+            session = guard_fetch_or_none(await db.get(AttendanceSession, session_id))
             if not session:
                 raise HTTPException(status_code=404, detail="Session not found")
 

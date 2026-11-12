@@ -5,6 +5,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import joinedload
 
 from app.core.database import get_session_factory
+from app.core.tenancy.repository import guard_fetch_or_none
 from app.models.department import Section
 from app.models.enrollment import Enrollment
 
@@ -57,7 +58,7 @@ class SectionService:
     async def get_section_detail(section_id: str) -> dict:
         factory = get_session_factory()
         async with factory() as session:
-            section = await session.get(Section, section_id)
+            section = guard_fetch_or_none(await session.get(Section, section_id))
             if not section:
                 raise ValueError("SECTION_NOT_FOUND")
 
@@ -232,7 +233,7 @@ class SectionService:
     async def update_section(section_id: str, data: dict) -> None:
         factory = get_session_factory()
         async with factory() as session:
-            section = await session.get(Section, section_id)
+            section = guard_fetch_or_none(await session.get(Section, section_id))
             if not section:
                 raise ValueError("SECTION_NOT_FOUND")
 
@@ -246,7 +247,7 @@ class SectionService:
     async def delete_section(section_id: str) -> None:
         factory = get_session_factory()
         async with factory() as session:
-            section = await session.get(Section, section_id)
+            section = guard_fetch_or_none(await session.get(Section, section_id))
             if not section:
                 raise ValueError("SECTION_NOT_FOUND")
 

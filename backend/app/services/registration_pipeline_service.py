@@ -17,6 +17,7 @@ from firebase_admin import auth as firebase_auth
 from app.core.config import settings
 from app.core.database import get_session_factory
 from app.core.password_validation import validate_password_strength
+from app.core.tenancy.repository import guard_fetch_or_none
 from app.models.department import Device
 from app.models.user import User
 from app.repositories.device_repository import DeviceRepository
@@ -96,7 +97,7 @@ class RegistrationPipelineService:
 
         # -- Fetch user inside transaction --
         async with self.session_factory() as session:
-            user = await session.get(User, current_user.id)
+            user = guard_fetch_or_none(await session.get(User, current_user.id))
             if not user:
                 raise RegistrationPipelineError("USER_NOT_FOUND", "User not found")
 
@@ -120,7 +121,7 @@ class RegistrationPipelineService:
                 )
 
                 async with self.session_factory() as session:
-                    db_user = await session.get(User, current_user.id)
+                    db_user = guard_fetch_or_none(await session.get(User, current_user.id))
                     if db_user:
                         db_user.firebase_uid = firebase_user.uid
                         await session.commit()
@@ -130,7 +131,7 @@ class RegistrationPipelineService:
                 firebase_auth.update_user(firebase_user.uid, password=password)
 
                 async with self.session_factory() as session:
-                    db_user = await session.get(User, current_user.id)
+                    db_user = guard_fetch_or_none(await session.get(User, current_user.id))
                     if db_user:
                         db_user.firebase_uid = firebase_user.uid
                         await session.commit()
@@ -164,7 +165,7 @@ class RegistrationPipelineService:
     async def _activate_account(self, user_id: str) -> None:
         """Set auth_status to active and mark first_login_completed."""
         async with self.session_factory() as session:
-            user = await session.get(User, user_id)
+            user = guard_fetch_or_none(await session.get(User, user_id))
             if not user:
                 raise RegistrationPipelineError("USER_NOT_FOUND", "User not found")
 

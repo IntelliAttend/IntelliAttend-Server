@@ -21,6 +21,7 @@ from fastapi import (
 from app.core.authorization import AuthContext, authorize
 from app.core.config import settings
 from app.core.constants import SessionStatus
+from app.core.tenancy.repository import guard_fetch_or_none
 from app.models.student_profile import StudentProfile
 from app.models.user import User
 from app.repositories.faculty_repository import FacultyRepository
@@ -369,7 +370,7 @@ async def _start_session_inner(
 
     factory = get_session_factory()
     async with factory() as session:
-        room = await session.get(Room, classroom_id)
+        room = guard_fetch_or_none(await session.get(Room, classroom_id))
         bp_result = await session.execute(
             select(BoardProfile)
             .where(BoardProfile.room_id == classroom_id, BoardProfile.status == "active")

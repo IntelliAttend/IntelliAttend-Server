@@ -3,6 +3,7 @@ import logging
 from sqlalchemy import and_, func, select
 
 from app.core.database import get_session_factory
+from app.core.tenancy.repository import guard_fetch_or_none
 from app.models.department import Course, Section
 from app.models.enrollment import Enrollment
 from app.models.user import User
@@ -10,6 +11,13 @@ from app.services.common.hydration_base import invalidate_hydration_cache
 
 logger = logging.getLogger(__name__)
 
+async def _current_academic_year() -> str:
+    """The tenant's current academic year, from its own fiscal start month."""
+    from app.core.scope import fiscal_year
+    from app.core.settings import get_setting
+
+    start_month = int(await get_setting("fiscal_year_start_month"))
+    return fiscal_year(start_month=start_month)
 
 class EnrollmentService:
     @staticmethod
@@ -90,18 +98,18 @@ class EnrollmentService:
             student_id = data["student_id"]
             course_code = data["course_code"]
             section_id = data["section_id"]
-            academic_year = data.get("academic_year", "2025-2026")
+            academic_year = data.get("academic_year") or await _current_academic_year()
             semester = data.get("semester", "Fall")
 
-            user = await session.get(User, student_id)
+            user = guard_fetch_or_none(await session.get(User, student_id))
             if not user:
                 raise ValueError("STUDENT_NOT_FOUND")
 
-            course = await session.get(Course, course_code)
+            course = guard_fetch_or_none(await session.get(Course, course_code))
             if not course:
                 raise ValueError("COURSE_NOT_FOUND")
 
-            section = await session.get(Section, section_id)
+            section = guard_fetch_or_none(await session.get(Section, section_id))
             if not section:
                 raise ValueError("SECTION_NOT_FOUND")
 

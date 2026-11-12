@@ -14,9 +14,12 @@ from typing import Any
 from sqlalchemy import text
 
 from app.core import time as time_mod
+from app.core.redis import tenant_key
 
 logger = logging.getLogger(__name__)
 
+# Tenant-namespaced at use time: one Redis serves every campus, and a
+# section id is only unique inside its own tenant.
 TODAY_KEY = "timetable:today:{date}"
 SECTION_KEY = "hydrate:student:{section_id}"
 WARM_LOCK = "lock:timetable:warm:{date}"
@@ -39,7 +42,7 @@ class TimetableCacheService:
     async def warm_today_schedule():
         """Pre-compute today's schedule for all rooms and sections."""
         from app.core.database import get_session_factory
-        from app.core.redis import get_redis
+        from app.core.redis import get_redis, tenant_key
 
         redis = await get_redis()
         if not redis:
@@ -48,10 +51,10 @@ class TimetableCacheService:
 
         today = time_mod.today()
         today_str = today.isoformat()
-        today_key = TODAY_KEY.format(date=today_str)
+        today_key = tenant_key(TODAY_KEY.format(date=today_str))
 
         # Acquire distributed lock
-        lock_key = WARM_LOCK.format(date=today_str)
+        lock_key = tenant_key(WARM_LOCK.format(date=today_str))
         acquired = await redis.set(lock_key, "1", nx=True, ex=60)
         if not acquired:
             logger.info("Timetable warming already in progress")
@@ -137,7 +140,7 @@ class TimetableCacheService:
 
                 # Also warm section caches
                 for section_id, slots in by_section.items():
-                    section_key = SECTION_KEY.format(section_id=section_id)
+                    section_key = tenant_key(SECTION_KEY.format(section_id=section_id))
                     await redis.set(section_key, json.dumps(slots), ex=SECTION_TTL)
 
                 logger.info(
@@ -162,7 +165,7 @@ class TimetableCacheService:
             return None
 
         today_str = time_mod.today().isoformat()
-        key = TODAY_KEY.format(date=today_str)
+        key = tenant_key(TODAY_KEY.format(date=today_str))
         data = await redis.get(key)
         if not data:
             return None
@@ -181,7 +184,7 @@ class TimetableCacheService:
             return None
 
         # Try section cache first
-        section_key = SECTION_KEY.format(section_id=section_id)
+        section_key = tenant_key(SECTION_KEY.format(section_id=section_id))
         data = await redis.get(section_key)
         if data:
             result: list[dict[str, Any]] = json.loads(data)
@@ -189,7 +192,7 @@ class TimetableCacheService:
 
         # Fall back to today cache
         today_str = time_mod.today().isoformat()
-        key = TODAY_KEY.format(date=today_str)
+        key = tenant_key(TODAY_KEY.format(date=today_str))
         data = await redis.get(key)
         if not data:
             return None
@@ -208,10 +211,11 @@ class TimetableCacheService:
             return
 
         today_str = time_mod.today().isoformat()
-        await redis.delete(TODAY_KEY.format(date=today_str))
+        await redis.delete(tenant_key(TODAY_KEY.format(date=today_str)))
 
-        # Also invalidate all section caches
-        pattern = SECTION_KEY.format(section_id="*")
+        # Also invalidate all section caches. The pattern is namespaced, so
+        # one campus cannot flush another campus's cached timetable.
+        pattern = tenant_key(SECTION_KEY.format(section_id="*"))
         cursor = 0
         while True:
             cursor, keys = await redis.scan(cursor, match=pattern, count=100)
@@ -231,4 +235,7 @@ class TimetableCacheService:
         if not redis:
             return
 
-        await redis.delete(SECTION_KEY.format(section_id=section_id))
+        # The key must be namespaced exactly like the write path. Deleting
+        # the bare key silently missed the cache (and risked flushing a
+        # key another campus owns).
+        await redis.delete(tenant_key(SECTION_KEY.format(section_id=section_id)))

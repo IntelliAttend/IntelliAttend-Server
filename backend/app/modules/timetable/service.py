@@ -220,10 +220,14 @@ class TimetableService:
             if redis:
                 import json
 
+                from app.core.redis import tenant_key
                 from app.services.common.timetable_cache_service import SECTION_KEY
 
+                # Must match the namespaced key the read path uses.
                 await redis.set(
-                    SECTION_KEY.format(section_id=section_id), json.dumps(slots), ex=300
+                    tenant_key(SECTION_KEY.format(section_id=section_id)),
+                    json.dumps(slots),
+                    ex=300,
                 )
 
             return slots

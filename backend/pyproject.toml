@@ -95,6 +95,9 @@ asyncio_default_fixture_loop_scope = "function"
 markers = [
     "integration: requires live Redis/PostgreSQL infrastructure",
     "performance: long-running performance/soak benchmark",
+    # The leak test needs a real PostgreSQL, because the behaviour under test is
+    # PostgreSQL's row-level security. It skips itself when none is reachable.
+    "postgres: needs a real PostgreSQL database (row-level security behaviour)",
 ]
 # Fail rather than hang. A blocking call inside a test cannot be interrupted by
 # pytest-timeout, but this catches ordinary slow/looping tests and stops CI from

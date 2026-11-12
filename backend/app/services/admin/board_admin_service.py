@@ -14,6 +14,7 @@ from firebase_admin import auth as firebase_auth
 from sqlalchemy import select
 
 from app.core.database import get_session_factory
+from app.core.tenancy.repository import guard_fetch_or_none
 from app.models.board_profile import BoardProfile
 from app.models.board_update_log import BoardUpdateLog
 from app.models.department import Room
@@ -52,7 +53,7 @@ class BoardAdminService:
 
         # Validate room
         async with factory() as session:
-            room = await session.get(Room, room_id)
+            room = guard_fetch_or_none(await session.get(Room, room_id))
             if not room:
                 raise ValueError("ROOM_NOT_FOUND")
 
@@ -231,7 +232,7 @@ class BoardAdminService:
         """Create a board user in PostgreSQL with its BoardProfile."""
         factory = get_session_factory()
         async with factory() as session:
-            existing = await session.get(User, board_id)
+            existing = guard_fetch_or_none(await session.get(User, board_id))
             if existing:
                 raise ValueError(f"Board user {board_id} already exists")
 
@@ -472,7 +473,7 @@ class BoardAdminService:
         """Update a board user's User and/or BoardProfile."""
         factory = get_session_factory()
         async with factory() as session:
-            user = await session.get(User, board_id)
+            user = guard_fetch_or_none(await session.get(User, board_id))
             if not user or user.role != "board":
                 return None
 
@@ -530,7 +531,7 @@ class BoardAdminService:
         factory = get_session_factory()
         firebase_uid = None
         async with factory() as session:
-            user = await session.get(User, board_id)
+            user = guard_fetch_or_none(await session.get(User, board_id))
             if not user or user.role != "board":
                 return False
 
@@ -744,7 +745,7 @@ class BoardAdminService:
         """
         factory = get_session_factory()
         async with factory() as session:
-            user = await session.get(User, board_id)
+            user = guard_fetch_or_none(await session.get(User, board_id))
             if not user or user.role != "board":
                 return None
 
@@ -784,7 +785,7 @@ class BoardAdminService:
         """Force a board to re-register by clearing its Firebase UID and auth status."""
         factory = get_session_factory()
         async with factory() as session:
-            user = await session.get(User, board_id)
+            user = guard_fetch_or_none(await session.get(User, board_id))
             if not user or user.role != "board":
                 return False
 
@@ -825,11 +826,11 @@ class BoardAdminService:
         """Assign or reassign a board to a room."""
         factory = get_session_factory()
         async with factory() as session:
-            user = await session.get(User, board_id)
+            user = guard_fetch_or_none(await session.get(User, board_id))
             if not user or user.role != "board":
                 return None
 
-            room = await session.get(Room, room_id)
+            room = guard_fetch_or_none(await session.get(Room, room_id))
             if not room:
                 raise ValueError(f"Room {room_id} not found")
 

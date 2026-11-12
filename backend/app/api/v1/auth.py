@@ -11,7 +11,7 @@ import logging
 from fastapi import APIRouter, Depends, HTTPException, Request
 
 from app.api.deps import get_authenticated_user
-from app.core.limiter import get_auth_key, limiter
+from app.core.limiter import auth_limiter, get_auth_key, get_ip_key, limiter
 from app.core.security import get_current_user
 from app.schemas.auth_schema import (
     AuthStatusRequest,
@@ -137,22 +137,40 @@ class CheckAccountRequest(BaseModel):
 
 
 @router.post("/check-account")
-@limiter.limit("30/minute", key_func=get_auth_key)
+@auth_limiter.limit("30/minute", key_func=get_auth_key)
+@limiter.limit("10/minute", key_func=get_ip_key)
 async def check_account(request: Request, body: CheckAccountRequest):
-    """Lightweight registration check — returns whether the email has an active account."""
+    """Lightweight registration check - whether the email has an active account.
+
+    Scoped to the tenant the request's hostname belongs to. Without that
+    scope this endpoint is an enumeration oracle: an unauthenticated caller
+    could confirm whether any user of any tenant is registered, and school
+    email addresses are guessable from the school domain plus a roll number.
+    """
     from sqlalchemy import select
 
     from app.core.database import get_session_factory
+    from app.core.tenancy.host import tenant_from_request
     from app.models.user import User
 
     email = body.email.strip().lower()
+
+    # The tenant this request is for. No hostname, no tenant, no answer.
+    institution_id = await tenant_from_request(request)
+    if not institution_id:
+        return {"registered": False, "email": email, "scoped": False}
+
     factory = get_session_factory()
     async with factory() as session:
-        stmt = select(User).where(User.email == email, User.is_active.is_(True))
+        stmt = select(User).where(
+            User.email == email,
+            User.is_active.is_(True),
+            User.institution_id == institution_id,
+        )
         result = await session.execute(stmt)
         user = result.scalar_one_or_none()
 
-    return {"registered": user is not None, "email": email}
+    return {"registered": user is not None, "email": email, "scoped": True}
 
 
 # ── Stubs (not yet migrated) ────────────────────────────────────────────

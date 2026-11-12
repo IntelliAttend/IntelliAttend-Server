@@ -7,6 +7,7 @@ from firebase_admin import auth as firebase_auth
 from sqlalchemy import select
 
 from app.core.database import get_session_factory
+from app.core.tenancy.repository import guard_fetch_or_none
 from app.models.department import Department
 from app.models.faculty_profile import FacultyProfile
 from app.models.user import User
@@ -153,7 +154,7 @@ class FacultyService:
             )
             # Backfill firebase_uid
             async with factory() as session:
-                db_user = await session.get(User, user_id)
+                db_user = guard_fetch_or_none(await session.get(User, user_id))
                 if db_user:
                     db_user.firebase_uid = fb_user.uid
                     await session.commit()
@@ -161,7 +162,7 @@ class FacultyService:
             fb_user = firebase_auth.get_user_by_email(data["email"])
             firebase_auth.update_user(fb_user.uid, password=temp_password)
             async with factory() as session:
-                db_user = await session.get(User, user_id)
+                db_user = guard_fetch_or_none(await session.get(User, user_id))
                 if db_user:
                     db_user.firebase_uid = fb_user.uid
                     await session.commit()
@@ -199,7 +200,7 @@ class FacultyService:
     async def update_faculty(faculty_id: str, data: dict) -> None:
         factory = get_session_factory()
         async with factory() as session:
-            user = await session.get(User, faculty_id)
+            user = guard_fetch_or_none(await session.get(User, faculty_id))
             if not user or user.role != "faculty":
                 raise ValueError("FACULTY_NOT_FOUND")
 
@@ -234,7 +235,7 @@ class FacultyService:
     async def delete_faculty(faculty_id: str) -> None:
         factory = get_session_factory()
         async with factory() as session:
-            user = await session.get(User, faculty_id)
+            user = guard_fetch_or_none(await session.get(User, faculty_id))
             if not user or user.role != "faculty":
                 raise ValueError("FACULTY_NOT_FOUND")
 

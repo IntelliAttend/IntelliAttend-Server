@@ -66,6 +66,10 @@ pytest-cov>=4.1.0
 # Backstop so a blocking test fails instead of hanging the run. Must be a
 # declared dependency (not an ad-hoc CI pip install) or local runs hang.
 pytest-timeout>=2.3.0
+# A real Redis implementation for the tenant-isolation tests. The behaviour
+# under test is the key layout itself, so a hand-written mock would test the
+# mock rather than the isolation.
+fakeredis>=2.24.0
 black>=23.10.0
 ruff>=0.1.0
 google-api-python-client>=2.111.0
