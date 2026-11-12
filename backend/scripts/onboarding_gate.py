@@ -338,6 +338,13 @@ async def run() -> dict[str, Any]:
 def main() -> None:
     import asyncio
     import json
+    import sys
+
+    # Windows' default event loop is the Proactor loop, which psycopg cannot
+    # use in async mode. The selector loop can, so the gate works the same
+    # way on a developer's Windows machine as it does on Linux.
+    if sys.platform == "win32":
+        asyncio.set_event_loop_policy(asyncio.WindowsSelectorEventLoopPolicy())
 
     logging.basicConfig(level=logging.INFO)
     result = asyncio.run(run())
