@@ -130,10 +130,25 @@ def _connect(dsn: str):
     return psycopg.connect(dsn, autocommit=True)
 
 
-def _alembic_upgrade(dsn: str, backend_dir: str) -> tuple[bool, str]:
-    """Run ``alembic upgrade head`` with the rehearsal DSN."""
+def _subprocess_env(dsn: str) -> dict[str, str]:
+    """The environment for a subprocess that imports the application.
+
+    The app builds its settings on import, and the settings require three
+    values. Nothing in the rehearsal uses authentication, so throwaway
+    values are correct - and they keep the rehearsal runnable on a machine
+    (or a CI runner) that has no .env.
+    """
     env = dict(os.environ)
     env["DATABASE_URL"] = dsn
+    env.setdefault("JWT_SECRET", "rehearsal-only-not-a-real-secret")
+    env.setdefault("FIREBASE_PROJECT_ID", "rehearsal")
+    env.setdefault("QR_SECRET_KEY", "rehearsal-only-not-a-real-secret")
+    return env
+
+
+def _alembic_upgrade(dsn: str, backend_dir: str) -> tuple[bool, str]:
+    """Run ``alembic upgrade head`` with the rehearsal DSN."""
+    env = _subprocess_env(dsn)
     proc = subprocess.run(
         [sys.executable, "-m", "alembic", "upgrade", "head"],
         cwd=backend_dir,
@@ -171,8 +186,7 @@ def _bootstrap_dev_schema(dsn: str, backend_dir: str) -> tuple[bool, str]:
         "print('tables:', len(metadata.tables))"
     ) % (backend_dir, dsn.replace("postgresql://", "postgresql+psycopg://", 1))
 
-    env = dict(os.environ)
-    env["DATABASE_URL"] = dsn
+    env = _subprocess_env(dsn)
     created = subprocess.run(
         [sys.executable, "-c", script],
         cwd=backend_dir,
@@ -197,8 +211,7 @@ def _bootstrap_dev_schema(dsn: str, backend_dir: str) -> tuple[bool, str]:
 
 def _run_postgres_tests(dsn: str, backend_dir: str) -> tuple[bool, str]:
     """Run the postgres-marked tests against this database."""
-    env = dict(os.environ)
-    env["DATABASE_URL"] = dsn
+    env = _subprocess_env(dsn)
     env["INTELLIATTEND_TEST_POSTGRES"] = "1"
     proc = subprocess.run(
         [
