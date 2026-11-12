@@ -95,6 +95,10 @@ def redis_client_names(tree: ast.AST) -> set[str]:
 
 def classify(key_src: str) -> str:
     """unsafe | review | safe"""
+    # A key that embeds the institution id is namespaced by the tenant
+    # already - the campus is part of the key. That is safe, not unsafe.
+    if "institution_id" in key_src:
+        return "safe"
     if any(part in key_src for part in TENANT_SCOPED):
         return "unsafe"
     if any(part in key_src for part in GLOBALLY_UNIQUE):
