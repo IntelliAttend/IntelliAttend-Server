@@ -204,6 +204,24 @@ jobs:
             --bootstrap-dev-schema \
             --run-tests
 
+      # The whole suite against a real PostgreSQL, with the policy applied.
+      #
+      # The default suite runs on SQLite, which has no session variables and
+      # no row-level security, so it cannot see this class of defect. It
+      # missed one: the session hook used `SET LOCAL ... = :param`, which
+      # PostgreSQL rejects, so every statement in the transaction failed
+      # with "current transaction is aborted". Nothing in the SQLite suite
+      # noticed. This step is what notices.
+      - name: Full suite against PostgreSQL with the policy applied
+        working-directory: backend
+        env:
+          DATABASE_URL: postgresql://postgres@localhost:5432/intelliattend_dev
+          INTELLIATTEND_TEST_POSTGRES: '1'
+          JWT_SECRET: ci-only-not-a-real-secret
+          FIREBASE_PROJECT_ID: ci
+          QR_SECRET_KEY: ci-only-not-a-real-secret
+        run: python -m pytest tests/ -q --tb=short -p no:warnings
+
   build:
     name: Build (docker)
     runs-on: ubuntu-latest

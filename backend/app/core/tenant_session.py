@@ -103,15 +103,34 @@ def set_tenant_on_begin(session, transaction, connection) -> None:
         return
 
     try:
+        # `set_config(..., is_local => true)` and not `SET LOCAL`.
+        #
+        # PostgreSQL's SET is a utility statement: it does not accept bind
+        # parameters, so `SET LOCAL x = :param` is a syntax error. The error
+        # aborts the transaction, and every query after it fails with
+        # "current transaction is aborted" - which is exactly what happens
+        # if the failure is swallowed here. `set_config` takes parameters
+        # and is transaction-scoped in the same way.
         if platform:
             # The platform console reads across tenants. It says so
             # explicitly, and every such read is audited in
             # platform_audit_events.
-            connection.execute(text(f"SET LOCAL {PLATFORM_VAR} = 'true'"))
+            connection.execute(
+                text(f"SELECT set_config('{PLATFORM_VAR}', 'true', true)")
+            )
         if tenant_id is not None:
-            connection.execute(text(f"SET LOCAL {TENANT_VAR} = :inst"), {"inst": tenant_id})
+            connection.execute(
+                text(f"SELECT set_config('{TENANT_VAR}', :inst, true)"),
+                {"inst": tenant_id},
+            )
     except Exception as exc:  # pragma: no cover - defensive
-        logger.warning("could not set the tenant variables: %s", exc)
+        # A failed statement leaves the transaction aborted, so this is not
+        # a warning - it is the end of the transaction. Say so loudly.
+        logger.error(
+            "could not set the tenant variables (%s); this transaction is aborted",
+            exc,
+        )
+        raise
 
 
 def install_tenant_session_hooks() -> None:

@@ -35,6 +35,14 @@ if os.environ.get("INTELLIATTEND_TEST_POSTGRES") == "1":
             "INTELLIATTEND_TEST_POSTGRES=1 needs DATABASE_URL to point at a "
             f"PostgreSQL database, got {_pg_url!r}"
         )
+    # psycopg cannot use Windows' default Proactor event loop in async
+    # mode, and the application's session factory is async. The selector
+    # loop can, so the tests drive the same code path a Linux production
+    # container does.
+    if sys.platform == "win32":
+        import asyncio
+
+        asyncio.set_event_loop_policy(asyncio.WindowsSelectorEventLoopPolicy())
 else:
     os.environ["DATABASE_URL"] = "sqlite+aiosqlite:///:memory:"
 os.environ["FIREBASE_PROJECT_ID"] = "intelliattend-a2564"
