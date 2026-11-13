@@ -18,6 +18,7 @@ from fastapi import Depends, HTTPException, Request, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from firebase_admin import auth as firebase_auth
 
+from app.core.tenancy.repository import scope_select
 from app.repositories.user_repository import UserRepository
 from app.schemas.auth_schema import UserProfile
 
@@ -117,7 +118,7 @@ async def get_authenticated_user(
             factory = get_session_factory()
             async with factory() as session:
                 result = await session.execute(
-                    select(StudentProfile).where(StudentProfile.user_id == user.id)
+                    scope_select(select(StudentProfile), StudentProfile).where(StudentProfile.user_id == user.id)
                 )
                 sp = result.scalar_one_or_none()
                 if sp:
@@ -135,7 +136,7 @@ async def get_authenticated_user(
             factory = get_session_factory()
             async with factory() as session:
                 result = await session.execute(
-                    select(FacultyProfile).where(FacultyProfile.user_id == user.id)
+                    scope_select(select(FacultyProfile), FacultyProfile).where(FacultyProfile.user_id == user.id)
                 )
                 fp = result.scalar_one_or_none()
                 if fp and fp.department_id:
@@ -150,7 +151,7 @@ async def get_authenticated_user(
             factory = get_session_factory()
             async with factory() as session:
                 result = await session.execute(
-                    select(BoardProfile).where(BoardProfile.user_id == user.id)
+                    scope_select(select(BoardProfile), BoardProfile).where(BoardProfile.user_id == user.id)
                 )
                 bp = result.scalar_one_or_none()
                 if bp and bp.room_id:

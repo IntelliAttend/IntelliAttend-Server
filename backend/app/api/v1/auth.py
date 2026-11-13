@@ -13,6 +13,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from app.api.deps import get_authenticated_user
 from app.core.limiter import auth_limiter, get_auth_key, get_ip_key, limiter
 from app.core.security import get_current_user
+from app.core.tenancy.repository import scope_select
 from app.schemas.auth_schema import (
     AuthStatusRequest,
     AuthStatusResponse,
@@ -162,7 +163,7 @@ async def check_account(request: Request, body: CheckAccountRequest):
 
     factory = get_session_factory()
     async with factory() as session:
-        stmt = select(User).where(
+        stmt = scope_select(select(User), User).where(
             User.email == email,
             User.is_active.is_(True),
             User.institution_id == institution_id,

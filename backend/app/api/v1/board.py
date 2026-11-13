@@ -21,7 +21,7 @@ from app.core import redis as _redis_module
 from app.core.authorization import AuthContext, authorize
 from app.core.constants import SessionStatus
 from app.core.json_serializer import safe_json_dumps
-from app.core.tenancy.repository import guard_fetch_or_none
+from app.core.tenancy.repository import guard_fetch_or_none, scope_select
 from app.schemas.board_hydration_schema import BoardHydrateResponse
 from app.services.board.board_hydration_service import BoardHydrationService
 from app.services.runtime_state_store import runtime_state_store
@@ -150,7 +150,7 @@ async def _log_heartbeat_to_db(
                 hb.institution_id = board_user.institution_id
             session.add(hb)
 
-            stmt = select(BoardProfile).where(BoardProfile.user_id == board_id)
+            stmt = scope_select(select(BoardProfile), BoardProfile).where(BoardProfile.user_id == board_id)
             bp = (await session.execute(stmt)).scalar_one_or_none()
             if bp:
                 bp.last_heartbeat_at = datetime.now(UTC)
@@ -526,7 +526,7 @@ async def _log_telemetry_to_db(
     factory = get_session_factory()
     try:
         async with factory() as session:
-            stmt = select(BoardProfile).where(BoardProfile.user_id == board_id)
+            stmt = scope_select(select(BoardProfile), BoardProfile).where(BoardProfile.user_id == board_id)
             bp = (await session.execute(stmt)).scalar_one_or_none()
             if bp:
                 bp.last_telemetry_at = datetime.now(UTC)
@@ -718,7 +718,7 @@ async def _handle_pin_ignition(
     factory = get_session_factory()
     async with factory() as db:
         bp_result = await db.execute(
-            select(BoardProfile)
+            scope_select(select(BoardProfile), BoardProfile)
             .where(BoardProfile.user_id == board_id, BoardProfile.status == "active")
             .limit(1)
         )
@@ -753,7 +753,7 @@ async def _handle_pin_ignition(
         from app.models.enrollment import TimetableSlot
 
         slot_result = await db.execute(
-            select(TimetableSlot).where(
+            scope_select(select(TimetableSlot), TimetableSlot).where(
                 TimetableSlot.faculty_id == faculty_id,
                 TimetableSlot.room_id == classroom_id,
                 TimetableSlot.day_of_week == current_day,
@@ -963,7 +963,7 @@ async def initiate_session(
                     # table this returns the roster of whichever other
                     # campus happens to use the same identifiers.
                     stmt = (
-                        select(User.id, User.name, StudentProfile.roll_number)
+                        scope_select(select(User.id, User.name, StudentProfile.roll_number), User)
                         .join(Enrollment, User.id == Enrollment.student_id)
                         .join(StudentProfile, User.id == StudentProfile.user_id)
                         .where(
@@ -1414,7 +1414,7 @@ async def get_session_present_students(
     factory = get_session_factory()
     async with factory() as db:
         result = await db.execute(
-            select(AttendanceRecord).where(AttendanceRecord.session_id == session_id)
+            scope_select(select(AttendanceRecord), AttendanceRecord).where(AttendanceRecord.session_id == session_id)
         )
         records = result.scalars().all()
 
@@ -1518,7 +1518,7 @@ async def get_board_notifications(
     factory = get_session_factory()
     async with factory() as session:
         stmt = (
-            select(StoredNotification)
+            scope_select(select(StoredNotification), StoredNotification)
             .where(StoredNotification.user_id == board_id)
             .order_by(StoredNotification.created_at.desc())
             .offset(offset)

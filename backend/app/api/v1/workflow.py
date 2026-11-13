@@ -29,6 +29,7 @@ from pydantic import BaseModel, Field
 from app.core.authorization import AuthContext, authorize
 from app.core.database import get_session_factory
 from app.core.rbac.permissions import Permission
+from app.core.tenancy.repository import scope_select
 from app.core.workflow import (
     CapabilityDeniedError,
     IllegalTransitionError,
@@ -190,7 +191,6 @@ async def workflow_inbox(
     async with factory() as session:
         from sqlalchemy import select
 
-        from app.core.tenancy.repository import scope_select
         from app.models.workflow import WorkflowInstance
 
         stmt = scope_select(select(WorkflowInstance), WorkflowInstance)
@@ -231,7 +231,7 @@ async def list_definitions(
         rows = (
             (
                 await session.execute(
-                    select(WorkflowDefinition)
+                    scope_select(select(WorkflowDefinition), WorkflowDefinition)
                     .where(WorkflowDefinition.is_active.is_(True))
                     .order_by(WorkflowDefinition.entity, WorkflowDefinition.name)
                 )

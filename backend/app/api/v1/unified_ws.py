@@ -31,6 +31,7 @@ from uuid import uuid4
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 
 from app.core.security import decode_token
+from app.core.tenancy.repository import scope_select
 from app.repositories.user_repository import UserRepository
 from app.services.system.broadcast_helper import (
     build_full_state_sync_payload,
@@ -96,7 +97,7 @@ async def legacy_section_websocket(websocket: WebSocket, section_id: str):
             async with factory() as db:
                 own_section_id = (
                     await db.execute(
-                        select(StudentProfile.section_id).where(
+                        scope_select(select(StudentProfile.section_id), StudentProfile).where(
                             StudentProfile.user_id == user_id
                         )
                     )
@@ -534,7 +535,7 @@ async def _send_faculty_sync(websocket: WebSocket, session_id: str) -> None:
         factory = get_session_factory()
         async with factory() as db:
             result = await db.execute(
-                select(AttendanceRecord).where(AttendanceRecord.session_id == session_id)
+                scope_select(select(AttendanceRecord), AttendanceRecord).where(AttendanceRecord.session_id == session_id)
             )
             pg_records = result.scalars().all()
         present_records = [r for r in pg_records if r.status == "present"]
@@ -594,7 +595,7 @@ async def _send_board_sync(
         factory = get_session_factory()
         async with factory() as db:
             result = await db.execute(
-                select(AttendanceRecord).where(AttendanceRecord.session_id == session_id)
+                scope_select(select(AttendanceRecord), AttendanceRecord).where(AttendanceRecord.session_id == session_id)
             )
             pg_records = result.scalars().all()
         present_records = [r for r in pg_records if r.status == "present"]
@@ -1231,7 +1232,7 @@ async def _handle_update_verified(
 
     factory = get_session_factory()
     async with factory() as db:
-        result = await db.execute(select(BoardProfile).where(BoardProfile.user_id == board_id))
+        result = await db.execute(scope_select(select(BoardProfile), BoardProfile).where(BoardProfile.user_id == board_id))
         profile = result.scalar_one_or_none()
         if profile:
             profile.app_version = current_version[:20]
