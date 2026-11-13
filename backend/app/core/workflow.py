@@ -76,7 +76,7 @@ class WorkflowEngine:
     async def _definition(
         session: AsyncSession, workflow_code: str
     ) -> WorkflowDefinition | None:
-        stmt = select(WorkflowDefinition).where(
+        stmt = scope_select(select(WorkflowDefinition), WorkflowDefinition).where(
             WorkflowDefinition.id == workflow_code,
             WorkflowDefinition.is_active.is_(True),
         )
@@ -86,7 +86,7 @@ class WorkflowEngine:
     async def transitions_for(
         session: AsyncSession, workflow_code: str, from_state: str | None = None
     ) -> list[WorkflowTransition]:
-        stmt = select(WorkflowTransition).where(
+        stmt = scope_select(select(WorkflowTransition), WorkflowTransition).where(
             WorkflowTransition.workflow_code == workflow_code
         )
         if from_state is not None:

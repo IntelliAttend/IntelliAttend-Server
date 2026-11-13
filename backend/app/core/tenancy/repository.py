@@ -34,19 +34,26 @@ def _model_tenant_column(model: Any) -> Any | None:
     return getattr(model, "institution_id", None)
 
 
-def scope_select(stmt: Any, model: Any, *, platform: bool = False) -> Any:
+def scope_select(stmt: Any, model: Any, *, allow_no_campus: bool = False) -> Any:
     """Return `stmt` filtered to the current tenant.
 
     Raises TenantContextMissingError when no context is set (fail closed).
     Models without an institution_id column pass through unchanged — that
     is a Phase 1 schema gap, not a hidden default.
+
+    ``allow_no_campus=True`` is for the paths that run *before* a campus is
+    known — device authentication, where the board proves itself by a
+    globally unique id and the campus is read *from* the row being fetched.
+    Those paths filter by campus whenever a campus IS on the stack, and
+    pass through only when there is none, so they never widen a filter
+    that could be applied.
     """
     tenant_col = _model_tenant_column(model)
     if tenant_col is None:
         return stmt
     ctx = get_tenant_context()
     if ctx is None:
-        if platform:
+        if allow_no_campus:
             return stmt
         raise TenantContextMissingError(
             f"No tenant context — refusing to query {getattr(model, '__tablename__', model)!r}."

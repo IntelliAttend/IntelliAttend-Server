@@ -9,6 +9,7 @@ from typing import Any, cast
 from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
+from app.core.tenancy.repository import scope_select
 from app.models.attendance_session import AttendanceRecord
 from app.repositories.base_repository import BaseRepository
 
@@ -87,6 +88,9 @@ class AttendanceRepository(BaseRepository[AttendanceRecord]):
                 text(
                     "SELECT (SELECT last_value FROM attendance_records_id_seq) AS seq_last, "
                     "       (SELECT COALESCE(max(id), 1) FROM attendance_records) AS tbl_max"
+                    # audit-exempt: sequence maintenance - returns two numbers
+                    # (the sequence's last value and the table's maximum id),
+                    # never a row of tenant data.
                 )
             )
             row = result.mappings().one()
@@ -97,7 +101,11 @@ class AttendanceRepository(BaseRepository[AttendanceRecord]):
                 return False
 
             await session.execute(
-                text("SELECT setval('attendance_records_id_seq', :v, true)"), {"v": tbl_max}
+                text(
+                    "SELECT setval('attendance_records_id_seq', :v, true)"
+                    # audit-exempt: sequence maintenance - sets a sequence, reads no rows.
+                ),
+                {"v": tbl_max},
             )
             await session.commit()
             logger.warning(
@@ -172,7 +180,7 @@ class AttendanceRepository(BaseRepository[AttendanceRecord]):
 
             # Fetch the record to return the ID
             existing = await session.execute(
-                select(AttendanceRecord).where(
+                scope_select(select(AttendanceRecord), AttendanceRecord).where(
                     (AttendanceRecord.session_id == session_id)
                     & (AttendanceRecord.student_id == student_id)
                 )

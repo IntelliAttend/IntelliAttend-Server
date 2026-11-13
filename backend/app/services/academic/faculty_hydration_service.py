@@ -5,6 +5,7 @@ from typing import Any
 from sqlalchemy import select, tuple_
 
 from app.core import time as time_mod
+from app.core.tenancy.repository import scope_select
 from app.models.department import Course, Department, Room, Section
 from app.models.enrollment import Enrollment, TimetableSlot
 from app.models.faculty_profile import FacultyProfile
@@ -116,7 +117,7 @@ class FacultyHydrationService:
     async def _get_profile(faculty_id: str) -> dict[str, Any]:
         async with get_session()() as session:
             stmt = (
-                select(User, FacultyProfile, Department)
+                scope_select(select(User, FacultyProfile, Department), User)
                 .outerjoin(FacultyProfile, User.id == FacultyProfile.user_id)
                 .outerjoin(Department, FacultyProfile.department_id == Department.id)
                 .where(User.id == faculty_id)
@@ -145,7 +146,7 @@ class FacultyHydrationService:
     async def _get_cohorts(faculty_id: str) -> list[dict[str, Any]]:
         async with get_session()() as session:
             stmt = (
-                select(
+                scope_select(select(
                     TimetableSlot.section_id,
                     TimetableSlot.course_code,
                     Section.name.label("section_name"),
@@ -154,7 +155,7 @@ class FacultyHydrationService:
                     Course.name.label("course_name"),
                     Course.short_name,
                     Course.regulation_code,
-                )
+                ), TimetableSlot)
                 .join(Section, TimetableSlot.section_id == Section.id)
                 .join(Course, TimetableSlot.course_code == Course.code)
                 .where(TimetableSlot.faculty_id == faculty_id)
@@ -196,12 +197,12 @@ class FacultyHydrationService:
 
         async with get_session()() as session:
             stmt = (
-                select(
+                scope_select(select(
                     TimetableSlot,
                     Course.name.label("course_name"),
                     Section.name.label("section_name"),
                     Room.room_number,
-                )
+                ), TimetableSlot)
                 .join(Course, TimetableSlot.course_code == Course.code)
                 .join(Section, TimetableSlot.section_id == Section.id)
                 .outerjoin(Room, TimetableSlot.room_id == Room.id)
@@ -309,7 +310,7 @@ class FacultyHydrationService:
             cohort_keys = [f"{s}_{c}" for s, c in pairs]
 
             stmt = (
-                select(
+                scope_select(select(
                     User.id.label("student_id"),
                     User.name,
                     User.email,
@@ -321,7 +322,7 @@ class FacultyHydrationService:
                     StudentProfile.father_phone,
                     Enrollment.section_id,
                     Enrollment.course_code,
-                )
+                ), User)
                 .join(Enrollment, User.id == Enrollment.student_id)
                 .outerjoin(StudentProfile, User.id == StudentProfile.user_id)
                 .where(
@@ -367,7 +368,7 @@ class FacultyHydrationService:
             if not course_codes:
                 return {}
 
-            units_stmt = select(SyllabusUnit).where(SyllabusUnit.course_code.in_(course_codes))
+            units_stmt = scope_select(select(SyllabusUnit), SyllabusUnit).where(SyllabusUnit.course_code.in_(course_codes))
             units_res = await session.execute(units_stmt)
             units = units_res.scalars().all()
 
@@ -387,7 +388,7 @@ class FacultyHydrationService:
 
             section_course_pairs = [(c["section_id"], c["course_code"]) for c in cohorts]
             if section_course_pairs:
-                comp_stmt = select(TopicCompletion).where(TopicCompletion.is_completed.is_(True))
+                comp_stmt = scope_select(select(TopicCompletion), TopicCompletion).where(TopicCompletion.is_completed.is_(True))
                 from sqlalchemy import tuple_
 
                 comp_stmt = comp_stmt.where(
@@ -452,12 +453,12 @@ class FacultyHydrationService:
 
                 student_ids = [s["student_id"] for s in students]
 
-                stmt = select(
+                stmt = scope_select(select(
                     AttendanceSummary.student_id,
                     AttendanceSummary.total_sessions,
                     AttendanceSummary.attended_sessions,
                     AttendanceSummary.attendance_percentage,
-                ).where(
+                ), AttendanceSummary).where(
                     AttendanceSummary.section_id == section_id,
                     AttendanceSummary.course_code == "OVERALL",
                     AttendanceSummary.student_id.in_(student_ids),

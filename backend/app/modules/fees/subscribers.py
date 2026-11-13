@@ -22,6 +22,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.outbox import Outbox
+from app.core.tenancy.repository import scope_select
 from app.models.domain_event import DomainEventRecord
 from app.models.fee import FeeAgreement
 from app.services.fee_service import FeeError, FeeService
@@ -45,7 +46,7 @@ async def apply_fee_structure(session: AsyncSession, event: DomainEventRecord) -
     # Idempotent: a replayed event must not create a second agreement.
     existing = (
         await session.execute(
-            select(FeeAgreement.id).where(
+            scope_select(select(FeeAgreement.id), FeeAgreement).where(
                 FeeAgreement.student_id == student_id,
                 FeeAgreement.status == "active",
             )

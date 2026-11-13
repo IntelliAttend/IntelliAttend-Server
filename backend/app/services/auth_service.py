@@ -14,6 +14,7 @@ from fastapi import HTTPException, Request, status
 from firebase_admin import auth
 
 from app.core.config import settings
+from app.core.tenancy.repository import scope_select
 from app.repositories.user_repository import UserRepository
 from app.schemas.auth_schema import VerifySessionRequest
 from app.services.audit_service import AuditService
@@ -239,7 +240,7 @@ class AuthService:
             factory = get_session_factory()
             async with factory() as session:
                 result = await session.execute(
-                    select(StudentProfile).where(StudentProfile.user_id == user_data.id)
+                    scope_select(select(StudentProfile), StudentProfile).where(StudentProfile.user_id == user_data.id)
                 )
                 sp = result.scalar_one_or_none()
                 if sp and sp.section_id:

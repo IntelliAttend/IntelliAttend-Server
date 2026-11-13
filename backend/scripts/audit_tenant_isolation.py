@@ -58,8 +58,74 @@ pk_fetches: list[tuple[str, int, str]] = []
 raw_sql: list[tuple[str, int, str]] = []
 unparsed: list[str] = []
 
+# Paths whose reads are deliberately not campus-scoped, so the audit does
+# not report them as defects:
+#
+#   modules/platform/ - the platform console reads across tenants on
+#     purpose; every such read is audited in platform_audit_events.
+#   core/tenancy/     - this package IS the scoping machinery. Its own
+#     queries are explicitly filtered on institution_id, or are the
+#     deliberately cross-tenant ones.
+EXEMPT_PREFIXES = ("modules/platform/", "core/tenancy/")
+
+# A line carrying this marker is a reviewed, deliberate exception.
+EXEMPTION_MARKER = "audit-exempt:"
+
+
+def _parent_map(tree: ast.AST) -> dict[int, ast.AST]:
+    parents: dict[int, ast.AST] = {}
+    for node in ast.walk(tree):
+        for child in ast.iter_child_nodes(node):
+            parents[id(child)] = node
+    return parents
+
+
+def _enclosing_statement(parents: dict[int, ast.AST], node: ast.AST) -> ast.AST | None:
+    """The whole expression the raw SQL fragment belongs to.
+
+    A SQLAlchemy query is a chain - ``select(...).select_from(...).where(...)``
+    - and the ``select()`` call is at the *bottom* of it. So the fragment is
+    walked up to the top of the chain, and the top of the chain is what
+    decides whether the query is scoped.
+    """
+    current = node
+    while True:
+        parent = parents.get(id(current))
+        if parent is None:
+            break
+        if isinstance(parent, ast.keyword):
+            current = parent
+            continue
+        if isinstance(parent, ast.Attribute):
+            # `select(...).select_from(...)` - the Attribute is the link
+            # between the chain and the call that uses it.
+            current = parent
+            continue
+        if isinstance(parent, ast.Call) and isinstance(parent.func, ast.Attribute):
+            current = parent
+            continue
+        break
+    return current
+
+
+def _line_has_exemption(path: pathlib.Path, node: ast.Call) -> bool:
+    """Is there a reviewed exemption marker on this statement?"""
+    try:
+        lines = path.read_text(encoding="utf-8-sig").splitlines()
+    except OSError:
+        return False
+    start = node.lineno - 1
+    end = min(node.end_lineno or node.lineno, len(lines))
+    for line in lines[start:end]:
+        if EXEMPTION_MARKER in line:
+            return True
+    return False
+
 for f in ROOT.rglob("*.py"):
     if f.parent.name == "models":
+        continue
+    rel = f.relative_to(ROOT).as_posix()
+    if any(rel.startswith(p) for p in EXEMPT_PREFIXES):
         continue
     # utf-8-sig so a file saved with a byte-order mark still parses.
     src = f.read_text(encoding="utf-8-sig")
@@ -71,13 +137,25 @@ for f in ROOT.rglob("*.py"):
         unparsed.append(f"{f.relative_to(ROOT).as_posix()} (line {exc.lineno})")
         continue
 
+    # A select() that is the statement argument of a scope_select() call is
+    # already campus-scoped. This has to be found structurally: comparing
+    # the selected columns against the scope_select arguments misses
+    # `scope_select(select(User.id, User.name), User)`, because the columns
+    # are not the model.
+    scoped_selects: set[int] = set()
     scoped_models: set[str] = set()
     for node in ast.walk(tree):
         if isinstance(node, ast.Call) and ast.unparse(node.func).endswith("scope_select"):
-            for arg in node.args:
+            for arg in node.args[:1]:
+                for child in ast.walk(arg):
+                    if isinstance(child, ast.Call) and ast.unparse(child.func) == "select":
+                        scoped_selects.add(id(child))
+            for arg in node.args[1:]:
                 scoped_models.add(ast.unparse(arg))
             for kw in node.keywords:
                 scoped_models.add(ast.unparse(kw.value))
+
+    parents = _parent_map(tree)
 
     # a primary-key fetch wrapped in guard_fetch_or_none is already tenant
     # safe - the guard returns None for a row owned by another tenant
@@ -95,6 +173,9 @@ for f in ROOT.rglob("*.py"):
         func = ast.unparse(node.func)
 
         if func == "select":
+            if id(node) in scoped_selects:
+                # Already wrapped in scope_select - the campus filter is on it.
+                continue
             for arg in node.args:
                 name = ast.unparse(arg).split(".")[0]
                 if name in tenant_owned and ast.unparse(arg) not in scoped_models:
@@ -111,6 +192,21 @@ for f in ROOT.rglob("*.py"):
 
         if func == "text":
             sql = ast.unparse(node.args[0]).lower() if node.args else ""
+            if "institution_id" in sql:
+                # The statement filters on the campus itself, so it is
+                # scoped. Raw SQL cannot be rewritten automatically, so it
+                # has to say so in the statement.
+                continue
+            # The fragment may be one piece of a statement that is scoped
+            # elsewhere - `enrollments.status = 'active'` beside
+            # `enrollments.institution_id = :campus`. Look at the whole
+            # statement before reporting.
+            statement = _enclosing_statement(parents, node)
+            if statement is not None and "institution_id" in ast.unparse(statement).lower():
+                continue
+            # An explicit, reviewed exemption on the line.
+            if _line_has_exemption(f, node):
+                continue
             for table in table_names:
                 if table.lower() in sql:
                     raw_sql.append((f.relative_to(ROOT).as_posix(), node.lineno, table))

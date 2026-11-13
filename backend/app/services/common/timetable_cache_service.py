@@ -43,11 +43,17 @@ class TimetableCacheService:
         """Pre-compute today's schedule for all rooms and sections."""
         from app.core.database import get_session_factory
         from app.core.redis import get_redis, tenant_key
+        from app.core.tenancy.context import get_required_tenant
 
         redis = await get_redis()
         if not redis:
             logger.warning("Redis unavailable, skipping timetable warming")
             return
+
+        # The cache is namespaced per campus, so the query that fills it
+        # must be too. Without this it loaded EVERY campus's timetable into
+        # every campus's cache.
+        campus_id = get_required_tenant().tenant_id
 
         today = time_mod.today()
         today_str = today.isoformat()
@@ -76,13 +82,14 @@ class TimetableCacheService:
                         r.room_number,
                         u.name as faculty_name
                     FROM timetable_slots ts
-                    JOIN courses c ON ts.course_code = c.code
-                    LEFT JOIN rooms r ON ts.room_id = r.id
-                    JOIN users u ON ts.faculty_id = u.id
+                    JOIN courses c ON ts.course_code = c.code AND c.institution_id = ts.institution_id
+                    LEFT JOIN rooms r ON ts.room_id = r.id AND r.institution_id = ts.institution_id
+                    JOIN users u ON ts.faculty_id = u.id AND u.institution_id = ts.institution_id
                     WHERE ts.day_of_week = :dow
+                      AND ts.institution_id = :campus
                     ORDER BY ts.start_time
                 """),
-                    {"dow": dow},
+                    {"dow": dow, "campus": campus_id},
                 )
 
                 rows = result.fetchall()

@@ -280,7 +280,7 @@ class ChecklistService:
     async def _items_for(session: AsyncSession, instance_id: str) -> list[dict[str, Any]]:
         rows = (
             await session.execute(
-                select(ChecklistItem)
+                scope_select(select(ChecklistItem), ChecklistItem)
                 .where(ChecklistItem.instance_id == instance_id)
                 .order_by(ChecklistItem.order)
             )
@@ -502,7 +502,7 @@ class ChecklistService:
 
         rows = (
             await session.execute(
-                select(ChecklistItem).where(ChecklistItem.instance_id == instance_id)
+                scope_select(select(ChecklistItem), ChecklistItem).where(ChecklistItem.instance_id == instance_id)
             )
         ).scalars().all()
         outstanding = [
@@ -527,7 +527,7 @@ class ChecklistService:
         """How far along is this checklist?"""
         rows = (
             await session.execute(
-                select(ChecklistItem).where(ChecklistItem.instance_id == instance_id)
+                scope_select(select(ChecklistItem), ChecklistItem).where(ChecklistItem.instance_id == instance_id)
             )
         ).scalars().all()
         total = len(rows)

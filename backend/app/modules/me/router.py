@@ -13,6 +13,7 @@ from sqlalchemy import select
 from app.core.authorization import AuthContext, authorize
 from app.core.database import get_session_factory
 from app.core.tenancy.capabilities import resolve_capabilities
+from app.core.tenancy.repository import scope_select
 
 router = APIRouter(tags=["Me"])
 
@@ -42,7 +43,7 @@ async def my_capabilities(ctx: AuthContext = Depends(authorize())):
         async with factory() as session:
             rows = (
             await session.execute(
-                select(InstitutionModule.module_code, InstitutionModule.enabled, InstitutionModule.expires_at).where(
+                scope_select(select(InstitutionModule.module_code, InstitutionModule.enabled, InstitutionModule.expires_at), InstitutionModule).where(
                     InstitutionModule.institution_id == ctx.institution_id
                 )
             )
@@ -53,7 +54,7 @@ async def my_capabilities(ctx: AuthContext = Depends(authorize())):
             r.capability: bool(r.allowed)
             for r in (
                 await session.execute(
-                    select(RoleCapability).where(RoleCapability.institution_id == ctx.institution_id, RoleCapability.persona == persona)
+                    scope_select(select(RoleCapability), RoleCapability).where(RoleCapability.institution_id == ctx.institution_id, RoleCapability.persona == persona)
                 )
             ).scalars().all()
         }

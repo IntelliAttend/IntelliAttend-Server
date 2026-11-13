@@ -7,7 +7,7 @@ from firebase_admin import auth as firebase_auth
 from sqlalchemy import select
 
 from app.core.database import get_session_factory
-from app.core.tenancy.repository import guard_fetch_or_none
+from app.core.tenancy.repository import guard_fetch_or_none, scope_select
 from app.models.department import Department
 from app.models.faculty_profile import FacultyProfile
 from app.models.user import User
@@ -26,7 +26,7 @@ class FacultyService:
         factory = get_session_factory()
         async with factory() as session:
             stmt = (
-                select(
+                scope_select(select(
                     User.id,
                     User.name,
                     User.email,
@@ -36,7 +36,7 @@ class FacultyService:
                     FacultyProfile.designation,
                     FacultyProfile.department_id,
                     Department.name.label("department_name"),
-                )
+                ), User)
                 .outerjoin(FacultyProfile, User.id == FacultyProfile.user_id)
                 .outerjoin(Department, FacultyProfile.department_id == Department.id)
                 .where(User.role == "faculty", User.is_active == True)
@@ -71,7 +71,7 @@ class FacultyService:
         factory = get_session_factory()
         async with factory() as session:
             stmt = (
-                select(
+                scope_select(select(
                     User.id,
                     User.name,
                     User.email,
@@ -82,7 +82,7 @@ class FacultyService:
                     FacultyProfile.designation,
                     FacultyProfile.department_id,
                     Department.name.label("department_name"),
-                )
+                ), User)
                 .outerjoin(FacultyProfile, User.id == FacultyProfile.user_id)
                 .outerjoin(Department, FacultyProfile.department_id == Department.id)
                 .where(User.id == faculty_id, User.role == "faculty")
@@ -110,7 +110,7 @@ class FacultyService:
         now = datetime.now(UTC)
 
         async with factory() as session:
-            existing = await session.execute(select(User).where(User.email == data["email"]))
+            existing = await session.execute(scope_select(select(User), User).where(User.email == data["email"]))
             if existing.scalar_one_or_none():
                 raise ValueError("EMAIL_EXISTS")
 
@@ -208,7 +208,7 @@ class FacultyService:
                 user.name = data["name"]
             if "email" in data:
                 existing = await session.execute(
-                    select(User).where(User.email == data["email"], User.id != faculty_id)
+                    scope_select(select(User), User).where(User.email == data["email"], User.id != faculty_id)
                 )
                 if existing.scalar_one_or_none():
                     raise ValueError("EMAIL_EXISTS")
@@ -216,7 +216,7 @@ class FacultyService:
             if "phone" in data:
                 user.phone = data["phone"]
 
-            fp_stmt = select(FacultyProfile).where(FacultyProfile.user_id == faculty_id)
+            fp_stmt = scope_select(select(FacultyProfile), FacultyProfile).where(FacultyProfile.user_id == faculty_id)
             fp = (await session.execute(fp_stmt)).scalar_one_or_none()
             if fp:
                 if "employee_id" in data:
@@ -242,7 +242,7 @@ class FacultyService:
             user.is_active = False
             user.deleted_at = datetime.now(UTC)
 
-            fp_stmt = select(FacultyProfile).where(FacultyProfile.user_id == faculty_id)
+            fp_stmt = scope_select(select(FacultyProfile), FacultyProfile).where(FacultyProfile.user_id == faculty_id)
             fp = (await session.execute(fp_stmt)).scalar_one_or_none()
             if fp:
                 fp.deleted_at = datetime.now(UTC)

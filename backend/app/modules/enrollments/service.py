@@ -3,7 +3,7 @@ import logging
 from sqlalchemy import and_, func, select
 
 from app.core.database import get_session_factory
-from app.core.tenancy.repository import guard_fetch_or_none
+from app.core.tenancy.repository import guard_fetch_or_none, scope_select
 from app.models.department import Course, Section
 from app.models.enrollment import Enrollment
 from app.models.user import User
@@ -33,7 +33,7 @@ class EnrollmentService:
         factory = get_session_factory()
         async with factory() as session:
             stmt = (
-                select(
+                scope_select(select(
                     Enrollment.id,
                     Enrollment.student_id,
                     Enrollment.course_code,
@@ -46,7 +46,7 @@ class EnrollmentService:
                     User.name.label("student_name"),
                     Course.name.label("course_name"),
                     Section.name.label("section_name"),
-                )
+                ), Enrollment)
                 .join(User, Enrollment.student_id == User.id)
                 .join(Course, Enrollment.course_code == Course.code)
                 .join(Section, Enrollment.section_id == Section.id)
@@ -114,7 +114,7 @@ class EnrollmentService:
                 raise ValueError("SECTION_NOT_FOUND")
 
             existing = await session.execute(
-                select(Enrollment).where(
+                scope_select(select(Enrollment), Enrollment).where(
                     Enrollment.student_id == student_id,
                     Enrollment.course_code == course_code,
                     Enrollment.section_id == section_id,
@@ -156,7 +156,7 @@ class EnrollmentService:
     async def update_enrollment(enrollment_id: int, data: dict) -> None:
         factory = get_session_factory()
         async with factory() as session:
-            stmt = select(Enrollment).where(Enrollment.id == enrollment_id)
+            stmt = scope_select(select(Enrollment), Enrollment).where(Enrollment.id == enrollment_id)
             result = await session.execute(stmt)
             enrollment = result.scalar_one_or_none()
             if not enrollment:
@@ -183,7 +183,7 @@ class EnrollmentService:
     async def delete_enrollment(enrollment_id: int) -> None:
         factory = get_session_factory()
         async with factory() as session:
-            stmt = select(Enrollment).where(Enrollment.id == enrollment_id)
+            stmt = scope_select(select(Enrollment), Enrollment).where(Enrollment.id == enrollment_id)
             result = await session.execute(stmt)
             enrollment = result.scalar_one_or_none()
             if not enrollment:

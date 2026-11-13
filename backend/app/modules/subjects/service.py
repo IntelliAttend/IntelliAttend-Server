@@ -4,6 +4,7 @@ from datetime import UTC
 from sqlalchemy import select
 
 from app.core.database import get_session_factory
+from app.core.tenancy.repository import scope_select
 from app.models.department import Course, Department
 from app.services.common.cache_invalidator import invalidate_all_hydration
 
@@ -16,7 +17,7 @@ class SubjectService:
         factory = get_session_factory()
         async with factory() as session:
             stmt = (
-                select(Course, Department.name.label("department_name"))
+                scope_select(select(Course, Department.name.label("department_name")), Course)
                 .outerjoin(Department, Course.department_id == Department.id)
                 .where(Course.deleted_at.is_(None))
                 .order_by(Course.code)
@@ -44,7 +45,7 @@ class SubjectService:
         factory = get_session_factory()
         async with factory() as session:
             stmt = (
-                select(Course, Department.name.label("department_name"))
+                scope_select(select(Course, Department.name.label("department_name")), Course)
                 .outerjoin(Department, Course.department_id == Department.id)
                 .where(Course.code == code, Course.deleted_at.is_(None))
             )
@@ -66,7 +67,7 @@ class SubjectService:
     async def update_subject(code: str, data: dict) -> None:
         factory = get_session_factory()
         async with factory() as session:
-            stmt = select(Course).where(Course.code == code, Course.deleted_at.is_(None))
+            stmt = scope_select(select(Course), Course).where(Course.code == code, Course.deleted_at.is_(None))
             result = await session.execute(stmt)
             course = result.scalar_one_or_none()
             if not course:
@@ -96,7 +97,7 @@ class SubjectService:
 
         factory = get_session_factory()
         async with factory() as session:
-            stmt = select(Course).where(Course.code == code, Course.deleted_at.is_(None))
+            stmt = scope_select(select(Course), Course).where(Course.code == code, Course.deleted_at.is_(None))
             result = await session.execute(stmt)
             course = result.scalar_one_or_none()
             if not course:

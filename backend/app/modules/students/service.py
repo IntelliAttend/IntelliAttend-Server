@@ -4,7 +4,7 @@ from datetime import UTC
 from sqlalchemy import func, select
 
 from app.core.database import get_session_factory
-from app.core.tenancy.repository import guard_fetch_or_none
+from app.core.tenancy.repository import guard_fetch_or_none, scope_select
 from app.models.attendance_session import AttendanceSummary
 from app.models.department import Department, Section
 from app.models.enrollment import Enrollment
@@ -26,7 +26,7 @@ class StudentService:
         factory = get_session_factory()
         async with factory() as session:
             stmt = (
-                select(
+                scope_select(select(
                     User.id.label("student_id"),
                     User.name,
                     User.email,
@@ -37,7 +37,7 @@ class StudentService:
                     StudentProfile.year,
                     Department.name.label("department_name"),
                     Section.name.label("section_name"),
-                )
+                ), User)
                 .join(StudentProfile, User.id == StudentProfile.user_id, isouter=True)
                 .join(Department, StudentProfile.department_id == Department.id, isouter=True)
                 .join(Section, StudentProfile.section_id == Section.id, isouter=True)
@@ -72,7 +72,7 @@ class StudentService:
         factory = get_session_factory()
         async with factory() as session:
             stmt = (
-                select(
+                scope_select(select(
                     User.id.label("student_id"),
                     User.name,
                     User.email,
@@ -105,7 +105,7 @@ class StudentService:
                     StudentProfile.backlogs_count,
                     Department.name.label("department_name"),
                     Section.name.label("section_name"),
-                )
+                ), User)
                 .join(StudentProfile, User.id == StudentProfile.user_id, isouter=True)
                 .join(Department, StudentProfile.department_id == Department.id, isouter=True)
                 .join(Section, StudentProfile.section_id == Section.id, isouter=True)
@@ -119,13 +119,13 @@ class StudentService:
             if not row:
                 return None
 
-            enroll_stmt = select(
+            enroll_stmt = scope_select(select(
                 Enrollment.course_code,
                 Enrollment.section_id,
                 Enrollment.academic_year,
                 Enrollment.semester,
                 Enrollment.status,
-            ).where(Enrollment.student_id == student_id, Enrollment.status == "active")
+            ), Enrollment).where(Enrollment.student_id == student_id, Enrollment.status == "active")
             enrollments = (await session.execute(enroll_stmt)).all()
 
             avg_stmt = select(func.avg(AttendanceSummary.attendance_percentage)).where(
@@ -256,7 +256,7 @@ class StudentService:
             if "phone" in data:
                 user.phone = data["phone"]
 
-            sp_stmt = select(StudentProfile).where(StudentProfile.user_id == student_id)
+            sp_stmt = scope_select(select(StudentProfile), StudentProfile).where(StudentProfile.user_id == student_id)
             sp = (await session.execute(sp_stmt)).scalar_one_or_none()
 
             if sp:
@@ -315,7 +315,7 @@ class StudentService:
 
             # Soft delete by marking inactive and recording deleted_at
             user.is_active = False
-            sp_stmt = select(StudentProfile).where(StudentProfile.user_id == student_id)
+            sp_stmt = scope_select(select(StudentProfile), StudentProfile).where(StudentProfile.user_id == student_id)
             sp = (await session.execute(sp_stmt)).scalar_one_or_none()
             if sp:
                 from datetime import datetime, timezone
@@ -331,7 +331,7 @@ class StudentService:
         async with factory() as session:
             from app.models.department import Device
 
-            stmt = select(Device).where(Device.user_id == student_id, Device.status == "active")
+            stmt = scope_select(select(Device), Device).where(Device.user_id == student_id, Device.status == "active")
             devices = (await session.execute(stmt)).scalars().all()
             for d in devices:
                 d.status = "inactive"

@@ -6,6 +6,7 @@ import logging
 
 from sqlalchemy import select
 
+from app.core.tenancy.repository import scope_select
 from app.models.department import Device
 from app.repositories.base_repository import BaseRepository
 
@@ -21,7 +22,7 @@ class DeviceRepository(BaseRepository[Device]):
         """Find a device by user ID and hardware device ID."""
         async with self.session_factory() as session:
             stmt = (
-                select(Device)
+                scope_select(select(Device), Device)
                 .where(Device.user_id == user_id)
                 .where(Device.device_fingerprint == device_id)
                 .where(Device.deleted_at.is_(None))
@@ -34,7 +35,7 @@ class DeviceRepository(BaseRepository[Device]):
         """Find a device by user ID and fingerprint hash."""
         async with self.session_factory() as session:
             stmt = (
-                select(Device)
+                scope_select(select(Device), Device)
                 .where(Device.user_id == user_id)
                 .where(Device.device_fingerprint == fingerprint)
                 .where(Device.deleted_at.is_(None))
@@ -47,7 +48,7 @@ class DeviceRepository(BaseRepository[Device]):
         """Get the user's single active registered device."""
         async with self.session_factory() as session:
             stmt = (
-                select(Device)
+                scope_select(select(Device), Device)
                 .where(Device.user_id == user_id)
                 .where(Device.status == "active")
                 .where(Device.deleted_at.is_(None))

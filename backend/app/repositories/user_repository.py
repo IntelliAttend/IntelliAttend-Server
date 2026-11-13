@@ -7,7 +7,7 @@ from typing import Any, cast
 
 from sqlalchemy import or_, select
 
-from app.core.tenancy.repository import guard_fetch_or_none
+from app.core.tenancy.repository import guard_fetch_or_none, scope_select
 from app.models.department import Section
 from app.models.student_profile import StudentProfile
 from app.models.user import User
@@ -30,7 +30,7 @@ class UserRepository(BaseRepository[User]):
         async with self.session_factory() as session:
             from sqlalchemy import func
 
-            stmt = select(User).where(func.lower(User.email) == email.strip().lower()).limit(1)
+            stmt = scope_select(select(User), User).where(func.lower(User.email) == email.strip().lower()).limit(1)
             result = await session.execute(stmt)
             return cast(User | None, result.scalar_one_or_none())
 
@@ -40,7 +40,7 @@ class UserRepository(BaseRepository[User]):
             from sqlalchemy import func
 
             stmt = (
-                select(User)
+                scope_select(select(User), User)
                 .join(StudentProfile, User.id == StudentProfile.user_id)
                 .where(func.upper(StudentProfile.roll_number) == roll_number.strip().upper())
                 .limit(1)
@@ -132,7 +132,7 @@ class StudentRepository(BaseRepository[StudentProfile]):
         async with self.session_factory() as session:
             from sqlalchemy import select
 
-            stmt = select(StudentProfile).where(
+            stmt = scope_select(select(StudentProfile), StudentProfile).where(
                 StudentProfile.roll_number == roll_number.strip().upper()
             )
             result = await session.execute(stmt)

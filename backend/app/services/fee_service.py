@@ -448,7 +448,7 @@ class FeeService:
         template_lines = list(
             (
                 await session.execute(
-                    select(FeeStructureLine).where(
+                    scope_select(select(FeeStructureLine), FeeStructureLine).where(
                         FeeStructureLine.structure_id == structure.id
                     )
                 )

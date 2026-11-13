@@ -37,7 +37,13 @@ MODELS = APP / "models"
 
 # The platform console reads across tenants on purpose. Every such read is
 # audited in platform_audit_events, and the module applies its own filters.
-EXCLUDED_PREFIXES = ("modules/platform/",)
+EXCLUDED_PREFIXES = (
+    "modules/platform/",
+    # This package IS the scoping machinery. It imports the repository,
+    # so importing the repository back into it is circular; and its own
+    # queries are explicitly filtered (or deliberately cross-tenant).
+    "core/tenancy/",
+)
 
 # A file can opt out with this marker on a line of its own.
 EXEMPT_MARKER = "# scope-exempt:"

@@ -6,6 +6,7 @@ import json
 import logging
 from datetime import UTC, datetime, timedelta
 from datetime import time as dt_time
+from typing import Any
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, status
 from pydantic import BaseModel
@@ -89,15 +90,23 @@ async def _is_slot_current(slot_id, grace_minutes: int = _SLOT_END_GRACE_MINUTES
         from sqlalchemy import text
 
         from app.core.database import get_session_factory
+        from app.core.tenancy.context import get_tenant_context
+
+        # `timetable_slots.id` comes from one shared sequence, so the id
+        # is unique across every campus. The campus filter is still added
+        # when a campus is on the stack - but it is not required, because
+        # this check runs on paths (websocket, session creation) that have
+        # no campus yet, and it fails open by design.
+        ctx = get_tenant_context()
+        sql = "SELECT day_of_week, start_time, end_time FROM timetable_slots WHERE id = :id"
+        params: dict[str, Any] = {"id": int(slot_id)}
+        if ctx is not None and ctx.tenant_id:
+            sql += " AND institution_id = :campus"
+            params["campus"] = ctx.tenant_id
 
         factory = get_session_factory()
         async with factory() as session:
-            result = await session.execute(
-                text(
-                    "SELECT day_of_week, start_time, end_time FROM timetable_slots WHERE id = :id"
-                ),
-                {"id": int(slot_id)},
-            )
+            result = await session.execute(text(sql), params)
             row = result.fetchone()
 
         if not row:

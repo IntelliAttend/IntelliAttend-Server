@@ -5,6 +5,7 @@ from datetime import UTC, datetime, timedelta
 from sqlalchemy import case, func, select
 
 from app.core.authorization import AuthContext
+from app.core.tenancy.repository import scope_select
 from app.models.attendance_session import AttendanceRecord, AttendanceSession
 from app.models.department import Department
 from app.models.faculty_allocation import FacultyAllocation
@@ -111,7 +112,7 @@ class PrincipalService:
 
             # Sections
             sections = await session.execute(
-                select(FacultyAllocation.section_id)
+                scope_select(select(FacultyAllocation.section_id), FacultyAllocation)
                 .where(FacultyAllocation.is_active == True)  # noqa: E712
                 .distinct()
             )
@@ -137,7 +138,7 @@ class PrincipalService:
             cutoff = datetime.now(UTC) - timedelta(days=days)
 
             session_ids_q = (
-                select(AttendanceSession.id).where(
+                scope_select(select(AttendanceSession.id), AttendanceSession).where(
                     AttendanceSession.institution_id == inst_id,
                     AttendanceSession.created_at >= cutoff,
                 )
@@ -169,7 +170,7 @@ class PrincipalService:
             inst_id = ctx.institution_id or ""
 
             depts = await session.execute(
-                select(Department).where(Department.institution_id == inst_id)
+                scope_select(select(Department), Department).where(Department.institution_id == inst_id)
             )
             dept_list = depts.scalars().all()
 
@@ -218,7 +219,7 @@ class PrincipalService:
         factory = _factory()
         async with factory() as session:
             result = await session.execute(
-                select(StudentProfile, User, Department)
+                scope_select(select(StudentProfile, User, Department), StudentProfile)
                 .join(User, User.id == StudentProfile.user_id)
                 .outerjoin(Department, Department.id == StudentProfile.department_id)
                 .where(User.institution_id == (ctx.institution_id or ""))
@@ -248,7 +249,7 @@ class PrincipalService:
         factory = _factory()
         async with factory() as session:
             result = await session.execute(
-                select(FacultyProfile, User, Department)
+                scope_select(select(FacultyProfile, User, Department), FacultyProfile)
                 .join(User, User.id == FacultyProfile.user_id)
                 .outerjoin(Department, Department.id == FacultyProfile.department_id)
                 .where(User.institution_id == (ctx.institution_id or ""))
@@ -276,7 +277,7 @@ class PrincipalService:
         factory = _factory()
         async with factory() as session:
             result = await session.execute(
-                select(AttendanceSession)
+                scope_select(select(AttendanceSession), AttendanceSession)
                 .where(AttendanceSession.institution_id == (ctx.institution_id or ""))
                 .order_by(AttendanceSession.created_at.desc())
                 .limit(limit)
@@ -289,7 +290,7 @@ class PrincipalService:
         factory = _factory()
         async with factory() as session:
             result = await session.execute(
-                select(AttendanceSession)
+                scope_select(select(AttendanceSession), AttendanceSession)
                 .where(
                     AttendanceSession.institution_id == (ctx.institution_id or ""),
                     AttendanceSession.status.in_(["active", "igniting"]),
@@ -358,7 +359,7 @@ async def _inst_avg_attendance(session, inst_id: str, days: int = 30) -> float:
 
 async def _inst_defaulters_count(session, inst_id: str) -> int:
     subq = (
-        select(
+        scope_select(select(
             AttendanceRecord.student_id,
             func.avg(
                 case(
@@ -366,7 +367,7 @@ async def _inst_defaulters_count(session, inst_id: str) -> int:
                     else_=0.0,
                 )
             ).label("pct"),
-        )
+        ), AttendanceRecord)
         .join(AttendanceSession, AttendanceSession.id == AttendanceRecord.session_id)
         .where(AttendanceSession.institution_id == inst_id)
         .group_by(AttendanceRecord.student_id)
@@ -403,7 +404,7 @@ async def _dept_avg_att(session, dept_id: str) -> float:
 
 async def _dept_defaulter_count(session, dept_id: str) -> int:
     subq = (
-        select(
+        scope_select(select(
             AttendanceRecord.student_id,
             func.avg(
                 case(
@@ -411,7 +412,7 @@ async def _dept_defaulter_count(session, dept_id: str) -> int:
                     else_=0.0,
                 )
             ).label("pct"),
-        )
+        ), AttendanceRecord)
         .join(AttendanceSession, AttendanceSession.id == AttendanceRecord.session_id)
         .join(StudentProfile, StudentProfile.user_id == AttendanceRecord.student_id)
         .where(StudentProfile.department_id == dept_id)

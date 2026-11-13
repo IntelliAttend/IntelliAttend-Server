@@ -9,6 +9,7 @@ from sqlalchemy import select, tuple_
 
 from app.core import redis as redis_core
 from app.core import time as time_mod
+from app.core.tenancy.repository import scope_select
 from app.models.board_profile import BoardProfile
 from app.models.department import Course, Room, Section
 from app.models.enrollment import Enrollment, TimetableSlot
@@ -192,7 +193,7 @@ class BoardHydrationService:
     async def _get_profile(board_user_id: str, room_id: str) -> dict[str, Any]:
         async with get_session()() as session:
             stmt = (
-                select(User, BoardProfile, Room, Institution)
+                scope_select(select(User, BoardProfile, Room, Institution), User)
                 .outerjoin(BoardProfile, User.id == BoardProfile.user_id)
                 .outerjoin(Room, BoardProfile.room_id == Room.id)
                 .outerjoin(Institution, User.institution_id == Institution.id)
@@ -286,7 +287,7 @@ class BoardHydrationService:
 
         async with get_session()() as session:
             stmt = (
-                select(
+                scope_select(select(
                     TimetableSlot,
                     Course.name.label("course_name"),
                     Section.name.label("section_name"),
@@ -294,7 +295,7 @@ class BoardHydrationService:
                     Section.semester,
                     User.name.label("faculty_name"),
                     Room.room_number,
-                )
+                ), TimetableSlot)
                 .join(Course, TimetableSlot.course_code == Course.code)
                 .join(Section, TimetableSlot.section_id == Section.id)
                 .outerjoin(User, TimetableSlot.faculty_id == User.id)
@@ -585,12 +586,12 @@ class BoardHydrationService:
 
             # Fetch section metadata for all sections in the schedule
             section_ids = {sid for sid, _ in pairs_list}
-            sec_stmt = select(
+            sec_stmt = scope_select(select(
                 Section.id,
                 Section.name,
                 Section.academic_year,
                 Section.semester,
-            ).where(Section.id.in_(section_ids))
+            ), Section).where(Section.id.in_(section_ids))
             sec_result = await session.execute(sec_stmt)
             for sec_row in sec_result.all():
                 sid, name, year, sem = sec_row
@@ -603,7 +604,7 @@ class BoardHydrationService:
                 }
 
             stmt = (
-                select(
+                scope_select(select(
                     User.id.label("student_id"),
                     User.name,
                     StudentProfile.roll_number,
@@ -611,7 +612,7 @@ class BoardHydrationService:
                     Enrollment.course_code,
                     Section.name.label("section_name"),
                     Section.academic_year,
-                )
+                ), User)
                 .join(Enrollment, User.id == Enrollment.student_id)
                 .join(StudentProfile, User.id == StudentProfile.user_id)
                 .join(Section, StudentProfile.section_id == Section.id)

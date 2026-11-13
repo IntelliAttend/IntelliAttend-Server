@@ -37,6 +37,7 @@ from sqlalchemy import Select, select
 from app.core.constants import UserRole
 from app.core.rbac.permissions import Permission
 from app.core.rbac.policies import ROLE_PERMISSIONS
+from app.core.tenancy.repository import scope_select
 
 logger = logging.getLogger(__name__)
 
@@ -458,7 +459,7 @@ async def _build_auth_context(user: Any, decoded: dict) -> AuthContext:
             from app.models.student_profile import StudentProfile
 
             result = await session.execute(
-                select(StudentProfile).where(StudentProfile.user_id == user.id)
+                scope_select(select(StudentProfile), StudentProfile).where(StudentProfile.user_id == user.id)
             )
             sp = result.scalar_one_or_none()
             if sp:
@@ -474,14 +475,14 @@ async def _build_auth_context(user: Any, decoded: dict) -> AuthContext:
             from app.models.faculty_profile import FacultyProfile
 
             result = await session.execute(
-                select(FacultyProfile).where(FacultyProfile.user_id == user.id)
+                scope_select(select(FacultyProfile), FacultyProfile).where(FacultyProfile.user_id == user.id)
             )
             fp = result.scalar_one_or_none()
             if fp and fp.department_id:
                 ctx.department_id = fp.department_id
 
             result = await session.execute(
-                select(FacultyAllocation.section_id).where(FacultyAllocation.faculty_id == user.id)
+                scope_select(select(FacultyAllocation.section_id), FacultyAllocation).where(FacultyAllocation.faculty_id == user.id)
             )
             ctx.assigned_class_ids = [row[0] for row in result.all()]
 
@@ -492,7 +493,7 @@ async def _build_auth_context(user: Any, decoded: dict) -> AuthContext:
             from app.models.board_profile import BoardProfile
 
             result = await session.execute(
-                select(BoardProfile).where(BoardProfile.user_id == user.id)
+                scope_select(select(BoardProfile), BoardProfile).where(BoardProfile.user_id == user.id)
             )
             bp = result.scalar_one_or_none()
             if bp and bp.room_id:

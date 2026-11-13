@@ -12,7 +12,7 @@ from sqlalchemy import case, func, or_, select
 
 from app.core.authorization import AuthContext, authorize
 from app.core.database import get_session_factory
-from app.core.tenancy.repository import guard_fetch_or_none
+from app.core.tenancy.repository import guard_fetch_or_none, scope_select
 from app.models.attendance_session import AttendanceRecord, AttendanceSession
 from app.models.department import Section
 from app.models.enrollment import Enrollment
@@ -61,7 +61,7 @@ async def get_daily_summary(
         # Get students per section based on filter
         student_sets: dict[str, set[str]] = {}
         stmt = (
-            select(Enrollment.section_id, Enrollment.student_id)
+            scope_select(select(Enrollment.section_id, Enrollment.student_id), Enrollment)
             .where(Enrollment.status.in_(enrollment_status))
             .distinct()
         )
@@ -75,7 +75,7 @@ async def get_daily_summary(
         # dropped just because the session wasn't formally ended.
         # Convert user-selected local date to UTC boundaries for accurate matching.
         utc_start, utc_end = local_date_to_utc_range(d)
-        session_stmt = select(AttendanceSession).where(
+        session_stmt = scope_select(select(AttendanceSession), AttendanceSession).where(
             AttendanceSession.started_at >= utc_start,
             AttendanceSession.started_at < utc_end,
             or_(
@@ -118,9 +118,9 @@ async def get_daily_summary(
         # Get all records for these sessions
         session_ids = [s.id for s in all_sessions]
         records_stmt = (
-            select(
+            scope_select(select(
                 AttendanceRecord.student_id, AttendanceRecord.status, AttendanceSession.section_id
-            )
+            ), AttendanceRecord)
             .join(AttendanceSession, AttendanceRecord.session_id == AttendanceSession.id)
             .where(AttendanceRecord.session_id.in_(session_ids))
         )
@@ -198,7 +198,7 @@ async def get_student_details(
 
         # Get students
         student_stmt = (
-            select(User, StudentProfile)
+            scope_select(select(User, StudentProfile), User)
             .join(StudentProfile, User.id == StudentProfile.user_id)
             .join(Enrollment, Enrollment.student_id == User.id)
             .where(
@@ -225,7 +225,7 @@ async def get_student_details(
         utc_range_start, _ = local_date_to_utc_range(start)
         _, utc_range_end = local_date_to_utc_range(end + timedelta(days=1))
         session_stmt = (
-            select(AttendanceSession)
+            scope_select(select(AttendanceSession), AttendanceSession)
             .where(
                 AttendanceSession.section_id == section_id,
                 AttendanceSession.started_at >= utc_range_start,
@@ -244,7 +244,7 @@ async def get_student_details(
         session_ids = [s.id for s in all_sessions]
         record_map: dict[str, dict[str, str]] = {}  # student_id -> {local_date_str: status}
         if session_ids:
-            record_stmt = select(AttendanceRecord).where(
+            record_stmt = scope_select(select(AttendanceRecord), AttendanceRecord).where(
                 AttendanceRecord.session_id.in_(session_ids)
             )
             records_result = await session.execute(record_stmt)

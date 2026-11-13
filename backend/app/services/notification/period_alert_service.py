@@ -11,6 +11,7 @@ from sqlalchemy import select
 
 from app.core.database import get_session_factory
 from app.core.redis import tenant_key
+from app.core.tenancy.repository import scope_select
 from app.models.attendance_session import AttendanceSession
 from app.models.enrollment import TimetableOverride, TimetableSlot
 from app.models.faculty_period_alert import FacultyPeriodAlert
@@ -114,7 +115,7 @@ class PeriodAlertService:
 
         factory = get_session_factory()
         async with factory() as session:
-            stmt = select(TimetableSlot).where(
+            stmt = scope_select(select(TimetableSlot), TimetableSlot).where(
                 TimetableSlot.day_of_week == day_of_week,
                 TimetableSlot.institution_id == institution_id,
             )
@@ -181,7 +182,7 @@ class PeriodAlertService:
 
         factory = get_session_factory()
         async with factory() as session:
-            stmt = select(TimetableSlot).where(
+            stmt = scope_select(select(TimetableSlot), TimetableSlot).where(
                 TimetableSlot.day_of_week == day_of_week,
                 TimetableSlot.institution_id == institution_id,
             )
@@ -208,7 +209,7 @@ class PeriodAlertService:
 
             # Check if any session exists for this slot
             async with factory() as db_session:
-                session_stmt = select(AttendanceSession).where(
+                session_stmt = scope_select(select(AttendanceSession), AttendanceSession).where(
                     AttendanceSession.slot_id == slot.id,
                     AttendanceSession.status.in_(["igniting", "active", "closed"]),
                 )
@@ -285,7 +286,7 @@ class PeriodAlertService:
             factory = get_session_factory()
             async with factory() as session:
                 result = await session.execute(
-                    select(User.institution_id).where(User.id == faculty_id)
+                    scope_select(select(User.institution_id), User).where(User.id == faculty_id)
                 )
                 inst = result.scalar_one_or_none()
                 return inst or ""
@@ -309,7 +310,7 @@ class PeriodAlertService:
     async def _fetch_today_overrides(today: date) -> dict[int, str]:
         factory = get_session_factory()
         async with factory() as session:
-            stmt = select(TimetableOverride).where(TimetableOverride.date == today)
+            stmt = scope_select(select(TimetableOverride), TimetableOverride).where(TimetableOverride.date == today)
             result = await session.execute(stmt)
             rows = result.scalars().all()
             return {row.slot_id: row.faculty_id for row in rows}
@@ -321,7 +322,7 @@ class PeriodAlertService:
         try:
             factory = get_session_factory()
             async with factory() as session:
-                stmt = select(User.id).where(
+                stmt = scope_select(select(User.id), User).where(
                     User.institution_id == institution_id,
                     User.role.in_(["admin", "super_admin"]),
                     User.is_active.is_(True),
@@ -345,7 +346,7 @@ class PeriodAlertService:
         try:
             factory = get_session_factory()
             async with factory() as session:
-                stmt = select(DeviceToken).where(
+                stmt = scope_select(select(DeviceToken), DeviceToken).where(
                     DeviceToken.user_id == user_id,
                     DeviceToken.active.is_(True),
                 )
@@ -446,14 +447,14 @@ class PeriodAlertService:
                 from app.models.department import Course
 
                 stmt = (
-                    select(
+                    scope_select(select(
                         TimetableSlot.course_code,
                         TimetableSlot.section_id,
                         TimetableSlot.room_id,
                         TimetableSlot.start_time,
                         TimetableSlot.end_time,
                         Course.name.label("course_name"),
-                    )
+                    ), TimetableSlot)
                     .join(Course, TimetableSlot.course_code == Course.code)
                     .where(TimetableSlot.id == slot_id)
                 )

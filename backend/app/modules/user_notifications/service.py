@@ -3,6 +3,7 @@ import logging
 from sqlalchemy import select
 
 from app.core.database import get_session_factory
+from app.core.tenancy.repository import scope_select
 from app.models.user import User
 from app.schemas.notification_schema import NotificationCreateRequest
 from app.services.notification.notification_fanout_service import NotificationFanoutService
@@ -24,14 +25,14 @@ class UserNotificationService:
     ) -> tuple[bool, str]:
         factory = get_session_factory()
         async with factory() as session:
-            admin_stmt = select(User.institution_id).where(User.id == admin_uid)
+            admin_stmt = scope_select(select(User.institution_id), User).where(User.id == admin_uid)
             admin_result = await session.execute(admin_stmt)
             institution_id = admin_result.scalar()
 
             if not institution_id:
                 return False, "Admin user not found"
 
-            stmt = select(User).where(
+            stmt = scope_select(select(User), User).where(
                 User.id == user_id,
                 User.institution_id == institution_id,
                 User.is_active.is_(True),
@@ -40,7 +41,7 @@ class UserNotificationService:
             user = result.scalar_one_or_none()
 
             if not user and "@" in user_id:
-                stmt = select(User).where(
+                stmt = scope_select(select(User), User).where(
                     User.email == user_id,
                     User.institution_id == institution_id,
                     User.is_active.is_(True),

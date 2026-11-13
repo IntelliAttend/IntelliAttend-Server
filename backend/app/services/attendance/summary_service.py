@@ -12,6 +12,7 @@ from sqlalchemy import func, select
 
 from app.core.constants import SessionStatus
 from app.core.database import get_session_factory
+from app.core.tenancy.repository import scope_select
 from app.models.attendance_session import AttendanceRecord, AttendanceSession, AttendanceSummary
 from app.models.enrollment import Enrollment
 
@@ -52,7 +53,7 @@ class AttendanceSummaryService:
             factory = get_session_factory()
             async with factory() as db:
                 enrollment_result = await db.execute(
-                    select(Enrollment)
+                    scope_select(select(Enrollment), Enrollment)
                     .where(
                         Enrollment.section_id == section_id,
                         Enrollment.course_code == course_code,
@@ -78,7 +79,7 @@ class AttendanceSummaryService:
         async with factory() as db:
             # 1. Get all active enrollments for this course+section in this semester
             enrollments_result = await db.execute(
-                select(Enrollment.student_id).where(
+                scope_select(select(Enrollment.student_id), Enrollment).where(
                     Enrollment.section_id == section_id,
                     Enrollment.course_code == course_code,
                     Enrollment.academic_year == academic_year,
@@ -94,7 +95,7 @@ class AttendanceSummaryService:
             # 2. Get all session IDs for this course+section in this semester
             #    NOTE: statuses are stored UPPERCASE (SessionStatus.CLOSED)
             sessions_result = await db.execute(
-                select(AttendanceSession.id).where(
+                scope_select(select(AttendanceSession.id), AttendanceSession).where(
                     AttendanceSession.course_code == course_code,
                     AttendanceSession.section_id == section_id,
                     AttendanceSession.academic_year == academic_year,
@@ -126,7 +127,7 @@ class AttendanceSummaryService:
 
                 # Upsert attendance_summary
                 existing_result = await db.execute(
-                    select(AttendanceSummary).where(
+                    scope_select(select(AttendanceSummary), AttendanceSummary).where(
                         AttendanceSummary.student_id == student_id,
                         AttendanceSummary.course_code == course_code,
                         AttendanceSummary.section_id == section_id,

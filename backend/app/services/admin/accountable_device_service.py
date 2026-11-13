@@ -6,7 +6,7 @@ from sqlalchemy import select
 
 from app.core.database import get_session_factory
 from app.core.security import create_access_token, decode_token
-from app.core.tenancy.repository import guard_fetch_or_none
+from app.core.tenancy.repository import guard_fetch_or_none, scope_select
 from app.models.board_profile import BoardProfile
 from app.models.user import User
 from app.schemas.device_schema import (
@@ -27,7 +27,7 @@ class AccountableDeviceService:
         has_hardware = False
 
         async with get_session_factory()() as session:
-            user_stmt = select(User).where(User.id == board_id).limit(1)
+            user_stmt = scope_select(select(User), User, allow_no_campus=True).where(User.id == board_id).limit(1)
             user_result = await session.execute(user_stmt)
             user = user_result.scalar_one_or_none()
             if user and (
@@ -41,7 +41,7 @@ class AccountableDeviceService:
                     },
                 )
 
-            stmt = select(BoardProfile).where(BoardProfile.user_id == board_id).limit(1)
+            stmt = scope_select(select(BoardProfile), BoardProfile, allow_no_campus=True).where(BoardProfile.user_id == board_id).limit(1)
             result = await session.execute(stmt)
             bp = result.scalar_one_or_none()
             if bp and bp.status == "active":
@@ -124,7 +124,7 @@ class AccountableDeviceService:
             raise HTTPException(status_code=401, detail="Verification token expired or invalid")
 
         async with get_session_factory()() as session:
-            user_stmt = select(User).where(User.id == board_id).limit(1)
+            user_stmt = scope_select(select(User), User, allow_no_campus=True).where(User.id == board_id).limit(1)
             user_result = await session.execute(user_stmt)
             user = user_result.scalar_one_or_none()
             if not user:
@@ -135,7 +135,7 @@ class AccountableDeviceService:
                     detail="Board disabled or deleted — cannot re-register.",
                 )
 
-            bp_stmt = select(BoardProfile).where(BoardProfile.user_id == board_id).limit(1)
+            bp_stmt = scope_select(select(BoardProfile), BoardProfile, allow_no_campus=True).where(BoardProfile.user_id == board_id).limit(1)
             bp_result = await session.execute(bp_stmt)
             bp = bp_result.scalar_one_or_none()
 
@@ -286,7 +286,7 @@ class AccountableDeviceService:
         # valid, so ANY cache mismatch falls through to the authoritative DB path.
         if hardware_id_expected and hardware_id_expected == heartbeat.hardware_id:
             async with get_session_factory()() as session:
-                stmt = select(BoardProfile).where(BoardProfile.user_id == board_id).limit(1)
+                stmt = scope_select(select(BoardProfile), BoardProfile, allow_no_campus=True).where(BoardProfile.user_id == board_id).limit(1)
                 result = await session.execute(stmt)
                 bp = result.scalar_one_or_none()
                 if bp:
@@ -303,7 +303,7 @@ class AccountableDeviceService:
             return {"status": "ok", "server_time": datetime.utcnow()}
 
         async with get_session_factory()() as session:
-            stmt = select(BoardProfile).where(BoardProfile.user_id == board_id).limit(1)
+            stmt = scope_select(select(BoardProfile), BoardProfile, allow_no_campus=True).where(BoardProfile.user_id == board_id).limit(1)
             result = await session.execute(stmt)
             bp = result.scalar_one_or_none()
             if not bp:

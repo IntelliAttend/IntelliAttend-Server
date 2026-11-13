@@ -15,6 +15,8 @@ import logging
 from datetime import datetime, time
 from typing import Any
 
+from app.core.tenancy.repository import scope_select
+
 logger = logging.getLogger(__name__)
 
 REDIS_SLOT_DEF_KEY = "slot_definitions:{institution_id}"
@@ -100,7 +102,7 @@ class SlotDefinitionService:
             factory = get_session_factory()
             async with factory() as session:
                 stmt = (
-                    select(SlotDefinition)
+                    scope_select(select(SlotDefinition), SlotDefinition)
                     .where(SlotDefinition.institution_id == inst)
                     .order_by(SlotDefinition.sort_order)
                 )
@@ -193,7 +195,7 @@ class SlotDefinitionService:
         async with factory() as session:
             # Fetch existing definitions
             stmt = (
-                select(SlotDefinition)
+                scope_select(select(SlotDefinition), SlotDefinition)
                 .where(SlotDefinition.institution_id == institution_id)
                 .order_by(SlotDefinition.sort_order)
             )

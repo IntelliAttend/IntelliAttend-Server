@@ -16,8 +16,25 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
+from app.core.tenancy.context import (
+    TenantContext,
+    clear_tenant_context,
+    set_tenant_context,
+)
 from app.services.board_runtime import BoardRuntime
 from main import MetricsAuthMiddleware
+
+
+@pytest.fixture(autouse=True)
+def _campus_on_the_stack():
+    """Board administration is a request-path operation.
+
+    The service refuses to query a tenant table without a campus on the
+    stack - fail closed - so the test reproduces the request it simulates.
+    """
+    set_tenant_context(TenantContext(tenant_id="campus_a", role="admin"))
+    yield
+    clear_tenant_context()
 
 
 def _run(coro):
@@ -86,7 +103,10 @@ class TestDeleteBoardGuardrail:
         user = MagicMock()
         user.role = "board"
         user.firebase_uid = "fb-uid-1"
+        # The board belongs to a campus, and the tenant guard checks it.
+        user.institution_id = "campus_a"
         bp = MagicMock()
+        bp.institution_id = "campus_a"
         result = MagicMock()
         result.scalar_one_or_none.return_value = bp
         session = AsyncMock()

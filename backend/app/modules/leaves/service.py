@@ -6,6 +6,7 @@ from typing import Any
 from sqlalchemy import func, select
 
 from app.core.database import get_session_factory
+from app.core.tenancy.repository import scope_select
 from app.models.leave_request import LeaveRequest
 from app.models.user import User
 
@@ -38,7 +39,7 @@ class LeaveService:
         names: dict[str, str] = {}
         if user_ids:
             rows = (
-                await session.execute(select(User.id, User.name).where(User.id.in_(user_ids)))
+                await session.execute(scope_select(select(User.id, User.name), User).where(User.id.in_(user_ids)))
             ).all()
             names = dict(rows)
 
@@ -111,7 +112,7 @@ class LeaveService:
             rows = (
                 (
                     await session.execute(
-                        select(LeaveRequest)
+                        scope_select(select(LeaveRequest), LeaveRequest)
                         .where(LeaveRequest.faculty_id == faculty_id)
                         .order_by(LeaveRequest.created_at.desc())
                     )
@@ -130,7 +131,7 @@ class LeaveService:
         factory = get_session_factory()
         async with factory() as session:
             req = (
-                await session.execute(select(LeaveRequest).where(LeaveRequest.id == request_id))
+                await session.execute(scope_select(select(LeaveRequest), LeaveRequest).where(LeaveRequest.id == request_id))
             ).scalar_one_or_none()
             if not req or req.faculty_id != faculty_id:
                 raise LookupError("Leave request not found")
@@ -179,7 +180,7 @@ class LeaveService:
             rows = (
                 (
                     await session.execute(
-                        select(LeaveRequest)
+                        scope_select(select(LeaveRequest), LeaveRequest)
                         .where(
                             LeaveRequest.faculty_id == user_id,
                             LeaveRequest.applicant_type == "student",
@@ -201,7 +202,7 @@ class LeaveService:
         factory = get_session_factory()
         async with factory() as session:
             req = (
-                await session.execute(select(LeaveRequest).where(LeaveRequest.id == request_id))
+                await session.execute(scope_select(select(LeaveRequest), LeaveRequest).where(LeaveRequest.id == request_id))
             ).scalar_one_or_none()
             if not req or req.faculty_id != user_id:
                 raise LookupError("Leave request not found")
@@ -218,7 +219,7 @@ class LeaveService:
         quotas = STUDENT_LEAVE_QUOTAS if student else LEAVE_QUOTAS
         year_start = date(datetime.now(UTC).year, 1, 1)
         stmt = (
-            select(LeaveRequest.leave_type, func.coalesce(func.sum(LeaveRequest.days), 0))
+            scope_select(select(LeaveRequest.leave_type, func.coalesce(func.sum(LeaveRequest.days), 0)), LeaveRequest)
             .where(
                 LeaveRequest.faculty_id == faculty_id,
                 LeaveRequest.status == "approved",
@@ -246,7 +247,7 @@ class LeaveService:
     ) -> list[dict[str, Any]]:
         factory = get_session_factory()
         async with factory() as session:
-            stmt = select(LeaveRequest).order_by(LeaveRequest.created_at.desc()).limit(500)
+            stmt = scope_select(select(LeaveRequest), LeaveRequest).order_by(LeaveRequest.created_at.desc()).limit(500)
             if status_filter:
                 stmt = stmt.where(LeaveRequest.status == status_filter)
             if applicant_type:
@@ -262,7 +263,7 @@ class LeaveService:
         factory = get_session_factory()
         async with factory() as session:
             req = (
-                await session.execute(select(LeaveRequest).where(LeaveRequest.id == request_id))
+                await session.execute(scope_select(select(LeaveRequest), LeaveRequest).where(LeaveRequest.id == request_id))
             ).scalar_one_or_none()
             if not req:
                 raise LookupError("Leave request not found")

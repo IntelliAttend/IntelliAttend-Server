@@ -20,6 +20,7 @@ from datetime import UTC, datetime, timezone
 from typing import Any
 
 from app.core.config import settings
+from app.core.tenancy.repository import scope_select
 from app.services.academic.schedule_service import ScheduleService
 
 logger = logging.getLogger(__name__)
@@ -110,7 +111,7 @@ class FacultyService:
             factory = get_session_factory()
             async with factory() as session:
                 f_stmt = (
-                    select(User, FP, Department.name)
+                    scope_select(select(User, FP, Department.name), User)
                     .outerjoin(FP, User.id == FP.user_id)
                     .outerjoin(Department, FP.department_id == Department.id)
                     .where(User.id == faculty_id)
@@ -318,7 +319,7 @@ class FacultyService:
                 student_list = []
                 async with factory() as session:
                     stmt = (
-                        select(User.id, User.name, User.email, StudentProfile.roll_number)
+                        scope_select(select(User.id, User.name, User.email, StudentProfile.roll_number), User)
                         .join(StudentProfile, User.id == StudentProfile.user_id)
                         .where(StudentProfile.section_id == section_id)
                     )
@@ -348,7 +349,7 @@ class FacultyService:
             profile_meta = {}
             async with factory() as session:
                 stmt = (
-                    select(User, FP)
+                    scope_select(select(User, FP), User)
                     .outerjoin(FP, User.id == FP.user_id)
                     .where(User.id == faculty_email)
                 )

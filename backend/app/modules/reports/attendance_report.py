@@ -13,7 +13,7 @@ from typing import Any
 from sqlalchemy import func, or_, select
 
 from app.core.database import get_session_factory
-from app.core.tenancy.repository import guard_fetch_or_none
+from app.core.tenancy.repository import guard_fetch_or_none, scope_select
 from app.models.attendance_session import AttendanceRecord, AttendanceSession
 from app.models.department import Section
 from app.models.enrollment import Enrollment, TimetableSlot
@@ -31,7 +31,7 @@ async def list_faculty_sections(faculty_id: str) -> list[dict[str, Any]]:
     async with factory() as session:
         rows = (
             await session.execute(
-                select(TimetableSlot.course_code, TimetableSlot.section_id)
+                scope_select(select(TimetableSlot.course_code, TimetableSlot.section_id), TimetableSlot)
                 .where(TimetableSlot.faculty_id == faculty_id)
                 .distinct()
             )
@@ -64,14 +64,14 @@ async def _faculty_section_ids(faculty_id: str) -> set[str]:
     async with factory() as session:
         slot_rows = (
             await session.execute(
-                select(TimetableSlot.section_id)
+                scope_select(select(TimetableSlot.section_id), TimetableSlot)
                 .where(TimetableSlot.faculty_id == faculty_id)
                 .distinct()
             )
         ).all()
         session_rows = (
             await session.execute(
-                select(AttendanceSession.section_id)
+                scope_select(select(AttendanceSession.section_id), AttendanceSession)
                 .where(
                     AttendanceSession.faculty_id == faculty_id,
                     AttendanceSession.section_id.isnot(None),
@@ -120,7 +120,7 @@ async def get_faculty_daily_summary(
     factory = get_session_factory()
     async with factory() as session:
         student_stmt = (
-            select(Enrollment.section_id, Enrollment.student_id)
+            scope_select(select(Enrollment.section_id, Enrollment.student_id), Enrollment)
             .where(
                 Enrollment.section_id.in_(section_ids),
                 Enrollment.status.in_(enrollment_status),
@@ -133,7 +133,7 @@ async def get_faculty_daily_summary(
             student_sets.setdefault(sec_id, set()).add(stud_id)
 
         utc_start, utc_end = local_date_to_utc_range(d)
-        session_stmt = select(AttendanceSession).where(
+        session_stmt = scope_select(select(AttendanceSession), AttendanceSession).where(
             AttendanceSession.section_id.in_(section_ids),
             AttendanceSession.started_at >= utc_start,
             AttendanceSession.started_at < utc_end,
@@ -173,9 +173,9 @@ async def get_faculty_daily_summary(
 
         session_ids = [s.id for s in all_sessions]
         records_stmt = (
-            select(
+            scope_select(select(
                 AttendanceRecord.student_id, AttendanceRecord.status, AttendanceSession.section_id
-            )
+            ), AttendanceRecord)
             .join(AttendanceSession, AttendanceRecord.session_id == AttendanceSession.id)
             .where(AttendanceRecord.session_id.in_(session_ids))
         )
@@ -251,7 +251,7 @@ async def get_faculty_student_details(
     factory = get_session_factory()
     async with factory() as session:
         student_stmt = (
-            select(User, StudentProfile)
+            scope_select(select(User, StudentProfile), User)
             .join(StudentProfile, User.id == StudentProfile.user_id)
             .join(Enrollment, Enrollment.student_id == User.id)
             .where(
@@ -276,7 +276,7 @@ async def get_faculty_student_details(
         utc_range_start, _ = local_date_to_utc_range(start)
         _, utc_range_end = local_date_to_utc_range(end + timedelta(days=1))
         session_stmt = (
-            select(AttendanceSession)
+            scope_select(select(AttendanceSession), AttendanceSession)
             .where(
                 AttendanceSession.section_id == section_id,
                 AttendanceSession.started_at >= utc_range_start,
@@ -293,7 +293,7 @@ async def get_faculty_student_details(
         session_ids = [s.id for s in all_sessions]
         record_map: dict[str, dict[str, str]] = {}
         if session_ids:
-            record_stmt = select(AttendanceRecord).where(
+            record_stmt = scope_select(select(AttendanceRecord), AttendanceRecord).where(
                 AttendanceRecord.session_id.in_(session_ids)
             )
             for rec in (await session.execute(record_stmt)).scalars().all():

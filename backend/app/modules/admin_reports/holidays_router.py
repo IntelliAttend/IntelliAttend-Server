@@ -11,6 +11,7 @@ from sqlalchemy import delete, select
 
 from app.core.authorization import AuthContext, authorize
 from app.core.database import get_session_factory
+from app.core.tenancy.repository import scope_select
 from app.models.calendar_day import CalendarDay
 
 logger = logging.getLogger(__name__)
@@ -37,7 +38,7 @@ async def list_holidays(
     """List holidays for the current institution."""
     factory = get_session_factory()
     async with factory() as session:
-        stmt = select(CalendarDay).where(CalendarDay.institution_id == ctx.institution_id)
+        stmt = scope_select(select(CalendarDay), CalendarDay).where(CalendarDay.institution_id == ctx.institution_id)
         if year:
             from sqlalchemy import extract
 
@@ -70,7 +71,7 @@ async def create_holiday(
     async with factory() as session:
         # Check for duplicate
         existing = await session.execute(
-            select(CalendarDay).where(
+            scope_select(select(CalendarDay), CalendarDay).where(
                 CalendarDay.institution_id == ctx.institution_id,
                 CalendarDay.date == d,
                 CalendarDay.scope_type == "institution",
@@ -110,7 +111,7 @@ async def create_holidays_bulk(
                 continue
 
             existing = await session.execute(
-                select(CalendarDay).where(
+                scope_select(select(CalendarDay), CalendarDay).where(
                     CalendarDay.institution_id == ctx.institution_id,
                     CalendarDay.date == d,
                 )

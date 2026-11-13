@@ -7,6 +7,7 @@ from datetime import UTC, datetime, timezone
 from typing import Any
 
 from app.core.constants import SessionStatus
+from app.core.tenancy.repository import scope_select
 from app.models.attendance_session import AttendanceSession
 from app.repositories.base_repository import BaseRepository
 
@@ -29,7 +30,7 @@ class SessionRepository(BaseRepository):
 
         async with self.session_factory() as session:
             stmt = (
-                select(AttendanceSession)
+                scope_select(select(AttendanceSession), AttendanceSession)
                 .where(
                     AttendanceSession.section_id == section_id,
                     AttendanceSession.status.in_(statuses),
@@ -49,7 +50,7 @@ class SessionRepository(BaseRepository):
 
         async with self.session_factory() as session:
             stmt = (
-                select(AttendanceSession)
+                scope_select(select(AttendanceSession), AttendanceSession)
                 .where(
                     AttendanceSession.room_id == room_id,
                     AttendanceSession.status.in_(statuses),
@@ -77,7 +78,7 @@ class SessionRepository(BaseRepository):
         async with self.session_factory() as session:
             # Guard: verify current state allows CLOSED transition
             cur = await session.execute(
-                select(AttendanceSession.status).where(AttendanceSession.id == session_id)
+                scope_select(select(AttendanceSession.status), AttendanceSession).where(AttendanceSession.id == session_id)
             )
             current = cur.scalar_one_or_none()
             if current:
@@ -114,21 +115,30 @@ class SessionRepository(BaseRepository):
         """Get the total number of enrolled students for a session."""
         from sqlalchemy import func, select, text
 
+        from app.core.tenancy.context import get_required_tenant
+
+        # A section code and a course code are only unique inside a campus,
+        # so the count has to be scoped to the campus as well.
+        campus_id = get_required_tenant().tenant_id
+
         async with self.session_factory() as session:
             stmt = (
                 select(func.count())
                 .select_from(text("enrollments"))
                 .where(
                     text(
-                        "enrollments.section_id = (SELECT section_id FROM attendance_sessions WHERE id = :sid)"
+                        "enrollments.section_id = (SELECT section_id FROM attendance_sessions "
+                        "WHERE id = :sid AND institution_id = :campus)"
                     ),
                     text(
-                        "enrollments.course_code = (SELECT course_code FROM attendance_sessions WHERE id = :sid)"
+                        "enrollments.course_code = (SELECT course_code FROM attendance_sessions "
+                        "WHERE id = :sid AND institution_id = :campus)"
                     ),
                     text("enrollments.status = 'active'"),
+                    text("enrollments.institution_id = :campus"),
                 )
             )
-            result = await session.execute(stmt, {"sid": session_id})
+            result = await session.execute(stmt, {"sid": session_id, "campus": campus_id})
             return result.scalar() or 0
 
     async def find_by_otp_hash(self, otp_hash: str, status: str) -> AttendanceSession | None:
@@ -137,7 +147,7 @@ class SessionRepository(BaseRepository):
 
         async with self.session_factory() as session:
             stmt = (
-                select(AttendanceSession)
+                scope_select(select(AttendanceSession), AttendanceSession)
                 .where(
                     AttendanceSession.otp_hash == otp_hash,
                     AttendanceSession.status == status,
@@ -171,7 +181,7 @@ class SessionRepository(BaseRepository):
             # Try to find existing session
             existing = (
                 await db.execute(
-                    select(AttendanceSession).where(AttendanceSession.id == session_id)
+                    scope_select(select(AttendanceSession), AttendanceSession).where(AttendanceSession.id == session_id)
                 )
             ).scalar_one_or_none()
 
@@ -244,7 +254,7 @@ class SessionRepository(BaseRepository):
                     )
                     refreshed = (
                         await db.execute(
-                            select(AttendanceSession).where(AttendanceSession.id == session_id)
+                            scope_select(select(AttendanceSession), AttendanceSession).where(AttendanceSession.id == session_id)
                         )
                     ).scalar_one_or_none()
                     assert isinstance(refreshed, AttendanceSession)
@@ -282,7 +292,7 @@ class SessionRepository(BaseRepository):
                     )
                     refreshed = (
                         await db.execute(
-                            select(AttendanceSession).where(AttendanceSession.id == session_id)
+                            scope_select(select(AttendanceSession), AttendanceSession).where(AttendanceSession.id == session_id)
                         )
                     ).scalar_one_or_none()
                     assert isinstance(refreshed, AttendanceSession)

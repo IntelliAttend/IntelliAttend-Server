@@ -4,6 +4,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
 
 from app.core.authorization import AuthContext, authorize
 from app.core.database import get_session_factory
+from app.core.tenancy.repository import scope_select
 from app.models.user import User
 from app.modules.student_resources.schemas import (
     StudentPresignedUrlResponse,
@@ -75,7 +76,7 @@ async def _resolve_institution(student_id: str) -> str:
     async with factory() as session:
         from sqlalchemy import select
 
-        stmt = select(User.institution_id).where(User.id == student_id)
+        stmt = scope_select(select(User.institution_id), User).where(User.id == student_id)
         result = await session.execute(stmt)
         inst = result.scalar_one_or_none()
         return inst or ""
