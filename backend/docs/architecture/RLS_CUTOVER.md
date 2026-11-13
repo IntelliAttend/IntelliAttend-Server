@@ -76,12 +76,22 @@ Do not start without a deploy window and approval.
 1. Take a backup. Know how to restore it.
 2. Stop the API container.
 3. `alembic upgrade head` as the owner.
-4. Run `python scripts/rehearse_rls_cutover.py --dsn "$DATABASE_URL" --skip-migrate`
-   against the production database. It must pass.
+4. **Verify — change nothing.** This is the rehearsal of the rehearsal: it
+   does not migrate, and it does not alter the role or its grants. It only
+   reads the policies, checks the runtime role's attributes, and proves the
+   isolation by reading *as* that role.
+
+   ```bash
+   python scripts/rehearse_rls_cutover.py \
+     --dsn "$DATABASE_URL" --skip-migrate --verify-only --allow-non-dev
+   ```
+
+   It must print `VERDICT: the cutover is safe on this database.` If it
+   cannot assume the runtime role, it tells you the exact grant to apply.
+
 5. Point the application at `intelliattend_app` and start it.
 6. Check `/api/v1/health/db` and a board heartbeat.
 7. Watch the error rate for the first hour.
 
-Step 4 is the rehearsal of the rehearsal: it does not migrate, it only
-verifies. Run it against production and read it before pointing the
-application at the new role.
+The verification in step 4 is read-only by construction: it does not
+create or alter the role, does not change the grants, and does not migrate.

@@ -176,15 +176,15 @@ def _bootstrap_dev_schema(dsn: str, backend_dir: str) -> tuple[bool, str]:
     """
     script = (
         "import sys;"
-        "sys.path.insert(0, r'%s');"
+        f"sys.path.insert(0, r'{backend_dir}');"
         "import app.models;"
         "from sqlalchemy import create_engine;"
         "from app.core.database import metadata;"
-        "engine = create_engine(%r);"
+        f"engine = create_engine({dsn.replace('postgresql://', 'postgresql+psycopg://', 1)!r});"
         "metadata.create_all(engine);"
         "engine.dispose();"
         "print('tables:', len(metadata.tables))"
-    ) % (backend_dir, dsn.replace("postgresql://", "postgresql+psycopg://", 1))
+    )
 
     env = _subprocess_env(dsn)
     created = subprocess.run(
@@ -287,37 +287,43 @@ def step_migrate(conn, dsn: str, backend_dir: str, skip: bool) -> Step:
     )
 
 
-def step_runtime_role(conn, dsn: str, dry_run: bool) -> Step:
+def step_runtime_role(conn, dsn: str, dry_run: bool, verify_only: bool = False) -> Step:
     """The runtime role must not be the owner and must not bypass RLS.
 
     It also needs the privileges the application uses, and the current user
     must be able to assume it - that is how the probe below reads rows
     *as* the runtime role rather than as the owner.
+
+    In ``verify_only`` mode nothing is changed: the role's attributes and
+    grants are read and checked, but not created or altered. That is the
+    mode to use against a database you did not just build.
     """
     if dry_run:
         return Step(name="runtime_role", passed=True, detail="dry run: not applied")
 
-    # The attributes isolation depends on.
-    conn.execute(
-        f"DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = "
-        f"'{RUNTIME_ROLE}') THEN CREATE ROLE {RUNTIME_ROLE} NOLOGIN NOSUPERUSER "
-        "NOBYPASSRLS NOCREATEDB NOCREATEROLE; END IF; END $$;"
-    )
-    conn.execute(
-        f"ALTER ROLE {RUNTIME_ROLE} NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE INHERIT"
-    )
-
-    # The privileges the application uses.
-    conn.execute("GRANT USAGE ON SCHEMA public TO " + RUNTIME_ROLE)
-    conn.execute(
-        f"GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO {RUNTIME_ROLE}"
-    )
-    conn.execute(
-        f"GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO {RUNTIME_ROLE}"
-    )
-
     current_user = conn.execute("SELECT current_user").fetchone()[0]
-    conn.execute(f"GRANT {RUNTIME_ROLE} TO {current_user}")
+
+    if not verify_only:
+        # The attributes isolation depends on.
+        conn.execute(
+            f"DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = "
+            f"'{RUNTIME_ROLE}') THEN CREATE ROLE {RUNTIME_ROLE} NOLOGIN NOSUPERUSER "
+            "NOBYPASSRLS NOCREATEDB NOCREATEROLE; END IF; END $$;"
+        )
+        conn.execute(
+            f"ALTER ROLE {RUNTIME_ROLE} NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE INHERIT"
+        )
+
+        # The privileges the application uses.
+        conn.execute("GRANT USAGE ON SCHEMA public TO " + RUNTIME_ROLE)
+        conn.execute(
+            f"GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO {RUNTIME_ROLE}"
+        )
+        conn.execute(
+            f"GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO {RUNTIME_ROLE}"
+        )
+
+        conn.execute(f"GRANT {RUNTIME_ROLE} TO {current_user}")
 
     row = conn.execute(
         "SELECT rolsuper, rolbypassrls, rolcreatedb FROM pg_roles WHERE rolname = %s",
@@ -463,7 +469,18 @@ def step_probe(conn) -> Step:
             )
 
         # --- as the runtime role, inside the transaction, with the campus set
-        conn.execute(f"SET LOCAL ROLE {RUNTIME_ROLE}")
+        try:
+            conn.execute(f"SET LOCAL ROLE {RUNTIME_ROLE}")
+        except Exception as exc:
+            # In verify-only mode nothing was granted, so the current user
+            # may not be a member of the runtime role. That is not a
+            # property of the isolation - but it IS a property of the
+            # cutover, because the application has to reach that role.
+            raise RehearsalError(
+                f"could not assume the runtime role {RUNTIME_ROLE}: {exc}. "
+                "Grant it to the application user "
+                f"(`GRANT {RUNTIME_ROLE} TO <app user>`), or connect as it directly."
+            ) from exc
         conn.execute(
             "SELECT set_config('app.current_institution_id', %s, true)",
             (PROBE_INSTITUTIONS[0],),
@@ -600,6 +617,7 @@ def run(
     allow_non_dev: bool,
     bootstrap: bool = False,
     run_tests: bool = False,
+    verify_only: bool = False,
 ) -> int:
     _assert_dev_database(dsn, allow_non_dev)
     dsn = _normalise_dsn(dsn)
@@ -626,7 +644,7 @@ def run(
 
         steps.append(step_preflight(conn, dsn))
         steps.append(step_migrate(conn, dsn, backend_dir, skip_migrate))
-        steps.append(step_runtime_role(conn, dsn, dry_run))
+        steps.append(step_runtime_role(conn, dsn, dry_run, verify_only))
         steps.append(step_policies(conn))
         if not dry_run:
             steps.append(step_probe(conn))
@@ -714,6 +732,15 @@ def main() -> int:
         action="store_true",
         help="also run the postgres-marked tests against this database",
     )
+    parser.add_argument(
+        "--verify-only",
+        action="store_true",
+        help=(
+            "change nothing: only check the policies, the runtime role and the "
+            "isolation. This is the mode to use against a database you did not "
+            "just build, such as production"
+        ),
+    )
     args = parser.parse_args()
 
     if not args.dsn:
@@ -730,6 +757,7 @@ def main() -> int:
             args.allow_non_dev,
             args.bootstrap_dev_schema,
             args.run_tests,
+            args.verify_only,
         )
     except RehearsalError as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
