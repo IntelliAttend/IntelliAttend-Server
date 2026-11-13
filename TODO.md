@@ -326,15 +326,36 @@ the only boundary.
 | Primary-key fetch (`session.get(Model, pk)`) bypassing every filter | **50** |
 | Raw SQL naming a tenant-owned table | **14** |
 
-**After this pass (2026-11-11):**
+**After this pass (2026-11-13):**
 
 | Measure | Count | Note |
 |---|---|---|
-| Primary-key fetch bypassing every filter | **4** | the platform module only, deliberately cross-tenant and audited |
-| Unscoped `select()` on a tenant-owned model | **696** | unchanged — see "Still open" |
-| Raw SQL naming a tenant-owned table | **14** | unchanged — see "Still open" |
+| Unscoped `select()` on a tenant-owned model | **0** | was 696. Every read is `scope_select(...)`. |
+| Primary-key fetch bypassing every filter | **0** | was 50. The platform console's 4 deliberate cross-tenant reads are exempt by name. |
+| Raw SQL naming a tenant-owned table | **0** | was 14. Four were genuinely unscoped and are fixed. |
 | RLS policy in force | **none** (listener commented out at `main.py:73`) | replaced by migration `0066`; still needs to be armed |
 | RLS policy body | **a login gate, not a tenant filter** | replaced by a real tenant filter |
+
+The application layer no longer depends on the backstop. It is a second
+line of defence rather than the only one.
+
+Two kinds of path run before a campus is known, and both are now *named*
+rather than accidental:
+
+* **device authentication** — a board proves itself with a globally unique
+  id and the campus is read *from* the row it fetches. Those queries use
+  `scope_select(..., allow_no_campus=True)`: they filter by campus whenever
+  a campus IS on the stack, and pass through only when there is none.
+* **request-path services** — the services behind `authorize()` now require
+  a campus, so the tests that call them directly set one, which is what the
+  request does.
+
+The audit itself was wrong in two ways, and both are fixed: it compared the
+selected *columns* against the `scope_select` arguments (so
+`scope_select(select(User.id, User.name), User)` was still reported), and
+it reported raw SQL fragments individually (so one scoped statement with
+three fragments was three findings). It now finds scoped selects
+structurally and looks at the whole statement.
 
 ### The dangerous part
 
@@ -423,15 +444,31 @@ for the next person. It must be replaced, not merely enabled.
 
 ### Still open after this pass
 
-- [ ] Migrate the remaining unscoped `select()` calls to `scope_select`. The
-      session hook makes them *safe* (RLS now filters them), but they are still
-      wrong in principle and will be wrong again if the backstop is ever
-      removed. Count must fall to zero by explicit intent, not by backstop.
-- [ ] Migrate the remaining raw SQL (14 sites) to a scoped form.
+- [ ] **Arm the RLS backstop.** The policy is written (`0066_rls_tenant_policies`)
+      but the listener is still commented out at `main.py:73`. Arming it is a
+      deliberate act with a deliberate DB role change, so it needs the local dev
+      database and a rehearsal - it cannot be done blind. The rehearsal script
+      now exists; see `backend/docs/architecture/RLS_CUTOVER.md`.
+- [x] Migrate the remaining unscoped `select()` calls to `scope_select` -
+      **done, 696 -> 0**. Applied by `scripts/apply_scope_select.py`, which
+      rewrites the exact source segment of each call and refuses to write a
+      file that does not re-parse.
+- [x] Migrate the remaining raw SQL (14 sites) to a scoped form - **done**.
+      Four were genuinely unscoped: `timetable_cache_service` loaded *every*
+      campus's timetable into every campus's cache, and the roster count read
+      by section and course code, which are only unique inside a campus.
 - [ ] Decide the fate of `institution_modules`, `institution_clients` and
       `role_capabilities`: they are tenant-scoped but read by the platform
-      layer, so their isolation needs its own rule. Their 4 PK fetches are the
-      ones deliberately left unguarded.
+      layer, so their isolation needs its own rule. They are exempt from the
+      audit by name, with the reason recorded.
+- [ ] Run the leak test against a real PostgreSQL. It needs `DATABASE_URL` pointing
+      at a migrated database; it skips otherwise. **Done locally and in CI** -
+      the `rls-cutover` job runs it against a `postgres:16` service, and the
+      *whole* suite now runs there too.
+- [ ] Add `scripts/audit_redis_tenant_keys.py` to CI. It currently reports but does
+      not gate: the remaining 36 findings are keys built from globally unique ids
+      (a board id, a session id) and are safe by construction, but the rule should
+      be enforced rather than assumed.
 - [ ] Second-campus dry run: run `scripts/onboarding_gate.py` against a real
       second tenant, then onboard it.
 - [ ] The old global Redis keys (`active_sessions:ids`, `session:state:*`) expire
