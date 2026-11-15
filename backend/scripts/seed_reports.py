@@ -15,6 +15,7 @@ import logging
 
 from app.core.database import get_session_factory
 from app.core.report_engine import ReportEngine
+from app.core.tenancy.context import tenant_scope
 
 logger = logging.getLogger(__name__)
 
@@ -256,7 +257,10 @@ async def seed() -> int:
 
 def main() -> None:
     logging.basicConfig(level=logging.INFO)
-    count = asyncio.run(seed())
+    from scripts._seed_support import run, seed_campus
+
+    with tenant_scope(seed_campus()):
+        count = run(seed())
     print(f"report catalogue seeded: {count} reports")
 
 

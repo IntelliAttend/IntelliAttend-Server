@@ -20,6 +20,17 @@ from fastapi.responses import JSONResponse
 from slowapi import _rate_limit_exceeded_handler
 from slowapi.errors import RateLimitExceeded
 
+# Windows' default event loop is the Proactor loop, which psycopg cannot
+# use in async mode - the application fails to start against PostgreSQL with
+# "Psycopg cannot use the 'ProactorEventLoop' to run in async mode". The
+# selector loop can, so a Windows developer gets the same behaviour as the
+# Linux container the app actually runs in.
+#
+# This has to happen before anything creates a loop, which is why it is at
+# import time rather than in the startup hook.
+if sys.platform == "win32":
+    asyncio.set_event_loop_policy(asyncio.WindowsSelectorEventLoopPolicy())
+
 from app.core.config import settings
 from app.core.database import close_db, init_db
 from app.core.firebase import initialize_firebase

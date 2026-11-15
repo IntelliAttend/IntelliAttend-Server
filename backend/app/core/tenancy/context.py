@@ -17,6 +17,7 @@ The three concerns stay separate (MULTITENANCY.md):
 from __future__ import annotations
 
 import logging
+from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -66,6 +67,26 @@ def clear_tenant_context() -> None:
 def get_tenant_context() -> TenantContext | None:
     """Return the current tenant context, or None for public/platform paths."""
     return _current_tenant.get()
+
+
+@contextmanager
+def tenant_scope(tenant_id: str, *, role: str = "admin", status: str = "active"):
+    """Run a block with a campus on the stack.
+
+    Scripts and background workers write tenant data, and every tenant
+    write now has to say which campus it is for. This is how they say it.
+
+    The previous context is restored on the way out, so a seeder can run
+    inside a process that already had one.
+    """
+    previous = get_tenant_context()
+    set_tenant_context(
+        TenantContext(tenant_id=tenant_id, role=role, status=status, slug="")
+    )
+    try:
+        yield
+    finally:
+        set_tenant_context(previous)
 
 
 def get_required_tenant() -> TenantContext:
