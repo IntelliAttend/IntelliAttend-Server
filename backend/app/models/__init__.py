@@ -56,6 +56,12 @@ from app.models.institution import Institution
 from app.models.institution_client import InstitutionClient
 from app.models.institution_domain import InstitutionDomain
 from app.models.institution_module import InstitutionModule
+from app.models.institution_role import (
+    InstitutionRole,
+    InstitutionRolePermission,
+    UserCapabilityOverride,
+    UserRole,
+)
 from app.models.institution_setting import InstitutionSetting
 from app.models.integration import ApiKey, WebhookDelivery, WebhookEndpoint
 from app.models.leave_request import LeaveRequest
@@ -157,10 +163,14 @@ __all__ = [
     "InstitutionClient",
     "InstitutionDomain",
     "InstitutionModule",
+    "InstitutionRole",
+    "InstitutionRolePermission",
     "InstitutionSetting",
     "PlatformAdmin",
     "PlatformAuditEvent",
     "RoleCapability",
+    "UserCapabilityOverride",
+    "UserRole",
     "User",
     "StudentProfile",
     "FacultyProfile",

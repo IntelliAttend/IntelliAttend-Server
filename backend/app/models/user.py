@@ -45,6 +45,12 @@ class User(Base):
 
     institution = relationship("Institution", back_populates="users")
     department = relationship("Department", back_populates="users")
+    role_assignments = relationship(
+        "UserRole", back_populates="user", cascade="all, delete-orphan", lazy="selectin"
+    )
+    capability_overrides = relationship(
+        "UserCapabilityOverride", back_populates="user", cascade="all, delete-orphan"
+    )
     student_profile = relationship("StudentProfile", back_populates="user", uselist=False)
     faculty_profile = relationship("FacultyProfile", back_populates="user", uselist=False)
     board_profile = relationship("BoardProfile", back_populates="user", uselist=False)

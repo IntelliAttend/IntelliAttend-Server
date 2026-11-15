@@ -43,8 +43,10 @@ class Institution(Base):
     domains = relationship(
         "InstitutionDomain", back_populates="institution", cascade="all, delete-orphan"
     )
-    modules = relationship(
-        "InstitutionModule", back_populates="institution", cascade="all, delete-orphan"
+    modules = relationship(        "InstitutionModule", back_populates="institution", cascade="all, delete-orphan"
+    )
+    roles = relationship(
+        "InstitutionRole", back_populates="institution", cascade="all, delete-orphan"
     )
     users = relationship("User", back_populates="institution")
     departments = relationship("Department", back_populates="institution")

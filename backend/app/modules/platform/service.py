@@ -404,9 +404,20 @@ async def create_institution(session: Any, *, name: str, slug: str, timezone: st
                 activated_at=now,
             )
         )
+
+    # The campus's roles. A new institution starts with the platform's
+    # catalogue - principal, admin, HOD, faculty and the rest - and from
+    # that moment it owns them: it can rename them, change what they
+    # grant, add its own, and decide who holds them.
+    from app.core.rbac.system_roles import seed_institution_roles
+
+    role_count = await seed_institution_roles(
+        session, slug, preset_key="departmental", actor=actor_id
+    )
+
     await record_audit(
         session, actor_id=actor_id, actor_email=actor_email, institution_id=slug,
-        action="TENANT_CREATED", detail={"name": name, "plan": plan_enum.value, "granted": sorted(c.value for c in activation.granted)},
+        action="TENANT_CREATED", detail={"name": name, "plan": plan_enum.value, "granted": sorted(c.value for c in activation.granted), "roles": role_count},
     )
     await session.commit()
     return {"id": slug, "slug": slug, "name": name, "address": f"{slug}.intelliattend.app"}

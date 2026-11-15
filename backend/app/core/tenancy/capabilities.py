@@ -8,11 +8,27 @@ Templates are seed presets, not code paths: `solo_operator` (one person does
 everything), `departmental` (typical college), `committee` (office split).
 The DB stores only per-user overrides; granting here changes what a login
 sees via `me/context` without any deployment.
+
+.. note::
+
+   **This vocabulary is on its way out.** It duplicated the RBAC
+   `Permission` enum with a coarser alias for each one, and — because no
+   route ever checked a capability — the two drifted: `admissions.verify`
+   and `office.workflow` were mapped to a module named ``office`` that is
+   not a module at all, so they were unreachable under any configuration.
+
+   `Permission` is now the single enforcement vocabulary, and
+   `PERMISSION_MODULE` in `app.core.rbac.permissions` is the single module
+   mapping. This module keeps the alias table so the platform console and
+   the older clients can still speak the coarse vocabulary, and so the
+   mapping is not lost in the rename.
 """
 
 from __future__ import annotations
 
 from enum import StrEnum
+
+from app.core.rbac.permissions import PERMISSION_MODULE, Permission
 
 
 class Capability(StrEnum):
@@ -39,28 +55,41 @@ class Capability(StrEnum):
     USER_MANAGE = "user.manage"
 
 
+#: Each coarse capability is the alias of exactly one enforcement
+#: permission. This is the single place the two vocabularies meet.
+CAPABILITY_PERMISSION: dict[Capability, Permission] = {
+    Capability.ATTENDANCE_MARK: Permission.ATTENDANCE_OVERRIDE,
+    Capability.ATTENDANCE_VIEW: Permission.ATTENDANCE_VIEW,
+    Capability.TIMETABLE_VIEW: Permission.TIMETABLE_VIEW,
+    Capability.TIMETABLE_PUBLISH: Permission.TIMETABLE_PUBLISH,
+    Capability.SESSION_CREATE: Permission.SESSION_CREATE,
+    Capability.REPORT_VIEW: Permission.REPORT_VIEW,
+    Capability.REPORT_EXPORT: Permission.REPORT_EXPORT,
+    Capability.STUDENT_VIEW: Permission.STUDENT_VIEW,
+    Capability.FACULTY_VIEW: Permission.FACULTY_VIEW,
+    Capability.BOARD_DISPLAY: Permission.SMARTBOARD_VIEW,
+    Capability.BOARD_UPDATE: Permission.SMARTBOARD_MANAGE,
+    Capability.EXAMS_SCHEDULE: Permission.EXAM_SCHEDULE,
+    Capability.EXAMS_VIEW: Permission.EXAM_VIEW,
+    Capability.FEES_VIEW: Permission.FEE_VIEW,
+    Capability.FEES_RECONCILE: Permission.FEE_MANAGE,
+    Capability.ADMISSIONS_VERIFY: Permission.ADMISSION_APPROVE,
+    Capability.OFFICE_WORKFLOW: Permission.WORKFLOW_ACT,
+    Capability.NOTIFY_SEND: Permission.NOTIFICATION_SEND,
+    Capability.LEAVE_APPROVE: Permission.LEAVE_APPROVE,
+    Capability.SETTINGS_EDIT: Permission.CONFIG_UPDATE,
+    Capability.USER_MANAGE: Permission.USER_UPDATE,
+}
+
+
+#: The module that owns each capability, derived from the permission it
+#: aliases. Deriving it rather than declaring it is what fixed the
+#: ``office`` bug: ``admissions.verify`` and ``office.workflow`` pointed at
+#: a module named ``office``, which is not a module, so they sat outside
+#: every ceiling and could never be granted - not even explicitly.
 CAPABILITY_MODULE: dict[Capability, str] = {
-    Capability.ATTENDANCE_MARK: "attendance_core",
-    Capability.ATTENDANCE_VIEW: "attendance_core",
-    Capability.TIMETABLE_VIEW: "attendance_core",
-    Capability.TIMETABLE_PUBLISH: "attendance_core",
-    Capability.SESSION_CREATE: "attendance_core",
-    Capability.REPORT_VIEW: "attendance_core",
-    Capability.REPORT_EXPORT: "attendance_core",
-    Capability.STUDENT_VIEW: "attendance_core",
-    Capability.FACULTY_VIEW: "attendance_core",
-    Capability.BOARD_DISPLAY: "smartboard",
-    Capability.BOARD_UPDATE: "smartboard",
-    Capability.EXAMS_SCHEDULE: "examinations",
-    Capability.EXAMS_VIEW: "examinations",
-    Capability.FEES_VIEW: "fees",
-    Capability.FEES_RECONCILE: "fees",
-    Capability.ADMISSIONS_VERIFY: "office",
-    Capability.OFFICE_WORKFLOW: "office",
-    Capability.NOTIFY_SEND: "notifications",
-    Capability.LEAVE_APPROVE: "leaves",
-    Capability.SETTINGS_EDIT: "admin_console",
-    Capability.USER_MANAGE: "admin_console",
+    capability: PERMISSION_MODULE[permission]
+    for capability, permission in CAPABILITY_PERMISSION.items()
 }
 
 

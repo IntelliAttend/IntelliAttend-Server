@@ -355,30 +355,25 @@ def authorize(
         # Enforces claim-vs-row match, active-institution status, and loads
         # the entitlement snapshot. Failures map to D7 responses before any
         # product query is issued. Sets the TenantContext + RLS context vars.
-        from app.core.tenancy.context import resolve_tenant_context, set_tenant_context
-        from app.core.tenancy.errors import TenantMismatchError, TenantSuspendedError
+        #
+        # The tenant context is resolved once here and the result reused -
+        # it used to be resolved twice, which cost a second round trip and
+        # a second copy of the same failure handling.
+        from app.core.tenancy.context import get_tenant_context, set_tenant_context
 
-        super_admin_tenant: Any = None
-        try:
-            super_admin_tenant = await resolve_tenant_context(user, decoded)
-        except TenantMismatchError:
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail={
-                    "error_code": "TENANT_MISMATCH",
-                    "message": "Token tenant does not match the user record.",
-                },
-            ) from None
-        except TenantSuspendedError:
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail={
-                    "error_code": "TENANT_SUSPENDED",
-                    "message": "This institution is suspended — access denied.",
-                },
-            ) from None
-        if super_admin_tenant is not None and super_admin_tenant.tenant_id:
-            set_tenant_context(super_admin_tenant)
+        tenant_context = get_tenant_context()
+        if tenant_context is not None and tenant_context.tenant_id:
+            set_tenant_context(tenant_context)
+
+        # Step 4c: resolve what this person may do here.
+        #
+        # The permission list is no longer a static projection of the role
+        # name: it is the answer to "who may do what in THIS campus" - the
+        # roles they hold, what those roles grant, what this campus bought,
+        # and their own exceptions. An institution that has not defined its
+        # own roles gets the platform's static map, so behaviour is
+        # unchanged until it does.
+        ctx.permissions = await _resolve_permissions(user, tenant_context, ctx.permissions)
 
         # Step 5: Permission check
         if permissions:
@@ -431,6 +426,45 @@ async def _build_platform_context(platform_admin: Any, decoded: dict) -> AuthCon
         auth_status=platform_admin.status,
         permissions=[],
     )
+
+
+async def _resolve_permissions(
+    user: Any,
+    tenant_context: Any,
+    fallback: list[str],
+) -> list[str]:
+    """What this person may do here, as a list of permission strings.
+
+    Falls back to the static role projection when the resolver cannot
+    answer - a platform operator with no campus, or a database that does
+    not have the role tables yet. The fallback is the behaviour the
+    application has always had, so a resolver failure can never *reduce*
+    access silently or grant it silently.
+    """
+    if tenant_context is None or not getattr(tenant_context, "tenant_id", ""):
+        return fallback
+
+    try:
+        from app.core.database import get_session_factory
+        from app.core.tenancy.access import resolve_access
+
+        factory = get_session_factory()
+        async with factory() as session:
+            access = await resolve_access(
+                user_id=user.id,
+                role=user.role,
+                institution_id=tenant_context.tenant_id,
+                modules=frozenset(str(m) for m in getattr(tenant_context, "modules", ())),
+                session=session,
+            )
+        return sorted(access.permissions)
+    except Exception as exc:  # pragma: no cover - defensive
+        logger.warning(
+            "could not resolve access for user=%s; using the static role map: %s",
+            getattr(user, "id", None),
+            exc,
+        )
+        return fallback
 
 
 async def _build_auth_context(user: Any, decoded: dict) -> AuthContext:

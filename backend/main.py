@@ -855,6 +855,12 @@ _G_NOTIFY = [Depends(_gated_route(_Module.NOTIFICATIONS))]
 _G_RESOURCES = [Depends(_gated_route(_Module.RESOURCES))]
 _G_SYLLABUS = [Depends(_gated_route(_Module.SYLLABUS))]
 _G_TRANSPORT = [Depends(_gated_route(_Module.TRANSPORT))]
+# The student-lifecycle modules have their own gate. They used to be gated
+# by attendance_core, which meant buying (or not buying) admissions, fees
+# and examinations changed nothing at all - the module code was inert.
+_G_ADMISSIONS = [Depends(_gated_route(_Module.ADMISSIONS))]
+_G_FEES = [Depends(_gated_route(_Module.FEES))]
+_G_EXAMS = [Depends(_gated_route(_Module.EXAMINATIONS))]
 
 app.include_router(auth.router, prefix="/api/v1/auth", tags=["Authentication"])
 app.include_router(permissions_router, prefix="/api/v1/auth", tags=["Authorization"])
@@ -886,10 +892,10 @@ app.include_router(v2_subjects_router, prefix="/api", tags=["V2 Admin: Subjects"
 app.include_router(v2_timetable_router, prefix="/api", tags=["V2 Admin: Timetable"], dependencies=_G_ADMIN)
 app.include_router(v2_admin_leaves_router, prefix="/api", tags=["V2 Admin: Leaves"], dependencies=_G_LEAVES)
 app.include_router(workflow_api.router, dependencies=_G_CORE)
-app.include_router(admissions_router, dependencies=_G_CORE)
-app.include_router(fees_router, dependencies=_G_CORE)
+app.include_router(admissions_router, dependencies=_G_ADMISSIONS)
+app.include_router(fees_router, dependencies=_G_FEES)
 app.include_router(exit_router, dependencies=_G_CORE)
-app.include_router(exams_router, dependencies=_G_CORE)
+app.include_router(exams_router, dependencies=_G_EXAMS)
 app.include_router(progression_router, dependencies=_G_CORE)
 app.include_router(reporting_router, dependencies=_G_ADMIN)
 app.include_router(discipline_router, dependencies=_G_ADMIN)

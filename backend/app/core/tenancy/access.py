@@ -1,0 +1,312 @@
+"""Resolve what a person may actually do, in this campus, right now.
+
+One place answers it. Everything else asks this module.
+
+The answer is a function of four things:
+
+  1. **the roles the person holds here** — from ``user_roles``, each with
+     its own scope, so a dean of computer science and a lecturer in
+     electronics are two assignments, not two roles;
+  2. **what each role grants** — from ``institution_role_permissions``,
+     which the institution owns;
+  3. **the campus's module ceiling** — a permission whose module the
+     institution did not buy cannot be granted, whoever holds the role;
+  4. **the person's own exceptions** — from
+     ``user_capability_overrides``, which can withhold always and grant
+     only within the ceiling.
+
+Order matters, and it is the order the platform has always used:
+
+    role grants  ∩  module ceiling  ∪  per-person grants
+    −  per-person withholds  −  role withholds
+
+A withhold always applies. A grant never exceeds the ceiling. That is the
+whole rule, and it is the same rule the capability templates used — with
+the "office" module bug fixed and the persona list widened from a fixed
+nine to whatever the institution defines.
+
+The migration path
+------------------
+An institution that has never defined a role keeps today's behaviour: the
+resolver falls back to the platform's static role map, and the role
+configuration screen offers to adopt the new model. Adoption is per
+institution and reversible.
+"""
+
+from __future__ import annotations
+
+import logging
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
+from typing import Any
+
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.rbac.permissions import PERMISSION_MODULE, Permission
+from app.core.rbac.scope_class import ScopeClass
+
+logger = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True)
+class RoleAssignment:
+    """A person holds a role, over a scope."""
+
+    role_key: str
+    scope_class: str
+    scope_type: str | None = None
+    scope_id: str | None = None
+    expires_at: datetime | None = None
+
+    @property
+    def is_expired(self) -> bool:
+        return self.expires_at is not None and self.expires_at <= datetime.now(UTC)
+
+
+@dataclass(frozen=True)
+class EffectiveAccess:
+    """What one person may do, and how far it reaches."""
+
+    roles: tuple[RoleAssignment, ...] = ()
+    permissions: frozenset[str] = frozenset()
+    #: True when the access came from the platform's static map rather than
+    #: the institution's own role configuration.
+    from_static_map: bool = False
+    evidence: dict[str, Any] = field(default_factory=dict)
+
+    def has(self, permission: Permission | str) -> bool:
+        value = permission.value if isinstance(permission, Permission) else permission
+        return value in self.permissions
+
+    @property
+    def role_keys(self) -> tuple[str, ...]:
+        return tuple(a.role_key for a in self.roles)
+
+
+def module_ceiling(modules: frozenset[str]) -> frozenset[str]:
+    """The permissions a campus may grant at all.
+
+    A permission whose module the institution did not buy is outside the
+    ceiling, so no role and no person can hold it. Buying the module is
+    what makes the permission reachable.
+    """
+    bought = {str(m) for m in modules}
+    return frozenset(
+        permission.value
+        for permission, module in PERMISSION_MODULE.items()
+        if module in bought
+    )
+
+
+async def _load_assignments(
+    session: AsyncSession, user_id: str, institution_id: str
+) -> list[RoleAssignment]:
+    """The person's live role assignments in this campus."""
+    from app.models.institution_role import UserRole
+
+    rows = (
+        await session.execute(
+            select(UserRole).where(
+                UserRole.user_id == user_id,
+                UserRole.institution_id == institution_id,
+            )
+        )
+    ).scalars().all()
+    now = datetime.now(UTC)
+    out: list[RoleAssignment] = []
+    for row in rows:
+        if row.expires_at is not None and row.expires_at <= now:
+            continue
+        out.append(
+            RoleAssignment(
+                role_key=row.role_key,
+                scope_class="institution",
+                scope_type=row.scope_type,
+                scope_id=row.scope_id,
+                expires_at=row.expires_at,
+            )
+        )
+    return out
+
+
+async def _load_role_definitions(
+    session: AsyncSession, institution_id: str, role_keys: set[str]
+) -> dict[str, tuple[str, dict[str, bool]]]:
+    """{role_key: (scope_class, {permission: allowed})} for this campus."""
+    from app.models.institution_role import InstitutionRole, InstitutionRolePermission
+
+    if not role_keys:
+        return {}
+
+    definitions = (
+        await session.execute(
+            select(InstitutionRole).where(
+                InstitutionRole.institution_id == institution_id,
+                InstitutionRole.role_key.in_(role_keys),
+                InstitutionRole.is_active.is_(True),
+            )
+        )
+    ).scalars().all()
+    if not definitions:
+        return {}
+
+    grants = (
+        await session.execute(
+            select(InstitutionRolePermission).where(
+                InstitutionRolePermission.institution_id == institution_id,
+                InstitutionRolePermission.role_key.in_(role_keys),
+            )
+        )
+    ).scalars().all()
+
+    per_role: dict[str, dict[str, bool]] = {}
+    for grant in grants:
+        per_role.setdefault(grant.role_key, {})[grant.permission] = grant.allowed
+
+    return {
+        definition.role_key: (definition.scope_class, per_role.get(definition.role_key, {}))
+        for definition in definitions
+    }
+
+
+async def _load_user_overrides(
+    session: AsyncSession, user_id: str, institution_id: str
+) -> dict[str, bool]:
+    from app.models.institution_role import UserCapabilityOverride
+
+    rows = (
+        await session.execute(
+            select(UserCapabilityOverride).where(
+                UserCapabilityOverride.user_id == user_id,
+                UserCapabilityOverride.institution_id == institution_id,
+            )
+        )
+    ).scalars().all()
+    return {row.permission: row.allowed for row in rows}
+
+
+def _static_access(
+    role: str, modules: frozenset[str]
+) -> EffectiveAccess:
+    """Today's behaviour, for an institution that has defined no roles.
+
+    The same static map the application has always used, clamped by the
+    module ceiling. This is the path every institution takes until it
+    adopts its own role configuration.
+    """
+    from app.core.rbac.policies import get_role_permissions
+
+    ceiling = module_ceiling(modules)
+    granted = {p.value for p in get_role_permissions(role)} & ceiling
+    return EffectiveAccess(
+        roles=(RoleAssignment(role_key=role, scope_class="institution"),),
+        permissions=frozenset(granted),
+        from_static_map=True,
+        evidence={"role": role, "ceiling": len(ceiling)},
+    )
+
+
+async def resolve_access(
+    *,
+    user_id: str,
+    role: str,
+    institution_id: str | None,
+    modules: frozenset[str],
+    session: AsyncSession,
+) -> EffectiveAccess:
+    """What this person may do here.
+
+    ``institution_id`` of None means a platform operator with no campus —
+    they run context-free (I5) and are handled by the platform console's
+    own guard.
+    """
+    if not institution_id:
+        return EffectiveAccess(
+            roles=(),
+            permissions=frozenset(),
+            from_static_map=True,
+            evidence={"reason": "no institution - platform level"},
+        )
+
+    ceiling = module_ceiling(modules)
+
+    assignments = await _load_assignments(session, user_id, institution_id)
+    if not assignments:
+        # The institution has not adopted its own roles. Today's behaviour.
+        return _static_access(role, modules)
+
+    definitions = await _load_role_definitions(
+        session, institution_id, {a.role_key for a in assignments}
+    )
+    if not definitions:
+        # The person holds a role the institution has not defined (or the
+        # institution has no role configuration at all). Today's behaviour.
+        return _static_access(role, modules)
+
+    granted: set[str] = set()
+    withheld: set[str] = set()
+    resolved_roles: list[RoleAssignment] = []
+
+    for assignment in assignments:
+        definition = definitions.get(assignment.role_key)
+        if definition is None:
+            continue
+        scope_class, per_permission = definition
+        resolved_roles.append(
+            RoleAssignment(
+                role_key=assignment.role_key,
+                scope_class=scope_class,
+                scope_type=assignment.scope_type,
+                scope_id=assignment.scope_id,
+                expires_at=assignment.expires_at,
+            )
+        )
+        for permission, allowed in per_permission.items():
+            if not allowed:
+                withheld.add(permission)
+            elif permission in ceiling:
+                granted.add(permission)
+
+    # A role that is not defined grants nothing, but the person may still
+    # hold the legacy role - so fold the static map in as a floor for the
+    # permissions it carries that the campus has bought. This is what keeps
+    # an institution's first adoption from *losing* access.
+    static = {p.value for p in _static_permissions(role)} & ceiling
+    granted |= static - withheld
+
+    overrides = await _load_user_overrides(session, user_id, institution_id)
+    for permission, allowed in overrides.items():
+        if allowed:
+            if permission in ceiling:
+                granted.add(permission)
+        else:
+            granted.discard(permission)
+
+    granted -= withheld
+
+    return EffectiveAccess(
+        roles=tuple(resolved_roles),
+        permissions=frozenset(granted),
+        from_static_map=False,
+        evidence={
+            "roles": [r.role_key for r in resolved_roles],
+            "ceiling": len(ceiling),
+            "overrides": len(overrides),
+        },
+    )
+
+
+def _static_permissions(role: str) -> tuple[Permission, ...]:
+    from app.core.rbac.policies import get_role_permissions
+
+    return tuple(get_role_permissions(role))
+
+
+__all__ = [
+    "EffectiveAccess",
+    "RoleAssignment",
+    "ScopeClass",
+    "module_ceiling",
+    "resolve_access",
+]
