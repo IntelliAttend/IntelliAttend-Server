@@ -1,13 +1,21 @@
 """
-Security utilities — Firebase token verification, PostgreSQL user lookup,
-device binding enforcement, RBAC.
+Security utilities — custom JWTs, device binding enforcement.
 
-Authentication dependency tiers (defined in app.api.deps):
-  Tier 1 — get_authenticated_user: token + user exists, no status check
-  Tier 2 — get_active_user:        inherits Tier 1 + auth_status == "active"
+**There is one authentication path: `app.core.authorization.authorize`.**
+The old `app.api/deps.py` chain (`get_authenticated_user` /
+`get_active_user` / `get_current_user`) is gone. It cached tokens for
+five minutes, and on a cache hit it returned before the tenant context
+was set — so a route that paired it with `scope_select` behaved
+differently depending on whether the token had been seen recently.
+`authorize()` has no cache and always sets the tenant context.
 
-This module re-exports get_current_user as an alias for get_active_user
-for backward compatibility with all existing route files.
+What is left here is the part that is genuinely about *security
+mechanics* rather than about who is calling: the custom JWTs used for
+boards and service-to-service calls, and the device binding check.
+
+Authentication dependency tiers (defined in app.core.authorization):
+  Tier 1 — authorize(require_active=False): token + user exists, no status check
+  Tier 2 — authorize():                   inherits Tier 1 + auth_status == "active"
 """
 
 import hashlib
@@ -20,25 +28,12 @@ from fastapi import Depends, HTTPException, Request, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from firebase_admin import auth as firebase_auth
 
-from app.api.deps import get_active_user, get_authenticated_user
+from app.core.authorization import AuthContext, authorize
 from app.core.config import settings
 from app.repositories.device_repository import DeviceRepository
-from app.repositories.user_repository import UserRepository
-from app.schemas.auth_schema import UserProfile
 
 logger = logging.getLogger(__name__)
 security = HTTPBearer()
-
-
-# ═══════════════════════════════════════════════════════════════════════════
-# Re-export dependency tiers
-# ═══════════════════════════════════════════════════════════════════════════
-# get_current_user  — backward-compatible alias for get_active_user
-#                     (used by all existing route files importing from
-#                      app.core.security)
-# get_authenticated_user  — Level 1 from app.api.deps for registration paths
-
-get_current_user = get_active_user  # Level 2: active-only gate
 
 
 # ═══════════════════════════════════════════════════════════════════════════
@@ -79,13 +74,13 @@ def decode_token(token: str) -> dict:
 
 async def validate_device(
     request: Request,
-    current_user: UserProfile = Depends(get_current_user),
-) -> UserProfile:
+    ctx: AuthContext = Depends(authorize()),
+) -> AuthContext:
     """
     Device trust verification — checks X-Device-ID and X-Device-Fingerprint
     headers against registered devices.
 
-    Called after get_current_user (Level 2: active-only).
+    Called after authorize() (Level 2: active-only).
     """
     device_id = request.headers.get("X-Device-ID")
     device_fp = request.headers.get("X-Device-Fingerprint")
@@ -99,9 +94,9 @@ async def validate_device(
     repo = DeviceRepository()
     device = None
     if device_fp:
-        device = await repo.get_by_user_and_fingerprint(current_user.id, device_fp)
+        device = await repo.get_by_user_and_fingerprint(ctx.user_id, device_fp)
     if not device:
-        device = await repo.get_by_user_and_device_id(current_user.id, device_id)
+        device = await repo.get_by_user_and_device_id(ctx.user_id, device_id)
 
     if not device:
         raise HTTPException(
@@ -122,40 +117,4 @@ async def validate_device(
             },
         )
 
-    return current_user
-
-
-# ═══════════════════════════════════════════════════════════════════════════
-# RBAC — DEPRECATED, use app.core.authorization.authorize() instead
-# ═══════════════════════════════════════════════════════════════════════════
-
-
-def role_checker(required_roles: list[str]):
-    """Dependency factory: validates current user's role.
-
-    .. deprecated::
-        Use ``from app.core.authorization import authorize`` instead.
-        This function is retained for backward compatibility only.
-    """
-    import warnings
-
-    warnings.warn(
-        "role_checker is deprecated. Use authorize() from app.core.authorization instead.",
-        DeprecationWarning,
-        stacklevel=2,
-    )
-
-    async def check_role(
-        current_user: UserProfile = Depends(get_current_user),
-    ) -> UserProfile:
-        if current_user.role not in required_roles:
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail={
-                    "error_code": "INSUFFICIENT_PERMISSIONS",
-                    "message": f"Required roles: {required_roles}. Your role: {current_user.role}",
-                },
-            )
-        return current_user
-
-    return check_role
+    return ctx

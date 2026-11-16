@@ -3,10 +3,8 @@ import logging
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from firebase_admin import auth as firebase_auth
 
-from app.api.deps import get_authenticated_user
 from app.core.authorization import AuthContext, authorize
 from app.repositories.user_repository import UserRepository
-from app.schemas.auth_schema import UserProfile
 from app.schemas.device_schema import (
     DeviceHeartbeatRequest,
     DeviceLoginResponse,
@@ -20,11 +18,16 @@ logger = logging.getLogger(__name__)
 
 async def _optional_board_auth(
     request: Request,
-) -> UserProfile | None:
+) -> AuthContext | None:
     """Try Firebase board auth; return None if it fails (no header / bad token).
 
     Used by /register/complete which works with or without Firebase auth —
     the verification_token proves identity.
+
+    This is genuinely *optional* auth, which is why it does not go through
+    `authorize()`: that dependency always demands a valid token. It returns
+    the same AuthContext shape as everything else, so the route does not
+    have to know which path produced it.
     """
     try:
         auth_header = request.headers.get("authorization", "")
@@ -44,15 +47,15 @@ async def _optional_board_auth(
         if not user:
             return None
 
-        return UserProfile(
-            id=user.id,
+        return AuthContext(
+            uid=uid,
             user_id=user.id,
             name=user.name,
             email=user.email,
             role=user.role,
             auth_status=user.auth_status or "pending",
-            firebase_uid=uid,
             institution_id=user.institution_id,
+            department_id=getattr(user, "department_id", None),
         )
     except Exception:
         return None
@@ -60,7 +63,7 @@ async def _optional_board_auth(
 
 @router.post("/register/login", response_model=DeviceLoginResponse)
 async def ignition_login(
-    current_user: UserProfile = Depends(get_authenticated_user),
+    ctx: AuthContext = Depends(authorize(require_active=False)),
 ):
     """
     Step 1: Ignition Login.
@@ -68,10 +71,10 @@ async def ignition_login(
     presents the Firebase ID Token in Authorization header.
     Server verifies the token and checks registration status.
 
-    Uses get_authenticated_user (Tier 1) — no auth_status check, so
+    Uses authorize(require_active=False) — no auth_status check, so
     pending/deregistered boards can re-register.
     """
-    if current_user.role != "board":
+    if ctx.role != "board":
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail={
@@ -80,16 +83,16 @@ async def ignition_login(
             },
         )
 
-    board_id = current_user.board_id or current_user.id
+    board_id = ctx.board_id or ctx.user_id
 
-    board_data = {"board_id": board_id, "id": current_user.id}
+    board_data = {"board_id": board_id, "id": ctx.user_id}
     return await AccountableDeviceService.authenticate_board(board_data)
 
 
 @router.post("/register/complete")
 async def complete_hardware_binding(
     request: DeviceRegisterCompleteRequest,
-    current_user: UserProfile | None = Depends(_optional_board_auth),
+    ctx: AuthContext | None = Depends(_optional_board_auth),
 ):
     """
     Step 3: Hardware Binding with comprehensive device specs.
@@ -97,14 +100,14 @@ async def complete_hardware_binding(
     Works with or without Firebase auth — the verification_token proves identity.
     """
     firebase_uid = None
-    if current_user:
-        board_id = current_user.board_id or current_user.id
+    if ctx:
+        board_id = ctx.board_id or ctx.user_id
         if (request.smart_board_id or "").strip().upper() != (board_id or "").strip().upper():
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="Board ID in request body does not match authenticated board.",
             )
-        firebase_uid = current_user.firebase_uid
+        firebase_uid = ctx.uid
     else:
         board_id = request.smart_board_id
 

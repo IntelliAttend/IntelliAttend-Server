@@ -14,6 +14,7 @@ from datetime import datetime, timezone
 
 from firebase_admin import auth as firebase_auth
 
+from app.core.authorization import AuthContext
 from app.core.config import settings
 from app.core.database import get_session_factory
 from app.core.password_validation import validate_password_strength
@@ -23,7 +24,6 @@ from app.models.user import User
 from app.repositories.device_repository import DeviceRepository
 from app.repositories.otp_repository import OTPVerification
 from app.repositories.user_repository import StudentRepository, UserRepository
-from app.schemas.auth_schema import UserProfile
 from app.utils.email_utils import send_otp_email
 
 logger = logging.getLogger(__name__)
@@ -46,9 +46,9 @@ class RegistrationPipelineService:
         self.otp_service = OTPVerification()
         self.session_factory = get_session_factory()
 
-    async def send_otp(self, current_user: UserProfile) -> dict:
+    async def send_otp(self, current_user: AuthContext) -> dict:
         """Generate OTP and send to the authenticated user's institutional email."""
-        otp = await self.otp_service.generate_and_store(current_user.id)
+        otp = await self.otp_service.generate_and_store(current_user.user_id)
 
         if settings.EMAIL_ENABLED:
             asyncio.create_task(
@@ -61,17 +61,17 @@ class RegistrationPipelineService:
 
         logger.info(
             "OTP sent for user %s email=%s email_enabled=%s",
-            current_user.id,
+            current_user.user_id,
             current_user.email,
             settings.EMAIL_ENABLED,
         )
         if not settings.EMAIL_ENABLED:
-            logger.info("DEV OTP for %s: %s", current_user.id, otp)
+            logger.info("DEV OTP for %s: %s", current_user.user_id, otp)
         return {"message": "OTP sent to your institutional email"}
 
     async def complete_registration(
         self,
-        current_user: UserProfile,
+        current_user: AuthContext,
         otp: str,
         password: str,
         device_data: dict,
@@ -88,7 +88,7 @@ class RegistrationPipelineService:
             raise RegistrationPipelineError("WEAK_PASSWORD", error)
 
         # -- Verify OTP --
-        valid = await self.otp_service.verify(current_user.id, otp)
+        valid = await self.otp_service.verify(current_user.user_id, otp)
         if not valid:
             raise RegistrationPipelineError(
                 "INVALID_OTP",
@@ -97,7 +97,7 @@ class RegistrationPipelineService:
 
         # -- Fetch user inside transaction --
         async with self.session_factory() as session:
-            user = guard_fetch_or_none(await session.get(User, current_user.id))
+            user = guard_fetch_or_none(await session.get(User, current_user.user_id))
             if not user:
                 raise RegistrationPipelineError("USER_NOT_FOUND", "User not found")
 
@@ -121,7 +121,7 @@ class RegistrationPipelineService:
                 )
 
                 async with self.session_factory() as session:
-                    db_user = guard_fetch_or_none(await session.get(User, current_user.id))
+                    db_user = guard_fetch_or_none(await session.get(User, current_user.user_id))
                     if db_user:
                         db_user.firebase_uid = firebase_user.uid
                         await session.commit()
@@ -131,7 +131,7 @@ class RegistrationPipelineService:
                 firebase_auth.update_user(firebase_user.uid, password=password)
 
                 async with self.session_factory() as session:
-                    db_user = guard_fetch_or_none(await session.get(User, current_user.id))
+                    db_user = guard_fetch_or_none(await session.get(User, current_user.user_id))
                     if db_user:
                         db_user.firebase_uid = firebase_user.uid
                         await session.commit()
@@ -141,11 +141,13 @@ class RegistrationPipelineService:
         fingerprint = device_data.get("device_fingerprint") or device_data.get("fingerprint", "")
 
         if device_id and fingerprint:
-            existing = await self.device_repo.get_by_user_and_device_id(current_user.id, device_id)
+            existing = await self.device_repo.get_by_user_and_device_id(
+                current_user.user_id, device_id
+            )
             if not existing:
                 async with self.session_factory() as session:
                     device = Device(
-                        user_id=current_user.id,
+                        user_id=current_user.user_id,
                         institution_id=current_user.institution_id,
                         device_fingerprint=fingerprint,
                         device_info=device_data,
@@ -158,7 +160,7 @@ class RegistrationPipelineService:
                     await session.commit()
 
         # -- Activate account --
-        await self._activate_account(current_user.id)
+        await self._activate_account(current_user.user_id)
 
         return {"message": "Registration complete. Account activated."}
 

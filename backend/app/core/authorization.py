@@ -61,6 +61,9 @@ class AuthContext(BaseModel):
     department_id: str | None = None
     section_id: str | None = None
     room_id: str | None = None
+    #: The board's own user id, for a classroom board. Mirrors what the old
+    #: UserProfile exposed, so the routes that read it keep working.
+    board_id: str | None = None
     assigned_class_ids: list[str] = Field(default_factory=list)
     permissions: list[str] = Field(default_factory=list)
     auth_status: str = "active"
@@ -362,9 +365,9 @@ def authorize(
         # a second copy of the same failure handling.
         from app.core.tenancy.context import get_tenant_context, set_tenant_context
 
-        tenant_context = get_tenant_context()
-        if tenant_context is not None and tenant_context.tenant_id:
-            set_tenant_context(tenant_context)
+        resolved_context = get_tenant_context()
+        if resolved_context is not None and resolved_context.tenant_id:
+            set_tenant_context(resolved_context)
 
         # Step 4c: resolve what this person may do here.
         #
@@ -432,13 +435,28 @@ async def _resolve_permissions(
 ) -> list[str]:
     """What this person may do here, as a list of permission strings.
 
-    Falls back to the static role projection when the resolver cannot
-    answer - a platform operator with no campus, or a database that does
-    not have the role tables yet. The fallback is the behaviour the
-    application has always had, so a resolver failure can never *reduce*
-    access silently or grant it silently.
+    The static role map is the platform's default: the right answer for a
+    tenant that has not defined its own roles, and for a platform operator
+    who runs context-free.
+
+    Once a tenant DOES define its own roles, the static map is only a
+    fallback - and a dangerous one, because it is usually **broader** than
+    the tenant's own configuration. A tenant that narrowed "faculty" to
+    attendance marking only would, on a resolver failure, get the
+    platform's full faculty permission set instead.
+
+    So: an exception in the resolver **denies** rather than falls back.
+    A person gets fewer permissions until the resolver works again, which
+    is recoverable; they get more permissions because a database blipped,
+    which is not.
+
+    The narrow, legitimate fallback - a tenant with no custom role rows -
+    is decided by a *successful* query inside the resolver, never by an
+    exception.
     """
     if tenant_context is None or not getattr(tenant_context, "tenant_id", ""):
+        # No tenant on the stack: a platform operator. The static map is
+        # the right answer.
         return fallback
 
     try:
@@ -455,13 +473,14 @@ async def _resolve_permissions(
                 session=session,
             )
         return sorted(access.permissions)
-    except Exception as exc:  # pragma: no cover - defensive
-        logger.warning(
-            "could not resolve access for user=%s; using the static role map: %s",
+    except Exception:
+        # Fail closed. A resolver failure must never widen access.
+        logger.exception(
+            "could not resolve access for user=%s; DENYING all permissions "
+            "until the resolver recovers",
             getattr(user, "id", None),
-            exc,
         )
-        return fallback
+        return []
 
 
 async def _build_auth_context(user: Any, decoded: dict) -> AuthContext:
@@ -537,6 +556,7 @@ async def _build_auth_context(user: Any, decoded: dict) -> AuthContext:
             bp = result.scalar_one_or_none()
             if bp and bp.room_id:
                 ctx.room_id = bp.room_id
+                ctx.board_id = user.id
 
     return ctx
 
