@@ -28,16 +28,26 @@ class Institution(Base):
             "isolation_mode IN ('pool', 'dedicated')", name="ck_institutions_isolation_mode"
         ),
         CheckConstraint(
-            # Portable form of `slug ~ '^[a-z][a-z0-9-]{2,31}$'`: SQLite (test
-            # suite) has no `~`. Same rules — starts lowercase a-z, then
-            # lowercase/digits/dash, total 3..32. Migration 0043 installs the
-            # strict regex on PostgreSQL, guarded so this name is not
-            # re-created there.
+            # Mirror of `slug ~ '^[a-z][a-z0-9-]{2,31}$'` (migration
+            # 0043, the authoritative PostgreSQL constraint). SQLite has no
+            # `~`, so this is the shape check.
+            #
+            # The previous SQLite form checked only that the slug was
+            # lowercase, 3..32 characters, and started with a letter. That
+            # PERMITTED characters PostgreSQL rejects - "my_school",
+            # "my school" - so a slug that passes the test suite could fail
+            # in production.
+            #
+            # `dialect="sqlite"` says what this is: the SQLite mirror of
+            # the PostgreSQL constraint, not a portable substitute for it.
+            # The equivalence is pinned by
+            # tests/architecture/test_sqlite_postgres_constraints.py.
             "slug = lower(slug)"
             " AND length(slug) BETWEEN 3 AND 32"
-            " AND substr(slug, 1, 1) BETWEEN 'a' AND 'z'",
+            " AND substr(slug, 1, 1) BETWEEN 'a' AND 'z'"
+            " AND substr(slug, 2) NOT GLOB '*[^a-z0-9-]*'",
             name="ck_institutions_slug_format",
-        ),
+        ).ddl_if(dialect="sqlite"),
     )
 
     domains = relationship(

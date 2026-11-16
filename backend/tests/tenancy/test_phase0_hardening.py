@@ -18,8 +18,8 @@ from sqlalchemy.pool import StaticPool
 
 from app.models.base import Base
 
-TENANT_A = "tenant_a"
-TENANT_B = "tenant_b"
+TENANT_A = "tenant-a"
+TENANT_B = "tenant-b"
 
 
 @pytest.fixture(autouse=True)
