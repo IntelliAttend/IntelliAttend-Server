@@ -41,6 +41,7 @@ class SystemRole:
     permissions: tuple[Permission, ...]
     description: str = ""
     rank: int = 0
+
     #: Whether the role may reach across campuses. Only the platform
     #: operator may (I5) — a school admin is campus-scoped, full stop.
     @property
@@ -265,7 +266,9 @@ async def seed_institution_roles(
         row.role_key
         for row in (
             await session.execute(
-                select(InstitutionRole).where(
+                select(
+                    InstitutionRole
+                ).where(  # audit-exempt: tenant creation - the tenant is the one being created, so there is no tenant context to scope by.
                     InstitutionRole.institution_id == institution_id
                 )
             )
@@ -306,7 +309,9 @@ async def seed_institution_roles(
             row.permission
             for row in (
                 await session.execute(
-                    select(InstitutionRolePermission).where(
+                    select(
+                        InstitutionRolePermission
+                    ).where(  # audit-exempt: tenant creation - the tenant is the one being created, so there is no tenant context to scope by.
                         InstitutionRolePermission.institution_id == institution_id,
                         InstitutionRolePermission.role_key == role.key,
                     )
@@ -332,7 +337,9 @@ async def seed_institution_roles(
     total = len(
         (
             await session.execute(
-                select(InstitutionRole).where(
+                select(
+                    InstitutionRole
+                ).where(  # audit-exempt: tenant creation - the tenant is the one being created, so there is no tenant context to scope by.
                     InstitutionRole.institution_id == institution_id
                 )
             )
@@ -365,7 +372,11 @@ async def seed_user_role_assignments(
     users = (
         (
             await session.execute(
-                select(User).where(User.institution_id == institution_id)
+                select(
+                    User
+                ).where(  # audit-exempt: tenant creation - the tenant is the one being created, so there is no tenant context to scope by.
+                    User.institution_id == institution_id
+                )
             )
         )
         .scalars()
@@ -378,7 +389,11 @@ async def seed_user_role_assignments(
         row.user_id
         for row in (
             await session.execute(
-                select(UserRole).where(UserRole.institution_id == institution_id)
+                select(
+                    UserRole
+                ).where(  # audit-exempt: tenant creation - the tenant is the one being created, so there is no tenant context to scope by.
+                    UserRole.institution_id == institution_id
+                )
             )
         )
         .scalars()

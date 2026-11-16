@@ -265,9 +265,10 @@ def authorize(
             request.state.user_role = platform_ctx.role
             request.state.user_institution_id = None
             request.state.user_department_id = None
-            from app.core.rls import set_rls_context
-
-            set_rls_context(user_id=platform_ctx.user_id, role=platform_ctx.role, institution_id=None, department_id=None)
+            # The platform exemption is carried to PostgreSQL by the session
+            # hook, which reads the tenant context directly. A platform
+            # operator runs context-free, so the hook sets
+            # `app.current_platform = 'true'` instead of a campus.
             return platform_ctx
 
         # Step 2: Look up user in PostgreSQL by firebase_uid only.
@@ -387,21 +388,17 @@ def authorize(
                     },
                 )
 
-        # Attach to request state for RLS middleware
+        # Attach to request state, for the observability and audit layers.
         request.state.user_id = ctx.user_id
         request.state.user_role = ctx.role
         request.state.user_institution_id = ctx.institution_id
         request.state.user_department_id = ctx.department_id
 
-        # Set RLS context vars NOW (before any DB queries in the route handler)
-        from app.core.rls import set_rls_context
-
-        set_rls_context(
-            user_id=ctx.user_id,
-            role=ctx.role,
-            institution_id=ctx.institution_id,
-            department_id=ctx.department_id,
-        )
+        # No RLS context is set here on purpose. The session hook
+        # (`app/core/tenant_session.py`) reads the tenant context itself and
+        # sets `app.current_institution_id` on every transaction, so a
+        # service cannot forget to do it. A second, parallel mechanism would
+        # only create a way for the two to disagree.
 
         return ctx
 
@@ -493,7 +490,9 @@ async def _build_auth_context(user: Any, decoded: dict) -> AuthContext:
             from app.models.student_profile import StudentProfile
 
             result = await session.execute(
-                scope_select(select(StudentProfile), StudentProfile).where(StudentProfile.user_id == user.id)
+                scope_select(select(StudentProfile), StudentProfile).where(
+                    StudentProfile.user_id == user.id
+                )
             )
             sp = result.scalar_one_or_none()
             if sp:
@@ -509,14 +508,18 @@ async def _build_auth_context(user: Any, decoded: dict) -> AuthContext:
             from app.models.faculty_profile import FacultyProfile
 
             result = await session.execute(
-                scope_select(select(FacultyProfile), FacultyProfile).where(FacultyProfile.user_id == user.id)
+                scope_select(select(FacultyProfile), FacultyProfile).where(
+                    FacultyProfile.user_id == user.id
+                )
             )
             fp = result.scalar_one_or_none()
             if fp and fp.department_id:
                 ctx.department_id = fp.department_id
 
             result = await session.execute(
-                scope_select(select(FacultyAllocation.section_id), FacultyAllocation).where(FacultyAllocation.faculty_id == user.id)
+                scope_select(select(FacultyAllocation.section_id), FacultyAllocation).where(
+                    FacultyAllocation.faculty_id == user.id
+                )
             )
             ctx.assigned_class_ids = [row[0] for row in result.all()]
 
@@ -527,7 +530,9 @@ async def _build_auth_context(user: Any, decoded: dict) -> AuthContext:
             from app.models.board_profile import BoardProfile
 
             result = await session.execute(
-                scope_select(select(BoardProfile), BoardProfile).where(BoardProfile.user_id == user.id)
+                scope_select(select(BoardProfile), BoardProfile).where(
+                    BoardProfile.user_id == user.id
+                )
             )
             bp = result.scalar_one_or_none()
             if bp and bp.room_id:

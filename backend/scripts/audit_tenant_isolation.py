@@ -121,6 +121,7 @@ def _line_has_exemption(path: pathlib.Path, node: ast.Call) -> bool:
             return True
     return False
 
+
 for f in ROOT.rglob("*.py"):
     if f.parent.name == "models":
         continue
@@ -161,9 +162,7 @@ for f in ROOT.rglob("*.py"):
     # safe - the guard returns None for a row owned by another tenant
     guarded_pks: set[int] = set()
     for node in ast.walk(tree):
-        if isinstance(node, ast.Call) and ast.unparse(node.func).endswith(
-            "guard_fetch_or_none"
-        ):
+        if isinstance(node, ast.Call) and ast.unparse(node.func).endswith("guard_fetch_or_none"):
             for child in ast.walk(node):
                 guarded_pks.add(id(child))
 
@@ -176,6 +175,14 @@ for f in ROOT.rglob("*.py"):
             if id(node) in scoped_selects:
                 # Already wrapped in scope_select - the campus filter is on it.
                 continue
+            if _line_has_exemption(f, node):
+                # A reviewed, deliberate exception. The marker is honoured
+                # here exactly as it is for raw SQL: without it, a query that
+                # is scoped by an explicit institution_id argument - a
+                # tenant being created, a grant run by the platform console -
+                # could only be expressed by dropping the filter, which is
+                # worse than saying so in a comment.
+                continue
             for arg in node.args:
                 name = ast.unparse(arg).split(".")[0]
                 if name in tenant_owned and ast.unparse(arg) not in scoped_models:
@@ -184,6 +191,8 @@ for f in ROOT.rglob("*.py"):
                     )
 
         if func.endswith(".get") and len(node.args) >= 1:
+            if _line_has_exemption(f, node):
+                continue
             name = ast.unparse(node.args[0]).split(".")[0]
             if name in tenant_owned and id(node) not in guarded_pks:
                 pk_fetches.append(
@@ -261,7 +270,9 @@ if "--write-baseline" in sys.argv:
 if "--check-baseline" in sys.argv:
     if not BASELINE.exists():
         print(f"::error::no baseline at {BASELINE}")
-        print("::error::create it once with: python scripts/audit_tenant_isolation.py --write-baseline")
+        print(
+            "::error::create it once with: python scripts/audit_tenant_isolation.py --write-baseline"
+        )
         sys.exit(1)
     baseline = json.loads(BASELINE.read_text(encoding="utf-8"))
     regressions = 0

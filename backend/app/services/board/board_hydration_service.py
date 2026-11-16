@@ -22,9 +22,9 @@ from app.services.common.hydration_base import (
     compute_manifest_hash,
     get_cached,
     get_hydration_version,
-    get_session,
     invalidate_hydration_cache,
     invalidate_hydration_version,
+    session_maker,
     set_cache,
     set_hydration_version,
 )
@@ -191,7 +191,7 @@ class BoardHydrationService:
 
     @staticmethod
     async def _get_profile(board_user_id: str, room_id: str) -> dict[str, Any]:
-        async with get_session()() as session:
+        async with session_maker() as session:
             stmt = (
                 scope_select(select(User, BoardProfile, Room, Institution), User)
                 .outerjoin(BoardProfile, User.id == BoardProfile.user_id)
@@ -285,17 +285,20 @@ class BoardHydrationService:
         if slot_definitions:
             break_slots = [s for s in slot_definitions.get("slots", []) if s.get("is_break")]
 
-        async with get_session()() as session:
+        async with session_maker() as session:
             stmt = (
-                scope_select(select(
+                scope_select(
+                    select(
+                        TimetableSlot,
+                        Course.name.label("course_name"),
+                        Section.name.label("section_name"),
+                        Section.academic_year,
+                        Section.semester,
+                        User.name.label("faculty_name"),
+                        Room.room_number,
+                    ),
                     TimetableSlot,
-                    Course.name.label("course_name"),
-                    Section.name.label("section_name"),
-                    Section.academic_year,
-                    Section.semester,
-                    User.name.label("faculty_name"),
-                    Room.room_number,
-                ), TimetableSlot)
+                )
                 .join(Course, TimetableSlot.course_code == Course.code)
                 .join(Section, TimetableSlot.section_id == Section.id)
                 .outerjoin(User, TimetableSlot.faculty_id == User.id)
@@ -578,7 +581,7 @@ class BoardHydrationService:
         rosters: dict[str, list[dict[str, Any]]] = {}
         section_meta: dict[str, dict[str, Any]] = {}
 
-        async with get_session()() as session:
+        async with session_maker() as session:
             # Auto-enroll: ensure every student in the section has enrollments
             # for all courses in the timetable. This handles students added to
             # a section after the initial enrollment import.
@@ -586,12 +589,15 @@ class BoardHydrationService:
 
             # Fetch section metadata for all sections in the schedule
             section_ids = {sid for sid, _ in pairs_list}
-            sec_stmt = scope_select(select(
-                Section.id,
-                Section.name,
-                Section.academic_year,
-                Section.semester,
-            ), Section).where(Section.id.in_(section_ids))
+            sec_stmt = scope_select(
+                select(
+                    Section.id,
+                    Section.name,
+                    Section.academic_year,
+                    Section.semester,
+                ),
+                Section,
+            ).where(Section.id.in_(section_ids))
             sec_result = await session.execute(sec_stmt)
             for sec_row in sec_result.all():
                 sid, name, year, sem = sec_row
@@ -604,15 +610,18 @@ class BoardHydrationService:
                 }
 
             stmt = (
-                scope_select(select(
-                    User.id.label("student_id"),
-                    User.name,
-                    StudentProfile.roll_number,
-                    StudentProfile.section_id,
-                    Enrollment.course_code,
-                    Section.name.label("section_name"),
-                    Section.academic_year,
-                ), User)
+                scope_select(
+                    select(
+                        User.id.label("student_id"),
+                        User.name,
+                        StudentProfile.roll_number,
+                        StudentProfile.section_id,
+                        Enrollment.course_code,
+                        Section.name.label("section_name"),
+                        Section.academic_year,
+                    ),
+                    User,
+                )
                 .join(Enrollment, User.id == Enrollment.student_id)
                 .join(StudentProfile, User.id == StudentProfile.user_id)
                 .join(Section, StudentProfile.section_id == Section.id)

@@ -56,6 +56,7 @@ TENANT_VAR = "app.current_institution_id"
 ROLE_VAR = "app.current_user_role"
 PLATFORM_VAR = "app.current_platform"
 
+
 def _current_tenant() -> str | None:
     from app.core.tenancy.context import get_tenant_context
 
@@ -115,9 +116,7 @@ def set_tenant_on_begin(session, transaction, connection) -> None:
             # The platform console reads across tenants. It says so
             # explicitly, and every such read is audited in
             # platform_audit_events.
-            connection.execute(
-                text(f"SELECT set_config('{PLATFORM_VAR}', 'true', true)")
-            )
+            connection.execute(text(f"SELECT set_config('{PLATFORM_VAR}', 'true', true)"))
         if tenant_id is not None:
             connection.execute(
                 text(f"SELECT set_config('{TENANT_VAR}', :inst, true)"),

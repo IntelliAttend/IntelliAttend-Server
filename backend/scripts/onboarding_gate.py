@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any
 
 from sqlalchemy import inspect, select, text
@@ -121,9 +122,7 @@ class OnboardingGate:
                 unique = inspector.get_unique_constraints(table_name)
                 covered = any(
                     "institution_id" in (idx.get("column_names") or []) for idx in indexes
-                ) or any(
-                    "institution_id" in (uq.get("column_names") or []) for uq in unique
-                )
+                ) or any("institution_id" in (uq.get("column_names") or []) for uq in unique)
                 if not covered:
                     unscoped.append(table_name)
             return checked, unscoped
@@ -155,11 +154,7 @@ class OnboardingGate:
             path = getattr(route, "path", None)
             if path:
                 paths.add(path)
-        unclassified = [
-            p
-            for p in sorted(paths)
-            if classify(p) is None
-        ]
+        unclassified = [p for p in sorted(paths) if classify(p) is None]
         return GateCheck(
             name="route_manifest_coverage",
             passed=not unclassified,
@@ -204,14 +199,21 @@ class OnboardingGate:
             enabled = {r[0]: (r[1], r[2]) for r in rows}
             armed = [n for n, (e, f) in enabled.items() if e]
             forced = [n for n, (e, f) in enabled.items() if e and f]
-            # The RLS listener must not be commented out.
-            from app.core import database as database_module
 
-            source = open(database_module.__file__, encoding="utf-8").read()
-            listener_live = "install_rls_listener" in source and "install_rls_listener  #" not in source
-            listener_disabled = "RLS session listener DISABLED" in source
+            # The tenant session hook must be installed, and it must use
+            # `set_config(..., is_local => true)` — NOT `SET LOCAL`, which is
+            # a utility statement and cannot take bind parameters. The wrong
+            # form is a syntax error that aborts every statement in the
+            # transaction, and SQLite has no session variables, so the unit
+            # suite cannot see it. Only the postgres-marked tests can.
+            from app.core import tenant_session as tenant_session_module
 
-            passed = bool(armed) and listener_disabled is False
+            source = Path(tenant_session_module.__file__).read_text(encoding="utf-8")
+            hook_installed = "after_begin" in source and "set_tenant_on_begin" in source
+            uses_set_config = "set_config(" in source
+            uses_set_local = "SET LOCAL" in source.upper()
+
+            passed = bool(armed) and hook_installed and uses_set_config and not uses_set_local
             return GateCheck(
                 name="rls_backstop",
                 passed=passed,
@@ -223,8 +225,9 @@ class OnboardingGate:
                 evidence={
                     "enabled": armed,
                     "forced": forced,
-                    "listener_live": listener_live,
-                    "listener_disabled": listener_disabled,
+                    "hook_installed": hook_installed,
+                    "uses_set_config": uses_set_config,
+                    "uses_set_local": uses_set_local,
                 },
             )
 
@@ -257,9 +260,7 @@ class OnboardingGate:
             ):
                 try:
                     total = (
-                        await session.execute(
-                            text(f"select count(*) from {model.__tablename__}")
-                        )
+                        await session.execute(text(f"select count(*) from {model.__tablename__}"))
                     ).scalar_one()
                     scoped = (
                         await session.execute(
