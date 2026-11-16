@@ -44,6 +44,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_session_factory
 from app.core.tenancy.repository import scope_select, stamp_instance
+from app.core.tenant_lifecycle import ARCHETYPES
 from app.models.institution_setting import InstitutionSetting
 
 logger = logging.getLogger(__name__)
@@ -139,6 +140,16 @@ def _validate_domain(value: Any) -> str:
     return cleaned
 
 
+def _validate_retention_days(value: Any) -> int:
+    if not isinstance(value, int) or isinstance(value, bool):
+        raise InvalidSettingValueError("tenant_exit_retention_days must be an integer")
+    if not 0 <= value <= 3650:
+        raise InvalidSettingValueError(
+            "tenant_exit_retention_days must be between 0 and 3650 days"
+        )
+    return value
+
+
 # ── the registry ──────────────────────────────────────────────────────
 # Every key the platform knows. A key not listed here cannot be stored.
 REGISTRY: dict[str, SettingSpec] = {
@@ -212,6 +223,32 @@ REGISTRY: dict[str, SettingSpec] = {
                 "'campus'."
             ),
             validator=lambda v: v if v in ("institution", "campus") else _validate_non_empty(v),
+        ),
+        SettingSpec(
+            key="tenant_archetype",
+            value_type=SettingType.STRING,
+            default="",
+            description=(
+                "The archetype preset this tenant runs: 'k12_school', "
+                "'engineering_college', 'university' or 'coaching_center'. "
+                "Empty means not chosen yet, and the readiness gate will not "
+                "let the tenant go live until it is. An archetype is a seed "
+                "preset - default hierarchy, grids, policies - never a code "
+                "path (INSTITUTION_MODEL.md §10)."
+            ),
+            validator=lambda v: v if v in ("", *ARCHETYPES) else _validate_non_empty(v),
+        ),
+        SettingSpec(
+            key="tenant_exit_retention_days",
+            value_type=SettingType.INTEGER,
+            default=90,
+            description=(
+                "How many days a tenant's data is retained after the tenant "
+                "is archived. The retention period is a promise to the "
+                "school, so it is a setting and not a constant. Zero means "
+                "the data may be purged as soon as the exit is approved."
+            ),
+            validator=_validate_retention_days,
         ),
     )
 }

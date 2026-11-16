@@ -22,7 +22,7 @@ Ids are derived from the tenant's slug, so:
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import date
+from datetime import UTC, date, datetime, time
 from typing import Any
 
 #: The roles a tenant can have people in. Each maps to a persona the
@@ -45,6 +45,9 @@ class Tenant:
     students: list[Any] = field(default_factory=list)
     student_profiles: list[Any] = field(default_factory=list)
     enrollments: list[Any] = field(default_factory=list)
+    faculty_profile: Any = None
+    board_profile: Any = None
+    slot: Any = None
 
     @property
     def institution_id(self) -> str:
@@ -112,6 +115,16 @@ class TenantBuilder:
         semester: str = "1",
         roles: tuple[str, ...] = DEFAULT_ROLES,
         students: int = 3,
+        #: The tenant's lifecycle state. `active` is what most tests want;
+        #: `provisioning` is what a lifecycle test wants, because a tenant
+        #: that has never been onboarded is not live.
+        status: str = "active",
+        #: The plan to activate. `smart_campus` includes SmartBoard, so the
+        #: readiness gate's smoke test has to find a board.
+        plan: str = "smart_campus",
+        #: The archetype preset. Empty means "not chosen yet", which is
+        #: what a lifecycle test wants when it is testing the gate.
+        archetype: str = "k12_school",
     ) -> None:
         self.slug = slug
         self.name = name or f"{slug.title()} School"
@@ -121,6 +134,9 @@ class TenantBuilder:
         self.semester = semester
         self.roles = roles
         self.student_count = students
+        self.status = status
+        self.plan = plan
+        self.archetype = archetype
 
     # ── ids ──────────────────────────────────────────────────────────────
     # Derived, not random. A failing test can then be reproduced by
@@ -161,8 +177,13 @@ class TenantBuilder:
         """Create the whole graph and return it."""
         from app.models.academic_term import AcademicTerm
         from app.models.department import Department, Program, Room, Section
-        from app.models.enrollment import Enrollment
+        from app.models.enrollment import Enrollment, TimetableSlot
+        from app.models.faculty_profile import FacultyProfile
+        from app.models.board_profile import BoardProfile
         from app.models.institution import Institution
+        from app.models.institution_domain import InstitutionDomain
+        from app.models.institution_module import InstitutionModule
+        from app.models.institution_setting import InstitutionSetting
         from app.models.student_profile import StudentProfile
         from app.models.user import User
 
@@ -172,9 +193,58 @@ class TenantBuilder:
             slug=self.slug,
             domain=self.domain,
             timezone=self.timezone,
-            status="active",
+            status=self.status,
         )
         session.add(institution)
+
+        # The tenant's primary domain. The platform addresses a tenant by
+        # hostname, and the readiness gate insists that one exists - a
+        # tenant nobody can reach is not a tenant.
+        session.add(
+            InstitutionDomain(
+                id=f"dom-{self.slug}",
+                institution_id=self.institution_id,
+                domain=f"{self.slug}.intelliattend.app",
+                is_primary=True,
+                tls_status="issued",
+                verified_at=datetime.now(UTC),
+                created_at=datetime.now(UTC),
+            )
+        )
+
+        # The plan the tenant bought. A tenant with no modules is a tenant
+        # with no product, so the harness activates a coherent plan: every
+        # module's `requires` chain is satisfied, which is what the
+        # readiness gate checks.
+        from app.core.tenancy.entitlements import activate_plan, parse_plan
+
+        plan_enum = parse_plan(self.plan)
+        activation = activate_plan(plan_enum)
+        now = datetime.now(UTC)
+        for code in activation.granted:
+            session.add(
+                InstitutionModule(
+                    institution_id=self.institution_id,
+                    module_code=code.value,
+                    enabled=True,
+                    plan_code=plan_enum.value,
+                    activated_at=now,
+                )
+            )
+
+        # The archetype preset, as the typed setting it is.
+        if self.archetype:
+            session.add(
+                InstitutionSetting(
+                    institution_id=self.institution_id,
+                    scope_type="institution",
+                    scope_id=None,
+                    key="tenant_archetype",
+                    value=self.archetype,
+                    updated_by="harness",
+                    updated_at=now,
+                )
+            )
 
         department = Department(
             id=self.department_id,
@@ -249,6 +319,48 @@ class TenantBuilder:
             )
             session.add(user)
             tenant.users[role] = user
+
+        # The profiles the readiness gate's smoke test resolves: a faculty
+        # member and a board. Without them the tenant is not ready, which
+        # is exactly what the gate is for — so a test that wants a ready
+        # tenant gets one, and a test that wants an unready tenant says so.
+        if "faculty" in tenant.users:
+            faculty_profile = FacultyProfile(
+                user_id=tenant.users["faculty"].id,
+                institution_id=self.institution_id,
+                department_id=self.department_id,
+                designation="Teacher",
+            )
+            session.add(faculty_profile)
+            tenant.faculty_profile = faculty_profile
+        if "board" in tenant.users:
+            board_profile = BoardProfile(
+                user_id=tenant.users["board"].id,
+                institution_id=self.institution_id,
+                room_id=self.room_id,
+                device_name="Classroom Board",
+                status="active",
+            )
+            session.add(board_profile)
+            tenant.board_profile = board_profile
+
+        # One timetable slot. A school with no timetable cannot take
+        # attendance, so the tenant graph includes one: the readiness gate
+        # asks for it, and the session factory builds on it.
+        if "faculty" in tenant.users:
+            slot = TimetableSlot(
+                institution_id=self.institution_id,
+                course_code="CS101",
+                faculty_id=tenant.users["faculty"].id,
+                section_id=self.section_id,
+                room_id=self.room_id,
+                slot_type="regular",
+                day_of_week=1,
+                start_time=time(9, 0),
+                end_time=time(9, 50),
+            )
+            session.add(slot)
+            tenant.slot = slot
 
         # Students: a user row (for the login) and a profile (for the
         # person), plus an enrollment (for the seat).

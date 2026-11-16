@@ -65,7 +65,6 @@ class AttendanceSessionFactory:
 
         self._slot_seq += 1
         slot = TimetableSlot(
-            id=self._slot_seq,
             institution_id=self.tenant.institution_id,
             course_code=self.course_code,
             section_id=self.tenant.section_id,

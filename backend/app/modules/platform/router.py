@@ -3,6 +3,7 @@ from fastapi import APIRouter, Depends
 from app.core.authorization import AuthContext, authorize
 from app.core.database import get_session_factory
 from app.modules.platform import service
+from app.modules.platform.lifecycle import router as lifecycle_router
 from app.modules.platform.schemas import (
     CloseSupportRequest,
     CreateInstitutionRequest,
@@ -15,6 +16,10 @@ from app.modules.platform.schemas import (
 )
 
 router = APIRouter(tags=["Platform"])
+
+# The tenant lifecycle routes live in their own module but belong to the
+# platform surface, so they are mounted here rather than in main.py.
+router.include_router(lifecycle_router)
 
 
 def _actor(ctx: AuthContext) -> tuple[str, str | None]:

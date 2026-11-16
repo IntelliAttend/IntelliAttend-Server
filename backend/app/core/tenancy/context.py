@@ -31,6 +31,7 @@ from app.core.tenancy.errors import (
     TenantMismatchError,
     TenantSuspendedError,
 )
+from app.core.tenant_lifecycle import PRE_LIVE_STATES
 
 logger = logging.getLogger(__name__)
 
@@ -222,10 +223,32 @@ async def resolve_tenant_context(
         inst_status = getattr(institution, "status", "active")
         # DB rows always return a string; tolerate test doubles whose status
         # is not a string (unmocked attribute) as active.
+        #
+        # Two families of non-live state, and they are treated differently.
+        #
+        # **Pre-live** (`provisioning`, `configuring`, `validating`): the
+        # school is still building itself. It MUST be able to sign in and
+        # configure - departments, terms, timetable, staff - because that
+        # is the entire point of the pre-live states. What it may not do is
+        # be *live*: the readiness gate has not passed, the platform has
+        # not declared it ready, and the things that key off a live tenant
+        # (the period-alert sender) key off `active`, not off "signed in".
+        #
+        # **Off** (`suspended`, `exiting`, `archived`): the school is not
+        # using the product. Nobody may sign in. This is the behaviour that
+        # existed before the lifecycle, and it is preserved exactly.
         if isinstance(inst_status, str) and inst_status != "active":
-            raise TenantSuspendedError(
-                f"Institution {institution_id!r} is suspended — access denied."
-            )
+            if inst_status in PRE_LIVE_STATES:
+                logger.info(
+                    "TENANT_PRE_LIVE tenant=%s status=%s — the tenant may sign in "
+                    "to configure itself, but it is not live",
+                    institution_id,
+                    inst_status,
+                )
+            else:
+                raise TenantSuspendedError(
+                    f"Institution {institution_id!r} is {inst_status} — access denied."
+                )
 
         try:
             mod_result = await session.execute(

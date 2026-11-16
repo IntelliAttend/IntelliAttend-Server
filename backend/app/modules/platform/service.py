@@ -375,13 +375,25 @@ async def catalog(session: Any) -> list[dict[str, Any]]:
 
 @platform_level
 async def create_institution(session: Any, *, name: str, slug: str, timezone: str, plan: str, actor_id: str, actor_email: str | None) -> dict[str, Any]:
-    """Onboard one tenant: identity + default domain + seed modules from a plan."""
+    """Onboard one tenant: identity + default domain + seed modules from a plan.
+
+    The tenant is created in `provisioning`, **not** `active`.
+
+    A tenant that is `active` before it has a department, a term, a
+    timetable or a single person is a tenant the school can sign in to and
+    find broken. The lifecycle gate (`app/core/tenant_lifecycle.py`) makes
+    that state explicit: the tenant is created, the operator configures it,
+    the readiness gate says whether it is ready, and only then does it go
+    live. See `docs/architecture/INSTITUTION_MODEL.md` §10.
+    """
     if await session.get(Institution, slug) is not None:
         raise HTTPException(status_code=409, detail={"error_code": "SLUG_TAKEN"})
     plan_enum = parse_plan(plan)
     activation = activate_plan(plan_enum)
     now = datetime.now(UTC)
-    inst = Institution(id=slug, slug=slug, name=name, timezone=timezone, status="active")
+    inst = Institution(
+        id=slug, slug=slug, name=name, timezone=timezone, status="provisioning"
+    )
     session.add(inst)
     session.add(
         InstitutionDomain(
@@ -417,10 +429,24 @@ async def create_institution(session: Any, *, name: str, slug: str, timezone: st
 
     await record_audit(
         session, actor_id=actor_id, actor_email=actor_email, institution_id=slug,
-        action="TENANT_CREATED", detail={"name": name, "plan": plan_enum.value, "granted": sorted(c.value for c in activation.granted), "roles": role_count},
+        action="TENANT_CREATED",
+        detail={
+            "name": name,
+            "plan": plan_enum.value,
+            "granted": sorted(c.value for c in activation.granted),
+            "roles": role_count,
+            "lifecycle_state": "provisioning",
+        },
     )
     await session.commit()
-    return {"id": slug, "slug": slug, "name": name, "address": f"{slug}.intelliattend.app"}
+    return {
+        "id": slug,
+        "slug": slug,
+        "name": name,
+        "address": f"{slug}.intelliattend.app",
+        "state": "provisioning",
+        "next_actions": ["begin_configuration", "cancel"],
+    }
 
 
 @platform_level
@@ -508,17 +534,88 @@ async def set_module(session: Any, *, institution_id: str, module_code: str, ena
 
 @platform_level
 async def set_status(session: Any, *, institution_id: str, status: str, actor_id: str, actor_email: str | None) -> dict[str, Any]:
+    """Move a tenant between lifecycle states — through the guarded machine.
+
+    This used to be a bare column write: `inst.status = status`, with no
+    check on where the tenant was or where it was going. That is how an
+    archived tenant came back to life without a single onboarding step
+    being performed.
+
+    It is now a thin adapter over the lifecycle machine, so it can only
+    perform a move the machine declares. The moves that need a gate or a
+    reason are refused here with a pointer to the transition route, which
+    is where those moves belong.
+
+    Prefer `POST /api/v1/platform/institutions/{id}/lifecycle/transition`.
+    """
+    from app.core.tenant_lifecycle import actions_from
+    from app.services.tenant_lifecycle_service import (
+        LifecycleServiceError,
+        transition,
+    )
+
     inst = await session.get(Institution, institution_id)
     if inst is None:
         raise HTTPException(status_code=404, detail={"error_code": "NOT_FOUND"})
-    inst.status = status
-    inst.updated_at = datetime.now(UTC)
-    await record_audit(
-        session, actor_id=actor_id, actor_email=actor_email, institution_id=institution_id,
-        action="TENANT_STATUS", detail={"status": status},
-    )
+
+    current = str(inst.status)
+    legal = sorted(actions_from(current))
+
+    # The target status tells us which move the caller means. Only the
+    # single-step moves are reachable from here.
+    ACTION_FOR_STATUS = {
+        "suspended": "suspend",
+        "active": "resume",
+    }
+    action = ACTION_FOR_STATUS.get(status)
+    if action is None:
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "error_code": "USE_LIFECYCLE_TRANSITION",
+                "message": (
+                    f"{status!r} is not reachable in one step from {current!r}. "
+                    f"Legal moves here: {', '.join(legal)}. "
+                    "Use POST /api/v1/platform/institutions/{id}/lifecycle/transition."
+                ),
+            },
+        )
+    if action not in legal:
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "error_code": "ILLEGAL_TRANSITION",
+                "message": (
+                    f"The {action!r} move is not legal from {current!r}. "
+                    f"Legal moves here: {', '.join(legal)}."
+                ),
+            },
+        )
+    if action in ("suspend", "begin_exit"):
+        # These need a reason, and the reason is the whole point.
+        raise HTTPException(
+            status_code=400,
+            detail={
+                "error_code": "REASON_REQUIRED",
+                "message": (
+                    f"The {action!r} move needs a reason. "
+                    "Use POST /api/v1/platform/institutions/{id}/lifecycle/transition."
+                ),
+            },
+        )
+
+    try:
+        out = await transition(
+            session,
+            institution_id=institution_id,
+            action=action,
+            actor_id=actor_id,
+            actor_email=actor_email,
+        )
+    except LifecycleServiceError as exc:
+        raise HTTPException(status_code=409, detail={"error_code": "TRANSITION_REFUSED", "message": str(exc)}) from exc
     await session.commit()
-    return {"id": institution_id, "status": status}
+    return {"id": institution_id, "status": out["to_state"], "from_status": current}
 
 
 @platform_level
