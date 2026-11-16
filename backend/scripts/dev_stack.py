@@ -103,9 +103,13 @@ def main() -> int:
     dsn = f"postgresql://postgres@127.0.0.1:{PG_PORT}/{DB_NAME}"
     app_env = {
         "DATABASE_URL": dsn,
-        "JWT_SECRET": os.environ.get("JWT_SECRET", "dev-only-secret-not-used-for-auth-32chars"),
+        "JWT_SECRET": os.environ.get(
+            "JWT_SECRET", "dev-only-secret-not-used-for-auth-32chars"
+        ),
         "FIREBASE_PROJECT_ID": os.environ.get("FIREBASE_PROJECT_ID", "intelliattend-a2564"),
-        "QR_SECRET_KEY": os.environ.get("QR_SECRET_KEY", "dev-only-qr-secret"),
+        "QR_SECRET_KEY": os.environ.get(
+            "QR_SECRET_KEY", "dev-only-qr-secret-not-used-for-prod-32chars"
+        ),
         "ENVIRONMENT": "development",
         "REDIS_ENABLED": "false",
         "PYTHONIOENCODING": "utf-8",

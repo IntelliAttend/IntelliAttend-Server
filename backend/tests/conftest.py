@@ -12,8 +12,13 @@ def logger_event(self, event_name: str, **kwargs):
 logging.Logger.event = logger_event
 
 # Mock Environment Variables for all tests
-os.environ["QR_SECRET_KEY"] = "test_qr_secret_key_for_unit_tests"
-os.environ["JWT_SECRET"] = "test_secret_key_for_unit_tests"
+#
+# The secrets are long enough to satisfy the production strength rules
+# (see app/core/config.py): a shared secret that is short or obvious is
+# worse than one that is missing, because it looks configured. These are
+# test-only values and never leave the machine.
+os.environ["QR_SECRET_KEY"] = "test_qr_secret_key_for_unit_tests_only"
+os.environ["JWT_SECRET"] = "test_jwt_secret_key_for_unit_tests_only"
 # The app builds its engine with `create_async_engine`, so the URL MUST use an
 # async driver. A plain "sqlite://" URL makes SQLAlchemy raise
 # InvalidRequestError("The asyncio extension requires an async driver") at import
