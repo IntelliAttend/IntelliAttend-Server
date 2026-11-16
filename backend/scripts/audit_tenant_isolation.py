@@ -59,14 +59,52 @@ raw_sql: list[tuple[str, int, str]] = []
 unparsed: list[str] = []
 
 # Paths whose reads are deliberately not campus-scoped, so the audit does
-# not report them as defects:
+# not report them as defects.
 #
-#   modules/platform/ - the platform console reads across tenants on
+#   app/modules/platform/ - the platform console reads across tenants on
 #     purpose; every such read is audited in platform_audit_events.
-#   core/tenancy/     - this package IS the scoping machinery. Its own
+#   app/core/tenancy/     - this package IS the scoping machinery. Its own
 #     queries are explicitly filtered on institution_id, or are the
 #     deliberately cross-tenant ones.
-EXEMPT_PREFIXES = ("modules/platform/", "core/tenancy/")
+#
+# The audit also reads `scripts/` and `alembic/versions/`, because a
+# consolidation script or a data migration can leak exactly as badly as a
+# route can. Those two directories have their own category exemptions:
+#
+#   alembic/versions/ - a migration is a ONE-TIME, owner-run, cross-tenant
+#     operation by definition. The migration that fixed every row's
+#     timezone could not have been tenant-scoped and still have fixed
+#     every row.
+#   scripts/seed_     - development seed data. It creates demo rows for a
+#     demo tenant, and it is not part of a deployment.
+#
+# Everything else in scripts/ is audited, so a NEW operational script is
+# covered by default rather than by remembering to add an exemption.
+EXEMPT_PREFIXES = (
+    "app/modules/platform/",
+    "app/core/tenancy/",
+    "alembic/versions/",
+    "scripts/seed_",
+    # A codemod that ADDS scope_select; its selects are templates, not reads.
+    "scripts/apply_scope_select",
+    # Validates the time model across every tenant, by design.
+    "scripts/validate_time_model",
+    # A platform admin has no institution, so there is no campus to scope to.
+    "scripts/create_platform_admin",
+    "scripts/ensure_admin",
+    # Audits the board fleet across tenants, by design.
+    "scripts/audit_board_firebase",
+    # Merges one tenant into another - cross-tenant by definition.
+    "scripts/consolidate_tenant",
+    # Development data inspection and import.
+    "scripts/analyze_excel",
+    "scripts/sync_excel_to_db",
+    # Local development stack and server.
+    "scripts/dev_stack",
+    "scripts/run_dev_api",
+    # Route inventory - reads no rows.
+    "scripts/inventory_routes",
+)
 
 # A line carrying this marker is a reviewed, deliberate exception.
 EXEMPTION_MARKER = "audit-exempt:"
@@ -122,10 +160,20 @@ def _line_has_exemption(path: pathlib.Path, node: ast.Call) -> bool:
     return False
 
 
-for f in ROOT.rglob("*.py"):
+# Roots the audit reads.
+#
+# `app/` is the product. The operational scripts and the migrations touch
+# the same tables and can leak just as easily: a consolidation script that
+# updates one tenant's rows without a filter is the same defect as a
+# route that does. Those directories were outside the scan, so a leak
+# there was invisible.
+AUDIT_ROOTS = (ROOT, BACKEND / "scripts", BACKEND / "alembic" / "versions")
+
+for audit_root in AUDIT_ROOTS:
+  for f in audit_root.rglob("*.py"):
     if f.parent.name == "models":
         continue
-    rel = f.relative_to(ROOT).as_posix()
+    rel = f.relative_to(BACKEND).as_posix()
     if any(rel.startswith(p) for p in EXEMPT_PREFIXES):
         continue
     # utf-8-sig so a file saved with a byte-order mark still parses.
@@ -135,7 +183,7 @@ for f in ROOT.rglob("*.py"):
     except SyntaxError as exc:
         # A file the audit cannot read is a file the audit cannot vouch for.
         # Skipping it silently would make the gate meaningless.
-        unparsed.append(f"{f.relative_to(ROOT).as_posix()} (line {exc.lineno})")
+        unparsed.append(f"{f.relative_to(BACKEND).as_posix()} (line {exc.lineno})")
         continue
 
     # A select() that is the statement argument of a scope_select() call is
@@ -183,11 +231,22 @@ for f in ROOT.rglob("*.py"):
                 # could only be expressed by dropping the filter, which is
                 # worse than saying so in a comment.
                 continue
+            # A statement that filters on institution_id is scoped. This is
+            # the same judgement the raw-SQL branch makes, and it was
+            # missing here, so the two halves of the audit disagreed about
+            # what "scoped" means.
+            #
+            # The limitation is deliberate and known: the audit can see that
+            # a query names institution_id, not that it names the RIGHT one.
+            # That is what the ratchet and code review are for.
+            statement = _enclosing_statement(parents, node)
+            if statement is not None and "institution_id" in ast.unparse(statement).lower():
+                continue
             for arg in node.args:
                 name = ast.unparse(arg).split(".")[0]
                 if name in tenant_owned and ast.unparse(arg) not in scoped_models:
                     unscoped_select.append(
-                        (f.relative_to(ROOT).as_posix(), node.lineno, ast.unparse(arg))
+                        (f.relative_to(BACKEND).as_posix(), node.lineno, ast.unparse(arg))
                     )
 
         if func.endswith(".get") and len(node.args) >= 1:
@@ -196,7 +255,7 @@ for f in ROOT.rglob("*.py"):
             name = ast.unparse(node.args[0]).split(".")[0]
             if name in tenant_owned and id(node) not in guarded_pks:
                 pk_fetches.append(
-                    (f.relative_to(ROOT).as_posix(), node.lineno, ast.unparse(node.args[0]))
+                    (f.relative_to(BACKEND).as_posix(), node.lineno, ast.unparse(node.args[0]))
                 )
 
         if func == "text":
@@ -218,7 +277,7 @@ for f in ROOT.rglob("*.py"):
                 continue
             for table in table_names:
                 if table.lower() in sql:
-                    raw_sql.append((f.relative_to(ROOT).as_posix(), node.lineno, table))
+                    raw_sql.append((f.relative_to(BACKEND).as_posix(), node.lineno, table))
 
 
 def report(title: str, rows: list[tuple[str, int, str]]) -> None:
