@@ -21,8 +21,19 @@ class Institution(Base):
     updated_at: Mapped[datetime] = mapped_column(nullable=False, default=lambda: datetime.now(UTC))
 
     __table_args__ = (
+        # The tenant lifecycle vocabulary. `app/core/tenant_lifecycle.py`
+        # owns it; migration 0069 owns it on PostgreSQL, and
+        # tests/architecture/test_sqlite_postgres_constraints.py checks the
+        # two against each other so they cannot drift.
+        #
+        # `active` is the only state in which a tenant may be used. The
+        # three pre-live states mean "still being built" — the school may
+        # sign in and configure itself. The three off states mean "not
+        # using the product" — nobody may sign in.
         CheckConstraint(
-            "status IN ('active', 'suspended', 'archived')", name="ck_institutions_status"
+            "status IN ('provisioning', 'configuring', 'validating', 'active',"
+            " 'suspended', 'exiting', 'archived')",
+            name="ck_institutions_status",
         ),
         CheckConstraint(
             "isolation_mode IN ('pool', 'dedicated')", name="ck_institutions_isolation_mode"
