@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 
 from app.core.authorization import AuthContext, authorize
 from app.core.rbac.permissions import Permission
@@ -16,7 +16,7 @@ def _tenant(ctx: AuthContext) -> str:
 
 @router.get("/users", response_model=list[schemas.AssignableUser])
 async def list_assignable_users(
-    search: str | None = None,
+    search: str | None = Query(default=None, alias="q"),
     ctx: AuthContext = Depends(authorize(permissions=[Permission.USER_VIEW])),
 ):
     return await AccessService.list_assignable_users(_tenant(ctx), search)
