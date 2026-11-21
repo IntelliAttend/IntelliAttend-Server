@@ -268,3 +268,24 @@ async def test_contextual_assignment_wins_over_legacy_role(access_db) -> None:
     assert fallback["persona"] == "faculty"
     assert fallback["hostel_id"] is None
     assert "hostel.view" not in fallback["capabilities"]
+
+
+async def test_scope_options_are_tenant_scoped(access_db) -> None:
+    from app.modules.access.service import AccessService
+
+    async with access_db() as session:
+        session.add_all(
+            [
+                User(id="a@a", institution_id=_TENANT_A, email="a@a", role="admin", name="A", is_active=True),
+                User(id="b@b", institution_id=_TENANT_B, email="b@b", role="admin", name="B", is_active=True),
+                Hostel(id="h1", institution_id=_TENANT_A, name="Hostel 1", code="H1", is_active=True),
+                Hostel(id="h2", institution_id=_TENANT_B, name="Hostel 2", code="H2", is_active=True),
+                StockLocation(id="s1", institution_id=_TENANT_A, name="Store A", code="S1", is_active=True),
+                StockLocation(id="s2", institution_id=_TENANT_B, name="Store B", code="S2", is_active=True),
+            ]
+        )
+        await session.commit()
+
+    assert [u["id"] for u in await AccessService.list_assignable_users(_TENANT_A)] == ["a@a"]
+    assert [h["id"] for h in await AccessService.list_hostels(_TENANT_A)] == ["h1"]
+    assert [s["id"] for s in await AccessService.list_stock_locations(_TENANT_A)] == ["s1"]

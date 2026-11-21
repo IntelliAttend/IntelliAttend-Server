@@ -37,6 +37,19 @@ class RoleAssignmentResponse(BaseModel):
     created_at: datetime
 
 
+class ScopeOption(BaseModel):
+    id: str
+    name: str
+    code: str
+
+
+class AssignableUser(BaseModel):
+    id: str
+    email: str
+    name: str
+    role: str
+
+
 class MyAccessResponse(BaseModel):
     tenant_id: str
     user_id: str

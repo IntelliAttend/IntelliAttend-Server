@@ -33,6 +33,52 @@ def _validate(persona: str, hostel_id: str | None, stock_location_id: str | None
 
 class AccessService:
     @staticmethod
+    async def list_hostels(institution_id: str) -> list[dict]:
+        factory = get_session_factory()
+        async with factory() as session:
+            rows = (
+                await session.execute(
+                    select(Hostel.id, Hostel.name, Hostel.code)
+                    .where(Hostel.institution_id == institution_id, Hostel.is_active.is_(True))
+                    .order_by(Hostel.name)
+                )
+            ).all()
+            return [{"id": row[0], "name": row[1], "code": row[2]} for row in rows]
+
+    @staticmethod
+    async def list_stock_locations(institution_id: str) -> list[dict]:
+        factory = get_session_factory()
+        async with factory() as session:
+            rows = (
+                await session.execute(
+                    select(StockLocation.id, StockLocation.name, StockLocation.code)
+                    .where(
+                        StockLocation.institution_id == institution_id,
+                        StockLocation.is_active.is_(True),
+                    )
+                    .order_by(StockLocation.name)
+                )
+            ).all()
+            return [{"id": row[0], "name": row[1], "code": row[2]} for row in rows]
+
+    @staticmethod
+    async def list_assignable_users(institution_id: str) -> list[dict]:
+        factory = get_session_factory()
+        async with factory() as session:
+            rows = (
+                await session.execute(
+                    select(User.id, User.email, User.name, User.role)
+                    .where(User.institution_id == institution_id, User.is_active.is_(True))
+                    .order_by(User.email)
+                    .limit(500)
+                )
+            ).all()
+            return [
+                {"id": row[0], "email": row[1], "name": row[2], "role": row[3]}
+                for row in rows
+            ]
+
+    @staticmethod
     async def list_assignments(institution_id: str) -> list[dict]:
         factory = get_session_factory()
         async with factory() as session:

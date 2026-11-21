@@ -14,6 +14,27 @@ def _tenant(ctx: AuthContext) -> str:
     return ctx.institution_id
 
 
+@router.get("/users", response_model=list[schemas.AssignableUser])
+async def list_assignable_users(
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.USER_VIEW])),
+):
+    return await AccessService.list_assignable_users(_tenant(ctx))
+
+
+@router.get("/hostels", response_model=list[schemas.ScopeOption])
+async def list_hostels(
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.USER_VIEW])),
+):
+    return await AccessService.list_hostels(_tenant(ctx))
+
+
+@router.get("/stock-locations", response_model=list[schemas.ScopeOption])
+async def list_stock_locations(
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.USER_VIEW])),
+):
+    return await AccessService.list_stock_locations(_tenant(ctx))
+
+
 @router.get("/role-assignments", response_model=list[schemas.RoleAssignmentResponse])
 async def list_role_assignments(
     ctx: AuthContext = Depends(authorize(permissions=[Permission.USER_VIEW])),
