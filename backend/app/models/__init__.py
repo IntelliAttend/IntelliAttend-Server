@@ -17,7 +17,17 @@ from app.models.enrollment import Enrollment, TimetableSlot
 from app.models.faculty_allocation import FacultyAllocation
 from app.models.faculty_period_alert import FacultyPeriodAlert
 from app.models.faculty_profile import FacultyProfile
-from app.models.hostel import Hostel
+from app.models.hostel import (
+    Hostel,
+    HostelAllocation,
+    HostelAllocationHistory,
+    HostelBlock,
+    HostelFloor,
+    HostelRoom,
+    HostelSeat,
+    HostelSeatBlock,
+    RoomCategory,
+)
 from app.models.institution import Institution
 from app.models.institution_client import InstitutionClient
 from app.models.institution_domain import InstitutionDomain
@@ -65,6 +75,14 @@ __all__ = [
     "User",
     "UserRoleAssignment",
     "Hostel",
+    "HostelBlock",
+    "HostelFloor",
+    "RoomCategory",
+    "HostelRoom",
+    "HostelSeat",
+    "HostelAllocation",
+    "HostelAllocationHistory",
+    "HostelSeatBlock",
     "StockLocation",
     "StudentProfile",
     "FacultyProfile",
