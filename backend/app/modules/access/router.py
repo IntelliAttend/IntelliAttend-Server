@@ -16,9 +16,10 @@ def _tenant(ctx: AuthContext) -> str:
 
 @router.get("/users", response_model=list[schemas.AssignableUser])
 async def list_assignable_users(
+    search: str | None = None,
     ctx: AuthContext = Depends(authorize(permissions=[Permission.USER_VIEW])),
 ):
-    return await AccessService.list_assignable_users(_tenant(ctx))
+    return await AccessService.list_assignable_users(_tenant(ctx), search)
 
 
 @router.get("/hostels", response_model=list[schemas.ScopeOption])

@@ -3,7 +3,7 @@
 import uuid
 from datetime import UTC, datetime
 
-from sqlalchemy import select
+from sqlalchemy import or_, select
 
 from app.core.database import get_session_factory
 from app.core.tenancy.capabilities import PERSONAS, resolve_capabilities
@@ -62,17 +62,19 @@ class AccessService:
             return [{"id": row[0], "name": row[1], "code": row[2]} for row in rows]
 
     @staticmethod
-    async def list_assignable_users(institution_id: str) -> list[dict]:
+    async def list_assignable_users(institution_id: str, search: str | None = None) -> list[dict]:
+        """Tenant users for the assignment form. Search is server-side: large tenants
+        have thousands of users, so a fixed first page would hide the right person."""
         factory = get_session_factory()
         async with factory() as session:
-            rows = (
-                await session.execute(
-                    select(User.id, User.email, User.name, User.role)
-                    .where(User.institution_id == institution_id, User.is_active.is_(True))
-                    .order_by(User.email)
-                    .limit(500)
-                )
-            ).all()
+            query = select(User.id, User.email, User.name, User.role).where(
+                User.institution_id == institution_id, User.is_active.is_(True)
+            )
+            term = (search or "").strip()
+            if term:
+                pattern = f"%{term}%"
+                query = query.where(or_(User.email.ilike(pattern), User.name.ilike(pattern)))
+            rows = (await session.execute(query.order_by(User.email).limit(100))).all()
             return [
                 {"id": row[0], "email": row[1], "name": row[2], "role": row[3]}
                 for row in rows
@@ -179,7 +181,14 @@ class AccessService:
             )
             session.add(assignment)
             await session.commit()
-            return {"id": assignment.id, "user_id": user_id, "persona": persona}
+            return {
+                "id": assignment.id,
+                "user_id": user_id,
+                "persona": persona,
+                "hostel_id": hostel_id,
+                "stock_location_id": stock_location_id,
+                "is_active": True,
+            }
 
     @staticmethod
     async def update_assignment(
@@ -208,7 +217,13 @@ class AccessService:
             assignment.stock_location_id = stock_location_id
             assignment.updated_at = datetime.now(UTC)
             await session.commit()
-            return {"id": assignment.id, "persona": persona}
+            return {
+                "id": assignment.id,
+                "persona": persona,
+                "hostel_id": hostel_id,
+                "stock_location_id": stock_location_id,
+                "is_active": assignment.is_active,
+            }
 
     @staticmethod
     async def deactivate_assignment(institution_id: str, assignment_id: str) -> None:
