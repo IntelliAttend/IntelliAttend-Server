@@ -489,6 +489,7 @@ from app.modules.departments.router import router as v2_departments_router
 from app.modules.enrollments.router import router as v2_enrollments_router
 from app.modules.faculties.router import router as v2_faculties_router
 from app.modules.hod.router import router as hod_router
+from app.modules.hostel.router import router as hostel_router
 from app.modules.leaves.admin_router import router as v2_admin_leaves_router
 from app.modules.leaves.faculty_router import router as faculty_leaves_router
 from app.modules.leaves.student_router import router as student_leaves_router
@@ -789,6 +790,7 @@ _G_NOTIFY = [Depends(_gated_route(_Module.NOTIFICATIONS))]
 _G_RESOURCES = [Depends(_gated_route(_Module.RESOURCES))]
 _G_SYLLABUS = [Depends(_gated_route(_Module.SYLLABUS))]
 _G_TRANSPORT = [Depends(_gated_route(_Module.TRANSPORT))]
+_G_HOSTEL = [Depends(_gated_route(_Module.HOSTEL_SEATS))]
 
 app.include_router(auth.router, prefix="/api/v1/auth", tags=["Authentication"])
 app.include_router(permissions_router, prefix="/api/v1/auth", tags=["Authorization"])
@@ -831,6 +833,9 @@ app.include_router(platform_router, tags=["Platform"])
 
 # Contextual access — /api/v1/access/* (admin_console, class: TENANT)
 app.include_router(access_router, tags=["Contextual Access"], dependencies=_G_ADMIN)
+
+# Hostel seat inventory — /api/v1/hostel/* (module-gated)
+app.include_router(hostel_router, tags=["Hostel: Seat Inventory"], dependencies=_G_HOSTEL)
 
 # Me (tenant projections) — /api/v1/me/* (class: TENANT)
 app.include_router(me_router, tags=["Me"])
