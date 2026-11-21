@@ -230,6 +230,35 @@ class HostelService:
             ).scalars().all()
             return [{"id": r.id, "name": r.name, "code": r.code} for r in rows]
 
+    @staticmethod
+    async def list_students(tenant_id: str, search: str | None = None) -> list[dict]:
+        """Students a warden may allocate, confined to the caller's tenant.
+
+        Warden personas do not carry the admin ``user:view`` permission, so the
+        allocation dialog uses this capability-gated lookup instead of the
+        administrative ``/access/users`` endpoint.
+        """
+        factory = get_session_factory()
+        async with factory() as session:
+            stmt = select(User).where(
+                User.institution_id == tenant_id,
+                User.role == "student",
+                User.is_active.is_(True),
+                User.deleted_at.is_(None),
+            )
+            if search:
+                pattern = f"%{search}%"
+                stmt = stmt.where(
+                    User.name.ilike(pattern) | User.email.ilike(pattern) | User.id.ilike(pattern)
+                )
+            rows = (
+                await session.execute(stmt.order_by(User.name).limit(50))
+            ).scalars().all()
+            return [
+                {"id": r.id, "name": r.name, "email": r.email}
+                for r in rows
+            ]
+
     # ── Blocks ────────────────────────────────────────────────────────────
 
     @staticmethod

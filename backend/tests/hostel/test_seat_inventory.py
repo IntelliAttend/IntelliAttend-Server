@@ -96,6 +96,14 @@ async def hostel_db(monkeypatch):
     await engine.dispose()
 
 
+async def test_student_lookup_is_tenant_scoped_and_searchable(hostel_db) -> None:
+    students = await HostelService.list_students(_TENANT_A)
+    assert {row["id"] for row in students} == {"student-a@a", "student-b@a"}
+
+    matched = await HostelService.list_students(_TENANT_A, "student-b")
+    assert [row["id"] for row in matched] == ["student-b@a"]
+
+
 async def test_allocation_prevents_double_booking_and_writes_history(hostel_db) -> None:
     allocation = await HostelService.allocate(
         _TENANT_A, "h1", "warden@a", "s1", "student-a@a", "first allotment"

@@ -59,6 +59,15 @@ async def list_hostels(
     return await HostelService.list_hostels(_tenant(access), access.hostel_id)
 
 
+@router.get("/students", response_model=list[schemas.StudentOption])
+async def list_students(
+    q: str | None = None,
+    access: ContextualAccess = Depends(require_capability(Capability.HOSTEL_ALLOCATE)),
+):
+    """Tenant-scoped student lookup for the allocation dialog."""
+    return await HostelService.list_students(_tenant(access), q)
+
+
 # ── Blocks ─────────────────────────────────────────────────────────────────
 
 

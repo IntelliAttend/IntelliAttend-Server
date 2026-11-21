@@ -9,6 +9,12 @@ class HostelOption(BaseModel):
     code: str
 
 
+class StudentOption(BaseModel):
+    id: str
+    name: str
+    email: str
+
+
 class BlockResponse(BaseModel):
     id: str
     hostel_id: str
