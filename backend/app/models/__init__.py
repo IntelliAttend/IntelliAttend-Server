@@ -17,6 +17,7 @@ from app.models.enrollment import Enrollment, TimetableSlot
 from app.models.faculty_allocation import FacultyAllocation
 from app.models.faculty_period_alert import FacultyPeriodAlert
 from app.models.faculty_profile import FacultyProfile
+from app.models.hostel import Hostel
 from app.models.institution import Institution
 from app.models.institution_client import InstitutionClient
 from app.models.institution_domain import InstitutionDomain
@@ -35,6 +36,7 @@ from app.models.platform_audit import PlatformAuditEvent
 from app.models.resource import Resource
 from app.models.role_capability import RoleCapability
 from app.models.slot_definition import SlotDefinition
+from app.models.store import StockLocation
 from app.models.student_profile import StudentProfile
 from app.models.syllabus import (
     CourseOutcome,
@@ -47,6 +49,7 @@ from app.models.syllabus import (
 )
 from app.models.transport import BusBoarding, BusDevice, BusPosition, BusTrip
 from app.models.user import User
+from app.models.user_role_assignment import UserRoleAssignment
 
 __all__ = [
     "Base",
@@ -60,6 +63,9 @@ __all__ = [
     "PlatformAuditEvent",
     "RoleCapability",
     "User",
+    "UserRoleAssignment",
+    "Hostel",
+    "StockLocation",
     "StudentProfile",
     "FacultyProfile",
     "BoardProfile",

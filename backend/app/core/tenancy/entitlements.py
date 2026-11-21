@@ -48,6 +48,8 @@ class Module(StrEnum):
     LEAVES = "leaves"
     RESOURCES = "resources"
     FEES = "fees"
+    STORE_INVENTORY = "store_inventory"
+    HOSTEL_SEATS = "hostel_seats"
 
 
 class Plan(StrEnum):
@@ -163,6 +165,20 @@ CATALOG: dict[Module, ModuleSpec] = {
         ("Admin", "Parent", "Student"),
         ModuleStatus.RESERVED,
         "Fee structures, invoices, payments, receipts. Slot reserved; no routes yet.",
+    ),
+    Module.STORE_INVENTORY: ModuleSpec(
+        Module.STORE_INVENTORY,
+        frozenset({Module.ADMIN_CONSOLE}),
+        ("Admin",),
+        ModuleStatus.SHIPPING,
+        "Item masters, opening stock, purchases, sales/issue, returns, batches, indents and planning.",
+    ),
+    Module.HOSTEL_SEATS: ModuleSpec(
+        Module.HOSTEL_SEATS,
+        frozenset({Module.ADMIN_CONSOLE}),
+        ("Admin",),
+        ModuleStatus.SHIPPING,
+        "Hostel seat inventory: rooms, seats, occupancy, availability, transfers and reservations.",
     ),
 }
 

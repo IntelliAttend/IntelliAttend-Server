@@ -1,20 +1,26 @@
 """Login is the projection target — me/capabilities is what the UI renders.
 
 One authenticated request answers: what did this tenant buy (modules) and what
-may this person do (capabilities). Platform operators get modules + empty
-capabilities (their surface is /platform, not the tenant console).
+may this person do (capabilities). An active contextual role assignment (see
+``app.modules.access``) overrides the legacy ``users.role`` persona. Platform
+operators get modules + empty capabilities (their surface is /platform).
 """
 
-from datetime import UTC, datetime
-
 from fastapi import APIRouter, Depends, HTTPException
-from sqlalchemy import select
 
 from app.core.authorization import AuthContext, authorize
-from app.core.database import get_session_factory
-from app.core.tenancy.capabilities import resolve_capabilities
+from app.modules.access.service import AccessService
 
 router = APIRouter(tags=["Me"])
+
+_LEGACY_PERSONA = {
+    "admin": "admin",
+    "principal": "principal",
+    "hod": "hod",
+    "faculty": "faculty",
+    "student": "student",
+    "watchman": "watchman",
+}
 
 
 @router.get("/api/v1/me/capabilities")
@@ -31,37 +37,14 @@ async def my_capabilities(ctx: AuthContext = Depends(authorize())):
     if not ctx.institution_id:
         raise HTTPException(status_code=403, detail={"error_code": "TENANT_MISMATCH"})
 
-    from app.core.tenancy.entitlements import effective_modules
-    from app.models.institution_module import InstitutionModule
-    from app.models.role_capability import RoleCapability
-
-    factory = get_session_factory()
-    async with factory() as session:
-        factory = get_session_factory()
     try:
-        async with factory() as session:
-            rows = (
-            await session.execute(
-                select(InstitutionModule.module_code, InstitutionModule.enabled, InstitutionModule.expires_at).where(
-                    InstitutionModule.institution_id == ctx.institution_id
-                )
-            )
-        ).all()
-        modules = effective_modules([(c, bool(e), x) for c, e, x in rows], now=datetime.now(UTC))
-        persona = {"admin": "admin", "principal": "principal", "hod": "hod", "faculty": "faculty", "student": "student", "watchman": "watchman"}.get(ctx.role, ctx.role)
-        overrides = {
-            r.capability: bool(r.allowed)
-            for r in (
-                await session.execute(
-                    select(RoleCapability).where(RoleCapability.institution_id == ctx.institution_id, RoleCapability.persona == persona)
-                )
-            ).scalars().all()
-        }
-        capabilities = resolve_capabilities(
-            template="departmental", persona=persona, modules=modules, overrides=overrides
+        access = await AccessService.my_access(
+            ctx.institution_id,
+            ctx.user_id,
+            fallback_persona=_LEGACY_PERSONA.get(ctx.role, ctx.role),
         )
     except Exception:
-        # Pre-0052 schema (rollout window): template defaults, never 500.
+        # Pre-0052/0054 schema (rollout window): template defaults, never 500.
         return {
             "tenant_id": ctx.institution_id,
             "persona": None,
@@ -70,10 +53,13 @@ async def my_capabilities(ctx: AuthContext = Depends(authorize())):
             "template": "departmental",
             "schema": "pre-0052",
         }
+
     return {
-        "tenant_id": ctx.institution_id,
-        "persona": persona,
-        "modules": sorted(str(m) for m in modules),
-        "capabilities": sorted(str(c) for c in capabilities),
+        "tenant_id": access["tenant_id"],
+        "persona": access["persona"],
+        "modules": access["modules"],
+        "capabilities": access["capabilities"],
         "template": "departmental",
+        "hostel_id": access["hostel_id"],
+        "stock_location_id": access["stock_location_id"],
     }

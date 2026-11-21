@@ -480,6 +480,7 @@ from app.api.v1 import (
 )
 from app.api.v1.board_update import router as board_update_router
 from app.api.v1.permissions import router as permissions_router
+from app.modules.access.router import router as access_router
 from app.modules.admin_reports.holidays_router import router as holidays_router
 from app.modules.admin_reports.router import router as admin_reports_router
 from app.modules.allocation.router import router as v2_allocation_router
@@ -827,6 +828,9 @@ app.include_router(v2_allocation_router, prefix="/api", tags=["V2 Admin: Allocat
 
 # Platform (super-admin ops) — /api/v1/platform/* (class: PLATFORM, audited)
 app.include_router(platform_router, tags=["Platform"])
+
+# Contextual access — /api/v1/access/* (admin_console, class: TENANT)
+app.include_router(access_router, tags=["Contextual Access"], dependencies=_G_ADMIN)
 
 # Me (tenant projections) — /api/v1/me/* (class: TENANT)
 app.include_router(me_router, tags=["Me"])

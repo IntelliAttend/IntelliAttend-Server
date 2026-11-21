@@ -274,6 +274,8 @@ activation time.
 | `syllabus` | `admin_console` | shipping | curriculum, units, topic completion | Admin, Faculty |
 | `leaves` | `attendance_core` | shipping | leave requests and approvals | Faculty, Student |
 | `resources` | — | shipping | resource library. Push-to-board still requires `smartboard` | Faculty, Student |
+| `store_inventory` | `admin_console` | shipping | item masters, opening stock, purchase/issue, returns, indents, planning | Admin, Store Keeper |
+| `hostel_seats` | `admin_console` | shipping | hostels, rooms, seats, occupancy, transfers, reservations | Admin, Warden |
 
 The registry in code is `app.core.tenancy.entitlements`. A module code that is not in that enum
 does not exist. Status `reserved` means the slot is named so later work has a place to land;

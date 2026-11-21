@@ -37,6 +37,17 @@ class Capability(StrEnum):
     LEAVE_APPROVE = "leave.approve"
     SETTINGS_EDIT = "settings.edit"
     USER_MANAGE = "user.manage"
+    ACCESS_ASSIGN = "access.assign"
+    STORE_VIEW = "store.view"
+    STORE_ITEM_MANAGE = "store.item.manage"
+    STORE_STOCK_POST = "store.stock.post"
+    STORE_PURCHASE_MANAGE = "store.purchase.manage"
+    STORE_INDENT_APPROVE = "store.indent.approve"
+    STORE_REPORT_VIEW = "store.report.view"
+    HOSTEL_VIEW = "hostel.view"
+    HOSTEL_SEAT_MANAGE = "hostel.seat.manage"
+    HOSTEL_ALLOCATE = "hostel.allocate"
+    HOSTEL_REPORT_VIEW = "hostel.report.view"
 
 
 CAPABILITY_MODULE: dict[Capability, str] = {
@@ -61,7 +72,39 @@ CAPABILITY_MODULE: dict[Capability, str] = {
     Capability.LEAVE_APPROVE: "leaves",
     Capability.SETTINGS_EDIT: "admin_console",
     Capability.USER_MANAGE: "admin_console",
+    Capability.ACCESS_ASSIGN: "admin_console",
+    Capability.STORE_VIEW: "store_inventory",
+    Capability.STORE_ITEM_MANAGE: "store_inventory",
+    Capability.STORE_STOCK_POST: "store_inventory",
+    Capability.STORE_PURCHASE_MANAGE: "store_inventory",
+    Capability.STORE_INDENT_APPROVE: "store_inventory",
+    Capability.STORE_REPORT_VIEW: "store_inventory",
+    Capability.HOSTEL_VIEW: "hostel_seats",
+    Capability.HOSTEL_SEAT_MANAGE: "hostel_seats",
+    Capability.HOSTEL_ALLOCATE: "hostel_seats",
+    Capability.HOSTEL_REPORT_VIEW: "hostel_seats",
 }
+
+
+_STORE_CAPABILITIES = frozenset(
+    {
+        Capability.STORE_VIEW,
+        Capability.STORE_ITEM_MANAGE,
+        Capability.STORE_STOCK_POST,
+        Capability.STORE_PURCHASE_MANAGE,
+        Capability.STORE_INDENT_APPROVE,
+        Capability.STORE_REPORT_VIEW,
+    }
+)
+
+_HOSTEL_CAPABILITIES = frozenset(
+    {
+        Capability.HOSTEL_VIEW,
+        Capability.HOSTEL_SEAT_MANAGE,
+        Capability.HOSTEL_ALLOCATE,
+        Capability.HOSTEL_REPORT_VIEW,
+    }
+)
 
 
 def capabilities_for_modules(modules: frozenset) -> frozenset[Capability]:
@@ -81,6 +124,8 @@ TEMPLATES: dict[str, dict[str, frozenset[Capability]]] = {
         "hod": frozenset({Capability.TIMETABLE_PUBLISH, Capability.REPORT_VIEW}),
         "faculty": frozenset({Capability.ATTENDANCE_MARK, Capability.ATTENDANCE_VIEW}),
         "student": frozenset({Capability.ATTENDANCE_VIEW, Capability.TIMETABLE_VIEW}),
+        "store_keeper": _STORE_CAPABILITIES,
+        "warden": _HOSTEL_CAPABILITIES,
     },
     "departmental": {
         "principal": ALL_CAPABILITIES,
@@ -89,8 +134,19 @@ TEMPLATES: dict[str, dict[str, frozenset[Capability]]] = {
                 Capability.STUDENT_VIEW,
                 Capability.FACULTY_VIEW,
                 Capability.USER_MANAGE,
+                Capability.ACCESS_ASSIGN,
                 Capability.SETTINGS_EDIT,
                 Capability.REPORT_VIEW,
+                Capability.STORE_VIEW,
+                Capability.STORE_ITEM_MANAGE,
+                Capability.STORE_STOCK_POST,
+                Capability.STORE_PURCHASE_MANAGE,
+                Capability.STORE_INDENT_APPROVE,
+                Capability.STORE_REPORT_VIEW,
+                Capability.HOSTEL_VIEW,
+                Capability.HOSTEL_SEAT_MANAGE,
+                Capability.HOSTEL_ALLOCATE,
+                Capability.HOSTEL_REPORT_VIEW,
             }
         ),
         "hod": frozenset(
@@ -113,6 +169,8 @@ TEMPLATES: dict[str, dict[str, frozenset[Capability]]] = {
             {Capability.EXAMS_SCHEDULE, Capability.ADMISSIONS_VERIFY, Capability.OFFICE_WORKFLOW}
         ),
         "accounts": frozenset({Capability.FEES_VIEW, Capability.FEES_RECONCILE}),
+        "store_keeper": _STORE_CAPABILITIES,
+        "warden": _HOSTEL_CAPABILITIES,
     },
     "committee": {
         "principal": ALL_CAPABILITIES,
@@ -127,8 +185,19 @@ TEMPLATES["committee"] = {
         {
             Capability.STUDENT_VIEW,
             Capability.USER_MANAGE,
+            Capability.ACCESS_ASSIGN,
             Capability.SETTINGS_EDIT,
             Capability.REPORT_VIEW,
+            Capability.STORE_VIEW,
+            Capability.STORE_ITEM_MANAGE,
+            Capability.STORE_STOCK_POST,
+            Capability.STORE_PURCHASE_MANAGE,
+            Capability.STORE_INDENT_APPROVE,
+            Capability.STORE_REPORT_VIEW,
+            Capability.HOSTEL_VIEW,
+            Capability.HOSTEL_SEAT_MANAGE,
+            Capability.HOSTEL_ALLOCATE,
+            Capability.HOSTEL_REPORT_VIEW,
         }
     ),
     "registrar": frozenset({Capability.ADMISSIONS_VERIFY, Capability.OFFICE_WORKFLOW}),
@@ -136,6 +205,8 @@ TEMPLATES["committee"] = {
     "accounts": frozenset({Capability.FEES_VIEW, Capability.FEES_RECONCILE}),
     "hod": frozenset({Capability.TIMETABLE_PUBLISH, Capability.REPORT_VIEW}),
     "faculty": frozenset({Capability.ATTENDANCE_MARK, Capability.ATTENDANCE_VIEW}),
+    "store_keeper": _STORE_CAPABILITIES,
+    "warden": _HOSTEL_CAPABILITIES,
 }
 
 
@@ -145,7 +216,7 @@ def default_capabilities(template: str, persona: str) -> frozenset[Capability]:
 
 
 PERSONAS: frozenset[str] = frozenset(
-    {"principal", "admin", "hod", "faculty", "student", "registrar", "accounts", "exam_cell", "watchman"}
+    {"principal", "admin", "hod", "faculty", "student", "registrar", "accounts", "exam_cell", "watchman", "store_keeper", "warden"}
 )
 """Person-types a tenant operator can toggle — user.role values plus office personas."""
 
