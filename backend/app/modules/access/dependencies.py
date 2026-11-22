@@ -14,7 +14,7 @@ from app.core.authorization import AuthContext, authorize
 from app.core.tenancy.capabilities import Capability
 from app.modules.access.service import AccessService
 
-_LEGACY_PERSONA = {
+LEGACY_PERSONA = {
     "admin": "admin",
     "principal": "principal",
     "hod": "hod",
@@ -47,7 +47,7 @@ def require_capability(capability: Capability) -> Callable:
         access = await AccessService.my_access(
             ctx.institution_id,
             ctx.user_id,
-            fallback_persona=_LEGACY_PERSONA.get(ctx.role, ctx.role),
+            fallback_persona=LEGACY_PERSONA.get(ctx.role, ctx.role),
         )
         held = frozenset(Capability(c) for c in access["capabilities"])
         if capability not in held:

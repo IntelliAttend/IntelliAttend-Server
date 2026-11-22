@@ -48,7 +48,7 @@ class Module(StrEnum):
     LEAVES = "leaves"
     RESOURCES = "resources"
     FEES = "fees"
-    STORE_INVENTORY = "store_inventory"
+    KITCHEN_INVENTORY = "kitchen_inventory"
     HOSTEL_SEATS = "hostel_seats"
 
 
@@ -166,12 +166,12 @@ CATALOG: dict[Module, ModuleSpec] = {
         ModuleStatus.RESERVED,
         "Fee structures, invoices, payments, receipts. Slot reserved; no routes yet.",
     ),
-    Module.STORE_INVENTORY: ModuleSpec(
-        Module.STORE_INVENTORY,
+    Module.KITCHEN_INVENTORY: ModuleSpec(
+        Module.KITCHEN_INVENTORY,
         frozenset({Module.ADMIN_CONSOLE}),
-        ("Admin",),
+        ("Admin", "Kitchen"),
         ModuleStatus.SHIPPING,
-        "Item masters, opening stock, purchases, sales/issue, returns, batches, indents and planning.",
+        "Hostel members, meal counts, menus, versioned recipes, ingredient stock, planning, purchases, issues, consumption and wastage.",
     ),
     Module.HOSTEL_SEATS: ModuleSpec(
         Module.HOSTEL_SEATS,

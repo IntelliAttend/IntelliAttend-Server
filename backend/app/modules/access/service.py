@@ -10,8 +10,8 @@ from app.core.tenancy.capabilities import PERSONAS, resolve_capabilities
 from app.core.tenancy.entitlements import effective_modules
 from app.models.hostel import Hostel
 from app.models.institution_module import InstitutionModule
+from app.models.inventory import StockLocation
 from app.models.role_capability import RoleCapability
-from app.models.store import StockLocation
 from app.models.user import User
 from app.models.user_role_assignment import UserRoleAssignment
 
@@ -19,15 +19,16 @@ from app.models.user_role_assignment import UserRoleAssignment
 def _validate(persona: str, hostel_id: str | None, stock_location_id: str | None) -> None:
     if persona not in PERSONAS:
         raise ValueError("INVALID_PERSONA")
-    if persona == "warden" and not hostel_id:
+    hostel_scoped = {"warden", "hostel_admin"}
+    if persona in hostel_scoped and not hostel_id:
         raise ValueError("HOSTEL_REQUIRED")
-    if persona == "warden" and stock_location_id:
+    if persona in hostel_scoped and stock_location_id:
         raise ValueError("SCOPE_CONFLICT")
     if persona == "store_keeper" and not stock_location_id:
         raise ValueError("LOCATION_REQUIRED")
     if persona == "store_keeper" and hostel_id:
         raise ValueError("SCOPE_CONFLICT")
-    if persona not in ("warden", "store_keeper") and (hostel_id or stock_location_id):
+    if persona not in (hostel_scoped | {"store_keeper"}) and (hostel_id or stock_location_id):
         raise ValueError("SCOPE_NOT_ALLOWED")
 
 
@@ -51,7 +52,12 @@ class AccessService:
         async with factory() as session:
             rows = (
                 await session.execute(
-                    select(StockLocation.id, StockLocation.name, StockLocation.code)
+                    select(
+                        StockLocation.id,
+                        StockLocation.name,
+                        StockLocation.code,
+                        StockLocation.location_type,
+                    )
                     .where(
                         StockLocation.institution_id == institution_id,
                         StockLocation.is_active.is_(True),
@@ -59,7 +65,10 @@ class AccessService:
                     .order_by(StockLocation.name)
                 )
             ).all()
-            return [{"id": row[0], "name": row[1], "code": row[2]} for row in rows]
+            return [
+                {"id": row[0], "name": row[1], "code": row[2], "location_type": row[3]}
+                for row in rows
+            ]
 
     @staticmethod
     async def list_assignable_users(institution_id: str, search: str | None = None) -> list[dict]:

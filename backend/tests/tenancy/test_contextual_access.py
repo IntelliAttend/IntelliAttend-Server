@@ -34,14 +34,14 @@ _ALL_MODULES = frozenset(
     {
         Module.ATTENDANCE_CORE,
         Module.ADMIN_CONSOLE,
-        Module.STORE_INVENTORY,
+        Module.KITCHEN_INVENTORY,
         Module.HOSTEL_SEATS,
     }
 )
 
 
 def test_new_modules_are_shipping_and_require_admin_console() -> None:
-    for module in (Module.STORE_INVENTORY, Module.HOSTEL_SEATS):
+    for module in (Module.KITCHEN_INVENTORY, Module.HOSTEL_SEATS):
         assert parse_module(module.value) is module
         assert spec(module).status is ModuleStatus.SHIPPING
         assert Module.ADMIN_CONSOLE in spec(module).requires
@@ -53,13 +53,15 @@ def test_capabilities_are_module_masked_and_fail_closed() -> None:
     )
     assert Capability.HOSTEL_VIEW in warden
     assert Capability.HOSTEL_ALLOCATE in warden
-    assert Capability.STORE_VIEW not in warden
+    assert Capability.KITCHEN_STOCK_POST not in warden
+    assert Capability.KITCHEN_PURCHASE_MANAGE not in warden
 
     keeper = resolve_capabilities(
         template="departmental", persona="store_keeper", modules=_ALL_MODULES
     )
-    assert Capability.STORE_VIEW in keeper
-    assert Capability.STORE_STOCK_POST in keeper
+    assert Capability.KITCHEN_VIEW in keeper
+    assert Capability.KITCHEN_STOCK_POST in keeper
+    assert Capability.KITCHEN_PURCHASE_MANAGE in keeper
     assert Capability.HOSTEL_VIEW not in keeper
 
     no_modules = resolve_capabilities(
@@ -79,6 +81,8 @@ def test_capabilities_are_module_masked_and_fail_closed() -> None:
     [
         ("warden", None, None, "HOSTEL_REQUIRED"),
         ("warden", "h1", "s1", "SCOPE_CONFLICT"),
+        ("hostel_admin", None, None, "HOSTEL_REQUIRED"),
+        ("hostel_admin", "h1", "s1", "SCOPE_CONFLICT"),
         ("store_keeper", None, None, "LOCATION_REQUIRED"),
         ("store_keeper", "h1", "s1", "SCOPE_CONFLICT"),
         ("faculty", "h1", None, "SCOPE_NOT_ALLOWED"),
@@ -125,7 +129,7 @@ async def access_db(monkeypatch):
         for code in (
             Module.ATTENDANCE_CORE,
             Module.ADMIN_CONSOLE,
-            Module.STORE_INVENTORY,
+            Module.KITCHEN_INVENTORY,
             Module.HOSTEL_SEATS,
         ):
             session.add(

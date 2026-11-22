@@ -490,6 +490,7 @@ from app.modules.enrollments.router import router as v2_enrollments_router
 from app.modules.faculties.router import router as v2_faculties_router
 from app.modules.hod.router import router as hod_router
 from app.modules.hostel.router import router as hostel_router
+from app.modules.kitchen.router import router as kitchen_router
 from app.modules.leaves.admin_router import router as v2_admin_leaves_router
 from app.modules.leaves.faculty_router import router as faculty_leaves_router
 from app.modules.leaves.student_router import router as student_leaves_router
@@ -504,7 +505,6 @@ from app.modules.sections.router import router as v2_sections_router
 from app.modules.sessions.router import router as v2_sessions_router
 from app.modules.settings.router import router as v2_settings_router
 from app.modules.smartboards.router import router as v2_smartboards_router
-from app.modules.store.router import router as store_router
 from app.modules.student_resources.router import router as student_resource_router
 from app.modules.students.router import router as v2_students_router
 from app.modules.subjects.router import router as v2_subjects_router
@@ -792,7 +792,7 @@ _G_RESOURCES = [Depends(_gated_route(_Module.RESOURCES))]
 _G_SYLLABUS = [Depends(_gated_route(_Module.SYLLABUS))]
 _G_TRANSPORT = [Depends(_gated_route(_Module.TRANSPORT))]
 _G_HOSTEL = [Depends(_gated_route(_Module.HOSTEL_SEATS))]
-_G_STORE = [Depends(_gated_route(_Module.STORE_INVENTORY))]
+_G_KITCHEN = [Depends(_gated_route(_Module.KITCHEN_INVENTORY))]
 
 app.include_router(auth.router, prefix="/api/v1/auth", tags=["Authentication"])
 app.include_router(permissions_router, prefix="/api/v1/auth", tags=["Authorization"])
@@ -839,8 +839,8 @@ app.include_router(access_router, tags=["Contextual Access"], dependencies=_G_AD
 # Hostel seat inventory — /api/v1/hostel/* (module-gated)
 app.include_router(hostel_router, tags=["Hostel: Seat Inventory"], dependencies=_G_HOSTEL)
 
-# Store inventory — /api/v1/store/* (module-gated)
-app.include_router(store_router, tags=["Store: Inventory"], dependencies=_G_STORE)
+# Hostel kitchen — /api/v1/kitchen/* (module-gated)
+app.include_router(kitchen_router, tags=["Hostel: Kitchen"], dependencies=_G_KITCHEN)
 
 # Me (tenant projections) — /api/v1/me/* (class: TENANT)
 app.include_router(me_router, tags=["Me"])

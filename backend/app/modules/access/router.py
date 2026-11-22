@@ -3,6 +3,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from app.core.authorization import AuthContext, authorize
 from app.core.rbac.permissions import Permission
 from app.modules.access import schemas
+from app.modules.access.dependencies import LEGACY_PERSONA
 from app.modules.access.service import AccessService
 
 router = APIRouter(prefix="/api/v1/access", tags=["Contextual Access"])
@@ -87,4 +88,10 @@ async def deactivate_role_assignment(
 
 @router.get("/me", response_model=schemas.MyAccessResponse)
 async def my_access(ctx: AuthContext = Depends(authorize())):
-    return await AccessService.my_access(_tenant(ctx), ctx.user_id)
+    # Keep the legacy projection during rollout: users without a contextual
+    # assignment must still see the capabilities their old role implies.
+    return await AccessService.my_access(
+        _tenant(ctx),
+        ctx.user_id,
+        fallback_persona=LEGACY_PERSONA.get(ctx.role, ctx.role),
+    )

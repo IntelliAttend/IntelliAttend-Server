@@ -38,12 +38,23 @@ class Capability(StrEnum):
     SETTINGS_EDIT = "settings.edit"
     USER_MANAGE = "user.manage"
     ACCESS_ASSIGN = "access.assign"
-    STORE_VIEW = "store.view"
-    STORE_ITEM_MANAGE = "store.item.manage"
-    STORE_STOCK_POST = "store.stock.post"
-    STORE_PURCHASE_MANAGE = "store.purchase.manage"
-    STORE_INDENT_APPROVE = "store.indent.approve"
-    STORE_REPORT_VIEW = "store.report.view"
+    KITCHEN_VIEW = "kitchen.view"
+    KITCHEN_MEMBER_MANAGE = "kitchen.member.manage"
+    KITCHEN_MENU_MANAGE = "kitchen.menu.manage"
+    KITCHEN_RECIPE_MANAGE = "kitchen.recipe.manage"
+    KITCHEN_INGREDIENT_MANAGE = "kitchen.ingredient.manage"
+    KITCHEN_STOCK_VIEW = "kitchen.stock.view"
+    KITCHEN_STOCK_POST = "kitchen.stock.post"
+    KITCHEN_PLAN_MANAGE = "kitchen.plan.manage"
+    KITCHEN_PLAN_APPROVE = "kitchen.plan.approve"
+    KITCHEN_PURCHASE_MANAGE = "kitchen.purchase.manage"
+    KITCHEN_PURCHASE_APPROVE = "kitchen.purchase.approve"
+    KITCHEN_ISSUE_POST = "kitchen.issue.post"
+    KITCHEN_CONSUMPTION_POST = "kitchen.consumption.post"
+    KITCHEN_WASTAGE_POST = "kitchen.wastage.post"
+    KITCHEN_REPORT_VIEW = "kitchen.report.view"
+    KITCHEN_REPORT_EXPORT = "kitchen.report.export"
+    KITCHEN_AUDIT_VIEW = "kitchen.audit.view"
     HOSTEL_VIEW = "hostel.view"
     HOSTEL_SEAT_MANAGE = "hostel.seat.manage"
     HOSTEL_ALLOCATE = "hostel.allocate"
@@ -73,12 +84,23 @@ CAPABILITY_MODULE: dict[Capability, str] = {
     Capability.SETTINGS_EDIT: "admin_console",
     Capability.USER_MANAGE: "admin_console",
     Capability.ACCESS_ASSIGN: "admin_console",
-    Capability.STORE_VIEW: "store_inventory",
-    Capability.STORE_ITEM_MANAGE: "store_inventory",
-    Capability.STORE_STOCK_POST: "store_inventory",
-    Capability.STORE_PURCHASE_MANAGE: "store_inventory",
-    Capability.STORE_INDENT_APPROVE: "store_inventory",
-    Capability.STORE_REPORT_VIEW: "store_inventory",
+    Capability.KITCHEN_VIEW: "kitchen_inventory",
+    Capability.KITCHEN_MEMBER_MANAGE: "kitchen_inventory",
+    Capability.KITCHEN_MENU_MANAGE: "kitchen_inventory",
+    Capability.KITCHEN_RECIPE_MANAGE: "kitchen_inventory",
+    Capability.KITCHEN_INGREDIENT_MANAGE: "kitchen_inventory",
+    Capability.KITCHEN_STOCK_VIEW: "kitchen_inventory",
+    Capability.KITCHEN_STOCK_POST: "kitchen_inventory",
+    Capability.KITCHEN_PLAN_MANAGE: "kitchen_inventory",
+    Capability.KITCHEN_PLAN_APPROVE: "kitchen_inventory",
+    Capability.KITCHEN_PURCHASE_MANAGE: "kitchen_inventory",
+    Capability.KITCHEN_PURCHASE_APPROVE: "kitchen_inventory",
+    Capability.KITCHEN_ISSUE_POST: "kitchen_inventory",
+    Capability.KITCHEN_CONSUMPTION_POST: "kitchen_inventory",
+    Capability.KITCHEN_WASTAGE_POST: "kitchen_inventory",
+    Capability.KITCHEN_REPORT_VIEW: "kitchen_inventory",
+    Capability.KITCHEN_REPORT_EXPORT: "kitchen_inventory",
+    Capability.KITCHEN_AUDIT_VIEW: "kitchen_inventory",
     Capability.HOSTEL_VIEW: "hostel_seats",
     Capability.HOSTEL_SEAT_MANAGE: "hostel_seats",
     Capability.HOSTEL_ALLOCATE: "hostel_seats",
@@ -86,14 +108,56 @@ CAPABILITY_MODULE: dict[Capability, str] = {
 }
 
 
-_STORE_CAPABILITIES = frozenset(
+_KITCHEN_MANAGER_CAPABILITIES = frozenset(
     {
-        Capability.STORE_VIEW,
-        Capability.STORE_ITEM_MANAGE,
-        Capability.STORE_STOCK_POST,
-        Capability.STORE_PURCHASE_MANAGE,
-        Capability.STORE_INDENT_APPROVE,
-        Capability.STORE_REPORT_VIEW,
+        Capability.KITCHEN_VIEW,
+        Capability.KITCHEN_MEMBER_MANAGE,
+        Capability.KITCHEN_MENU_MANAGE,
+        Capability.KITCHEN_RECIPE_MANAGE,
+        Capability.KITCHEN_INGREDIENT_MANAGE,
+        Capability.KITCHEN_STOCK_VIEW,
+        Capability.KITCHEN_STOCK_POST,
+        Capability.KITCHEN_PLAN_MANAGE,
+        Capability.KITCHEN_PLAN_APPROVE,
+        Capability.KITCHEN_PURCHASE_MANAGE,
+        Capability.KITCHEN_PURCHASE_APPROVE,
+        Capability.KITCHEN_ISSUE_POST,
+        Capability.KITCHEN_CONSUMPTION_POST,
+        Capability.KITCHEN_WASTAGE_POST,
+        Capability.KITCHEN_REPORT_VIEW,
+        Capability.KITCHEN_REPORT_EXPORT,
+        Capability.KITCHEN_AUDIT_VIEW,
+    }
+)
+
+_KITCHEN_STORE_CAPABILITIES = frozenset(
+    {
+        Capability.KITCHEN_VIEW,
+        Capability.KITCHEN_INGREDIENT_MANAGE,
+        Capability.KITCHEN_STOCK_VIEW,
+        Capability.KITCHEN_STOCK_POST,
+        Capability.KITCHEN_PURCHASE_MANAGE,
+        Capability.KITCHEN_ISSUE_POST,
+        Capability.KITCHEN_REPORT_VIEW,
+    }
+)
+
+_KITCHEN_ACCOUNTANT_CAPABILITIES = frozenset(
+    {
+        Capability.KITCHEN_VIEW,
+        Capability.KITCHEN_STOCK_VIEW,
+        Capability.KITCHEN_PURCHASE_APPROVE,
+        Capability.KITCHEN_REPORT_VIEW,
+        Capability.KITCHEN_REPORT_EXPORT,
+        Capability.KITCHEN_AUDIT_VIEW,
+    }
+)
+
+_KITCHEN_VIEWER_CAPABILITIES = frozenset(
+    {
+        Capability.KITCHEN_VIEW,
+        Capability.KITCHEN_STOCK_VIEW,
+        Capability.KITCHEN_REPORT_VIEW,
     }
 )
 
@@ -103,6 +167,15 @@ _HOSTEL_CAPABILITIES = frozenset(
         Capability.HOSTEL_SEAT_MANAGE,
         Capability.HOSTEL_ALLOCATE,
         Capability.HOSTEL_REPORT_VIEW,
+    }
+)
+
+_HOSTEL_ADMIN_CAPABILITIES = _HOSTEL_CAPABILITIES | _KITCHEN_MANAGER_CAPABILITIES
+_WARDEN_CAPABILITIES = _HOSTEL_CAPABILITIES | frozenset(
+    {
+        Capability.KITCHEN_VIEW,
+        Capability.KITCHEN_MEMBER_MANAGE,
+        Capability.KITCHEN_REPORT_VIEW,
     }
 )
 
@@ -117,6 +190,17 @@ ALL_CAPABILITIES: frozenset[Capability] = frozenset(Capability)
 
 # persona -> capabilities. Values are the template default; per-user
 # overrides (grants/revokes) are resolved at request time on top.
+_ADMIN_OPERATIONS = frozenset(
+    {
+        Capability.STUDENT_VIEW,
+        Capability.FACULTY_VIEW,
+        Capability.USER_MANAGE,
+        Capability.ACCESS_ASSIGN,
+        Capability.SETTINGS_EDIT,
+        Capability.REPORT_VIEW,
+    }
+)
+
 TEMPLATES: dict[str, dict[str, frozenset[Capability]]] = {
     "solo_operator": {
         "principal": ALL_CAPABILITIES,
@@ -124,31 +208,16 @@ TEMPLATES: dict[str, dict[str, frozenset[Capability]]] = {
         "hod": frozenset({Capability.TIMETABLE_PUBLISH, Capability.REPORT_VIEW}),
         "faculty": frozenset({Capability.ATTENDANCE_MARK, Capability.ATTENDANCE_VIEW}),
         "student": frozenset({Capability.ATTENDANCE_VIEW, Capability.TIMETABLE_VIEW}),
-        "store_keeper": _STORE_CAPABILITIES,
-        "warden": _HOSTEL_CAPABILITIES,
+        "kitchen_manager": _KITCHEN_MANAGER_CAPABILITIES,
+        "hostel_admin": _HOSTEL_ADMIN_CAPABILITIES,
+        "store_keeper": _KITCHEN_STORE_CAPABILITIES,
+        "accountant": _KITCHEN_ACCOUNTANT_CAPABILITIES,
+        "viewer": _KITCHEN_VIEWER_CAPABILITIES,
+        "warden": _WARDEN_CAPABILITIES,
     },
     "departmental": {
         "principal": ALL_CAPABILITIES,
-        "admin": frozenset(
-            {
-                Capability.STUDENT_VIEW,
-                Capability.FACULTY_VIEW,
-                Capability.USER_MANAGE,
-                Capability.ACCESS_ASSIGN,
-                Capability.SETTINGS_EDIT,
-                Capability.REPORT_VIEW,
-                Capability.STORE_VIEW,
-                Capability.STORE_ITEM_MANAGE,
-                Capability.STORE_STOCK_POST,
-                Capability.STORE_PURCHASE_MANAGE,
-                Capability.STORE_INDENT_APPROVE,
-                Capability.STORE_REPORT_VIEW,
-                Capability.HOSTEL_VIEW,
-                Capability.HOSTEL_SEAT_MANAGE,
-                Capability.HOSTEL_ALLOCATE,
-                Capability.HOSTEL_REPORT_VIEW,
-            }
-        ),
+        "admin": _ADMIN_OPERATIONS | _HOSTEL_ADMIN_CAPABILITIES,
         "hod": frozenset(
             {
                 Capability.TIMETABLE_PUBLISH,
@@ -169,8 +238,12 @@ TEMPLATES: dict[str, dict[str, frozenset[Capability]]] = {
             {Capability.EXAMS_SCHEDULE, Capability.ADMISSIONS_VERIFY, Capability.OFFICE_WORKFLOW}
         ),
         "accounts": frozenset({Capability.FEES_VIEW, Capability.FEES_RECONCILE}),
-        "store_keeper": _STORE_CAPABILITIES,
-        "warden": _HOSTEL_CAPABILITIES,
+        "kitchen_manager": _KITCHEN_MANAGER_CAPABILITIES,
+        "hostel_admin": _HOSTEL_ADMIN_CAPABILITIES,
+        "store_keeper": _KITCHEN_STORE_CAPABILITIES,
+        "accountant": _KITCHEN_ACCOUNTANT_CAPABILITIES,
+        "viewer": _KITCHEN_VIEWER_CAPABILITIES,
+        "warden": _WARDEN_CAPABILITIES,
     },
     "committee": {
         "principal": ALL_CAPABILITIES,
@@ -181,32 +254,18 @@ TEMPLATES: dict[str, dict[str, frozenset[Capability]]] = {
 # no single operator holding everything except the principal.
 TEMPLATES["committee"] = {
     "principal": ALL_CAPABILITIES,
-    "admin": frozenset(
-        {
-            Capability.STUDENT_VIEW,
-            Capability.USER_MANAGE,
-            Capability.ACCESS_ASSIGN,
-            Capability.SETTINGS_EDIT,
-            Capability.REPORT_VIEW,
-            Capability.STORE_VIEW,
-            Capability.STORE_ITEM_MANAGE,
-            Capability.STORE_STOCK_POST,
-            Capability.STORE_PURCHASE_MANAGE,
-            Capability.STORE_INDENT_APPROVE,
-            Capability.STORE_REPORT_VIEW,
-            Capability.HOSTEL_VIEW,
-            Capability.HOSTEL_SEAT_MANAGE,
-            Capability.HOSTEL_ALLOCATE,
-            Capability.HOSTEL_REPORT_VIEW,
-        }
-    ),
+    "admin": _ADMIN_OPERATIONS | _HOSTEL_ADMIN_CAPABILITIES,
     "registrar": frozenset({Capability.ADMISSIONS_VERIFY, Capability.OFFICE_WORKFLOW}),
     "exam_cell": frozenset({Capability.EXAMS_SCHEDULE, Capability.EXAMS_VIEW}),
     "accounts": frozenset({Capability.FEES_VIEW, Capability.FEES_RECONCILE}),
     "hod": frozenset({Capability.TIMETABLE_PUBLISH, Capability.REPORT_VIEW}),
     "faculty": frozenset({Capability.ATTENDANCE_MARK, Capability.ATTENDANCE_VIEW}),
-    "store_keeper": _STORE_CAPABILITIES,
-    "warden": _HOSTEL_CAPABILITIES,
+    "kitchen_manager": _KITCHEN_MANAGER_CAPABILITIES,
+    "hostel_admin": _HOSTEL_ADMIN_CAPABILITIES,
+    "store_keeper": _KITCHEN_STORE_CAPABILITIES,
+    "accountant": _KITCHEN_ACCOUNTANT_CAPABILITIES,
+    "viewer": _KITCHEN_VIEWER_CAPABILITIES,
+    "warden": _WARDEN_CAPABILITIES,
 }
 
 
@@ -216,7 +275,23 @@ def default_capabilities(template: str, persona: str) -> frozenset[Capability]:
 
 
 PERSONAS: frozenset[str] = frozenset(
-    {"principal", "admin", "hod", "faculty", "student", "registrar", "accounts", "exam_cell", "watchman", "store_keeper", "warden"}
+    {
+        "principal",
+        "admin",
+        "hod",
+        "faculty",
+        "student",
+        "registrar",
+        "accounts",
+        "exam_cell",
+        "watchman",
+        "kitchen_manager",
+        "hostel_admin",
+        "store_keeper",
+        "accountant",
+        "viewer",
+        "warden",
+    }
 )
 """Person-types a tenant operator can toggle — user.role values plus office personas."""
 
