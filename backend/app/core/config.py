@@ -31,8 +31,21 @@ class Settings(BaseSettings):
     LOG_LEVEL: str = "INFO"
     OTEL_ENABLED: bool = False
 
-    # CORS
-    CORS_ORIGINS: list[str] = ["http://localhost:5173", "http://localhost:3000"]
+    # CORS — include both localhost and 127.0.0.1 on every local frontend port.
+    # A missing origin is returned to the browser as an opaque "Network Error",
+    # which is exactly how the kitchen dashboard failures presented.
+    CORS_ORIGINS: list[str] = [
+        "http://localhost",
+        "http://127.0.0.1",
+        "http://localhost:80",
+        "http://127.0.0.1:80",
+        "http://localhost:3000",
+        "http://127.0.0.1:3000",
+        "http://localhost:4173",
+        "http://127.0.0.1:4173",
+        "http://localhost:5173",
+        "http://127.0.0.1:5173",
+    ]
 
     # OTP & Registration
     OTP_LENGTH: int = 6
