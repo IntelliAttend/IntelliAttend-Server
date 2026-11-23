@@ -420,6 +420,50 @@ def gated_capability(capability: str, write_capability: str | None = None):
     return _capability
 
 
+def gated_scoped_capability(capability: str):
+    """Deny unless the actor holds `capability` at the requested tree node.
+
+    Steps 1-3 of the central gate (identity, institution context, entitlement)
+    are already performed by authorize() and the module/subscription gates
+    mounted on the router. This dependency performs step 4: resolve bindings
+    at the target node and its ancestors, merge them, and deny by default.
+
+    The target node comes from the `X-Org-Unit` header. Without the header the
+    gate is a no-op, so existing callers are unaffected.
+    """
+    from app.core.authorization import AuthContext, authorize
+
+    async def _scoped(request: Request, ctx: AuthContext = Depends(authorize())) -> AuthContext:
+        unit_id = request.headers.get("x-org-unit")
+        if not unit_id:
+            return ctx
+        tctx = get_required_tenant()
+        from app.core.database import get_session_factory
+        from app.core.tenancy.scoped import scoped_can
+
+        factory = get_session_factory()
+        async with factory() as session:
+            allowed = await scoped_can(
+                session,
+                institution_id=tctx.tenant_id,
+                user_id=ctx.user_id,
+                unit_id=unit_id,
+                capability=capability,
+            )
+        if not allowed:
+            raise HTTPException(
+                status_code=403,
+                detail={
+                    "error_code": "SCOPED_CAPABILITY_DENIED",
+                    "capability": capability,
+                    "org_unit_id": unit_id,
+                },
+            )
+        return ctx
+
+    return _scoped
+
+
 __all__ = [
     "TenantContext",
     "clear_tenant_context",
@@ -428,6 +472,7 @@ __all__ = [
     "gated_client",
     "gated_function",
     "gated_route",
+    "gated_scoped_capability",
     "get_tenant_context",
     "is_platform_level",
     "platform_level",

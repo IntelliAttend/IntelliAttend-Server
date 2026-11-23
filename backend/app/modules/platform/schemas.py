@@ -122,3 +122,15 @@ class SetPersonaPresenceRequest(BaseModel):
 
 class SetCapabilityTemplateRequest(BaseModel):
     template: str
+
+
+class ApplyOrgPresetRequest(BaseModel):
+    preset: str
+    root_admin_user_id: str
+
+
+class AssignOrgBundleRequest(BaseModel):
+    user_id: str
+    org_unit_id: str
+    bundle_id: str
+    inherit: bool = True

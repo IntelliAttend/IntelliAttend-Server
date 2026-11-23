@@ -1170,6 +1170,124 @@ async def set_capability_template(
 
 
 @platform_level
+async def get_org_structure(session: Any, *, institution_id: str) -> dict[str, Any]:
+    """The institution's tree, composable bundles and scoped assignments."""
+    import json
+
+    from app.models.org_structure import OrgAssignment, OrgUnit, RoleBundle
+
+    inst = await session.get(Institution, institution_id)
+    if inst is None:
+        raise HTTPException(status_code=404, detail={"error_code": "NOT_FOUND"})
+
+    units = (
+        (await session.execute(select(OrgUnit).where(OrgUnit.institution_id == institution_id)))
+        .scalars().all()
+    )
+    bundles = (
+        (await session.execute(select(RoleBundle).where(RoleBundle.institution_id == institution_id)))
+        .scalars().all()
+    )
+    assignments = (
+        (await session.execute(select(OrgAssignment).where(OrgAssignment.institution_id == institution_id)))
+        .scalars().all()
+    )
+    return {
+        "institution_id": institution_id,
+        "units": [
+            {
+                "id": u.id, "code": u.code, "name": u.name,
+                "kind": u.kind, "parent_id": u.parent_id,
+            }
+            for u in units
+        ],
+        "bundles": [
+            {
+                "id": b.id, "code": b.code, "name": b.name,
+                "capabilities": json.loads(b.capabilities_json),
+                "is_system": b.is_system,
+            }
+            for b in bundles
+        ],
+        "assignments": [
+            {
+                "id": a.id, "user_id": a.user_id,
+                "org_unit_id": a.org_unit_id, "bundle_id": a.bundle_id,
+                "inherit": a.inherit,
+            }
+            for a in assignments
+        ],
+    }
+
+
+@platform_level
+async def apply_org_preset(
+    session: Any, *, institution_id: str, preset: str,
+    root_admin_user_id: str, actor_id: str, actor_email: str | None,
+) -> dict[str, Any]:
+    """Seed a starter tree + bundles + root binding, idempotently."""
+    from app.services.org_preset_service import apply_preset as _apply
+
+    try:
+        out = await _apply(
+            session, institution_id=institution_id,
+            preset=preset, root_admin_user_id=root_admin_user_id,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail={"error_code": "UNKNOWN_PRESET", "message": str(exc)})
+    await record_audit(
+        session, actor_id=actor_id, actor_email=actor_email,
+        institution_id=institution_id, action="ORG_PRESET_APPLIED",
+        detail={"preset": preset, "root_admin_user_id": root_admin_user_id},
+    )
+    await session.commit()
+    return out
+
+
+@platform_level
+async def assign_org_bundle(
+    session: Any, *, institution_id: str, user_id: str, org_unit_id: str,
+    bundle_id: str, inherit: bool, actor_id: str, actor_email: str | None,
+) -> dict[str, Any]:
+    """Bind a composable bundle to a person at one tree node."""
+    import uuid
+
+    from app.models.org_structure import OrgAssignment, OrgUnit, RoleBundle
+
+    for model, ident in (
+        (OrgUnit, org_unit_id), (RoleBundle, bundle_id),
+    ):
+        if await session.get(model, ident) is None:
+            raise HTTPException(status_code=404, detail={"error_code": "NOT_FOUND"})
+    existing = (
+        await session.execute(
+            select(OrgAssignment).where(
+                OrgAssignment.institution_id == institution_id,
+                OrgAssignment.user_id == user_id,
+                OrgAssignment.org_unit_id == org_unit_id,
+                OrgAssignment.bundle_id == bundle_id,
+            )
+        )
+    ).scalar_one_or_none()
+    if existing is None:
+        existing = OrgAssignment(
+            id=f"oa_{uuid.uuid4().hex[:20]}",
+            institution_id=institution_id, user_id=user_id,
+            org_unit_id=org_unit_id, bundle_id=bundle_id, inherit=inherit,
+        )
+        session.add(existing)
+    else:
+        existing.inherit = inherit
+    await record_audit(
+        session, actor_id=actor_id, actor_email=actor_email,
+        institution_id=institution_id, action="ORG_ASSIGNMENT_SET",
+        detail={"user_id": user_id, "org_unit_id": org_unit_id, "bundle_id": bundle_id},
+    )
+    await session.commit()
+    return {"id": existing.id, "user_id": user_id, "org_unit_id": org_unit_id, "bundle_id": bundle_id}
+
+
+@platform_level
 async def open_support(session: Any, *, institution_id: str, reason: str, actor_id: str, actor_email: str | None) -> dict[str, Any]:
     """Open a 30-minute read-only support session (audit-only until the WS ticket lands)."""
     expires = datetime.now(UTC) + timedelta(minutes=30)

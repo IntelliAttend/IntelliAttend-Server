@@ -5,6 +5,8 @@ from app.core.database import get_session_factory
 from app.modules.platform import service
 from app.modules.platform.lifecycle import router as lifecycle_router
 from app.modules.platform.schemas import (
+    ApplyOrgPresetRequest,
+    AssignOrgBundleRequest,
     CloseSupportRequest,
     CreateInstitutionRequest,
     OpenSupportRequest,
@@ -254,6 +256,48 @@ async def set_template(institution_id: str, body: SetCapabilityTemplateRequest, 
         return await service.set_capability_template(
             session, institution_id=institution_id, template=body.template,
             actor_id=actor_id, actor_email=actor_email,
+        )
+
+
+@router.get("/api/v1/platform/org-presets")
+async def org_presets(ctx: AuthContext = Depends(authorize())):
+    service.require_super_admin(ctx)
+    from app.services.org_preset_service import list_presets
+
+    return {"presets": list_presets()}
+
+
+@router.get("/api/v1/platform/institutions/{institution_id}/org-structure")
+async def get_org_structure(institution_id: str, ctx: AuthContext = Depends(authorize())):
+    service.require_super_admin(ctx)
+    factory = get_session_factory()
+    async with factory() as session:
+        return await service.get_org_structure(session, institution_id=institution_id)
+
+
+@router.post("/api/v1/platform/institutions/{institution_id}/org-structure/preset")
+async def apply_org_preset(institution_id: str, body: ApplyOrgPresetRequest, ctx: AuthContext = Depends(authorize())):
+    service.require_super_admin(ctx)
+    actor_id, actor_email = _actor(ctx)
+    factory = get_session_factory()
+    async with factory() as session:
+        return await service.apply_org_preset(
+            session, institution_id=institution_id, preset=body.preset,
+            root_admin_user_id=body.root_admin_user_id,
+            actor_id=actor_id, actor_email=actor_email,
+        )
+
+
+@router.post("/api/v1/platform/institutions/{institution_id}/org-structure/assignments")
+async def assign_org_bundle(institution_id: str, body: AssignOrgBundleRequest, ctx: AuthContext = Depends(authorize())):
+    service.require_super_admin(ctx)
+    actor_id, actor_email = _actor(ctx)
+    factory = get_session_factory()
+    async with factory() as session:
+        return await service.assign_org_bundle(
+            session, institution_id=institution_id, user_id=body.user_id,
+            org_unit_id=body.org_unit_id, bundle_id=body.bundle_id,
+            inherit=body.inherit, actor_id=actor_id, actor_email=actor_email,
         )
 
 

@@ -876,6 +876,9 @@ from app.core.tenancy.context import (
 from app.core.tenancy.context import (
     gated_route as _gated_route,
 )
+from app.core.tenancy.context import (
+    gated_scoped_capability as _gated_scoped_capability,
+)
 from app.core.tenancy.entitlements import Module as _Module
 
 _G_CORE = [Depends(_gated_route(_Module.ATTENDANCE_CORE))]
@@ -925,7 +928,10 @@ _G_FACULTY_MARK = [
 # Persona capability gates. Only explicit OFF switches deny; untouched
 # capabilities are a no-op. Reads need view, mutations need publish.
 _G_TIMETABLE_CAPABILITY = [
-    Depends(_gated_capability("timetable.view", "timetable.publish"))
+    Depends(_gated_capability("timetable.view", "timetable.publish")),
+    # Step 4 of the central gate: scoped capability at the target org node.
+    # No-op unless the caller supplies X-Org-Unit, so existing clients are unaffected.
+    Depends(_gated_scoped_capability("timetable.view")),
 ]
 
 app.include_router(auth.router, prefix="/api/v1/auth", tags=["Authentication"])

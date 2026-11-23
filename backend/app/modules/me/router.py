@@ -293,6 +293,38 @@ async def my_context(ctx: AuthContext = Depends(authorize())):
     }
 
 
+@router.get("/api/v1/me/scoped-context")
+async def my_scoped_context(org_unit: str, ctx: AuthContext = Depends(authorize())):
+    """Effective authority and data scope at one organizational node.
+
+    The node is verified to belong to the actor's institution before any
+    capability is resolved. An unknown or foreign node returns an empty,
+    deny-by-default context.
+    """
+    from app.core.database import get_session_factory
+    from app.core.tenancy.scoped import effective_capabilities, subtree, unit_chain
+
+    factory = get_session_factory()
+    async with factory() as session:
+        chain = await unit_chain(session, ctx.institution_id, org_unit)
+        if not chain:
+            raise HTTPException(status_code=403, detail={"error_code": "UNKNOWN_ORG_UNIT"})
+        caps = await effective_capabilities(
+            session,
+            institution_id=ctx.institution_id,
+            user_id=ctx.user_id,
+            unit_id=org_unit,
+        )
+        scope = await subtree(session, ctx.institution_id, org_unit)
+    return {
+        "institution_id": ctx.institution_id,
+        "org_unit_id": org_unit,
+        "ancestor_chain": chain,
+        "data_scope_unit_ids": scope,
+        "capabilities": sorted(c.value for c in caps),
+    }
+
+
 def _profile_payload(inst) -> dict:
     return {
         "id": inst.id,
