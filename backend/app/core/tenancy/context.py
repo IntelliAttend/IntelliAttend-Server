@@ -324,14 +324,23 @@ def gated_client(client_code: str):
         from app.modules.platform.service import CLIENT_SURFACES, SURFACE_FUNCTIONS
 
         factory = get_session_factory()
-        async with factory() as session:
-            surfaces = await effective_surfaces(
-                session,
-                tctx.tenant_id,
-                client_specs=tuple(s for s in CLIENT_SURFACES if s["code"] == client_code),
-                surface_functions=SURFACE_FUNCTIONS,
-                modules=tctx.modules,
-            )
+        try:
+            async with factory() as session:
+                surfaces = await effective_surfaces(
+                    session,
+                    tctx.tenant_id,
+                    client_specs=tuple(s for s in CLIENT_SURFACES if s["code"] == client_code),
+                    surface_functions=SURFACE_FUNCTIONS,
+                    modules=tctx.modules,
+                )
+        except Exception as exc:
+            # Pre-0071 schema (or a mocked test session): the switch tables do
+            # not exist yet. Keep the old behaviour rather than locking everyone
+            # out during rollout. Production has the tables.
+            msg = str(exc).lower()
+            if "no such table" not in msg and "does not exist" not in msg:
+                raise
+            return tctx
         if not surfaces or not surfaces[0]["enabled"]:
             raise HTTPException(status_code=403, detail={"error_code": "SURFACE_DISABLED"})
         return tctx

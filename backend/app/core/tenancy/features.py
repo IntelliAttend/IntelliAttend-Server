@@ -125,9 +125,15 @@ async def function_enabled(
     specs = tuple(s for s in CLIENT_SURFACES if s["code"] == client_code)
     if not specs:
         return True  # unknown client: do not invent a deny
-    surfaces = await effective_surfaces(
-        session, institution_id, client_specs=specs, surface_functions=SURFACE_FUNCTIONS
-    )
+    try:
+        surfaces = await effective_surfaces(
+            session, institution_id, client_specs=specs, surface_functions=SURFACE_FUNCTIONS
+        )
+    except Exception as exc:
+        msg = str(exc).lower()
+        if "no such table" in msg or "does not exist" in msg:
+            return True  # pre-0071 schema: no override exists, keep old behaviour
+        raise
     if not surfaces or not surfaces[0]["enabled"]:
         return False
     return any(f["code"] == function_code and f["enabled"] for f in surfaces[0]["functions"])
