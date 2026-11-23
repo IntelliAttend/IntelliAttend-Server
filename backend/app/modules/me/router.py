@@ -12,8 +12,10 @@ from sqlalchemy import select
 
 from app.core.authorization import AuthContext, authorize
 from app.core.database import get_session_factory
+from app.core.rbac.permissions import Permission
 from app.core.tenancy.capabilities import resolve_capabilities
 from app.core.tenancy.repository import scope_select
+from app.modules.platform.schemas import UpdateProfileRequest
 
 router = APIRouter(tags=["Me"])
 
@@ -161,6 +163,16 @@ async def my_context(ctx: AuthContext = Depends(authorize())):
                     "institution_type": inst.institution_type,
                     "affiliation_board": inst.affiliation_board,
                     "affiliation_code": inst.affiliation_code,
+                    "address_line1": inst.address_line1,
+                    "address_line2": inst.address_line2,
+                    "city": inst.city,
+                    "state": inst.state,
+                    "postal_code": inst.postal_code,
+                    "country": inst.country,
+                    "contact_email": inst.contact_email,
+                    "contact_phone": inst.contact_phone,
+                    "fiscal_year_start_month": inst.fiscal_year_start_month,
+                    "progression_rule": inst.progression_rule,
                     "address": {
                         "line1": inst.address_line1,
                         "line2": inst.address_line2,
@@ -170,8 +182,6 @@ async def my_context(ctx: AuthContext = Depends(authorize())):
                         "country": inst.country,
                     },
                     "contact": {"email": inst.contact_email, "phone": inst.contact_phone},
-                    "fiscal_year_start_month": inst.fiscal_year_start_month,
-                    "progression_rule": inst.progression_rule,
                     "status": inst.status,
                 }
             rows = (
@@ -228,3 +238,66 @@ async def my_context(ctx: AuthContext = Depends(authorize())):
         "template": "departmental",
         "dashboards": [d for d in DASHBOARDS if d["module"] in module_codes],
     }
+
+
+def _profile_payload(inst) -> dict:
+    return {
+        "id": inst.id,
+        "name": inst.name,
+        "legal_name": inst.legal_name,
+        "display_name": inst.display_name,
+        "code": inst.code,
+        "slug": inst.slug,
+        "institution_type": inst.institution_type,
+        "affiliation_board": inst.affiliation_board,
+        "affiliation_code": inst.affiliation_code,
+        "address_line1": inst.address_line1,
+        "address_line2": inst.address_line2,
+        "city": inst.city,
+        "state": inst.state,
+        "postal_code": inst.postal_code,
+        "country": inst.country,
+        "contact_email": inst.contact_email,
+        "contact_phone": inst.contact_phone,
+        "fiscal_year_start_month": inst.fiscal_year_start_month,
+        "progression_rule": inst.progression_rule,
+        "timezone": inst.timezone,
+        "status": inst.status,
+    }
+
+
+@router.get("/api/v1/institution/profile")
+async def get_institution_profile(ctx: AuthContext = Depends(authorize())):
+    """The signed-in tenant's own editable identity. Platform identity has none."""
+    if not ctx.institution_id:
+        raise HTTPException(status_code=403, detail={"error_code": "PLATFORM_REQUIRED"})
+    from app.models.institution import Institution
+
+    factory = get_session_factory()
+    async with factory() as session:
+        inst = await session.get(Institution, ctx.institution_id)
+        if inst is None:
+            raise HTTPException(status_code=404, detail={"error_code": "NOT_FOUND"})
+        return _profile_payload(inst)
+
+
+@router.put("/api/v1/institution/profile")
+async def update_institution_profile(
+    body: UpdateProfileRequest,
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.CONFIG_UPDATE])),
+):
+    """School-side edit of its own identity. The platform ledger records it."""
+    if not ctx.institution_id:
+        raise HTTPException(status_code=403, detail={"error_code": "PLATFORM_REQUIRED"})
+    from app.modules.platform.service import update_profile
+
+    factory = get_session_factory()
+    async with factory() as session:
+        result = await update_profile(
+            session,
+            institution_id=ctx.institution_id,
+            fields=body.model_dump(exclude_none=True),
+            actor_id=ctx.user_id,
+            actor_email=getattr(ctx, "email", None),
+        )
+        return result

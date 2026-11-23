@@ -107,8 +107,11 @@ async def update_profile(institution_id: str, body: UpdateProfileRequest, ctx: A
     factory = get_session_factory()
     async with factory() as session:
         return await service.update_profile(
-            session, institution_id=institution_id, name=body.name,
-            timezone=body.timezone, actor_id=actor_id, actor_email=actor_email,
+            session,
+            institution_id=institution_id,
+            fields=body.model_dump(exclude_none=True),
+            actor_id=actor_id,
+            actor_email=actor_email,
         )
 
 

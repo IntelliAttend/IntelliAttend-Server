@@ -792,26 +792,45 @@ async def set_client(
     }
 
 
+PROFILE_FIELDS = (
+    "name",
+    "timezone",
+    "legal_name",
+    "display_name",
+    "institution_type",
+    "affiliation_board",
+    "affiliation_code",
+    "address_line1",
+    "address_line2",
+    "city",
+    "state",
+    "postal_code",
+    "country",
+    "contact_email",
+    "contact_phone",
+    "fiscal_year_start_month",
+    "progression_rule",
+)
+
+
 @platform_level
-async def update_profile(session: Any, *, institution_id: str, name: str | None, timezone: str | None, actor_id: str, actor_email: str | None) -> dict[str, Any]:
-    """Edit tenant identity fields (name, timezone). Audited."""
+async def update_profile(session: Any, *, institution_id: str, fields: dict[str, Any], actor_id: str, actor_email: str | None) -> dict[str, Any]:
+    """Edit tenant identity metadata. Whitelisted fields only; fully audited."""
     inst = await session.get(Institution, institution_id)
     if inst is None:
         raise HTTPException(status_code=404, detail={"error_code": "NOT_FOUND"})
     changed: dict[str, Any] = {}
-    if name is not None:
-        inst.name = name
-        changed["name"] = name
-    if timezone is not None:
-        inst.timezone = timezone
-        changed["timezone"] = timezone
+    for field in PROFILE_FIELDS:
+        if field in fields and fields[field] is not None:
+            setattr(inst, field, fields[field])
+            changed[field] = fields[field]
     inst.updated_at = datetime.now(UTC)
     await record_audit(
         session, actor_id=actor_id, actor_email=actor_email, institution_id=institution_id,
         action="TENANT_PROFILE", detail=changed,
     )
     await session.commit()
-    return {"id": institution_id, "name": inst.name, "timezone": inst.timezone}
+    return {"id": institution_id, "changed": sorted(changed)}
 
 
 @platform_level

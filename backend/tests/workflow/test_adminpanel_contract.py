@@ -185,6 +185,24 @@ def test_the_reporting_routes_the_ui_calls_all_exist():
         assert required in paths, f"the reports UI calls {required} but it does not exist"
 
 
+def test_institution_profile_and_platform_routes_exist():
+    """Editable identity: tenant self-service + platform operator."""
+    import main as main_module
+
+    paths = _all_paths(main_module.app)
+    for required in (
+        "/api/v1/institution/profile",
+        "/api/v1/platform/institutions/{institution_id}/profile",
+        "/api/v1/platform/institutions/{institution_id}/modules",
+        "/api/v1/platform/institutions/{institution_id}/clients",
+        "/api/v1/platform/institutions/{institution_id}/capabilities",
+        "/api/v1/platform/audit",
+        "/api/v1/platform/support-sessions",
+    ):
+        assert required in paths, f"missing platform route {required}"
+    assert _client().get("/api/v1/institution/profile").status_code in (401, 403)
+
+
 def test_me_context_route_exists_and_is_guarded():
     """The AdminPanel now builds nav/dashboards from /me/context."""
     import main as main_module

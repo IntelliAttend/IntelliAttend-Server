@@ -54,8 +54,29 @@ class SetModuleRequest(BaseModel):
 
 
 class UpdateProfileRequest(BaseModel):
-    name: str | None = None
+    """Editable tenant identity. Only known fields can be written."""
+
+    name: str | None = Field(default=None, min_length=2, max_length=150)
     timezone: str | None = None
+    legal_name: str | None = Field(default=None, min_length=2, max_length=255)
+    display_name: str | None = Field(default=None, min_length=1, max_length=120)
+    institution_type: str | None = Field(
+        default=None, pattern=r"^(k12|college|university|coaching)$"
+    )
+    affiliation_board: str | None = Field(default=None, max_length=120)
+    affiliation_code: str | None = Field(default=None, max_length=40)
+    address_line1: str | None = Field(default=None, max_length=200)
+    address_line2: str | None = Field(default=None, max_length=200)
+    city: str | None = Field(default=None, max_length=100)
+    state: str | None = Field(default=None, max_length=100)
+    postal_code: str | None = Field(default=None, max_length=20)
+    country: str | None = Field(default=None, max_length=60)
+    contact_email: str | None = Field(default=None, max_length=255)
+    contact_phone: str | None = Field(default=None, max_length=40)
+    fiscal_year_start_month: int | None = Field(default=None, ge=1, le=12)
+    progression_rule: str | None = Field(
+        default=None, pattern=r"^(annual_grade|credit_based)$"
+    )
 
 
 class SetClientRequest(BaseModel):
