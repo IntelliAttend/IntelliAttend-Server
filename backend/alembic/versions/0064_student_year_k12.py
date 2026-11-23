@@ -12,8 +12,6 @@ Revises: 0063_reports
 Create Date: 2026-11-11
 """
 
-import sqlalchemy as sa
-
 from alembic import op
 
 revision = "0064_student_year_k12"
@@ -22,19 +20,54 @@ branch_labels = None
 depends_on = None
 
 
+def _drop_year_check() -> None:
+    """Drop whichever historical name the constraint was created under."""
+    op.execute(
+        """
+        DO $$
+        DECLARE name text;
+        BEGIN
+            SELECT conname INTO name
+            FROM pg_constraint
+            WHERE conrelid = 'student_profiles'::regclass
+              AND contype = 'c'
+              AND conname IN (
+                  'ck_student_profiles_year',
+                  'ck_student_profiles_ck_student_profiles_year'
+              )
+            LIMIT 1;
+            IF name IS NOT NULL THEN
+                EXECUTE format('ALTER TABLE student_profiles DROP CONSTRAINT %I', name);
+            END IF;
+        END $$;
+        """
+    )
+
+
+def _create_year_check(limit: int) -> None:
+    op.execute(
+        f"""
+        DO $$
+        BEGIN
+            IF NOT EXISTS (
+                SELECT 1 FROM pg_constraint
+                WHERE conname = 'ck_student_profiles_year'
+                  AND conrelid = 'student_profiles'::regclass
+            ) THEN
+                ALTER TABLE student_profiles
+                    ADD CONSTRAINT ck_student_profiles_year
+                    CHECK (year BETWEEN 1 AND {limit});
+            END IF;
+        END $$;
+        """
+    )
+
+
 def upgrade() -> None:
-    op.drop_constraint(
-        "ck_student_profiles_year", "student_profiles", type_="check"
-    )
-    op.create_check_constraint(
-        "ck_student_profiles_year", "student_profiles", sa.text("year BETWEEN 1 AND 12")
-    )
+    _drop_year_check()
+    _create_year_check(12)
 
 
 def downgrade() -> None:
-    op.drop_constraint(
-        "ck_student_profiles_year", "student_profiles", type_="check"
-    )
-    op.create_check_constraint(
-        "ck_student_profiles_year", "student_profiles", sa.text("year BETWEEN 1 AND 5")
-    )
+    _drop_year_check()
+    _create_year_check(5)
