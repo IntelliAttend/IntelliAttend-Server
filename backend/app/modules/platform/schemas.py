@@ -113,3 +113,12 @@ class SetCapabilityRequest(BaseModel):
     persona: str
     capability: str
     allowed: bool
+
+
+class SetPersonaPresenceRequest(BaseModel):
+    persona: str
+    present: bool
+
+
+class SetCapabilityTemplateRequest(BaseModel):
+    template: str

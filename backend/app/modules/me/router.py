@@ -5,6 +5,7 @@ may this person do (capabilities). Platform operators get modules + empty
 capabilities (their surface is /platform, not the tenant console).
 """
 
+import logging
 from datetime import UTC, datetime
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -13,9 +14,16 @@ from sqlalchemy import select
 from app.core.authorization import AuthContext, authorize
 from app.core.database import get_session_factory
 from app.core.rbac.permissions import Permission
-from app.core.tenancy.capabilities import persona_for_role, resolve_capabilities
+from app.core.tenancy.capabilities import (
+    TEMPLATES,
+    persona_for_role,
+    resolve_capabilities,
+    resolve_structure,
+)
 from app.core.tenancy.repository import scope_select
 from app.modules.platform.schemas import UpdateProfileRequest
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(tags=["Me"])
 
@@ -210,9 +218,40 @@ async def my_context(ctx: AuthContext = Depends(authorize())):
                     )
                 ).scalars().all()
             }
-            capabilities = resolve_capabilities(
-                template="departmental", persona=persona, modules=modules, overrides=overrides
+            from app.core.settings import get_setting
+            from app.core.tenancy.capabilities import PERSONA_ORDER
+            from app.models.institution_persona import InstitutionPersona
+
+            try:
+                template = str(
+                    await get_setting(
+                        "capability_template", scope_type="institution", session=session
+                    )
+                    or "departmental"
+                )
+            except Exception:
+                template = "departmental"
+            if template not in TEMPLATES:
+                template = "departmental"
+
+            presence_rows = {
+                r.persona: bool(r.present)
+                for r in (
+                    await session.execute(
+                        scope_select(select(InstitutionPersona), InstitutionPersona).where(
+                            InstitutionPersona.institution_id == ctx.institution_id
+                        )
+                    )
+                ).scalars().all()
+            }
+            presence = {p: presence_rows.get(p, True) for p in PERSONA_ORDER}
+            structure = resolve_structure(
+                template=template,
+                modules=modules,
+                presence=presence,
+                overrides={(persona, cap): allowed for cap, allowed in overrides.items()},
             )
+            capabilities = structure.get(persona, frozenset())
             # Only explicit OFF switches. Absence from a template is not a denial.
             capability_denied = sorted(k for k, allowed in overrides.items() if not allowed)
             from app.core.tenancy.features import effective_surfaces
@@ -226,11 +265,14 @@ async def my_context(ctx: AuthContext = Depends(authorize())):
                 modules=modules,
             )
     except Exception:
+        logger.exception("me/context entitlement resolution failed — returning empty context")
         # Pre-0052 schema (rollout window): never 500 the console.
         modules = frozenset()
         capabilities = frozenset()
         persona = None
         capability_denied = []
+        presence = {}
+        template = "departmental"
 
     module_codes = {str(m) for m in modules}
     return {
@@ -243,6 +285,8 @@ async def my_context(ctx: AuthContext = Depends(authorize())):
         "surfaces": surfaces,
         "capabilities": sorted(str(c) for c in capabilities),
         "capability_denied": capability_denied,
+        "persona_presence": presence,
+        "authority_template": template,
         "permissions": sorted(ctx.permissions),
         "template": "departmental",
         "dashboards": [d for d in DASHBOARDS if d["module"] in module_codes],

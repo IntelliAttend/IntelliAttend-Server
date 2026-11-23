@@ -9,10 +9,12 @@ from app.modules.platform.schemas import (
     CreateInstitutionRequest,
     OpenSupportRequest,
     SetCapabilityRequest,
+    SetCapabilityTemplateRequest,
     SetClientRequest,
     SetDomainRequest,
     SetFunctionRequest,
     SetModuleRequest,
+    SetPersonaPresenceRequest,
     SetStatusRequest,
     UpdateProfileRequest,
 )
@@ -219,6 +221,38 @@ async def set_capability(institution_id: str, body: SetCapabilityRequest, ctx: A
         return await service.set_capability(
             session, institution_id=institution_id, persona=body.persona,
             capability=body.capability, allowed=body.allowed,
+            actor_id=actor_id, actor_email=actor_email,
+        )
+
+
+@router.get("/api/v1/platform/institutions/{institution_id}/personas")
+async def get_personas(institution_id: str, ctx: AuthContext = Depends(authorize())):
+    service.require_super_admin(ctx)
+    factory = get_session_factory()
+    async with factory() as session:
+        return await service.get_persona_structure(session, institution_id=institution_id)
+
+
+@router.post("/api/v1/platform/institutions/{institution_id}/personas")
+async def set_persona(institution_id: str, body: SetPersonaPresenceRequest, ctx: AuthContext = Depends(authorize())):
+    service.require_super_admin(ctx)
+    actor_id, actor_email = _actor(ctx)
+    factory = get_session_factory()
+    async with factory() as session:
+        return await service.set_persona_presence(
+            session, institution_id=institution_id, persona=body.persona,
+            present=body.present, actor_id=actor_id, actor_email=actor_email,
+        )
+
+
+@router.post("/api/v1/platform/institutions/{institution_id}/capability-template")
+async def set_template(institution_id: str, body: SetCapabilityTemplateRequest, ctx: AuthContext = Depends(authorize())):
+    service.require_super_admin(ctx)
+    actor_id, actor_email = _actor(ctx)
+    factory = get_session_factory()
+    async with factory() as session:
+        return await service.set_capability_template(
+            session, institution_id=institution_id, template=body.template,
             actor_id=actor_id, actor_email=actor_email,
         )
 

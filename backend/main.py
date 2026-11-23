@@ -880,18 +880,36 @@ from app.core.tenancy.entitlements import Module as _Module
 
 _G_CORE = [Depends(_gated_route(_Module.ATTENDANCE_CORE))]
 _G_ADMIN = [Depends(_gated_route(_Module.ADMIN_CONSOLE))]
-_G_LEAVES = [Depends(_gated_route(_Module.LEAVES))]
-_G_BOARD = [Depends(_gated_route(_Module.SMARTBOARD))]
-_G_NOTIFY = [Depends(_gated_route(_Module.NOTIFICATIONS))]
+_G_LEAVES = [
+    Depends(_gated_route(_Module.LEAVES)),
+    Depends(_gated_capability("leave.approve")),
+]
+_G_BOARD = [
+    Depends(_gated_route(_Module.SMARTBOARD)),
+    Depends(_gated_capability("board.display", "board.update")),
+]
+_G_NOTIFY = [
+    Depends(_gated_route(_Module.NOTIFICATIONS)),
+    Depends(_gated_capability("notify.send")),
+]
 _G_RESOURCES = [Depends(_gated_route(_Module.RESOURCES))]
 _G_SYLLABUS = [Depends(_gated_route(_Module.SYLLABUS))]
 _G_TRANSPORT = [Depends(_gated_route(_Module.TRANSPORT))]
 # The student-lifecycle modules have their own gate. They used to be gated
 # by attendance_core, which meant buying (or not buying) admissions, fees
 # and examinations changed nothing at all - the module code was inert.
-_G_ADMISSIONS = [Depends(_gated_route(_Module.ADMISSIONS))]
-_G_FEES = [Depends(_gated_route(_Module.FEES))]
-_G_EXAMS = [Depends(_gated_route(_Module.EXAMINATIONS))]
+_G_ADMISSIONS = [
+    Depends(_gated_route(_Module.ADMISSIONS)),
+    Depends(_gated_capability("admissions.verify")),
+]
+_G_FEES = [
+    Depends(_gated_route(_Module.FEES)),
+    Depends(_gated_capability("fees.view", "fees.reconcile")),
+]
+_G_EXAMS = [
+    Depends(_gated_route(_Module.EXAMINATIONS)),
+    Depends(_gated_capability("exams.view", "exams.schedule")),
+]
 
 # App-surface gates: a tenant can switch a whole app or one function off.
 _G_STUDENT_APP = [Depends(_gated_client("student_mobile"))]

@@ -972,6 +972,204 @@ async def set_capability(
 
 
 @platform_level
+async def get_persona_structure(
+    session: Any, *, institution_id: str
+) -> dict[str, Any]:
+    """The institution's authority topology and effective rights per persona.
+
+    Presence defaults to True for every persona, so an institution that has
+    never configured a structure keeps today's behaviour. A persona marked
+    absent shows zero rights of its own; its rights are reported under
+    `inherited_by` so the operator can see exactly where authority moved.
+    """
+    from app.core.settings import get_setting
+    from app.core.tenancy.capabilities import (
+        PERSONA_ORDER,
+        PERSONA_PARENT,
+        TOP_PERSONA,
+        Capability,
+        resolve_structure,
+        rollup_target,
+    )
+    from app.models.institution_persona import InstitutionPersona
+    from app.models.role_capability import RoleCapability
+
+    inst = await session.get(Institution, institution_id)
+    if inst is None:
+        raise HTTPException(status_code=404, detail={"error_code": "NOT_FOUND"})
+
+    from app.core.tenancy.entitlements import effective_modules as _effective_modules
+
+    module_rows = (
+        await session.execute(
+            select(
+                InstitutionModule.module_code,
+                InstitutionModule.enabled,
+                InstitutionModule.expires_at,
+            ).where(InstitutionModule.institution_id == institution_id)
+        )
+    ).all()
+    modules = _effective_modules(
+        [(c, bool(e), x) for c, e, x in module_rows], now=datetime.now(UTC)
+    )
+    try:
+        template = str(
+            await get_setting("capability_template", scope_type="institution", session=session)
+            or "departmental"
+        )
+    except Exception:
+        template = "departmental"
+    if template not in TEMPLATES:
+        template = "departmental"
+
+    stored_presence = {
+        r.persona: bool(r.present)
+        for r in (
+            await session.execute(
+                select(InstitutionPersona).where(
+                    InstitutionPersona.institution_id == institution_id
+                )
+            )
+        ).scalars().all()
+    }
+    presence = {p: stored_presence.get(p, True) for p in PERSONA_ORDER}
+
+    overrides = {
+        (r.persona, r.capability): bool(r.allowed)
+        for r in (
+            await session.execute(
+                select(RoleCapability).where(RoleCapability.institution_id == institution_id)
+            )
+        ).scalars().all()
+    } if _table_exists(session, "role_capabilities") else {}
+
+    effective = resolve_structure(
+        template=template, modules=modules, presence=presence, overrides=overrides
+    )
+
+    personas = []
+    inherited_by: dict[str, list[str]] = {p: [] for p in PERSONA_ORDER}
+    for persona in reversed(PERSONA_ORDER):
+        if persona == TOP_PERSONA or presence[persona]:
+            continue
+        target = rollup_target(persona, presence)
+        inherited_by[target].append(persona)
+
+    for persona in PERSONA_ORDER:
+        personas.append(
+            {
+                "persona": persona,
+                "present": presence[persona],
+                "parent": PERSONA_PARENT.get(persona),
+                "locked": persona == TOP_PERSONA,
+                "inherited_from": inherited_by[persona],
+                "rights": sorted(c.value for c in effective[persona]),
+                "right_count": len(effective[persona]),
+            }
+        )
+
+    return {
+        "institution_id": institution_id,
+        "template": template,
+        "personas": personas,
+        "matrix": {
+            persona: {c.value: c in effective[persona] for c in Capability}
+            for persona in PERSONA_ORDER
+        },
+        "capabilities": sorted(c.value for c in Capability),
+    }
+
+
+def _table_exists(session: Any, name: str) -> bool:
+    from sqlalchemy import text
+
+    try:
+        session.execute(text(f"SELECT 1 FROM {name} LIMIT 1"))
+        return True
+    except Exception:
+        return False
+
+
+@platform_level
+async def set_persona_presence(
+    session: Any,
+    *,
+    institution_id: str,
+    persona: str,
+    present: bool,
+    actor_id: str,
+    actor_email: str | None,
+) -> dict[str, Any]:
+    """Mark one authority persona present or absent in this institution."""
+    from app.core.tenancy.capabilities import PERSONA_ORDER, TOP_PERSONA
+    from app.models.institution_persona import InstitutionPersona
+
+    inst = await session.get(Institution, institution_id)
+    if inst is None:
+        raise HTTPException(status_code=404, detail={"error_code": "NOT_FOUND"})
+    if persona not in PERSONA_ORDER:
+        raise HTTPException(status_code=400, detail={"error_code": "UNKNOWN_PERSONA"})
+    if persona == TOP_PERSONA and not present:
+        raise HTTPException(status_code=400, detail={"error_code": "TOP_AUTHORITY_REQUIRED"})
+
+    row = await session.get(InstitutionPersona, (institution_id, persona))
+    now = datetime.now(UTC)
+    if row is None:
+        row = InstitutionPersona(
+            institution_id=institution_id,
+            persona=persona,
+            present=present,
+            updated_by=actor_id,
+            updated_at=now,
+        )
+        session.add(row)
+    else:
+        row.present = present
+        row.updated_by = actor_id
+        row.updated_at = now
+    await record_audit(
+        session,
+        actor_id=actor_id,
+        actor_email=actor_email,
+        institution_id=institution_id,
+        action="PERSONA_PRESENCE",
+        detail={"persona": persona, "present": present},
+    )
+    await session.commit()
+    return {"institution_id": institution_id, "persona": persona, "present": present}
+
+
+@platform_level
+async def set_capability_template(
+    session: Any, *, institution_id: str, template: str, actor_id: str, actor_email: str | None
+) -> dict[str, Any]:
+    """Choose the institution's authority preset (solo / departmental / committee)."""
+    from app.core.settings import set_setting
+    from app.core.tenancy.capabilities import TEMPLATES
+    from app.core.tenancy.context import tenant_scope
+
+    inst = await session.get(Institution, institution_id)
+    if inst is None:
+        raise HTTPException(status_code=404, detail={"error_code": "NOT_FOUND"})
+    if template not in TEMPLATES:
+        raise HTTPException(status_code=400, detail={"error_code": "UNKNOWN_TEMPLATE"})
+    with tenant_scope(institution_id, role="super_admin", status="platform"):
+        await set_setting(
+            "capability_template", template, scope_type="institution", actor_id=actor_id, session=session
+        )
+    await record_audit(
+        session,
+        actor_id=actor_id,
+        actor_email=actor_email,
+        institution_id=institution_id,
+        action="CAPABILITY_TEMPLATE",
+        detail={"template": template},
+    )
+    await session.commit()
+    return {"institution_id": institution_id, "template": template}
+
+
+@platform_level
 async def open_support(session: Any, *, institution_id: str, reason: str, actor_id: str, actor_email: str | None) -> dict[str, Any]:
     """Open a 30-minute read-only support session (audit-only until the WS ticket lands)."""
     expires = datetime.now(UTC) + timedelta(minutes=30)

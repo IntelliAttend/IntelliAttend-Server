@@ -106,6 +106,7 @@ ALL_CAPABILITIES: frozenset[Capability] = frozenset(Capability)
 TEMPLATES: dict[str, dict[str, frozenset[Capability]]] = {
     "solo_operator": {
         "principal": ALL_CAPABILITIES,
+        "dean": ALL_CAPABILITIES,
         "admin": ALL_CAPABILITIES,
         "hod": frozenset({Capability.TIMETABLE_PUBLISH, Capability.REPORT_VIEW}),
         "faculty": frozenset({Capability.ATTENDANCE_MARK, Capability.ATTENDANCE_VIEW}),
@@ -113,6 +114,7 @@ TEMPLATES: dict[str, dict[str, frozenset[Capability]]] = {
     },
     "departmental": {
         "principal": ALL_CAPABILITIES,
+        "dean": ALL_CAPABILITIES - frozenset({Capability.STUDENT_VIEW, Capability.USER_MANAGE}),
         "admin": frozenset(
             {
                 Capability.STUDENT_VIEW,
@@ -152,6 +154,7 @@ TEMPLATES: dict[str, dict[str, frozenset[Capability]]] = {
 # no single operator holding everything except the principal.
 TEMPLATES["committee"] = {
     "principal": ALL_CAPABILITIES,
+    "dean": ALL_CAPABILITIES - frozenset({Capability.STUDENT_VIEW, Capability.USER_MANAGE}),
     "admin": frozenset(
         {
             Capability.STUDENT_VIEW,
@@ -174,13 +177,39 @@ def default_capabilities(template: str, persona: str) -> frozenset[Capability]:
 
 
 PERSONAS: frozenset[str] = frozenset(
-    {"principal", "admin", "hod", "faculty", "student", "registrar", "accounts", "exam_cell", "watchman"}
+    {
+        "principal", "admin", "dean", "hod", "faculty", "student",
+        "registrar", "accounts", "exam_cell", "watchman",
+    }
 )
 """Person-types a tenant operator can toggle — user.role values plus office personas."""
+
+# Top authority first. Used for roll-up: when a persona is absent from an
+# institution, its capabilities move to the nearest active ancestor.
+PERSONA_ORDER: tuple[str, ...] = (
+    "principal",
+    "admin", "dean", "registrar", "exam_cell", "accounts", "watchman",
+    "hod",
+    "faculty",
+    "student",
+)
+PERSONA_PARENT: dict[str, str] = {
+    "admin": "principal",
+    "dean": "principal",
+    "registrar": "principal",
+    "exam_cell": "principal",
+    "accounts": "principal",
+    "watchman": "principal",
+    "hod": "dean",
+    "faculty": "hod",
+    "student": "faculty",
+}
+TOP_PERSONA = "principal"
 
 ROLE_PERSONA: dict[str, str] = {
     "admin": "admin",
     "principal": "principal",
+    "dean": "dean",
     "hod": "hod",
     "faculty": "faculty",
     "student": "student",
@@ -192,6 +221,21 @@ ROLE_PERSONA: dict[str, str] = {
 def persona_for_role(role: str) -> str:
     """The persona a login role maps to in the capability matrix."""
     return ROLE_PERSONA.get(str(role), str(role))
+
+
+def rollup_target(persona: str, present: dict[str, bool]) -> str:
+    """Nearest active ancestor for an absent persona; always ends at principal."""
+    parent = PERSONA_PARENT.get(persona, TOP_PERSONA)
+    seen: set[str] = set()
+    while parent in seen:
+        return TOP_PERSONA
+    seen.add(parent)
+    while parent != TOP_PERSONA and not present.get(parent, False):
+        parent = PERSONA_PARENT.get(parent, TOP_PERSONA)
+        if parent in seen:
+            return TOP_PERSONA
+        seen.add(parent)
+    return parent
 
 
 def resolve_capabilities(
@@ -224,6 +268,58 @@ def resolve_capabilities(
     return frozenset(result)
 
 
+def resolve_structure(
+    *,
+    template: str,
+    modules: frozenset,
+    presence: dict[str, bool] | None = None,
+    overrides: dict[tuple[str, str], bool] | None = None,
+) -> dict[str, frozenset[Capability]]:
+    """Effective capabilities for every persona after role roll-up.
+
+    A persona the operator marked ABSENT contributes nothing itself: its
+    template capabilities move to the nearest active ancestor (ultimately the
+    principal). So an institution with one authority concentrates every
+    capability there, while an institution with a full office keeps them split.
+    Personas not mentioned in `presence` are present, so nothing changes for
+    institutions that have not configured their structure.
+    """
+    ceiling = capabilities_for_modules(modules)
+    presence = presence or {}
+    overrides = overrides or {}
+
+    active = {p: bool(presence.get(p, True)) for p in PERSONA_ORDER}
+    active[TOP_PERSONA] = True
+
+    effective: dict[str, set[Capability]] = {
+        p: set(default_capabilities(template, p) & ceiling) for p in PERSONA_ORDER
+    }
+
+    # Deepest first: an absent parent carries up everything already rolled
+    # into it from its own absent children.
+    for persona in reversed(PERSONA_ORDER):
+        if persona == TOP_PERSONA or active[persona]:
+            continue
+        target = rollup_target(persona, active)
+        effective[target] |= effective[persona]
+        effective[persona] = set()
+
+    for (persona, code), allowed in overrides.items():
+        if persona not in effective or not active.get(persona, False):
+            continue
+        try:
+            kind = Capability(code)
+        except ValueError:
+            continue
+        if allowed:
+            if kind in ceiling:
+                effective[persona].add(kind)
+        else:
+            effective[persona].discard(kind)
+
+    return {p: frozenset(caps) for p, caps in effective.items()}
+
+
 def persona_matrix(
     *,
     template: str,
@@ -246,10 +342,15 @@ __all__ = [
     "ALL_CAPABILITIES",
     "CAPABILITY_MODULE",
     "PERSONAS",
+    "PERSONA_ORDER",
+    "PERSONA_PARENT",
+    "TOP_PERSONA",
     "Capability",
     "TEMPLATES",
     "capabilities_for_modules",
     "default_capabilities",
     "persona_matrix",
     "resolve_capabilities",
+    "resolve_structure",
+    "rollup_target",
 ]

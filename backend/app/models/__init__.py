@@ -56,6 +56,7 @@ from app.models.institution import Institution
 from app.models.institution_client import InstitutionClient
 from app.models.institution_domain import InstitutionDomain
 from app.models.institution_module import InstitutionModule
+from app.models.institution_persona import InstitutionPersona
 from app.models.institution_role import (
     InstitutionRole,
     InstitutionRolePermission,
@@ -168,6 +169,7 @@ __all__ = [
     "InstitutionSetting",
     "PlatformAdmin",
     "PlatformAuditEvent",
+    "InstitutionPersona",
     "RoleCapability",
     "UserCapabilityOverride",
     "UserRole",
