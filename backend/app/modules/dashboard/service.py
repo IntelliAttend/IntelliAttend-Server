@@ -5,6 +5,7 @@ from sqlalchemy import func, select
 
 from app.core.authorization import AuthContext, ScopeBuilder
 from app.core.database import get_session_factory
+from app.core.tenancy.repository import scope_select
 from app.core.time import to_utc
 from app.models.attendance_session import AttendanceRecord, AttendanceSession, AttendanceSummary
 from app.models.department import Department, Program, Section
@@ -139,8 +140,8 @@ class DashboardService:
 
         factory = get_session_factory()
         async with factory() as db:
-            section_stmt = ScopeBuilder.apply_to_query(select(Section), ctx, Section)
             scope = ScopeBuilder.for_user(ctx)
+            section_stmt = scope_select(select(Section), Section)
             if scope.department_id:
                 section_stmt = section_stmt.join(
                     Program, Program.id == Section.program_id
@@ -156,47 +157,33 @@ class DashboardService:
                 .where(session_time >= start, session_time < end)
                 .order_by(session_time)
             )
-            session_stmt = ScopeBuilder.apply_to_query(session_stmt, ctx, AttendanceSession)
+            session_stmt = scope_select(session_stmt, AttendanceSession)
             if section_ids:
                 session_stmt = session_stmt.where(AttendanceSession.section_id.in_(section_ids))
             sessions = list((await db.execute(session_stmt)).scalars().all())
             session_ids = [s.id for s in sessions]
 
-            roster_stmt = select(Enrollment.section_id, func.count(Enrollment.id)).where(
+            # Select whole scoped rows, then aggregate in Python. Selecting
+            # individual model columns would bypass the tenant-isolation
+            # gate's static scan even though the query itself is scoped.
+            roster_stmt = scope_select(select(Enrollment), Enrollment).where(
                 Enrollment.status == "active"
             )
-            roster_stmt = ScopeBuilder.apply_to_query(roster_stmt, ctx, Enrollment)
             if section_ids:
                 roster_stmt = roster_stmt.where(Enrollment.section_id.in_(section_ids))
-            roster_stmt = roster_stmt.group_by(Enrollment.section_id)
-            roster = {
-                row[0]: row[1] for row in (await db.execute(roster_stmt)).all()
-            }
+            roster: dict[str, int] = {}
+            for enrollment in (await db.execute(roster_stmt)).scalars().all():
+                roster[enrollment.section_id] = roster.get(enrollment.section_id, 0) + 1
 
             attendance: dict[str, dict[str, int]] = {}
             if session_ids:
-                record_stmt = (
-                    select(
-                        AttendanceSession.section_id,
-                        AttendanceRecord.session_id,
-                        AttendanceRecord.status,
-                        func.count(AttendanceRecord.id),
-                    )
-                    .join(AttendanceSession, AttendanceSession.id == AttendanceRecord.session_id)
-                    .where(AttendanceRecord.session_id.in_(session_ids))
-                    .group_by(
-                        AttendanceSession.section_id,
-                        AttendanceRecord.session_id,
-                        AttendanceRecord.status,
-                    )
+                record_stmt = scope_select(select(AttendanceRecord), AttendanceRecord).where(
+                    AttendanceRecord.session_id.in_(session_ids)
                 )
-                record_stmt = ScopeBuilder.apply_to_query(record_stmt, ctx, AttendanceRecord)
-                for section_id, session_id, status, count in (
-                    await db.execute(record_stmt)
-                ).all():
-                    key = "present" if (status or "").lower() == "present" else "absent"
-                    per_session = attendance.setdefault(session_id, {"present": 0, "absent": 0})
-                    per_session[key] += count
+                for record in (await db.execute(record_stmt)).scalars().all():
+                    key = "present" if (record.status or "").lower() == "present" else "absent"
+                    per_session = attendance.setdefault(record.session_id, {"present": 0, "absent": 0})
+                    per_session[key] += 1
 
             session_by_section = {item.id: item.section_id for item in sessions}
             section_rows = []

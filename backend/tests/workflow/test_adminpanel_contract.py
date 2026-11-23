@@ -185,6 +185,24 @@ def test_the_reporting_routes_the_ui_calls_all_exist():
         assert required in paths, f"the reports UI calls {required} but it does not exist"
 
 
+def test_me_context_route_exists_and_is_guarded():
+    """The AdminPanel now builds nav/dashboards from /me/context."""
+    import main as main_module
+
+    paths = _all_paths(main_module.app)
+    assert "/api/v1/me/context" in paths
+    assert _client().get("/api/v1/me/context").status_code in (401, 403)
+
+
+def test_me_context_plan_inference_is_fail_closed():
+    from app.modules.me.router import _infer_plan
+
+    assert _infer_plan(frozenset()) == "campus_core"
+    assert _infer_plan(frozenset({"attendance_core", "admin_console"})) == "campus_core"
+    assert _infer_plan(frozenset({"attendance_core", "smartboard"})) == "smart_campus"
+    assert _infer_plan(frozenset({"attendance_core", "leaves"})) == "campus_enterprise"
+
+
 def test_the_dashboard_day_view_routes_exist():
     """Three dashboards call day-view; all three must be real routes."""
     import main as main_module

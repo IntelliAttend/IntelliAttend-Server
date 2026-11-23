@@ -78,3 +78,121 @@ async def my_capabilities(ctx: AuthContext = Depends(authorize())):
         "capabilities": sorted(str(c) for c in capabilities),
         "template": "departmental",
     }
+
+
+# A dashboard is a *declaration*, not a screen: the AdminPanel renders a card
+# only when its module is effective. Turning a module off removes the card and
+# the API gated by the same module at the same time.
+DASHBOARDS = (
+    {"id": "attendance", "label": "Attendance", "module": "attendance_core", "route": "/attendance"},
+    {"id": "students", "label": "Students", "module": "attendance_core", "route": "/students"},
+    {"id": "sessions", "label": "Sessions", "module": "attendance_core", "route": "/sessions"},
+    {"id": "timetable", "label": "Timetable", "module": "attendance_core", "route": "/timetable"},
+    {"id": "admissions", "label": "Admissions", "module": "admissions", "route": "/admissions"},
+    {"id": "fees", "label": "Fees", "module": "fees", "route": "/fees"},
+    {"id": "exams", "label": "Exams", "module": "examinations", "route": "/exams"},
+    {"id": "reports", "label": "Reports", "module": "admin_console", "route": "/reports"},
+    {"id": "report-catalog", "label": "Report Catalog", "module": "admin_console", "route": "/report-catalog"},
+    {"id": "smartboards", "label": "SmartBoards", "module": "smartboard", "route": "/smartboards"},
+    {"id": "media-push", "label": "Media Push", "module": "media_push", "route": "/smartboards/media-push"},
+    {"id": "notifications", "label": "Notifications", "module": "notifications", "route": "/notifications"},
+    {"id": "messaging", "label": "Messaging", "module": "notifications", "route": "/messaging"},
+    {"id": "curriculum", "label": "Curriculum", "module": "syllabus", "route": "/curriculum"},
+    {"id": "leaves", "label": "Leave Approvals", "module": "leaves", "route": "/leave"},
+    {"id": "resources", "label": "Resources", "module": "resources", "route": "/resources"},
+    {"id": "transport", "label": "Transport", "module": "transport", "route": "/transport"},
+)
+
+
+def _infer_plan(modules: frozenset) -> str:
+    codes = {str(m) for m in modules}
+    enterprise = {"notifications", "student_app", "transport", "syllabus", "leaves", "resources"}
+    if enterprise & codes:
+        return "campus_enterprise"
+    if codes & {"smartboard", "media_push"}:
+        return "smart_campus"
+    return "campus_core"
+
+
+@router.get("/api/v1/me/context")
+async def my_context(ctx: AuthContext = Depends(authorize())):
+    """The single UI source of truth: identity, plan, modules, rights, dashboards.
+
+    The AdminPanel builds its sidebar, dashboard cards and action gates from
+    this response. It must never hard-code a module/role decision.
+    """
+    if ctx.role == "super_admin" and not ctx.institution_id:
+        return {
+            "tenant_id": None,
+            "role": "super_admin",
+            "persona": "super_admin",
+            "plan": "platform",
+            "modules": [],
+            "capabilities": [],
+            "permissions": sorted(ctx.permissions),
+            "template": "platform",
+            "dashboards": [],
+        }
+    if not ctx.institution_id:
+        raise HTTPException(status_code=403, detail={"error_code": "TENANT_MISMATCH"})
+
+    from app.core.tenancy.entitlements import effective_modules
+    from app.models.institution_module import InstitutionModule
+    from app.models.role_capability import RoleCapability
+
+    factory = get_session_factory()
+    try:
+        async with factory() as session:
+            rows = (
+                await session.execute(
+                    scope_select(
+                        select(
+                            InstitutionModule.module_code,
+                            InstitutionModule.enabled,
+                            InstitutionModule.expires_at,
+                        ),
+                        InstitutionModule,
+                    ).where(InstitutionModule.institution_id == ctx.institution_id)
+                )
+            ).all()
+            modules = effective_modules([(c, bool(e), x) for c, e, x in rows], now=datetime.now(UTC))
+            persona = {
+                "admin": "admin",
+                "principal": "principal",
+                "hod": "hod",
+                "faculty": "faculty",
+                "student": "student",
+                "watchman": "watchman",
+            }.get(ctx.role, ctx.role)
+            overrides = {
+                r.capability: bool(r.allowed)
+                for r in (
+                    await session.execute(
+                        scope_select(select(RoleCapability), RoleCapability).where(
+                            RoleCapability.institution_id == ctx.institution_id,
+                            RoleCapability.persona == persona,
+                        )
+                    )
+                ).scalars().all()
+            }
+            capabilities = resolve_capabilities(
+                template="departmental", persona=persona, modules=modules, overrides=overrides
+            )
+    except Exception:
+        # Pre-0052 schema (rollout window): never 500 the console.
+        modules = frozenset()
+        capabilities = frozenset()
+        persona = None
+
+    module_codes = {str(m) for m in modules}
+    return {
+        "tenant_id": ctx.institution_id,
+        "role": ctx.role,
+        "persona": persona,
+        "plan": _infer_plan(modules),
+        "modules": sorted(module_codes),
+        "capabilities": sorted(str(c) for c in capabilities),
+        "permissions": sorted(ctx.permissions),
+        "template": "departmental",
+        "dashboards": [d for d in DASHBOARDS if d["module"] in module_codes],
+    }
