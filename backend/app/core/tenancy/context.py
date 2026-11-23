@@ -23,7 +23,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any, Callable, TypeVar
 
-from fastapi import Depends
+from fastapi import Depends, HTTPException, Request
 
 from app.core.tenancy.entitlements import Module, assert_module, effective_modules
 from app.core.tenancy.errors import (
@@ -312,10 +312,62 @@ def gated_route(module: Module):
     return _route
 
 
+def gated_client(client_code: str):
+    """Fail closed when the tenant has switched this app surface off."""
+
+    from app.core.authorization import AuthContext, authorize
+
+    async def _client(ctx: AuthContext = Depends(authorize())) -> TenantContext:
+        tctx = get_required_tenant()
+        from app.core.database import get_session_factory
+        from app.core.tenancy.features import effective_surfaces
+        from app.modules.platform.service import CLIENT_SURFACES, SURFACE_FUNCTIONS
+
+        factory = get_session_factory()
+        async with factory() as session:
+            surfaces = await effective_surfaces(
+                session,
+                tctx.tenant_id,
+                client_specs=tuple(s for s in CLIENT_SURFACES if s["code"] == client_code),
+                surface_functions=SURFACE_FUNCTIONS,
+                modules=tctx.modules,
+            )
+        if not surfaces or not surfaces[0]["enabled"]:
+            raise HTTPException(status_code=403, detail={"error_code": "SURFACE_DISABLED"})
+        return tctx
+
+    return _client
+
+
+def gated_function(client_code: str, function_code: str, path_prefix: str):
+    """Function-level kill switch, applied only to matching request paths."""
+
+    from app.core.authorization import AuthContext, authorize
+
+    async def _function(request: Request, ctx: AuthContext = Depends(authorize())) -> TenantContext:
+        tctx = get_required_tenant()
+        if not request.url.path.startswith(path_prefix):
+            return tctx
+        from app.core.database import get_session_factory
+        from app.core.tenancy.features import function_enabled
+
+        factory = get_session_factory()
+        async with factory() as session:
+            allowed = await function_enabled(session, tctx.tenant_id, client_code, function_code)
+        if not allowed:
+            raise HTTPException(status_code=403, detail={"error_code": "FEATURE_DISABLED"})
+        return tctx
+
+    return _function
+
+
 __all__ = [
     "TenantContext",
     "clear_tenant_context",
     "get_required_tenant",
+    "gated_client",
+    "gated_function",
+    "gated_route",
     "get_tenant_context",
     "is_platform_level",
     "platform_level",

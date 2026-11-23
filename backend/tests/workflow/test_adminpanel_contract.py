@@ -203,6 +203,7 @@ def test_institution_profile_and_platform_routes_exist():
         "/api/v1/platform/audit/rows",
         "/api/v1/platform/institutions/{institution_id}/subscription",
         "/api/v1/platform/institutions/{institution_id}/domains",
+        "/api/v1/platform/institutions/{institution_id}/functions",
         "/api/v1/platform/institutions/{institution_id}/usage",
     ):
         assert required in paths, f"missing platform route {required}"

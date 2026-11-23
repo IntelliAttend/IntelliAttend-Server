@@ -145,6 +145,7 @@ async def my_context(ctx: AuthContext = Depends(authorize())):
 
     factory = get_session_factory()
     institution = None
+    surfaces: list[dict] = []
     try:
         async with factory() as session:
             inst = (
@@ -219,6 +220,16 @@ async def my_context(ctx: AuthContext = Depends(authorize())):
             capabilities = resolve_capabilities(
                 template="departmental", persona=persona, modules=modules, overrides=overrides
             )
+            from app.core.tenancy.features import effective_surfaces
+            from app.modules.platform.service import CLIENT_SURFACES, SURFACE_FUNCTIONS
+
+            surfaces = await effective_surfaces(
+                session,
+                ctx.institution_id,
+                client_specs=CLIENT_SURFACES,
+                surface_functions=SURFACE_FUNCTIONS,
+                modules=modules,
+            )
     except Exception:
         # Pre-0052 schema (rollout window): never 500 the console.
         modules = frozenset()
@@ -233,6 +244,7 @@ async def my_context(ctx: AuthContext = Depends(authorize())):
         "persona": persona,
         "plan": _infer_plan(modules),
         "modules": sorted(module_codes),
+        "surfaces": surfaces,
         "capabilities": sorted(str(c) for c in capabilities),
         "permissions": sorted(ctx.permissions),
         "template": "departmental",

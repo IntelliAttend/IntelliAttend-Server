@@ -11,6 +11,7 @@ from app.modules.platform.schemas import (
     SetCapabilityRequest,
     SetClientRequest,
     SetDomainRequest,
+    SetFunctionRequest,
     SetModuleRequest,
     SetStatusRequest,
     UpdateProfileRequest,
@@ -255,6 +256,19 @@ async def set_domain(institution_id: str, body: SetDomainRequest, ctx: AuthConte
         return await service.set_domain(
             session, institution_id=institution_id, domain=body.domain,
             is_primary=body.is_primary, actor_id=actor_id, actor_email=actor_email,
+        )
+
+
+@router.post("/api/v1/platform/institutions/{institution_id}/functions")
+async def set_function(institution_id: str, body: SetFunctionRequest, ctx: AuthContext = Depends(authorize())):
+    service.require_super_admin(ctx)
+    actor_id, actor_email = _actor(ctx)
+    factory = get_session_factory()
+    async with factory() as session:
+        return await service.set_function(
+            session, institution_id=institution_id, client_code=body.client_code,
+            function_code=body.function_code, enabled=body.enabled,
+            actor_id=actor_id, actor_email=actor_email,
         )
 
 

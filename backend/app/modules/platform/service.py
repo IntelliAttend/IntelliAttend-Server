@@ -729,8 +729,21 @@ async def list_functions(session: Any, *, institution_id: str, client_code: str)
         raise HTTPException(status_code=404, detail={"error_code": "NOT_FOUND"})
     if client_code not in SURFACE_FUNCTIONS:
         raise HTTPException(status_code=400, detail={"error_code": "UNKNOWN_CLIENT"})
+    from app.models.institution_function_override import InstitutionFunctionOverride
+
     rows = (await session.execute(select(InstitutionModule.module_code, InstitutionModule.enabled, InstitutionModule.expires_at).where(InstitutionModule.institution_id == institution_id))).all()
     enabled = effective_modules([(c, bool(e), x) for c, e, x in rows], now=datetime.now(UTC))
+    override_map = {
+        r.function_code: bool(r.enabled)
+        for r in (
+            await session.execute(
+                select(InstitutionFunctionOverride).where(
+                    InstitutionFunctionOverride.institution_id == institution_id,
+                    InstitutionFunctionOverride.client_code == client_code,
+                )
+            )
+        ).scalars().all()
+    }
     out = []
     for fn in SURFACE_FUNCTIONS[client_code]:
         try:
@@ -744,10 +757,55 @@ async def list_functions(session: Any, *, institution_id: str, client_code: str)
                 "code": fn["code"],
                 "label": fn["label"],
                 "module": fn["module"],
-                "enabled": parse_module(fn["module"]) in enabled,
+                "enabled": override_map.get(fn["code"], parse_module(fn["module"]) in enabled),
             }
         )
     return out
+
+
+@platform_level
+async def set_function(
+    session: Any,
+    *,
+    institution_id: str,
+    client_code: str,
+    function_code: str,
+    enabled: bool,
+    actor_id: str,
+    actor_email: str | None,
+) -> dict[str, Any]:
+    from app.models.institution_function_override import InstitutionFunctionOverride
+
+    if client_code not in SURFACE_FUNCTIONS:
+        raise HTTPException(status_code=400, detail={"error_code": "UNKNOWN_CLIENT"})
+    if not any(f["code"] == function_code for f in SURFACE_FUNCTIONS[client_code]):
+        raise HTTPException(status_code=400, detail={"error_code": "UNKNOWN_FUNCTION"})
+    row = (
+        await session.execute(
+            select(InstitutionFunctionOverride).where(
+                InstitutionFunctionOverride.institution_id == institution_id,
+                InstitutionFunctionOverride.client_code == client_code,
+                InstitutionFunctionOverride.function_code == function_code,
+            )
+        )
+    ).scalar_one_or_none()
+    if row is None:
+        row = InstitutionFunctionOverride(
+            institution_id=institution_id, client_code=client_code, function_code=function_code
+        )
+        session.add(row)
+    row.enabled = enabled
+    row.updated_by = actor_id
+    await record_audit(
+        session,
+        actor_id=actor_id,
+        actor_email=actor_email,
+        institution_id=institution_id,
+        action="FUNCTION_SET",
+        detail={"client": client_code, "function": function_code, "enabled": enabled},
+    )
+    await session.commit()
+    return {"client_code": client_code, "function_code": function_code, "enabled": enabled}
 
 
 @platform_level
@@ -1120,6 +1178,7 @@ __all__ = [
     "record_audit",
     "require_super_admin",
     "set_domain",
+    "set_function",
     "set_module",
     "set_status",
     "subscription",

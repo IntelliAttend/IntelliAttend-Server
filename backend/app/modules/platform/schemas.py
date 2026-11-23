@@ -90,6 +90,12 @@ class SetDomainRequest(BaseModel):
     is_primary: bool = False
 
 
+class SetFunctionRequest(BaseModel):
+    client_code: str
+    function_code: str
+    enabled: bool
+
+
 class SetStatusRequest(BaseModel):
     status: str = Field(pattern=r"^(active|suspended|archived)$")
 

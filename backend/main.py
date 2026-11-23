@@ -864,7 +864,15 @@ _progression_subscribers.register()
 # V1 API Routes — School Operating System
 # Gate: a tenant without the module gets 403 MODULE_NOT_ENABLED (D7). The menu
 # hides, and the API now refuses. Module -> routers wiring (I6).
-from app.core.tenancy.context import gated_route as _gated_route
+from app.core.tenancy.context import (
+    gated_client as _gated_client,
+)
+from app.core.tenancy.context import (
+    gated_function as _gated_function,
+)
+from app.core.tenancy.context import (
+    gated_route as _gated_route,
+)
 from app.core.tenancy.entitlements import Module as _Module
 
 _G_CORE = [Depends(_gated_route(_Module.ATTENDANCE_CORE))]
@@ -882,6 +890,18 @@ _G_ADMISSIONS = [Depends(_gated_route(_Module.ADMISSIONS))]
 _G_FEES = [Depends(_gated_route(_Module.FEES))]
 _G_EXAMS = [Depends(_gated_route(_Module.EXAMINATIONS))]
 
+# App-surface gates: a tenant can switch a whole app or one function off.
+_G_STUDENT_APP = [Depends(_gated_client("student_mobile"))]
+_G_FACULTY_APP = [Depends(_gated_client("faculty_mobile"))]
+_G_BOARD_CLIENT = [Depends(_gated_client("smartboard"))]
+_G_BUS_APP = [Depends(_gated_client("bus_unit"))]
+_G_STUDENT_TIMETABLE = [
+    Depends(_gated_function("student_mobile", "timetable", "/api/v1/student/timetable"))
+]
+_G_FACULTY_MARK = [
+    Depends(_gated_function("faculty_mobile", "mark", "/api/v1/faculty/attendance"))
+]
+
 app.include_router(auth.router, prefix="/api/v1/auth", tags=["Authentication"])
 app.include_router(permissions_router, prefix="/api/v1/auth", tags=["Authorization"])
 app.include_router(
@@ -893,12 +913,18 @@ app.include_router(
 app.include_router(
     device.router, prefix="/api/v1/device", tags=["SmartBoard Registration"], dependencies=_G_BOARD
 )
-app.include_router(board.router, prefix="/api/v1/board", tags=["SmartBoard"], dependencies=_G_BOARD)
+app.include_router(
+    board.router, prefix="/api/v1/board", tags=["SmartBoard"],
+    dependencies=_G_BOARD + _G_BOARD_CLIENT,
+)
 app.include_router(
     board_update_router, prefix="/api/v1/board", tags=["Board Updates"], dependencies=_G_BOARD
 )
 app.include_router(unified_ws.router, tags=["WebSocket"])
-app.include_router(faculty.router, prefix="/api/v1/faculty", tags=["Faculty"], dependencies=_G_CORE)
+app.include_router(
+    faculty.router, prefix="/api/v1/faculty", tags=["Faculty"],
+    dependencies=_G_CORE + _G_FACULTY_APP + _G_FACULTY_MARK,
+)
 app.include_router(
     faculty_leaves_router,
     prefix="/api/v1/faculty",
@@ -923,7 +949,10 @@ app.include_router(
 app.include_router(
     user_notifications.router, prefix="/api/v1", tags=["Notifications"], dependencies=_G_NOTIFY
 )
-app.include_router(student.router, tags=["Student Self-Service"], dependencies=_G_CORE)
+app.include_router(
+    student.router, tags=["Student Self-Service"],
+    dependencies=_G_CORE + _G_STUDENT_APP + _G_STUDENT_TIMETABLE,
+)
 app.include_router(hod_router, prefix="/api", tags=["HOD"], dependencies=_G_CORE)
 app.include_router(principal_router, prefix="/api", tags=["Principal"], dependencies=_G_CORE)
 
@@ -1024,7 +1053,8 @@ app.include_router(student_resource_router, tags=["Student: Resources"], depende
 
 # Transport (bus attendance) — /api/v1/transport/* (M1 MVP)
 app.include_router(
-    transport.router, prefix="/api/v1/transport", tags=["Transport: Bus"], dependencies=_G_TRANSPORT
+    transport.router, prefix="/api/v1/transport", tags=["Transport: Bus"],
+    dependencies=_G_TRANSPORT + _G_BUS_APP,
 )
 
 
