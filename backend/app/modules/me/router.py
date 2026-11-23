@@ -137,12 +137,43 @@ async def my_context(ctx: AuthContext = Depends(authorize())):
         raise HTTPException(status_code=403, detail={"error_code": "TENANT_MISMATCH"})
 
     from app.core.tenancy.entitlements import effective_modules
+    from app.models.institution import Institution
     from app.models.institution_module import InstitutionModule
     from app.models.role_capability import RoleCapability
 
     factory = get_session_factory()
+    institution = None
     try:
         async with factory() as session:
+            inst = (
+                await session.execute(
+                    select(Institution).where(Institution.id == ctx.institution_id)
+                )
+            ).scalar_one_or_none()
+            if inst is not None:
+                institution = {
+                    "id": inst.id,
+                    "name": inst.name,
+                    "legal_name": inst.legal_name,
+                    "display_name": inst.display_name,
+                    "code": inst.code,
+                    "slug": inst.slug,
+                    "institution_type": inst.institution_type,
+                    "affiliation_board": inst.affiliation_board,
+                    "affiliation_code": inst.affiliation_code,
+                    "address": {
+                        "line1": inst.address_line1,
+                        "line2": inst.address_line2,
+                        "city": inst.city,
+                        "state": inst.state,
+                        "postal_code": inst.postal_code,
+                        "country": inst.country,
+                    },
+                    "contact": {"email": inst.contact_email, "phone": inst.contact_phone},
+                    "fiscal_year_start_month": inst.fiscal_year_start_month,
+                    "progression_rule": inst.progression_rule,
+                    "status": inst.status,
+                }
             rows = (
                 await session.execute(
                     scope_select(
@@ -187,6 +218,7 @@ async def my_context(ctx: AuthContext = Depends(authorize())):
     module_codes = {str(m) for m in modules}
     return {
         "tenant_id": ctx.institution_id,
+        "institution": institution,
         "role": ctx.role,
         "persona": persona,
         "plan": _infer_plan(modules),

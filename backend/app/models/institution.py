@@ -1,6 +1,6 @@
 from datetime import UTC, datetime
 
-from sqlalchemy import CheckConstraint, String
+from sqlalchemy import CheckConstraint, Integer, String
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.models.base import Base
@@ -17,6 +17,29 @@ class Institution(Base):
     timezone: Mapped[str] = mapped_column(String(50), nullable=False, default="Asia/Kolkata")
     isolation_mode: Mapped[str] = mapped_column(String(10), nullable=False, default="pool")
     status: Mapped[str] = mapped_column(String(20), nullable=False, default="active")
+
+    # --- Identity metadata (who the institution actually is) -------------
+    # These are facts about the tenant, not tenant-specific code branches.
+    legal_name: Mapped[str] = mapped_column(String(255), nullable=False, default="")
+    display_name: Mapped[str] = mapped_column(String(120), nullable=False, default="")
+    institution_type: Mapped[str] = mapped_column(
+        String(20), nullable=False, default="college"
+    )
+    affiliation_board: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    affiliation_code: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    address_line1: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    address_line2: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    city: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    state: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    postal_code: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    country: Mapped[str] = mapped_column(String(60), nullable=False, default="IN")
+    contact_email: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    contact_phone: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    fiscal_year_start_month: Mapped[int] = mapped_column(Integer, nullable=False, default=7)
+    progression_rule: Mapped[str] = mapped_column(
+        String(20), nullable=False, default="annual_grade"
+    )
+
     created_at: Mapped[datetime] = mapped_column(nullable=False, default=lambda: datetime.now(UTC))
     updated_at: Mapped[datetime] = mapped_column(nullable=False, default=lambda: datetime.now(UTC))
 
@@ -37,6 +60,18 @@ class Institution(Base):
         ),
         CheckConstraint(
             "isolation_mode IN ('pool', 'dedicated')", name="ck_institutions_isolation_mode"
+        ),
+        CheckConstraint(
+            "institution_type IN ('k12', 'college', 'university', 'coaching')",
+            name="ck_institutions_type",
+        ),
+        CheckConstraint(
+            "progression_rule IN ('annual_grade', 'credit_based')",
+            name="ck_institutions_progression_rule",
+        ),
+        CheckConstraint(
+            "fiscal_year_start_month BETWEEN 1 AND 12",
+            name="ck_institutions_fiscal_month",
         ),
         CheckConstraint(
             # Mirror of `slug ~ '^[a-z][a-z0-9-]{2,31}$'` (migration
