@@ -865,6 +865,9 @@ _progression_subscribers.register()
 # Gate: a tenant without the module gets 403 MODULE_NOT_ENABLED (D7). The menu
 # hides, and the API now refuses. Module -> routers wiring (I6).
 from app.core.tenancy.context import (
+    gated_capability as _gated_capability,
+)
+from app.core.tenancy.context import (
     gated_client as _gated_client,
 )
 from app.core.tenancy.context import (
@@ -900,6 +903,11 @@ _G_STUDENT_TIMETABLE = [
 ]
 _G_FACULTY_MARK = [
     Depends(_gated_function("faculty_mobile", "mark", "/api/v1/faculty/attendance"))
+]
+# Persona capability gates. Only explicit OFF switches deny; untouched
+# capabilities are a no-op. Reads need view, mutations need publish.
+_G_TIMETABLE_CAPABILITY = [
+    Depends(_gated_capability("timetable.view", "timetable.publish"))
 ]
 
 app.include_router(auth.router, prefix="/api/v1/auth", tags=["Authentication"])
@@ -980,7 +988,10 @@ app.include_router(
     v2_subjects_router, prefix="/api", tags=["V2 Admin: Subjects"], dependencies=_G_ADMIN
 )
 app.include_router(
-    v2_timetable_router, prefix="/api", tags=["V2 Admin: Timetable"], dependencies=_G_ADMIN
+    v2_timetable_router,
+    prefix="/api",
+    tags=["V2 Admin: Timetable"],
+    dependencies=[*_G_ADMIN, *_G_TIMETABLE_CAPABILITY],
 )
 app.include_router(
     v2_admin_leaves_router, prefix="/api", tags=["V2 Admin: Leaves"], dependencies=_G_LEAVES

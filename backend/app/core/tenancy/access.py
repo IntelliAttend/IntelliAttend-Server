@@ -45,6 +45,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.rbac.permissions import PERMISSION_MODULE, Permission
 from app.core.rbac.scope_class import ScopeClass
+from app.core.tenancy.capabilities import CAPABILITY_PERMISSION, Capability, persona_for_role
 
 logger = logging.getLogger(__name__)
 
@@ -207,7 +208,44 @@ def _static_access(
     )
 
 
-async def resolve_access(
+async def _load_capability_denies(
+    session: AsyncSession, institution_id: str, role: str
+) -> set[str]:
+    """Capability codes the operator explicitly switched OFF for this persona.
+
+    Only explicit FALSE rows count. A capability that is merely absent from a
+    template is not a denial — this keeps the matrix from silently narrowing
+    access for institutions that never touched it.
+    """
+    from app.models.role_capability import RoleCapability
+
+    rows = (
+        await session.execute(
+            select(RoleCapability).where(
+                RoleCapability.institution_id == institution_id,
+                RoleCapability.persona == persona_for_role(role),
+            )
+        )
+    ).scalars().all()
+    return {row.capability for row in rows if not bool(row.allowed)}
+
+
+def apply_capability_denies(
+    permissions: frozenset[str], denies: set[str]
+) -> frozenset[str]:
+    """Remove the enforcement permission behind every explicitly denied capability."""
+    if not denies:
+        return permissions
+    withheld: set[str] = set()
+    for code in denies:
+        try:
+            withheld.add(CAPABILITY_PERMISSION[Capability(code)].value)
+        except (ValueError, KeyError):
+            continue
+    return permissions - withheld
+
+
+async def _resolve_access_core(
     *,
     user_id: str,
     role: str,
@@ -294,6 +332,53 @@ async def resolve_access(
             "ceiling": len(ceiling),
             "overrides": len(overrides),
         },
+    )
+
+
+async def resolve_access(
+    *,
+    user_id: str,
+    role: str,
+    institution_id: str | None,
+    modules: frozenset[str],
+    session: AsyncSession,
+) -> EffectiveAccess:
+    """Single answer for 'what may this person do here'.
+
+    Role grants and the module ceiling decide the base. The platform's
+    capability matrix then applies as a final withhold layer: a capability
+    the operator explicitly switched OFF for this persona removes its mapped
+    enforcement permission everywhere, for every API that checks permissions.
+    Untouched capabilities never narrow access.
+    """
+    access = await _resolve_access_core(
+        user_id=user_id,
+        role=role,
+        institution_id=institution_id,
+        modules=modules,
+        session=session,
+    )
+    if not institution_id or not access.permissions:
+        return access
+    try:
+        denies = await _load_capability_denies(session, institution_id, role)
+    except Exception as exc:
+        msg = str(exc).lower()
+        if "no such table" not in msg and "does not exist" not in msg:
+            logger.exception(
+                "capability matrix lookup failed for %s/%s; leaving permissions unchanged",
+                institution_id,
+                role,
+            )
+        return access
+    if not denies:
+        return access
+    permissions = apply_capability_denies(access.permissions, denies)
+    return EffectiveAccess(
+        roles=access.roles,
+        permissions=permissions,
+        from_static_map=access.from_static_map,
+        evidence={**access.evidence, "capability_denies": sorted(denies)},
     )
 
 

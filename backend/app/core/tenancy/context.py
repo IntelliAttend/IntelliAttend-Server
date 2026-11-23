@@ -370,10 +370,61 @@ def gated_function(client_code: str, function_code: str, path_prefix: str):
     return _function
 
 
+def gated_capability(capability: str, write_capability: str | None = None):
+    """Deny a route family when the operator explicitly switched a capability OFF.
+
+    Only explicit FALSE overrides deny. An untouched capability never changes
+    behaviour, so mounting this gate cannot narrow access by accident.
+    ``write_capability`` selects a second code for mutating HTTP methods.
+    """
+    from app.core.authorization import AuthContext, authorize
+
+    async def _capability(
+        request: Request, ctx: AuthContext = Depends(authorize())
+    ) -> AuthContext:
+        tctx = get_required_tenant()
+        code = capability
+        if write_capability and request.method in {"POST", "PUT", "PATCH", "DELETE"}:
+            code = write_capability
+
+        from sqlalchemy import select
+
+        from app.core.database import get_session_factory
+        from app.core.tenancy.capabilities import persona_for_role
+        from app.models.role_capability import RoleCapability
+
+        factory = get_session_factory()
+        try:
+            async with factory() as session:
+                row = (
+                    await session.execute(
+                        select(RoleCapability).where(
+                            RoleCapability.institution_id == tctx.tenant_id,
+                            RoleCapability.persona == persona_for_role(ctx.role or tctx.role),
+                            RoleCapability.capability == code,
+                        )
+                    )
+                ).scalar_one_or_none()
+        except Exception as exc:
+            msg = str(exc).lower()
+            if "no such table" not in msg and "does not exist" not in msg:
+                raise
+            return ctx
+        if row is not None and not bool(row.allowed):
+            raise HTTPException(
+                status_code=403,
+                detail={"error_code": "CAPABILITY_DISABLED", "capability": code},
+            )
+        return ctx
+
+    return _capability
+
+
 __all__ = [
     "TenantContext",
     "clear_tenant_context",
     "get_required_tenant",
+    "gated_capability",
     "gated_client",
     "gated_function",
     "gated_route",

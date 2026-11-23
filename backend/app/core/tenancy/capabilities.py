@@ -178,6 +178,21 @@ PERSONAS: frozenset[str] = frozenset(
 )
 """Person-types a tenant operator can toggle — user.role values plus office personas."""
 
+ROLE_PERSONA: dict[str, str] = {
+    "admin": "admin",
+    "principal": "principal",
+    "hod": "hod",
+    "faculty": "faculty",
+    "student": "student",
+    "watchman": "watchman",
+}
+"""Login role -> capability persona. Office personas are already role keys."""
+
+
+def persona_for_role(role: str) -> str:
+    """The persona a login role maps to in the capability matrix."""
+    return ROLE_PERSONA.get(str(role), str(role))
+
 
 def resolve_capabilities(
     *,

@@ -13,7 +13,7 @@ from sqlalchemy import select
 from app.core.authorization import AuthContext, authorize
 from app.core.database import get_session_factory
 from app.core.rbac.permissions import Permission
-from app.core.tenancy.capabilities import resolve_capabilities
+from app.core.tenancy.capabilities import persona_for_role, resolve_capabilities
 from app.core.tenancy.repository import scope_select
 from app.modules.platform.schemas import UpdateProfileRequest
 
@@ -198,14 +198,7 @@ async def my_context(ctx: AuthContext = Depends(authorize())):
                 )
             ).all()
             modules = effective_modules([(c, bool(e), x) for c, e, x in rows], now=datetime.now(UTC))
-            persona = {
-                "admin": "admin",
-                "principal": "principal",
-                "hod": "hod",
-                "faculty": "faculty",
-                "student": "student",
-                "watchman": "watchman",
-            }.get(ctx.role, ctx.role)
+            persona = persona_for_role(ctx.role)
             overrides = {
                 r.capability: bool(r.allowed)
                 for r in (
@@ -220,6 +213,8 @@ async def my_context(ctx: AuthContext = Depends(authorize())):
             capabilities = resolve_capabilities(
                 template="departmental", persona=persona, modules=modules, overrides=overrides
             )
+            # Only explicit OFF switches. Absence from a template is not a denial.
+            capability_denied = sorted(k for k, allowed in overrides.items() if not allowed)
             from app.core.tenancy.features import effective_surfaces
             from app.modules.platform.service import CLIENT_SURFACES, SURFACE_FUNCTIONS
 
@@ -235,6 +230,7 @@ async def my_context(ctx: AuthContext = Depends(authorize())):
         modules = frozenset()
         capabilities = frozenset()
         persona = None
+        capability_denied = []
 
     module_codes = {str(m) for m in modules}
     return {
@@ -246,6 +242,7 @@ async def my_context(ctx: AuthContext = Depends(authorize())):
         "modules": sorted(module_codes),
         "surfaces": surfaces,
         "capabilities": sorted(str(c) for c in capabilities),
+        "capability_denied": capability_denied,
         "permissions": sorted(ctx.permissions),
         "template": "departmental",
         "dashboards": [d for d in DASHBOARDS if d["module"] in module_codes],
