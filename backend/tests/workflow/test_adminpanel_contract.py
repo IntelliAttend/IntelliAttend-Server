@@ -198,6 +198,12 @@ def test_institution_profile_and_platform_routes_exist():
         "/api/v1/platform/institutions/{institution_id}/capabilities",
         "/api/v1/platform/audit",
         "/api/v1/platform/support-sessions",
+        "/api/v1/platform/plans",
+        "/api/v1/platform/fleet",
+        "/api/v1/platform/audit/rows",
+        "/api/v1/platform/institutions/{institution_id}/subscription",
+        "/api/v1/platform/institutions/{institution_id}/domains",
+        "/api/v1/platform/institutions/{institution_id}/usage",
     ):
         assert required in paths, f"missing platform route {required}"
     assert _client().get("/api/v1/institution/profile").status_code in (401, 403)

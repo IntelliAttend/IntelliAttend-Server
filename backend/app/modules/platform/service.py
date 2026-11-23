@@ -20,14 +20,18 @@ from app.core.tenancy.capabilities import TEMPLATES
 from app.core.tenancy.context import platform_level
 from app.core.tenancy.entitlements import (
     CATALOG,
+    PLAN_MODULES,
     Module,
     ModuleStatus,
     Plan,
     activate_plan,
+    effective_modules,
     parse_module,
     parse_plan,
     validate_activation,
 )
+from app.models.board_heartbeat import BoardHeartbeat
+from app.models.board_profile import BoardProfile
 from app.models.institution import Institution
 from app.models.institution_domain import InstitutionDomain
 from app.models.institution_module import InstitutionModule
@@ -921,18 +925,204 @@ def list_templates() -> dict[str, Any]:
     return {name: {persona: sorted(caps) for persona, caps in personas.items()} for name, personas in TEMPLATES.items()}
 
 
+@platform_level
+def plans() -> dict[str, Any]:
+    """Plan catalog with the modules each plan actually grants."""
+    return {
+        plan.value: {
+            "modules": sorted(m.value for m in PLAN_MODULES[plan]),
+            "shipping": sorted(
+                m.value for m in PLAN_MODULES[plan] if CATALOG[m].status is ModuleStatus.SHIPPING
+            ),
+        }
+        for plan in Plan
+    }
+
+
+@platform_level
+async def subscription(session: Any, *, institution_id: str) -> dict[str, Any]:
+    """One tenant's commercial state: plan code + effective module set."""
+    rows = (
+        await session.execute(
+            select(InstitutionModule.module_code, InstitutionModule.enabled, InstitutionModule.expires_at, InstitutionModule.plan_code)
+            .where(InstitutionModule.institution_id == institution_id)
+        )
+    ).all()
+    plan_code = next((r[3] for r in rows if r[3]), None)
+    modules = effective_modules([(r[0], bool(r[1]), r[2]) for r in rows], now=datetime.now(UTC))
+    return {
+        "institution_id": institution_id,
+        "plan_code": plan_code,
+        "modules": [
+            {
+                "code": m.value,
+                "label": CATALOG[m].summary,
+                "status": CATALOG[m].status.value,
+                "requires": sorted(r.value for r in CATALOG[m].requires),
+            }
+            for m in sorted(modules, key=lambda x: x.value)
+        ],
+        "reserved": [
+            m.value for m in CATALOG if CATALOG[m].status is ModuleStatus.RESERVED
+        ],
+    }
+
+
+@platform_level
+async def list_domains(session: Any, *, institution_id: str) -> list[dict[str, Any]]:
+    rows = (
+        await session.execute(
+            select(InstitutionDomain).where(InstitutionDomain.institution_id == institution_id).order_by(InstitutionDomain.domain)
+        )
+    ).scalars().all()
+    return [
+        {
+            "id": r.id,
+            "domain": r.domain,
+            "is_primary": bool(r.is_primary),
+            "tls_status": r.tls_status,
+            "verified_at": r.verified_at.isoformat() if r.verified_at else None,
+        }
+        for r in rows
+    ]
+
+
+@platform_level
+async def set_domain(
+    session: Any,
+    *,
+    institution_id: str,
+    domain: str,
+    is_primary: bool,
+    actor_id: str,
+    actor_email: str | None,
+) -> dict[str, Any]:
+    import re
+
+    if not re.fullmatch(r"[a-z0-9-]+(?:\.[a-z0-9-]+)+", domain.lower()):
+        raise HTTPException(status_code=400, detail="INVALID_DOMAIN")
+    existing = (
+        await session.execute(select(InstitutionDomain).where(InstitutionDomain.domain == domain.lower()))
+    ).scalar_one_or_none()
+    if existing is not None and existing.institution_id != institution_id:
+        raise HTTPException(status_code=409, detail="DOMAIN_IN_USE")
+    if is_primary:
+        for row in (
+            await session.execute(
+                select(InstitutionDomain).where(
+                    InstitutionDomain.institution_id == institution_id,
+                    InstitutionDomain.is_primary.is_(True),
+                )
+            )
+        ).scalars().all():
+            row.is_primary = False
+    row = existing or InstitutionDomain(
+        id=f"dom_{uuid.uuid4().hex[:16]}", institution_id=institution_id, domain=domain.lower()
+    )
+    row.is_primary = is_primary
+    if existing is None:
+        session.add(row)
+    await record_audit(
+        session,
+        actor_id=actor_id,
+        actor_email=actor_email,
+        institution_id=institution_id,
+        action="DOMAIN_SET",
+        detail={"domain": row.domain, "is_primary": is_primary},
+    )
+    await session.commit()
+    return {"domain": row.domain, "is_primary": row.is_primary, "tls_status": row.tls_status}
+
+
+@platform_level
+async def fleet(session: Any) -> list[dict[str, Any]]:
+    """Board fleet with last heartbeat and an explicit online calculation."""
+    boards = (await session.execute(select(BoardProfile).order_by(BoardProfile.device_name))).scalars().all()
+    latest: dict[str, datetime] = {}
+    for board_id, seen in (
+        await session.execute(
+            select(BoardHeartbeat.board_id, func.max(BoardHeartbeat.last_heartbeat_at)).group_by(BoardHeartbeat.board_id)
+        )
+    ).all():
+        latest[board_id] = seen
+    now = datetime.now(UTC)
+    return [
+        {
+            "id": b.id,
+            "board_id": b.user_id,
+            "name": b.device_name or b.user_id,
+            "institution_id": b.institution_id,
+            "status": b.status,
+            "app_version": b.app_version,
+            "last_heartbeat_at": latest.get(b.user_id).isoformat() if latest.get(b.user_id) else None,
+            "online": bool(latest.get(b.user_id) and (now - latest[b.user_id]) < timedelta(minutes=5)),
+        }
+        for b in boards
+    ]
+
+
+@platform_level
+async def audit_rows(session: Any, *, institution_id: str = "", limit: int = 100) -> list[dict[str, Any]]:
+    stmt = select(PlatformAuditEvent).order_by(PlatformAuditEvent.created_at.desc()).limit(min(limit, 500))
+    if institution_id:
+        stmt = stmt.where(PlatformAuditEvent.institution_id == institution_id)
+    rows = (await session.execute(stmt)).scalars().all()
+    return [
+        {
+            "id": r.id,
+            "action": r.action,
+            "institution_id": r.institution_id,
+            "actor": r.actor_email or r.actor_id,
+            "detail": r.detail,
+            "created_at": r.created_at.isoformat() if r.created_at else None,
+        }
+        for r in rows
+    ]
+
+
+@platform_level
+async def usage(session: Any, *, institution_id: str) -> dict[str, Any]:
+    async def count(model, extra=None):
+        stmt = select(func.count()).select_from(model)
+        if hasattr(model, "institution_id"):
+            stmt = stmt.where(model.institution_id == institution_id)
+        if extra is not None:
+            stmt = stmt.where(extra)
+        return (await session.execute(stmt)).scalar_one()
+
+    from app.models.attendance_session import AttendanceSession
+    from app.models.user import User
+
+    return {
+        "institution_id": institution_id,
+        "users": await count(User),
+        "students": await count(User, User.role == "student"),
+        "faculty": await count(User, User.role == "faculty"),
+        "boards": await count(BoardProfile),
+        "sessions": await count(AttendanceSession),
+    }
+
+
 __all__ = [
+    "audit_rows",
     "catalog",
     "close_support",
     "create_institution",
     "dashboard",
+    "fleet",
     "get_institution",
     "list_audit",
+    "list_domains",
     "list_institutions",
     "list_templates",
     "open_support",
+    "plans",
     "record_audit",
     "require_super_admin",
+    "set_domain",
     "set_module",
     "set_status",
+    "subscription",
+    "update_profile",
+    "usage",
 ]

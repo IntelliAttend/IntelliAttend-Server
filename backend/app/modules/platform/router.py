@@ -10,6 +10,7 @@ from app.modules.platform.schemas import (
     OpenSupportRequest,
     SetCapabilityRequest,
     SetClientRequest,
+    SetDomainRequest,
     SetModuleRequest,
     SetStatusRequest,
     UpdateProfileRequest,
@@ -219,3 +220,63 @@ async def set_capability(institution_id: str, body: SetCapabilityRequest, ctx: A
             capability=body.capability, allowed=body.allowed,
             actor_id=actor_id, actor_email=actor_email,
         )
+
+
+# ── Control-plane reads for the six-section console ──────────────────────────
+
+@router.get("/api/v1/platform/plans")
+async def plans(ctx: AuthContext = Depends(authorize())):
+    service.require_super_admin(ctx)
+    return service.plans()
+
+
+@router.get("/api/v1/platform/institutions/{institution_id}/subscription")
+async def subscription(institution_id: str, ctx: AuthContext = Depends(authorize())):
+    service.require_super_admin(ctx)
+    factory = get_session_factory()
+    async with factory() as session:
+        return await service.subscription(session, institution_id=institution_id)
+
+
+@router.get("/api/v1/platform/institutions/{institution_id}/domains")
+async def domains(institution_id: str, ctx: AuthContext = Depends(authorize())):
+    service.require_super_admin(ctx)
+    factory = get_session_factory()
+    async with factory() as session:
+        return await service.list_domains(session, institution_id=institution_id)
+
+
+@router.post("/api/v1/platform/institutions/{institution_id}/domains")
+async def set_domain(institution_id: str, body: SetDomainRequest, ctx: AuthContext = Depends(authorize())):
+    service.require_super_admin(ctx)
+    actor_id, actor_email = _actor(ctx)
+    factory = get_session_factory()
+    async with factory() as session:
+        return await service.set_domain(
+            session, institution_id=institution_id, domain=body.domain,
+            is_primary=body.is_primary, actor_id=actor_id, actor_email=actor_email,
+        )
+
+
+@router.get("/api/v1/platform/institutions/{institution_id}/usage")
+async def usage(institution_id: str, ctx: AuthContext = Depends(authorize())):
+    service.require_super_admin(ctx)
+    factory = get_session_factory()
+    async with factory() as session:
+        return await service.usage(session, institution_id=institution_id)
+
+
+@router.get("/api/v1/platform/fleet")
+async def fleet(ctx: AuthContext = Depends(authorize())):
+    service.require_super_admin(ctx)
+    factory = get_session_factory()
+    async with factory() as session:
+        return await service.fleet(session)
+
+
+@router.get("/api/v1/platform/audit/rows")
+async def audit_rows(institution_id: str = "", limit: int = 100, ctx: AuthContext = Depends(authorize())):
+    service.require_super_admin(ctx)
+    factory = get_session_factory()
+    async with factory() as session:
+        return await service.audit_rows(session, institution_id=institution_id, limit=limit)

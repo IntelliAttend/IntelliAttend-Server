@@ -85,6 +85,11 @@ class SetClientRequest(BaseModel):
     priority: int | None = None
 
 
+class SetDomainRequest(BaseModel):
+    domain: str = Field(max_length=253)
+    is_primary: bool = False
+
+
 class SetStatusRequest(BaseModel):
     status: str = Field(pattern=r"^(active|suspended|archived)$")
 
