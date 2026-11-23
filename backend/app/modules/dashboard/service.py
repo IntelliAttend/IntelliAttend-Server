@@ -1,11 +1,13 @@
 import logging
-from datetime import UTC, datetime, timedelta, timezone
+from datetime import UTC, date, datetime, time, timedelta, timezone
 
 from sqlalchemy import func, select
 
+from app.core.authorization import AuthContext, ScopeBuilder
 from app.core.database import get_session_factory
-from app.models.attendance_session import AttendanceSession, AttendanceSummary
-from app.models.department import Department, Section
+from app.core.time import to_utc
+from app.models.attendance_session import AttendanceRecord, AttendanceSession, AttendanceSummary
+from app.models.department import Department, Program, Section
 from app.models.enrollment import Enrollment
 from app.models.user import User
 
@@ -114,3 +116,161 @@ class DashboardService:
                 {"date": str(row.date), "avg_pct": round(float(row.avg_pct), 1)}
                 for row in result.all()
             ]
+
+    @staticmethod
+    async def get_day_view(date_value: str, ctx: AuthContext) -> dict:
+        """One date, scoped to the caller, in the shape the AdminPanel consumes.
+
+        The frontend asks for ``{date, sections, sessions, counts}``. It used to
+        fetch the newest 200 sessions and bucket them in the browser, which
+        silently dropped data on any other date. This is the server-computed
+        replacement; never let the client bucket dates again.
+        """
+        try:
+            day = date.fromisoformat(date_value)
+        except ValueError as exc:
+            raise ValueError("date must be YYYY-MM-DD") from exc
+
+        # The frontend sends a tenant-local (IST) calendar date. Compare in
+        # naive UTC, the same representation the existing session queries use.
+        start = to_utc(datetime.combine(day, time.min)).replace(tzinfo=None)
+        end = to_utc(datetime.combine(day + timedelta(days=1), time.min)).replace(tzinfo=None)
+        session_time = func.coalesce(AttendanceSession.started_at, AttendanceSession.created_at)
+
+        factory = get_session_factory()
+        async with factory() as db:
+            section_stmt = ScopeBuilder.apply_to_query(select(Section), ctx, Section)
+            scope = ScopeBuilder.for_user(ctx)
+            if scope.department_id:
+                section_stmt = section_stmt.join(
+                    Program, Program.id == Section.program_id
+                ).where(Program.department_id == scope.department_id)
+            if scope.class_section_ids:
+                section_stmt = section_stmt.where(Section.id.in_(scope.class_section_ids))
+            sections = list((await db.execute(section_stmt)).scalars().all())
+            section_ids = [section.id for section in sections]
+            section_names = {section.id: section.name for section in sections}
+
+            session_stmt = (
+                select(AttendanceSession)
+                .where(session_time >= start, session_time < end)
+                .order_by(session_time)
+            )
+            session_stmt = ScopeBuilder.apply_to_query(session_stmt, ctx, AttendanceSession)
+            if section_ids:
+                session_stmt = session_stmt.where(AttendanceSession.section_id.in_(section_ids))
+            sessions = list((await db.execute(session_stmt)).scalars().all())
+            session_ids = [s.id for s in sessions]
+
+            roster_stmt = select(Enrollment.section_id, func.count(Enrollment.id)).where(
+                Enrollment.status == "active"
+            )
+            roster_stmt = ScopeBuilder.apply_to_query(roster_stmt, ctx, Enrollment)
+            if section_ids:
+                roster_stmt = roster_stmt.where(Enrollment.section_id.in_(section_ids))
+            roster_stmt = roster_stmt.group_by(Enrollment.section_id)
+            roster = {
+                row[0]: row[1] for row in (await db.execute(roster_stmt)).all()
+            }
+
+            attendance: dict[str, dict[str, int]] = {}
+            if session_ids:
+                record_stmt = (
+                    select(
+                        AttendanceSession.section_id,
+                        AttendanceRecord.session_id,
+                        AttendanceRecord.status,
+                        func.count(AttendanceRecord.id),
+                    )
+                    .join(AttendanceSession, AttendanceSession.id == AttendanceRecord.session_id)
+                    .where(AttendanceRecord.session_id.in_(session_ids))
+                    .group_by(
+                        AttendanceSession.section_id,
+                        AttendanceRecord.session_id,
+                        AttendanceRecord.status,
+                    )
+                )
+                record_stmt = ScopeBuilder.apply_to_query(record_stmt, ctx, AttendanceRecord)
+                for section_id, session_id, status, count in (
+                    await db.execute(record_stmt)
+                ).all():
+                    key = "present" if (status or "").lower() == "present" else "absent"
+                    per_session = attendance.setdefault(session_id, {"present": 0, "absent": 0})
+                    per_session[key] += count
+
+            session_by_section = {item.id: item.section_id for item in sessions}
+            section_rows = []
+            for section in sections:
+                present = sum(
+                    counts["present"]
+                    for sid, counts in attendance.items()
+                    if session_by_section.get(sid) == section.id
+                )
+                absent = sum(
+                    counts["absent"]
+                    for sid, counts in attendance.items()
+                    if session_by_section.get(sid) == section.id
+                )
+                sessions_count = sum(
+                    1 for s in sessions if s.section_id == section.id
+                )
+                total = max(roster.get(section.id, 0), present + absent)
+                section_rows.append(
+                    {
+                        "section_id": section.id,
+                        "section_name": section.name,
+                        "total_students": total,
+                        "present": present,
+                        "absent": absent,
+                        "percentage": round(present * 100 / total, 1) if total else 0.0,
+                        "recorded": present + absent > 0,
+                        "sessions_count": sessions_count,
+                        "has_session": sessions_count > 0,
+                        "scheduled": sessions_count > 0,
+                    }
+                )
+
+            def iso(value):
+                return value.isoformat() if value is not None else None
+
+            session_rows = []
+            conducted = active = 0
+            for item in sessions:
+                status = (item.status or "").lower()
+                is_conducted = status in {"completed", "ended", "closed"} or item.submitted_at is not None
+                is_active = status in {"active", "in_progress"}
+                if is_conducted:
+                    conducted += 1
+                elif is_active:
+                    active += 1
+                session_rows.append(
+                    {
+                        "id": item.id,
+                        "course_code": item.course_code,
+                        "section_id": item.section_id,
+                        "section_name": section_names.get(item.section_id, ""),
+                        "faculty_id": item.faculty_id,
+                        "room_id": item.room_id,
+                        "status": item.status,
+                        "session_type": item.session_type,
+                        "started_at": iso(item.started_at),
+                        "created_at": iso(item.created_at),
+                        "slot_start_time": None,
+                        "slot_end_time": None,
+                        "present_count": attendance.get(item.id, {}).get("present", 0),
+                        "absent_count": attendance.get(item.id, {}).get("absent", 0),
+                        "conducted": is_conducted,
+                    }
+                )
+
+            return {
+                "date": day.isoformat(),
+                "sections": section_rows,
+                "sessions": session_rows,
+                "counts": {
+                    "total": len(sessions),
+                    "conducted": conducted,
+                    "active": active,
+                    "scheduled": len(sessions) - conducted - active,
+                },
+            }

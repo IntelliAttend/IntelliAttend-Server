@@ -185,6 +185,107 @@ def test_the_reporting_routes_the_ui_calls_all_exist():
         assert required in paths, f"the reports UI calls {required} but it does not exist"
 
 
+def test_the_dashboard_day_view_routes_exist():
+    """Three dashboards call day-view; all three must be real routes."""
+    import main as main_module
+
+    paths = _all_paths(main_module.app)
+    for required in (
+        "/api/v2/admin/dashboard/day-view",
+        "/api/v1/principal/dashboard/day-view",
+        "/api/v1/hod/dashboard/day-view",
+    ):
+        assert required in paths, f"the dashboard UI calls {required} but it does not exist"
+
+
+async def test_day_view_shape_matches_the_adminpanel_contract(session, monkeypatch):
+    """The hook asserts date/sections/sessions/counts; keep that shape pinned."""
+    from datetime import UTC, datetime
+
+    import app.modules.dashboard.service as dashboard_service
+    from app.core.authorization import AuthContext
+    from app.models.attendance_session import AttendanceRecord, AttendanceSession
+    from app.models.department import Department, Program, Section
+    from app.models.enrollment import Enrollment
+
+    class _Factory:
+        def __call__(self):
+            return self
+
+        async def __aenter__(self):
+            return session
+
+        async def __aexit__(self, *_args):
+            return None
+
+    monkeypatch.setattr(dashboard_service, "get_session_factory", _Factory())
+
+    session.add_all(
+        [
+            Department(id="d-1", institution_id=TENANT_ID, name="Engineering"),
+            Program(
+                id="p-1",
+                institution_id=TENANT_ID,
+                department_id="d-1",
+                name="B.Tech",
+                duration_years=4,
+            ),
+            Section(
+                id="s-1",
+                institution_id=TENANT_ID,
+                program_id="p-1",
+                name="CSE-A",
+                academic_year="2026-27",
+                semester="I-Sem",
+            ),
+            Enrollment(
+                institution_id=TENANT_ID,
+                student_id="student-1",
+                course_code="CS101",
+                section_id="s-1",
+                academic_year="2026-27",
+                semester="I-Sem",
+                status="active",
+            ),
+            AttendanceSession(
+                id="session-1",
+                institution_id=TENANT_ID,
+                course_code="CS101",
+                section_id="s-1",
+                faculty_id="faculty-1",
+                status="completed",
+                created_at=datetime(2026, 11, 22, 5, 0, tzinfo=UTC).replace(tzinfo=None),
+            ),
+            AttendanceRecord(
+                institution_id=TENANT_ID,
+                session_id="session-1",
+                student_id="student-1",
+                status="present",
+            ),
+        ]
+    )
+    await session.commit()
+
+    ctx = AuthContext(
+        uid="admin-1",
+        user_id="admin-1",
+        email="admin@example.edu",
+        name="Admin",
+        role="admin",
+        institution_id=TENANT_ID,
+    )
+    result = await dashboard_service.DashboardService.get_day_view("2026-11-22", ctx)
+
+    assert set(result) == {"date", "sections", "sessions", "counts"}
+    assert result["date"] == "2026-11-22"
+    assert result["sections"][0]["section_id"] == "s-1"
+    assert result["sections"][0]["present"] == 1
+    assert result["sections"][0]["total_students"] == 1
+    assert result["sessions"][0]["id"] == "session-1"
+    assert result["counts"]["total"] == 1
+    assert result["counts"]["conducted"] == 1
+
+
 async def test_the_fees_catalogue_shape_is_firms_under_a_key(session):
     """The hook reads data.firms - so the key must be 'firms'."""
     from app.services.fee_service import FeeService
