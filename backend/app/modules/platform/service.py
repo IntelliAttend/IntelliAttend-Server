@@ -251,14 +251,25 @@ async def list_institutions(session: Any, q: str = "", status: str = "") -> list
             )
             or 0
         )
+        from app.models.board_profile import BoardProfile
         from app.models.user import User
 
         user_count = int(await session.scalar(select(func.count(User.id)).where(User.institution_id == inst.id)) or 0)
-        # First row wins: one plan_code per tenant, stored on the newest activation.
+        board_count = int(
+            await session.scalar(
+                select(func.count(BoardProfile.id)).where(BoardProfile.institution_id == inst.id)
+            )
+            or 0
+        )
+        # Only activations that actually carry a plan code define the tenant plan.
+        # Ordering by date alone can pick a later module row with plan_code NULL.
         plan_row = (
             await session.execute(
                 select(InstitutionModule.plan_code)
-                .where(InstitutionModule.institution_id == inst.id)
+                .where(
+                    InstitutionModule.institution_id == inst.id,
+                    InstitutionModule.plan_code.is_not(None),
+                )
                 .order_by(InstitutionModule.activated_at.desc())
                 .limit(1)
             )
@@ -274,7 +285,7 @@ async def list_institutions(session: Any, q: str = "", status: str = "") -> list
                 "plan_code": plan,
                 "module_count": mod_count,
                 "user_count": user_count,
-                "board_count": 0,
+                "board_count": board_count,
                 "address": f"{inst.slug}.intelliattend.app",
             }
         )
@@ -330,6 +341,9 @@ async def get_institution(session: Any, institution_id: str) -> dict[str, Any]:
     detail = dict(row)
     detail.update(
         {
+            # Round-trip the editable identity so the console can show real
+            # values instead of 13 blank boxes.
+            **{field: getattr(inst, field, None) for field in PROFILE_FIELDS},
             "isolation_mode": inst.isolation_mode,
             "created_at": inst.created_at,
             "users_by_role": users_by_role_t,
@@ -1014,11 +1028,16 @@ async def subscription(session: Any, *, institution_id: str) -> dict[str, Any]:
         "modules": [
             {
                 "code": m.value,
+                "name": m.value.replace("_", " ").title(),
                 "label": CATALOG[m].summary,
                 "status": CATALOG[m].status.value,
                 "requires": sorted(r.value for r in CATALOG[m].requires),
+                "enabled": m in modules,
             }
-            for m in sorted(modules, key=lambda x: x.value)
+            for m in sorted(
+                (k for k in CATALOG if CATALOG[k].status is ModuleStatus.SHIPPING),
+                key=lambda x: x.value,
+            )
         ],
         "reserved": [
             m.value for m in CATALOG if CATALOG[m].status is ModuleStatus.RESERVED
