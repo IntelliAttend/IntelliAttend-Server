@@ -4,6 +4,7 @@ from typing import Any
 
 from sqlalchemy import select, tuple_
 
+from app.core import time as time_mod
 from app.models.department import Course, Department, Room, Section
 from app.models.enrollment import Enrollment, TimetableSlot
 from app.models.faculty_profile import FacultyProfile
@@ -101,7 +102,7 @@ class FacultyHydrationService:
             "adhoc_sessions": [],
             "slot_definitions": slot_definitions or {"slots": [], "settings": {}},
             "current_server_time": datetime.now(UTC).isoformat(),
-            "timezone": "Asia/Kolkata",
+            "timezone": time_mod.current_timezone(),
         }
 
         payload["manifest_hash"] = compute_manifest_hash(payload)

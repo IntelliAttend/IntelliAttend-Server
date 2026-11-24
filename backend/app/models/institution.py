@@ -13,20 +13,39 @@ class Institution(Base):
     name: Mapped[str] = mapped_column(String(150), nullable=False)
     code: Mapped[str] = mapped_column(String(20), unique=True, nullable=True)
     domain: Mapped[str] = mapped_column(String(100), nullable=True)
+    slug: Mapped[str] = mapped_column(String(40), unique=True, nullable=False)
+    timezone: Mapped[str] = mapped_column(String(50), nullable=False, default="Asia/Kolkata")
+    isolation_mode: Mapped[str] = mapped_column(String(10), nullable=False, default="pool")
     status: Mapped[str] = mapped_column(String(20), nullable=False, default="active")
-    created_at: Mapped[datetime] = mapped_column(
-        nullable=False, default=lambda: datetime.now(UTC)
-    )
-    updated_at: Mapped[datetime] = mapped_column(
-        nullable=False, default=lambda: datetime.now(UTC)
-    )
+    created_at: Mapped[datetime] = mapped_column(nullable=False, default=lambda: datetime.now(UTC))
+    updated_at: Mapped[datetime] = mapped_column(nullable=False, default=lambda: datetime.now(UTC))
 
     __table_args__ = (
         CheckConstraint(
             "status IN ('active', 'suspended', 'archived')", name="ck_institutions_status"
         ),
+        CheckConstraint(
+            "isolation_mode IN ('pool', 'dedicated')", name="ck_institutions_isolation_mode"
+        ),
+        CheckConstraint(
+            # Portable form of `slug ~ '^[a-z][a-z0-9-]{2,31}$'`: SQLite (test
+            # suite) has no `~`. Same rules — starts lowercase a-z, then
+            # lowercase/digits/dash, total 3..32. Migration 0043 installs the
+            # strict regex on PostgreSQL, guarded so this name is not
+            # re-created there.
+            "slug = lower(slug)"
+            " AND length(slug) BETWEEN 3 AND 32"
+            " AND substr(slug, 1, 1) BETWEEN 'a' AND 'z'",
+            name="ck_institutions_slug_format",
+        ),
     )
 
+    domains = relationship(
+        "InstitutionDomain", back_populates="institution", cascade="all, delete-orphan"
+    )
+    modules = relationship(
+        "InstitutionModule", back_populates="institution", cascade="all, delete-orphan"
+    )
     users = relationship("User", back_populates="institution")
     departments = relationship("Department", back_populates="institution")
     courses = relationship("Course", back_populates="institution")

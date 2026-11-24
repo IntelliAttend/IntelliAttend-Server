@@ -122,6 +122,7 @@ class BoardAdminService:
                 room_id=room_id,
                 device_name=device_name or f"SmartBoard-{board_id}",
                 status="active",
+                institution_id=institution_id,
                 created_at=now,
                 updated_at=now,
             )
@@ -252,6 +253,7 @@ class BoardAdminService:
                 room_id=room_id,
                 device_name=device_name or f"SmartBoard-{board_id}",
                 status="active",
+                institution_id=institution_id,
             )
             session.add(bp)
             await session.commit()
@@ -841,6 +843,7 @@ class BoardAdminService:
                     room_id=room_id,
                     device_name=f"SmartBoard-{board_id}",
                     status="active",
+                    institution_id=user.institution_id,
                 )
                 session.add(bp)
             else:

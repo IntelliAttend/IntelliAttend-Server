@@ -49,12 +49,12 @@ from app.schemas.faculty_schema import (
     StudentAttendanceStatus,
 )
 from app.services.academic.faculty_hydration_service import FacultyHydrationService
-from app.services.faculty_service import FacultyService
+from app.services.academic.faculty_service import FacultyService
+from app.services.academic.schedule_service import ScheduleService
 
 # New architecture engines
 from app.services.ignition_engine import ignition_engine
 from app.services.runtime_state_store import runtime_state_store
-from app.services.schedule_service import ScheduleService
 from app.services.session_engine import session_engine
 
 logger = logging.getLogger(__name__)

@@ -52,8 +52,8 @@ This document identifies the features that are currently in progress or awaiting
     - [ ] Send `ping` every 15-30s, handle `pong` response.
     - [ ] On auth failure (close code 1008), re-verify OTP to get new token.
 
-### 2. AttendanceService.marked_by Dynamic Fix
-- [ ] Update old `attendance_service.py` broadcast to dynamically set `marked_by` (currently hardcoded to `"qr_scan"`) so future paths don't repeat this bug.
+### 2. AttendanceService.marked_by Dynamic Fix — OBSOLETE
+- [x] Superseded: the root `attendance_service.py` this task referred to was deleted (PR #109). Live marking paths set `marked_by` from the `MARKED_BY` / `CORRECTION_BY` constants in `faculty_manual_service.py`; no broadcast hardcodes `"qr_scan"` anymore.
 
 ##  Partially Completed Tasks
 *These features have a foundational implementation or documentation but require final logic refinement or "wiring."*

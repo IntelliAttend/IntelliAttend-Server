@@ -117,6 +117,8 @@ class EnrollmentService:
             if existing.scalar_one_or_none():
                 raise ValueError("DUPLICATE_ENROLLMENT")
 
+            from app.core.tenancy.repository import stamp_if_context
+
             enrollment = Enrollment(
                 student_id=student_id,
                 course_code=course_code,
@@ -125,6 +127,7 @@ class EnrollmentService:
                 semester=semester,
                 status=data.get("status", "active"),
             )
+            stamp_if_context(enrollment)
             session.add(enrollment)
             await session.commit()
             await session.refresh(enrollment)

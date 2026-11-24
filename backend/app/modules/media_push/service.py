@@ -241,6 +241,9 @@ class MediaPushService:
                 next_fire_at=next_fire_at,
                 started_at=now if status == "active" else None,
             )
+            from app.core.tenancy.repository import stamp_if_context
+
+            stamp_if_context(media_session)
             session.add(media_session)
             await session.commit()
 

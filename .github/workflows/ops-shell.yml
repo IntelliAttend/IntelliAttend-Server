@@ -1,0 +1,56 @@
+name: Ops Shell (manual)
+
+# Ad-hoc command execution on the production droplet.
+#
+# Purpose: run one-off operational commands (status checks, log inspection,
+# key installation) without distributing the droplet SSH key to laptops.
+# The command is echoed in full in the job log so every run is auditable.
+
+on:
+  workflow_dispatch:
+    inputs:
+      command:
+        description: "Shell command to run on the droplet as the deploy user"
+        type: string
+        required: true
+
+concurrency:
+  group: ops-shell
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  SSH_OPTS: -o ServerAliveInterval=15 -o ServerAliveCountMax=3 -o TCPKeepAlive=yes -o StrictHostKeyChecking=no -i ~/.ssh/deploy_key
+
+jobs:
+  run:
+    name: Run command on droplet
+    runs-on: ubuntu-latest
+    # Scopes this job to the production environment. The environment only
+    # accepts deployments from the school-main branch, so dispatch this
+    # workflow against the school-main ref (Actions → Ops Shell → Run
+    # workflow → use workflow from: school-main).
+    environment: production
+    steps:
+      - name: Configure SSH
+        run: |
+          mkdir -p ~/.ssh
+          echo "${{ secrets.DO_SSH_KEY }}" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+          ssh-keyscan -H ${{ secrets.DO_HOST }} >> ~/.ssh/known_hosts 2>/dev/null
+
+      - name: Run command
+        env:
+          OPS_COMMAND: ${{ inputs.command }}
+        run: |
+          set -o pipefail
+          echo "--- Command ---"
+          printf '%s\n' "$OPS_COMMAND"
+          echo "--- Output ---"
+          ssh $SSH_OPTS ${{ secrets.DO_USER }}@${{ secrets.DO_HOST }} "$OPS_COMMAND"
+
+      - name: Cleanup
+        if: always()
+        run: rm -f ~/.ssh/deploy_key

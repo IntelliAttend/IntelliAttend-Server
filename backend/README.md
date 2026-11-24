@@ -125,7 +125,8 @@ Server starts at: `http://localhost:8000`
 ```python
 # ❌ BAD: Direct DB access in services
 from app.core.firebase import db
-doc = await db.collection('users').document(id).get()
+
+doc = await db.collection("users").document(id).get()
 
 # ✅ GOOD: Use repository
 from app.repositories.user_repository import UserRepository
@@ -266,6 +267,7 @@ await attendance_repo.create_attendance_record(data)
 
 ```python
 import logging
+
 logger = logging.getLogger(__name__)
 
 # ❌ Never use print()

@@ -15,9 +15,7 @@ class Department(Base):
     )
     name: Mapped[str] = mapped_column(String(100), nullable=False)
     code: Mapped[str] = mapped_column(String(10), nullable=True)
-    created_at: Mapped[datetime] = mapped_column(
-        nullable=False, default=lambda: datetime.now(UTC)
-    )
+    created_at: Mapped[datetime] = mapped_column(nullable=False, default=lambda: datetime.now(UTC))
 
     institution = relationship("Institution", back_populates="departments")
     programs = relationship("Program", back_populates="department")
@@ -28,15 +26,16 @@ class Program(Base):
     __tablename__ = "programs"
 
     id: Mapped[str] = mapped_column(String(20), primary_key=True)
+    institution_id: Mapped[str] = mapped_column(
+        String(20), ForeignKey("institutions.id", ondelete="CASCADE"), nullable=True
+    )
     department_id: Mapped[str] = mapped_column(
         String(20), ForeignKey("departments.id", ondelete="CASCADE"), nullable=False
     )
     name: Mapped[str] = mapped_column(String(150), nullable=False)
     code: Mapped[str] = mapped_column(String(20), nullable=True)
     duration_years: Mapped[int] = mapped_column(nullable=False, default=4)
-    created_at: Mapped[datetime] = mapped_column(
-        nullable=False, default=lambda: datetime.now(UTC)
-    )
+    created_at: Mapped[datetime] = mapped_column(nullable=False, default=lambda: datetime.now(UTC))
 
     department = relationship("Department", back_populates="programs")
 
@@ -45,18 +44,22 @@ class Section(Base):
     __tablename__ = "sections"
 
     id: Mapped[str] = mapped_column(String(50), primary_key=True)
+    institution_id: Mapped[str] = mapped_column(
+        String(20), ForeignKey("institutions.id", ondelete="CASCADE"), nullable=True
+    )
     program_id: Mapped[str] = mapped_column(
         String(20), ForeignKey("programs.id", ondelete="RESTRICT"), nullable=True
     )
     name: Mapped[str] = mapped_column(String(100), nullable=False)
     academic_year: Mapped[str] = mapped_column(String(9), nullable=False)
     semester: Mapped[str] = mapped_column(String(20), nullable=False)
-    created_at: Mapped[datetime] = mapped_column(
-        nullable=False, default=lambda: datetime.now(UTC)
+    # Links to the term row; nullable for expand/contract (migration 0048
+    # backfills it). Once no writer leaves it NULL, make it NOT NULL (0049).
+    term_id: Mapped[str | None] = mapped_column(
+        String(64), ForeignKey("academic_terms.id", ondelete="SET NULL"), nullable=True
     )
-    updated_at: Mapped[datetime] = mapped_column(
-        nullable=False, default=lambda: datetime.now(UTC)
-    )
+    created_at: Mapped[datetime] = mapped_column(nullable=False, default=lambda: datetime.now(UTC))
+    updated_at: Mapped[datetime] = mapped_column(nullable=False, default=lambda: datetime.now(UTC))
 
 
 class Course(Base):
@@ -103,12 +106,8 @@ class Room(Base):
     geofence_radius: Mapped[int] = mapped_column(nullable=False, default=100)
     capacity: Mapped[int] = mapped_column(nullable=False, default=60)
     status: Mapped[str] = mapped_column(String(20), nullable=False, default="active")
-    created_at: Mapped[datetime] = mapped_column(
-        nullable=False, default=lambda: datetime.now(UTC)
-    )
-    updated_at: Mapped[datetime] = mapped_column(
-        nullable=False, default=lambda: datetime.now(UTC)
-    )
+    created_at: Mapped[datetime] = mapped_column(nullable=False, default=lambda: datetime.now(UTC))
+    updated_at: Mapped[datetime] = mapped_column(nullable=False, default=lambda: datetime.now(UTC))
 
     institution = relationship("Institution", back_populates="rooms")
     boards = relationship("BoardProfile", back_populates="room")
@@ -118,6 +117,9 @@ class Device(Base):
     __tablename__ = "devices"
 
     id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
+    institution_id: Mapped[str] = mapped_column(
+        String(20), ForeignKey("institutions.id", ondelete="CASCADE"), nullable=True
+    )
     user_id: Mapped[str] = mapped_column(
         String(128), ForeignKey("users.id", ondelete="CASCADE"), nullable=False
     )

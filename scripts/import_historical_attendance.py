@@ -26,11 +26,51 @@ import pandas as pd
 # ── Configuration ──────────────────────────────────────────────────────────
 
 Q7_DIR = os.path.join(os.path.dirname(__file__), "..", "..", "Q7")
-SSH_CMD = ["ssh", "-o", "ConnectTimeout=15", "root@68.183.83.100"]
+
+# ── Credentials are NEVER hardcoded ─────────────────────────────────────────
+#
+# This script previously embedded the production PostgreSQL password directly
+# in the source (twice). A database credential in version control is a
+# credential in every clone, every CI log, every backup of the repository, and
+# every future fork of it. It is now read from the environment and the script
+# refuses to run without it.
+#
+# Required environment:
+#   PGPASSWORD                 (or INTELLIATTEND_DB_PASSWORD) — the database password
+#
+# Optional environment (defaults shown):
+#   DEPLOY_HOST                default 68.183.83.100
+#   DEPLOY_USER                default root
+#   DEPLOY_SSH_OPTS            default "-o ConnectTimeout=15"
+#   DB_NAME                    default intelliattend_school
+#   DB_USER                    default intelliattend
+#   DB_PORT                    default 5432
+#
+# The password that was previously committed here MUST be rotated in the
+# database — removing it from the tree does not remove it from git history.
+# See devops-reform/CHANGE_LOG.md §7 (P0 security follow-ups).
+DB_PASSWORD = os.environ.get("PGPASSWORD") or os.environ.get("INTELLIATTEND_DB_PASSWORD")
+if not DB_PASSWORD:
+    raise SystemExit(
+        "ERROR: PGPASSWORD (or INTELLIATTEND_DB_PASSWORD) is not set.\n"
+        "       This script no longer hardcodes the database password.\n"
+        "       Export it before running, e.g.:\n"
+        "         PGPASSWORD=\"$(gh secret get POSTGRES_PASSWORD -R IntelliAttend/IntelliAttend-Server)\" \\\n"
+        "           python scripts/import_historical_attendance.py"
+    )
+
+DEPLOY_HOST = os.environ.get("DEPLOY_HOST", "68.183.83.100")
+DEPLOY_USER = os.environ.get("DEPLOY_USER", "root")
+DEPLOY_SSH_OPTS = os.environ.get("DEPLOY_SSH_OPTS", "-o ConnectTimeout=15")
+DB_NAME = os.environ.get("DB_NAME", "intelliattend_school")
+DB_USER = os.environ.get("DB_USER", "intelliattend")
+DB_PORT = os.environ.get("DB_PORT", "5432")
+
+SSH_CMD = ["ssh", DEPLOY_SSH_OPTS, f"{DEPLOY_USER}@{DEPLOY_HOST}"]
 PSQL_PREFIX = [
-    "PGPASSWORD=HBV3zdcHtis4M78eflzsPdAVVkpIYri",
-    "psql", "-h", "localhost", "-p", "5432",
-    "-U", "intelliattend", "-d", "intelliattend_school",
+    f"PGPASSWORD={DB_PASSWORD}",
+    "psql", "-h", "localhost", "-p", DB_PORT,
+    "-U", DB_USER, "-d", DB_NAME,
     "-t", "-A", "-F", "|",
 ]
 
@@ -191,18 +231,21 @@ def run_sql_on_server(sql: str, fetch: bool = False) -> str:
     try:
         # Copy SQL file to server
         subprocess.run(
-            ["scp", "-o", "ConnectTimeout=15", local_tmp, f"root@68.183.83.100:{remote_tmp}"],
+            ["scp", DEPLOY_SSH_OPTS, local_tmp, f"{DEPLOY_USER}@{DEPLOY_HOST}:{remote_tmp}"],
             capture_output=True, text=True, timeout=30,
         )
 
         # Execute on server
-        psql_cmd = "PGPASSWORD=HBV3zdcHtis4M78eflzsPdAVVkpIYri psql -h localhost -p 5432 -U intelliattend -d intelliattend_school"
+        psql_cmd = (
+            f"PGPASSWORD={DB_PASSWORD} psql -h localhost -p {DB_PORT} "
+            f"-U {DB_USER} -d {DB_NAME}"
+        )
         if fetch:
             psql_cmd += " -t -A -F '|'"
         psql_cmd += f" -f {remote_tmp}"
 
         result = subprocess.run(
-            ["ssh", "-o", "ConnectTimeout=15", "root@68.183.83.100", psql_cmd],
+            ["ssh", DEPLOY_SSH_OPTS, f"{DEPLOY_USER}@{DEPLOY_HOST}", psql_cmd],
             capture_output=True, text=True, timeout=300,
         )
 
@@ -212,7 +255,7 @@ def run_sql_on_server(sql: str, fetch: bool = False) -> str:
     finally:
         os.unlink(local_tmp)
         subprocess.run(
-            ["ssh", "-o", "ConnectTimeout=15", "root@68.183.83.100", f"rm -f {remote_tmp}"],
+            ["ssh", DEPLOY_SSH_OPTS, f"{DEPLOY_USER}@{DEPLOY_HOST}", f"rm -f {remote_tmp}"],
             capture_output=True, timeout=10,
         )
 

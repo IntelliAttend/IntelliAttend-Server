@@ -8,6 +8,7 @@ from typing import Any
 from sqlalchemy import select, tuple_
 
 from app.core import redis as redis_core
+from app.core import time as time_mod
 from app.models.board_profile import BoardProfile
 from app.models.department import Course, Room, Section
 from app.models.enrollment import Enrollment, TimetableSlot
@@ -184,7 +185,7 @@ class BoardHydrationService:
             "sections": section_meta,
             "slot_definitions": slot_definitions or {"slots": [], "settings": {}},
             "current_server_time": datetime.now(UTC).isoformat(),
-            "timezone": "Asia/Kolkata",
+            "timezone": profile.get("timezone") or time_mod.current_timezone(),
         }
 
     @staticmethod
@@ -214,6 +215,11 @@ class BoardHydrationService:
                 "capacity": room.capacity if room else 60,
                 "institution_id": user.institution_id if user else None,
                 "institution_name": institution.name if institution else None,
+                "timezone": (
+                    institution.timezone
+                    if institution is not None and getattr(institution, "timezone", None)
+                    else time_mod.current_timezone()
+                ),
                 "is_registered": user.auth_status == "active" if user else True,
             }
             if bp:

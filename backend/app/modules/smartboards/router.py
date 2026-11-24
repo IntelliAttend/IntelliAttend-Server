@@ -470,7 +470,10 @@ async def send_board_command(
 async def delete_board(
     board_id: str,
     ctx: AuthContext = Depends(authorize()),
-    purge_firebase: bool = Query(False, description="Also delete the Firebase login account. This permanently bricks the physical device until re-provisioned — only for retiring hardware."),
+    purge_firebase: bool = Query(
+        False,
+        description="Also delete the Firebase login account. This permanently bricks the physical device until re-provisioned — only for retiring hardware.",
+    ),
 ):
     """Delete a SmartBoard: soft-deletes DB records.
 

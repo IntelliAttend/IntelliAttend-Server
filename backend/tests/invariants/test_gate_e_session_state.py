@@ -41,7 +41,14 @@ class TestSessionStateTransitions:
         assert _module_exists("app.services.session_engine")
 
     def test_session_engine_has_required_methods(self):
-        """SessionEngine should have all required methods."""
+        """SessionEngine should expose the current lifecycle API.
+
+        NOTE: `create_session_from_mobile` and `verify_otp_and_mark_faculty` were
+        deliberately deleted as broken legacy in commit 229aa6b7 ("Class
+        Initiation — session_secret, atomic OTP, PostgreSQL fallback"); OTP
+        ignition now lives in `app.services.ignition_engine`. Asserting their
+        presence pinned a removed API, so this checks the surviving surface.
+        """
         try:
             # Import the module without instantiating (avoids DB connection)
             import app.services.session_engine as mod
@@ -51,9 +58,7 @@ class TestSessionStateTransitions:
             assert hasattr(cls, "get_session")
             assert hasattr(cls, "end_session")
             assert hasattr(cls, "create_session")
-            assert hasattr(cls, "create_session_from_mobile")
             assert hasattr(cls, "get_active_sessions")
-            assert hasattr(cls, "verify_otp_and_mark_faculty")
             assert hasattr(cls, "refresh_otp")
             assert hasattr(cls, "generate_rescue_seed")
             assert hasattr(cls, "update_session_status")

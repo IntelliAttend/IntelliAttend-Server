@@ -123,7 +123,7 @@ class UserProfile(BaseModel):
     email: str
     role: str
     section_id: str | None = None
-    board_id: str | None = None   # ← added for board
+    board_id: str | None = None  # ← added for board
 ```
 
 #### D. Board in `users` Collection

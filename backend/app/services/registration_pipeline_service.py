@@ -145,6 +145,7 @@ class RegistrationPipelineService:
                 async with self.session_factory() as session:
                     device = Device(
                         user_id=current_user.id,
+                        institution_id=current_user.institution_id,
                         device_fingerprint=fingerprint,
                         device_info=device_data,
                         platform=device_data.get("platform", "android"),

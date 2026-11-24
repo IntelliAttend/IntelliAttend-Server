@@ -556,7 +556,9 @@ class SessionEngine:
                 record.status = new_status
                 record.scanned_at = datetime.now(UTC)
             else:
-                record = AttendanceRecord(
+                from app.core.tenancy.repository import stamp_if_context
+
+            record = AttendanceRecord(
                     session_id=session_id,
                     student_id=student_id,
                     status=new_status,
@@ -564,7 +566,8 @@ class SessionEngine:
                     device_id=f"CORRECTION_{admin_id}",
                     scanned_at=datetime.now(UTC),
                 )
-                db.add(record)
+            stamp_if_context(record)
+            db.add(record)
 
             await db.commit()
 
@@ -670,7 +673,7 @@ class SessionEngine:
 
         # 1. Hardware Verification (Zero-Trust)
         if device_hash:
-            from app.services.smartboard_service import SmartBoardService
+            from app.services.board.smartboard_service import SmartBoardService
 
             if not await SmartBoardService.verify_device_binding(room_id, device_hash):
                 raise HTTPException(

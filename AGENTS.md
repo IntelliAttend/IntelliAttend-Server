@@ -1,8 +1,16 @@
 # IntelliAttend School OS
 
-This is a **K-12 school attendance system** running on `school-main` (production).
+IntelliAttend is a **multitenant school operating system** serving K-12 schools and higher-education
+institutions. Production `school-main` currently runs the K-12 school; the MRCET engineering-college
+pilot is the first higher-ed tenant.
+
+**Read before changing tenant, academic, timetable or attendance models:**
+`docs/architecture/CONTEXT.md` (entry point), then
+`docs/architecture/MULTITENANCY.md` (isolation, entitlements, naming) and
+`docs/architecture/INSTITUTION_MODEL.md` (what an institution is, school vs college, context API).
+
 Teachers mark attendance per period; SmartBoards display live status; parents receive notifications.
-Students do NOT use phones.
+K-12 students do NOT use phones (higher-ed students may, behind the `student_app` entitlement).
 
 **Flow:** Push to `school-main` → deploy triggers automatically. No PRs, no review gates.
 
@@ -17,7 +25,7 @@ Long-lived branches: `school-dev` (development, local MacBook stack) and `school
 - NEVER push directly to `school-main`. Work goes: `feature/*` → PR → `school-dev` → validate on dev → PR → `school-main`.
 - Production deploy workflows reject non-merge pushes to `school-main` (guard job). Genuine emergencies: add `(#hotfix)` to the commit message — then immediately port the fix back into `school-dev` via PR.
 - Alembic migrations: run against the LOCAL dev DB first; production upgrades are a deliberate manual step (`alembic upgrade head` in the prod container) after the deploy succeeds.
-- The staging workflow (`deploy-staging.yml`) is manual-dispatch only and uses an isolated directory + separate database — never the production `.env`.
+- The staging workflow (`deploy-staging.yml`) auto-runs on every push to `school-dev` that changes `backend/**` or the staging compose file. It uses an isolated directory + separate database — never the production `.env`.
 
 ---
 

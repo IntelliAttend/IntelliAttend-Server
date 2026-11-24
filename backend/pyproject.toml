@@ -94,7 +94,13 @@ asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 markers = [
     "integration: requires live Redis/PostgreSQL infrastructure",
+    "performance: long-running performance/soak benchmark",
 ]
+# Fail rather than hang. A blocking call inside a test cannot be interrupted by
+# pytest-timeout, but this catches ordinary slow/looping tests and stops CI from
+# sitting idle for the full job limit.
+timeout = 120
+timeout_method = "thread"
 
 [tool.mypy]
 python_version = "3.11"

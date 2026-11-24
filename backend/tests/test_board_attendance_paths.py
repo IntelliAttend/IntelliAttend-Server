@@ -11,7 +11,7 @@ Each test is isolated — no real DB, no real Redis, no real Firebase.
 
 import json
 import time
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from unittest.mock import ANY, AsyncMock, MagicMock, patch, PropertyMock
 
 import pytest
@@ -49,6 +49,35 @@ def mock_board_user():
         room_id="room_lh_03",
         classroom_id="room_lh_03",
         institution_id="inst_001",
+    )
+
+
+@pytest.fixture
+def mock_board_orm_user():
+    """ORM-shaped stand-in for the `users` row behind an authenticated board.
+
+    `authorize()` (app/core/authorization.py) is written against the SQLAlchemy
+    `User` model and reads `firebase_uid`, `auth_status`, `deleted_at` and
+    `is_active` — attributes `UserProfile` (a Pydantic schema) does not carry.
+    Tests that drive real HTTP routes through `authorize()` therefore need an
+    ORM-like object, not a UserProfile.
+    """
+    from app.models.user import User
+
+    return User(
+        id="board_iasb_4208",
+        institution_id="inst_001",
+        department_id=None,
+        email="iasb-4208@smartboard.intelliattend.com",
+        role="board",
+        name="Test Board",
+        phone=None,
+        firebase_uid="uid_board_4208",
+        auth_status="active",
+        first_login_completed=True,
+        is_test_account=False,
+        is_active=True,
+        deleted_at=None,
     )
 
 
@@ -224,8 +253,16 @@ async def test_mark_students_session_not_found():
 
 @pytest.mark.asyncio
 async def test_mark_students_session_inactive(mock_session):
-    """Session exists but status is not ACTIVE → ValueError."""
+    """Session CLOSED beyond the grace window → ValueError.
+
+    A CLOSED session is still accepted while it is inside the 6-hour grace
+    window (boards legitimately submit after the period ends), so this test must
+    place `ended_at` clearly outside that window. It also must be a real
+    datetime: `mark_students` compares it against `now`, and a bare MagicMock
+    attribute raises TypeError.
+    """
     mock_session.status = "CLOSED"
+    mock_session.ended_at = datetime.now(UTC) - timedelta(hours=7)
     mock_session_repo = AsyncMock()
     mock_session_repo.find_one = AsyncMock(return_value=mock_session)
 
@@ -392,13 +429,13 @@ async def test_ws_handle_attendance_submit_success():
         from app.api.v1.unified_ws import _handle_attendance_submit
         await _handle_attendance_submit(websocket, message, session_id="session_test_123")
 
-    websocket.send_json.assert_called_once_with({
-        "type": "attendance_submit_ack",
-        "success": True,
-        "session_id": "session_test_123",
-        "present": 1,
-        "absent": 0,
-    })
+    websocket.send_json.assert_called_once()
+    _ack = websocket.send_json.call_args.args[0]
+    assert _ack["type"] == "attendance_submit_ack"
+    assert _ack["success"] is True
+    assert _ack["session_id"] == "session_test_123"
+    assert _ack["present"] == 1
+    assert _ack["absent"] == 0
 
 
 @pytest.mark.asyncio
@@ -424,13 +461,16 @@ async def test_ws_handle_attendance_submit_alternate_keys():
         from app.api.v1.unified_ws import _handle_attendance_submit
         await _handle_attendance_submit(websocket, message)
 
-    websocket.send_json.assert_called_once_with({
-        "type": "attendance_submit_ack",
-        "success": True,
-        "session_id": "session_test_123",
-        "present": 2,
-        "absent": 1,
-    })
+    # Assert on the fields this test is about. The ACK also carries
+    # requested_total/failed_count (added when partial-failure reporting was
+    # introduced); requiring exact dict equality makes the test brittle.
+    websocket.send_json.assert_called_once()
+    _ack = websocket.send_json.call_args.args[0]
+    assert _ack["type"] == "attendance_submit_ack"
+    assert _ack["success"] is True
+    assert _ack["session_id"] == "session_test_123"
+    assert _ack["present"] == 2
+    assert _ack["absent"] == 1
 
 
 @pytest.mark.asyncio
@@ -529,24 +569,96 @@ async def test_ws_handle_attendance_submit_internal_error():
 class TestSubmitAttendanceREST:
 
     @pytest.fixture(autouse=True)
-    def override_auth_and_routes(self, mock_board_user):
-        """Override FastAPI auth dependency to bypass Firebase for every test."""
-        from app.api import deps
+    def override_auth_and_routes(self, mock_board_orm_user):
+        """Make `authorize()` resolve to a mocked board user.
 
-        async def override_auth():
-            return mock_board_user
+        These endpoints moved from `deps.get_authenticated_user` to the unified
+        `authorize()` dependency (app/core/authorization.py). `authorize()` is a
+        plain factory, so overriding the old dependency has no effect and every
+        request 401s. We stub the three things it actually does: verify the
+        Firebase token, load the ORM user from PostgreSQL, and build the
+        AuthContext. The user object must be ORM-shaped (`deleted_at`,
+        `is_active`), not a `UserProfile`.
+        """
+        from app.core import authorization as authz
+        from app.repositories.user_repository import UserRepository
+
+        user = mock_board_orm_user
+        ctx = authz.AuthContext(
+            uid=user.firebase_uid,
+            user_id=user.id,
+            email=user.email,
+            name=user.name,
+            role=user.role,
+            institution_id=user.institution_id,
+            room_id="room_lh_03",
+            auth_status="active",
+        )
+
+        async def fake_verify(token):
+            return {"uid": user.firebase_uid, "email": user.email}
+
+        async def fake_build_ctx(_user, decoded):
+            return ctx
 
         import main as app_module
-        app_module.app.dependency_overrides[deps.get_authenticated_user] = override_auth
 
-        yield
+        # Mirror production module gating: the tenant owns every shipping
+        # module, so authorize()'s resolve step returns a full tenant.
+        from app.core.tenancy import context as tenancy_ctx
+        from app.core.tenancy.entitlements import Module
 
-        app_module.app.dependency_overrides.clear()
+        async def _full_tenant_resolve(_user, _decoded, **_kw):
+            ctx_inst = _user.institution_id if hasattr(_user, 'institution_id') else user.institution_id
+            return tenancy_ctx.TenantContext(
+                tenant_id=ctx_inst, user_id=_user.id, role=_user.role,
+                modules=frozenset(
+                    {
+                        Module.ATTENDANCE_CORE, Module.ADMIN_CONSOLE, Module.SMARTBOARD,
+                        Module.MEDIA_PUSH, Module.NOTIFICATIONS, Module.STUDENT_APP,
+                        Module.SYLLABUS, Module.LEAVES, Module.RESOURCES, Module.TRANSPORT,
+                    }
+                ),
+            )
+
+        patches = [
+            patch.object(authz, "_verify_firebase_token", fake_verify),
+            patch.object(authz, "_build_auth_context", fake_build_ctx),
+            patch.object(tenancy_ctx, "resolve_tenant_context", _full_tenant_resolve),
+            patch.object(
+                UserRepository, "get_user_by_firebase_uid",
+                AsyncMock(return_value=user),
+            ),
+            # `authorize()` backfills firebase_uid on first sight of a user; the
+            # test DB has no `users` table, so stub it out too.
+            patch.object(
+                UserRepository, "backfill_firebase_uid",
+                AsyncMock(return_value=None),
+            ),
+        ]
+        for p in patches:
+            p.start()
+        try:
+            yield app_module.app
+        finally:
+            for p in reversed(patches):
+                p.stop()
+            app_module.app.dependency_overrides.clear()
 
     def _get_client(self):
+        """TestClient carrying a bearer token.
+
+        `authorize()` guards routes with `Security(HTTPBearer())`, so a request
+        without an Authorization header is rejected with 401 before the auth
+        patches above ever run. Real boards always send the header, so the test
+        client does too; the token value is irrelevant because
+        `_verify_firebase_token` is patched.
+        """
         from fastapi.testclient import TestClient
         import main as app_module
-        return TestClient(app_module.app)
+        client = TestClient(app_module.app)
+        client.headers.update({"Authorization": "Bearer test-board-token"})
+        return client
 
     def test_submit_attendance_success(self, mock_board_user):
         """POST /api/v1/board/session/attendance/submit → 200 with counts."""
@@ -627,23 +739,85 @@ class TestSubmitAttendanceREST:
 class TestReconciliationEndpoint:
 
     @pytest.fixture(autouse=True)
-    def override_auth_and_routes(self, mock_board_user):
-        from app.api import deps
+    def override_auth_and_routes(self, mock_board_orm_user):
+        """See TestSubmitAttendanceREST.override_auth_and_routes for rationale."""
+        from app.core import authorization as authz
+        from app.repositories.user_repository import UserRepository
 
-        async def override_auth():
-            return mock_board_user
+        user = mock_board_orm_user
+        ctx = authz.AuthContext(
+            uid=user.firebase_uid,
+            user_id=user.id,
+            email=user.email,
+            name=user.name,
+            role=user.role,
+            institution_id=user.institution_id,
+            room_id="room_lh_03",
+            auth_status="active",
+        )
+
+        async def fake_verify(token):
+            return {"uid": user.firebase_uid, "email": user.email}
+
+        async def fake_build_ctx(_user, decoded):
+            return ctx
 
         import main as app_module
-        app_module.app.dependency_overrides[deps.get_authenticated_user] = override_auth
 
-        yield
+        # Mirror production module gating: the tenant owns every shipping
+        # module, so authorize()'s resolve step returns a full tenant.
+        from app.core.tenancy import context as tenancy_ctx
+        from app.core.tenancy.entitlements import Module
 
-        app_module.app.dependency_overrides.clear()
+        async def _full_tenant_resolve(_user, _decoded, **_kw):
+            ctx_inst = _user.institution_id if hasattr(_user, 'institution_id') else user.institution_id
+            return tenancy_ctx.TenantContext(
+                tenant_id=ctx_inst, user_id=_user.id, role=_user.role,
+                modules=frozenset(
+                    {
+                        Module.ATTENDANCE_CORE, Module.ADMIN_CONSOLE, Module.SMARTBOARD,
+                        Module.MEDIA_PUSH, Module.NOTIFICATIONS, Module.STUDENT_APP,
+                        Module.SYLLABUS, Module.LEAVES, Module.RESOURCES, Module.TRANSPORT,
+                    }
+                ),
+            )
+
+        patches = [
+            patch.object(authz, "_verify_firebase_token", fake_verify),
+            patch.object(authz, "_build_auth_context", fake_build_ctx),
+            patch.object(tenancy_ctx, "resolve_tenant_context", _full_tenant_resolve),
+            patch.object(
+                UserRepository, "get_user_by_firebase_uid",
+                AsyncMock(return_value=user),
+            ),
+            patch.object(
+                UserRepository, "backfill_firebase_uid",
+                AsyncMock(return_value=None),
+            ),
+        ]
+        for p in patches:
+            p.start()
+        try:
+            yield app_module.app
+        finally:
+            for p in reversed(patches):
+                p.stop()
+            app_module.app.dependency_overrides.clear()
 
     def _get_client(self):
+        """TestClient carrying a bearer token.
+
+        `authorize()` guards routes with `Security(HTTPBearer())`, so a request
+        without an Authorization header is rejected with 401 before the auth
+        patches above ever run. Real boards always send the header, so the test
+        client does too; the token value is irrelevant because
+        `_verify_firebase_token` is patched.
+        """
         from fastapi.testclient import TestClient
         import main as app_module
-        return TestClient(app_module.app)
+        client = TestClient(app_module.app)
+        client.headers.update({"Authorization": "Bearer test-board-token"})
+        return client
 
     def _make_record(self, student_id: str, status: str, confidence: float = 1.0):
         record = MagicMock()
@@ -1107,13 +1281,13 @@ async def test_ws_handle_attendance_save_draft_success():
         board_id="board_test",
         finalize=False,
     )
-    websocket.send_json.assert_called_once_with({
-        "type": "attendance_save_draft_ack",
-        "success": True,
-        "session_id": "session_test_123",
-        "present": 1,
-        "absent": 0,
-    })
+    websocket.send_json.assert_called_once()
+    _ack = websocket.send_json.call_args.args[0]
+    assert _ack["type"] == "attendance_save_draft_ack"
+    assert _ack["success"] is True
+    assert _ack["session_id"] == "session_test_123"
+    assert _ack["present"] == 1
+    assert _ack["absent"] == 0
 
 
 @pytest.mark.asyncio

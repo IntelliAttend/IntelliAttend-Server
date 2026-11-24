@@ -31,23 +31,59 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 2
+          # Full history is required to verify ancestry against school-dev.
+          fetch-depth: 0
 
       - name: Verify school-main push discipline
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
+          set -euo pipefail
+
           if [ "${{ github.event.forced }}" = "true" ]; then
             echo "::error::Force pushes to school-main are not allowed. Use a PR from school-dev."
             exit 1
           fi
-          MSG="$(git log -1 --pretty=%B "${{ github.sha }}")"
-          # Merge commits (2+ parents) are fine; squash-merges carry "(#N)" in the subject.
-          PARENTS=$(git rev-list --parents -n 1 "${{ github.sha }}" | wc -w | tr -d ' ')
-          if [ "$PARENTS" -gt 2 ] || [[ "$MSG" == *"(#"* ]]; then
-            echo "Push discipline OK (merge-style commit)."
-          else
-            echo "::error::Direct push to school-main rejected. Open a PR (feature → school-dev → school-main). For genuine emergencies, add (#hotfix) to the commit message."
-            exit 1
+
+          SHA="${{ github.sha }}"
+          MSG="$(git log -1 --pretty=%B "$SHA")"
+          SUBJECT="$(git log -1 --pretty=%s "$SHA")"
+
+          # Parent count via rev-list: 1 = normal commit, >1 = merge.
+          PARENT_COUNT=$(git rev-list --parents -n 1 "$SHA" | wc -w | tr -d ' ')
+          PARENT_COUNT=$((PARENT_COUNT - 1))
+
+          git fetch --quiet origin school-dev || true
+          BASE="origin/school-dev"
+
+          # ── Case 1: genuine merge commit ────────────────────────────────
+          # A promotion from school-dev. Verify the second parent really is a
+          # commit that exists on school-dev's history, rather than trusting
+          # the message. This is the part the old guard got wrong.
+          if [ "$PARENT_COUNT" -ge 2 ] && git rev-parse --verify --quiet "$BASE" >/dev/null; then
+            if git merge-base --is-ancestor "$BASE" "$SHA"; then
+              echo "Push discipline OK: merge containing school-dev ($BASE)."
+              exit 0
+            fi
+            echo "::warning::Merge commit does not contain $BASE; checking hotfix rule."
           fi
+
+          # ── Case 2: documented emergency hotfix ─────────────────────────
+          # Single-parent commit is only allowed with an explicit (#hotfix)
+          # marker, and the marker must be in the SUBJECT (not the body) so it
+          # cannot be smuggled into a long commit message.
+          if [ "$PARENT_COUNT" -eq 1 ] && [[ "$SUBJECT" == *"(#hotfix)"* ]]; then
+            echo "::notice::Hotfix path used. Remember to port this back into school-dev via PR."
+            exit 0
+          fi
+
+          # ── Anything else is a direct push ──────────────────────────────
+          echo "::error::Direct push to school-main rejected."
+          echo "::error::Commit: $SUBJECT"
+          echo "::error::Parents: $PARENT_COUNT (merge=$([ "$PARENT_COUNT" -ge 2 ] && echo yes || echo no))"
+          echo "::error::Open a PR: feature/* -> school-dev -> school-main."
+          echo "::error::Genuine emergency: put (#hotfix) in the commit subject, then port back to school-dev."
+          exit 1
 
   deploy:
     name: Deploy to Production

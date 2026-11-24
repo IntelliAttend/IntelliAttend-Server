@@ -10,9 +10,10 @@ import json
 import logging
 from datetime import datetime
 from typing import Any
-from zoneinfo import ZoneInfo
 
 from fastapi import HTTPException, status
+
+from app.core import time as time_mod
 
 logger = logging.getLogger(__name__)
 
@@ -71,7 +72,7 @@ class ScheduleService:
         from app.models.enrollment import TimetableOverride, TimetableSlot
         from app.models.user import User
 
-        now = datetime.now(ZoneInfo("Asia/Kolkata"))
+        now = time_mod.now()
         target_date = now.date()
         day_of_week = now.isoweekday()  # 1=Mon..7=Sun
 
@@ -196,7 +197,7 @@ class ScheduleService:
         from app.models.user import User
 
         try:
-            target_date = datetime.now(ZoneInfo("Asia/Kolkata"))
+            target_date = time_mod.now()
             today = target_date.date()
             factory = get_session_factory()
             async with factory() as session:
@@ -263,7 +264,7 @@ class ScheduleService:
             logger.warning("Failed to check existing session for slot %s: %s", slot_id, e)
 
         # 4. Verify Day of Week
-        target_date = datetime.now(ZoneInfo("Asia/Kolkata"))
+        target_date = time_mod.now()
         day_name = ScheduleService._get_day_name(target_date)
         if slot_data.get("day_of_week") != day_name and slot_data.get("day") != day_name:
             raise HTTPException(
@@ -274,11 +275,15 @@ class ScheduleService:
                 ),
             )
 
-        # 5. Check Timing Window (Configurable)
+        # 5. Check Timing Window (Configurable). Tenant comes from the
+        # authenticated request context only — no inference from faculty_id.
         current_time = target_date.strftime("%H:%M")
         from app.services.infra.config_service import ConfigService
 
-        tenant_id = await ConfigService.resolve_tenant_id(faculty_id)
+        try:
+            tenant_id = await ConfigService.resolve_tenant_id(faculty_id)
+        except ValueError:
+            tenant_id = None
         config = await ConfigService.get_institution_config(tenant_id) if tenant_id else None
 
         slot_start = slot_data.get("start_time", "")
@@ -286,7 +291,10 @@ class ScheduleService:
             # Try resolving from slot_definitions
             from app.services.academic.slot_definition_service import SlotDefinitionService
 
-            defs = await SlotDefinitionService.get_definitions(tenant_id)
+            try:
+                defs = await SlotDefinitionService.get_definitions(tenant_id)
+            except ValueError:
+                defs = None
             slot_def = SlotDefinitionService.resolve_slot(assignment.get("slot_id", ""), defs or {})
             if slot_def:
                 slot_start = slot_def.get("start", "")

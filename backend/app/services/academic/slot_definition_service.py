@@ -20,7 +20,26 @@ logger = logging.getLogger(__name__)
 REDIS_SLOT_DEF_KEY = "slot_definitions:{institution_id}"
 CACHE_TTL_SECONDS = 3600
 
-DEFAULT_INSTITUTION = "mrcet"
+DEFAULT_INSTITUTION: str | None = None  # deleted fallback — see _resolve_institution
+
+
+def _resolve_institution(institution_id: str | None) -> str:
+    """Tenant for this call: explicit param wins, else the request context.
+
+    The old `"mrcet"` default silently bound every write to one tenant
+    (MULTITENANCY.md hazard 4). No context + no param now raises.
+    """
+    if institution_id:
+        return institution_id
+    from app.core.tenancy.context import get_tenant_context
+
+    ctx = get_tenant_context()
+    if ctx is not None and ctx.tenant_id:
+        return ctx.tenant_id
+    raise ValueError(
+        "SlotDefinitionService requires an institution_id or an authenticated "
+        "request with a TenantContext — no default tenant exists."
+    )
 
 
 def _safe_json_dumps(data: Any) -> str:
@@ -58,7 +77,7 @@ class SlotDefinitionService:
         """
         from app.core.redis import redis_client
 
-        inst = institution_id or DEFAULT_INSTITUTION
+        inst = _resolve_institution(institution_id)
         cache_key = REDIS_SLOT_DEF_KEY.format(institution_id=inst)
 
         # Try Redis first
@@ -254,7 +273,7 @@ class SlotDefinitionService:
         """Force cache refresh on next read."""
         from app.core.redis import redis_client
 
-        inst = institution_id or DEFAULT_INSTITUTION
+        inst = _resolve_institution(institution_id)
         if redis_client:
             try:
                 await redis_client.delete(REDIS_SLOT_DEF_KEY.format(institution_id=inst))

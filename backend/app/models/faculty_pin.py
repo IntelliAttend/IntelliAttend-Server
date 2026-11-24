@@ -16,6 +16,10 @@ from app.models.base import Base
 class FacultyPin(Base):
     __tablename__ = "faculty_pins"
 
+    institution_id: Mapped[str] = mapped_column(
+        String(20), ForeignKey("institutions.id", ondelete="CASCADE"), nullable=True
+    )
+
     faculty_id: Mapped[str] = mapped_column(
         String(128), ForeignKey("users.id", ondelete="CASCADE"), primary_key=True
     )
@@ -23,9 +27,7 @@ class FacultyPin(Base):
     pin_salt: Mapped[str] = mapped_column(String(64), nullable=False)
     pin_lookup_hash: Mapped[str] = mapped_column(String(64), nullable=True, index=True)
     expires_at: Mapped[datetime] = mapped_column(nullable=False)
-    created_at: Mapped[datetime] = mapped_column(
-        nullable=False, default=lambda: datetime.now(UTC)
-    )
+    created_at: Mapped[datetime] = mapped_column(nullable=False, default=lambda: datetime.now(UTC))
     updated_at: Mapped[datetime] = mapped_column(
         nullable=False,
         default=lambda: datetime.now(UTC),

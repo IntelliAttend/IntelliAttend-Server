@@ -10,13 +10,13 @@ import json
 import logging
 from datetime import date, datetime, timedelta
 from typing import Any
-from zoneinfo import ZoneInfo
 
 from sqlalchemy import text
 
+from app.core import time as time_mod
+
 logger = logging.getLogger(__name__)
 
-IST = ZoneInfo("Asia/Kolkata")
 TODAY_KEY = "timetable:today:{date}"
 SECTION_KEY = "hydrate:student:{section_id}"
 WARM_LOCK = "lock:timetable:warm:{date}"
@@ -46,7 +46,7 @@ class TimetableCacheService:
             logger.warning("Redis unavailable, skipping timetable warming")
             return
 
-        today = datetime.now(IST).date()
+        today = time_mod.today()
         today_str = today.isoformat()
         today_key = TODAY_KEY.format(date=today_str)
 
@@ -161,7 +161,7 @@ class TimetableCacheService:
         if not redis:
             return None
 
-        today_str = datetime.now(IST).date().isoformat()
+        today_str = time_mod.today().isoformat()
         key = TODAY_KEY.format(date=today_str)
         data = await redis.get(key)
         if not data:
@@ -188,7 +188,7 @@ class TimetableCacheService:
             return result
 
         # Fall back to today cache
-        today_str = datetime.now(IST).date().isoformat()
+        today_str = time_mod.today().isoformat()
         key = TODAY_KEY.format(date=today_str)
         data = await redis.get(key)
         if not data:
@@ -207,7 +207,7 @@ class TimetableCacheService:
         if not redis:
             return
 
-        today_str = datetime.now(IST).date().isoformat()
+        today_str = time_mod.today().isoformat()
         await redis.delete(TODAY_KEY.format(date=today_str))
 
         # Also invalidate all section caches

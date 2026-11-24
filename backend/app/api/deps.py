@@ -51,15 +51,41 @@ async def get_authenticated_user(
                 detail={"message": "Invalid Firebase token: UID missing"},
             )
 
+        # Platform operators resolve from `platform_admins` (no school row).
+        if decoded.get("platform_admin"):
+            from app.core.tenancy.platform_auth import resolve_platform_admin
+
+            admin = await resolve_platform_admin(uid)
+            if admin is None:
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail={"error_code": "PLATFORM_REQUIRED"},
+                )
+            platform_profile = UserProfile(
+                id=admin.id,
+                user_id=admin.id,
+                name=admin.name,
+                email=admin.email,
+                role="super_admin",
+                auth_status=admin.status,
+                section_id=None,
+                institution_id=None,
+                department_id=None,
+            )
+            auth_cache[id_token] = platform_profile
+            request.state.user_id = uid
+            return platform_profile
+
         repo = UserRepository()
         user = await repo.get_user_by_firebase_uid(uid)
 
+        # One-time linking only: an account that has never been linked
+        # (firebase_uid NULL) may be found by the token's verified email.
+        # The tenant still comes from the row — never from the email domain.
         if not user and email:
-            user = await repo.get_user_by_email(email)
-
-        if not user and email and "@" in email.lower():
-            roll = email.split("@")[0].upper()
-            user = await repo.get_user_by_roll_number(roll)
+            candidate = await repo.get_user_by_email(email)
+            if candidate is not None and not getattr(candidate, "firebase_uid", None):
+                user = candidate
 
         if not user:
             raise HTTPException(
@@ -132,6 +158,32 @@ async def get_authenticated_user(
                     user_profile.room_id = bp.room_id
                     user_profile.classroom_id = bp.room_id
 
+        # Tenancy choke point: bind this request to the user's institution
+        # before returning. Mismatch / suspension fail closed (403).
+        from app.core.tenancy.context import resolve_tenant_context, set_tenant_context
+        from app.core.tenancy.errors import TenantMismatchError, TenantSuspendedError
+
+        try:
+            tenant_context = await resolve_tenant_context(user, decoded)
+        except TenantMismatchError:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail={
+                    "error_code": "TENANT_MISMATCH",
+                    "message": "Token tenant does not match the user record.",
+                },
+            ) from None
+        except TenantSuspendedError:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail={
+                    "error_code": "TENANT_SUSPENDED",
+                    "message": "This institution is suspended — access denied.",
+                },
+            ) from None
+        if tenant_context.tenant_id:
+            set_tenant_context(tenant_context)
+
         auth_cache[id_token] = user_profile
         request.state.user_id = email or uid
         return user_profile
@@ -172,6 +224,10 @@ async def get_active_user(
                 "Please complete registration.",
             },
         )
+    # Platform operators have no `users` row — their status was already
+    # validated in get_authenticated_user. Never look them up in `users`.
+    if current_user.role == "super_admin" and current_user.institution_id is None:
+        return current_user
     repo = UserRepository()
     user = await repo.get_by_id(current_user.id)
     if user is None or user.deleted_at is not None or not user.is_active:

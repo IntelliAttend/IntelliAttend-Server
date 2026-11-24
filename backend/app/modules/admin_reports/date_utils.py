@@ -1,18 +1,22 @@
 """
 Date utilities for admin reports.
 
-Converts user-selected local dates (e.g. IST) to UTC datetime ranges
-for accurate DB queries against naive-UTC timestamps.
+Converts user-selected local dates (institution timezone) to UTC datetime
+ranges for accurate DB queries against naive-UTC timestamps.
+
+The timezone comes from `app.core.time` — the tenant context's
+`institutions.timezone`, falling back to the platform default — so two
+tenants in different timezones get correct day boundaries.
 """
 
 from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
-from app.core.config import settings
+from app.core import time as time_mod
 
 
 def _get_tz() -> ZoneInfo:
-    return ZoneInfo(settings.TIMEZONE)
+    return time_mod.current_zone()
 
 
 def local_date_to_utc_range(d: date) -> tuple[datetime, datetime]:
