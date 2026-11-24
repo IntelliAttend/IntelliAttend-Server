@@ -40,9 +40,10 @@ def initialize_firebase():
     try:
         if not firebase_admin._apps:
             creds_path = _resolve_credentials_path()
-            project_id = settings.FIREBASE_PROJECT_ID or os.getenv(
-                "GOOGLE_CLOUD_PROJECT", "intelliattend-a2564"
-            )
+            # The project comes ONLY from configuration (validated in config.py).
+            # Never fall back to a production project — a missing value must
+            # fail loudly rather than silently attaching dev code to prod.
+            project_id = settings.FIREBASE_PROJECT_ID
 
             if creds_path:
                 logger.info("Using service account from: %s", creds_path)
@@ -50,13 +51,11 @@ def initialize_firebase():
                 firebase_admin.initialize_app(cred, {"projectId": project_id})
             else:
                 logger.warning("Service account file not found. Using Application Default.")
-                service_account_id = os.getenv(
-                    "FIREBASE_SERVICE_ACCOUNT",
-                    "firebase-adminsdk-fbsvc@intelliattend-a2564.iam.gserviceaccount.com",
-                )
-                firebase_admin.initialize_app(
-                    options={"serviceAccountId": service_account_id, "projectId": project_id}
-                )
+                options = {"projectId": project_id}
+                service_account_id = os.getenv("FIREBASE_SERVICE_ACCOUNT")
+                if service_account_id:
+                    options["serviceAccountId"] = service_account_id
+                firebase_admin.initialize_app(options=options)
 
             logger.info("Firebase Admin SDK initialized successfully (Auth only — no Firestore)")
     except Exception as e:
