@@ -12,7 +12,7 @@ services:
     environment:
       POSTGRES_USER: intelliattend
       POSTGRES_PASSWORD: intelliattend_local_dev
-      POSTGRES_DB: intelliattend_school
+      POSTGRES_DB: intelliattend_school_dev
     ports:
       - "5432:5432"
     volumes:
@@ -22,7 +22,7 @@ services:
       - intelliattend-local-net
     restart: unless-stopped
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U intelliattend -d intelliattend_school"]
+      test: ["CMD-SHELL", "pg_isready -U intelliattend -d intelliattend_school_dev"]
       interval: 10s
       timeout: 5s
       retries: 5
@@ -58,7 +58,7 @@ services:
     environment:
       - ENVIRONMENT=development
       - DEBUG=True
-      - DATABASE_URL=postgresql+asyncpg://intelliattend:intelliattend_local_dev@postgres:5432/intelliattend_school
+      - DATABASE_URL=postgresql+asyncpg://intelliattend:intelliattend_local_dev@postgres:5432/intelliattend_school_dev
       - REDIS_URL=redis://redis-cache:6379/0
       - GOOGLE_APPLICATION_CREDENTIALS=/app/serviceAccountKey.json
     volumes:
