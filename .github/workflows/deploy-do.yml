@@ -173,7 +173,7 @@ jobs:
           ssh $SSH_OPTS ${{ env.DO_USER }}@${{ env.DO_HOST }} "rm -rf /opt/intelliattend/backend/serviceAccountKey.json"
           echo "$SERVICE_ACCOUNT_KEY" | ssh $SSH_OPTS ${{ env.DO_USER }}@${{ env.DO_HOST }} "cat > /opt/intelliattend/backend/serviceAccountKey.json"
           # Verify it's a file and restrict access (Firebase admin credential)
-          ssh $SSH_OPTS ${{ env.DO_USER }}@${{ env.DO_HOST }} "chmod 600 /opt/intelliattend/backend/serviceAccountKey.json && ls -la /opt/intelliattend/backend/serviceAccountKey.json"
+          ssh $SSH_OPTS ${{ env.DO_USER }}@${{ env.DO_HOST }} "chown 1000:1000 /opt/intelliattend/backend/serviceAccountKey.json && chmod 600 /opt/intelliattend/backend/serviceAccountKey.json && ls -la /opt/intelliattend/backend/serviceAccountKey.json"
 
       - name: Write environment variables
         run: |
