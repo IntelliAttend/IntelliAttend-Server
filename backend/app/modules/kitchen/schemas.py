@@ -4,8 +4,45 @@ from decimal import Decimal
 from pydantic import BaseModel, ConfigDict, Field
 
 
+MEAL_TYPE_PATTERN = (
+    r"^(BREAKFAST|MORNING_SNACK|LUNCH|EVENING_SNACK|DINNER|SPECIAL_SNACK)$"
+)
+SNACK_SESSION_PATTERN = r"^(MORNING_SNACK|EVENING_SNACK|SPECIAL_SNACK)$"
+
+
 class KitchenPayload(BaseModel):
     model_config = ConfigDict(extra="ignore")
+
+
+class MealSessionIn(KitchenPayload):
+    code: str = Field(pattern=MEAL_TYPE_PATTERN)
+    label: str = Field(min_length=1, max_length=80)
+    sort_order: int = Field(0, ge=0)
+    is_snack: bool = False
+    allow_multiple_items: bool = False
+    is_active: bool = True
+
+
+class MealSessionUpdateIn(KitchenPayload):
+    label: str | None = Field(None, min_length=1, max_length=80)
+    sort_order: int | None = Field(None, ge=0)
+    is_snack: bool | None = None
+    allow_multiple_items: bool | None = None
+    is_active: bool | None = None
+
+
+class DayPlanIn(KitchenPayload):
+    plan_date: date
+    hostel_id: str | None = None
+    stock_location_id: str | None = None
+    sessions: list[str] = Field(default_factory=list)
+    expected_counts: dict[str, int] = Field(default_factory=dict)
+    apply_menus: bool = True
+    generate_requirements: bool = True
+
+
+class SnackReportIn(KitchenPayload):
+    pass
 
 
 class UnitIn(KitchenPayload):
@@ -78,8 +115,11 @@ class MemberIn(KitchenPayload):
     joined_on: date
     left_on: date | None = None
     breakfast_enabled: bool = True
+    morning_snack_enabled: bool = True
     lunch_enabled: bool = True
+    evening_snack_enabled: bool = True
     dinner_enabled: bool = True
+    special_snack_enabled: bool = True
     is_active: bool = True
     notes: str | None = None
 
@@ -87,7 +127,7 @@ class MemberIn(KitchenPayload):
 class MealCountIn(KitchenPayload):
     hostel_id: str | None = None
     count_date: date
-    meal_type: str = Field(pattern="^(BREAKFAST|LUNCH|DINNER)$")
+    meal_type: str = Field(pattern=MEAL_TYPE_PATTERN)
     expected_count: int = Field(ge=0)
     confirmed_count: int | None = Field(None, ge=0)
     status: str = Field("DRAFT", pattern="^(DRAFT|CONFIRMED)$")
@@ -102,8 +142,10 @@ class MealCountGenerateIn(KitchenPayload):
 class MenuIn(KitchenPayload):
     hostel_id: str | None = None
     name: str = Field(min_length=1, max_length=150)
-    day_of_week: int = Field(ge=0, le=6)
-    meal_type: str = Field(pattern="^(BREAKFAST|LUNCH|DINNER)$")
+    day_of_week: int = Field(0, ge=0, le=6)
+    meal_type: str = Field(pattern=MEAL_TYPE_PATTERN)
+    schedule_type: str = Field("WEEKLY", pattern="^(WEEKLY|DATED)$")
+    menu_date: date | None = None
     notes: str | None = Field(None, max_length=500)
     is_active: bool = True
 
@@ -125,6 +167,7 @@ class RecipeIn(KitchenPayload):
     code: str = Field(min_length=1, max_length=50)
     description: str | None = Field(None, max_length=500)
     category: str = Field("MAIN", max_length=30)
+    instructions: str | None = None
     base_servings: Decimal = Field(gt=0)
     is_active: bool = True
     effective_from: date | None = None
@@ -149,7 +192,7 @@ class MealPlanIn(KitchenPayload):
     hostel_id: str | None = None
     stock_location_id: str | None = None
     plan_date: date
-    meal_type: str = Field(pattern="^(BREAKFAST|LUNCH|DINNER)$")
+    meal_type: str = Field(pattern=MEAL_TYPE_PATTERN)
     expected_count: int | None = Field(None, ge=0)
     preparation_allowance_pct: Decimal = Field(Decimal("5"), ge=0, le=100)
     notes: str | None = Field(None, max_length=500)
@@ -169,6 +212,7 @@ class RecipeUpdateIn(KitchenPayload):
     code: str | None = Field(None, min_length=1, max_length=50)
     description: str | None = Field(None, max_length=500)
     category: str | None = Field(None, max_length=30)
+    instructions: str | None = None
     base_servings: Decimal | None = Field(None, gt=0)
     is_active: bool | None = None
 
@@ -235,6 +279,7 @@ class IssueItemIn(KitchenPayload):
 class IssueIn(KitchenPayload):
     hostel_id: str | None = None
     issue_date: date
+    meal_type: str | None = Field(None, pattern=MEAL_TYPE_PATTERN)
     from_location_id: str
     to_location_id: str
     notes: str | None = Field(None, max_length=500)
@@ -251,7 +296,7 @@ class ConsumptionItemIn(KitchenPayload):
 class ConsumptionIn(KitchenPayload):
     hostel_id: str | None = None
     consumption_date: date
-    meal_type: str = Field(pattern="^(BREAKFAST|LUNCH|DINNER)$")
+    meal_type: str = Field(pattern=MEAL_TYPE_PATTERN)
     stock_location_id: str | None = None
     notes: str | None = Field(None, max_length=500)
     items: list[ConsumptionItemIn] = Field(min_length=1)
@@ -267,7 +312,7 @@ class WastageItemIn(KitchenPayload):
 class WastageIn(KitchenPayload):
     hostel_id: str | None = None
     wastage_date: date
-    meal_type: str = Field(pattern="^(BREAKFAST|LUNCH|DINNER)$")
+    meal_type: str = Field(pattern=MEAL_TYPE_PATTERN)
     stock_location_id: str | None = None
     consumption_id: str | None = None
     reason: str = Field("PREPARATION", pattern="^(PREPARATION|SPOILAGE|LEFTOVER|DAMAGED|OTHER)$")

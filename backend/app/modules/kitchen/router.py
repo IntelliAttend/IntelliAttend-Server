@@ -21,6 +21,8 @@ _ERROR_STATUS: dict[str, int] = {
     "LOCATION_SCOPE_DENIED": status.HTTP_403_FORBIDDEN,
     "HOSTEL_REQUIRED": status.HTTP_422_UNPROCESSABLE_ENTITY,
     "LOCATION_REQUIRED": status.HTTP_422_UNPROCESSABLE_ENTITY,
+    "MEAL_SESSION_NOT_FOUND": status.HTTP_404_NOT_FOUND,
+    "INVALID_DATE_RANGE": status.HTTP_422_UNPROCESSABLE_ENTITY,
     "EXPECTED_COUNT_REQUIRED": status.HTTP_422_UNPROCESSABLE_ENTITY,
     "PLAN_HAS_NO_ITEMS": status.HTTP_422_UNPROCESSABLE_ENTITY,
     "MENU_EMPTY": status.HTTP_422_UNPROCESSABLE_ENTITY,
@@ -424,6 +426,38 @@ async def delete_member(
     return {"success": True}
 
 
+@router.get("/meal-sessions")
+async def list_meal_sessions(
+    access: ContextualAccess = Depends(require_capability(Capability.KITCHEN_VIEW)),
+):
+    return await KitchenService.list_meal_sessions(_tenant(access))
+
+
+@router.post("/meal-sessions", status_code=status.HTTP_201_CREATED)
+async def configure_meal_session(
+    body: schemas.MealSessionIn,
+    access: ContextualAccess = Depends(require_capability(Capability.KITCHEN_INGREDIENT_MANAGE)),
+):
+    try:
+        return await KitchenService.create_meal_session(_tenant(access), body.model_dump())
+    except ValueError as exc:
+        _fail(exc)
+
+
+@router.put("/meal-sessions/{session_id}")
+async def update_meal_session(
+    session_id: str,
+    body: schemas.MealSessionUpdateIn,
+    access: ContextualAccess = Depends(require_capability(Capability.KITCHEN_INGREDIENT_MANAGE)),
+):
+    try:
+        return await KitchenService.update_meal_session(
+            _tenant(access), session_id, body.model_dump(exclude_none=True)
+        )
+    except ValueError as exc:
+        _fail(exc)
+
+
 @router.get("/meal-counts")
 async def list_meal_counts(
     date_from: date | None = None,
@@ -636,6 +670,23 @@ async def publish_recipe_version(
 
 
 # ── Meal plans, requirements and shortages ────────────────────────────────
+
+
+@router.post("/meal-plans/generate-day")
+async def generate_day_plans(
+    body: schemas.DayPlanIn,
+    access: ContextualAccess = Depends(require_capability(Capability.KITCHEN_PLAN_MANAGE)),
+):
+    try:
+        return await KitchenService.plan_day(
+            _tenant(access),
+            access.hostel_id,
+            access.stock_location_id,
+            access.user_id,
+            body.model_dump(),
+        )
+    except ValueError as exc:
+        _fail(exc)
 
 
 @router.get("/meal-plans")
@@ -1086,6 +1137,29 @@ async def shortage_report_route(
     return await KitchenService.shortage_report(
         _tenant(access), access.hostel_id, date_from, date_to
     )
+
+
+@router.get("/reports/snacks")
+async def snack_report(
+    date_from: date = Query(...),
+    date_to: date = Query(...),
+    granularity: str = Query("daily", pattern="^(daily|weekly|monthly)$"),
+    session: str | None = None,
+    snack_item: str | None = None,
+    access: ContextualAccess = Depends(require_capability(Capability.KITCHEN_REPORT_VIEW)),
+):
+    try:
+        return await KitchenService.snack_report(
+            _tenant(access),
+            access.hostel_id,
+            date_from,
+            date_to,
+            granularity,
+            session,
+            snack_item,
+        )
+    except ValueError as exc:
+        _fail(exc)
 
 
 @router.get("/audit-events")

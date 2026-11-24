@@ -52,7 +52,7 @@ cd IntelliAttend-Server/backend
 ../.venv/bin/alembic upgrade head
 ```
 
-Expected head: `0058_kitchen_inventory`.
+Expected head: `0059_snacks_management` (adds configurable meal sessions and snacks).
 
 ## 3. Frontend configuration
 
@@ -141,7 +141,27 @@ Open **http://127.0.0.1:5173**. If you really need `http://127.0.0.1`, put a
 reverse proxy on port 80 forwarding to the Vite port and keep
 `http://127.0.0.1` in `CORS_ORIGINS`.
 
-## 6. Verification checklist
+## 6. Snacks management
+
+Snacks are additional meal sessions in the same kitchen domain: `BREAKFAST`,
+`MORNING_SNACK`, `LUNCH`, `EVENING_SNACK`, `DINNER`, and `SPECIAL_SNACK`.
+
+- `GET /api/v1/kitchen/meal-sessions` lists the configurable catalogue.
+- `PUT /api/v1/kitchen/meal-sessions/{id}` renames, reorders, enables or
+  disables a session. `POST /meal-sessions` configures a session by code.
+- `POST /api/v1/kitchen/meal-plans/generate-day` plans every active session
+  for one date/hostel, applies dated menus first, then weekly templates, and
+  generates ingredient requirements in one transaction.
+- `GET /api/v1/kitchen/reports/snacks?date_from=...&date_to=...` supports
+  `granularity=daily|weekly|monthly`, `session`, and `snack_item` filters.
+
+Snack menus use the existing `menus` and `menu_items` tables with
+`schedule_type=DATED` for date-specific menus. Snack recipes use the existing
+`recipes` and `recipe_versions` tables with `category=SNACK`. Snack ingredients,
+requirements, shortages, issues, consumption, wastage and purchase planning all
+use the existing kitchen stock engine — no separate snack inventory exists.
+
+## 7. Verification checklist
 
 - `curl http://127.0.0.1:8000/health` → `200`
 - `curl -i -X POST http://127.0.0.1:8000/api/v1/auth/status ...` with an

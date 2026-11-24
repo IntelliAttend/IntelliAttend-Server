@@ -34,6 +34,9 @@ from app.models.kitchen import (
     KitchenStockLedger,
     KitchenWastage,
     KitchenWastageItem,
+    MEAL_TYPES,
+    SNACK_MEAL_TYPES,
+    MealSession,
     MealPlan,
     MealPlanItem,
     MealPlanRequirement,
@@ -49,7 +52,15 @@ from app.models.kitchen import (
 )
 from app.models.user import User
 
-MEALS = ("BREAKFAST", "LUNCH", "DINNER")
+MEALS = MEAL_TYPES
+DEFAULT_SESSIONS: tuple[tuple[str, str, int, bool, bool], ...] = (
+    ("BREAKFAST", "Breakfast", 1, False, False),
+    ("MORNING_SNACK", "Morning Snacks", 2, True, True),
+    ("LUNCH", "Lunch", 3, False, False),
+    ("EVENING_SNACK", "Evening Snacks", 4, True, True),
+    ("DINNER", "Dinner", 5, False, False),
+    ("SPECIAL_SNACK", "Special Snacks", 6, True, True),
+)
 ZERO = Decimal("0")
 
 
@@ -98,11 +109,66 @@ def _scope_location(scope: str | None, requested: str | None) -> str | None:
 
 
 def _meal_count(member: HostelMember, meal: str) -> bool:
-    if meal == "BREAKFAST":
-        return member.breakfast_enabled
-    if meal == "LUNCH":
-        return member.lunch_enabled
-    return member.dinner_enabled
+    flags = {
+        "BREAKFAST": member.breakfast_enabled,
+        "MORNING_SNACK": member.morning_snack_enabled,
+        "LUNCH": member.lunch_enabled,
+        "EVENING_SNACK": member.evening_snack_enabled,
+        "DINNER": member.dinner_enabled,
+        "SPECIAL_SNACK": member.special_snack_enabled,
+    }
+    # Unknown codes must not silently inherit another meal's eligibility.
+    return bool(flags.get(meal, False))
+
+
+def _session_dict(row: MealSession) -> dict:
+    return {
+        "id": row.id,
+        "code": row.code,
+        "label": row.label,
+        "sort_order": row.sort_order,
+        "is_snack": row.is_snack,
+        "allow_multiple_items": row.allow_multiple_items,
+        "is_active": row.is_active,
+    }
+
+
+async def _ensure_default_sessions(session, tenant_id: str) -> None:
+    """Make the configurable catalogue self-healing for newly created tenants."""
+    existing = set(
+        (
+            await session.execute(
+                select(MealSession.code).where(MealSession.institution_id == tenant_id)
+            )
+        ).scalars().all()
+    )
+    for code, label, order, is_snack, multiple in DEFAULT_SESSIONS:
+        if code not in existing:
+            session.add(
+                MealSession(
+                    id=_new_id(),
+                    institution_id=tenant_id,
+                    code=code,
+                    label=label,
+                    sort_order=order,
+                    is_snack=is_snack,
+                    allow_multiple_items=multiple,
+                    is_active=True,
+                )
+            )
+    await session.flush()
+
+
+async def _active_session_codes(session, tenant_id: str) -> list[str]:
+    await _ensure_default_sessions(session, tenant_id)
+    rows = (
+        await session.execute(
+            select(MealSession)
+            .where(MealSession.institution_id == tenant_id, MealSession.is_active.is_(True))
+            .order_by(MealSession.sort_order)
+        )
+    ).scalars().all()
+    return [row.code for row in rows]
 
 
 async def _audit(
@@ -253,8 +319,11 @@ def _member_dict(row: HostelMember, hostel: Hostel | None = None, room: HostelRo
         "joined_on": row.joined_on.isoformat(),
         "left_on": row.left_on.isoformat() if row.left_on else None,
         "breakfast_enabled": row.breakfast_enabled,
+        "morning_snack_enabled": row.morning_snack_enabled,
         "lunch_enabled": row.lunch_enabled,
+        "evening_snack_enabled": row.evening_snack_enabled,
         "dinner_enabled": row.dinner_enabled,
+        "special_snack_enabled": row.special_snack_enabled,
         "is_active": row.is_active,
         "notes": row.notes,
     }
@@ -280,6 +349,8 @@ def _menu_dict(row: Menu, items: list[dict] | None = None) -> dict:
         "name": row.name,
         "day_of_week": row.day_of_week,
         "meal_type": row.meal_type,
+        "schedule_type": row.schedule_type,
+        "menu_date": row.menu_date.isoformat() if row.menu_date else None,
         "notes": row.notes,
         "is_active": row.is_active,
         "items": items or [],
@@ -305,6 +376,7 @@ def _recipe_dict(row: Recipe, version: RecipeVersion | None = None, ingredients:
         "code": row.code,
         "description": row.description,
         "category": row.category,
+        "instructions": row.instructions,
         "base_servings": _f(row.base_servings),
         "is_active": row.is_active,
         "current_version": _version_dict(version) if version else None,
@@ -722,6 +794,67 @@ async def _add(
 
 
 class KitchenService:
+    # ── Configurable meal/session catalogue ────────────────────────────────
+
+    @staticmethod
+    async def list_meal_sessions(tenant_id: str) -> list[dict]:
+        factory = get_session_factory()
+        async with factory() as session:
+            await _ensure_default_sessions(session, tenant_id)
+            await session.commit()
+            rows = (
+                await session.execute(
+                    select(MealSession)
+                    .where(MealSession.institution_id == tenant_id)
+                    .order_by(MealSession.sort_order, MealSession.code)
+                )
+            ).scalars().all()
+            return [_session_dict(row) for row in rows]
+
+    @staticmethod
+    async def create_meal_session(tenant_id: str, data: dict) -> dict:
+        """Configure an existing built-in session; arbitrary codes are rejected by schema/DB."""
+        factory = get_session_factory()
+        async with factory() as session:
+            await _ensure_default_sessions(session, tenant_id)
+            row = (
+                await session.execute(
+                    select(MealSession).where(
+                        MealSession.institution_id == tenant_id,
+                        MealSession.code == data["code"],
+                    )
+                )
+            ).scalar_one_or_none()
+            if row is None:
+                raise ValueError("MEAL_SESSION_NOT_FOUND")
+            for key in ("label", "sort_order", "is_snack", "allow_multiple_items", "is_active"):
+                if key in data and data[key] is not None:
+                    setattr(row, key, data[key])
+            row.updated_at = _now()
+            await session.commit()
+            return _session_dict(row)
+
+    @staticmethod
+    async def update_meal_session(tenant_id: str, session_id: str, data: dict) -> dict:
+        factory = get_session_factory()
+        async with factory() as session:
+            row = (
+                await session.execute(
+                    select(MealSession).where(
+                        MealSession.id == session_id,
+                        MealSession.institution_id == tenant_id,
+                    )
+                )
+            ).scalar_one_or_none()
+            if row is None:
+                raise ValueError("MEAL_SESSION_NOT_FOUND")
+            for key, value in data.items():
+                if value is not None:
+                    setattr(row, key, value)
+            row.updated_at = _now()
+            await session.commit()
+            return _session_dict(row)
+
     # ── Locations and masters ───────────────────────────────────────────────
 
     @staticmethod
@@ -1362,7 +1495,7 @@ class KitchenService:
                 )
             ).scalars().all()
             result: list[dict] = []
-            for meal in MEALS:
+            for meal in await _active_session_codes(session, tenant_id):
                 expected = sum(1 for member in members if _meal_count(member, meal))
                 row = (
                     await session.execute(
@@ -2178,23 +2311,42 @@ class KitchenService:
             _scope_hostel(scope_hostel_id, plan.hostel_id)
             if plan.status != "DRAFT":
                 raise ValueError("PLAN_LOCKED")
-            # Menu day_of_week uses the UI convention Sunday=0 .. Saturday=6;
-            # Python's weekday() is Monday=0, so shift it before lookup.
-            day_of_week = (plan.plan_date.weekday() + 1) % 7
+            # A dated menu overrides the weekly template for that day. This
+            # lets snack menus be scheduled independently, including history.
             menu = (
                 await session.execute(
                     select(Menu)
                     .where(
                         Menu.institution_id == tenant_id,
                         Menu.is_active.is_(True),
-                        Menu.day_of_week == day_of_week,
                         Menu.meal_type == plan.meal_type,
+                        Menu.schedule_type == "DATED",
+                        Menu.menu_date == plan.plan_date,
                         or_(Menu.hostel_id == plan.hostel_id, Menu.hostel_id.is_(None)),
                     )
                     .order_by(Menu.hostel_id.is_(None))
                     .limit(1)
                 )
             ).scalar_one_or_none()
+            if menu is None:
+                # Menu day_of_week uses the UI convention Sunday=0 .. Saturday=6;
+                # Python's weekday() is Monday=0, so shift it before lookup.
+                day_of_week = (plan.plan_date.weekday() + 1) % 7
+                menu = (
+                    await session.execute(
+                        select(Menu)
+                        .where(
+                            Menu.institution_id == tenant_id,
+                            Menu.is_active.is_(True),
+                            Menu.schedule_type == "WEEKLY",
+                            Menu.day_of_week == day_of_week,
+                            Menu.meal_type == plan.meal_type,
+                            or_(Menu.hostel_id == plan.hostel_id, Menu.hostel_id.is_(None)),
+                        )
+                        .order_by(Menu.hostel_id.is_(None))
+                        .limit(1)
+                    )
+                ).scalar_one_or_none()
             if menu is None:
                 raise ValueError("MENU_NOT_FOUND")
             items = (
@@ -2998,6 +3150,7 @@ class KitchenService:
             "id": issue.id,
             "hostel_id": issue.hostel_id,
             "issue_date": issue.issue_date.isoformat(),
+            "meal_type": issue.meal_type,
             "from_location_id": issue.from_location_id,
             "to_location_id": issue.to_location_id,
             "status": issue.status,
@@ -3064,6 +3217,7 @@ class KitchenService:
                 institution_id=tenant_id,
                 hostel_id=hostel_id,
                 issue_date=data["issue_date"],
+                meal_type=data.get("meal_type"),
                 from_location_id=from_location,
                 to_location_id=data["to_location_id"],
                 status="DRAFT",
@@ -3521,6 +3675,277 @@ class KitchenService:
             await session.commit()
             return await KitchenService._wastage_dict(session, tenant_id, row)
 
+    # ── Whole-day snack planning and reports ───────────────────────────────
+
+    @staticmethod
+    async def plan_day(
+        tenant_id: str,
+        scope_hostel_id: str | None,
+        scope_location_id: str | None,
+        actor_id: str | None,
+        data: dict,
+    ) -> dict:
+        """Create/update plans for every requested session on one date."""
+        factory = get_session_factory()
+        hostel_id = _scope_hostel(scope_hostel_id, data.get("hostel_id"))
+        if not hostel_id:
+            raise ValueError("HOSTEL_REQUIRED")
+
+        async with factory() as session:
+            await _get_hostel(session, tenant_id, hostel_id)
+            active = await _active_session_codes(session, tenant_id)
+            await session.commit()
+            requested = [code for code in data.get("sessions", []) if code]
+            sessions = requested or active
+            unknown = [code for code in sessions if code not in active]
+            if unknown:
+                raise ValueError("MEAL_SESSION_NOT_FOUND")
+        await session.close()
+
+        expected_counts: dict[str, int] = data.get("expected_counts", {})
+        for code, value in expected_counts.items():
+            if value is None:
+                continue
+            await KitchenService.upsert_meal_count(
+                tenant_id,
+                scope_hostel_id,
+                {
+                    "hostel_id": hostel_id,
+                    "count_date": data["plan_date"],
+                    "meal_type": code,
+                    "expected_count": int(value),
+                    "status": "DRAFT",
+                    "notes": "Set from daily kitchen planning",
+                },
+            )
+
+        existing = await KitchenService.list_meal_plans(
+            tenant_id, scope_hostel_id, data["plan_date"], data["plan_date"], hostel_id, scope_location_id
+        )
+        by_meal = {row["meal_type"]: row for row in existing}
+        results: list[dict] = []
+        for code in sessions:
+            plan = by_meal.get(code)
+            if plan is None:
+                plan = await KitchenService.create_meal_plan(
+                    tenant_id,
+                    scope_hostel_id,
+                    scope_location_id,
+                    actor_id,
+                    {
+                        "hostel_id": hostel_id,
+                        "stock_location_id": data.get("stock_location_id"),
+                        "plan_date": data["plan_date"],
+                        "meal_type": code,
+                        "expected_count": expected_counts.get(code),
+                    },
+                )
+            elif code in expected_counts and plan["status"] == "DRAFT":
+                plan = await KitchenService.update_meal_plan(
+                    tenant_id, scope_hostel_id, actor_id, plan["id"],
+                    {"expected_count": int(expected_counts[code])},
+                )
+
+            if data.get("apply_menus", True) and plan["status"] == "DRAFT" and not plan.get("items"):
+                try:
+                    plan = await KitchenService.apply_menu_to_plan(
+                        tenant_id, scope_hostel_id, actor_id, plan["id"]
+                    )
+                except ValueError as exc:
+                    if str(exc) not in ("MENU_NOT_FOUND", "MENU_EMPTY"):
+                        raise
+            if data.get("generate_requirements", True) and plan["status"] == "DRAFT":
+                try:
+                    await KitchenService.generate_requirements(
+                        tenant_id, scope_hostel_id, actor_id, plan["id"]
+                    )
+                except ValueError as exc:
+                    if str(exc) not in ("PLAN_HAS_NO_ITEMS", "EXPECTED_COUNT_REQUIRED"):
+                        raise
+            results.append(await KitchenService.get_meal_plan(tenant_id, plan["id"]))
+        return {
+            "plan_date": data["plan_date"].isoformat(),
+            "hostel_id": hostel_id,
+            "plans": results,
+        }
+
+    @staticmethod
+    def _report_period(value: date, granularity: str) -> str:
+        if granularity == "weekly":
+            iso = value.isocalendar()
+            return f"{iso.year}-W{iso.week:02d}"
+        if granularity == "monthly":
+            return value.strftime("%Y-%m")
+        return value.isoformat()
+
+    @staticmethod
+    async def snack_report(
+        tenant_id: str,
+        scope_hostel_id: str | None,
+        date_from: date,
+        date_to: date,
+        granularity: str = "daily",
+        session: str | None = None,
+        snack_item: str | None = None,
+    ) -> list[dict]:
+        """Snack requirements, consumption, wastage and cost from real records."""
+        if date_from > date_to:
+            raise ValueError("INVALID_DATE_RANGE")
+        factory = get_session_factory()
+        buckets: dict[tuple, dict] = {}
+
+        def bucket(period: str, code: str, item: str, ingredient_id: str, ingredient_name: str, unit_code: str) -> dict:
+            key = (period, code, item, ingredient_id)
+            return buckets.setdefault(
+                key,
+                {
+                    "period": period,
+                    "meal_type": code,
+                    "snack_item": item,
+                    "ingredient_id": ingredient_id,
+                    "ingredient_name": ingredient_name,
+                    "unit_code": unit_code,
+                    "expected_count": 0,
+                    "confirmed_count": 0,
+                    "required_qty": 0.0,
+                    "shortage_qty": 0.0,
+                    "consumed_qty": 0.0,
+                    "wastage_qty": 0.0,
+                    "estimated_cost": 0.0,
+                    "plan_status": "DRAFT",
+                },
+            )
+
+        async with factory() as session_db:
+            plan_stmt = (
+                select(MealPlan)
+                .where(
+                    MealPlan.institution_id == tenant_id,
+                    MealPlan.meal_type.in_(SNACK_MEAL_TYPES),
+                    MealPlan.plan_date >= date_from,
+                    MealPlan.plan_date <= date_to,
+                )
+            )
+            if scope_hostel_id:
+                plan_stmt = plan_stmt.where(MealPlan.hostel_id == scope_hostel_id)
+            plans = (await session_db.execute(plan_stmt)).scalars().all()
+
+            for plan in plans:
+                period = KitchenService._report_period(plan.plan_date, granularity)
+                items = await KitchenService._plan_items(session_db, tenant_id, plan.id)
+                requirements = await KitchenService._plan_requirements(session_db, tenant_id, plan.id)
+                count = (
+                    await session_db.execute(
+                        select(DailyMealCount).where(
+                            DailyMealCount.institution_id == tenant_id,
+                            DailyMealCount.hostel_id == plan.hostel_id,
+                            DailyMealCount.count_date == plan.plan_date,
+                            DailyMealCount.meal_type == plan.meal_type,
+                        )
+                    )
+                ).scalar_one_or_none()
+                counts = {
+                    "expected": count.confirmed_count if count and count.confirmed_count is not None else (count.expected_count if count else plan.expected_count),
+                    "confirmed": count.confirmed_count if count else None,
+                }
+                for item in items:
+                    item_name = item.get("recipe_name") or "Snack"
+                    if session and session != plan.meal_type:
+                        continue
+                    if snack_item and snack_item.lower() not in item_name.lower():
+                        continue
+                    # Every snack row carries the session headcount so the
+                    # expected-versus-actual report is meaningful per snack.
+                    for requirement in requirements:
+                        calculation = requirement.get("calculation") or {}
+                        sources = [
+                            source for source in calculation.get("sources", [])
+                            if source.get("recipe_id") == item.get("recipe_id")
+                        ]
+                        if not sources:
+                            continue
+                        total_servings = sum(float(s.get("servings") or 0) for s in sources)
+                        weight = float(sources[0].get("servings") or 0) / total_servings if total_servings else 1.0
+                        row = bucket(
+                            period, plan.meal_type, item_name,
+                            requirement["ingredient_id"],
+                            requirement.get("ingredient_name") or requirement["ingredient_id"],
+                            requirement.get("unit_code") or "",
+                        )
+                        row["expected_count"] = int(counts["expected"] or 0)
+                        row["confirmed_count"] = int(counts["confirmed"] or 0)
+                        row["required_qty"] += float(requirement["required_qty"]) * weight
+                        row["shortage_qty"] += float(requirement["shortage_qty"]) * weight
+                        row["plan_status"] = plan.status
+
+            # Consumption and wastage are session-level documents. Attribute
+            # them to snack items by each item's planned serving weight.
+            for model, item_model, item_fk, date_field, target in (
+                (
+                    KitchenConsumption,
+                    KitchenConsumptionItem,
+                    KitchenConsumptionItem.kitchen_consumption_id,
+                    KitchenConsumption.consumption_date,
+                    "consumed_qty",
+                ),
+                (
+                    KitchenWastage,
+                    KitchenWastageItem,
+                    KitchenWastageItem.kitchen_wastage_id,
+                    KitchenWastage.wastage_date,
+                    "wastage_qty",
+                ),
+            ):
+                stmt = (
+                    select(model, item_model, Ingredient, Unit)
+                    .join(item_model, item_fk == model.id)
+                    .join(Ingredient, Ingredient.id == item_model.ingredient_id)
+                    .join(Unit, Unit.id == item_model.unit_id)
+                    .where(
+                        model.institution_id == tenant_id,
+                        model.meal_type.in_(SNACK_MEAL_TYPES),
+                        model.status == "POSTED",
+                        date_field >= date_from,
+                        date_field <= date_to,
+                    )
+                )
+                if scope_hostel_id:
+                    stmt = stmt.where(model.hostel_id == scope_hostel_id)
+                rows = (await session_db.execute(stmt)).all()
+                for document, line, ingredient, unit in rows:
+                    if session and session != document.meal_type:
+                        continue
+                    doc_date = document.consumption_date if model is KitchenConsumption else document.wastage_date
+                    period = KitchenService._report_period(doc_date, granularity)
+                    matching = [
+                        (key, value) for key, value in buckets.items()
+                        if key[0] == period and key[1] == document.meal_type and key[3] == line.ingredient_id
+                    ]
+                    if not matching:
+                        matching = [((period, document.meal_type, "Unplanned snack", line.ingredient_id), None)]
+                    weight = 1.0 / len(matching)
+                    for key, _ in matching:
+                        row = bucket(
+                            key[0], key[1], key[2], line.ingredient_id, ingredient.name, unit.code
+                        )
+                        row[target] += float(line.quantity) * weight
+
+            cost_rows = await session_db.execute(
+                select(Ingredient.id, Ingredient.standard_cost).where(
+                    Ingredient.institution_id == tenant_id
+                )
+            )
+            costs = {row[0]: float(row[1] or 0) for row in cost_rows.all()}
+
+        for row in buckets.values():
+            row["estimated_cost"] = round(row["required_qty"] * costs.get(row["ingredient_id"], 0.0), 4)
+            for key in ("required_qty", "shortage_qty", "consumed_qty", "wastage_qty"):
+                row[key] = round(row[key], 4)
+        return sorted(
+            buckets.values(),
+            key=lambda row: (row["period"], row["meal_type"], row["snack_item"], row["ingredient_name"]),
+        )
+
     # ── Dashboard and reports ───────────────────────────────────────────────
 
     @staticmethod
@@ -3618,6 +4043,107 @@ class KitchenService:
                 )
             wasted_today = (await session.execute(wastage_stmt)).scalar_one()
 
+            # Snack-specific dashboard data. All of it comes from the same
+            # counts, plans, requirements and consumption documents as meals.
+            tomorrow = today + timedelta(days=1)
+            snack_sessions: list[dict] = []
+            for code in await _active_session_codes(session, tenant_id):
+                if code not in SNACK_MEAL_TYPES:
+                    continue
+                count_row = next((row for row in counts if row.meal_type == code), None)
+                plan_row = (
+                    await session.execute(
+                        select(MealPlan).where(
+                            MealPlan.institution_id == tenant_id,
+                            MealPlan.plan_date == today,
+                            MealPlan.meal_type == code,
+                            *([MealPlan.hostel_id == scope_hostel_id] if scope_hostel_id else []),
+                        )
+                    )
+                ).scalar_one_or_none()
+                snack_sessions.append({
+                    "meal_type": code,
+                    "expected_count": count_row.expected_count if count_row else (plan_row.expected_count if plan_row else 0),
+                    "confirmed_count": (
+                        count_row.confirmed_count
+                        if count_row and count_row.confirmed_count is not None
+                        else (plan_row.expected_count if plan_row else 0)
+                    ),
+                    "plan_status": plan_row.status if plan_row else None,
+                })
+
+            async def _snack_menu(for_date: date) -> list[dict]:
+                stmt = (
+                    select(MealPlan, MealPlanItem, Recipe)
+                    .join(MealPlanItem, MealPlanItem.meal_plan_id == MealPlan.id)
+                    .join(Recipe, Recipe.id == MealPlanItem.recipe_id)
+                    .where(
+                        MealPlan.institution_id == tenant_id,
+                        MealPlan.plan_date == for_date,
+                        MealPlan.meal_type.in_(SNACK_MEAL_TYPES),
+                    )
+                )
+                if scope_hostel_id:
+                    stmt = stmt.where(MealPlan.hostel_id == scope_hostel_id)
+                rows = (await session.execute(stmt.order_by(MealPlan.meal_type, MealPlanItem.display_order))).all()
+                return [
+                    {
+                        "meal_type": plan.meal_type,
+                        "recipe_id": recipe.id,
+                        "snack_item": recipe.name,
+                        "servings_override": _f(item.servings_override) if item.servings_override else None,
+                    }
+                    for plan, item, recipe in rows
+                ]
+
+            req_stmt = (
+                select(MealPlanRequirement, Ingredient, Unit, MealPlan)
+                .join(Ingredient, Ingredient.id == MealPlanRequirement.ingredient_id)
+                .join(Unit, Unit.id == MealPlanRequirement.unit_id)
+                .join(MealPlan, MealPlan.id == MealPlanRequirement.meal_plan_id)
+                .where(
+                    MealPlanRequirement.institution_id == tenant_id,
+                    MealPlan.plan_date == today,
+                    MealPlan.meal_type.in_(SNACK_MEAL_TYPES),
+                )
+            )
+            if scope_hostel_id:
+                req_stmt = req_stmt.where(MealPlan.hostel_id == scope_hostel_id)
+            req_rows = (await session.execute(req_stmt)).all()
+            snack_requirements = [
+                {
+                    "meal_type": plan.meal_type,
+                    "ingredient_id": ingredient.id,
+                    "ingredient_name": ingredient.name,
+                    "unit_code": unit.code,
+                    "required_qty": _f(requirement.required_qty),
+                    "available_qty": _f(requirement.available_qty),
+                    "shortage_qty": _f(requirement.shortage_qty),
+                }
+                for requirement, ingredient, unit, plan in req_rows
+            ]
+
+            snack_consumption_stmt = select(
+                func.coalesce(func.sum(KitchenConsumptionItem.quantity), 0)
+            ).join(
+                KitchenConsumption,
+                KitchenConsumption.id == KitchenConsumptionItem.kitchen_consumption_id,
+            ).where(
+                KitchenConsumption.institution_id == tenant_id,
+                KitchenConsumption.consumption_date == today,
+                KitchenConsumption.meal_type.in_(SNACK_MEAL_TYPES),
+                KitchenConsumption.status == "POSTED",
+            )
+            if scope_hostel_id:
+                snack_consumption_stmt = snack_consumption_stmt.where(
+                    KitchenConsumption.hostel_id == scope_hostel_id
+                )
+            if scope_location_id:
+                snack_consumption_stmt = snack_consumption_stmt.where(
+                    KitchenConsumption.stock_location_id == scope_location_id
+                )
+            snack_consumed = (await session.execute(snack_consumption_stmt)).scalar_one()
+
             return {
                 "active_members": active_members,
                 "meal_counts_today": [_count_dict(row) for row in counts],
@@ -3627,6 +4153,11 @@ class KitchenService:
                 "shortage_lines": shortages,
                 "consumed_today_qty": _f(consumed_today),
                 "wasted_today_qty": _f(wasted_today),
+                "snack_sessions": snack_sessions,
+                "todays_snack_menu": await _snack_menu(today),
+                "tomorrows_snack_menu": await _snack_menu(tomorrow),
+                "snack_requirements": snack_requirements,
+                "snack_consumption_today_qty": _f(snack_consumed),
             }
 
     @staticmethod

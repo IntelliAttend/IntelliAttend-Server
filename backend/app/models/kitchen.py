@@ -45,8 +45,55 @@ def _new_id() -> str:
     return str(uuid.uuid4())
 
 
-MEAL_TYPES = ("BREAKFAST", "LUNCH", "DINNER")
-MEAL_TYPE_CHECK = "meal_type IN ('BREAKFAST', 'LUNCH', 'DINNER')"
+MEAL_TYPES = (
+    "BREAKFAST",
+    "MORNING_SNACK",
+    "LUNCH",
+    "EVENING_SNACK",
+    "DINNER",
+    "SPECIAL_SNACK",
+)
+SNACK_MEAL_TYPES = ("MORNING_SNACK", "EVENING_SNACK", "SPECIAL_SNACK")
+MEAL_TYPE_CHECK = (
+    "meal_type IN ('BREAKFAST', 'MORNING_SNACK', 'LUNCH', 'EVENING_SNACK', "
+    "'DINNER', 'SPECIAL_SNACK')"
+)
+
+
+class MealSession(Base):
+    """Tenant-configurable meal/session catalogue.
+
+    Codes are stable identifiers used by historical rows; labels, ordering and
+    active flags are administrator-configurable. Snack sessions allow several
+    snack items in one session and are planned independently from main meals.
+    """
+
+    __tablename__ = "meal_sessions"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_new_id)
+    institution_id: Mapped[str] = mapped_column(
+        String(20), ForeignKey("institutions.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    code: Mapped[str] = mapped_column(String(20), nullable=False)
+    label: Mapped[str] = mapped_column(String(80), nullable=False)
+    sort_order: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    is_snack: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    allow_multiple_items: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=_utcnow)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=_utcnow, onupdate=_utcnow
+    )
+
+    __table_args__ = (
+        UniqueConstraint("institution_id", "code", name="uq_meal_sessions_scope_code"),
+        CheckConstraint(
+            "code IN ('BREAKFAST', 'MORNING_SNACK', 'LUNCH', 'EVENING_SNACK', "
+            "'DINNER', 'SPECIAL_SNACK')",
+            name="ck_meal_sessions_code",
+        ),
+        CheckConstraint("sort_order >= 0", name="ck_meal_sessions_sort_order"),
+    )
 
 
 class IngredientCategory(Base):
@@ -169,8 +216,11 @@ class HostelMember(Base):
     joined_on: Mapped[date] = mapped_column(Date, nullable=False)
     left_on: Mapped[date | None] = mapped_column(Date, nullable=True)
     breakfast_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    morning_snack_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     lunch_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    evening_snack_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     dinner_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    special_snack_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     notes: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=_utcnow)
@@ -244,6 +294,8 @@ class Menu(Base):
     name: Mapped[str] = mapped_column(String(150), nullable=False)
     day_of_week: Mapped[int] = mapped_column(Integer, nullable=False)
     meal_type: Mapped[str] = mapped_column(String(20), nullable=False)
+    schedule_type: Mapped[str] = mapped_column(String(10), nullable=False, default="WEEKLY")
+    menu_date: Mapped[date | None] = mapped_column(Date, nullable=True, index=True)
     notes: Mapped[str | None] = mapped_column(String(500), nullable=True)
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=_utcnow)
@@ -254,6 +306,7 @@ class Menu(Base):
     __table_args__ = (
         CheckConstraint("day_of_week >= 0 AND day_of_week <= 6", name="ck_menus_day_of_week"),
         CheckConstraint(MEAL_TYPE_CHECK, name="ck_menus_meal_type"),
+        CheckConstraint("schedule_type IN ('WEEKLY', 'DATED')", name="ck_menus_schedule_type"),
     )
 
 
@@ -289,6 +342,7 @@ class Recipe(Base):
     code: Mapped[str] = mapped_column(String(50), nullable=False)
     description: Mapped[str | None] = mapped_column(String(500), nullable=True)
     category: Mapped[str] = mapped_column(String(30), nullable=False, default="MAIN")
+    instructions: Mapped[str | None] = mapped_column(Text, nullable=True)
     base_servings: Mapped[Decimal] = mapped_column(Numeric(12, 4), nullable=False)
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=_utcnow)
@@ -714,6 +768,7 @@ class KitchenIssue(Base):
         String(36), ForeignKey("hostels.id", ondelete="SET NULL"), nullable=True, index=True
     )
     issue_date: Mapped[date] = mapped_column(Date, nullable=False, index=True)
+    meal_type: Mapped[str | None] = mapped_column(String(20), nullable=True, index=True)
     from_location_id: Mapped[str] = mapped_column(
         String(36), ForeignKey("stock_locations.id", ondelete="RESTRICT"), nullable=False
     )
@@ -733,6 +788,10 @@ class KitchenIssue(Base):
     __table_args__ = (
         CheckConstraint("status IN ('DRAFT', 'POSTED')", name="ck_kitchen_issues_status"),
         CheckConstraint("from_location_id <> to_location_id", name="ck_kitchen_issues_locations"),
+        CheckConstraint(
+            "meal_type IS NULL OR " + MEAL_TYPE_CHECK,
+            name="ck_kitchen_issues_meal_type",
+        ),
     )
 
 

@@ -29,6 +29,7 @@ from app.models.hostel import (
 )
 from app.models.institution import Institution
 from app.models.inventory import StockLocation, Supplier, Unit, UnitConversion
+from app.models.kitchen import HostelMember
 from app.models.user import User
 from app.modules.kitchen.service import KitchenService
 
@@ -53,6 +54,7 @@ _TABLES = (
     "ingredients",
     "ingredient_unit_conversions",
     "hostel_members",
+    "meal_sessions",
     "daily_meal_counts",
     "menus",
     "menu_items",
@@ -160,7 +162,7 @@ async def kitchen_db(monkeypatch):
     await engine.dispose()
 
 
-async def _plan(kitchen_db, *, expected=100, allowance=10, plan_date=TODAY):
+async def _plan(kitchen_db, *, expected=100, allowance=10, plan_date=TODAY, meal_type="LUNCH"):
     return await KitchenService.create_meal_plan(
         TENANT,
         None,
@@ -169,7 +171,7 @@ async def _plan(kitchen_db, *, expected=100, allowance=10, plan_date=TODAY):
         {
             "hostel_id": "h1",
             "plan_date": plan_date,
-            "meal_type": "LUNCH",
+            "meal_type": meal_type,
             "expected_count": expected,
             "preparation_allowance_pct": allowance,
             "stock_location_id": "kitchen",
@@ -431,3 +433,242 @@ async def test_scope_and_tenant_isolation_fail_closed(kitchen_db) -> None:
     assert await KitchenService.list_recipes(OTHER) == []
     assert await KitchenService.list_stock(OTHER, None) == []
     assert await KitchenService.list_stock_ledger(OTHER, None) == []
+
+
+async def test_snack_sessions_are_configurable_and_counts_are_independent(kitchen_db) -> None:
+    sessions = await KitchenService.list_meal_sessions(TENANT)
+    assert [row["code"] for row in sessions] == list(
+        ("BREAKFAST", "MORNING_SNACK", "LUNCH", "EVENING_SNACK", "DINNER", "SPECIAL_SNACK")
+    )
+    assert [row["code"] for row in sessions if row["is_snack"]] == list(
+        ("MORNING_SNACK", "EVENING_SNACK", "SPECIAL_SNACK")
+    )
+
+    special = next(row for row in sessions if row["code"] == "SPECIAL_SNACK")
+    await KitchenService.update_meal_session(
+        TENANT, special["id"], {"label": " Festive Snacks ", "is_active": False}
+    )
+    sessions = await KitchenService.list_meal_sessions(TENANT)
+    updated = next(row for row in sessions if row["code"] == "SPECIAL_SNACK")
+    assert updated["label"] == " Festive Snacks "
+    assert updated["is_active"] is False
+
+    factory = kitchen_db["factory"]
+    async with factory() as session:
+        session.add(
+            HostelMember(
+                id="m1", institution_id=TENANT, hostel_id="h1", full_name="Test Member",
+                member_code="M1", joined_on=TODAY, breakfast_enabled=True,
+                morning_snack_enabled=False, lunch_enabled=True,
+                evening_snack_enabled=True, dinner_enabled=True,
+                special_snack_enabled=False,
+            )
+        )
+        await session.commit()
+
+    counts = await KitchenService.generate_meal_counts(
+        TENANT, None, {"hostel_id": "h1", "count_date": TODAY}
+    )
+    by_meal = {row["meal_type"]: row["expected_count"] for row in counts}
+    assert "SPECIAL_SNACK" not in by_meal  # disabled session is excluded
+    assert by_meal["BREAKFAST"] == 1
+    assert by_meal["MORNING_SNACK"] == 0
+    assert by_meal["LUNCH"] == 1
+    assert by_meal["EVENING_SNACK"] == 1
+    assert by_meal["DINNER"] == 1
+
+    await KitchenService.update_meal_session(TENANT, special["id"], {"is_active": True})
+
+
+async def test_snack_requirements_scale_and_combine_with_meals(kitchen_db) -> None:
+    snack_plan = await _plan(
+        kitchen_db, expected=150, allowance=0, meal_type="MORNING_SNACK"
+    )
+    snack_requirements = await KitchenService.generate_requirements(
+        TENANT, None, "admin@a", snack_plan["id"]
+    )
+    snack_oil = next(row for row in snack_requirements if row["ingredient_name"] == "Cooking Oil")
+    # (2 kg / 100) * 150 + (0.5 kg / 50) * 150 = 4.5 kg
+    assert snack_oil["required_qty"] == pytest.approx(4.5)
+    assert len(snack_oil["calculation"]["sources"]) == 2
+
+    lunch_plan = await _plan(kitchen_db)
+    await KitchenService.generate_requirements(TENANT, None, "admin@a", lunch_plan["id"])
+    lunch_oil = await _requirement(kitchen_db, lunch_plan["id"], "OIL")
+    assert lunch_oil["required_qty"] == pytest.approx(3.3)
+
+    shortages = await KitchenService.shortage_report(TENANT, None, TODAY, TODAY)
+    oil_rows = [row for row in shortages if row["ingredient_name"] == "Cooking Oil"]
+    assert sum(row["required_qty"] for row in oil_rows) == pytest.approx(7.8)
+    assert sum(row["shortage_qty"] for row in oil_rows) == pytest.approx(7.8)
+
+
+async def test_plan_day_uses_dated_snack_menu_and_creates_all_sessions(kitchen_db) -> None:
+    menu = await KitchenService.create_menu(
+        TENANT,
+        None,
+        {
+            "name": "Banana and milk",
+            "meal_type": "MORNING_SNACK",
+            "schedule_type": "DATED",
+            "menu_date": TODAY,
+            "day_of_week": 0,
+        },
+    )
+    await KitchenService.add_menu_item(
+        TENANT, None, menu["id"], {"recipe_id": kitchen_db["recipes"]["a"]["id"], "display_order": 1}
+    )
+    await KitchenService.add_menu_item(
+        TENANT, None, menu["id"], {"recipe_id": kitchen_db["recipes"]["b"]["id"], "display_order": 2}
+    )
+
+    result = await KitchenService.plan_day(
+        TENANT,
+        None,
+        None,
+        "admin@a",
+        {
+            "plan_date": TODAY,
+            "hostel_id": "h1",
+            "expected_counts": {
+                "BREAKFAST": 100,
+                "MORNING_SNACK": 80,
+                "LUNCH": 100,
+                "EVENING_SNACK": 95,
+                "DINNER": 90,
+                "SPECIAL_SNACK": 20,
+            },
+        },
+    )
+    assert {plan["meal_type"] for plan in result["plans"]} == set(
+        ("BREAKFAST", "MORNING_SNACK", "LUNCH", "EVENING_SNACK", "DINNER", "SPECIAL_SNACK")
+    )
+    morning = next(plan for plan in result["plans"] if plan["meal_type"] == "MORNING_SNACK")
+    assert len(morning["items"]) == 2
+    assert morning["expected_count"] == 80
+    assert morning["requirements"]
+
+
+async def test_snack_shortages_feed_purchase_plan_and_filtered_report(kitchen_db) -> None:
+    menu = await KitchenService.create_menu(
+        TENANT,
+        None,
+        {
+            "name": "Evening snack",
+            "meal_type": "EVENING_SNACK",
+            "schedule_type": "DATED",
+            "menu_date": TODAY,
+            "day_of_week": 0,
+        },
+    )
+    await KitchenService.add_menu_item(
+        TENANT, None, menu["id"], {"recipe_id": kitchen_db["recipes"]["a"]["id"], "display_order": 1}
+    )
+    plan = await KitchenService.plan_day(
+        TENANT,
+        None,
+        None,
+        "admin@a",
+        {
+            "plan_date": TODAY,
+            "hostel_id": "h1",
+            "sessions": ["EVENING_SNACK"],
+            "expected_counts": {"EVENING_SNACK": 100},
+        },
+    )
+    evening = plan["plans"][0]
+    assert evening["meal_type"] == "EVENING_SNACK"
+    oil = next(row for row in evening["requirements"] if row["ingredient_name"] == "Cooking Oil")
+    assert oil["shortage_qty"] == pytest.approx(2.1)  # 2 kg + 5% default allowance
+
+    purchase = await KitchenService.create_purchase_plan_from_shortages(
+        TENANT,
+        None,
+        "admin@a",
+        {"plan_date": TODAY, "hostel_id": "h1"},
+    )
+    plans = await KitchenService.list_purchase_plans(TENANT, None)
+    created_plan = next(row for row in plans if row["id"] == purchase["id"])
+    purchase_oil = next(
+        item for item in created_plan["items"]
+        if item["ingredient_id"] == kitchen_db["ingredients"]["OIL"]["id"]
+    )
+    assert purchase_oil["requested_qty"] == pytest.approx(2.1)
+
+    report = await KitchenService.snack_report(
+        TENANT, None, TODAY, TODAY,
+        granularity="weekly", session="EVENING_SNACK", snack_item="Rice",
+    )
+    assert report
+    assert all(row["meal_type"] == "EVENING_SNACK" for row in report)
+    assert all("Rice" in row["snack_item"] for row in report)
+
+
+async def test_snack_stock_consumption_wastage_dashboard_and_report(kitchen_db) -> None:
+    receipt = await _receipt(kitchen_db, "RICE", 20, location="store", number="PR-SNACK")
+    await KitchenService.approve_receipt(TENANT, None, "admin@a", receipt["id"])
+
+    issue = await KitchenService.create_issue(
+        TENANT,
+        None,
+        None,
+        "admin@a",
+        {
+            "hostel_id": "h1",
+            "issue_date": TODAY,
+            "meal_type": "MORNING_SNACK",
+            "from_location_id": "store",
+            "to_location_id": "kitchen",
+            "items": [
+                {"ingredient_id": kitchen_db["ingredients"]["RICE"]["id"], "unit_id": "kg", "quantity": 5},
+            ],
+        },
+    )
+    assert issue["meal_type"] == "MORNING_SNACK"
+    await KitchenService.post_issue(TENANT, None, "admin@a", issue["id"])
+
+    consumption = await KitchenService.create_consumption(
+        TENANT,
+        None,
+        None,
+        "admin@a",
+        {
+            "hostel_id": "h1",
+            "consumption_date": TODAY,
+            "meal_type": "EVENING_SNACK",
+            "stock_location_id": "kitchen",
+            "items": [
+                {"ingredient_id": kitchen_db["ingredients"]["RICE"]["id"], "unit_id": "kg", "quantity": 2},
+            ],
+        },
+    )
+    await KitchenService.post_consumption(TENANT, None, "admin@a", consumption["id"])
+    wastage = await KitchenService.create_wastage(
+        TENANT,
+        None,
+        None,
+        "admin@a",
+        {
+            "hostel_id": "h1",
+            "wastage_date": TODAY,
+            "meal_type": "EVENING_SNACK",
+            "stock_location_id": "kitchen",
+            "reason": "LEFTOVER",
+            "items": [
+                {"ingredient_id": kitchen_db["ingredients"]["RICE"]["id"], "unit_id": "kg", "quantity": 1},
+            ],
+        },
+    )
+    await KitchenService.post_wastage(TENANT, None, "admin@a", wastage["id"])
+    assert await _stock(kitchen_db, "kitchen", "RICE") == 2  # 20 - 5 issue out + 5 in - 2 - 1
+
+    dashboard = await KitchenService.dashboard(TENANT, None, None)
+    assert {row["meal_type"] for row in dashboard["snack_sessions"]} == set(
+        ("MORNING_SNACK", "EVENING_SNACK", "SPECIAL_SNACK")
+    )
+    assert dashboard["snack_consumption_today_qty"] == pytest.approx(2)
+
+    report = await KitchenService.snack_report(TENANT, None, TODAY, TODAY)
+    assert report
+    assert any(row["meal_type"] == "EVENING_SNACK" and row["consumed_qty"] > 0 for row in report)
+    assert any(row["meal_type"] == "EVENING_SNACK" and row["wastage_qty"] > 0 for row in report)
