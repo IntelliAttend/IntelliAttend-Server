@@ -44,6 +44,7 @@ A Firebase **service-account private key** was committed in this repository's hi
 - Added: `04a96beb`, removed from the tree: `89cea8c2` (2026-06-11)
 - Project: `intelliattend-a2564`
 - Key id: `7f2846438cb144735e1e266d0cb4d626697f2548`
+- Status: **disabled**; the exposed admin key `0692e0bc...` was also revoked in 2026-11. Production now uses `intelliattend-3745-prod`.
 
 The file is gone from `HEAD` and is gitignored, **but it remains in git history**.
 Anyone with repository access — now or in the future — can recover it.
