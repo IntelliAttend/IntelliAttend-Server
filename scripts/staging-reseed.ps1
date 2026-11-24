@@ -1,14 +1,12 @@
 <#
 .SYNOPSIS
-  DESTROYS and rebuilds the local staging stack from the production snapshot.
+  DESTROYS and rebuilds the local staging stack from an EMPTY database.
 
 .DESCRIPTION
   docker compose down -v (removes staging volumes) then up --build.
-  First boot of an empty volume auto-restores backup/intelliattend_school.dump
-  via scripts/staging-init-restore.sh (docker-entrypoint-initdb.d),
-  then scripts/staging-migrate.ps1 applies alembic migrations (the dump
-  is stamped at 0029; code head is 0042).
-  Waits for the API health endpoint and prints a row summary.
+  The fresh volume starts empty — no production data is ever copied to staging.
+  scripts/staging-migrate.ps1 applies alembic migrations to head, then seed
+  only synthetic data. Waits for the API health endpoint and prints a summary.
 
 .EXAMPLE
   scripts\staging-reseed.ps1          # prompts for confirmation
@@ -35,7 +33,7 @@ function Invoke-Compose {
     if ($LASTEXITCODE -ne 0) { throw "docker compose $($ComposeArgs -join ' ') failed (exit $LASTEXITCODE)" }
 }
 
-Write-Host "RESEED: staging DB is destroyed and re-created from backup/intelliattend_school.dump" -ForegroundColor Yellow
+Write-Host "RESEED: staging DB is destroyed and re-created EMPTY (no production data)" -ForegroundColor Yellow
 if (-not $Force) {
     $answer = Read-Host "Type RESEED to continue"
     if ($answer -ne 'RESEED') { Write-Host "Aborted."; exit 1 }
