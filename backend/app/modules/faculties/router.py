@@ -1,7 +1,10 @@
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 
 from app.core.authorization import AuthContext, authorize
+from app.core.database import get_session_factory
+from app.core.tenancy.context import get_required_tenant
 from app.core.tenancy.quotas import gated_quota
+from app.core.tenancy.scoped import scoped_resources
 from app.modules.faculties import schemas
 from app.modules.faculties.service import FacultyService
 
@@ -10,15 +13,30 @@ router = APIRouter(prefix="/v2/admin/faculties", tags=["Admin: Faculties"])
 
 @router.get("", response_model=list[schemas.FacultyResponse])
 async def list_faculties(
+    request: Request,
     limit: int = Query(100, ge=1, le=500),
     offset: int = Query(0, ge=0),
     department: str | None = Query(None),
     ctx: AuthContext = Depends(authorize()),
 ):
+    # Step 4b: row-level scope. Without X-Org-Unit the existing behaviour is
+    # unchanged; with it, only resources inside that subtree are returned.
+    resource_ids: set[str] | None = None
+    unit = request.headers.get("x-org-unit")
+    tctx = get_required_tenant()
+    if unit and tctx is not None and tctx.tenant_id:
+        factory = get_session_factory()
+        async with factory() as session:
+            unrestricted, resources = await scoped_resources(
+                session, tctx.tenant_id, ctx.user_id, unit
+            )
+        if not unrestricted:
+            resource_ids = resources
     return await FacultyService.list_faculties(
         limit=limit,
         offset=offset,
         department=department,
+        resource_ids=resource_ids,
     )
 
 

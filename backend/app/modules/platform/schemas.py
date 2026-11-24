@@ -124,6 +124,11 @@ class SetCapabilityTemplateRequest(BaseModel):
     template: str
 
 
+class LinkOrgUnitResourceRequest(BaseModel):
+    resource_type: str
+    resource_id: str
+
+
 class SavePlanRequest(BaseModel):
     code: str
     name: str

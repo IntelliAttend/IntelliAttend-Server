@@ -9,6 +9,7 @@ from app.modules.platform.schemas import (
     AssignOrgBundleRequest,
     CloseSupportRequest,
     CreateInstitutionRequest,
+    LinkOrgUnitResourceRequest,
     OpenSupportRequest,
     SavePlanRequest,
     SaveRoleBundleRequest,
@@ -312,6 +313,19 @@ async def save_bundle(institution_id: str, body: SaveRoleBundleRequest, ctx: Aut
         return await service.upsert_role_bundle(
             session, institution_id=institution_id, code=body.code, name=body.name,
             capabilities=body.capabilities, actor_id=actor_id, actor_email=actor_email,
+        )
+
+
+@router.post("/api/v1/platform/institutions/{institution_id}/org-structure/units/{unit_id}/resource")
+async def link_org_resource(institution_id: str, unit_id: str, body: LinkOrgUnitResourceRequest, ctx: AuthContext = Depends(authorize())):
+    service.require_super_admin(ctx)
+    actor_id, actor_email = _actor(ctx)
+    factory = get_session_factory()
+    async with factory() as session:
+        return await service.link_org_unit_resource(
+            session, institution_id=institution_id, unit_id=unit_id,
+            resource_type=body.resource_type, resource_id=body.resource_id,
+            actor_id=actor_id, actor_email=actor_email,
         )
 
 

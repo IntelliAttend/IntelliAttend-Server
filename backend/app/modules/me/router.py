@@ -299,6 +299,41 @@ async def my_context(ctx: AuthContext = Depends(authorize())):
     }
 
 
+@router.get("/api/v1/me/org-units")
+async def my_org_units(ctx: AuthContext = Depends(authorize())):
+    """Tree nodes this person can operate in. Empty when no tree is configured."""
+    from app.core.database import get_session_factory
+    from app.models.org_structure import OrgAssignment, OrgUnit
+
+    factory = get_session_factory()
+    async with factory() as session:
+        units = (
+            await session.execute(
+                select(OrgUnit).where(OrgUnit.institution_id == ctx.institution_id)
+            )
+        ).scalars().all()
+        bound = set(
+            (
+                await session.execute(
+                    select(OrgAssignment.org_unit_id).where(
+                        OrgAssignment.institution_id == ctx.institution_id,
+                        OrgAssignment.user_id == ctx.user_id,
+                    )
+                )
+            ).scalars().all()
+        )
+    return {
+        "units": [
+            {
+                "id": u.id, "code": u.code, "name": u.name,
+                "kind": u.kind, "parent_id": u.parent_id,
+                "bound": u.id in bound,
+            }
+            for u in units
+        ],
+    }
+
+
 @router.get("/api/v1/me/scoped-context")
 async def my_scoped_context(org_unit: str, ctx: AuthContext = Depends(authorize())):
     """Effective authority and data scope at one organizational node.

@@ -1198,6 +1198,7 @@ async def get_org_structure(session: Any, *, institution_id: str) -> dict[str, A
             {
                 "id": u.id, "code": u.code, "name": u.name,
                 "kind": u.kind, "parent_id": u.parent_id,
+                "resource_type": u.resource_type, "resource_id": u.resource_id,
             }
             for u in units
         ],
@@ -1337,6 +1338,31 @@ async def upsert_role_bundle(
         "id": row.id, "code": code, "name": name,
         "capabilities": sorted(set(capabilities)),
     }
+
+
+@platform_level
+async def link_org_unit_resource(
+    session: Any, *, institution_id: str, unit_id: str,
+    resource_type: str, resource_id: str,
+    actor_id: str, actor_email: str | None,
+) -> dict[str, Any]:
+    """Bind a tree node to a real department/section/team for row-level scope."""
+    from app.models.org_structure import OrgUnit
+
+    unit = await session.get(OrgUnit, unit_id)
+    if unit is None or unit.institution_id != institution_id:
+        raise HTTPException(status_code=404, detail={"error_code": "NOT_FOUND"})
+    if unit.kind == "root":
+        raise HTTPException(status_code=409, detail={"error_code": "ROOT_UNIT_IMMUTABLE"})
+    unit.resource_type = resource_type
+    unit.resource_id = resource_id
+    await record_audit(
+        session, actor_id=actor_id, actor_email=actor_email,
+        institution_id=institution_id, action="ORG_UNIT_RESOURCE_LINKED",
+        detail={"org_unit_id": unit_id, "resource_type": resource_type, "resource_id": resource_id},
+    )
+    await session.commit()
+    return {"org_unit_id": unit_id, "resource_type": resource_type, "resource_id": resource_id}
 
 
 @platform_level

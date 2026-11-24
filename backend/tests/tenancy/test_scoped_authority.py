@@ -283,6 +283,38 @@ async def test_org_unit_delete_refuses_when_children_exist(db_session):
     assert out["deleted"] is True
 
 
+async def test_resource_scope_follows_the_active_node(db_session):
+    from app.core.tenancy.scoped import scoped_resources
+    from app.models.org_structure import OrgUnit
+
+    inst = await _institution(db_session, "inst-resource")
+    root = await _unit(db_session, inst, "root")
+    cs = await _unit(db_session, inst, "cs", root)
+    commerce = await _unit(db_session, inst, "commerce", root)
+    cs_row = await db_session.get(OrgUnit, cs)
+    commerce_row = await db_session.get(OrgUnit, commerce)
+    cs_row.resource_type = "department"
+    cs_row.resource_id = "dept-cs"
+    commerce_row.resource_type = "department"
+    commerce_row.resource_id = "dept-commerce"
+
+    user = await _user(db_session, inst)
+    bundle = await _bundle(db_session, inst, "hod", ["faculty.view"])
+    await _assign(db_session, inst, user, cs, bundle)
+    await db_session.flush()
+
+    unrestricted, resources = await scoped_resources(db_session, inst, user, cs)
+    assert unrestricted is False
+    assert resources == {"dept-cs"}
+    assert "dept-commerce" not in resources
+
+    # A root binding makes the whole institution visible.
+    await _assign(db_session, inst, user, root, bundle)
+    await db_session.flush()
+    unrestricted, _ = await scoped_resources(db_session, inst, user, commerce)
+    assert unrestricted is True
+
+
 async def test_plan_definitions_are_editable(db_session):
     from app.modules.platform.service import list_plans, save_plan
 

@@ -22,6 +22,7 @@ class FacultyService:
         limit: int = 100,
         offset: int = 0,
         department: str | None = None,
+        resource_ids: set[str] | None = None,
     ) -> list[dict]:
         factory = get_session_factory()
         async with factory() as session:
@@ -46,6 +47,8 @@ class FacultyService:
             )
             if department:
                 stmt = stmt.where(Department.name == department)
+            if resource_ids:
+                stmt = stmt.where(FacultyProfile.department_id.in_(resource_ids))
 
             result = await session.execute(stmt)
             rows = result.all()

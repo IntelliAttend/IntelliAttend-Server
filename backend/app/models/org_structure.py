@@ -36,6 +36,10 @@ class OrgUnit(Base):
     code: Mapped[str] = mapped_column(String(60), nullable=False)
     name: Mapped[str] = mapped_column(String(160), nullable=False)
     kind: Mapped[str] = mapped_column(String(30), nullable=False, default="unit")
+    # Optional link to a real business resource (department, section, team).
+    # When linked, scoped queries filter rows to this node's subtree.
+    resource_type: Mapped[str | None] = mapped_column(String(30), nullable=True)
+    resource_id: Mapped[str | None] = mapped_column(String(60), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=lambda: datetime.now(UTC)
     )

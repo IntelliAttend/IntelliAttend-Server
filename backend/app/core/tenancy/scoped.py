@@ -198,10 +198,67 @@ async def can_grant(
     )
 
 
+async def scoped_resources(
+    session: AsyncSession, institution_id: str, user_id: str, unit_id: str
+) -> tuple[bool, set[str]]:
+    """Data scope of an active organizational node.
+
+    Returns (unrestricted, resource_ids). A root binding means the whole
+    institution is visible. Otherwise only business resources linked to the
+    node's subtree are visible. An empty resource set means no links have been
+    configured yet, which fails open — never silently hide a tenant's data.
+    """
+    from sqlalchemy import func
+
+    from app.models.org_structure import OrgAssignment, OrgUnit
+
+    chain = await unit_chain(session, institution_id, unit_id)
+    if not chain:
+        return False, set()
+
+    root_id = chain[-1]
+    root_binding = (
+        await session.execute(
+            select(func.count())
+            .select_from(OrgAssignment)
+            .where(
+                OrgAssignment.institution_id == institution_id,
+                OrgAssignment.user_id == user_id,
+                OrgAssignment.org_unit_id == root_id,
+            )
+        )
+    ).scalar_one()
+    if root_binding:
+        return True, set()
+
+    units = await subtree(session, institution_id, unit_id)
+    if not units:
+        return False, set()
+    rows = (
+        await session.execute(
+            select(OrgUnit.resource_id).where(
+                OrgUnit.institution_id == institution_id,
+                OrgUnit.id.in_(units),
+                OrgUnit.resource_id.is_not(None),
+            )
+        )
+    ).scalars().all()
+    return False, {str(r) for r in rows}
+
+
+def scope_column(query: Any, column: Any, resource_ids: set[str], unrestricted: bool = False) -> Any:
+    """Filter a query to visible resources. No configured links = no filter."""
+    if unrestricted or not resource_ids:
+        return query
+    return query.where(column.in_(resource_ids))
+
+
 __all__ = [
     "unit_chain",
     "subtree",
     "effective_capabilities",
     "scoped_can",
+    "scoped_resources",
+    "scope_column",
     "can_grant",
 ]
