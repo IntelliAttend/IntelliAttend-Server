@@ -1473,16 +1473,68 @@ def list_templates() -> dict[str, Any]:
 
 
 @platform_level
-def plans() -> dict[str, Any]:
-    """Plan catalog with the modules each plan actually grants."""
+async def list_plans(session: Any) -> list[dict[str, Any]]:
+    """Editable plan catalog: modules, quotas and feature flags per plan."""
+    from app.core.tenancy.plan_catalog import all_effective_plans
+
+    plans = await all_effective_plans(session)
+    for plan in plans:
+        plan["shipping"] = sorted(
+            m for m in plan["modules"]
+            if m in CATALOG and CATALOG[Module(m)].status is ModuleStatus.SHIPPING
+        )
+    return plans
+
+
+@platform_level
+async def save_plan(
+    session: Any, *, code: str, name: str, description: str | None,
+    modules: list[str], quotas: dict[str, Any], feature_flags: dict[str, bool],
+    is_active: bool, actor_id: str, actor_email: str | None,
+) -> dict[str, Any]:
+    """Operator edits one plan definition. Effective immediately, no migration."""
+    import json
+    import uuid
+
+    from app.core.tenancy.entitlements import parse_module
+    from app.core.tenancy.plan_catalog import DEFAULT_FEATURE_FLAGS
+    from app.models.plan_definition import PlanDefinition
+
+    try:
+        Plan(code)
+    except ValueError:
+        raise HTTPException(status_code=400, detail={"error_code": "UNKNOWN_PLAN"})
+    try:
+        module_codes = [parse_module(m).value for m in modules]
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail={"error_code": "UNKNOWN_MODULE", "message": str(exc)})
+
+    row = await session.get(PlanDefinition, code)
+    now = datetime.now(UTC)
+    if row is None:
+        row = PlanDefinition(code=code, name=name, updated_by=actor_id, updated_at=now)
+        session.add(row)
+    row.name = name
+    row.description = description
+    row.modules_json = json.dumps(sorted(set(module_codes)))
+    row.quotas_json = json.dumps(quotas)
+    row.feature_flags_json = json.dumps({**DEFAULT_FEATURE_FLAGS, **feature_flags})
+    row.is_active = is_active
+    row.updated_by = actor_id
+    row.updated_at = now
+    await record_audit(
+        session, actor_id=actor_id, actor_email=actor_email,
+        institution_id=None, action="PLAN_DEFINITION_SAVED",
+        detail={
+            "code": code, "modules": sorted(set(module_codes)),
+            "quotas": quotas, "feature_flags": row.feature_flags_json,
+        },
+    )
+    await session.commit()
     return {
-        plan.value: {
-            "modules": sorted(m.value for m in PLAN_MODULES[plan]),
-            "shipping": sorted(
-                m.value for m in PLAN_MODULES[plan] if CATALOG[m].status is ModuleStatus.SHIPPING
-            ),
-        }
-        for plan in Plan
+        "code": code, "name": name, "modules": sorted(set(module_codes)),
+        "quotas": quotas, "feature_flags": json.loads(row.feature_flags_json),
+        "is_active": is_active,
     }
 
 
@@ -1667,8 +1719,8 @@ __all__ = [
     "list_domains",
     "list_institutions",
     "list_templates",
+    "list_plans",
     "open_support",
-    "plans",
     "record_audit",
     "require_super_admin",
     "set_domain",

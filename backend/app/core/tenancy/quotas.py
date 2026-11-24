@@ -45,7 +45,10 @@ async def _plan_for(session: AsyncSession, institution_id: str) -> str:
 
 async def check_quota(session: AsyncSession, institution_id: str, resource: str) -> dict[str, Any]:
     """Assert the tenant has room for one more of `resource`."""
-    limit = PLAN_QUOTAS.get(await _plan_for(session, institution_id), {}).get(resource)
+    from app.core.tenancy.plan_catalog import effective_plan
+
+    definition = await effective_plan(session, await _plan_for(session, institution_id))
+    limit = definition["quotas"].get(resource)
     if limit is None:
         return {"resource": resource, "limit": None, "enforced": False}
 

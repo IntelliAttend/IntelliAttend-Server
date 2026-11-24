@@ -264,6 +264,10 @@ async def my_context(ctx: AuthContext = Depends(authorize())):
                 surface_functions=SURFACE_FUNCTIONS,
                 modules=modules,
             )
+            from app.core.tenancy.plan_catalog import effective_plan
+
+            plan_definition = await effective_plan(session, _infer_plan(modules))
+            feature_flags = plan_definition["feature_flags"]
     except Exception:
         logger.exception("me/context entitlement resolution failed — returning empty context")
         # Pre-0052 schema (rollout window): never 500 the console.
@@ -273,6 +277,7 @@ async def my_context(ctx: AuthContext = Depends(authorize())):
         capability_denied = []
         presence = {}
         template = "departmental"
+        feature_flags = {}
 
     module_codes = {str(m) for m in modules}
     return {
@@ -281,6 +286,7 @@ async def my_context(ctx: AuthContext = Depends(authorize())):
         "role": ctx.role,
         "persona": persona,
         "plan": _infer_plan(modules),
+        "feature_flags": feature_flags,
         "modules": sorted(module_codes),
         "surfaces": surfaces,
         "capabilities": sorted(str(c) for c in capabilities),

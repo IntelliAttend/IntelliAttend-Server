@@ -124,6 +124,16 @@ class SetCapabilityTemplateRequest(BaseModel):
     template: str
 
 
+class SavePlanRequest(BaseModel):
+    code: str
+    name: str
+    description: str | None = None
+    modules: list[str] = []
+    quotas: dict[str, Any] = {}
+    feature_flags: dict[str, bool] = {}
+    is_active: bool = True
+
+
 class ApplyOrgPresetRequest(BaseModel):
     preset: str
     root_admin_user_id: str

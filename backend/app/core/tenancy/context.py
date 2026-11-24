@@ -464,6 +464,39 @@ def gated_scoped_capability(capability: str):
     return _scoped
 
 
+def gated_feature_flag(flag: str):
+    """Deny when the tenant's editable plan does not include `flag`.
+
+    This is the commercial gate (pipeline step 3), kept separate from role
+    permissions. Editing the plan definition takes effect immediately.
+    """
+    from app.core.authorization import AuthContext, authorize
+
+    async def _flag(ctx: AuthContext = Depends(authorize())) -> AuthContext:
+        tctx = get_required_tenant()
+        if tctx is None or not tctx.tenant_id:
+            return ctx
+        from app.core.database import get_session_factory
+        from app.core.tenancy.plan_catalog import effective_plan
+        from app.core.tenancy.quotas import _plan_for
+
+        factory = get_session_factory()
+        async with factory() as session:
+            definition = await effective_plan(session, await _plan_for(session, tctx.tenant_id))
+        if not definition["feature_flags"].get(flag, False):
+            raise HTTPException(
+                status_code=403,
+                detail={
+                    "error_code": "FEATURE_NOT_IN_PLAN",
+                    "flag": flag,
+                    "plan": definition["code"],
+                },
+            )
+        return ctx
+
+    return _flag
+
+
 __all__ = [
     "TenantContext",
     "clear_tenant_context",
@@ -471,6 +504,7 @@ __all__ = [
     "gated_capability",
     "gated_client",
     "gated_function",
+    "gated_feature_flag",
     "gated_route",
     "gated_scoped_capability",
     "get_tenant_context",

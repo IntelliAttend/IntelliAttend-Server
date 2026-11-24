@@ -76,6 +76,7 @@ from app.models.notification_metric import NotificationMetric
 from app.models.notification_preference import NotificationPreference
 from app.models.org_structure import OrgAssignment, OrgUnit, RoleBundle
 from app.models.period_grid import Period, PeriodGrid, TimePattern
+from app.models.plan_definition import PlanDefinition
 from app.models.platform_admin import PlatformAdmin
 from app.models.platform_audit import PlatformAuditEvent
 from app.models.progression import (
@@ -173,6 +174,7 @@ __all__ = [
     "InstitutionPersona",
     "OrgAssignment",
     "OrgUnit",
+    "PlanDefinition",
     "RoleBundle",
     "RoleCapability",
     "UserCapabilityOverride",

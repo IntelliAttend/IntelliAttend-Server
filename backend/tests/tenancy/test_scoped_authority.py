@@ -232,7 +232,7 @@ async def test_delegation_ceiling(db_session):
 async def test_quota_denies_one_past_the_limit(db_session):
     from fastapi import HTTPException
 
-    from app.core.tenancy.quotas import PLAN_QUOTAS, check_quota
+    from app.core.tenancy.quotas import check_quota
     from app.models.institution_module import InstitutionModule
 
     inst = await _institution(db_session, "inst-quota")
@@ -243,24 +243,21 @@ async def test_quota_denies_one_past_the_limit(db_session):
             enabled=True, expires_at=None,
         )
     )
-    # Force the plan resolution used by the mock-free session.
-    import app.core.tenancy.quotas as quotas
+    from app.models.plan_definition import PlanDefinition
 
-    original = quotas._plan_for
-
-    async def _stub(_session, _iid):
-        return "starter"
-
-    quotas._plan_for = _stub
-    PLAN_QUOTAS["starter"] = {"staff_seats": 1}
-    try:
-        await _user(db_session, inst)
-        with pytest.raises(HTTPException) as exc:
-            await check_quota(session, inst, "staff_seats")
-        assert exc.value.detail["error_code"] == "QUOTA_EXCEEDED"
-    finally:
-        quotas._plan_for = original
-        del PLAN_QUOTAS["starter"]
+    # An operator-edited quota of one seat must be enforced.
+    session.add(
+        PlanDefinition(
+            code="campus_core", name="Core",
+            modules_json="[]", quotas_json='{"staff_seats": 1}',
+            feature_flags_json="{}",
+        )
+    )
+    await session.flush()
+    await _user(db_session, inst)
+    with pytest.raises(HTTPException) as exc:
+        await check_quota(session, inst, "staff_seats")
+    assert exc.value.detail["error_code"] == "QUOTA_EXCEEDED"
 
 
 async def test_org_unit_delete_refuses_when_children_exist(db_session):
@@ -284,6 +281,29 @@ async def test_org_unit_delete_refuses_when_children_exist(db_session):
         actor_id="actor", actor_email=None,
     )
     assert out["deleted"] is True
+
+
+async def test_plan_definitions_are_editable(db_session):
+    from app.modules.platform.service import list_plans, save_plan
+
+    plans = await list_plans(db_session)
+    assert len(plans) == 3
+    assert all(p["source"] == "builtin" for p in plans)
+
+    out = await save_plan(
+        db_session, code="campus_core", name="Core Custom",
+        description="Operator edited", modules=["attendance_core", "fees"],
+        quotas={"staff_seats": 7}, feature_flags={"exam_automation": True},
+        is_active=True, actor_id="actor", actor_email=None,
+    )
+    assert out["modules"] == ["attendance_core", "fees"]
+    assert out["feature_flags"]["exam_automation"] is True
+
+    plans2 = {p["code"]: p for p in await list_plans(db_session)}
+    assert plans2["campus_core"]["source"] == "database"
+    assert plans2["campus_core"]["name"] == "Core Custom"
+    assert plans2["campus_core"]["quotas"]["staff_seats"] == 7
+    assert plans2["campus_core"]["shipping"] == ["attendance_core", "fees"]
 
 
 async def test_presets_small_school_vs_college(db_session):

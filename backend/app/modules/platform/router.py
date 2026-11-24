@@ -10,6 +10,7 @@ from app.modules.platform.schemas import (
     CloseSupportRequest,
     CreateInstitutionRequest,
     OpenSupportRequest,
+    SavePlanRequest,
     SaveRoleBundleRequest,
     SetCapabilityRequest,
     SetCapabilityTemplateRequest,
@@ -343,7 +344,22 @@ async def revoke_org_bundle(institution_id: str, assignment_id: str, ctx: AuthCo
 @router.get("/api/v1/platform/plans")
 async def plans(ctx: AuthContext = Depends(authorize())):
     service.require_super_admin(ctx)
-    return service.plans()
+    factory = get_session_factory()
+    async with factory() as session:
+        return {"plans": await service.list_plans(session)}
+
+
+@router.post("/api/v1/platform/plans")
+async def save_plan(body: SavePlanRequest, ctx: AuthContext = Depends(authorize())):
+    service.require_super_admin(ctx)
+    actor_id, actor_email = _actor(ctx)
+    factory = get_session_factory()
+    async with factory() as session:
+        return await service.save_plan(
+            session, code=body.code, name=body.name, description=body.description,
+            modules=body.modules, quotas=body.quotas, feature_flags=body.feature_flags,
+            is_active=body.is_active, actor_id=actor_id, actor_email=actor_email,
+        )
 
 
 @router.get("/api/v1/platform/institutions/{institution_id}/subscription")
