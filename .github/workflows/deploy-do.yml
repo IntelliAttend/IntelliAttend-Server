@@ -190,7 +190,7 @@ jobs:
           JWT_REFRESH_EXPIRES_IN=604800
           RESET_TOKEN_SECRET=${{ secrets.RESET_TOKEN_SECRET }}
           QR_SECRET_KEY=${{ secrets.QR_SECRET_KEY }}
-          FIREBASE_PROJECT_ID=intelliattend-a2564
+          FIREBASE_PROJECT_ID=intelliattend-3745-prod
           GOOGLE_APPLICATION_CREDENTIALS=/app/serviceAccountKey.json
           DEPLOY_KEY=${{ secrets.DEPLOY_KEY }}
           SERVER_PUBLIC_URL=https://api.intelliattend.app
