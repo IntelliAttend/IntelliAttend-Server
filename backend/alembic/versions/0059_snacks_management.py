@@ -166,7 +166,7 @@ def upgrade() -> None:
     op.create_check_constraint(
         "ck_kitchen_issues_meal_type",
         "kitchen_issues",
-        sa.text(OLD_MEAL_CHECK.replace("meal_type IN", "meal_type IS NULL OR meal_type IN")),
+        sa.text(f"meal_type IS NULL OR {NEW_MEAL_CHECK}"),
     )
 
     for table in MEAL_TABLES:

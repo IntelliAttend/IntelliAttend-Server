@@ -52,7 +52,7 @@ cd IntelliAttend-Server/backend
 ../.venv/bin/alembic upgrade head
 ```
 
-Expected head: `0059_snacks_management` (adds configurable meal sessions and snacks).
+Expected head: `0060_fix_snack_issue_check` (snack sessions plus the corrected snack-issue check constraint).
 
 ## 3. Frontend configuration
 
@@ -161,7 +161,24 @@ Snack menus use the existing `menus` and `menu_items` tables with
 requirements, shortages, issues, consumption, wastage and purchase planning all
 use the existing kitchen stock engine — no separate snack inventory exists.
 
-## 7. Verification checklist
+## 7. Snack-only demo data
+
+A repeatable seeder is available for local/demo environments:
+
+```bash
+cd IntelliAttend-Server/backend
+python -m scripts.seed_demo_snacks --institution mrcet --days 30
+python -m scripts.seed_demo_snacks --institution mrcet --verify-only
+```
+
+It creates only snack-session rows: 21 snack recipes, 73 dated snack menus,
+73 snack plans, 385 requirement lines, 73 expected/confirmed counts, six
+stock issues, 70 consumption records, 33 wastage records, three purchase plans
+(pending/approved/completed), and 57 DEMO stock receipts. Every generated row
+is marked with `[DEMO-SNACKS]` and ingredient codes use the `DEMO_SNACK_` prefix
+so the data can be audited. Running the command again adds no duplicates.
+
+## 8. Verification checklist
 
 - `curl http://127.0.0.1:8000/health` → `200`
 - `curl -i -X POST http://127.0.0.1:8000/api/v1/auth/status ...` with an
