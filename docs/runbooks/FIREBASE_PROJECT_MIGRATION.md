@@ -30,23 +30,26 @@ Never commit these files or paste their contents into tickets/chat.
 
 ## Remap the cloned database (safe — local only)
 
-Use a **superuser** connection (FK trigger disable requires it):
+The Firebase UID lives in `users.firebase_uid`, **not** `users.id`. Every
+foreign key references `users.id`, which stays unchanged. So the safe migration
+only rewrites `users.firebase_uid`, matched by email:
 
 ```bash
-# dry run — shows rows per table that would change
-./backend/.venv/bin/python scripts/migration/remap_postgres_uids.py \
+# dry run
+./backend/.venv/bin/python scripts/migration/remap_firebase_uid_by_email.py \
   --mapping <secure-temp>/firebase-migration/uid-mapping.json \
-  --database-url <superuser-url-to-intelliattend_prod_clone>
+  --database-url <url-to-intelliattend_prod_clone>
 
-# apply
+# apply to the CLONE only
 ... same command ... --execute
 ```
 
-Verify:
-- `map entries = 442`, `old IDs left = 0`
-- `select count(*) from users` unchanged (2,698)
-- `alembic_version = 0053_institution_clients`
-- spot-check a mapped user can sign in with the new password via Firebase Auth.
+Verified result on the clone: `442 entries → 442 matched → 442 updated,
+0 left wrong`; `users = 2,698`, `alembic = 0053_institution_clients`.
+
+`scripts/migration/remap_postgres_uids.py` is retained for the older
+"UID stored in users.id" scenario but is **not used** here — it would find 0
+rows because Firebase UID is not the primary key.
 
 ## Production cutover (REQUIRES OWNER APPROVAL — do not run yet)
 
