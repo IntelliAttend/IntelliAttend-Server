@@ -1,6 +1,7 @@
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 
 from app.core.authorization import AuthContext, authorize
+from app.core.tenancy.quotas import gated_quota
 from app.modules.faculties import schemas
 from app.modules.faculties.service import FacultyService
 
@@ -36,6 +37,7 @@ async def get_faculty(
 async def create_faculty(
     body: schemas.CreateFacultyRequest,
     ctx: AuthContext = Depends(authorize()),
+    _quota: AuthContext = Depends(gated_quota("staff_seats")),
 ):
     try:
         result = await FacultyService.create_faculty(body.model_dump(exclude_none=True))

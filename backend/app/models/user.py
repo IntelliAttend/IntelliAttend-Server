@@ -22,6 +22,12 @@ class User(Base):
     phone: Mapped[str] = mapped_column(String(20), nullable=True)
     firebase_uid: Mapped[str] = mapped_column(String(128), nullable=True)
     auth_status: Mapped[str] = mapped_column(String(20), nullable=True, default="pending")
+
+    # Stamped when authority is revoked. Any token issued before this instant
+    # is refused immediately, without waiting for natural token expiry.
+    permission_revoked_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
     first_login_completed: Mapped[bool] = mapped_column(Boolean, nullable=True, default=False)
     is_test_account: Mapped[bool] = mapped_column(Boolean, nullable=True, default=False)
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)

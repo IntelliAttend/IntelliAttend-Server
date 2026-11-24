@@ -301,6 +301,30 @@ async def assign_org_bundle(institution_id: str, body: AssignOrgBundleRequest, c
         )
 
 
+@router.delete("/api/v1/platform/institutions/{institution_id}/org-structure/units/{unit_id}")
+async def delete_org_unit(institution_id: str, unit_id: str, ctx: AuthContext = Depends(authorize())):
+    service.require_super_admin(ctx)
+    actor_id, actor_email = _actor(ctx)
+    factory = get_session_factory()
+    async with factory() as session:
+        return await service.delete_org_unit(
+            session, institution_id=institution_id, unit_id=unit_id,
+            actor_id=actor_id, actor_email=actor_email,
+        )
+
+
+@router.delete("/api/v1/platform/institutions/{institution_id}/org-structure/assignments/{assignment_id}")
+async def revoke_org_bundle(institution_id: str, assignment_id: str, ctx: AuthContext = Depends(authorize())):
+    service.require_super_admin(ctx)
+    actor_id, actor_email = _actor(ctx)
+    factory = get_session_factory()
+    async with factory() as session:
+        return await service.revoke_org_assignment(
+            session, institution_id=institution_id, assignment_id=assignment_id,
+            actor_id=actor_id, actor_email=actor_email,
+        )
+
+
 # ── Control-plane reads for the six-section console ──────────────────────────
 
 @router.get("/api/v1/platform/plans")

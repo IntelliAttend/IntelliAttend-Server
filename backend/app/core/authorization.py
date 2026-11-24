@@ -302,6 +302,21 @@ def authorize(
                 detail="User profile not found. Please complete registration.",
             )
 
+        # Immediate authority revocation. A token minted before the stamp is
+        # refused on its very next request — including WebSocket upgrades that
+        # go through this path. No waiting for natural token expiry.
+        revoked = getattr(user, "permission_revoked_at", None)
+        if revoked is not None:
+            from datetime import UTC
+
+            issued = decoded.get("auth_time") or decoded.get("iat")
+            revoked_at = revoked if revoked.tzinfo else revoked.replace(tzinfo=UTC)
+            if issued is not None and float(issued) <= revoked_at.timestamp():
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail={"error_code": "AUTHORITY_REVOKED"},
+                )
+
         # Backfill firebase_uid if missing
         if not user.firebase_uid and uid:
             await repo.backfill_firebase_uid(user.id, uid)

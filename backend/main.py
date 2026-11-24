@@ -881,19 +881,32 @@ from app.core.tenancy.context import (
 )
 from app.core.tenancy.entitlements import Module as _Module
 
-_G_CORE = [Depends(_gated_route(_Module.ATTENDANCE_CORE))]
-_G_ADMIN = [Depends(_gated_route(_Module.ADMIN_CONSOLE))]
+# Every family also carries the scoped capability gate. It is a no-op unless
+# the caller supplies X-Org-Unit, but when a node is named it enforces step 4
+# of the central pipeline uniformly — one wiring point per family, never a
+# check inside endpoint business logic.
+_G_CORE = [
+    Depends(_gated_route(_Module.ATTENDANCE_CORE)),
+    Depends(_gated_scoped_capability("attendance.view")),
+]
+_G_ADMIN = [
+    Depends(_gated_route(_Module.ADMIN_CONSOLE)),
+    Depends(_gated_scoped_capability("report.view")),
+]
 _G_LEAVES = [
     Depends(_gated_route(_Module.LEAVES)),
     Depends(_gated_capability("leave.approve")),
+    Depends(_gated_scoped_capability("leave.approve")),
 ]
 _G_BOARD = [
     Depends(_gated_route(_Module.SMARTBOARD)),
     Depends(_gated_capability("board.display", "board.update")),
+    Depends(_gated_scoped_capability("board.display")),
 ]
 _G_NOTIFY = [
     Depends(_gated_route(_Module.NOTIFICATIONS)),
     Depends(_gated_capability("notify.send")),
+    Depends(_gated_scoped_capability("notify.send")),
 ]
 _G_RESOURCES = [Depends(_gated_route(_Module.RESOURCES))]
 _G_SYLLABUS = [Depends(_gated_route(_Module.SYLLABUS))]
@@ -904,14 +917,17 @@ _G_TRANSPORT = [Depends(_gated_route(_Module.TRANSPORT))]
 _G_ADMISSIONS = [
     Depends(_gated_route(_Module.ADMISSIONS)),
     Depends(_gated_capability("admissions.verify")),
+    Depends(_gated_scoped_capability("admissions.verify")),
 ]
 _G_FEES = [
     Depends(_gated_route(_Module.FEES)),
     Depends(_gated_capability("fees.view", "fees.reconcile")),
+    Depends(_gated_scoped_capability("fees.view")),
 ]
 _G_EXAMS = [
     Depends(_gated_route(_Module.EXAMINATIONS)),
     Depends(_gated_capability("exams.view", "exams.schedule")),
+    Depends(_gated_scoped_capability("exams.view")),
 ]
 
 # App-surface gates: a tenant can switch a whole app or one function off.

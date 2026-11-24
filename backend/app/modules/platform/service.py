@@ -1288,6 +1288,113 @@ async def assign_org_bundle(
 
 
 @platform_level
+async def delete_org_unit(
+    session: Any, *, institution_id: str, unit_id: str,
+    actor_id: str, actor_email: str | None,
+) -> dict[str, Any]:
+    """Archive-safe deletion: refuse while children or live bindings exist.
+
+    Permissions must never dangle on a node that no longer exists.
+    """
+    from app.models.org_structure import OrgAssignment, OrgUnit
+
+    unit = await session.get(OrgUnit, unit_id)
+    if unit is None or unit.institution_id != institution_id:
+        raise HTTPException(status_code=404, detail={"error_code": "NOT_FOUND"})
+    if unit.kind == "root":
+        raise HTTPException(status_code=409, detail={"error_code": "ROOT_UNIT_IMMUTABLE"})
+    children = (
+        await session.execute(
+            select(func.count()).select_from(OrgUnit).where(OrgUnit.parent_id == unit_id)
+        )
+    ).scalar_one()
+    bindings = (
+        await session.execute(
+            select(func.count()).select_from(OrgAssignment).where(
+                OrgAssignment.org_unit_id == unit_id
+            )
+        )
+    ).scalar_one()
+    if children or bindings:
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "error_code": "ORG_UNIT_NOT_EMPTY",
+                "children": children,
+                "bindings": bindings,
+                "message": "Reassign or revoke child units and bindings before deleting this node.",
+            },
+        )
+    await session.delete(unit)
+    await record_audit(
+        session, actor_id=actor_id, actor_email=actor_email,
+        institution_id=institution_id, action="ORG_UNIT_DELETED",
+        detail={"org_unit_id": unit_id, "code": unit.code},
+    )
+    await session.commit()
+    return {"org_unit_id": unit_id, "deleted": True}
+
+
+@platform_level
+async def revoke_org_assignment(
+    session: Any, *, institution_id: str, assignment_id: str,
+    actor_id: str, actor_email: str | None,
+) -> dict[str, Any]:
+    """Revoke a scoped binding and invalidate every token minted before now.
+
+    Guardrail: the last active root binding cannot be revoked — that would
+    lock the institution out of its own control plane. Only an operator with
+    another root binding may transfer root ownership first.
+    """
+    from app.models.org_structure import OrgAssignment, OrgUnit, RoleBundle
+    from app.models.user import User
+
+    assignment = await session.get(OrgAssignment, assignment_id)
+    if assignment is None or assignment.institution_id != institution_id:
+        raise HTTPException(status_code=404, detail={"error_code": "NOT_FOUND"})
+
+    unit = await session.get(OrgUnit, assignment.org_unit_id)
+    bundle = await session.get(RoleBundle, assignment.bundle_id)
+    if unit is not None and unit.kind == "root" and bundle is not None and bundle.code == "root_administrator":
+        remaining = (
+            await session.execute(
+                select(func.count())
+                .select_from(OrgAssignment)
+                .join(RoleBundle, RoleBundle.id == OrgAssignment.bundle_id)
+                .join(OrgUnit, OrgUnit.id == OrgAssignment.org_unit_id)
+                .where(
+                    OrgAssignment.institution_id == institution_id,
+                    OrgUnit.kind == "root",
+                    RoleBundle.code == "root_administrator",
+                )
+            )
+        ).scalar_one()
+        if remaining <= 1:
+            raise HTTPException(
+                status_code=409, detail={"error_code": "LAST_ROOT_ADMIN_LOCKOUT"}
+            )
+
+    user = await session.get(User, assignment.user_id)
+    now = datetime.now(UTC)
+    if user is not None:
+        user.permission_revoked_at = now
+        user.updated_at = now
+    await session.delete(assignment)
+    await record_audit(
+        session, actor_id=actor_id, actor_email=actor_email,
+        institution_id=institution_id, action="ORG_ASSIGNMENT_REVOKED",
+        detail={
+            "assignment_id": assignment_id,
+            "user_id": assignment.user_id,
+            "org_unit_id": assignment.org_unit_id,
+            "bundle_id": assignment.bundle_id,
+        },
+    )
+    await session.commit()
+    return {"assignment_id": assignment_id, "revoked_at": now.isoformat()}
+
+
+@platform_level
 async def open_support(session: Any, *, institution_id: str, reason: str, actor_id: str, actor_email: str | None) -> dict[str, Any]:
     """Open a 30-minute read-only support session (audit-only until the WS ticket lands)."""
     expires = datetime.now(UTC) + timedelta(minutes=30)
