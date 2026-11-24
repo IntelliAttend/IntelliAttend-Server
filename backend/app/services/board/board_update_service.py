@@ -115,7 +115,8 @@ class BoardUpdateService:
             logger.warning("Failed to copy installer to static dir: %s", e)
 
         now = datetime.now(UTC)
-        base_url = os.environ.get("SERVER_PUBLIC_URL", "https://api.intelliattend.app")
+        # Default to local, never silently to production.
+        base_url = os.environ.get("SERVER_PUBLIC_URL", "http://localhost:8000")
         download_url = f"{base_url}/api/v1/board/download/latest"
 
         minimum_version = BoardUpdateService._to_flutter_version(version, flutter_version)

@@ -19,7 +19,7 @@ os.environ["JWT_SECRET"] = "test_secret_key_for_unit_tests"
 # InvalidRequestError("The asyncio extension requires an async driver") at import
 # time, which cascades into every test that imports app.api.v1.session.
 os.environ["DATABASE_URL"] = "sqlite+aiosqlite:///:memory:"
-os.environ["FIREBASE_PROJECT_ID"] = "intelliattend-a2564"
+os.environ["FIREBASE_PROJECT_ID"] = "test-firebase-project"
 # Set a dummy path for credentials to avoid some libraries complaining,
 # but we will mock the actual client calls.
 os.environ["GOOGLE_APPLICATION_CREDENTIALS"] = "/tmp/fake-creds.json"
