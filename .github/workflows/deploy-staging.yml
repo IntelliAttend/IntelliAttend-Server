@@ -79,9 +79,9 @@ jobs:
             export COMPOSE_PROJECT_NAME=intelliattend-staging
             export STAGING_API_PORT=8001
             export STAGING_DB_PORT=5433
-            docker compose --env-file backend/.env.staging up -d --build
-            docker compose --env-file backend/.env.staging run --rm api-staging alembic upgrade head
-            docker compose --env-file backend/.env.staging ps
+            docker compose --env-file ${{ env.APP_DIR }}/backend/.env.staging up -d --build
+            docker compose --env-file ${{ env.APP_DIR }}/backend/.env.staging run --rm api-staging alembic upgrade head
+            docker compose --env-file ${{ env.APP_DIR }}/backend/.env.staging ps
           BUILD
 
       - name: Health check staging (:8001 on staging droplet)
