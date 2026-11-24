@@ -193,12 +193,25 @@ Contains all local development configuration:
 
 ### Firebase Credentials
 
-**File**: `backend/serviceAccountKey.json`
+**File**: `backend/serviceAccountKey.json` (gitignored)
 
 Firebase Admin SDK credentials for:
 - User authentication
 - Push notifications
 - Cloud Functions
+
+**Critical:** this must be a **development-only** service account from a separate
+Firebase project (for example `intelliattend-dev`). Never copy the production
+service account key here — a dev laptop with the production key can modify real
+users and send real notifications. `FIREBASE_PROJECT_ID` in your local `.env`
+must point at the dev project too. See `docs/architecture/ENVIRONMENT_SEPARATION.md`.
+
+### Database data
+
+Local development starts with an **empty** database (`intelliattend_school_dev`):
+apply `alembic upgrade head` and seed synthetic data only. There is no production
+dump to restore and no committed snapshot — real student/faculty data must never
+be copied to a developer machine.
 
 ### Docker Compose
 
