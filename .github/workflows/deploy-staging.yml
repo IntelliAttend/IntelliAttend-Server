@@ -1,21 +1,11 @@
 name: Deploy to Staging
 
-# Auto-staging: every push to school-dev (backend changes) deploys an ISOLATED,
-# prod-like replica and runs the smoke suite against it.
-#
-# Safety rules (learned the hard way):
-#   - NEVER uses the production .env — staging gets its own env file
-#   - NEVER checks out code inside /opt/intelliattend (the production tree)
-#   - Uses its own database name so staging data never touches prod
-#   - Runs the SAME topology as production (api + Redis) via docker-compose.staging.yml
-#   - Resource-capped so a broken staging deploy cannot starve production
-#
-# Promotion flow this gates:
-#   local `make test-backend` → CI green → this workflow green (staging smoke)
-#   → human check on staging → PR school-dev → school-main → production
-#
-# Requires these repo secrets/vars:
-#   DO_SSH_KEY, DO_HOST, DO_USER   (same host as production is fine)
+# Isolated staging on its OWN droplet (see STAGING_HOST secret).
+#   - Separate Firebase project/credentials (dev-only project intelliattend-a2564)
+#   - Separate Postgres DB (intelliattend_school_staging) + Redis
+#   - Synthetic/empty data only — NEVER a production dump
+#   - API bound to :8001 on the staging droplet; firewall permits SSH only
+#   - Smoke suite gates promotion: PR school-dev -> school-main -> production
 
 on:
   push:
@@ -24,26 +14,17 @@ on:
       - "backend/**"
       - "docker-compose.staging.yml"
       - "scripts/staging_smoke.py"
-      - "scripts/staging_seed.sh"
       - ".github/workflows/deploy-staging.yml"
   workflow_dispatch:
-    inputs:
-      seed:
-        description: "Seed the staging DB after deploy (roles/sections/timetable/attendance)"
-        type: boolean
-        default: false
 
 concurrency:
   group: deploy-staging
   cancel-in-progress: true
 
 env:
-  SSH_OPTS: -o ServerAliveInterval=15 -o ServerAliveCountMax=3 -o TCPKeepAlive=yes -i ~/.ssh/deploy_key
+  SSH_OPTS: -o ServerAliveInterval=15 -o ServerAliveCountMax=3 -o TCPKeepAlive=yes -i ~/.ssh/staging_key
   APP_DIR: /opt/intelliattend-staging
-  COMPOSE_FILE: docker-compose.staging.yml
   COMPOSE_PROJECT_NAME: intelliattend-staging
-  # The droplet's :8000 is PRODUCTION (docker-compose.prod.yml).
-  # Compose's default API port (:8000) is for laptops — inject :8001 here.
   STAGING_API_PORT: "8001"
   STAGING_DB_PORT: "5433"
 
@@ -51,7 +32,6 @@ jobs:
   deploy-staging:
     name: Isolated staging deploy + smoke
     runs-on: ubuntu-latest
-    # Staging environment accepts deployments from school-dev only.
     environment: test
     steps:
       - uses: actions/checkout@v4
@@ -59,153 +39,71 @@ jobs:
       - name: Setup SSH key
         run: |
           mkdir -p ~/.ssh
-          echo "${{ secrets.DO_SSH_KEY }}" > ~/.ssh/deploy_key
-          chmod 600 ~/.ssh/deploy_key
-          ssh-keyscan -H ${{ secrets.DO_HOST }} >> ~/.ssh/known_hosts 2>/dev/null
+          echo "${{ secrets.STAGING_SSH_KEY }}" > ~/.ssh/staging_key
+          chmod 600 ~/.ssh/staging_key
+          ssh-keyscan -H "${{ secrets.STAGING_HOST }}" >> ~/.ssh/known_hosts 2>/dev/null
 
-      - name: Sync code into isolated directory
+      - name: Install staging env + Firebase key on host
+        env:
+          ENV_FILE: ${{ secrets.ENV_FILE_STAGING }}
+          FB_KEY: ${{ secrets.FIREBASE_CREDENTIALS_STAGING }}
         run: |
-          # Push into the bare staging repo under a dedicated INCOMING ref.
-          # The working branch (deploy-staging) is checked out in a linked
-          # worktree, which the bare repo then refuses pushes to — so the
-          # incoming code travels as deploy-push and PREP resets onto it.
-          remote_url="ssh://${{ secrets.DO_USER }}@${{ secrets.DO_HOST }}${{ env.APP_DIR }}"
-          git fetch --unshallow origin 2>/dev/null || true
-          GIT_SSH_COMMAND="ssh -i ~/.ssh/deploy_key -o StrictHostKeyChecking=accept-new" \
-            git push --force "$remote_url" "HEAD:refs/heads/deploy-push"
+          ssh $SSH_OPTS "${{ secrets.STAGING_USER }}@${{ secrets.STAGING_HOST }}" \
+            'mkdir -p /opt/intelliattend-staging/backend'
+          printf '%s' "$ENV_FILE" | ssh $SSH_OPTS \
+            "${{ secrets.STAGING_USER }}@${{ secrets.STAGING_HOST }}" \
+            'cat > /opt/intelliattend-staging/backend/.env.staging'
+          printf '%s' "$FB_KEY" | ssh $SSH_OPTS \
+            "${{ secrets.STAGING_USER }}@${{ secrets.STAGING_HOST }}" \
+            'cat > /opt/intelliattend-staging/backend/serviceAccountKey.json'
+          ssh $SSH_OPTS "${{ secrets.STAGING_USER }}@${{ secrets.STAGING_HOST }}" \
+            'chmod 600 /opt/intelliattend-staging/backend/.env.staging && \
+             chown 1000:1000 /opt/intelliattend-staging/backend/serviceAccountKey.json && \
+             chmod 600 /opt/intelliattend-staging/backend/serviceAccountKey.json'
 
-      - name: Prepare environment (first run creates dirs/db)
+      - name: Sync code to isolated staging directory
         run: |
-          ssh $SSH_OPTS ${{ secrets.DO_USER }}@${{ secrets.DO_HOST }} << 'PREP'
+          rsync -az --delete \
+            -e "ssh -i ~/.ssh/staging_key -o StrictHostKeyChecking=accept-new" \
+            --exclude '.git' --exclude '.env' --exclude '.env.*' \
+            --exclude 'serviceAccountKey.json' --exclude '.venv' \
+            --exclude 'node_modules' --exclude 'logs' --exclude 'backups' \
+            --exclude '__pycache__' --exclude '*.pyc' \
+            ./ "${{ secrets.STAGING_USER }}@${{ secrets.STAGING_HOST }}:${{ env.APP_DIR }}/"
+
+      - name: Build, migrate and start staging stack
+        run: |
+          ssh $SSH_OPTS "${{ secrets.STAGING_USER }}@${{ secrets.STAGING_HOST }}" bash -s << 'BUILD'
             set -e
-            if [ ! -d /opt/intelliattend-staging ]; then
-              echo "First run: cloning into isolated staging dir"
-              git clone /opt/intelliattend /opt/intelliattend-staging || true
-              cd /opt/intelliattend-staging
-              git remote set-url origin https://github.com/IntelliAttend/IntelliAttend-Server.git 2>/dev/null || true
-            fi
-            # Bare repo at /opt/intelliattend-staging (push target); the working
-            # files live in a linked worktree so checkout never collides with
-            # the bare repo's own directory.
-            if [ ! -d /opt/intelliattend-staging-work ]; then
-              git -C /opt/intelliattend-staging worktree add -f /opt/intelliattend-staging-work deploy-push
-            else
-              git -C /opt/intelliattend-staging-work fetch /opt/intelliattend-staging '+refs/heads/deploy-push:refs/remotes/host/deploy-push'
-              git -C /opt/intelliattend-staging-work reset --hard host/deploy-push
-            fi
-            cd /opt/intelliattend-staging-work
-            # Staging env file is separate from production's .env
-            if [ ! -f backend/.env.staging ]; then
-              echo "ERROR: backend/.env.staging missing on host. Create it with STAGING_DATABASE_URL and non-prod credentials."
-              exit 1
-            fi
-            # Firebase key is OPTIONAL for this stack (documented in
-            # docker-compose.staging.yml): ./backend is mounted read-only at
-            # /app/hostbackend and GOOGLE_APPLICATION_CREDENTIALS points
-            # inside it. Key present → real creds; absent → path doesn't
-            # exist → firebase.py falls back to ADC and the API still boots.
-            #
-            # NOTE: the app reads serviceAccountKey.json (config.py/firebase.py),
-            # NOT firebase-credentials.json — warn on the real filename.
-            if [ ! -f backend/serviceAccountKey.json ]; then
-              echo "::warning::backend/serviceAccountKey.json absent — API will boot via ADC; Firebase features may be limited."
-            fi
-          PREP
-
-      - name: Build & migrate staging stack (api + Redis, port 8001)
-        run: |
-          ssh $SSH_OPTS ${{ secrets.DO_USER }}@${{ secrets.DO_HOST }} << 'BUILD'
-            set -e
-            cd /opt/intelliattend-staging-work
+            cd /opt/intelliattend-staging
             export COMPOSE_PROJECT_NAME=intelliattend-staging
-            export COMPOSE_FILE=docker-compose.staging.yml
-            # The heredoc is quoted ('BUILD'), so workflow-level env does NOT
-            # reach this remote shell — export it here too.
-            # Droplet :8000 is PRODUCTION; staging must bind :8001.
             export STAGING_API_PORT=8001
             export STAGING_DB_PORT=5433
-
-            # Remove the legacy bare container from the old docker-run workflow (owns :8001)
-            docker rm -f intelliattend-api-staging 2>/dev/null || true
-
-            # DB up first: first boot auto-restores the production snapshot
-            # (docker-entrypoint-initdb.d/*.sh) into the staging volume.
-            docker compose --env-file backend/.env.staging up -d db-staging redis-staging
-
-            # Phase 1 (only when the restored snapshot sits below 0042):
-            # migrate the shared stem to 0042, then stamp-purge. The prod
-            # snapshot historically carries a bare '0029' stamp-ahead row;
-            # alembic matches it to 0029_add_lab_group_id as a prefix but
-            # keeps it as an orphan row, and any later upgrade fails
-            # planning ("overlaps"). A completed upgrade to 0042 makes
-            # stamping 0042 truthful; the purge collapses to one clean row.
-            # Reruns already at/above 0042 skip this phase — `upgrade 0042`
-            # is not idempotent backwards.
-            CUR_REV=$(docker compose --env-file backend/.env.staging -p intelliattend-staging run --rm -T api-staging alembic current | head -n1 | cut -d' ' -f1)
-            echo "staging DB revision: $CUR_REV"
-            case "$CUR_REV" in
-              000*|001*|002*|003*|004[0-2])
-                docker compose --env-file backend/.env.staging -p intelliattend-staging run --rm -T api-staging alembic upgrade 0042
-                docker compose --env-file backend/.env.staging -p intelliattend-staging run --rm -T api-staging alembic stamp 0042 --purge
-                ;;
-              *) echo "revision >= 0042 already applied — skipping stem phase" ;;
-            esac
-
-            # Legacy snapshot rows (test tenants, duplicated mrcet rows) would
-            # violate 0043's slug format check and 0048's term-linking guard —
-            # consolidate before migrating. The tool self-discovers tenant
-            # tables and is idempotent.
-            docker compose --env-file backend/.env.staging -p intelliattend-staging run --rm -T api-staging python -m scripts.consolidate_tenant --source mrcet_001 --target mrcet --delete-test-tenants --allow-non-dev --execute
-
-            # Service is api-staging (renamed in docker-compose.staging.yml),
-            # not `api` — that is the name docker-compose.prod.yml uses.
-            # --env-file carries interpolation vars (POSTGRES_PASSWORD, ...)
-            # that .env.staging holds and compose needs at parse time.
-            docker compose --env-file backend/.env.staging build api-staging
-
-            # Schema must match the code being staged — same command prod uses,
-            # but pointed at the staging DB via backend/.env.staging.
+            docker compose --env-file backend/.env.staging up -d --build
             docker compose --env-file backend/.env.staging run --rm api-staging alembic upgrade head
-
-            docker compose --env-file backend/.env.staging up -d
-            echo "Staging stack up: api-staging + redis-staging (project intelliattend-staging, host :8001)"
+            docker compose --env-file backend/.env.staging ps
           BUILD
 
-      - name: Seed staging database (manual dispatch only)
-        if: ${{ github.event_name == 'workflow_dispatch' && inputs.seed == true }}
+      - name: Health check staging (:8001 on staging droplet)
         run: |
-          ssh $SSH_OPTS ${{ secrets.DO_USER }}@${{ secrets.DO_HOST }} << 'SEED'
-            set -e
-            cd /opt/intelliattend-staging-work
-            export COMPOSE_PROJECT_NAME=intelliattend-staging
-            bash scripts/staging_seed.sh
-          SEED
-
-      # Both probes run ON the droplet (curl over localhost) — the droplet's
-      # firewall only opens 80/443/8000; GitHub runners cannot reach :8001
-      # directly, and opening it would expose the staging API publicly.
-      - name: Health check staging
-        run: |
-          ssh $SSH_OPTS ${{ secrets.DO_USER }}@${{ secrets.DO_HOST }} bash -s << 'HEALTH'
+          ssh $SSH_OPTS "${{ secrets.STAGING_USER }}@${{ secrets.STAGING_HOST }}" bash -s << 'HEALTH'
             for i in $(seq 1 30); do
-              # -m/--connect-timeout: a dropped SYN would otherwise hang a
-              # bare curl for ~2 min per attempt.
-              if curl -sf -m 8 --connect-timeout 4 http://127.0.0.1:8001/api/v1/health > /dev/null 2>&1; then
+              if curl -sf -m 8 --connect-timeout 4 http://127.0.0.1:8001/api/v1/health >/dev/null 2>&1; then
                 echo "Staging healthy at :8001 (attempt $i)"
                 exit 0
               fi
               sleep 3
             done
-            echo "::error::Staging health check failed — inspect containers on the host."
+            echo "::error::Staging health check failed on the staging droplet."
             exit 1
           HEALTH
 
       - name: Smoke suite (contract + auth guards + redis readiness)
         run: |
-          scp -i ~/.ssh/deploy_key -q \
+          scp -i ~/.ssh/staging_key -q \
             "${GITHUB_WORKSPACE}/scripts/staging_smoke.py" \
-            ${{ secrets.DO_USER }}@${{ secrets.DO_HOST }}:/tmp/staging_smoke.py
-          ssh $SSH_OPTS ${{ secrets.DO_USER }}@${{ secrets.DO_HOST }} bash -s << 'SMOKE'
+            "${{ secrets.STAGING_USER }}@${{ secrets.STAGING_HOST }}:/tmp/staging_smoke.py"
+          ssh $SSH_OPTS "${{ secrets.STAGING_USER }}@${{ secrets.STAGING_HOST }}" bash -s << 'SMOKE'
             set -e
             python3 /tmp/staging_smoke.py http://127.0.0.1:8001
             rm -f /tmp/staging_smoke.py
@@ -217,8 +115,9 @@ jobs:
           {
             echo "## Staging deploy"
             echo "- Commit: \`${GITHUB_SHA}\`"
-            echo "- Backend: http://${{ secrets.DO_HOST }}:8001 (API: /docs, health: /api/v1/health)"
+            echo "- Host: staging droplet (isolated), API on :8001 (SSH-only)"
+            echo "- Firebase: dev-only project \`intelliattend-a2564\`"
             echo "- Smoke: ${{ job.status }}"
             echo ""
-            echo "Promotion gate: **this run must be green** before PR to school-main."
+            echo "Promotion gate: this run must be green before PR school-dev -> school-main."
           } >> "$GITHUB_STEP_SUMMARY"
