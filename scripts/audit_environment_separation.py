@@ -2,7 +2,8 @@
 """Audit: dev/staging must never reference production Firebase or data.
 
 Run locally with `python3 scripts/audit_environment_separation.py` and in CI
-(ci.yml). Exits non-zero with a list of violations. This is a guardrail, not
+(ci.yml). Also scans tracked docs for plaintext credential values. Exits
+non-zero with a list of violations. This is a guardrail, not
 a substitute for separate Firebase projects and keys — see
 docs/architecture/ENVIRONMENT_SEPARATION.md.
 """
@@ -41,6 +42,14 @@ DEV_COMPOSE_FILES = [
     "docker-compose.staging.yml",
 ]
 
+# Long hex values assigned to credential-looking names in documentation.
+CREDENTIAL_VALUE = re.compile(
+    r"\b(R2_SECRET_ACCESS_KEY|R2_ACCESS_KEY_ID|R2_ACCOUNT_ID|JWT_SECRET|"
+    r"RESET_TOKEN_SECRET|QR_SECRET_KEY|METRICS_AUTH_TOKEN|API_KEY|SECRET_KEY|"
+    r"PASSWORD)\b\s*[:=]\s*[`\"']?([0-9a-f]{24,})",
+    re.IGNORECASE,
+)
+
 
 def main() -> int:
     errors: list[str] = []
@@ -70,6 +79,15 @@ def main() -> int:
             errors.append(f"{rel}: Firebase service account key is tracked by Git")
         if lower.endswith(".dump") or lower.endswith(".sql.gz"):
             errors.append(f"{rel}: database dump is tracked by Git")
+
+        if lower.endswith(".md"):
+            path = ROOT / rel
+            if path.exists():
+                text = path.read_text(encoding="utf-8", errors="replace")
+                for match in CREDENTIAL_VALUE.finditer(text):
+                    errors.append(
+                        f"{rel}: plaintext credential value for {match.group(1)}"
+                    )
 
     if errors:
         print("ENVIRONMENT SEPARATION AUDIT FAILED:")
