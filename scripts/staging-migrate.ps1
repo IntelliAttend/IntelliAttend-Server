@@ -3,11 +3,10 @@
   Applies alembic migrations to the local staging database (idempotent).
 
 .DESCRIPTION
-  The production snapshot dump is alembic-stamped at 0029 while the code
-  carries migrations up to 0042 (0036 adds users.department_id, 0042
-  backfills objects the stamp skips). Runs `alembic upgrade head` inside
-  a one-off api container, retrying while Postgres finishes first-boot
-  restore. Safe to run repeatedly - at head it is a no-op.
+  Staging always starts from an EMPTY database (no production snapshot).
+  This applies `alembic upgrade head` inside a one-off api container,
+  retrying while Postgres finishes first boot. Safe to run repeatedly -
+  at head it is a no-op.
 
 .EXAMPLE
   scripts\staging-migrate.ps1
