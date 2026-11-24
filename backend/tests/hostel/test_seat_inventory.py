@@ -185,6 +185,8 @@ async def test_availability_and_dashboard_respect_scope(hostel_db) -> None:
 
     dashboard = await HostelService.dashboard(_TENANT_A, "h1")
     assert dashboard == {
+        "blocks": 1,
+        "rooms": 2,
         "total": 3,
         "available": 3,
         "occupied": 0,

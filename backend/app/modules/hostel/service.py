@@ -789,9 +789,30 @@ class HostelService:
                     )
                 ).all()
             )
+        blocks_stmt = _scoped_query(
+            select(func.count()).select_from(HostelBlock),
+            HostelBlock,
+            tenant_id,
+            hostel_scope,
+            hostel_id,
+        )
+        rooms_stmt = _scoped_query(
+            select(func.count()).select_from(HostelRoom),
+            HostelRoom,
+            tenant_id,
+            hostel_scope,
+            hostel_id,
+        )
+        if floor_id:
+            rooms_stmt = rooms_stmt.where(HostelRoom.floor_id == floor_id)
+        if category_id:
+            rooms_stmt = rooms_stmt.where(HostelRoom.category_id == category_id)
+
         total = sum(counts.values())
         occupied = counts.get("OCCUPIED", 0)
         return {
+            "blocks": (await session.execute(blocks_stmt)).scalar_one(),
+            "rooms": (await session.execute(rooms_stmt)).scalar_one(),
             "total": total,
             "available": counts.get("AVAILABLE", 0),
             "occupied": occupied,

@@ -152,6 +152,8 @@ class AvailabilityItem(BaseModel):
 
 
 class DashboardResponse(BaseModel):
+    blocks: int = 0
+    rooms: int = 0
     total: int = 0
     available: int = 0
     occupied: int = 0
