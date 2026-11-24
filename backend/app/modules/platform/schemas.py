@@ -129,6 +129,12 @@ class ApplyOrgPresetRequest(BaseModel):
     root_admin_user_id: str
 
 
+class SaveRoleBundleRequest(BaseModel):
+    code: str
+    name: str
+    capabilities: list[str] = []
+
+
 class AssignOrgBundleRequest(BaseModel):
     user_id: str
     org_unit_id: str

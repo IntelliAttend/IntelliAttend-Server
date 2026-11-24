@@ -10,6 +10,7 @@ from app.modules.platform.schemas import (
     CloseSupportRequest,
     CreateInstitutionRequest,
     OpenSupportRequest,
+    SaveRoleBundleRequest,
     SetCapabilityRequest,
     SetCapabilityTemplateRequest,
     SetClientRequest,
@@ -298,6 +299,18 @@ async def assign_org_bundle(institution_id: str, body: AssignOrgBundleRequest, c
             session, institution_id=institution_id, user_id=body.user_id,
             org_unit_id=body.org_unit_id, bundle_id=body.bundle_id,
             inherit=body.inherit, actor_id=actor_id, actor_email=actor_email,
+        )
+
+
+@router.post("/api/v1/platform/institutions/{institution_id}/org-structure/bundles")
+async def save_bundle(institution_id: str, body: SaveRoleBundleRequest, ctx: AuthContext = Depends(authorize())):
+    service.require_super_admin(ctx)
+    actor_id, actor_email = _actor(ctx)
+    factory = get_session_factory()
+    async with factory() as session:
+        return await service.upsert_role_bundle(
+            session, institution_id=institution_id, code=body.code, name=body.name,
+            capabilities=body.capabilities, actor_id=actor_id, actor_email=actor_email,
         )
 
 

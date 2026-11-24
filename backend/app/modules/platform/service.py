@@ -1288,6 +1288,58 @@ async def assign_org_bundle(
 
 
 @platform_level
+async def upsert_role_bundle(
+    session: Any, *, institution_id: str, code: str, name: str,
+    capabilities: list[str], actor_id: str, actor_email: str | None,
+) -> dict[str, Any]:
+    """Create or edit a composable bundle from the atomic capability catalog."""
+    import json
+    import uuid
+
+    from app.core.tenancy.capabilities import Capability
+    from app.models.org_structure import RoleBundle
+
+    inst = await session.get(Institution, institution_id)
+    if inst is None:
+        raise HTTPException(status_code=404, detail={"error_code": "NOT_FOUND"})
+    valid = {c.value for c in Capability}
+    unknown = [c for c in capabilities if c not in valid]
+    if unknown:
+        raise HTTPException(
+            status_code=400,
+            detail={"error_code": "UNKNOWN_CAPABILITY", "capabilities": unknown},
+        )
+    row = (
+        await session.execute(
+            select(RoleBundle).where(
+                RoleBundle.institution_id == institution_id, RoleBundle.code == code
+            )
+        )
+    ).scalar_one_or_none()
+    if row is None:
+        row = RoleBundle(
+            id=f"rb_{uuid.uuid4().hex[:20]}",
+            institution_id=institution_id, code=code, name=name,
+            capabilities_json="[]", is_system=False,
+        )
+        session.add(row)
+    else:
+        row.name = name
+    row.capabilities_json = json.dumps(sorted(set(capabilities)))
+    row.updated_at = datetime.now(UTC)
+    await record_audit(
+        session, actor_id=actor_id, actor_email=actor_email,
+        institution_id=institution_id, action="ROLE_BUNDLE_SAVED",
+        detail={"code": code, "capabilities": sorted(set(capabilities))},
+    )
+    await session.commit()
+    return {
+        "id": row.id, "code": code, "name": name,
+        "capabilities": sorted(set(capabilities)),
+    }
+
+
+@platform_level
 async def delete_org_unit(
     session: Any, *, institution_id: str, unit_id: str,
     actor_id: str, actor_email: str | None,

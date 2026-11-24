@@ -229,6 +229,63 @@ async def test_delegation_ceiling(db_session):
     assert not await can_grant(db_session, institution_id=inst, grantor_id=grantor, target_unit_id=root, capability="user.manage")
 
 
+async def test_quota_denies_one_past_the_limit(db_session):
+    from fastapi import HTTPException
+
+    from app.core.tenancy.quotas import PLAN_QUOTAS, check_quota
+    from app.models.institution_module import InstitutionModule
+
+    inst = await _institution(db_session, "inst-quota")
+    session = db_session
+    session.add(
+        InstitutionModule(
+            institution_id=inst, module_code="campus_core_plan",
+            enabled=True, expires_at=None,
+        )
+    )
+    # Force the plan resolution used by the mock-free session.
+    import app.core.tenancy.quotas as quotas
+
+    original = quotas._plan_for
+
+    async def _stub(_session, _iid):
+        return "starter"
+
+    quotas._plan_for = _stub
+    PLAN_QUOTAS["starter"] = {"staff_seats": 1}
+    try:
+        await _user(db_session, inst)
+        with pytest.raises(HTTPException) as exc:
+            await check_quota(session, inst, "staff_seats")
+        assert exc.value.detail["error_code"] == "QUOTA_EXCEEDED"
+    finally:
+        quotas._plan_for = original
+        del PLAN_QUOTAS["starter"]
+
+
+async def test_org_unit_delete_refuses_when_children_exist(db_session):
+    from fastapi import HTTPException
+
+    from app.modules.platform.service import delete_org_unit
+
+    inst = await _institution(db_session, "inst-orphan")
+    root = await _unit(db_session, inst, "root")
+    child = await _unit(db_session, inst, "child", root)
+    with pytest.raises(HTTPException) as exc:
+        await delete_org_unit(
+            db_session, institution_id=inst, unit_id=root,
+            actor_id="actor", actor_email=None,
+        )
+    assert exc.value.status_code in (404, 409)
+
+    # The empty leaf can be deleted safely.
+    out = await delete_org_unit(
+        db_session, institution_id=inst, unit_id=child,
+        actor_id="actor", actor_email=None,
+    )
+    assert out["deleted"] is True
+
+
 async def test_presets_small_school_vs_college(db_session):
     from app.services.org_preset_service import apply_preset
 
