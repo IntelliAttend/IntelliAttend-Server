@@ -40,9 +40,9 @@
 |----------|-------|-------|
 | QR_SECRET_KEY | (random hex 32) | ENV_FILE_PROD |
 | RESET_TOKEN_SECRET | (random hex 32) | ENV_FILE_PROD |
-| R2_ACCOUNT_ID | fc8a21dba62ac64063637a1bb41ad974 | ENV_FILE_PROD |
-| R2_ACCESS_KEY_ID | b880bcec302e040194afd7fd50fd226c | ENV_FILE_PROD |
-| R2_SECRET_ACCESS_KEY | (see password manager) | ENV_FILE_PROD |
+| R2_ACCOUNT_ID | (see GitHub secret) | ENV_FILE_PROD |
+| R2_ACCESS_KEY_ID | (see GitHub secret) | ENV_FILE_PROD |
+| R2_SECRET_ACCESS_KEY | (see GitHub secret) | ENV_FILE_PROD |
 | METRICS_AUTH_TOKEN | (random hex 32) | ENV_FILE_PROD |
 
 ## Health Endpoints
