@@ -5,7 +5,7 @@ Firebase projects, service-account keys, database names, data, and secrets are
 
 | Dimension | Local dev | Staging | Production |
 |---|---|---|---|
-| Firebase project | `intelliattend-dev` | `intelliattend-staging` | `intelliattend-a2564` |
+| Firebase project | `intelliattend-a2564` (legacy, dev-only) | `intelliattend-a2564` ⚠️ not yet separated | **`intelliattend-3745-prod`** |
 | Firebase admin key | dev service account | staging service account | production service account |
 | Postgres database | `intelliattend_school_dev` / `intelliattend_dev` | `intelliattend_school_staging` | `intelliattend_school` |
 | Data | synthetic only | synthetic only | real |

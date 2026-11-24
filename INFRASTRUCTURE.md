@@ -31,7 +31,7 @@
 | DATABASE_URL | postgresql+asyncpg://intelliattend:***@localhost:5432/intelliattend_school | ENV_FILE_PROD |
 | REDIS_URL | redis://localhost:6379 | ENV_FILE_PROD |
 | JWT_SECRET | (random hex 32) | ENV_FILE_PROD |
-| FIREBASE_PROJECT_ID | intelliattend-a2564 | ENV_FILE_PROD |
+| FIREBASE_PROJECT_ID | intelliattend-3745-prod | ENV_FILE_PROD |
 | GOOGLE_APPLICATION_CREDENTIALS | /app/firebase-credentials.json | ENV_FILE_PROD |
 | DEPLOY_KEY | (random hex 32, must match SmartBoard secret) | Docker -e flag |
 
