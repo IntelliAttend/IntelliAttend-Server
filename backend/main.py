@@ -505,6 +505,7 @@ from app.modules.leaves.faculty_router import router as faculty_leaves_router
 from app.modules.leaves.student_router import router as student_leaves_router
 from app.modules.me.router import router as me_router
 from app.modules.media_push.router import router as v2_media_push_router
+from app.modules.planning.router import router as planning_grids_router
 from app.modules.platform.router import router as platform_router
 from app.modules.principal.router import router as principal_router
 from app.modules.reports.router import router as v2_reports_router
@@ -861,6 +862,9 @@ app.include_router(
 )
 app.include_router(
     calendar_actions_router, tags=["Admin: Calendar Actions"], dependencies=_G_ADMIN
+)
+app.include_router(
+    planning_grids_router, tags=["Admin: Planning Grids"], dependencies=_G_ADMIN
 )
 
 # V1 Faculty Resources Router
