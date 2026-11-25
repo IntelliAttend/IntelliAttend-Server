@@ -79,7 +79,11 @@ BROWSER (headless Chrome, real sign-in through the UI)
   login -> /dashboard/infrastructure/platform
   localStorage token present (647 chars)
   Platform Console rendered with the break-glass banner while a session was open
-  screenshots: D:\Temp\opencode\shots\01-dashboard.png, 02-platform.png
+  Tenants → MRCET selected; Organization screen showed the 4-node tree, role
+  bundles and 5 scoped bindings; Plans & Billing showed module checkboxes,
+  quotas and the two feature-flag toggles.
+  screenshots: D:\Temp\opencode\shots\01-dashboard.png, 02-platform.png,
+  03-tenants.png, 04-org.png, 05-plans.png
 ```
 
 Observed, not inferred: status codes, error codes and response bodies above are
