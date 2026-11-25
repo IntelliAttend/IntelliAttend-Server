@@ -320,6 +320,70 @@ industry patterns instead of screen-specific rules:
       source; future sources are configuration, not new UI code
 - [x] Preserve existing invariants: fail-closed engine, tenant scope, generic terminology
 
+### C5. Inclusion Campus Operating Platform (ICOP) — deep audit (added 2026-11-25)
+
+The calendar is the shared source of truth for the whole ecosystem: server, admin
+panel, Web, faculty/student/parent apps, SmartBoard, BusUnit, Watchman, schedules,
+timetables, attendance, exams and analytics. Every client must ask the server for
+resolved day/schedule context; no client may compute its own truth.
+
+- [x] Inventory **every** time/date/calendar/schedule/session/exam touchpoint in every
+      repository with exact paths and severity (four parallel repo audits complete)
+- [x] Classify each touchpoint: server-authoritative, client-computed, hardcoded,
+      stale-cache risk, or missing integration
+- [ ] Map client → server API contract (time, day profile, schedule, board context,
+      exam sessions, notifications, transport schedules)
+- [ ] Define the robust core engine contract that any application can consume
+- [ ] Identify exam-day behaviour for SmartBoard: board asks server for context on
+      26/27/28 Nov and must render the exam/session/slot the server resolved
+- [ ] Prioritise integrations by risk and produce an implementation sequence
+
+**Audit findings (P0 — ecosystem truth broken/absent)**
+- `time_sync_service.dart` in Faculty/Student apps reads `timestamp`/`server_time_ms`;
+  server `/api/v1/time` returns `server_time`/`epoch_ms` → sync never succeeds; both apps
+  run on device clocks.
+- Faculty mobile repository fabricates attendance history (July→June, Mon–Sat, random
+  P/A) and presents it as server data (`students_repository.dart:419-579`).
+- No public day/context API: `GET /api/v2/admin/holidays/day` is admin-gated; SmartBoard,
+  faculty/student/parent cannot call it. `me/context`, `me/schedule`,
+  `boards/{id}/context`, `tenant/bootstrap` are documented but unbuilt.
+- SmartBoard has no exam screen and no dated context call; it computes "current period"
+  from a weekly weekday-only cache. Day-change detection keys on `weekday`, so 19 Nov and
+  26 Nov (both Thursday) are indistinguishable. On 26/27/28 Nov it will show the regular
+  Thursday/Friday/Saturday grid, not the exam.
+- Exam truth is a free-text payload (`exam_name`, `series`, `session`, seating window)
+  with no dated exam-session/seating entity; a full exam module exists only on an unmerged
+  branch (`34299654`). Decide one authority before shipping.
+- AdminPanel Faculty Dashboard, Start-Session, Reports and Student Attendance Calendar
+  compute today/current/working-day/exam on the client; five copies of hardcoded
+  09:30–15:50 period grid; Sunday-off/09:30 cutoff duplicated in Reports/FacultyReports
+  and absent in HOD reports.
+- Parent app is a transport prototype: no attendance/timetable/exam integration, no API
+  calls, hardcoded +05:30.
+- Web portals are static demos with hardcoded schedules that contradict product claims.
+- BusUnit firmware is a skeleton; Watchman app has no source on any branch.
+
+**Audit findings (P1 — high risk)**
+- Kernel `SessionWindowResolver` and `TermResolver` have zero production callers;
+  `_is_slot_current()` remains the live authority and still fails open when slot times
+  are missing.
+- ISO 1–7 vs 0=Mon weekday contracts conflict in `timetable_assignment_service.py`,
+  `schedule_service.py`, media push, reports, mobile engines and server schema — one
+  timetable value interpreted two ways.
+- UTC/IST literals remain in dashboards, HOD/Principal services, media push, WhatsApp,
+  timetable fallbacks and hydration schemas; a non-IST tenant would be wrong.
+- Scope chain (section/program/department/campus) is never passed to `CalendarEngine`.
+- `calendar_days` legacy table/validator still exists beside `calendar_declarations`.
+- `institutions.timezone` is written without IANA validation; `SessionPolicy` is unwired.
+- Stale validators/docs still assert the old time model; notification `scheduled_at`
+  is stored but never dispatched.
+
+**Correct today (keep and extend)**
+- Tenant-local clock/units, UTC instants, ISO weekdays; fail-closed calendar engine;
+  per-tenant calendar declaration CRUD/sources/day tasks; day profile + unified agenda;
+  period alerts and attendance export using the kernel; session IDs on local date;
+  report date→UTC range helper; board clock sync via `/board/time`.
+
 ### H. Ordered execution
 
 1. A (clock/units) + C (calendar) + B (term resolver) — pure kernel + unit tests
