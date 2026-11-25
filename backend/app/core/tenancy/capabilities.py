@@ -170,14 +170,10 @@ _HOSTEL_CAPABILITIES = frozenset(
     }
 )
 
-_HOSTEL_ADMIN_CAPABILITIES = _HOSTEL_CAPABILITIES | _KITCHEN_MANAGER_CAPABILITIES
-_WARDEN_CAPABILITIES = _HOSTEL_CAPABILITIES | frozenset(
-    {
-        Capability.KITCHEN_VIEW,
-        Capability.KITCHEN_MEMBER_MANAGE,
-        Capability.KITCHEN_REPORT_VIEW,
-    }
-)
+# Hostel roles are seat-inventory only. Kitchen access belongs to kitchen
+# personas (or the institution admin), not to wardens/hostel admins.
+_HOSTEL_ADMIN_CAPABILITIES = _HOSTEL_CAPABILITIES
+_WARDEN_CAPABILITIES = _HOSTEL_CAPABILITIES
 
 
 def capabilities_for_modules(modules: frozenset) -> frozenset[Capability]:
@@ -217,7 +213,7 @@ TEMPLATES: dict[str, dict[str, frozenset[Capability]]] = {
     },
     "departmental": {
         "principal": ALL_CAPABILITIES,
-        "admin": _ADMIN_OPERATIONS | _HOSTEL_ADMIN_CAPABILITIES,
+        "admin": _ADMIN_OPERATIONS | _HOSTEL_CAPABILITIES | _KITCHEN_MANAGER_CAPABILITIES,
         "hod": frozenset(
             {
                 Capability.TIMETABLE_PUBLISH,
@@ -254,7 +250,7 @@ TEMPLATES: dict[str, dict[str, frozenset[Capability]]] = {
 # no single operator holding everything except the principal.
 TEMPLATES["committee"] = {
     "principal": ALL_CAPABILITIES,
-    "admin": _ADMIN_OPERATIONS | _HOSTEL_ADMIN_CAPABILITIES,
+    "admin": _ADMIN_OPERATIONS | _HOSTEL_CAPABILITIES | _KITCHEN_MANAGER_CAPABILITIES,
     "registrar": frozenset({Capability.ADMISSIONS_VERIFY, Capability.OFFICE_WORKFLOW}),
     "exam_cell": frozenset({Capability.EXAMS_SCHEDULE, Capability.EXAMS_VIEW}),
     "accounts": frozenset({Capability.FEES_VIEW, Capability.FEES_RECONCILE}),
