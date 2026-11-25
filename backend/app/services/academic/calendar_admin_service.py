@@ -22,6 +22,7 @@ from app.core.timekernel.registry import (
     validate_payload,
 )
 from app.models.calendar_declaration import CalendarDeclaration
+from app.services.academic.calendar_day_task_service import CalendarDayTaskService
 
 REASON_CODES = frozenset(
     {
@@ -274,6 +275,7 @@ class CalendarAdminService:
                 }
                 for d in profile.declarations
             ],
+            "day_tasks": await CalendarDayTaskService(self.session).list_for_date(tenant_id, day),
         }
 
     async def get(self, tenant_id: str, day_id: int) -> dict[str, Any] | None:

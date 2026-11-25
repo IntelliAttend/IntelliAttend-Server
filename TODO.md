@@ -292,6 +292,11 @@ share the same timeline.
       actions in the card itself; `GET /api/v2/admin/holidays/day?day=...` backs it
 - [x] Multi-select mode: header Select/Done button; selecting days then Declare Holidays
       opens the 3-step wizard; GET day endpoint verified 200 on local dev
+- [x] Day tasks/events (migration `0056`): tenant-scoped `calendar_day_tasks` with generic
+      `task_type` (task/event/reminder/follow_up) and `status`; admin-only authoring,
+      tenant-scoped API, included in the day profile; inline task editor in the day panel
+- [x] Terminology: generic "calendar day declaration" / "day task" names throughout new
+      code so future categories do not inherit holiday-specific wording
 
 ### H. Ordered execution
 

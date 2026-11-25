@@ -8,6 +8,7 @@ import pytest
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from app.models.base import Base
+from app.models.calendar_day_task import CalendarDayTask
 from app.models.calendar_declaration import CalendarDeclaration
 from app.models.institution import Institution
 from app.models.period_grid import PeriodGrid, TimePattern
@@ -34,6 +35,7 @@ async def calendar_db():
             tables=[
                 Institution.__table__,
                 CalendarDeclaration.__table__,
+                CalendarDayTask.__table__,
                 PeriodGrid.__table__,
                 TimePattern.__table__,
             ],
