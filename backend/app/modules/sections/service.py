@@ -17,6 +17,7 @@ class SectionService:
     async def list_sections(
         academic_year: str | None = None,
         semester: str | None = None,
+        resource_ids: set[str] | None = None,
     ) -> list[dict]:
         factory = get_session_factory()
         async with factory() as session:
@@ -25,6 +26,17 @@ class SectionService:
                 stmt = stmt.where(Section.academic_year == academic_year)
             if semester:
                 stmt = stmt.where(Section.semester == semester)
+            if resource_ids:
+                from sqlalchemy import select as _select
+
+                from app.models.department import Program
+
+                allowed_programs = (
+                    await session.execute(
+                        _select(Program.id).where(Program.department_id.in_(resource_ids))
+                    )
+                ).scalars().all()
+                stmt = stmt.where(Section.program_id.in_(allowed_programs))
             stmt = stmt.order_by(Section.name)
             result = await session.execute(stmt)
             sections = result.scalars().all()

@@ -37,6 +37,7 @@ class SessionService:
         section_id: str | None = None,
         date_from: str | None = None,
         date_to: str | None = None,
+        section_ids: set[str] | None = None,
     ) -> list[dict]:
         factory = get_session_factory()
         async with factory() as session:
@@ -88,6 +89,8 @@ class SessionService:
                 stmt = stmt.where(AttendanceSession.status == status_filter)
             if section_id:
                 stmt = stmt.where(AttendanceSession.section_id == section_id)
+            if section_ids:
+                stmt = stmt.where(AttendanceSession.section_id.in_(section_ids))
             if date_from or date_to:
                 # The frontend sends IST calendar dates (YYYY-MM-DD). created_at
                 # is stored in UTC. Convert the IST day boundaries to UTC so the

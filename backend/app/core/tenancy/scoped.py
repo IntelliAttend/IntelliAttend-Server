@@ -119,6 +119,7 @@ async def effective_capabilities(
     user_id: str,
     unit_id: str,
     modules: frozenset[str] | None = None,
+    role: str | None = None,
 ) -> frozenset[Capability]:
     """Capabilities this person holds at this exact node.
 
@@ -162,6 +163,32 @@ async def effective_capabilities(
                 continue
             if cap in ceiling:
                 granted.add(cap)
+
+    # Explicit capability OFF switches withhold the action everywhere — the
+    # same override the persona matrix exposes in the Super Admin console.
+    from app.core.tenancy.capabilities import persona_for_role
+    from app.models.role_capability import RoleCapability
+    from app.models.user import User
+
+    if role is None:
+        user_row = await session.get(User, user_id)
+        role = getattr(user_row, "role", None) if user_row else None
+    if role:
+        persona = persona_for_role(role)
+        denies = (
+            await session.execute(
+                select(RoleCapability.capability).where(
+                    RoleCapability.institution_id == institution_id,
+                    RoleCapability.persona == persona,
+                    RoleCapability.allowed.is_(False),
+                )
+            )
+        ).scalars().all()
+        for code in denies:
+            try:
+                granted.discard(Capability(code))
+            except ValueError:
+                continue
     return frozenset(granted)
 
 
@@ -172,11 +199,12 @@ async def scoped_can(
     user_id: str,
     unit_id: str,
     capability: Capability | str,
+    role: str | None = None,
 ) -> bool:
     """The deny-by-default check used by the central gate."""
     cap = capability if isinstance(capability, Capability) else Capability(capability)
     return cap in await effective_capabilities(
-        session, institution_id=institution_id, user_id=user_id, unit_id=unit_id
+        session, institution_id=institution_id, user_id=user_id, unit_id=unit_id, role=role
     )
 
 
@@ -199,7 +227,8 @@ async def can_grant(
 
 
 async def scoped_resources(
-    session: AsyncSession, institution_id: str, user_id: str, unit_id: str
+    session: AsyncSession, institution_id: str, user_id: str, unit_id: str,
+    role: str | None = None,
 ) -> tuple[bool, set[str]]:
     """Data scope of an active organizational node.
 
@@ -246,6 +275,51 @@ async def scoped_resources(
     return False, {str(r) for r in rows}
 
 
+async def request_scope(
+    session: AsyncSession, request: Any, ctx: Any
+) -> set[str] | None:
+    """Resource IDs allowed for this request's active org node.
+
+    Returns None when no scope was requested or the caller holds a root
+    binding (no row filter). Otherwise a set of resource IDs to filter by.
+    """
+    unit = request.headers.get("x-org-unit")
+    if not unit:
+        return None
+    from app.core.tenancy.context import get_required_tenant
+
+    tctx = get_required_tenant()
+    if tctx is None or not tctx.tenant_id:
+        return None
+    unrestricted, ids = await scoped_resources(
+        session, tctx.tenant_id, ctx.user_id, unit, role=ctx.role
+    )
+    return None if unrestricted else ids
+
+
+async def scoped_section_ids(
+    session: AsyncSession, institution_id: str, resource_ids: set[str] | None
+) -> set[str] | None:
+    """Expand linked departments into their section IDs for section-owned rows."""
+    if resource_ids is None:
+        return None
+    from sqlalchemy import select
+
+    from app.models.department import Section
+
+    ids = set(resource_ids)
+    rows = (
+        await session.execute(
+            select(Section.id).where(
+                Section.institution_id == institution_id,
+                Section.department_id.in_(resource_ids),
+            )
+        )
+    ).scalars().all()
+    ids.update(str(r) for r in rows)
+    return ids
+
+
 def scope_column(query: Any, column: Any, resource_ids: set[str], unrestricted: bool = False) -> Any:
     """Filter a query to visible resources. No configured links = no filter."""
     if unrestricted or not resource_ids:
@@ -259,6 +333,8 @@ __all__ = [
     "effective_capabilities",
     "scoped_can",
     "scoped_resources",
+    "scoped_section_ids",
+    "request_scope",
     "scope_column",
     "can_grant",
 ]

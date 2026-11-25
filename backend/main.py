@@ -871,6 +871,9 @@ from app.core.tenancy.context import (
     gated_client as _gated_client,
 )
 from app.core.tenancy.context import (
+    gated_feature_flag as _gated_feature_flag,
+)
+from app.core.tenancy.context import (
     gated_function as _gated_function,
 )
 from app.core.tenancy.context import (
@@ -949,6 +952,9 @@ _G_TIMETABLE_CAPABILITY = [
     # No-op unless the caller supplies X-Org-Unit, so existing clients are unaffected.
     Depends(_gated_scoped_capability("timetable.view")),
 ]
+# Plan-level feature gate (step 3). Editing exam_automation off blocks the
+# examination API immediately — distinct from a role error.
+_G_EXAM_PLAN = [Depends(_gated_feature_flag("exam_automation"))]
 
 app.include_router(auth.router, prefix="/api/v1/auth", tags=["Authentication"])
 app.include_router(permissions_router, prefix="/api/v1/auth", tags=["Authorization"])
@@ -1040,7 +1046,7 @@ app.include_router(workflow_api.router, dependencies=_G_CORE)
 app.include_router(admissions_router, dependencies=_G_ADMISSIONS)
 app.include_router(fees_router, dependencies=_G_FEES)
 app.include_router(exit_router, dependencies=_G_CORE)
-app.include_router(exams_router, dependencies=_G_EXAMS)
+app.include_router(exams_router, dependencies=[*_G_EXAMS, *_G_EXAM_PLAN])
 app.include_router(progression_router, dependencies=_G_CORE)
 app.include_router(reporting_router, dependencies=_G_ADMIN)
 app.include_router(discipline_router, dependencies=_G_ADMIN)

@@ -22,6 +22,7 @@ class StudentService:
         offset: int = 0,
         department: str | None = None,
         section: str | None = None,
+        resource_ids: set[str] | None = None,
     ) -> list[dict]:
         factory = get_session_factory()
         async with factory() as session:
@@ -42,6 +43,18 @@ class StudentService:
                 .join(Department, StudentProfile.department_id == Department.id, isouter=True)
                 .join(Section, StudentProfile.section_id == Section.id, isouter=True)
                 .where(User.role == "student", User.is_active == True)
+                .where(
+                    StudentProfile.department_id == department
+                    if department else True
+                )
+                .where(
+                    StudentProfile.section_id == section
+                    if section else True
+                )
+                .where(
+                    StudentProfile.department_id.in_(resource_ids)
+                    if resource_ids else True
+                )
                 .order_by(StudentProfile.roll_number)
                 .offset(offset)
                 .limit(limit)

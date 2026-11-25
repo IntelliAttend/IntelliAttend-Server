@@ -355,6 +355,7 @@ async def my_scoped_context(org_unit: str, ctx: AuthContext = Depends(authorize(
             institution_id=ctx.institution_id,
             user_id=ctx.user_id,
             unit_id=org_unit,
+            role=ctx.role,
         )
         scope = await subtree(session, ctx.institution_id, org_unit)
     return {

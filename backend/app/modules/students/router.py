@@ -1,6 +1,8 @@
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 
 from app.core.authorization import AuthContext, authorize
+from app.core.database import get_session_factory
+from app.core.tenancy.scoped import request_scope
 from app.modules.students import schemas
 from app.modules.students.service import StudentService
 
@@ -9,17 +11,22 @@ router = APIRouter(prefix="/v2/admin/students", tags=["Admin: Students"])
 
 @router.get("", response_model=list[schemas.StudentResponse])
 async def list_students(
+    request: Request,
     limit: int = Query(100, ge=1, le=5000),
     offset: int = Query(0, ge=0),
     department: str | None = Query(None),
     section: str | None = Query(None),
     ctx: AuthContext = Depends(authorize()),
 ):
+    factory = get_session_factory()
+    async with factory() as session:
+        resource_ids = await request_scope(session, request, ctx)
     return await StudentService.list_students(
         limit=limit,
         offset=offset,
         department=department,
         section=section,
+        resource_ids=resource_ids,
     )
 
 

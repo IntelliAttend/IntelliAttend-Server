@@ -13,7 +13,7 @@ logger = logging.getLogger(__name__)
 
 class SubjectService:
     @staticmethod
-    async def list_subjects() -> list[dict]:
+    async def list_subjects(resource_ids: set[str] | None = None) -> list[dict]:
         factory = get_session_factory()
         async with factory() as session:
             stmt = (
@@ -22,6 +22,8 @@ class SubjectService:
                 .where(Course.deleted_at.is_(None))
                 .order_by(Course.code)
             )
+            if resource_ids:
+                stmt = stmt.where(Course.department_id.in_(resource_ids))
             result = await session.execute(stmt)
             rows = result.all()
 

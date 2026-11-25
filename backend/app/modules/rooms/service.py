@@ -19,7 +19,7 @@ def _generate_room_id(building: str, room_number: str) -> str:
 
 class RoomService:
     @staticmethod
-    async def list_rooms(include_archived: bool = False) -> list[dict]:
+    async def list_rooms(include_archived: bool = False, resource_ids: set[str] | None = None) -> list[dict]:
         factory = get_session_factory()
         async with factory() as session:
             stmt = scope_select(select(
@@ -31,7 +31,10 @@ class RoomService:
                 Room.latitude,
                 Room.longitude,
                 Room.geofence_radius,
+                Room.department_id,
             ), Room)
+            if resource_ids:
+                stmt = stmt.where(Room.department_id.in_(resource_ids))
             if not include_archived:
                 stmt = stmt.where(Room.status == "active")
             stmt = stmt.order_by(Room.building, Room.floor, Room.room_number)

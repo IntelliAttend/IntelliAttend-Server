@@ -29,6 +29,7 @@ class EnrollmentService:
         section_id: str | None = None,
         academic_year: str | None = None,
         semester: str | None = None,
+        section_ids: set[str] | None = None,
     ) -> list[dict]:
         factory = get_session_factory()
         async with factory() as session:
@@ -66,6 +67,8 @@ class EnrollmentService:
                 conditions.append(Enrollment.academic_year == academic_year)
             if semester:
                 conditions.append(Enrollment.semester == semester)
+            if section_ids:
+                conditions.append(Enrollment.section_id.in_(section_ids))
             if conditions:
                 stmt = stmt.where(and_(*conditions))
 

@@ -449,6 +449,7 @@ def gated_scoped_capability(capability: str):
                 user_id=ctx.user_id,
                 unit_id=unit_id,
                 capability=capability,
+                role=ctx.role,
             )
         if not allowed:
             raise HTTPException(

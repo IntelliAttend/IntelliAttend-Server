@@ -18,7 +18,7 @@ DAY_NAMES = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday",
 
 class TimetableService:
     @staticmethod
-    async def list_slots() -> list[dict]:
+    async def list_slots(section_ids: set[str] | None = None) -> list[dict]:
         from app.core import time as time_mod
         from app.models.enrollment import TimetableOverride
         from app.services.common.timetable_override_cache import (
@@ -101,6 +101,8 @@ class TimetableService:
                 .outerjoin(Room, TimetableSlot.room_id == Room.id)
                 .order_by(TimetableSlot.day_of_week, TimetableSlot.start_time)
             )
+            if section_ids:
+                stmt = stmt.where(TimetableSlot.section_id.in_(section_ids))
             result = await session.execute(stmt)
             rows = result.all()
 

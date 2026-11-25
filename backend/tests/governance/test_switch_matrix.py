@@ -1,0 +1,408 @@
+"""Complete switch-enforcement matrix.
+
+For every switch the Super Admin can flip, this suite asserts both halves of
+the requirement:
+
+  * functional   — the backend refuses the action (module / client / function /
+                   capability / persona / scope / quota / plan flag);
+  * visible      — the AdminPanel's route map declares the owning module, so
+                   hiding the nav and the route follows the same decision.
+
+A switch that only changes a number on a screen is a bug. These tests exist to
+make that impossible to introduce silently.
+"""
+
+from __future__ import annotations
+
+import uuid
+from contextlib import asynccontextmanager
+from pathlib import Path
+
+import pytest
+from sqlalchemy import select
+
+from app.core.tenancy.access import module_ceiling
+from app.core.tenancy.capabilities import CAPABILITY_MODULE, Capability
+from app.core.tenancy.features import effective_surfaces, function_enabled, tenant_modules
+from app.core.tenancy.scoped import effective_capabilities, scoped_can, unit_chain
+
+# Models must be registered before the in-memory schema fixture runs.
+from app.models.institution_client import InstitutionClient  # noqa: E402
+from app.models.institution_function_override import InstitutionFunctionOverride  # noqa: E402
+from app.models.institution_module import InstitutionModule  # noqa: E402
+from app.models.role_capability import RoleCapability  # noqa: E402
+from app.models.user import User  # noqa: E402
+
+pytestmark = pytest.mark.asyncio
+
+
+def _id(prefix: str) -> str:
+    return f"{prefix}_{uuid.uuid4().hex[:16]}"
+
+
+def _same_session_factory(session):
+    """Services create their own session; bind them to the test session."""
+
+    @asynccontextmanager
+    async def _ctx():
+        yield session
+
+    def _factory():
+        # Production get_session_factory() returns a callable that yields the
+        # async context manager; the service invokes it a second time.
+        def _inner():
+            return _ctx()
+
+        return _inner
+
+    return _factory
+
+
+async def _institution(session, slug: str) -> str:
+    from app.models.institution import Institution
+
+    session.add(Institution(id=slug, slug=slug, name=f"Test {slug}", timezone="UTC", status="active"))
+    await session.flush()
+    return slug
+
+
+async def _buy(session, institution_id: str, *codes: str) -> None:
+    from app.models.institution_module import InstitutionModule
+
+    for code in codes:
+        session.add(
+            InstitutionModule(
+                institution_id=institution_id, module_code=code,
+                enabled=True, expires_at=None,
+            )
+        )
+    await session.flush()
+
+
+async def _user(session, institution_id: str) -> str:
+
+    uid = _id("usr")
+    session.add(
+        User(
+            id=uid, institution_id=institution_id, email=f"{uid}@example.com",
+            name=uid, role="faculty", auth_status="active", is_active=True,
+            firebase_uid=uid,
+        )
+    )
+    await session.flush()
+    return uid
+
+
+async def _unit(session, institution_id: str, code: str, parent_id: str | None = None) -> str:
+    from app.models.org_structure import OrgUnit
+
+    uid = _id("ou")
+    session.add(
+        OrgUnit(
+            id=uid, institution_id=institution_id, parent_id=parent_id,
+            code=code, name=code, kind="unit",
+        )
+    )
+    await session.flush()
+    return uid
+
+
+async def _bundle(session, institution_id: str, caps: list[str]) -> str:
+    import json
+
+    from app.models.org_structure import RoleBundle
+
+    bid = _id("rb")
+    session.add(
+        RoleBundle(
+            id=bid, institution_id=institution_id, code=bid, name=bid,
+            capabilities_json=json.dumps(caps), is_system=False,
+        )
+    )
+    await session.flush()
+    return bid
+
+
+async def _assign(session, institution_id: str, user_id: str, unit_id: str, bundle_id: str) -> None:
+    from app.models.org_structure import OrgAssignment
+
+    session.add(
+        OrgAssignment(
+            id=_id("oa"), institution_id=institution_id, user_id=user_id,
+            org_unit_id=unit_id, bundle_id=bundle_id, inherit=True,
+        )
+    )
+    await session.flush()
+
+
+# ── MODULE SWITCH ─────────────────────────────────────────────────────────
+
+
+async def test_module_switch_off_removes_it_from_ceiling(db_session):
+    from app.core.tenancy.context import tenant_scope
+
+    inst = await _institution(db_session, "mat-module")
+    await _buy(db_session, inst, "attendance_core", "fees")
+    row = (
+        await db_session.execute(
+            select(InstitutionModule).where(
+                InstitutionModule.institution_id == inst,
+                InstitutionModule.module_code == "fees",
+            )
+        )
+    ).scalar_one()
+    row.enabled = False
+    await db_session.flush()
+
+    with tenant_scope(inst, role="faculty"):
+        modules = await tenant_modules(db_session, inst)
+    assert "fees" not in {str(m) for m in modules}
+    ceiling = module_ceiling(frozenset(str(m) for m in modules))
+    assert "fee:view" not in ceiling
+    assert "attendance:view" in ceiling
+
+
+# ── CLIENT / FUNCTION SWITCH ──────────────────────────────────────────────
+
+
+async def test_client_switch_off_disables_whole_surface(db_session):
+    from app.modules.platform.service import CLIENT_SURFACES, SURFACE_FUNCTIONS
+
+    inst = await _institution(db_session, "mat-client")
+    await _buy(db_session, inst, "attendance_core", "student_app")
+    db_session.add(
+        InstitutionClient(
+            institution_id=inst, client_code="student_mobile",
+            enabled=False, priority=3,
+        )
+    )
+    await db_session.flush()
+
+    from app.core.tenancy.context import tenant_scope
+
+    with tenant_scope(inst, role="faculty"):
+        surfaces = await effective_surfaces(
+            db_session, inst, client_specs=CLIENT_SURFACES,
+            surface_functions=SURFACE_FUNCTIONS,
+        )
+        student = next(s for s in surfaces if s["code"] == "student_mobile")
+        assert student["enabled"] is False
+        assert all(f["enabled"] is False for f in student["functions"])
+        assert await function_enabled(db_session, inst, "student_mobile", "timetable") is False
+
+
+async def test_function_switch_off_kills_only_that_function(db_session):
+
+    inst = await _institution(db_session, "mat-function")
+    await _buy(db_session, inst, "attendance_core", "student_app")
+    db_session.add(
+        InstitutionFunctionOverride(
+            id=_id("ifo"), institution_id=inst, client_code="student_mobile",
+            function_code="timetable", enabled=False,
+        )
+    )
+    await db_session.flush()
+
+    from app.core.tenancy.context import tenant_scope
+
+    with tenant_scope(inst, role="faculty"):
+        assert await function_enabled(db_session, inst, "student_mobile", "timetable") is False
+        assert await function_enabled(db_session, inst, "student_mobile", "attendance") is True
+
+
+# ── CAPABILITY / PERSONA SWITCH ───────────────────────────────────────────
+
+
+async def test_capability_switch_off_denies_and_removes_permission(db_session):
+    from app.core.tenancy.access import resolve_access
+    from app.core.tenancy.capabilities import resolve_structure
+
+    inst = await _institution(db_session, "mat-capability")
+    await _buy(db_session, inst, "attendance_core", "admin_console")
+    user = await _user(db_session, inst)
+    root = await _unit(db_session, inst, "root")
+    bundle = await _bundle(db_session, inst, ["timetable.view", "report.view"])
+    await _assign(db_session, inst, user, root, bundle)
+
+    db_session.add(
+        RoleCapability(
+            institution_id=inst, persona="faculty", capability="timetable.view",
+            allowed=False,
+        )
+    )
+    await db_session.flush()
+
+    assert await scoped_can(db_session, institution_id=inst, user_id=user, unit_id=root, capability="timetable.view") is False
+    assert await scoped_can(db_session, institution_id=inst, user_id=user, unit_id=root, capability="report.view") is True
+
+    access = await resolve_access(session=db_session, user_id=user, role="faculty", institution_id=inst, modules=frozenset({"attendance_core", "admin_console"}))
+    assert "timetable:view" not in access.permissions
+    assert "attendance:view" in access.permissions
+
+    structure = resolve_structure(template="departmental", modules=frozenset({"attendance_core", "admin_console"}), overrides={("faculty", "timetable.view"): False})
+    assert "timetable.view" not in {c.value for c in structure["faculty"]}
+
+
+async def test_absent_persona_has_no_authority(db_session):
+    from app.core.tenancy.capabilities import resolve_structure
+
+    structure = resolve_structure(template="departmental", modules=frozenset({"attendance_core", "admin_console"}), presence={"faculty": False}, overrides={})
+    assert structure["faculty"] == frozenset()
+    assert structure["principal"] != frozenset()  # roll-up keeps top authority
+
+
+# ── PLAN FLAG SWITCH ──────────────────────────────────────────────────────
+
+
+async def test_plan_flag_edit_is_effective_immediately(db_session):
+    from app.core.tenancy.plan_catalog import effective_plan
+    from app.modules.platform.service import save_plan
+
+    base = await effective_plan(db_session, "campus_core")
+    assert base["feature_flags"]["exam_automation"] is False
+
+    await save_plan(
+        db_session, code="campus_core", name="Core", description=None,
+        modules=base["modules"], quotas=base["quotas"],
+        feature_flags={"exam_automation": True}, is_active=True,
+        actor_id="actor", actor_email=None,
+    )
+    edited = await effective_plan(db_session, "campus_core")
+    assert edited["feature_flags"]["exam_automation"] is True
+
+
+# ── UI CONTRACT: every switch must have a visible consequence ────────────
+
+
+def test_frontend_route_map_covers_every_module():
+    """A module that exists in the catalog must be nameable by the UI gate.
+
+    Without this, an operator could disable a module that no route declares,
+    and the nav would keep showing a page whose API is dead — exactly the
+    'invisible vs functional' mismatch this audit is meant to prevent.
+    """
+    from app.core.tenancy.entitlements import CATALOG
+
+    frontend = (
+        Path(__file__).resolve().parents[4]
+        / "IntelliAttend-AdminPanel"
+        / "src"
+        / "hooks"
+        / "useMeContext.ts"
+    )
+    source = frontend.read_text(encoding="utf-8")
+    block = source.split("const MODULE_PATHS")[1].split("export function moduleForPath")[0]
+    # Modules with no user-facing page yet: disabling them has no visible
+    # consequence by definition — the backend gate still removes the API.
+    backend_only = {"transport", "campus_perimeter"}
+    missing = [
+        m.value for m in CATALOG
+        if m.value not in backend_only and f"'{m.value}'" not in block
+    ]
+    assert not missing, f"modules missing from AdminPanel route map: {missing}"
+
+
+def test_frontend_route_map_covers_every_capability_with_module_owner():
+    """Every capability must be reachable from a route the UI gates."""
+    frontend = (
+        Path(__file__).resolve().parents[4]
+        / "IntelliAttend-AdminPanel"
+        / "src"
+        / "hooks"
+        / "useMeContext.ts"
+    )
+    source = frontend.read_text(encoding="utf-8")
+    block = source.split("const PATH_CAPABILITIES")[1].split("export function pathCapabilityAllowed")[0]
+    missing = [c.value for c in Capability if f"'{c.value}'" not in block]
+    # Some capabilities are action-level (publish/manage) and are gated on
+    # buttons rather than routes; those are acceptable omissions here.
+    route_level = {"timetable.view", "attendance.view", "report.view", "student.view",
+                   "faculty.view", "exams.view", "fees.view", "board.display",
+                   "notify.send", "leave.approve", "settings.edit", "session.create",
+                   "admissions.verify"}
+    assert not (set(missing) & route_level), f"route-level capabilities missing from UI gate: {set(missing) & route_level}"
+
+
+async def test_students_list_filters_rows_by_org_scope(db_session, monkeypatch):
+    from app.core.tenancy.context import tenant_scope
+    from app.models.department import Department
+    from app.models.student_profile import StudentProfile
+    from app.modules.students.service import StudentService
+
+    inst = await _institution(db_session, "scope-students")
+    cs = Department(id="dep-cs", institution_id=inst, name="CS", code="CS")
+    ec = Department(id="dep-ec", institution_id=inst, name="EC", code="EC")
+    db_session.add_all([cs, ec])
+    await db_session.flush()
+    u1 = await _user(db_session, inst)
+    u2 = await _user(db_session, inst)
+    for uid in (u1, u2):
+        (await db_session.get(User, uid)).role = "student"
+    db_session.add_all([
+        StudentProfile(institution_id=inst, user_id=u1, roll_number="R1", department_id="dep-cs"),
+        StudentProfile(institution_id=inst, user_id=u2, roll_number="R2", department_id="dep-ec"),
+    ])
+    await db_session.flush()
+
+    from app.modules.students import service as student_service
+
+    monkeypatch.setattr(student_service, "get_session_factory", _same_session_factory(db_session))
+    _inner = student_service.get_session_factory()
+    async with _inner() as patched_session:
+        assert patched_session is db_session
+    with tenant_scope(inst, role="faculty"):
+        rows = await StudentService.list_students(resource_ids={"dep-cs"})
+        all_rows = await StudentService.list_students()
+    assert {r["department_id"] for r in rows} == {"dep-cs"}
+    assert len(all_rows) == 2
+
+
+async def test_sections_list_filters_rows_by_org_scope(db_session, monkeypatch):
+    from app.core.tenancy.context import tenant_scope
+    from app.models.department import Department, Program, Section
+    from app.modules.sections.service import SectionService
+
+    inst = await _institution(db_session, "scope-sections")
+    db_session.add_all([
+        Department(id="dep-cs", institution_id=inst, name="CS", code="CS"),
+        Department(id="dep-ec", institution_id=inst, name="EC", code="EC"),
+    ])
+    await db_session.flush()
+    db_session.add_all([
+        Program(id="prog-cs", institution_id=inst, department_id="dep-cs", name="BTech CS", duration_years=4),
+        Program(id="prog-ec", institution_id=inst, department_id="dep-ec", name="BTech EC", duration_years=4),
+    ])
+    await db_session.flush()
+    db_session.add_all([
+        Section(id="sec-cs", institution_id=inst, name="A", academic_year="2026", semester="1", program_id="prog-cs"),
+        Section(id="sec-ec", institution_id=inst, name="A", academic_year="2026", semester="1", program_id="prog-ec"),
+    ])
+    await db_session.flush()
+    from app.modules.sections import service as section_service
+
+    monkeypatch.setattr(section_service, "get_session_factory", _same_session_factory(db_session))
+    with tenant_scope(inst, role="faculty"):
+        rows = await SectionService.list_sections(resource_ids={"dep-cs"})
+        all_rows = await SectionService.list_sections()
+    assert {s["id"] for s in rows} == {"sec-cs"}
+    assert {s["id"] for s in all_rows} == {"sec-cs", "sec-ec"}
+
+
+def test_plan_feature_flag_gate_is_mounted():
+    """A plan flag that is never mounted is a number on a screen, not a gate."""
+    main_py = Path(__file__).resolve().parents[2] / "main.py"
+    source = main_py.read_text(encoding="utf-8")
+    assert "_G_EXAM_PLAN" in source
+    assert "exams_router, dependencies=[*_G_EXAMS, *_G_EXAM_PLAN]" in source
+
+
+def test_capability_module_map_is_total():
+    """Every capability maps to a real module — no orphan capability can be granted."""
+    from app.core.tenancy.entitlements import CATALOG
+
+    known = {m.value for m in CATALOG}
+    for cap, module in CAPABILITY_MODULE.items():
+        assert module in known, f"{cap.value} maps to unknown module {module}"
+
+
+
