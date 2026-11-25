@@ -359,6 +359,10 @@ resolved day/schedule context; no client may compute its own truth.
 - [x] Scenario tests: precise triggers, disabled actions, module gating, tenant isolation,
       payload validation, authority
 - [x] Architecture document `docs/architecture/ICOP_TIMELINE.md`
+- [x] Admin UI visibility: Exam Sessions page (date-scoped CRUD) and Scheduled Actions page
+      (registry-driven forms, due-action panel), both in the main navigation
+- [x] Day-profile agenda renders exam-session details (series/session/syllabus/room) and
+      links exam items to the Exam Sessions page
 
 **Audit findings (P0 — ecosystem truth broken/absent)**
 - `time_sync_service.dart` in Faculty/Student apps reads `timestamp`/`server_time_ms`;
