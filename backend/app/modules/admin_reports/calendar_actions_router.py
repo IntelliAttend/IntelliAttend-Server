@@ -36,13 +36,22 @@ def _parse_time(value: str | None) -> time | None:
         raise CalendarActionError("trigger_time must be HH:MM") from exc
 
 
+def _date(value: str | None) -> date | None:
+    if not value:
+        return None
+    try:
+        return date.fromisoformat(value)
+    except ValueError as exc:
+        raise CalendarActionError("trigger_date must be YYYY-MM-DD") from exc
+
+
 def _input(payload: dict) -> CalendarActionInput:
     return CalendarActionInput(
         name=str(payload.get("name", "")),
         action_type=str(payload.get("action_type", "")),
         module_code=str(payload.get("module_code", "")),
         trigger_type=str(payload.get("trigger_type", "time")),
-        trigger_date=payload.get("trigger_date"),
+        trigger_date=_date(payload.get("trigger_date")),
         trigger_time=_parse_time(payload.get("trigger_time")),
         source_code=payload.get("source_code"),
         scope_type=str(payload.get("scope_type", "institution")),
