@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import date, datetime
 
 from pydantic import BaseModel, Field
 
@@ -337,3 +337,220 @@ class HostelPlanInventoryReportResponse(BaseModel):
 
 class HostelPlanPurchaseReportResponse(BaseModel):
     purchases: list[HostelPlanPurchaseResponse] = []
+
+
+# ── Daily attendance, leave and guest beds ────────────────────────────────
+
+
+class AttendanceResponse(BaseModel):
+    id: str
+    hostel_id: str
+    student_id: str
+    student_name: str | None = None
+    hostel_name: str | None = None
+    room_number: str | None = None
+    seat_code: str | None = None
+    attendance_date: date
+    status: str
+    check_in_at: datetime | None = None
+    check_out_at: datetime | None = None
+    expected_return_at: datetime | None = None
+    remarks: str | None = None
+
+
+class AttendanceUpsert(BaseModel):
+    student_id: str
+    status: str = Field(pattern="^(PRESENT|ABSENT|ON_LEAVE|OUTSIDE_HOSTEL|NOT_MARKED)$")
+    check_in_at: datetime | None = None
+    check_out_at: datetime | None = None
+    expected_return_at: datetime | None = None
+    remarks: str | None = Field(None, max_length=500)
+
+
+class AttendanceBulkRequest(BaseModel):
+    attendance_date: date
+    records: list[AttendanceUpsert]
+
+
+class AttendanceDashboardResponse(BaseModel):
+    attendance_date: date
+    total_students: int = 0
+    present: int = 0
+    absent: int = 0
+    on_leave: int = 0
+    outside_hostel: int = 0
+    expected_to_return: int = 0
+    not_marked: int = 0
+
+
+class LeaveResponse(BaseModel):
+    id: str
+    hostel_id: str
+    student_id: str
+    student_name: str | None = None
+    leave_type: str
+    reason: str | None = None
+    valid_from: datetime
+    valid_until: datetime
+    status: str
+    approved_by: str | None = None
+    approved_at: datetime | None = None
+
+
+class LeaveCreate(BaseModel):
+    student_id: str
+    leave_type: str = Field(default="OTHER", max_length=40)
+    reason: str | None = Field(None, max_length=500)
+    valid_from: datetime
+    valid_until: datetime
+
+
+class LeaveDecision(BaseModel):
+    decision: str = Field(pattern="^(APPROVED|REJECTED|CANCELLED)$")
+    remarks: str | None = Field(None, max_length=500)
+
+
+class TemporaryBedResponse(BaseModel):
+    id: str
+    hostel_id: str
+    seat_id: str
+    seat_code: str | None = None
+    room_number: str | None = None
+    student_id: str | None = None
+    leave_record_id: str | None = None
+    source: str
+    valid_from: datetime
+    valid_until: datetime
+    reason: str | None = None
+    status: str
+    approved_by: str | None = None
+    approved_at: datetime | None = None
+
+
+class TemporaryBedCreate(BaseModel):
+    seat_id: str
+    student_id: str | None = None
+    leave_record_id: str | None = None
+    valid_from: datetime
+    valid_until: datetime
+    reason: str | None = Field(None, max_length=500)
+
+
+class TemporaryBedDecision(BaseModel):
+    decision: str = Field(pattern="^(APPROVED|REJECTED)$")
+    remarks: str | None = Field(None, max_length=500)
+
+
+class GuestRecordResponse(BaseModel):
+    id: str
+    hostel_id: str
+    full_name: str
+    contact_number: str
+    id_reference: str | None = None
+    purpose: str
+    person_visited: str | None = None
+    arrival_at: datetime
+    expected_departure_at: datetime
+    status: str
+    approved_by: str | None = None
+    remarks: str | None = None
+
+
+class GuestRecordCreate(BaseModel):
+    hostel_id: str
+    full_name: str = Field(min_length=1, max_length=150)
+    contact_number: str = Field(min_length=1, max_length=30)
+    id_reference: str | None = Field(None, max_length=100)
+    purpose: str = Field(min_length=1, max_length=200)
+    person_visited: str | None = Field(None, max_length=150)
+    arrival_at: datetime
+    expected_departure_at: datetime
+    remarks: str | None = Field(None, max_length=500)
+
+
+class GuestRecordUpdate(BaseModel):
+    full_name: str | None = Field(None, min_length=1, max_length=150)
+    contact_number: str | None = Field(None, min_length=1, max_length=30)
+    id_reference: str | None = Field(None, max_length=100)
+    purpose: str | None = Field(None, min_length=1, max_length=200)
+    person_visited: str | None = Field(None, max_length=150)
+    expected_departure_at: datetime | None = None
+    remarks: str | None = Field(None, max_length=500)
+
+
+class GuestAllocationResponse(BaseModel):
+    id: str
+    hostel_id: str
+    guest_id: str
+    guest_name: str | None = None
+    seat_id: str
+    seat_code: str | None = None
+    room_number: str | None = None
+    availability_id: str | None = None
+    valid_from: datetime
+    valid_until: datetime
+    status: str
+    approved_by: str | None = None
+    checked_in_at: datetime | None = None
+    checked_out_at: datetime | None = None
+    remarks: str | None = None
+
+
+class GuestAllocationCreate(BaseModel):
+    guest_id: str
+    seat_id: str
+    availability_id: str | None = None
+    valid_from: datetime
+    valid_until: datetime
+    remarks: str | None = Field(None, max_length=500)
+
+
+class GuestCheckIn(BaseModel):
+    actual_arrival_at: datetime | None = None
+    remarks: str | None = Field(None, max_length=500)
+
+
+class GuestCheckOut(BaseModel):
+    actual_departure_at: datetime | None = None
+    remarks: str | None = Field(None, max_length=500)
+
+
+class GuestDecision(BaseModel):
+    decision: str = Field(pattern="^(APPROVED|CANCELLED|EXPIRED)$")
+    remarks: str | None = Field(None, max_length=500)
+
+
+class BedHistoryResponse(BaseModel):
+    id: str
+    hostel_id: str
+    seat_id: str | None = None
+    allocation_type: str
+    reference_id: str
+    student_id: str | None = None
+    guest_id: str | None = None
+    action: str
+    from_status: str | None = None
+    to_status: str | None = None
+    valid_from: datetime | None = None
+    valid_until: datetime | None = None
+    actor_id: str | None = None
+    remarks: str | None = None
+    created_at: datetime
+
+
+class HostelOperationsDashboardResponse(BaseModel):
+    total_students: int = 0
+    present: int = 0
+    absent: int = 0
+    on_leave: int = 0
+    available_beds: int = 0
+    temporary_beds: int = 0
+    current_guests: int = 0
+    expected_checkouts: int = 0
+    overdue_checkouts: int = 0
+    room_occupancy: list[dict] = []
+
+
+class HostelOperationsReportResponse(BaseModel):
+    rows: list[dict] = []
+    summary: dict = {}

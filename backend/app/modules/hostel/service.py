@@ -18,6 +18,7 @@ from app.models.hostel import (
     Hostel,
     HostelAllocation,
     HostelAllocationHistory,
+    HostelBedAllocationHistory,
     HostelBlock,
     HostelFloor,
     HostelRoom,
@@ -206,6 +207,40 @@ def _add_history(
             effective_at=_now(),
             actor_id=actor_id,
             remarks=remarks,
+        )
+    )
+
+
+def _add_bed_allocation_history(
+    session: Any,
+    *,
+    tenant_id: str,
+    hostel_id: str,
+    seat_id: str,
+    student_id: str,
+    action: str,
+    from_status: str | None,
+    to_status: str | None,
+    actor_id: str | None,
+    remarks: str | None,
+    reference_id: str,
+) -> None:
+    """Append the permanent-side event to the unified bed allocation ledger."""
+    session.add(
+        HostelBedAllocationHistory(
+            id=_new_id(),
+            institution_id=tenant_id,
+            hostel_id=hostel_id,
+            seat_id=seat_id,
+            allocation_type="PERMANENT",
+            reference_id=reference_id,
+            student_id=student_id,
+            action=action,
+            from_status=from_status,
+            to_status=to_status,
+            actor_id=actor_id,
+            remarks=remarks,
+            created_at=_now(),
         )
     )
 
@@ -908,6 +943,19 @@ class HostelService:
                 actor_id=actor_id,
                 remarks=remarks,
             )
+            _add_bed_allocation_history(
+                session,
+                tenant_id=tenant_id,
+                hostel_id=seat.hostel_id,
+                seat_id=seat.id,
+                student_id=student_id,
+                action="ALLOCATED",
+                from_status="AVAILABLE",
+                to_status="OCCUPIED",
+                actor_id=actor_id,
+                remarks=remarks,
+                reference_id=row.id,
+            )
             session.add(row)
             try:
                 await session.commit()
@@ -957,6 +1005,19 @@ class HostelService:
                 to_status="AVAILABLE",
                 actor_id=actor_id,
                 remarks=remarks,
+            )
+            _add_bed_allocation_history(
+                session,
+                tenant_id=tenant_id,
+                hostel_id=row.hostel_id,
+                seat_id=row.seat_id,
+                student_id=row.student_id,
+                action="RELEASED",
+                from_status="OCCUPIED",
+                to_status="AVAILABLE",
+                actor_id=actor_id,
+                remarks=remarks,
+                reference_id=row.id,
             )
             await session.commit()
             return _allocation_dict(row)

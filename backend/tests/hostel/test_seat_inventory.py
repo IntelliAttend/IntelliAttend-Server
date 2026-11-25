@@ -20,6 +20,7 @@ from app.models import (
     Hostel,
     HostelAllocation,
     HostelAllocationHistory,
+    HostelBedAllocationHistory,
     HostelBlock,
     HostelFloor,
     HostelRoom,
@@ -50,6 +51,7 @@ async def hostel_db(monkeypatch):
         HostelSeat.__table__,
         HostelAllocation.__table__,
         HostelAllocationHistory.__table__,
+        HostelBedAllocationHistory.__table__,
         HostelSeatBlock.__table__,
     ]
     async with engine.begin() as conn:

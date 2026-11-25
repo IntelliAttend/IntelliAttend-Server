@@ -3,6 +3,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from app.core.tenancy.capabilities import Capability
 from app.modules.access.dependencies import ContextualAccess, require_capability
 from app.modules.hostel import schemas
+from app.modules.hostel.operations_router import router as operations_router
 from app.modules.hostel.plans_router import router as plans_router
 from app.modules.hostel.service import HostelService
 
@@ -397,3 +398,4 @@ async def allocation_history(
 
 
 router.include_router(plans_router)
+router.include_router(operations_router)

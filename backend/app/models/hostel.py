@@ -6,12 +6,13 @@ both the tenant and the warden scope.
 """
 
 import uuid
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from decimal import Decimal
 
 from sqlalchemy import (
     Boolean,
     CheckConstraint,
+    Date,
     DateTime,
     ForeignKey,
     Index,
@@ -501,4 +502,254 @@ class HostelPlanPurchaseItem(Base):
     __table_args__ = (
         UniqueConstraint("purchase_id", "item_id", name="uq_hostel_purchase_items_purchase_item"),
         CheckConstraint("quantity > 0", name="ck_hostel_purchase_items_positive"),
+    )
+
+
+class HostelAttendance(Base):
+    __tablename__ = "hostel_attendance"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_new_id)
+    institution_id: Mapped[str] = mapped_column(
+        String(20), ForeignKey("institutions.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    hostel_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("hostels.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    student_id: Mapped[str] = mapped_column(
+        String(128), ForeignKey("users.id", ondelete="RESTRICT"), nullable=False
+    )
+    seat_id: Mapped[str | None] = mapped_column(
+        String(36), ForeignKey("hostel_seats.id", ondelete="SET NULL"), nullable=True
+    )
+    room_id: Mapped[str | None] = mapped_column(
+        String(36), ForeignKey("hostel_rooms.id", ondelete="SET NULL"), nullable=True
+    )
+    room_number: Mapped[str | None] = mapped_column(String(30), nullable=True)
+    seat_code: Mapped[str | None] = mapped_column(String(30), nullable=True)
+    attendance_date: Mapped[date] = mapped_column(Date, nullable=False, index=True)
+    status: Mapped[str] = mapped_column(String(30), nullable=False, default="NOT_MARKED")
+    check_in_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    check_out_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    expected_return_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    remarks: Mapped[str | None] = mapped_column(Text, nullable=True)
+    marked_by: Mapped[str | None] = mapped_column(
+        String(128), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=_utcnow)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=_utcnow, onupdate=_utcnow
+    )
+
+    __table_args__ = (
+        UniqueConstraint(
+            "institution_id", "hostel_id", "student_id", "attendance_date",
+            name="uq_hostel_attendance_scope_student_date",
+        ),
+        CheckConstraint(
+            "status IN ('PRESENT','ABSENT','ON_LEAVE','OUTSIDE_HOSTEL','NOT_MARKED')",
+            name="ck_hostel_attendance_status",
+        ),
+    )
+
+
+class HostelLeaveRecord(Base):
+    __tablename__ = "hostel_leave_records"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_new_id)
+    institution_id: Mapped[str] = mapped_column(
+        String(20), ForeignKey("institutions.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    hostel_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("hostels.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    student_id: Mapped[str] = mapped_column(
+        String(128), ForeignKey("users.id", ondelete="RESTRICT"), nullable=False
+    )
+    leave_type: Mapped[str] = mapped_column(String(40), nullable=False, default="OTHER")
+    reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    valid_from: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    valid_until: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    status: Mapped[str] = mapped_column(String(20), nullable=False, default="PENDING")
+    created_by: Mapped[str | None] = mapped_column(
+        String(128), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    approved_by: Mapped[str | None] = mapped_column(
+        String(128), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=_utcnow)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=_utcnow, onupdate=_utcnow
+    )
+
+    __table_args__ = (
+        CheckConstraint("valid_until > valid_from", name="ck_hostel_leave_range"),
+        CheckConstraint(
+            "status IN ('PENDING','APPROVED','REJECTED','CANCELLED')", name="ck_hostel_leave_status"
+        ),
+    )
+
+
+class HostelGuestRecord(Base):
+    __tablename__ = "hostel_guest_records"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_new_id)
+    institution_id: Mapped[str] = mapped_column(
+        String(20), ForeignKey("institutions.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    hostel_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("hostels.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    full_name: Mapped[str] = mapped_column(String(150), nullable=False)
+    contact_number: Mapped[str] = mapped_column(String(30), nullable=False)
+    id_reference: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    purpose: Mapped[str] = mapped_column(String(200), nullable=False)
+    person_visited: Mapped[str | None] = mapped_column(String(150), nullable=True)
+    arrival_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    expected_departure_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    status: Mapped[str] = mapped_column(String(20), nullable=False, default="REGISTERED")
+    created_by: Mapped[str | None] = mapped_column(
+        String(128), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    approved_by: Mapped[str | None] = mapped_column(
+        String(128), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    remarks: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=_utcnow)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=_utcnow, onupdate=_utcnow
+    )
+
+    __table_args__ = (
+        CheckConstraint("expected_departure_at > arrival_at", name="ck_hostel_guest_window"),
+    )
+
+
+class HostelBedTemporaryAvailability(Base):
+    __tablename__ = "hostel_bed_temporary_availability"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_new_id)
+    institution_id: Mapped[str] = mapped_column(
+        String(20), ForeignKey("institutions.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    hostel_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("hostels.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    seat_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("hostel_seats.id", ondelete="RESTRICT"), nullable=False, index=True
+    )
+    student_id: Mapped[str | None] = mapped_column(
+        String(128), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    leave_record_id: Mapped[str | None] = mapped_column(
+        String(36), ForeignKey("hostel_leave_records.id", ondelete="SET NULL"), nullable=True
+    )
+    valid_from: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    valid_until: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    status: Mapped[str] = mapped_column(String(20), nullable=False, default="PENDING")
+    requested_by: Mapped[str | None] = mapped_column(
+        String(128), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    approved_by: Mapped[str | None] = mapped_column(
+        String(128), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=_utcnow)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=_utcnow, onupdate=_utcnow
+    )
+
+    __table_args__ = (
+        CheckConstraint("valid_until > valid_from", name="ck_hostel_temp_bed_window"),
+        CheckConstraint(
+            "status IN ('PENDING','APPROVED','REJECTED','RELEASED','EXPIRED')",
+            name="ck_hostel_temp_bed_status",
+        ),
+    )
+
+
+class HostelGuestAllocation(Base):
+    __tablename__ = "hostel_guest_allocations"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_new_id)
+    institution_id: Mapped[str] = mapped_column(
+        String(20), ForeignKey("institutions.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    hostel_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("hostels.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    guest_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("hostel_guest_records.id", ondelete="RESTRICT"), nullable=False
+    )
+    seat_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("hostel_seats.id", ondelete="RESTRICT"), nullable=False
+    )
+    availability_id: Mapped[str | None] = mapped_column(
+        String(36), ForeignKey("hostel_bed_temporary_availability.id", ondelete="SET NULL"), nullable=True
+    )
+    valid_from: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    valid_until: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    status: Mapped[str] = mapped_column(String(20), nullable=False, default="PENDING")
+    created_by: Mapped[str | None] = mapped_column(
+        String(128), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    approved_by: Mapped[str | None] = mapped_column(
+        String(128), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    checked_in_by: Mapped[str | None] = mapped_column(
+        String(128), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    checked_out_by: Mapped[str | None] = mapped_column(
+        String(128), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    checked_in_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    checked_out_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    remarks: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=_utcnow)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=_utcnow, onupdate=_utcnow
+    )
+
+    __table_args__ = (
+        CheckConstraint("valid_until > valid_from", name="ck_hostel_guest_allocation_window"),
+        CheckConstraint(
+            "status IN ('PENDING','APPROVED','CHECKED_IN','CHECKED_OUT','EXPIRED','CANCELLED')",
+            name="ck_hostel_guest_allocation_status",
+        ),
+    )
+
+
+class HostelBedAllocationHistory(Base):
+    __tablename__ = "hostel_bed_allocation_history"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_new_id)
+    institution_id: Mapped[str] = mapped_column(
+        String(20), ForeignKey("institutions.id", ondelete="RESTRICT"), nullable=False, index=True
+    )
+    hostel_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("hostels.id", ondelete="RESTRICT"), nullable=False, index=True
+    )
+    seat_id: Mapped[str | None] = mapped_column(
+        String(36), ForeignKey("hostel_seats.id", ondelete="SET NULL"), nullable=True
+    )
+    allocation_type: Mapped[str] = mapped_column(String(20), nullable=False)
+    reference_id: Mapped[str] = mapped_column(String(36), nullable=False, index=True)
+    student_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    guest_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    action: Mapped[str] = mapped_column(String(30), nullable=False)
+    from_status: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    to_status: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    valid_from: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    valid_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    actor_id: Mapped[str | None] = mapped_column(
+        String(128), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    remarks: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=_utcnow)
+
+    __table_args__ = (
+        CheckConstraint(
+            "allocation_type IN ('PERMANENT','TEMPORARY_GUEST')", name="ck_hostel_bed_history_type"
+        ),
     )
