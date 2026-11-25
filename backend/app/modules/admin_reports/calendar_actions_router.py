@@ -8,6 +8,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from app.core.authorization import AuthContext, authorize
 from app.core.database import get_session_factory
 from app.core.tenancy.context import get_tenant_context
+from app.core.timekernel.actions import CALENDAR_ACTIONS
 from app.services.academic.calendar_action_service import (
     CalendarActionError,
     CalendarActionInput,
@@ -68,6 +69,21 @@ def _enabled_modules() -> set[str] | None:
     if ctx is None:
         return None
     return {module.value if hasattr(module, "value") else str(module) for module in ctx.modules}
+
+
+@router.get("/registry")
+async def action_registry(ctx: AuthContext = Depends(authorize())):
+    """Available action types — the UI renders from this, not local constants."""
+    return [
+        {
+            "code": spec.code,
+            "label": spec.label,
+            "module": spec.module,
+            "description": spec.description,
+            "authority_roles": sorted(spec.authority_roles),
+        }
+        for spec in CALENDAR_ACTIONS.values()
+    ]
 
 
 @router.get("")
