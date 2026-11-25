@@ -30,6 +30,8 @@ from app.core.tenancy.scoped import effective_capabilities, scoped_can, unit_cha
 from app.models.institution_client import InstitutionClient  # noqa: E402
 from app.models.institution_function_override import InstitutionFunctionOverride  # noqa: E402
 from app.models.institution_module import InstitutionModule  # noqa: E402
+from app.models.module_seat import ModuleSeat  # noqa: E402
+from app.models.org_structure import OrgAssignment  # noqa: E402
 from app.models.role_capability import RoleCapability  # noqa: E402
 from app.models.user import User  # noqa: E402
 
@@ -124,7 +126,6 @@ async def _bundle(session, institution_id: str, caps: list[str]) -> str:
 
 
 async def _assign(session, institution_id: str, user_id: str, unit_id: str, bundle_id: str) -> None:
-    from app.models.org_structure import OrgAssignment
 
     session.add(
         OrgAssignment(
@@ -388,12 +389,175 @@ async def test_sections_list_filters_rows_by_org_scope(db_session, monkeypatch):
     assert {s["id"] for s in all_rows} == {"sec-cs", "sec-ec"}
 
 
+async def test_gates_resolve_the_same_plan_as_me_context(db_session):
+    """The UI is the source of truth: a flag shown must be a flag enforced.
+
+    /me/context infers the plan from effective modules. The commercial gates
+    must use the very same inference, never the stale per-module plan_code.
+    """
+    from datetime import UTC, datetime
+
+    from app.core.tenancy.entitlements import effective_modules, infer_plan
+    from app.core.tenancy.quotas import _plan_for
+    from app.models.institution_module import InstitutionModule
+    from app.modules.me.router import _infer_plan
+
+    inst = await _institution(db_session, "plan-parity")
+    await _buy(db_session, inst, "attendance_core", "leaves", "notifications")
+    rows = (
+        await db_session.execute(
+            select(
+                InstitutionModule.module_code,
+                InstitutionModule.enabled,
+                InstitutionModule.expires_at,
+            ).where(InstitutionModule.institution_id == inst)
+        )
+    ).all()
+    modules = effective_modules([(c, bool(e), x) for c, e, x in rows], now=datetime.now(UTC))
+    assert _infer_plan(modules) == "campus_enterprise"
+    assert await _plan_for(db_session, inst) == infer_plan(modules)
+
+
+async def test_person_and_student_scope_helpers(db_session):
+    """Person-owned and student-owned rows can be narrowed to a node subtree."""
+    from app.core.tenancy.scoped import scoped_student_ids, scoped_user_ids
+    from app.models.department import Course, Department, Program, Section
+    from app.models.enrollment import Enrollment
+    from app.models.faculty_profile import FacultyProfile
+
+    inst = await _institution(db_session, "person-scope")
+    dept_out, dept_in = "dept-out", "dept-in"
+    db_session.add_all([
+        Department(id=dept_in, institution_id=inst, name="In"),
+        Department(id=dept_out, institution_id=inst, name="Out"),
+    ])
+    faculty_in, faculty_out = _id("usr"), _id("usr")
+    for uid in (faculty_in, faculty_out):
+        db_session.add(User(
+            id=uid, institution_id=inst, email=f"{uid}@e.com", name=uid,
+            role="faculty", auth_status="active", is_active=True, firebase_uid=uid,
+        ))
+    db_session.add(FacultyProfile(
+        institution_id=inst, user_id=faculty_in, department_id=dept_in,
+    ))
+    db_session.add(FacultyProfile(
+        institution_id=inst, user_id=faculty_out, department_id=dept_out,
+    ))
+    prog_in = Program(
+        id=_id("prg"), institution_id=inst, department_id=dept_in,
+        name="PI", duration_years=4,
+    )
+    prog_out = Program(
+        id=_id("prg"), institution_id=inst, department_id=dept_out,
+        name="PO", duration_years=4,
+    )
+    db_session.add_all([prog_in, prog_out])
+    await db_session.flush()
+    section_in = Section(
+        id=_id("sec"), institution_id=inst, name="SI",
+        program_id=prog_in.id, academic_year="2026", semester="1",
+    )
+    section_out = Section(
+        id=_id("sec"), institution_id=inst, name="SO",
+        program_id=prog_out.id, academic_year="2026", semester="1",
+    )
+    student_in, student_out = _id("stu"), _id("stu")
+    db_session.add_all([section_in, section_out])
+    await db_session.flush()
+    course = Course(code=_id("crs"), institution_id=inst, name="C")
+    db_session.add(course)
+    await db_session.flush()
+    db_session.add_all([
+        Enrollment(
+            institution_id=inst, student_id=student_in, course_code=course.code,
+            section_id=section_in.id, academic_year="2026", semester="1",
+            status="active",
+        ),
+        Enrollment(
+            institution_id=inst, student_id=student_out, course_code=course.code,
+            section_id=section_out.id, academic_year="2026", semester="1",
+            status="active",
+        ),
+    ])
+    await db_session.flush()
+
+    users = await scoped_user_ids(db_session, inst, {dept_in})
+    assert users == {faculty_in}
+    students = await scoped_student_ids(db_session, inst, {dept_in})
+    assert student_in in students and student_out not in students
+
+
+def test_person_scope_gates_are_mounted():
+    base = Path(__file__).resolve().parents[2]
+    discipline = (base / "app" / "modules" / "discipline" / "router.py").read_text(encoding="utf-8")
+    assert discipline.count("Depends(gated_scoped_student())") == 2
+    leaves = (base / "app" / "modules" / "leaves" / "admin_router.py").read_text(encoding="utf-8")
+    assert "scoped_user_ids" in leaves
+
+
 def test_plan_feature_flag_gate_is_mounted():
-    """A plan flag that is never mounted is a number on a screen, not a gate."""
+    """Automation flag must gate automation endpoints, not basic exams."""
+    exams_py = Path(__file__).resolve().parents[2] / "app" / "modules" / "exams" / "router.py"
+    source = exams_py.read_text(encoding="utf-8")
+    assert source.count('gated_feature_flag("exam_automation")') == 2
+
     main_py = Path(__file__).resolve().parents[2] / "main.py"
-    source = main_py.read_text(encoding="utf-8")
-    assert "_G_EXAM_PLAN" in source
-    assert "exams_router, dependencies=[*_G_EXAMS, *_G_EXAM_PLAN]" in source
+    assert "dependencies=[*_G_EXAMS, *_G_EXAM_PLAN]" not in main_py.read_text(encoding="utf-8")
+
+
+async def test_transfer_invalidates_the_old_binding(db_session, monkeypatch):
+    import json
+
+    from app.models.org_structure import RoleBundle
+    from app.modules.platform import service as platform_service
+
+    inst = await _institution(db_session, "transfer-tenant")
+    root = await _unit(db_session, inst, "root")
+    cs = await _unit(db_session, inst, "cs", root)
+    ec = await _unit(db_session, inst, "ec", root)
+    user = await _user(db_session, inst)
+
+    old = OrgAssignment(
+        id="oa-old", institution_id=inst, user_id=user,
+        org_unit_id=cs, bundle_id="rb-x", inherit=True,
+    )
+    db_session.add(RoleBundle(
+        id="rb-x", institution_id=inst, code="hod", name="HOD",
+        capabilities_json=json.dumps(["faculty.view"]), is_system=False,
+    ))
+    db_session.add(old)
+    await db_session.flush()
+
+    out = await platform_service.transfer_org_assignment(
+        db_session, institution_id=inst, user_id=user,
+        from_unit_id=cs, to_unit_id=ec, bundle_id="rb-x",
+        reason="mid-term transfer", actor_id="operator", actor_email=None,
+    )
+    assert out["to_unit_id"] == ec
+    assert await db_session.get(OrgAssignment, "oa-old") is None
+    assert (await db_session.get(User, user)).permission_revoked_at is not None
+
+
+async def test_module_seat_assignment_is_written(db_session, monkeypatch):
+    from app.modules.platform import service as platform_service
+
+    inst = await _institution(db_session, "seat-tenant")
+    user = await _user(db_session, inst)
+    out = await platform_service.set_module_seat(
+        db_session, institution_id=inst, user_id=user,
+        module_code="examinations", enabled=True,
+        actor_id="operator", actor_email=None,
+    )
+    assert out["module"] == "examinations"
+    assert await db_session.get(ModuleSeat, (inst, user, "examinations")) is not None
+
+
+def test_break_glass_and_seat_gates_are_mounted():
+    base = Path(__file__).resolve().parents[2]
+    main_py = (base / "main.py").read_text(encoding="utf-8")
+    assert "gated_no_impersonation" in main_py
+    exams_py = (base / "app" / "modules" / "exams" / "router.py").read_text(encoding="utf-8")
+    assert 'gated_module_seat("examinations")' in exams_py
 
 
 def test_capability_module_map_is_total():

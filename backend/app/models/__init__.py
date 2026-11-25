@@ -68,6 +68,7 @@ from app.models.integration import ApiKey, WebhookDelivery, WebhookEndpoint
 from app.models.leave_request import LeaveRequest
 from app.models.media_push import MediaPushSession
 from app.models.messaging import DndEntry, NotificationChannel, SmsMessage
+from app.models.module_seat import ModuleSeat
 from app.models.notification import StoredNotification
 from app.models.notification_audience import NotificationAudience, NotificationAudienceMember
 from app.models.notification_delivery import NotificationDelivery
@@ -173,6 +174,7 @@ __all__ = [
     "PlatformAuditEvent",
     "InstitutionPersona",
     "OrgAssignment",
+    "ModuleSeat",
     "OrgUnit",
     "PlanDefinition",
     "RoleBundle",

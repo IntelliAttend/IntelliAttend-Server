@@ -19,8 +19,10 @@ from app.modules.platform.schemas import (
     SetDomainRequest,
     SetFunctionRequest,
     SetModuleRequest,
+    SetModuleSeatRequest,
     SetPersonaPresenceRequest,
     SetStatusRequest,
+    TransferAssignmentRequest,
     UpdateProfileRequest,
 )
 
@@ -313,6 +315,33 @@ async def save_bundle(institution_id: str, body: SaveRoleBundleRequest, ctx: Aut
         return await service.upsert_role_bundle(
             session, institution_id=institution_id, code=body.code, name=body.name,
             capabilities=body.capabilities, actor_id=actor_id, actor_email=actor_email,
+        )
+
+
+@router.post("/api/v1/platform/institutions/{institution_id}/module-seats")
+async def set_seat(institution_id: str, body: SetModuleSeatRequest, ctx: AuthContext = Depends(authorize())):
+    service.require_super_admin(ctx)
+    actor_id, actor_email = _actor(ctx)
+    factory = get_session_factory()
+    async with factory() as session:
+        return await service.set_module_seat(
+            session, institution_id=institution_id, user_id=body.user_id,
+            module_code=body.module_code, enabled=body.enabled,
+            actor_id=actor_id, actor_email=actor_email,
+        )
+
+
+@router.post("/api/v1/platform/institutions/{institution_id}/org-structure/assignments/transfer")
+async def transfer_org_bundle(institution_id: str, body: TransferAssignmentRequest, ctx: AuthContext = Depends(authorize())):
+    service.require_super_admin(ctx)
+    actor_id, actor_email = _actor(ctx)
+    factory = get_session_factory()
+    async with factory() as session:
+        return await service.transfer_org_assignment(
+            session, institution_id=institution_id, user_id=body.user_id,
+            from_unit_id=body.from_unit_id, to_unit_id=body.to_unit_id,
+            bundle_id=body.bundle_id, reason=body.reason,
+            actor_id=actor_id, actor_email=actor_email,
         )
 
 

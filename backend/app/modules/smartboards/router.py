@@ -1,7 +1,7 @@
 import json
 import logging
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from pydantic import BaseModel
 
 from app.core.authorization import AuthContext, authorize
@@ -192,10 +192,17 @@ async def push_update_all(
 
 @router.get("", response_model=list[SmartBoardResponse])
 async def list_smartboards(
+    request: Request,
     building: str | None = None,
     ctx: AuthContext = Depends(authorize()),
 ):
-    boards = await BoardAdminService.list_boards()
+    from app.core.database import get_session_factory
+    from app.core.tenancy.scoped import request_scope
+
+    factory = get_session_factory()
+    async with factory() as session:
+        resource_ids = await request_scope(session, request, ctx)
+    boards = await BoardAdminService.list_boards(resource_ids=resource_ids)
     if building:
         boards = [b for b in boards if b.get("building") == building]
 

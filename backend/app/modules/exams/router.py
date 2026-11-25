@@ -24,6 +24,8 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from app.core.authorization import AuthContext, authorize
 from app.core.database import get_session_factory
 from app.core.rbac.permissions import Permission
+from app.core.tenancy.context import gated_feature_flag
+from app.core.tenancy.seats import gated_module_seat
 from app.modules.exams.schemas import (
     ExamAct,
     ExamCycleCreate,
@@ -164,6 +166,7 @@ async def add_subject(
 async def register_candidates(
     exam_cycle_id: str,
     ctx: AuthContext = Depends(authorize(permissions=[Permission.EXAM_MANAGE])),
+    _seat: AuthContext = Depends(gated_module_seat("examinations")),
 ):
     try:
         return await ExamService.register_from_roster(exam_cycle_id=exam_cycle_id)
@@ -176,6 +179,8 @@ async def allocate_seating(
     exam_cycle_id: str,
     body: SeatingAllocate,
     ctx: AuthContext = Depends(authorize(permissions=[Permission.EXAM_MANAGE])),
+    _flag: AuthContext = Depends(gated_feature_flag("exam_automation")),
+    _seat: AuthContext = Depends(gated_module_seat("examinations")),
 ):
     try:
         return await ExamService.allocate_seating(
@@ -216,6 +221,8 @@ async def enter_marks(
 async def evaluate(
     exam_cycle_id: str,
     ctx: AuthContext = Depends(authorize(permissions=[Permission.EXAM_MANAGE])),
+    _flag: AuthContext = Depends(gated_feature_flag("exam_automation")),
+    _seat: AuthContext = Depends(gated_module_seat("examinations")),
 ):
     try:
         return await ExamService.evaluate(exam_cycle_id=exam_cycle_id)

@@ -1341,6 +1341,107 @@ async def upsert_role_bundle(
 
 
 @platform_level
+async def set_module_seat(
+    session: Any, *, institution_id: str, user_id: str,
+    module_code: str, enabled: bool, actor_id: str, actor_email: str | None,
+) -> dict[str, Any]:
+    """Assign or remove one person's licence for a high-value module."""
+    from app.core.tenancy.entitlements import parse_module
+    from app.models.module_seat import ModuleSeat
+
+    code = parse_module(module_code).value
+    row = (
+        await session.execute(
+            select(ModuleSeat).where(
+                ModuleSeat.institution_id == institution_id,
+                ModuleSeat.user_id == user_id,
+                ModuleSeat.module_code == code,
+            )
+        )
+    ).scalar_one_or_none()
+    if enabled and row is None:
+        row = ModuleSeat(
+            institution_id=institution_id, user_id=user_id,
+            module_code=code, assigned_by=actor_id,
+        )
+        session.add(row)
+    elif not enabled and row is not None:
+        await session.delete(row)
+    await record_audit(
+        session, actor_id=actor_id, actor_email=actor_email,
+        institution_id=institution_id, action="MODULE_SEAT_SET",
+        detail={"user_id": user_id, "module": code, "enabled": enabled},
+    )
+    await session.commit()
+    return {"user_id": user_id, "module": code, "enabled": enabled}
+
+
+@platform_level
+async def transfer_org_assignment(
+    session: Any, *, institution_id: str, user_id: str,
+    from_unit_id: str, to_unit_id: str, bundle_id: str,
+    reason: str, actor_id: str, actor_email: str | None,
+) -> dict[str, Any]:
+    """Move a person between org nodes (mid-term transfer).
+
+    The old binding is removed and the user's permission epoch is stamped, so
+    the very next request on their current token is denied. Historical audit
+    rows are untouched — they still show who acted at the time.
+    """
+    import uuid
+
+    from app.models.org_structure import OrgAssignment, OrgUnit, RoleBundle
+    from app.models.user import User
+
+    for unit_id in (from_unit_id, to_unit_id):
+        if await session.get(OrgUnit, unit_id) is None:
+            raise HTTPException(status_code=404, detail={"error_code": "UNKNOWN_ORG_UNIT"})
+    if await session.get(RoleBundle, bundle_id) is None:
+        raise HTTPException(status_code=404, detail={"error_code": "UNKNOWN_BUNDLE"})
+
+    old = (
+        await session.execute(
+            select(OrgAssignment).where(
+                OrgAssignment.institution_id == institution_id,
+                OrgAssignment.user_id == user_id,
+                OrgAssignment.org_unit_id == from_unit_id,
+                OrgAssignment.bundle_id == bundle_id,
+            )
+        )
+    ).scalar_one_or_none()
+    if old is None:
+        raise HTTPException(status_code=404, detail={"error_code": "ASSIGNMENT_NOT_FOUND"})
+
+    await session.delete(old)
+    new_assignment = OrgAssignment(
+        id=f"oa_{uuid.uuid4().hex[:20]}",
+        institution_id=institution_id, user_id=user_id,
+        org_unit_id=to_unit_id, bundle_id=bundle_id, inherit=True,
+    )
+    session.add(new_assignment)
+
+    user = await session.get(User, user_id)
+    if user is not None:
+        user.permission_revoked_at = datetime.now(UTC)
+
+    await record_audit(
+        session, actor_id=actor_id, actor_email=actor_email,
+        institution_id=institution_id, action="ORG_ASSIGNMENT_TRANSFERRED",
+        detail={
+            "user_id": user_id, "from_unit_id": from_unit_id,
+            "to_unit_id": to_unit_id, "bundle_id": bundle_id, "reason": reason,
+        },
+    )
+    await session.commit()
+    return {
+        "assignment_id": new_assignment.id,
+        "user_id": user_id,
+        "from_unit_id": from_unit_id,
+        "to_unit_id": to_unit_id,
+    }
+
+
+@platform_level
 async def link_org_unit_resource(
     session: Any, *, institution_id: str, unit_id: str,
     resource_type: str, resource_id: str,

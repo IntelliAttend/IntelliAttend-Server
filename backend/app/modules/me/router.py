@@ -115,13 +115,10 @@ DASHBOARDS = (
 
 
 def _infer_plan(modules: frozenset) -> str:
-    codes = {str(m) for m in modules}
-    enterprise = {"notifications", "student_app", "transport", "syllabus", "leaves", "resources"}
-    if enterprise & codes:
-        return "campus_enterprise"
-    if codes & {"smartboard", "media_push"}:
-        return "smart_campus"
-    return "campus_core"
+    """Backwards-compatible alias; the shared resolver lives in entitlements."""
+    from app.core.tenancy.entitlements import infer_plan
+
+    return infer_plan(modules)
 
 
 @router.get("/api/v1/me/context")

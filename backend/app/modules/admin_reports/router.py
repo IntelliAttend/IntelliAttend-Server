@@ -6,13 +6,14 @@ import logging
 from datetime import date, datetime, timedelta
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import StreamingResponse
 from sqlalchemy import case, func, or_, select
 
 from app.core.authorization import AuthContext, authorize
 from app.core.database import get_session_factory
 from app.core.tenancy.repository import guard_fetch_or_none, scope_select
+from app.core.tenancy.scoped import request_scope, scoped_section_ids
 from app.models.attendance_session import AttendanceRecord, AttendanceSession
 from app.models.department import Section
 from app.models.enrollment import Enrollment
@@ -31,14 +32,20 @@ router = APIRouter(prefix="/api/v2/admin/reports", tags=["Admin: Reports"])
 
 @router.get("/sections")
 async def get_available_sections(
+    request: Request,
     year: str | None = Query(None, description="Filter by academic year"),
     ctx: AuthContext = Depends(authorize()),
 ):
-    return await list_sections_for_export(year)
+    factory = get_session_factory()
+    async with factory() as session:
+        resource_ids = await request_scope(session, request, ctx)
+        section_ids = await scoped_section_ids(session, ctx.institution_id, resource_ids)
+    return await list_sections_for_export(year, section_ids=section_ids)
 
 
 @router.get("/daily-summary")
 async def get_daily_summary(
+    request: Request,
     target_date: str = Query(..., description="Date (YYYY-MM-DD)"),
     student_filter: str = Query("active", description="active|detained|all"),
     ctx: AuthContext = Depends(authorize()),
@@ -51,6 +58,8 @@ async def get_daily_summary(
 
     factory = get_session_factory()
     async with factory() as session:
+        resource_ids = await request_scope(session, request, ctx)
+        section_ids = await scoped_section_ids(session, ctx.institution_id, resource_ids)
         # Get all sections with enrollments
         enrollment_status = (
             ["active"]
@@ -63,6 +72,7 @@ async def get_daily_summary(
         stmt = (
             scope_select(select(Enrollment.section_id, Enrollment.student_id), Enrollment)
             .where(Enrollment.status.in_(enrollment_status))
+            .where(Enrollment.section_id.in_(section_ids) if section_ids else True)
             .distinct()
         )
         result = await session.execute(stmt)
@@ -82,6 +92,7 @@ async def get_daily_summary(
                 AttendanceSession.status == "CLOSED",
                 AttendanceSession.submitted_at.isnot(None),
             ),
+            AttendanceSession.section_id.in_(section_ids) if section_ids else True,
         )
         sessions_result = await session.execute(session_stmt)
         all_sessions = sessions_result.scalars().all()

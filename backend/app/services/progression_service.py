@@ -899,9 +899,12 @@ class ProgressionService:
 
     @staticmethod
     async def list_alumni(
-        session: AsyncSession, *, limit: int = 100, search: str | None = None
+        session: AsyncSession, *, limit: int = 100, search: str | None = None,
+        section_ids: set[str] | None = None,
     ) -> list[dict[str, Any]]:
         stmt = scope_select(select(AlumniRecord), AlumniRecord)
+        if section_ids:
+            stmt = stmt.where(AlumniRecord.section_id.in_(section_ids))
         if search:
             like = f"%{search.strip()}%"
             stmt = stmt.where(

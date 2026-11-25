@@ -25,6 +25,7 @@ DEFAULT_FEATURE_FLAGS: dict[str, bool] = {
     "multi_campus": False,
     "exam_automation": False,
     "custom_roles": False,
+    "seat_licensing": False,
 }
 
 PLAN_LABELS: dict[str, str] = {

@@ -4,8 +4,9 @@ Scope: Super Admin → tenant. Rule under test: **anything switched off in the
 control plane must be neither visible nor functional inside the tenant.**
 
 Verification date: 2026-11-25. All evidence below is local (`mrcet`), not production.
+No changes were pushed to any remote branch.
 
-## 1. The five control layers
+## 1. The control layers
 
 | Layer | Table | What it decides |
 |---|---|---|
@@ -14,67 +15,118 @@ Verification date: 2026-11-25. All evidence below is local (`mrcet`), not produc
 | Client surface | `institution_clients.enabled` | which app exists |
 | Function | `institution_function_overrides.enabled` | one action inside one app |
 | Authority | `role_bundles`, `org_assignments`, `role_capabilities`, `org_units` | who may act, at which node |
+| Persona presence | `institution_personas` | whether a role exists in the tenant at all |
+| Seat licence | `module_seats` | which named staff may consume a high-value module |
 
-Commercial checks (plan/quota) are deliberately distinct from role checks; a
-plan error is `FEATURE_NOT_IN_PLAN` / `QUOTA_EXCEEDED`, never `403` from RBAC.
+Commercial checks (plan/quota/seat) are deliberately distinct from role checks:
+`FEATURE_NOT_IN_PLAN` / `QUOTA_EXCEEDED` / `SEAT_NOT_LICENSED` are never confused
+with an RBAC `403`.
 
 ## 2. Switch → enforcement matrix
 
 | Super Admin switch | Hidden in UI | Blocked in API | Verified |
 |---|---|---|---|
-| Module OFF (e.g. Fees) | `MODULE_PATHS` → sidebar + "Feature switched off" route | `gated_route` → `MODULE_NOT_ENABLED` | matrix test + earlier browser test |
+| Module OFF (e.g. Fees) | `MODULE_PATHS` → sidebar + "Feature switched off" route | `gated_route` → `MODULE_NOT_ENABLED` | matrix test + browser |
 | Client OFF (e.g. student_mobile) | `PATH_FUNCTIONS` → route unavailable | `gated_client` → `SURFACE_DISABLED` | matrix test |
-| Function OFF (e.g. `admin_web/timetable`) | `PATH_FUNCTIONS` → route unavailable | `gated_function` → `FEATURE_DISABLED` | matrix test + earlier browser test |
-| Capability OFF (e.g. `timetable.view`) | `PATH_CAPABILITIES` → route unavailable; `CanCapability` for buttons | `role_capabilities` deny in `resolve_access` and `effective_capabilities` | matrix test + live 403 |
+| Function OFF (e.g. `admin_web/timetable`) | `PATH_FUNCTIONS` → route unavailable | `gated_function` → `FEATURE_DISABLED` | matrix test + browser |
+| Capability OFF (`timetable.view`) | `PATH_CAPABILITIES` → route; `CanCapability` → buttons | `role_capabilities` in `resolve_access` + `effective_capabilities` | matrix test + live `200 → 403` |
 | Persona absent | bundle has no capabilities | `effective_capabilities` empty → `scoped_can` false | matrix test |
-| Plan flag OFF (e.g. `exam_automation`) | `feature_flags` in `/me/context` (display layer pending) | `gated_feature_flag` on exams router → `FEATURE_NOT_IN_PLAN` | live: ON=200, OFF=403 |
+| Plan flag OFF (`exam_automation`) | `CanFeatureFlag` hides Seating/Grade buttons; basic Exams page stays | `gated_feature_flag` on seating/evaluate → `FEATURE_NOT_IN_PLAN` | matrix test + live `200 → 403` |
 | Quota full | n/a | `gated_quota` on staff invite → `QUOTA_EXCEEDED` | matrix test |
-| Org scope | scope switcher shows node | `gated_scoped_capability` + row filter | live: CS=dept_ci_001 only; Commerce=403 |
+| Org scope | scope switcher shows node | `gated_scoped_capability` + row filter | live: CS=`dept_ci_001` only; Commerce=`403` |
+| Seat licence ON, no seat | seat-assignment UI in Organization | `gated_module_seat` → `SEAT_NOT_LICENSED` | matrix test + live |
+| Break-glass session open | persistent warning banner in layout | financial POST blocked → `IMPERSONATION_MUTATION_BLOCKED` | matrix test + live |
+| Mid-term transfer | transfer form in Organization | old binding deleted, `permission_revoked_at` stamped | matrix test |
 
-## 3. Live evidence (2026-11-25)
+### Critical invariant: one plan resolver
+
+`/me/context` and every commercial gate now share `infer_plan(modules)` via
+`app/core/tenancy/entitlements.py`. Previously `/me/context` inferred the plan
+from the enabled module set while the gates read the stale per-module
+`institution_modules.plan_code` column. For `mrcet` this meant the UI advertised
+`campus_enterprise` flags while the API enforced `campus_core` flags. That
+divergence was found by a live test and fixed; a regression test
+(`test_gates_resolve_the_same_plan_as_me_context`) now pins it.
+
+## 3. Live evidence (2026-11-25, local API + Firebase emulator)
 
 ```
-PLAN FLAG ON:  exam types → 200 (1 row)
-PLAN FLAG OFF: exam types → 403 FEATURE_NOT_IN_PLAN (plan=campus_core)
-PLAN RESTORED: feature_flags = {multi_campus:false, exam_automation:false, custom_roles:false}
+SEAT LICENSING (plan campus_enterprise, seat_licensing=true)
+  register without seat  -> 403 SEAT_NOT_LICENSED
+  seating without seat   -> 403 SEAT_NOT_LICENSED
+  assign examinations seat to localadmin2 -> 200
+  register after seat    -> 404 "No exam cycle" (gate passed, entity missing)
+  restore flags          -> 200, /me/context flags back to original
 
-HOD STUDENTS UNSCOPED → 200 (all departments)
-HOD STUDENTS CS       → 200, department_id = dept_ci_001 only
-HOD COMMERCE SCOPE    → 403 SCOPED_CAPABILITY_DENIED
+PLAN FLAG (exam_automation=false after save)
+  /me/context exam_automation            -> false
+  POST seating                           -> 403 FEATURE_NOT_IN_PLAN
+  GET  /exams/types (basic exams)        -> 200  (flag gates actions, not the module)
 
-Effective plans: 3   Onboarding presets: 3
+BREAK-GLASS
+  POST /platform/support-sessions        -> 201, session_id=pa_...
+  fee POST + X-Impersonation-Session     -> 403 IMPERSONATION_MUTATION_BLOCKED
+  same fee POST without header           -> 404 "No fee firm" (guard not applied)
+  POST /support-sessions/close            -> 200
+  fee POST + same header after close     -> 404 (guard released)
+
+HOD SCOPE (earlier session)
+  students unscoped -> 200 (all departments)
+  students CS       -> 200, department_id = dept_ci_001 only
+  students Commerce -> 403 SCOPED_CAPABILITY_DENIED
+
+BROWSER (headless Chrome, real sign-in through the UI)
+  login -> /dashboard/infrastructure/platform
+  localStorage token present (647 chars)
+  Platform Console rendered with the break-glass banner while a session was open
+  screenshots: D:\Temp\opencode\shots\01-dashboard.png, 02-platform.png
 ```
+
+Observed, not inferred: status codes, error codes and response bodies above are
+copied from the live run. The plan/seat/support mutations were all reverted;
+the final `/me/context` flags equal the originals.
 
 ## 4. Row-level scope coverage
 
 Converted to `X-Org-Unit` row filtering:
 
 - `GET /api/v2/admin/faculties` (department_id)
-- `GET /api/v2/admin/students` (department_id; also fixed ignored `department`/`section` params)
-- `GET /api/v2/admin/sessions` (section_id, expanded from linked departments)
-- `GET /api/v2/admin/timetable-slots` (section_id)
-- `GET /api/v2/admin/sections` (program → department)
-- `GET /api/v2/admin/subjects` (department_id)
-- `GET /api/v2/admin/rooms` (department_id)
-- `GET /api/v2/admin/enrollments` (section_id)
+- `GET /api/v2/admin/students` (department_id; ignored `department`/`section` params fixed)
+- `GET /api/v2/admin/sessions`, `/timetable-slots`, `/sections`, `/subjects`, `/rooms`, `/enrollments`
+- `GET /api/v2/admin/reports/sections`, `/daily-summary` (section_id)
+- admin reports, smartboards, alumni/progression (section / department)
+- `GET /v2/admin/leaves` (applicant user IDs from scoped departments)
+- `GET /api/v1/discipline/students/{id}` and `/exit-blocking` (target student must be in scope)
 
-Root binding ⇒ unrestricted; no linked resources ⇒ no filter (fail-open, by
+Section expansion now joins `Section.program_id → Program.department_id`;
+the earlier direct `Section.department_id` reference was invalid and is fixed.
+
+Root binding ⇒ unrestricted. No linked resources ⇒ no filter (fail-open by
 design, so an unconfigured tenant is not silently emptied).
 
 ## 5. Tests
 
-`backend/tests/governance/test_switch_matrix.py` — 14 tests, full backend suite
-`709+ passed`. Covers module, client, function, capability, persona, plan flag,
-quota, scope, UI contract (every catalog module must appear in `MODULE_PATHS`),
-and capability→module mapping totality.
+`backend/tests/governance/test_switch_matrix.py` — **18 tests**, covering module,
+client, function, capability, persona, plan-flag, plan-resolution parity, quota,
+scope, seat, transfer, break-glass mounting, person/student scope helpers, UI
+contract (every catalog module appears in `MODULE_PATHS`) and capability→module
+mapping totality.
 
-## 6. Honest gaps
+Full backend suite: **739 passed, 34 skipped** (integration tests require
+`--run-integration` with live Redis/PostgreSQL). `ruff` clean on `main.py`,
+`app/` and `tests/governance/`.
 
-- Plan feature flags are returned to the UI but not yet used to hide individual
-  buttons/pages — API enforcement is complete, display is not.
-- Some list endpoints (reports, messaging, notifications, smartboards, progression)
-  remain tenant-scoped only, not node-scoped.
-- Break-glass impersonation, mid-term transfer and per-module seat licensing
-  are not built.
-- `transport` and `campus_perimeter` have no user-facing page; disabling them
-  has no visible consequence by definition, but the API gate still applies.
+Frontend: `npx tsc -b` clean, `npm run lint` 0 errors (pre-existing warnings only),
+`npm run build` clean.
+
+## 6. Honest remaining gaps
+
+- `transport` and `campus_perimeter` have no user-facing page; disabling them has
+  no visible consequence by definition, but the API gate still applies.
+- Messaging (`/dnd`, campaign report) has no department/section link in its data
+  model, so it remains tenant-scoped rather than node-scoped. Notifications have
+  no list endpoint to scope. Neither leaks across tenants.
+- Break-glass currently blocks financial mutations on the fees router only;
+  other monetary surfaces are not yet behind that guard.
+- Chrome evidence is a headless CDP session (real UI sign-in), not an interactive
+  desktop session; the screenshots are stored under `D:\Temp\opencode\shots\`.

@@ -363,7 +363,7 @@ class BoardAdminService:
         return base
 
     @staticmethod
-    async def list_boards() -> list[dict[str, Any]]:
+    async def list_boards(resource_ids: set[str] | None = None) -> list[dict[str, Any]]:
         """List all board users with their profiles."""
         factory = get_session_factory()
         async with factory() as session:
@@ -373,6 +373,7 @@ class BoardAdminService:
                 .outerjoin(Room, BoardProfile.room_id == Room.id)
                 .outerjoin(Institution, User.institution_id == Institution.id)
                 .where(User.role == "board", User.deleted_at.is_(None))
+                .where(Room.department_id.in_(resource_ids) if resource_ids else True)
                 .order_by(User.name)
             )
             result = await session.execute(stmt)

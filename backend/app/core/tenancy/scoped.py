@@ -305,19 +305,103 @@ async def scoped_section_ids(
         return None
     from sqlalchemy import select
 
-    from app.models.department import Section
+    from app.models.department import Program, Section
 
     ids = set(resource_ids)
+    # Sections hang off a program; the program carries the department link.
     rows = (
         await session.execute(
-            select(Section.id).where(
+            select(Section.id)
+            .join(Program, Section.program_id == Program.id)
+            .where(
                 Section.institution_id == institution_id,
-                Section.department_id.in_(resource_ids),
+                Program.department_id.in_(resource_ids),
             )
         )
     ).scalars().all()
     ids.update(str(r) for r in rows)
     return ids
+
+
+async def scoped_user_ids(
+    session: AsyncSession, institution_id: str, resource_ids: set[str] | None
+) -> set[str] | None:
+    """Expand linked departments into the user IDs employed there.
+
+    Used by person-owned rows (leave requests, notifications, approvals) whose
+    only scope link is the actor's faculty department.
+    """
+    if resource_ids is None:
+        return None
+    from app.models.faculty_profile import FacultyProfile
+
+    rows = (
+        await session.execute(
+            select(FacultyProfile.user_id).where(
+                FacultyProfile.institution_id == institution_id,
+                FacultyProfile.department_id.in_(resource_ids),
+            )
+        )
+    ).scalars().all()
+    return {str(r) for r in rows}
+
+
+async def scoped_student_ids(
+    session: AsyncSession, institution_id: str, resource_ids: set[str] | None
+) -> set[str] | None:
+    """Students enrolled in sections inside the active scope's departments."""
+    if resource_ids is None:
+        return None
+    section_ids = await scoped_section_ids(session, institution_id, resource_ids)
+    if not section_ids:
+        return set()
+    from app.models.enrollment import Enrollment
+
+    rows = (
+        await session.execute(
+            select(Enrollment.student_id).where(
+                Enrollment.institution_id == institution_id,
+                Enrollment.section_id.in_(section_ids),
+            )
+        )
+    ).scalars().all()
+    return {str(r) for r in rows}
+
+
+def gated_scoped_student():
+    """Deny when the target student is outside the active org-node scope.
+
+    Mount on resource-by-id endpoints (discipline, etc.). With no X-Org-Unit
+    header the gate is a no-op, preserving existing behaviour.
+    """
+    from fastapi import Depends, HTTPException, Request
+
+    from app.core.authorization import AuthContext, authorize
+    from app.core.database import get_session_factory
+    from app.core.tenancy.context import get_required_tenant
+
+    async def _guard(
+        request: Request,
+        student_id: str,
+        ctx: AuthContext = Depends(authorize()),
+    ) -> AuthContext:
+        tctx = get_required_tenant()
+        if tctx is None or not tctx.tenant_id or not request.headers.get("x-org-unit"):
+            return ctx
+        factory = get_session_factory()
+        async with factory() as session:
+            resource_ids = await request_scope(session, request, ctx)
+            if resource_ids is None:
+                return ctx
+            allowed = await scoped_student_ids(session, tctx.tenant_id, resource_ids)
+        if allowed is not None and student_id not in allowed:
+            raise HTTPException(
+                status_code=403,
+                detail={"error_code": "SCOPED_RESOURCE_DENIED", "student_id": student_id},
+            )
+        return ctx
+
+    return _guard
 
 
 def scope_column(query: Any, column: Any, resource_ids: set[str], unrestricted: bool = False) -> Any:

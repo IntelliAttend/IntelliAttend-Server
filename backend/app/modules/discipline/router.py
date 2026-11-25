@@ -18,6 +18,7 @@ from pydantic import BaseModel, Field
 from app.core.authorization import AuthContext, authorize
 from app.core.database import get_session_factory
 from app.core.rbac.permissions import Permission
+from app.core.tenancy.scoped import gated_scoped_student
 from app.services.discipline_service import DisciplineError, DisciplineService
 
 logger = logging.getLogger(__name__)
@@ -100,6 +101,7 @@ async def create_record(
 async def student_records(
     student_id: str,
     ctx: AuthContext = Depends(authorize(permissions=[Permission.DISCIPLINE_VIEW])),
+    _scope: AuthContext = Depends(gated_scoped_student()),
 ):
     factory = get_session_factory()
     async with factory() as session:
@@ -110,6 +112,7 @@ async def student_records(
 async def exit_blocking(
     student_id: str,
     ctx: AuthContext = Depends(authorize(permissions=[Permission.DISCIPLINE_VIEW])),
+    _scope: AuthContext = Depends(gated_scoped_student()),
 ):
     factory = get_session_factory()
     async with factory() as session:

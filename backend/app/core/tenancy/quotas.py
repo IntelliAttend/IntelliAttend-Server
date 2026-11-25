@@ -30,17 +30,31 @@ RESOURCE_TABLES: dict[str, tuple[str, str]] = {
 
 
 async def _plan_for(session: AsyncSession, institution_id: str) -> str:
+    """Resolve the tenant's plan from its effective modules.
+
+    The same inference powers /me/context, so the plan flags shown in the UI
+    are exactly the ones the feature/seat/quota gates enforce. The legacy
+    `institution_modules.plan_code` column is intentionally not used: it is
+    written per module and is frequently NULL or internally inconsistent.
+    """
+    from datetime import UTC, datetime
+
+    from app.core.tenancy.entitlements import effective_modules, infer_plan
     from app.models.institution_module import InstitutionModule
 
-    row = (
+    rows = (
         await session.execute(
-            select(InstitutionModule.plan_code)
-            .where(InstitutionModule.institution_id == institution_id)
-            .order_by(InstitutionModule.module_code)
-            .limit(1)
+            select(
+                InstitutionModule.module_code,
+                InstitutionModule.enabled,
+                InstitutionModule.expires_at,
+            ).where(InstitutionModule.institution_id == institution_id)
         )
-    ).scalar_one_or_none()
-    return str(row or "campus_core")
+    ).all()
+    modules = effective_modules(
+        [(c, bool(e), x) for c, e, x in rows], now=datetime.now(UTC)
+    )
+    return infer_plan(modules)
 
 
 async def check_quota(session: AsyncSession, institution_id: str, resource: str) -> dict[str, Any]:

@@ -353,6 +353,7 @@ async def generate_attendance_excel(
 
 async def list_sections_for_export(
     year: str | None = None,
+    section_ids: set[str] | None = None,
 ) -> list[dict]:
     """List sections available for export, optionally filtered by year."""
     factory = get_session_factory()
@@ -360,6 +361,8 @@ async def list_sections_for_export(
         stmt = scope_select(select(Section), Section).order_by(Section.name)
         if year:
             stmt = stmt.where(Section.academic_year == year)
+        if section_ids:
+            stmt = stmt.where(Section.id.in_(section_ids))
         result = await session.execute(stmt)
         sections = result.scalars().all()
 

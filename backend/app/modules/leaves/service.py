@@ -243,7 +243,8 @@ class LeaveService:
     # ── admin actions ──────────────────────────────────────────────────────
     @staticmethod
     async def admin_list(
-        status_filter: str | None = None, applicant_type: str | None = None
+        status_filter: str | None = None, applicant_type: str | None = None,
+        user_ids: set[str] | None = None,
     ) -> list[dict[str, Any]]:
         factory = get_session_factory()
         async with factory() as session:
@@ -252,6 +253,8 @@ class LeaveService:
                 stmt = stmt.where(LeaveRequest.status == status_filter)
             if applicant_type:
                 stmt = stmt.where(LeaveRequest.applicant_type == applicant_type)
+            if user_ids:
+                stmt = stmt.where(LeaveRequest.faculty_id.in_(user_ids))
             requests = (await session.execute(stmt)).scalars().all()
             return await LeaveService._serialize_many(session, list(requests))
 

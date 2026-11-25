@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import logging
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from pydantic import BaseModel, Field
 
 from app.core.authorization import AuthContext, authorize
@@ -165,10 +165,17 @@ async def act_on_record(
 
 @router.get("/alumni")
 async def list_alumni(
+    request: Request,
     search: str | None = Query(None, max_length=150),
     limit: int = Query(100, ge=1, le=500),
     ctx: AuthContext = Depends(authorize(permissions=[Permission.PROMOTION_APPROVE])),
 ):
+    from app.core.tenancy.scoped import request_scope, scoped_section_ids
+
     factory = get_session_factory()
     async with factory() as session:
-        return {"items": await ProgressionService.list_alumni(session, limit=limit, search=search)}
+        resource_ids = await request_scope(session, request, ctx)
+        section_ids = await scoped_section_ids(session, ctx.institution_id, resource_ids)
+        return {"items": await ProgressionService.list_alumni(
+            session, limit=limit, search=search, section_ids=section_ids,
+        )}

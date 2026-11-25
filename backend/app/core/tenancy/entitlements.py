@@ -248,6 +248,23 @@ def validate_activation(requested: set[Module]) -> None:
             raise UnsatisfiedDependencyError(code.value, sorted(m.value for m in missing)[0])
 
 
+def infer_plan(modules: frozenset | set) -> str:
+    """Plan code implied by the tenant's effective module set.
+
+    This is the single authoritative plan resolution shared by /me/context
+    (what the UI shows) and the commercial gates (what the API enforces).
+    Deriving it from modules — instead of the stale per-module `plan_code`
+    column — keeps the console honest about what is actually enforced.
+    """
+    codes = {str(m) for m in modules}
+    enterprise = {"notifications", "student_app", "transport", "syllabus", "leaves", "resources"}
+    if enterprise & codes:
+        return "campus_enterprise"
+    if codes & {"smartboard", "media_push"}:
+        return "smart_campus"
+    return "campus_core"
+
+
 def effective_modules(
     rows: list[tuple[str, bool, datetime | None]],
     *,

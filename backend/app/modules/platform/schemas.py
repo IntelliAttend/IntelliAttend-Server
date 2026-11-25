@@ -124,6 +124,20 @@ class SetCapabilityTemplateRequest(BaseModel):
     template: str
 
 
+class SetModuleSeatRequest(BaseModel):
+    user_id: str
+    module_code: str
+    enabled: bool = True
+
+
+class TransferAssignmentRequest(BaseModel):
+    user_id: str
+    from_unit_id: str
+    to_unit_id: str
+    bundle_id: str
+    reason: str
+
+
 class LinkOrgUnitResourceRequest(BaseModel):
     resource_type: str
     resource_id: str
