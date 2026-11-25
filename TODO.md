@@ -297,6 +297,9 @@ share the same timeline.
       tenant-scoped API, included in the day profile; inline task editor in the day panel
 - [x] Terminology: generic "calendar day declaration" / "day task" names throughout new
       code so future categories do not inherit holiday-specific wording
+- [x] Month-grid legend and markers: red date = holiday/weekly off, green ring = today,
+      filled green = selected, coloured dot = declaration category, teal dot = day task;
+      `/day-tasks/markers` supplies task counts for the displayed month
 
 ### H. Ordered execution
 

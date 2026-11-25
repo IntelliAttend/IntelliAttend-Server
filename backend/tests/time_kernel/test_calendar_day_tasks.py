@@ -73,6 +73,16 @@ async def test_create_list_update_status_and_delete(task_db):
     assert await service.delete("mrcet", created["id"]) is True
 
 
+async def test_marker_counts_for_month_grid(task_db):
+    service = CalendarDayTaskService(task_db)
+    await service.create("mrcet", task(title="A"), "admin-1")
+    await service.create("mrcet", task(title="B"), "admin-1")
+    await service.create("mrcet", task(title="C", target_date=date(2026, 11, 26)), "admin-1")
+    await service.create("west", task(title="Other tenant"), "admin-1")
+    markers = await service.marker_counts("mrcet", date(2026, 11, 1), date(2026, 11, 30))
+    assert markers == {"2026-11-25": 2, "2026-11-26": 1}
+
+
 async def test_all_task_types_are_supported(task_db):
     service = CalendarDayTaskService(task_db)
     for task_type in ("task", "event", "reminder", "follow_up"):

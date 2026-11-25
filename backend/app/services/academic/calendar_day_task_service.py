@@ -84,6 +84,25 @@ class CalendarDayTaskService:
         ).all()
         return [self.serialize(row) for row in rows]
 
+    async def marker_counts(
+        self, tenant_id: str, from_date: date, to_date: date
+    ) -> dict[str, int]:
+        """Date → task count, used to draw markers on the calendar grid."""
+        rows = (
+            await self.session.scalars(
+                select(CalendarDayTask.target_date).where(
+                    CalendarDayTask.institution_id == tenant_id,
+                    CalendarDayTask.target_date >= from_date,
+                    CalendarDayTask.target_date <= to_date,
+                )
+            )
+        ).all()
+        counts: dict[str, int] = {}
+        for day in rows:
+            key = day.isoformat()
+            counts[key] = counts.get(key, 0) + 1
+        return counts
+
     def _apply(self, row: CalendarDayTask, data: DayTaskInput, created_by: str) -> None:
         row.target_date = data.target_date
         row.title = data.title.strip()

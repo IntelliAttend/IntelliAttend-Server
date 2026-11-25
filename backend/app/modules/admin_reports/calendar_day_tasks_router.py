@@ -83,6 +83,24 @@ async def list_day_tasks(
         return await CalendarDayTaskService(session).list_for_date(_tenant(ctx), day)
 
 
+@router.get("/markers")
+async def day_task_markers(
+    year: int = Query(..., ge=2000, le=2100),
+    month: int = Query(..., ge=1, le=12),
+    ctx: AuthContext = Depends(authorize()),
+):
+    """Task counts by date for the month grid."""
+    import calendar
+
+    from_date = date(year, month, 1)
+    to_date = date(year, month, calendar.monthrange(year, month)[1])
+    factory = get_session_factory()
+    async with factory() as session:
+        return await CalendarDayTaskService(session).marker_counts(
+            _tenant(ctx), from_date, to_date
+        )
+
+
 @router.post("", status_code=201)
 async def create_day_task(
     body: DayTaskCreate,
