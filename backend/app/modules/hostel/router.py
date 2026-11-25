@@ -3,6 +3,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from app.core.tenancy.capabilities import Capability
 from app.modules.access.dependencies import ContextualAccess, require_capability
 from app.modules.hostel import schemas
+from app.modules.hostel.plans_router import router as plans_router
 from app.modules.hostel.service import HostelService
 
 router = APIRouter(prefix="/api/v1/hostel", tags=["Hostel: Seat Inventory"])
@@ -393,3 +394,6 @@ async def allocation_history(
     return await HostelService.history(
         _tenant(access), access.hostel_id, seat_id, student_id, hostel_id
     )
+
+
+router.include_router(plans_router)

@@ -59,6 +59,10 @@ class Capability(StrEnum):
     HOSTEL_SEAT_MANAGE = "hostel.seat.manage"
     HOSTEL_ALLOCATE = "hostel.allocate"
     HOSTEL_REPORT_VIEW = "hostel.report.view"
+    HOSTEL_PLAN_VIEW = "hostel.plan.view"
+    HOSTEL_PLAN_MANAGE = "hostel.plan.manage"
+    HOSTEL_PLAN_PURCHASE = "hostel.plan.purchase"
+    HOSTEL_PLAN_REPORT_VIEW = "hostel.plan.report.view"
 
 
 CAPABILITY_MODULE: dict[Capability, str] = {
@@ -105,6 +109,10 @@ CAPABILITY_MODULE: dict[Capability, str] = {
     Capability.HOSTEL_SEAT_MANAGE: "hostel_seats",
     Capability.HOSTEL_ALLOCATE: "hostel_seats",
     Capability.HOSTEL_REPORT_VIEW: "hostel_seats",
+    Capability.HOSTEL_PLAN_VIEW: "hostel_seats",
+    Capability.HOSTEL_PLAN_MANAGE: "hostel_seats",
+    Capability.HOSTEL_PLAN_PURCHASE: "hostel_seats",
+    Capability.HOSTEL_PLAN_REPORT_VIEW: "hostel_seats",
 }
 
 
@@ -170,10 +178,19 @@ _HOSTEL_CAPABILITIES = frozenset(
     }
 )
 
-# Hostel roles are seat-inventory only. Kitchen access belongs to kitchen
-# personas (or the institution admin), not to wardens/hostel admins.
-_HOSTEL_ADMIN_CAPABILITIES = _HOSTEL_CAPABILITIES
-_WARDEN_CAPABILITIES = _HOSTEL_CAPABILITIES
+# Hostel staff own joining plans as well as seat inventory. Kitchen access
+# stays with kitchen personas; institution admin keeps only the base hostel
+# capabilities (see the explicit admin template entries below).
+_HOSTEL_PLAN_CAPABILITIES = frozenset(
+    {
+        Capability.HOSTEL_PLAN_VIEW,
+        Capability.HOSTEL_PLAN_MANAGE,
+        Capability.HOSTEL_PLAN_PURCHASE,
+        Capability.HOSTEL_PLAN_REPORT_VIEW,
+    }
+)
+_HOSTEL_ADMIN_CAPABILITIES = _HOSTEL_CAPABILITIES | _HOSTEL_PLAN_CAPABILITIES
+_WARDEN_CAPABILITIES = _HOSTEL_CAPABILITIES | _HOSTEL_PLAN_CAPABILITIES
 
 
 def capabilities_for_modules(modules: frozenset) -> frozenset[Capability]:

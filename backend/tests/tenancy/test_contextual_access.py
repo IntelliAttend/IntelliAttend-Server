@@ -53,6 +53,8 @@ def test_capabilities_are_module_masked_and_fail_closed() -> None:
     )
     assert Capability.HOSTEL_VIEW in warden
     assert Capability.HOSTEL_ALLOCATE in warden
+    assert Capability.HOSTEL_PLAN_MANAGE in warden
+    assert Capability.HOSTEL_PLAN_PURCHASE in warden
     assert Capability.KITCHEN_VIEW not in warden
     assert Capability.KITCHEN_MEMBER_MANAGE not in warden
     assert Capability.KITCHEN_REPORT_VIEW not in warden
@@ -71,6 +73,7 @@ def test_capabilities_are_module_masked_and_fail_closed() -> None:
         template="departmental", persona="hostel_admin", modules=_ALL_MODULES
     )
     assert Capability.HOSTEL_VIEW in hostel_admin
+    assert Capability.HOSTEL_PLAN_MANAGE in hostel_admin
     assert Capability.KITCHEN_VIEW not in hostel_admin
 
     admin = resolve_capabilities(

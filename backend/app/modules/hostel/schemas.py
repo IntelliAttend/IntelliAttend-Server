@@ -196,3 +196,144 @@ class AllocationHistoryResponse(BaseModel):
     effective_at: datetime
     actor_id: str | None = None
     remarks: str | None = None
+
+
+# ── Hostel joining plans ───────────────────────────────────────────────────
+
+
+class HostelItemResponse(BaseModel):
+    id: str
+    hostel_id: str
+    name: str
+    code: str
+    category: str
+    description: str | None = None
+    unit: str
+    is_active: bool
+
+
+class HostelItemCreate(BaseModel):
+    hostel_id: str
+    name: str = Field(min_length=1, max_length=150)
+    code: str = Field(min_length=1, max_length=50)
+    category: str = Field(default="OTHER", max_length=40)
+    description: str | None = Field(None, max_length=500)
+    unit: str = Field(default="PIECE", max_length=30)
+
+
+class HostelItemUpdate(BaseModel):
+    name: str | None = Field(None, min_length=1, max_length=150)
+    category: str | None = Field(None, max_length=40)
+    description: str | None = Field(None, max_length=500)
+    unit: str | None = Field(None, max_length=30)
+    is_active: bool | None = None
+
+
+class HostelInventoryResponse(BaseModel):
+    item_id: str
+    item_name: str
+    item_code: str
+    category: str
+    unit: str
+    quantity_on_hand: int
+    reorder_level: int
+
+
+class HostelInventoryUpsert(BaseModel):
+    hostel_id: str
+    item_id: str
+    quantity_on_hand: int = Field(ge=0)
+    reorder_level: int = Field(default=0, ge=0)
+
+
+class HostelPlanItemResponse(BaseModel):
+    id: str
+    item_id: str
+    item_name: str
+    item_code: str
+    unit: str
+    quantity: int
+
+
+class HostelPlanItemCreate(BaseModel):
+    item_id: str
+    quantity: int = Field(ge=1)
+
+
+class HostelPlanItemUpdate(BaseModel):
+    quantity: int = Field(ge=1)
+
+
+class HostelPlanResponse(BaseModel):
+    id: str
+    hostel_id: str
+    name: str
+    code: str
+    description: str | None = None
+    image_url: str | None = None
+    price: float
+    sort_order: int
+    is_active: bool
+    items: list[HostelPlanItemResponse] = []
+    purchase_count: int = 0
+
+
+class HostelPlanCreate(BaseModel):
+    hostel_id: str
+    name: str = Field(min_length=1, max_length=150)
+    code: str = Field(min_length=1, max_length=50)
+    description: str | None = Field(None, max_length=1000)
+    image_url: str | None = Field(None, max_length=500)
+    price: float = Field(ge=0)
+    sort_order: int = Field(default=0, ge=0)
+
+
+class HostelPlanUpdate(BaseModel):
+    name: str | None = Field(None, min_length=1, max_length=150)
+    description: str | None = Field(None, max_length=1000)
+    image_url: str | None = Field(None, max_length=500)
+    price: float | None = Field(None, ge=0)
+    sort_order: int | None = Field(None, ge=0)
+    is_active: bool | None = None
+
+
+class HostelPlanPurchaseRequest(BaseModel):
+    allocation_id: str
+    plan_id: str
+
+
+class HostelPlanPurchaseItemResponse(BaseModel):
+    item_name: str
+    item_code: str
+    unit: str
+    quantity: int
+
+
+class HostelPlanPurchaseResponse(BaseModel):
+    id: str
+    hostel_id: str
+    plan_id: str
+    plan_name: str
+    plan_code: str
+    plan_price: float
+    student_id: str
+    student_name: str | None = None
+    allocation_id: str
+    status: str
+    purchased_at: datetime
+    items: list[HostelPlanPurchaseItemResponse] = []
+
+
+class HostelPlanReportResponse(BaseModel):
+    plans: list[dict] = []
+    total_students: int = 0
+    total_sales: int = 0
+    total_revenue: float = 0.0
+
+
+class HostelPlanInventoryReportResponse(BaseModel):
+    items: list[dict] = []
+
+
+class HostelPlanPurchaseReportResponse(BaseModel):
+    purchases: list[HostelPlanPurchaseResponse] = []

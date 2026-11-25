@@ -7,6 +7,7 @@ both the tenant and the warden scope.
 
 import uuid
 from datetime import UTC, datetime
+from decimal import Decimal
 
 from sqlalchemy import (
     Boolean,
@@ -15,6 +16,8 @@ from sqlalchemy import (
     ForeignKey,
     Index,
     Integer,
+    LargeBinary,
+    Numeric,
     String,
     Text,
     UniqueConstraint,
@@ -331,4 +334,171 @@ class HostelSeatBlock(Base):
         CheckConstraint("kind IN ('RESERVATION', 'BLOCK')", name="ck_hostel_seat_blocks_kind"),
         CheckConstraint("status IN ('ACTIVE', 'RELEASED', 'EXPIRED')", name="ck_hostel_seat_blocks_status"),
         CheckConstraint("valid_until > valid_from", name="ck_hostel_seat_blocks_valid_range"),
+    )
+
+
+class HostelItem(Base):
+    __tablename__ = "hostel_items"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_new_id)
+    institution_id: Mapped[str] = mapped_column(
+        String(20), ForeignKey("institutions.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    hostel_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("hostels.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    name: Mapped[str] = mapped_column(String(150), nullable=False)
+    code: Mapped[str] = mapped_column(String(50), nullable=False)
+    category: Mapped[str] = mapped_column(String(40), nullable=False, default="OTHER")
+    description: Mapped[str | None] = mapped_column(Text, nullable=True)
+    unit: Mapped[str] = mapped_column(String(30), nullable=False, default="PIECE")
+    is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=_utcnow)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=_utcnow, onupdate=_utcnow
+    )
+
+    __table_args__ = (
+        UniqueConstraint("institution_id", "hostel_id", "code", name="uq_hostel_items_scope_code"),
+    )
+
+
+class HostelItemInventory(Base):
+    __tablename__ = "hostel_item_inventory"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_new_id)
+    institution_id: Mapped[str] = mapped_column(
+        String(20), ForeignKey("institutions.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    hostel_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("hostels.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    item_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("hostel_items.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    quantity_on_hand: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    reorder_level: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=_utcnow)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=_utcnow, onupdate=_utcnow
+    )
+
+    __table_args__ = (
+        UniqueConstraint(
+            "institution_id", "hostel_id", "item_id", name="uq_hostel_inventory_scope_item"
+        ),
+        CheckConstraint("quantity_on_hand >= 0", name="ck_hostel_inventory_non_negative"),
+    )
+
+
+class HostelPlan(Base):
+    __tablename__ = "hostel_plans"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_new_id)
+    institution_id: Mapped[str] = mapped_column(
+        String(20), ForeignKey("institutions.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    hostel_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("hostels.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    name: Mapped[str] = mapped_column(String(150), nullable=False)
+    code: Mapped[str] = mapped_column(String(50), nullable=False)
+    description: Mapped[str | None] = mapped_column(Text, nullable=True)
+    image_url: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    image_data: Mapped[bytes | None] = mapped_column(LargeBinary, nullable=True)
+    image_content_type: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    price: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False, default=Decimal("0"))
+    sort_order: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=_utcnow)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=_utcnow, onupdate=_utcnow
+    )
+
+    __table_args__ = (
+        UniqueConstraint("institution_id", "hostel_id", "code", name="uq_hostel_plans_scope_code"),
+        CheckConstraint("price >= 0", name="ck_hostel_plans_price_non_negative"),
+    )
+
+
+class HostelPlanItem(Base):
+    __tablename__ = "hostel_plan_items"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_new_id)
+    institution_id: Mapped[str] = mapped_column(
+        String(20), ForeignKey("institutions.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    hostel_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("hostels.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    plan_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("hostel_plans.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    item_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("hostel_items.id", ondelete="RESTRICT"), nullable=False, index=True
+    )
+    quantity: Mapped[int] = mapped_column(Integer, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=_utcnow)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=_utcnow, onupdate=_utcnow
+    )
+
+    __table_args__ = (
+        UniqueConstraint("plan_id", "item_id", name="uq_hostel_plan_items_plan_item"),
+        CheckConstraint("quantity > 0", name="ck_hostel_plan_items_positive"),
+    )
+
+
+class HostelPlanPurchase(Base):
+    __tablename__ = "hostel_plan_purchases"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_new_id)
+    institution_id: Mapped[str] = mapped_column(
+        String(20), ForeignKey("institutions.id", ondelete="RESTRICT"), nullable=False, index=True
+    )
+    hostel_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("hostels.id", ondelete="RESTRICT"), nullable=False, index=True
+    )
+    plan_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("hostel_plans.id", ondelete="RESTRICT"), nullable=False, index=True
+    )
+    student_id: Mapped[str] = mapped_column(
+        String(128), ForeignKey("users.id", ondelete="RESTRICT"), nullable=False, index=True
+    )
+    allocation_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("hostel_allocations.id", ondelete="RESTRICT"), nullable=False, unique=True
+    )
+    plan_name: Mapped[str] = mapped_column(String(150), nullable=False)
+    plan_code: Mapped[str] = mapped_column(String(50), nullable=False)
+    plan_price: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False)
+    status: Mapped[str] = mapped_column(String(20), nullable=False, default="ISSUED")
+    purchased_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=_utcnow)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=_utcnow)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=_utcnow, onupdate=_utcnow
+    )
+
+
+class HostelPlanPurchaseItem(Base):
+    __tablename__ = "hostel_plan_purchase_items"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_new_id)
+    institution_id: Mapped[str] = mapped_column(
+        String(20), ForeignKey("institutions.id", ondelete="RESTRICT"), nullable=False
+    )
+    purchase_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("hostel_plan_purchases.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    item_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("hostel_items.id", ondelete="RESTRICT"), nullable=False
+    )
+    item_name: Mapped[str] = mapped_column(String(150), nullable=False)
+    item_code: Mapped[str] = mapped_column(String(50), nullable=False)
+    unit: Mapped[str] = mapped_column(String(30), nullable=False)
+    quantity: Mapped[int] = mapped_column(Integer, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=_utcnow)
+
+    __table_args__ = (
+        UniqueConstraint("purchase_id", "item_id", name="uq_hostel_purchase_items_purchase_item"),
+        CheckConstraint("quantity > 0", name="ck_hostel_purchase_items_positive"),
     )
