@@ -13,6 +13,11 @@ Nothing in here calls ``datetime.now()`` directly in business logic: pass a
 :class:`Clock` (a fixed clock in tests) and an explicit ``tenant_id``.
 """
 
+from app.core.timekernel.actions import (
+    CALENDAR_ACTIONS,
+    ActionSpec,
+    validate_action_payload,
+)
 from app.core.timekernel.calendar import CalendarResolver, EffectiveDay
 from app.core.timekernel.clock import (
     Clock,
@@ -40,6 +45,8 @@ from app.core.timekernel.sessions import (
 from app.core.timekernel.terms import TermInfo, TermResolver
 
 __all__ = [
+    "ActionSpec",
+    "CALENDAR_ACTIONS",
     "CATEGORIES",
     "CalendarEngine",
     "CalendarResolver",
@@ -63,6 +70,7 @@ __all__ = [
     "context_clock",
     "scope_chain",
     "time_to_minutes",
+    "validate_action_payload",
     "validate_payload",
     "validate_timezone",
 ]

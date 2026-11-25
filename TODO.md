@@ -350,6 +350,16 @@ resolved day/schedule context; no client may compute its own truth.
 - [ ] Propagate exam projection to Faculty mobile and AdminPanel
 - [ ] Scenario suite: 26/27/28 Nov, holiday, follows_day, half-day, version rollover
 
+**Slice 1b — tenant-configurable scheduled actions (state B)**
+- [x] `calendar_actions` table/model/API (migration `0060`) with time / calendar_event /
+      threshold triggers, typed payload registry and module gating
+- [x] Result release at 00:00 / 12:00, SmartBoard exam context, inventory reorder,
+      audit task and notifications expressible as tenant configuration
+- [x] Idempotent dispatch gate: once per tenant/action/local date
+- [x] Scenario tests: precise triggers, disabled actions, module gating, tenant isolation,
+      payload validation, authority
+- [x] Architecture document `docs/architecture/ICOP_TIMELINE.md`
+
 **Audit findings (P0 — ecosystem truth broken/absent)**
 - `time_sync_service.dart` in Faculty/Student apps reads `timestamp`/`server_time_ms`;
   server `/api/v1/time` returns `server_time`/`epoch_ms` → sync never succeeds; both apps

@@ -480,6 +480,9 @@ from app.api.v1 import (
 )
 from app.api.v1.board_update import router as board_update_router
 from app.api.v1.permissions import router as permissions_router
+from app.modules.admin_reports.calendar_actions_router import (
+    router as calendar_actions_router,
+)
 from app.modules.admin_reports.calendar_day_tasks_router import (
     router as calendar_day_tasks_router,
 )
@@ -855,6 +858,9 @@ app.include_router(
 )
 app.include_router(
     exam_sessions_router, tags=["Admin: Exam Sessions"], dependencies=_G_ADMIN
+)
+app.include_router(
+    calendar_actions_router, tags=["Admin: Calendar Actions"], dependencies=_G_ADMIN
 )
 
 # V1 Faculty Resources Router
