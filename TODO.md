@@ -301,6 +301,25 @@ share the same timeline.
       filled green = selected, coloured dot = declaration category, teal dot = day task;
       `/day-tasks/markers` supplies task counts for the displayed month
 
+### C4. Big-tech calendar principles (Apple / Google) — added 2026-11-25
+
+Everything is an **item on a calendar**; a day's meaning is a projection. Adopt the
+industry patterns instead of screen-specific rules:
+
+- [x] `calendar_sources` table (migration `0057`): tenant-scoped source with `code`,
+      `label`, `colour`, `module`, `authority_roles`, `visible_by_default`, `is_active`;
+      seed the standard sources (holiday, working, exam, academic plan, event, day tasks)
+- [x] Source colour/visibility admin API; toggling hides items but never deletes them
+      (Google Calendar checkbox model)
+- [x] Unified day agenda: declarations + day tasks in one chronological list with
+      source chips, replacing two separate sections
+- [x] Month-grid source filters (checkbox list) — filter markers and agenda by source
+- [x] "Today" jump button in the calendar header, plus current-day highlight
+- [x] Multi-day declarations render as a continuous range band across month cells
+- [x] Source binding in the declaration wizard: choosing a category also selects its
+      source; future sources are configuration, not new UI code
+- [x] Preserve existing invariants: fail-closed engine, tenant scope, generic terminology
+
 ### H. Ordered execution
 
 1. A (clock/units) + C (calendar) + B (term resolver) — pure kernel + unit tests

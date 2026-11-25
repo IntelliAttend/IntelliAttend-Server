@@ -129,6 +129,18 @@ CATEGORIES: dict[str, CategorySpec] = {
 }
 
 
+# Calendar sources are the "calendars" a user can show/hide, like Google
+# Calendar's coloured checkbox list. Their colour is the single semantic colour
+# used in the month grid, agenda chips and editors.
+CALENDAR_SOURCES: dict[str, dict[str, Any]] = {
+    "holiday": {"label": "Holidays", "color": "#ef4444", "module": "attendance_core", "visible_by_default": True},
+    "working": {"label": "Special working days", "color": "#0d9488", "module": "attendance_core", "visible_by_default": True},
+    "exam": {"label": "Examinations", "color": "#6366f1", "module": "examinations", "visible_by_default": True},
+    "academic_plan": {"label": "Academic plans", "color": "#f59e0b", "module": "admin_console", "visible_by_default": True},
+    "event": {"label": "Events", "color": "#ec4899", "module": "admin_console", "visible_by_default": True},
+    "day_tasks": {"label": "Day tasks", "color": "#0ea5e9", "module": "admin_console", "visible_by_default": True},
+}
+
 IMPACT_PRECEDENCE = {
     TeachingImpact.RESTORE: 4,
     TeachingImpact.RESTRICT: 3,

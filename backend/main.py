@@ -483,6 +483,9 @@ from app.api.v1.permissions import router as permissions_router
 from app.modules.admin_reports.calendar_day_tasks_router import (
     router as calendar_day_tasks_router,
 )
+from app.modules.admin_reports.calendar_sources_router import (
+    router as calendar_sources_router,
+)
 from app.modules.admin_reports.holidays_router import router as holidays_router
 from app.modules.admin_reports.router import router as admin_reports_router
 from app.modules.allocation.router import router as v2_allocation_router
@@ -843,6 +846,9 @@ app.include_router(admin_reports_router, tags=["Admin: Reports"], dependencies=_
 app.include_router(holidays_router, tags=["Admin: Holidays"], dependencies=_G_ADMIN)
 app.include_router(
     calendar_day_tasks_router, tags=["Admin: Calendar Day Tasks"], dependencies=_G_ADMIN
+)
+app.include_router(
+    calendar_sources_router, tags=["Admin: Calendar Sources"], dependencies=_G_ADMIN
 )
 
 # V1 Faculty Resources Router

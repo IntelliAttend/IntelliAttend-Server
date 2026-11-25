@@ -22,6 +22,7 @@ from app.core.timekernel.registry import (
     validate_payload,
 )
 from app.models.calendar_declaration import CalendarDeclaration
+from app.models.calendar_source import CalendarSource
 from app.services.academic.calendar_day_task_service import CalendarDayTaskService
 
 REASON_CODES = frozenset(
@@ -250,6 +251,57 @@ class CalendarAdminService:
     async def day_profile(self, tenant_id: str, day: date) -> dict[str, Any]:
         """Resolved properties of one date for the admin day panel."""
         profile = await CalendarEngine(self.session).resolve_day(tenant_id, day)
+        sources = await self.list_sources(tenant_id)
+        source_map = {source["code"]: source for source in sources}
+        day_tasks = await CalendarDayTaskService(self.session).list_for_date(tenant_id, day)
+        declarations = [
+            {
+                "id": d.id,
+                "category_code": d.category_code,
+                "name": d.name,
+                "impact": d.impact.value,
+                "reason_code": d.reason_code,
+                "scope_type": d.scope_type,
+                "scope_id": d.scope_id,
+                "payload": d.payload,
+                "version_no": d.version_no,
+            }
+            for d in profile.declarations
+        ]
+        agenda: list[dict[str, Any]] = []
+        for item in declarations:
+            source = source_map.get(item["category_code"], {})
+            agenda.append(
+                {
+                    "id": item["id"],
+                    "origin": "declaration",
+                    "source_code": item["category_code"],
+                    "source_label": source.get("label", item["category_code"]),
+                    "color": source.get("color", "#64748b"),
+                    "title": item["name"],
+                    "start_time": None,
+                    "end_time": None,
+                    "status": item["impact"],
+                    "payload": item["payload"],
+                }
+            )
+        for item in day_tasks:
+            source = source_map.get("day_tasks", {})
+            agenda.append(
+                {
+                    "id": item["id"],
+                    "origin": "day_task",
+                    "source_code": "day_tasks",
+                    "source_label": source.get("label", "Day tasks"),
+                    "color": source.get("color", "#0ea5e9"),
+                    "title": item["title"],
+                    "start_time": item["start_time"],
+                    "end_time": item["end_time"],
+                    "status": item["status"],
+                    "payload": {"task_type": item["task_type"], "notes": item["notes"]},
+                }
+            )
+        agenda.sort(key=lambda item: (item["start_time"] is None, item["start_time"] or "", item["id"]))
         return {
             "date": profile.date.isoformat(),
             "teaching_state": profile.teaching_state,
@@ -261,21 +313,10 @@ class CalendarAdminService:
             "working_days": list(profile.working_days),
             "grid_id": profile.grid_id,
             "follows_weekday": profile.follows_weekday,
-            "declarations": [
-                {
-                    "id": d.id,
-                    "category_code": d.category_code,
-                    "name": d.name,
-                    "impact": d.impact.value,
-                    "reason_code": d.reason_code,
-                    "scope_type": d.scope_type,
-                    "scope_id": d.scope_id,
-                    "payload": d.payload,
-                    "version_no": d.version_no,
-                }
-                for d in profile.declarations
-            ],
-            "day_tasks": await CalendarDayTaskService(self.session).list_for_date(tenant_id, day),
+            "declarations": declarations,
+            "day_tasks": day_tasks,
+            "sources": sources,
+            "agenda": agenda,
         }
 
     async def get(self, tenant_id: str, day_id: int) -> dict[str, Any] | None:
@@ -299,3 +340,55 @@ class CalendarAdminService:
         await self.session.delete(row)
         await self.session.commit()
         return True
+
+    @staticmethod
+    def serialize_source(row: CalendarSource) -> dict[str, Any]:
+        return {
+            "id": row.id,
+            "code": row.code,
+            "label": row.label,
+            "color": row.color,
+            "module": row.module,
+            "authority_roles": list(row.authority_roles or []),
+            "visible_by_default": bool(row.visible_by_default),
+            "is_active": bool(row.is_active),
+        }
+
+    async def list_sources(self, tenant_id: str) -> list[dict[str, Any]]:
+        rows = (
+            await self.session.scalars(
+                select(CalendarSource)
+                .where(CalendarSource.institution_id == tenant_id)
+                .order_by(CalendarSource.code)
+            )
+        ).all()
+        return [self.serialize_source(row) for row in rows]
+
+    async def update_source(
+        self,
+        tenant_id: str,
+        code: str,
+        *,
+        color: str | None = None,
+        visible_by_default: bool | None = None,
+        is_active: bool | None = None,
+    ) -> dict[str, Any]:
+        row = await self.session.scalar(
+            select(CalendarSource).where(
+                CalendarSource.institution_id == tenant_id,
+                CalendarSource.code == code,
+            )
+        )
+        if row is None:
+            raise LookupError("Calendar source not found")
+        if color is not None:
+            if not color.startswith("#"):
+                raise ValueError("colour must start with #")
+            row.color = color
+        if visible_by_default is not None:
+            row.visible_by_default = visible_by_default
+        if is_active is not None:
+            row.is_active = is_active
+        await self.session.commit()
+        await self.session.refresh(row)
+        return self.serialize_source(row)

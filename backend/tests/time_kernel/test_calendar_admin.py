@@ -7,9 +7,11 @@ from datetime import date, time
 import pytest
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
+from app.core.timekernel.registry import CALENDAR_SOURCES
 from app.models.base import Base
 from app.models.calendar_day_task import CalendarDayTask
 from app.models.calendar_declaration import CalendarDeclaration
+from app.models.calendar_source import CalendarSource
 from app.models.institution import Institution
 from app.models.period_grid import PeriodGrid, TimePattern
 from app.services.academic.calendar_admin_service import (
@@ -17,6 +19,10 @@ from app.services.academic.calendar_admin_service import (
     CalendarConflictError,
     CalendarDeclarationInput,
     assert_authority,
+)
+from app.services.academic.calendar_day_task_service import (
+    CalendarDayTaskService,
+    DayTaskInput,
 )
 
 
@@ -36,6 +42,7 @@ async def calendar_db():
                 Institution.__table__,
                 CalendarDeclaration.__table__,
                 CalendarDayTask.__table__,
+                CalendarSource.__table__,
                 PeriodGrid.__table__,
                 TimePattern.__table__,
             ],
@@ -44,6 +51,18 @@ async def calendar_db():
     async with factory() as session:
         session.add(Institution(id="mrcet", name="MRCET", slug="mrcet", timezone="Asia/Kolkata"))
         session.add(Institution(id="west", name="West", slug="west", timezone="America/New_York"))
+        for code, spec in CALENDAR_SOURCES.items():
+            session.add(
+                CalendarSource(
+                    id=f"mrcet:{code}",
+                    institution_id="mrcet",
+                    code=code,
+                    label=spec["label"],
+                    color=spec["color"],
+                    module=spec["module"],
+                    authority_roles=["admin"],
+                )
+            )
         await session.commit()
         yield session
     await engine.dispose()
@@ -122,6 +141,38 @@ async def test_day_profile_resolves_a_declaration_for_the_panel(calendar_db):
     assert profile["is_teaching_day"] is False
     assert profile["declarations"][0]["name"] == "Labour day"
     assert set(profile["working_days"]) == {1, 2, 3, 4, 5, 6}
+
+
+async def test_calendar_sources_can_be_toggled_without_deleting_items(calendar_db):
+    service = CalendarAdminService(calendar_db)
+    await service.create("mrcet", declaration(), "admin-1")
+    sources = await service.list_sources("mrcet")
+    assert {s["code"] for s in sources} == set(CALENDAR_SOURCES)
+    updated = await service.update_source(
+        "mrcet", "holiday", color="#ff0000", visible_by_default=False
+    )
+    assert updated["color"] == "#ff0000"
+    assert updated["visible_by_default"] is False
+    assert len(await service.list("mrcet", year=2026)) == 1
+
+
+async def test_day_profile_returns_unified_agenda(calendar_db):
+    service = CalendarAdminService(calendar_db)
+    await service.create(
+        "mrcet",
+        declaration(name="College holiday", start_date=date(2026, 11, 25)),
+        "admin-1",
+    )
+    task_service = CalendarDayTaskService(calendar_db)
+    await task_service.create(
+        "mrcet",
+        DayTaskInput(target_date=date(2026, 11, 25), title="Staff meeting", start_time=time(9, 0)),
+        "admin-1",
+    )
+    profile = await service.day_profile("mrcet", date(2026, 11, 25))
+    assert [item["title"] for item in profile["agenda"]] == ["Staff meeting", "College holiday"]
+    assert profile["agenda"][0]["source_code"] == "day_tasks"
+    assert profile["agenda"][1]["source_code"] == "holiday"
 
 
 async def test_admin_has_complete_access_to_exam_category(calendar_db):
