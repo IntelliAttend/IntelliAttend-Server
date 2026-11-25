@@ -364,6 +364,17 @@ resolved day/schedule context; no client may compute its own truth.
 - [x] Day-profile agenda renders exam-session details (series/session/syllabus/room) and
       links exam items to the Exam Sessions page
 
+**Slice 1c — unified planning core (start)**
+- [x] Backend planning module `app/modules/planning` + `app/services/planning/grid_service.py`
+      mirrors the timetable blueprint layer using canonical `period_grids`/`periods`
+- [x] Tenant-scoped grid/period CRUD API with admin authority and scenario tests
+- [x] Admin UI "Planning Grids" page: grid list + period table, minimal cells, dialogs,
+      added to main navigation
+- [ ] Weekly planning matrix (day × period) like the Timetable screen
+- [ ] Date-specific planning overrides (like `timetable_overrides`)
+- [ ] Published planning versions with `effective_from`
+- [ ] Unified resolver that replaces `CalendarEngine` + `TimetableService` read paths
+
 **Audit findings (P0 — ecosystem truth broken/absent)**
 - `time_sync_service.dart` in Faculty/Student apps reads `timestamp`/`server_time_ms`;
   server `/api/v1/time` returns `server_time`/`epoch_ms` → sync never succeeds; both apps
