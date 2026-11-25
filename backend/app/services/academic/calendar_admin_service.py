@@ -24,6 +24,7 @@ from app.core.timekernel.registry import (
 from app.models.calendar_declaration import CalendarDeclaration
 from app.models.calendar_source import CalendarSource
 from app.services.academic.calendar_day_task_service import CalendarDayTaskService
+from app.services.academic.exam_session_service import ExamSessionService
 
 REASON_CODES = frozenset(
     {
@@ -254,6 +255,7 @@ class CalendarAdminService:
         sources = await self.list_sources(tenant_id)
         source_map = {source["code"]: source for source in sources}
         day_tasks = await CalendarDayTaskService(self.session).list_for_date(tenant_id, day)
+        exam_sessions = await ExamSessionService(self.session).list_for_date(tenant_id, day)
         declarations = [
             {
                 "id": d.id,
@@ -301,7 +303,31 @@ class CalendarAdminService:
                     "payload": {"task_type": item["task_type"], "notes": item["notes"]},
                 }
             )
-        agenda.sort(key=lambda item: (item["start_time"] is None, item["start_time"] or "", item["id"]))
+        for item in exam_sessions:
+            source = source_map.get("exam", {})
+            agenda.append(
+                {
+                    "id": item["id"],
+                    "origin": "exam_session",
+                    "source_code": "exam",
+                    "source_label": source.get("label", "Examination"),
+                    "color": source.get("color", "#6366f1"),
+                    "title": item["exam_name"],
+                    "start_time": item["start_time"],
+                    "end_time": item["end_time"],
+                    "status": item["status"],
+                    "payload": {
+                        "series": item["series"],
+                        "session_label": item["session_label"],
+                        "syllabus": item["syllabus"],
+                        "course_code": item["course_code"],
+                        "seating_start_time": item["seating_start_time"],
+                        "seating_end_time": item["seating_end_time"],
+                        "room_id": item["room_id"],
+                    },
+                }
+            )
+        agenda.sort(key=lambda item: (item["start_time"] is None, item["start_time"] or "", str(item["id"])))
         return {
             "date": profile.date.isoformat(),
             "teaching_state": profile.teaching_state,
@@ -315,6 +341,7 @@ class CalendarAdminService:
             "follows_weekday": profile.follows_weekday,
             "declarations": declarations,
             "day_tasks": day_tasks,
+            "exam_sessions": exam_sessions,
             "sources": sources,
             "agenda": agenda,
         }

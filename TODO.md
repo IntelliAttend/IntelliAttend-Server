@@ -338,6 +338,18 @@ resolved day/schedule context; no client may compute its own truth.
       26/27/28 Nov and must render the exam/session/slot the server resolved
 - [ ] Prioritise integrations by risk and produce an implementation sequence
 
+**Slice 1 — exam-day architecture (in progress)**
+- [x] First-class `exam_sessions` table/model/service/API (migration `0058`): dated,
+      timed, room-bound exam facts replace free-text payload as the exam authority
+- [x] Admin authority = admin / principal / exam_cell; tenant-scoped CRUD; versioning
+- [x] Day profile includes `exam_sessions` and exam items in the unified agenda
+- [x] Scenario tests: board resolution by room+date+time, tenant isolation, status,
+      authority, day-profile integration
+- [ ] Build `boards/{id}/context` endpoint resolving day profile + exam session
+- [ ] SmartBoard exam screen and full-date refresh (stop computing current slot)
+- [ ] Propagate exam projection to Faculty mobile and AdminPanel
+- [ ] Scenario suite: 26/27/28 Nov, holiday, follows_day, half-day, version rollover
+
 **Audit findings (P0 — ecosystem truth broken/absent)**
 - `time_sync_service.dart` in Faculty/Student apps reads `timestamp`/`server_time_ms`;
   server `/api/v1/time` returns `server_time`/`epoch_ms` → sync never succeeds; both apps

@@ -12,6 +12,7 @@ from app.models.base import Base
 from app.models.calendar_day_task import CalendarDayTask
 from app.models.calendar_declaration import CalendarDeclaration
 from app.models.calendar_source import CalendarSource
+from app.models.exam_session import ExamSession
 from app.models.institution import Institution
 from app.models.period_grid import PeriodGrid, TimePattern
 from app.services.academic.calendar_admin_service import (
@@ -43,6 +44,7 @@ async def calendar_db():
                 CalendarDeclaration.__table__,
                 CalendarDayTask.__table__,
                 CalendarSource.__table__,
+                ExamSession.__table__,
                 PeriodGrid.__table__,
                 TimePattern.__table__,
             ],
