@@ -11,12 +11,17 @@ from __future__ import annotations
 
 import logging
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 from pydantic import BaseModel, Field
 
 from app.core.authorization import AuthContext, authorize
 from app.core.database import get_session_factory
 from app.core.rbac.permissions import Permission
+from app.core.tenancy.scoped import (
+    request_scope,
+    scoped_user_ids,
+    scoped_user_phones,
+)
 from app.services.messaging_service import MessagingError, MessagingService
 
 logger = logging.getLogger(__name__)
@@ -84,11 +89,22 @@ async def add_dnd(
 
 @router.get("/dnd")
 async def list_dnd(
+    request: Request,
     ctx: AuthContext = Depends(authorize(permissions=[Permission.NOTIFICATION_VIEW])),
 ):
+    from app.core.tenancy.context import get_required_tenant
+
+    phones = None
+    tctx = get_required_tenant()
+    if tctx is not None and tctx.tenant_id:
+        factory = get_session_factory()
+        async with factory() as session:
+            resource_ids = await request_scope(session, request, ctx)
+            user_ids = await scoped_user_ids(session, tctx.tenant_id, resource_ids)
+            phones = await scoped_user_phones(session, tctx.tenant_id, user_ids)
     factory = get_session_factory()
     async with factory() as session:
-        return {"items": await MessagingService.dnd_numbers(session)}
+        return {"items": await MessagingService.dnd_numbers(session, phones=phones)}
 
 
 @router.post("/sms")
@@ -110,9 +126,22 @@ async def send_sms(
 
 @router.get("/campaigns/{campaign_id}")
 async def campaign_report(
+    request: Request,
     campaign_id: str,
     ctx: AuthContext = Depends(authorize(permissions=[Permission.NOTIFICATION_VIEW])),
 ):
+    from app.core.tenancy.context import get_required_tenant
+
+    user_ids = phones = None
+    tctx = get_required_tenant()
+    if tctx is not None and tctx.tenant_id:
+        factory = get_session_factory()
+        async with factory() as session:
+            resource_ids = await request_scope(session, request, ctx)
+            user_ids = await scoped_user_ids(session, tctx.tenant_id, resource_ids)
+            phones = await scoped_user_phones(session, tctx.tenant_id, user_ids)
     factory = get_session_factory()
     async with factory() as session:
-        return await MessagingService.campaign_report(session, campaign_id)
+        return await MessagingService.campaign_report(
+            session, campaign_id, user_ids=user_ids, phones=phones
+        )

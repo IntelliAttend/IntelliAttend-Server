@@ -487,6 +487,48 @@ async def test_person_and_student_scope_helpers(db_session):
     assert student_in in students and student_out not in students
 
 
+async def test_phone_scope_helper(db_session):
+    from app.core.tenancy.scoped import scoped_user_ids, scoped_user_phones
+
+    inst = await _institution(db_session, "phone-scope")
+    dept_in = "dept-in"
+    inside, outside = _id("usr"), _id("usr")
+    for uid, phone in ((inside, "+911111111111"), (outside, "+922222222222")):
+        db_session.add(User(
+            id=uid, institution_id=inst, email=f"{uid}@e.com", name=uid,
+            role="faculty", auth_status="active", is_active=True,
+            firebase_uid=uid, phone=phone,
+        ))
+    from app.models.faculty_profile import FacultyProfile
+
+    db_session.add(FacultyProfile(
+        institution_id=inst, user_id=inside, department_id=dept_in,
+    ))
+    await db_session.flush()
+    users = await scoped_user_ids(db_session, inst, {dept_in})
+    assert users == {inside}
+    assert await scoped_user_phones(db_session, inst, users) == {"+911111111111"}
+
+
+def test_remaining_gaps_are_closed():
+    base = Path(__file__).resolve().parents[2]
+    app = base / "app"
+    main_py = (base / "main.py").read_text(encoding="utf-8")
+    assert "admissions_router, dependencies=[*_G_ADMISSIONS, Depends(_gated_no_impersonation())]" in main_py
+    assert "transport.admin_router" in main_py
+
+    messaging = (app / "modules" / "messaging" / "router.py").read_text(encoding="utf-8")
+    assert "scoped_user_phones" in messaging
+    assert messaging.count("request_scope(") == 2
+
+    notifications = (app / "modules" / "user_notifications" / "router.py").read_text(encoding="utf-8")
+    assert '@router.get("")' in notifications
+    assert "scoped_user_ids" in notifications
+
+    transport = (app / "api" / "v1" / "transport.py").read_text(encoding="utf-8")
+    assert 'admin_router.get("/tap-events")' in transport
+
+
 def test_person_scope_gates_are_mounted():
     base = Path(__file__).resolve().parents[2]
     discipline = (base / "app" / "modules" / "discipline" / "router.py").read_text(encoding="utf-8")

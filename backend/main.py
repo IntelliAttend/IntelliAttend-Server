@@ -1036,9 +1036,11 @@ app.include_router(
     v2_admin_leaves_router, prefix="/api", tags=["V2 Admin: Leaves"], dependencies=_G_LEAVES
 )
 app.include_router(workflow_api.router, dependencies=_G_CORE)
-app.include_router(admissions_router, dependencies=_G_ADMISSIONS)
 from app.core.tenancy.break_glass import gated_no_impersonation as _gated_no_impersonation  # noqa: E402
 
+app.include_router(
+    admissions_router, dependencies=[*_G_ADMISSIONS, Depends(_gated_no_impersonation())]
+)
 app.include_router(fees_router, dependencies=[*_G_FEES, Depends(_gated_no_impersonation())])
 app.include_router(exit_router, dependencies=_G_CORE)
 app.include_router(exams_router, dependencies=_G_EXAMS)
@@ -1107,6 +1109,10 @@ app.include_router(student_resource_router, tags=["Student: Resources"], depende
 app.include_router(
     transport.router, prefix="/api/v1/transport", tags=["Transport: Bus"],
     dependencies=_G_TRANSPORT + _G_BUS_APP,
+)
+app.include_router(
+    transport.admin_router,
+    dependencies=_G_CORE + _G_TRANSPORT,
 )
 
 

@@ -101,6 +101,8 @@ Converted to `X-Org-Unit` row filtering:
 - admin reports, smartboards, alumni/progression (section / department)
 - `GET /v2/admin/leaves` (applicant user IDs from scoped departments)
 - `GET /api/v1/discipline/students/{id}` and `/exit-blocking` (target student must be in scope)
+- `GET /api/v1/messaging/dnd` and `GET /api/v1/messaging/campaigns/{id}` (recipient phones/users of scoped departments)
+- `GET /api/v2/admin/notifications` (stored notifications of scoped users)
 
 Section expansion now joins `Section.program_id → Program.department_id`;
 the earlier direct `Section.department_id` reference was invalid and is fixed.
@@ -110,27 +112,40 @@ design, so an unconfigured tenant is not silently emptied).
 
 ## 5. Tests
 
-`backend/tests/governance/test_switch_matrix.py` — **18 tests**, covering module,
+`backend/tests/governance/test_switch_matrix.py` — **20 tests**, covering module,
 client, function, capability, persona, plan-flag, plan-resolution parity, quota,
-scope, seat, transfer, break-glass mounting, person/student scope helpers, UI
-contract (every catalog module appears in `MODULE_PATHS`) and capability→module
-mapping totality.
+scope, seat, transfer, break-glass mounting (fees + admissions), person/student/
+phone scope helpers, remaining-gap route mounting, UI contract (every catalog
+module appears in `MODULE_PATHS`) and capability→module mapping totality.
 
-Full backend suite: **739 passed, 34 skipped** (integration tests require
+Full backend suite: **741 passed, 34 skipped** (integration tests require
 `--run-integration` with live Redis/PostgreSQL). `ruff` clean on `main.py`,
-`app/` and `tests/governance/`.
+`app/` and `tests/governance/`. `GET /openapi.json` → 200 (a forward-ref in
+`gated_scoped_student` had broken schema generation; `Request` is now imported
+at module level).
 
 Frontend: `npx tsc -b` clean, `npm run lint` 0 errors (pre-existing warnings only),
 `npm run build` clean.
 
-## 6. Honest remaining gaps
+## 6. Fixes since the first audit
 
-- `transport` and `campus_perimeter` have no user-facing page; disabling them has
-  no visible consequence by definition, but the API gate still applies.
-- Messaging (`/dnd`, campaign report) has no department/section link in its data
-  model, so it remains tenant-scoped rather than node-scoped. Notifications have
-  no list endpoint to scope. Neither leaks across tenants.
-- Break-glass currently blocks financial mutations on the fees router only;
-  other monetary surfaces are not yet behind that guard.
+- Messaging DND/campaign reads now resolve recipient users and phones from the
+  active org node. Live: both endpoints 200 unscoped and 200 with a CS node header.
+- Added a node-scoped admin notification list at `/api/v2/admin/notifications`
+  (live: 200 with `items`).
+- Break-glass now also covers admissions fee decisions. Live: `agree_fee` with an
+  open support session → `403 IMPERSONATION_MUTATION_BLOCKED`.
+- `transport` now has a user-facing screen (nav + `/dashboard/academic/transport`,
+  screenshot `06-transport.png`, signed in as the institute admin) backed by a
+  module-gated admin read endpoint. Live switch: module ON → API 200; OFF →
+  `transport` absent from `/me/context` and API `403 MODULE_NOT_ENABLED`;
+  restored → 200.
+
+## 7. Honest remaining gaps
+
+- `campus_perimeter` is a RESERVED catalog slot with no routes — there is nothing
+  to hide or gate yet. This is deliberate, not an oversight.
+- Transport tap events have no department link (bus devices are institution-wide),
+  so that endpoint is tenant-scoped rather than node-scoped.
 - Chrome evidence is a headless CDP session (real UI sign-in), not an interactive
-  desktop session; the screenshots are stored under `D:\Temp\opencode\shots\`.
+  desktop session; screenshots are under `D:\Temp\opencode\shots\`.

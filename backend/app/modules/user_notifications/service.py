@@ -13,6 +13,40 @@ logger = logging.getLogger(__name__)
 
 class UserNotificationService:
     @staticmethod
+    async def list_for_scope(
+        user_ids: set[str] | None = None, limit: int = 100
+    ) -> list[dict]:
+        """Admin view of stored notifications, narrowed to an org-node scope."""
+        from app.models.notification import StoredNotification
+
+        factory = get_session_factory()
+        async with factory() as session:
+            stmt = scope_select(select(StoredNotification), StoredNotification)
+            if user_ids is not None:
+                stmt = stmt.where(
+                    StoredNotification.user_id.in_(user_ids) if user_ids else False
+                )
+            rows = (
+                await session.execute(
+                    stmt.order_by(StoredNotification.created_at.desc()).limit(limit)
+                )
+            ).scalars().all()
+            return [
+                {
+                    "id": r.id,
+                    "user_id": r.user_id,
+                    "title": r.title,
+                    "body": r.body,
+                    "type": r.type,
+                    "priority": r.priority,
+                    "read": bool(r.read),
+                    "acknowledged": bool(r.acknowledged),
+                    "created_at": r.created_at.isoformat() if r.created_at else None,
+                }
+                for r in rows
+            ]
+
+    @staticmethod
     async def send_to_user(
         admin_uid: str,
         user_id: str,

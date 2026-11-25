@@ -23,6 +23,7 @@ from __future__ import annotations
 import json
 from typing import Any
 
+from fastapi import Depends, HTTPException, Request
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -346,6 +347,28 @@ async def scoped_user_ids(
     return {str(r) for r in rows}
 
 
+async def scoped_user_phones(
+    session: AsyncSession, institution_id: str, user_ids: set[str] | None
+) -> set[str] | None:
+    """Phone numbers of the scoped users — for phone-addressed messaging rows."""
+    if user_ids is None:
+        return None
+    if not user_ids:
+        return set()
+    from app.models.user import User
+
+    rows = (
+        await session.execute(
+            select(User.phone).where(
+                User.institution_id == institution_id,
+                User.id.in_(user_ids),
+                User.phone.is_not(None),
+            )
+        )
+    ).scalars().all()
+    return {str(r) for r in rows if r}
+
+
 async def scoped_student_ids(
     session: AsyncSession, institution_id: str, resource_ids: set[str] | None
 ) -> set[str] | None:
@@ -374,8 +397,6 @@ def gated_scoped_student():
     Mount on resource-by-id endpoints (discipline, etc.). With no X-Org-Unit
     header the gate is a no-op, preserving existing behaviour.
     """
-    from fastapi import Depends, HTTPException, Request
-
     from app.core.authorization import AuthContext, authorize
     from app.core.database import get_session_factory
     from app.core.tenancy.context import get_required_tenant

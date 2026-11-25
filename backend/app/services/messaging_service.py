@@ -21,7 +21,7 @@ import logging
 from datetime import UTC, datetime
 from typing import Any, Protocol
 
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_session_factory
@@ -259,15 +259,16 @@ class MessagingService:
         return found is not None
 
     @staticmethod
-    async def dnd_numbers(session: AsyncSession) -> list[str]:
-        rows = (
-            await session.execute(
-                scope_select(
-                    select(DndEntry.phone).where(DndEntry.is_active.is_(True)),
-                    DndEntry,
-                )
-            )
-        ).scalars().all()
+    async def dnd_numbers(
+        session: AsyncSession, phones: set[str] | None = None
+    ) -> list[str]:
+        stmt = scope_select(
+            select(DndEntry.phone).where(DndEntry.is_active.is_(True)),
+            DndEntry,
+        )
+        if phones is not None:
+            stmt = stmt.where(DndEntry.phone.in_(phones) if phones else False)
+        rows = (await session.execute(stmt)).scalars().all()
         return list(rows)
 
     # ?? sending ????????????????????????????????????????????????
@@ -385,13 +386,27 @@ class MessagingService:
 
     @staticmethod
     async def campaign_report(
-        session: AsyncSession, campaign_id: str
+        session: AsyncSession, campaign_id: str,
+        user_ids: set[str] | None = None, phones: set[str] | None = None,
     ) -> dict[str, Any]:
-        """What happened to a campaign: sent, failed, skipped."""
+        """What happened to a campaign: sent, failed, skipped.
+
+        With an org-node scope, only attempts addressed to people inside the
+        subtree are counted; phone-only rows are matched through their phone.
+        """
         stmt = scope_select(
             select(SmsMessage.status).where(SmsMessage.campaign_id == campaign_id),
             SmsMessage,
         )
+        if user_ids is not None or phones is not None:
+            users = user_ids or set()
+            numbers = phones or set()
+            stmt = stmt.where(
+                or_(
+                    SmsMessage.recipient_user_id.in_(users) if users else False,
+                    SmsMessage.phone.in_(numbers) if numbers else False,
+                )
+            )
         statuses = list((await session.execute(stmt)).scalars().all())
         counts: dict[str, int] = {}
         for status in statuses:
