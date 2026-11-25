@@ -1,6 +1,6 @@
 import asyncio
 import logging
-from datetime import UTC, date, datetime, time, timezone
+from datetime import UTC, datetime
 from functools import partial
 from typing import Any
 from uuid import uuid4
@@ -10,9 +10,11 @@ from firebase_admin.exceptions import FirebaseError
 from sqlalchemy import select
 
 from app.core.database import get_session_factory
+from app.core.timekernel import CalendarResolver, Clock, time_to_minutes
 from app.models.attendance_session import AttendanceSession
 from app.models.enrollment import TimetableOverride, TimetableSlot
 from app.models.faculty_period_alert import FacultyPeriodAlert
+from app.models.institution import Institution
 from app.models.user import User
 from app.services.system.broadcast_helper import build_notification_payload
 from app.services.system.websocket_manager import manager
@@ -49,174 +51,191 @@ class PeriodAlertService:
             await asyncio.sleep(SCAN_INTERVAL_SECONDS)
 
     @staticmethod
-    async def _scan_upcoming_periods() -> None:
-        today = date.today()
-        day_of_week = today.weekday()
-        now_time = datetime.now(UTC).time().replace(microsecond=0)
+    async def _tenant_clocks() -> list[tuple[str, Clock]]:
+        """One clock per tenant, from the institution's own IANA timezone.
 
-        if day_of_week >= 5:
-            return
-
+        This runs without a request tenant context, so it must enumerate
+        tenants explicitly instead of relying on ``context_clock()``.
+        """
         factory = get_session_factory()
         async with factory() as session:
-            stmt = select(TimetableSlot).where(
-                TimetableSlot.day_of_week == day_of_week,
-            )
-            result = await session.execute(stmt)
-            slots = list(result.scalars().all())
+            result = await session.execute(select(Institution.id, Institution.timezone))
+            rows = result.all()
 
-        if not slots:
-            return
+        clocks: list[tuple[str, Clock]] = []
+        for institution_id, timezone_name in rows:
+            try:
+                clocks.append((institution_id, Clock(timezone_name)))
+            except ValueError as exc:
+                logger.warning(
+                    "[FacultyPeriodAlert] skipping tenant %s: %s", institution_id, exc
+                )
+        return clocks
 
-        overrides = await PeriodAlertService._fetch_today_overrides(today)
+    @staticmethod
+    async def _scan_upcoming_periods() -> None:
+        factory = get_session_factory()
         redis_client = await PeriodAlertService._get_redis()
 
-        for slot in slots:
-            if not slot.start_time:
+        for tenant_id, clock in await PeriodAlertService._tenant_clocks():
+            today = clock.today()
+            now_minutes = clock.minutes_since_midnight()
+
+            async with factory() as session:
+                eff_day = await CalendarResolver(session).effective_day(tenant_id, today)
+                if not eff_day.is_teaching_day:
+                    continue  # Sunday / holiday / exam — no reminders
+                stmt = select(TimetableSlot).where(
+                    TimetableSlot.institution_id == tenant_id,
+                    TimetableSlot.day_of_week == eff_day.timetable_weekday,
+                )
+                slots = list((await session.execute(stmt)).scalars().all())
+
+            if not slots:
                 continue
 
-            diff_minutes = PeriodAlertService._minutes_until(slot.start_time, now_time)
-            if diff_minutes is None:
-                continue
+            overrides = await PeriodAlertService._fetch_today_overrides(today, tenant_id)
 
-            effective_faculty, _ = await PeriodAlertService._resolve_effective_faculty(
-                slot, overrides
-            )
-
-            for window in ALERT_WINDOWS_MINUTES:
-                if diff_minutes != window:
+            for slot in slots:
+                diff_minutes = PeriodAlertService._minutes_until(
+                    time_to_minutes(slot.start_time), now_minutes
+                )
+                if diff_minutes is None:
                     continue
 
-                dedup_key = (
-                    f"period_alert:{effective_faculty}:{slot.id}:{today.isoformat()}:{window}min"
+                effective_faculty, _ = await PeriodAlertService._resolve_effective_faculty(
+                    slot, overrides
                 )
 
-                if redis_client:
-                    already_sent = await redis_client.get(dedup_key)
-                    if already_sent:
+                for window in ALERT_WINDOWS_MINUTES:
+                    if diff_minutes != window:
                         continue
 
-                institution_id = await PeriodAlertService._get_faculty_institution_id(
-                    effective_faculty
-                )
-
-                if window == 3:
-                    await PeriodAlertService._send_reminder(
-                        slot, institution_id, window, effective_faculty
-                    )
-                else:
-                    await PeriodAlertService._send_alert(
-                        slot, institution_id, window, effective_faculty
+                    dedup_key = (
+                        f"period_alert:{tenant_id}:{effective_faculty}:"
+                        f"{slot.id}:{today.isoformat()}:{window}min"
                     )
 
-                if redis_client:
-                    await redis_client.set(dedup_key, "1", ex=DEDUP_TTL_SECONDS)
+                    if redis_client:
+                        already_sent = await redis_client.get(dedup_key)
+                        if already_sent:
+                            continue
+
+                    if window == 3:
+                        await PeriodAlertService._send_reminder(
+                            slot, tenant_id, window, effective_faculty
+                        )
+                    else:
+                        await PeriodAlertService._send_alert(
+                            slot, tenant_id, window, effective_faculty
+                        )
+
+                    if redis_client:
+                        await redis_client.set(dedup_key, "1", ex=DEDUP_TTL_SECONDS)
 
     @staticmethod
     async def _scan_late_starting_periods() -> None:
-        today = date.today()
-        day_of_week = today.weekday()
-        now_time = datetime.now(UTC).time().replace(microsecond=0)
-
-        if day_of_week >= 5:
-            return
-
         factory = get_session_factory()
-        async with factory() as session:
-            stmt = select(TimetableSlot).where(
-                TimetableSlot.day_of_week == day_of_week,
-            )
-            result = await session.execute(stmt)
-            slots = list(result.scalars().all())
-
-        if not slots:
-            return
-
-        overrides = await PeriodAlertService._fetch_today_overrides(today)
         redis_client = await PeriodAlertService._get_redis()
 
-        for slot in slots:
-            if not slot.start_time:
+        for tenant_id, clock in await PeriodAlertService._tenant_clocks():
+            today = clock.today()
+            now_minutes = clock.minutes_since_midnight()
+
+            async with factory() as session:
+                eff_day = await CalendarResolver(session).effective_day(tenant_id, today)
+                if not eff_day.is_teaching_day:
+                    continue
+                stmt = select(TimetableSlot).where(
+                    TimetableSlot.institution_id == tenant_id,
+                    TimetableSlot.day_of_week == eff_day.timetable_weekday,
+                )
+                slots = list((await session.execute(stmt)).scalars().all())
+
+            if not slots:
                 continue
 
-            minutes_since = PeriodAlertService._minutes_since(slot.start_time, now_time)
-            if minutes_since is None:
-                continue
+            overrides = await PeriodAlertService._fetch_today_overrides(today, tenant_id)
 
-            effective_faculty, _ = await PeriodAlertService._resolve_effective_faculty(
-                slot, overrides
-            )
-
-            # Check if any session exists for this slot
-            async with factory() as db_session:
-                session_stmt = select(AttendanceSession).where(
-                    AttendanceSession.slot_id == slot.id,
-                    AttendanceSession.status.in_(["igniting", "active", "closed"]),
+            for slot in slots:
+                minutes_since = PeriodAlertService._minutes_since(
+                    time_to_minutes(slot.start_time), now_minutes
                 )
-                session_result = await db_session.execute(session_stmt)
-                existing_session = session_result.scalar_one_or_none()
+                if minutes_since is None:
+                    continue
 
-            if existing_session:
-                continue
-
-            if minutes_since == LATE_START_MINUTES:
-                dedup_key = f"period_alert:late:{effective_faculty}:{slot.id}:{today.isoformat()}:{LATE_START_MINUTES}min"
-                if redis_client:
-                    already_sent = await redis_client.get(dedup_key)
-                    if already_sent:
-                        continue
-
-                institution_id = await PeriodAlertService._get_faculty_institution_id(
-                    effective_faculty
-                )
-                await PeriodAlertService._send_late_start_alert(
-                    slot, institution_id, effective_faculty
+                effective_faculty, _ = await PeriodAlertService._resolve_effective_faculty(
+                    slot, overrides
                 )
 
-                if redis_client:
-                    await redis_client.set(dedup_key, "1", ex=DEDUP_TTL_SECONDS)
+                # Check if any session exists for this slot, in this tenant only
+                async with factory() as db_session:
+                    session_stmt = select(AttendanceSession).where(
+                        AttendanceSession.institution_id == tenant_id,
+                        AttendanceSession.slot_id == slot.id,
+                        AttendanceSession.status.in_(["igniting", "active", "closed"]),
+                    )
+                    session_result = await db_session.execute(session_stmt)
+                    existing_session = session_result.scalar_one_or_none()
 
-            elif minutes_since == OVERDUE_START_MINUTES:
-                dedup_key = f"period_alert:overdue:{effective_faculty}:{slot.id}:{today.isoformat()}:{OVERDUE_START_MINUTES}min"
-                if redis_client:
-                    already_sent = await redis_client.get(dedup_key)
-                    if already_sent:
-                        continue
+                if existing_session:
+                    continue
 
-                institution_id = await PeriodAlertService._get_faculty_institution_id(
-                    effective_faculty
-                )
+                if minutes_since == LATE_START_MINUTES:
+                    dedup_key = (
+                        f"period_alert:late:{tenant_id}:{effective_faculty}:"
+                        f"{slot.id}:{today.isoformat()}:{LATE_START_MINUTES}min"
+                    )
+                    if redis_client:
+                        already_sent = await redis_client.get(dedup_key)
+                        if already_sent:
+                            continue
 
-                # Send escalation to the faculty
-                await PeriodAlertService._send_overdue_start_alert(
-                    slot, institution_id, effective_faculty
-                )
+                    await PeriodAlertService._send_late_start_alert(
+                        slot, tenant_id, effective_faculty
+                    )
 
-                # Send admin escalation
-                await PeriodAlertService._send_admin_escalation(
-                    slot, institution_id, effective_faculty
-                )
+                    if redis_client:
+                        await redis_client.set(dedup_key, "1", ex=DEDUP_TTL_SECONDS)
 
-                if redis_client:
-                    await redis_client.set(dedup_key, "1", ex=DEDUP_TTL_SECONDS)
+                elif minutes_since == OVERDUE_START_MINUTES:
+                    dedup_key = (
+                        f"period_alert:overdue:{tenant_id}:{effective_faculty}:"
+                        f"{slot.id}:{today.isoformat()}:{OVERDUE_START_MINUTES}min"
+                    )
+                    if redis_client:
+                        already_sent = await redis_client.get(dedup_key)
+                        if already_sent:
+                            continue
+
+                    # Send escalation to the faculty
+                    await PeriodAlertService._send_overdue_start_alert(
+                        slot, tenant_id, effective_faculty
+                    )
+
+                    # Send admin escalation
+                    await PeriodAlertService._send_admin_escalation(
+                        slot, tenant_id, effective_faculty
+                    )
+
+                    if redis_client:
+                        await redis_client.set(dedup_key, "1", ex=DEDUP_TTL_SECONDS)
 
     @staticmethod
-    def _minutes_until(slot_start: time, current_time: time) -> int | None:
-        slot_minutes = slot_start.hour * 60 + slot_start.minute
-        current_minutes = current_time.hour * 60 + current_time.minute
-        diff = slot_minutes - current_minutes
-        if diff < 0:
+    def _minutes_until(slot_start_minutes: int | None, current_minutes: int) -> int | None:
+        """Minutes from now until the slot; ``None`` when it has passed."""
+        if slot_start_minutes is None:
             return None
-        return diff
+        diff = slot_start_minutes - current_minutes
+        return diff if diff >= 0 else None
 
     @staticmethod
-    def _minutes_since(slot_start: time, current_time: time) -> int | None:
-        slot_minutes = slot_start.hour * 60 + slot_start.minute
-        current_minutes = current_time.hour * 60 + current_time.minute
-        diff = current_minutes - slot_minutes
-        if diff < 0:
+    def _minutes_since(slot_start_minutes: int | None, current_minutes: int) -> int | None:
+        """Minutes since the slot started; ``None`` when it is in the future."""
+        if slot_start_minutes is None:
             return None
-        return diff
+        diff = current_minutes - slot_start_minutes
+        return diff if diff >= 0 else None
 
     @staticmethod
     async def _get_faculty_institution_id(faculty_id: str) -> str:
@@ -247,10 +266,13 @@ class PeriodAlertService:
         return effective_faculty, effective_room
 
     @staticmethod
-    async def _fetch_today_overrides(today: date) -> dict[int, str]:
+    async def _fetch_today_overrides(today, tenant_id: str) -> dict[int, str]:
         factory = get_session_factory()
         async with factory() as session:
-            stmt = select(TimetableOverride).where(TimetableOverride.date == today)
+            stmt = select(TimetableOverride).where(
+                TimetableOverride.institution_id == tenant_id,
+                TimetableOverride.date == today,
+            )
             result = await session.execute(stmt)
             rows = result.scalars().all()
             return {row.slot_id: row.faculty_id for row in rows}

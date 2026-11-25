@@ -541,7 +541,9 @@ class MediaPushService:
             return now
 
         if schedule.recurrence == "weekdays":
-            while candidate.weekday() >= 5:
+            # Institution default: Monday-Saturday are working days; only
+            # Sunday (weekday()==6) is the weekly holiday.
+            while candidate.weekday() == 6:
                 candidate += timedelta(days=1)
         elif schedule.recurrence == "weekly" and schedule.days_of_week:
             while candidate.weekday() not in schedule.days_of_week:

@@ -60,6 +60,38 @@ def get_working_days(start: date, end: date, holidays: set[date] | None = None) 
     return days
 
 
+async def get_resolved_working_days(
+    session,
+    institution_id: str | None,
+    start: date,
+    end: date,
+    scopes: tuple = (),
+) -> list[date]:
+    """Working days from the calendar kernel, not a hardcoded Mon–Sat rule.
+
+    Weekly off-days come from ``time_patterns.working_days``; ``calendar_days``
+    can turn a weekly off into a teaching day, or a weekday into a holiday,
+    at any scope. ``follows_day`` substitution is honoured.
+    """
+    from app.core.time import date_range
+    from app.core.timekernel import CalendarResolver, TimePatternResolver
+
+    if not institution_id:
+        return get_working_days(start, end)
+
+    patterns = TimePatternResolver(session)
+    calendar = CalendarResolver(session)
+    result: list[date] = []
+    for day in date_range(start, end):
+        pattern = await patterns.pattern_for(institution_id, day, scopes)
+        effective = await calendar.effective_day(
+            institution_id, day, scopes, pattern.working_days
+        )
+        if effective.is_teaching_day:
+            result.append(day)
+    return result
+
+
 async def get_holidays_for_range(
     session, institution_id: str | None, start: date, end: date
 ) -> set[date]:
@@ -306,9 +338,11 @@ async def generate_attendance_excel(
     """
     factory = get_session_factory()
     async with factory() as session:
-        # Fetch holidays from DB for this institution
-        holidays = await get_holidays_for_range(session, institution_id, start_date, end_date)
-        working_days = get_working_days(start_date, end_date, holidays)
+        # Resolve teaching days through the calendar kernel: weekly off-days,
+        # scoped holidays, working overrides and follows_day all apply.
+        working_days = await get_resolved_working_days(
+            session, institution_id, start_date, end_date
+        )
         if not working_days:
             raise ValueError("No working days in the selected date range")
 

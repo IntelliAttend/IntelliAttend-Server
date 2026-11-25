@@ -440,10 +440,15 @@ class SessionEngine:
 
             from app.api.v1.session import _is_slot_current
             from app.core.config import settings
+            from app.core.timekernel import context_clock
 
-            now = datetime.now(UTC)
-            # Use IST dates for comparison (institution timezone)
-            today_ist_date = (now + timedelta(hours=5, minutes=30)).date()
+            # Tenant-local "today" from the IANA zone, never a fixed +05:30.
+            # Background jobs must set the tenant context first; without one
+            # they get the platform default timezone. The same clock supplies
+            # "now" so a frozen test clock freezes every comparison here.
+            clock = context_clock()
+            now = clock.now_utc()
+            today_local_date = clock.today()
             # Absolute max age: guards against sessions that slip past slot
             # checks (slot_id=NULL, fail-open validation, missing slot rows).
             max_age = timedelta(minutes=settings.ACTIVE_SESSION_MAX_AGE_MINUTES)
@@ -464,14 +469,14 @@ class SessionEngine:
                     created_utc = (
                         created_at if created_at.tzinfo else created_at.replace(tzinfo=UTC)
                     )
-                    # Convert to IST date for comparison
-                    created_ist_date = (created_utc + timedelta(hours=5, minutes=30)).date()
-                    if created_ist_date < today_ist_date:
+                    # Tenant-local date of creation
+                    created_local_date = clock.local_date(created_utc)
+                    if created_local_date < today_local_date:
                         logger.info(
-                            "SessionManager: auto-closing stale session %s from %s (today IST=%s)",
+                            "SessionManager: auto-closing stale session %s from %s (today local=%s)",
                             session.id,
-                            created_ist_date,
-                            today_ist_date,
+                            created_local_date,
+                            today_local_date,
                         )
                         try:
                             await self.end_session(session.id, force=True)

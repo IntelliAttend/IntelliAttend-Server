@@ -1,0 +1,299 @@
+"""Authority-driven calendar administration for every declaration category.
+
+Only authorised roles may author declarations; reads are open to authenticated
+users so admins retain full view access, including exam declarations authored
+by the exam cell. All writes are tenant-scoped and payloads are validated
+against the category registry before persistence.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import UTC, date, datetime, time
+from typing import Any
+
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.timekernel.engine import CalendarEngine
+from app.core.timekernel.registry import (
+    CATEGORIES,
+    authority_for,
+    validate_payload,
+)
+from app.models.calendar_declaration import CalendarDeclaration
+
+REASON_CODES = frozenset(
+    {
+        "festival",
+        "government",
+        "exam",
+        "event",
+        "weather",
+        "institutional",
+        "local",
+        "other",
+    }
+)
+SCOPE_TYPES = frozenset({"institution", "campus", "department", "program", "section"})
+HALF_DAY_PARTS = frozenset({"first", "second"})
+
+
+class CalendarConflictError(ValueError):
+    """A declaration overlaps another of the same category at the same scope."""
+
+
+@dataclass(frozen=True)
+class CalendarDeclarationInput:
+    name: str
+    start_date: date
+    category_code: str = "holiday"
+    end_date: date | None = None
+    reason_code: str | None = None
+    notes: str | None = None
+    follows_day: int | None = None
+    scope_type: str = "institution"
+    scope_id: str | None = None
+    is_half_day: bool = False
+    half_day_part: str | None = None
+    half_day_boundary_time: time | None = None
+    payload: dict[str, Any] | None = None
+
+    def validate(self) -> dict[str, Any]:
+        spec = CATEGORIES.get(self.category_code)
+        if spec is None:
+            raise ValueError(f"category_code must be one of {sorted(CATEGORIES)}")
+        if not self.name or not self.name.strip():
+            raise ValueError("name must not be empty")
+        if self.reason_code is not None and self.reason_code not in REASON_CODES:
+            raise ValueError(f"reason_code must be one of {sorted(REASON_CODES)}")
+        if self.scope_type not in SCOPE_TYPES:
+            raise ValueError(f"scope_type must be one of {sorted(SCOPE_TYPES)}")
+        if self.scope_type != "institution" and not self.scope_id:
+            raise ValueError(f"scope_id is required for scope_type={self.scope_type}")
+        if self.end_date is not None and self.end_date < self.start_date:
+            raise ValueError("end_date must be on or after start_date")
+        if self.follows_day is not None and not 1 <= self.follows_day <= 7:
+            raise ValueError("follows_day must be an ISO weekday 1..7")
+        if self.follows_day is not None and not spec.allows_follows_day:
+            raise ValueError(f"follows_day is not valid for {self.category_code}")
+        if self.is_half_day:
+            if not spec.allows_half_day:
+                raise ValueError(f"half day is not valid for {self.category_code}")
+            if self.half_day_part not in HALF_DAY_PARTS:
+                raise ValueError("half_day_part must be 'first' or 'second'")
+            if self.half_day_boundary_time is None:
+                raise ValueError("half_day_boundary_time is required for a half day")
+        return validate_payload(self.category_code, self.payload)
+
+
+def assert_authority(ctx: Any, category_code: str, scope_type: str, scope_id: str | None) -> None:
+    """Category-specific authority. Reads are never gated by this function."""
+    role = (getattr(ctx, "role", "") or "").lower()
+    allowed = authority_for(category_code, role)
+    if not allowed:
+        raise PermissionError(
+            f"Role {role!r} may not declare {category_code!r} calendar days"
+        )
+    # HOD authority is limited to their own department; admin/principal/exam_cell
+    # may declare at any scope their category allows.
+    if role == "hod" and not (
+        scope_type == "department" and scope_id and scope_id == getattr(ctx, "department_id", None)
+    ):
+        raise PermissionError("HOD may only declare department-scoped days")
+
+
+class CalendarAdminService:
+    def __init__(self, session: AsyncSession) -> None:
+        self.session = session
+
+    @staticmethod
+    def serialize(row: CalendarDeclaration) -> dict[str, Any]:
+        return {
+            "id": row.id,
+            "category_code": row.category_code,
+            "kind": row.category_code,  # legacy alias
+            "date": row.starts_on.isoformat(),
+            "end_date": row.ends_on.isoformat() if row.ends_on else None,
+            "name": row.name,
+            "reason_code": row.reason_code,
+            "notes": row.notes,
+            "follows_day": row.follows_day,
+            "scope_type": row.scope_type,
+            "scope_id": row.scope_id,
+            "is_half_day": bool(row.is_half_day),
+            "half_day_part": row.half_day_part,
+            "half_day_boundary_time": (
+                row.half_day_boundary_time.strftime("%H:%M")
+                if row.half_day_boundary_time
+                else None
+            ),
+            "payload": row.payload or {},
+            "status": row.status,
+            "version_no": row.version_no,
+            "source_module": row.source_module,
+            "declared_by": row.authority_id,
+            "declared_at": row.declared_at.isoformat() if row.declared_at else None,
+        }
+
+    async def list(
+        self,
+        tenant_id: str,
+        year: int | None = None,
+        from_date: date | None = None,
+        to_date: date | None = None,
+        category_code: str | None = None,
+    ) -> list[dict[str, Any]]:
+        stmt = select(CalendarDeclaration).where(
+            CalendarDeclaration.institution_id == tenant_id
+        )
+        if year is not None:
+            stmt = stmt.where(func.extract("year", CalendarDeclaration.starts_on) == year)
+        if from_date is not None:
+            stmt = stmt.where(CalendarDeclaration.starts_on >= from_date)
+        if to_date is not None:
+            stmt = stmt.where(CalendarDeclaration.starts_on <= to_date)
+        if category_code is not None:
+            stmt = stmt.where(CalendarDeclaration.category_code == category_code)
+        rows = (
+            await self.session.scalars(
+                stmt.order_by(CalendarDeclaration.starts_on, CalendarDeclaration.id)
+            )
+        ).all()
+        return [self.serialize(row) for row in rows]
+
+    async def _find_overlap(
+        self,
+        tenant_id: str,
+        decl: CalendarDeclarationInput,
+        exclude_id: int | None = None,
+    ) -> CalendarDeclaration | None:
+        end = decl.end_date or decl.start_date
+        stmt = select(CalendarDeclaration).where(
+            CalendarDeclaration.institution_id == tenant_id,
+            CalendarDeclaration.category_code == decl.category_code,
+            CalendarDeclaration.scope_type == decl.scope_type,
+            CalendarDeclaration.scope_id == decl.scope_id,
+            CalendarDeclaration.starts_on <= end,
+            func.coalesce(CalendarDeclaration.ends_on, CalendarDeclaration.starts_on)
+            >= decl.start_date,
+        )
+        if exclude_id is not None:
+            stmt = stmt.where(CalendarDeclaration.id != exclude_id)
+        result = await self.session.scalars(stmt.limit(1))
+        return result.first()
+
+    def _apply(
+        self, row: CalendarDeclaration, decl: CalendarDeclarationInput, payload: dict, declared_by: str
+    ) -> None:
+        spec = CATEGORIES[decl.category_code]
+        row.category_code = decl.category_code
+        row.name = decl.name
+        row.starts_on = decl.start_date
+        row.ends_on = decl.end_date
+        row.scope_type = decl.scope_type
+        row.scope_id = decl.scope_id
+        row.is_half_day = decl.is_half_day
+        row.half_day_part = decl.half_day_part
+        row.half_day_boundary_time = decl.half_day_boundary_time
+        row.follows_day = decl.follows_day
+        row.reason_code = decl.reason_code
+        row.notes = decl.notes
+        row.payload = payload
+        row.status = "published"
+        row.source_module = spec.module
+        row.authority_id = declared_by or None
+        row.declared_at = datetime.now(UTC)
+
+    async def create(
+        self, tenant_id: str, decl: CalendarDeclarationInput, declared_by: str
+    ) -> dict[str, Any]:
+        payload = decl.validate()
+        if await self._find_overlap(tenant_id, decl):
+            raise CalendarConflictError(
+                "A declaration of this category already overlaps these dates at this scope"
+            )
+        row = CalendarDeclaration(institution_id=tenant_id, version_no=1)
+        self._apply(row, decl, payload, declared_by)
+        self.session.add(row)
+        await self.session.commit()
+        await self.session.refresh(row)
+        return self.serialize(row)
+
+    async def update(
+        self,
+        tenant_id: str,
+        day_id: int,
+        decl: CalendarDeclarationInput,
+        declared_by: str,
+    ) -> dict[str, Any]:
+        payload = decl.validate()
+        row = await self.session.scalar(
+            select(CalendarDeclaration).where(
+                CalendarDeclaration.id == day_id,
+                CalendarDeclaration.institution_id == tenant_id,
+            )
+        )
+        if row is None:
+            raise LookupError("Calendar declaration not found")
+        if await self._find_overlap(tenant_id, decl, exclude_id=day_id):
+            raise CalendarConflictError(
+                "A declaration of this category already overlaps these dates at this scope"
+            )
+        self._apply(row, decl, payload, declared_by)
+        row.version_no += 1
+        await self.session.commit()
+        await self.session.refresh(row)
+        return self.serialize(row)
+
+    async def day_profile(self, tenant_id: str, day: date) -> dict[str, Any]:
+        """Resolved properties of one date for the admin day panel."""
+        profile = await CalendarEngine(self.session).resolve_day(tenant_id, day)
+        return {
+            "date": profile.date.isoformat(),
+            "teaching_state": profile.teaching_state,
+            "is_teaching_day": profile.is_teaching_day,
+            "weekday": profile.timetable_weekday,
+            "timetable_date": profile.timetable_date.isoformat(),
+            "teaching_window_start": profile.teaching_window_start,
+            "teaching_window_end": profile.teaching_window_end,
+            "working_days": list(profile.working_days),
+            "grid_id": profile.grid_id,
+            "follows_weekday": profile.follows_weekday,
+            "declarations": [
+                {
+                    "id": d.id,
+                    "category_code": d.category_code,
+                    "name": d.name,
+                    "impact": d.impact.value,
+                    "reason_code": d.reason_code,
+                    "scope_type": d.scope_type,
+                    "scope_id": d.scope_id,
+                    "payload": d.payload,
+                    "version_no": d.version_no,
+                }
+                for d in profile.declarations
+            ],
+        }
+
+    async def get(self, tenant_id: str, day_id: int) -> dict[str, Any] | None:
+        row = await self.session.scalar(
+            select(CalendarDeclaration).where(
+                CalendarDeclaration.id == day_id,
+                CalendarDeclaration.institution_id == tenant_id,
+            )
+        )
+        return self.serialize(row) if row else None
+
+    async def delete(self, tenant_id: str, day_id: int) -> bool:
+        row = await self.session.scalar(
+            select(CalendarDeclaration).where(
+                CalendarDeclaration.id == day_id,
+                CalendarDeclaration.institution_id == tenant_id,
+            )
+        )
+        if row is None:
+            return False
+        await self.session.delete(row)
+        await self.session.commit()
+        return True

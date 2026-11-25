@@ -20,16 +20,22 @@ default; a campus, department, program or section row wins for its scope
 (INSTITUTION_MODEL.md §4).
 """
 
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, time
+from typing import Optional
 
 from sqlalchemy import (
+    Boolean,
     CheckConstraint,
     Date,
+    DateTime,
     ForeignKey,
     Index,
     Integer,
     SmallInteger,
     String,
+    Text,
+    Time,
+    text,
 )
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -49,6 +55,23 @@ class CalendarDay(Base):
     follows_day: Mapped[int | None] = mapped_column(SmallInteger, nullable=True)
     scope_type: Mapped[str] = mapped_column(String(20), nullable=False, default="institution")
     scope_id: Mapped[str | None] = mapped_column(String(50), nullable=True)
+
+    # Authority declaration (migration 0054). A row can cover one day or a
+    # range; a half-day row still teaches, but only on one side of the boundary.
+    reason_code: Mapped[str | None] = mapped_column(String(30), nullable=True)
+    notes: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # Optional[] avoids a SQLAlchemy 2.x operator warning from evaluating
+    # `date | None` at class definition time on Python 3.13.
+    ends_on: Mapped[Optional[date]] = mapped_column(Date, nullable=True)  # noqa: UP045
+    is_half_day: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    half_day_part: Mapped[str | None] = mapped_column(String(10), nullable=True)
+    half_day_boundary_time: Mapped[time | None] = mapped_column(Time, nullable=True)
+    source: Mapped[str] = mapped_column(String(20), nullable=False, default="authority")
+    declared_by: Mapped[str | None] = mapped_column(
+        String(128), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    declared_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
     created_at: Mapped[datetime] = mapped_column(nullable=False, default=lambda: datetime.now(UTC))
     updated_at: Mapped[datetime] = mapped_column(nullable=False, default=lambda: datetime.now(UTC))
 
@@ -66,6 +89,7 @@ class CalendarDay(Base):
             unique=True,
         ),
         Index("ix_calendar_days_lookup", "institution_id", "date"),
+        Index("ix_calendar_days_range", "institution_id", "date", "ends_on"),
         CheckConstraint(
             "kind IN ('holiday', 'working', 'exam', 'event')",
             name="ck_calendar_days_kind",
@@ -77,5 +101,26 @@ class CalendarDay(Base):
         CheckConstraint(
             "scope_type IN ('institution', 'campus', 'department', 'program', 'section')",
             name="ck_calendar_days_scope_type",
+        ),
+        CheckConstraint(
+            "reason_code IS NULL OR reason_code IN ('festival', 'government', 'exam',"
+            " 'event', 'weather', 'institutional', 'local', 'other')",
+            name="ck_calendar_days_reason_code",
+        ),
+        CheckConstraint(
+            "half_day_part IS NULL OR half_day_part IN ('first', 'second')",
+            name="ck_calendar_days_half_day_part",
+        ),
+        CheckConstraint(
+            text("ends_on IS NULL OR ends_on >= date"), name="ck_calendar_days_bounds"
+        ),
+        CheckConstraint(
+            "source IN ('authority', 'convention', 'imported')",
+            name="ck_calendar_days_source",
+        ),
+        CheckConstraint(
+            "is_half_day = 0 OR (half_day_part IS NOT NULL"
+            " AND half_day_boundary_time IS NOT NULL)",
+            name="ck_calendar_days_half_day_fields",
         ),
     )

@@ -61,13 +61,13 @@ class AcademicTerm(Base):
             name="uq_academic_terms_inst_year_sem",
         ),
         UniqueConstraint("institution_id", "code", name="uq_academic_terms_code"),
-        # Shape check (YYYY-YY), not the full digit regex: SQLite (test suite)
-        # has no `~` operator. Migration 0048 keeps the strict
-        # `academic_year ~ '^[0-9]{4}-[0-9]{2}$'` on PostgreSQL, where the
-        # table is actually created.
+        # Shape check (YYYY-YY = 7 chars), not the full digit regex: SQLite
+        # (test suite) has no `~` operator. Migration 0048 keeps the strict
+        # `academic_year ~ '^[0-9]{4}-[0-9]{2}$'` on PostgreSQL. The previous
+        # ORM check used length 9 / dash at position 8, which rejected every
+        # valid value on a fresh SQLite database while PostgreSQL accepted it.
         CheckConstraint(
-            "length(academic_year) = 9 AND substr(academic_year, 5, 1) = '-'"
-            " AND substr(academic_year, 8, 1) = '-'",
+            "length(academic_year) = 7 AND substr(academic_year, 5, 1) = '-'",
             name="ck_academic_terms_academic_year",
         ),
         CheckConstraint("trim(semester) <> ''", name="ck_academic_terms_semester"),
@@ -85,5 +85,9 @@ class AcademicTerm(Base):
             "institution_id",
             unique=True,
             postgresql_where=text("is_current"),
+            # SQLite ignores postgresql_where and would otherwise create a
+            # plain UNIQUE(institution_id), forbidding a second term on a
+            # fresh test DB. Keep the partial semantics on both dialects.
+            sqlite_where=text("is_current"),
         ),
     )

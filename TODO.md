@@ -3,7 +3,7 @@
 **Branch:** `feature/multitenancy-foundation`
 **Scope:** local `intelliattend_dev` only. Production is untouched until the cut-over item below.
 **Contract:** [`docs/architecture/MULTITENANCY.md`](docs/architecture/MULTITENANCY.md)
-**Last updated:** 2026-11-09
+**Last updated:** 2026-11-25 (time/calendar kernel workstream added — see below)
 
 This is the working checklist for making IntelliAttend a real multitenant school OS.
 It tracks the metadata gaps found in the 2026-11-08 audit of the production-copy database.
@@ -110,6 +110,199 @@ its routes and keeps its rows.
 - [x] **Creation is a CLI, never an API** — `scripts/create_platform_admin.py` (one-off, owner creds);
   refuses if the email exists in the school `users` table.
 - [x] **Tests** — separation + suspended/missing fail-closed (`tests/tenancy/test_platform_identity.py`).
+
+## P0 — Time & Calendar kernel (added 2026-11-25)
+
+**Branch:** `feature/time-calendar-kernel` (off `school-dev`). Scope: local `intelliattend_dev`
+first; production untouched. Source audit: 2026-11-25 codebase audit — the *schema* for time
+(0048/0051) exists, but almost no runtime code reads it.
+
+**The invariant:** instants are stored UTC; dates and class times are tenant-local
+(`institutions.timezone`); weekdays are ISO 1=Mon..7=Sun; durations are integer minutes;
+academic years are `YYYY-YY` with `I-Sem` / `II-Sem`. No fixed `+05:30`, no bare
+`datetime.now()` / `date.today()` in business logic.
+
+### A. Clock & units — one authority
+
+- [x] Injectable `Clock` + canonical units in `app/core/timekernel/clock.py`: UTC instants,
+      tenant-local dates/times, ISO 1–7 weekdays, integer minutes, IANA validation,
+      `time_to_minutes()` that rejects bad values instead of returning midnight
+- [ ] Validate `institutions.timezone` at write time (platform router still accepts any string)
+- [ ] Add lint/CI gate forbidding `datetime.now()`, `date.today()`, `datetime.utcnow()` and
+      fixed UTC offsets in business modules; route all business clocks through the kernel
+- [x] Replace the highest-risk clocks: `period_alert_service.py` (now per-tenant clocks +
+      calendar-aware), `session.py` freshness, `session_engine.py` expiry sweeper,
+      `core/session_id.py` (tenant-local date)
+- [ ] Replace the rest: `timetable_assignment_service.py:414/444/471`, `student.py:36`,
+      `faculty.py:878`, dashboards/exports, `resource_service.py`, `media_push`
+- [x] Standardise weekday numbering in `period_alert_service.py` (was 0=Mon against a 1–7
+      column); `timetable_assignment_service.py:38` still uses 0=Mon
+- [ ] Wire the typed `SessionPolicy` into all callers (30/30, 30/0, ±3, 10/90, 5/60,
+      post-close 30/120/360, max age 180 still coexist)
+
+### B. Academic session / year start — `TermResolver`
+
+- [x] Resolve the active term from `starts_on` / `ends_on` + `source` precedence
+      (`confirmed > observed > convention`); `is_current` is ignored. Unbounded terms fail closed
+- [ ] Make every writer stamp `term_id` (sections, enrollments, sessions, faculty allocations);
+      today **no writer does**, so `validate_time_model.py` fails after any new insert
+- [ ] Normalise year/semester vocabulary (`2025-2026`, `Fall`, integer `1..8` → `YYYY-YY` +
+      `I-Sem`/`II-Sem`); decide migration vs compatibility view
+- [x] Term rollover at local midnight is resolved by dates (test freezes 18:30 UTC = 00:00 IST);
+      the old `is_current` flag is no longer the authority
+- [ ] Keep a session bound to its original term after rollover (requires the `term_id` writer)
+- [ ] Get exact 2026-27 term start/end dates from MRCET → `source='confirmed'`
+
+### C. Calendar — `CalendarResolver`
+
+- [x] `effective_day(tenant, date, scope)` → `{kind, is_teaching_day, follows_weekday,
+      timetable_date}`; consumed by alerts. Exports/board/session validation still to wire
+- [x] Weekly holidays: Sundays are off by default via `time_patterns.working_days`; a
+      `kind='working'` calendar day turns a Sunday into a teaching day
+- [x] Inherit-with-override scope chain (section > program > department > campus > institution)
+- [x] `follows_day` resolves to the referenced weekday's timetable; a substituted day is a
+      **teaching day** (semantics chosen, confirm with MRCET)
+- [x] Complete calendar API: `kind` / `scope` / `follows_day` in and out, PUT, bulk, overlap
+      validation and authority stamping (migration `0054`, `calendar_admin_service.py`)
+- [x] `attendance_export_service.generate_attendance_excel` now resolves teaching days through
+      the kernel (Sunday off, working overrides, scoped holidays, `follows_day`)
+- [ ] Delete the hardcoded holiday set in `scripts/import_historical_attendance.py`
+- [ ] Seed the real 2026-27 holiday/exam calendar once MRCET supplies it (currently 0 rows)
+
+### D. Period grids & working week — `TimePatternResolver`
+
+- [x] `pattern_for(tenant, date, scope)` → working days + grid; `validate_working_days()` is now
+      called. No DB CHECK on `working_days` yet
+- [ ] Make `periods` / `period_grids` authoritative; keep `slot_definitions` as a compatibility
+      mirror (dual-write) until every reader moves; admin slot edits currently cause drift
+- [ ] Fix remaining ORM/migration drift: `NULLS NOT DISTINCT` and partial `WHERE is_default`
+      indexes exist in 0048/0051 but not in the ORM models. Fixed so far: `academic_terms`
+      year check (was length 9, must be 7) and the SQLite partial current-term index
+- [ ] Add RLS policies for `academic_terms`, `calendar_days`, `period_grids`, `periods`,
+      `time_patterns` (0037 predates them)
+- [ ] Scope grids per department (CSE 8 periods vs MBA 6) and support two shifts
+
+### E. Attendance session window
+
+- [x] `SessionWindowResolver` in `timekernel/sessions.py` implements term ∧ teaching day ∧
+      weekday ∧ grace window and **fails closed**. `_is_slot_current()` now fails closed too
+- [ ] Route every session entry point (faculty, board, WS, expiry) through the resolver instead
+      of the legacy raw-SQL `_is_slot_current`
+- [ ] Add `date` to `attendance_sessions`, FK `slot_id`, and `term_id` writer; snapshot roster
+- [x] Fix stale ACTIVE auto-close (`end_session(..., force=True)` in both stale paths)
+- [x] Derive deterministic session IDs from the tenant-local date, not the UTC date
+
+### F. Versioned timetable + projections (after A–E)
+
+- [ ] `timetable_versions` + `timetable_entries` with `effective_from/to`; dual-write
+      `timetable_slots`; publish v1
+- [ ] Context API: `tenant/bootstrap`, `me/context`, `me/schedule`, `boards/{id}/context` —
+      server resolves current/next period; payloads carry `tenant_id`, `term_id`,
+      `timetable_version` + ETag
+- [ ] Propagate `TIMETABLE_CHANGED` on publish/override/term change
+
+### G. Gates & docs
+
+- [x] `tests/time_kernel/`: 30 passing tests — injectable clock, local/UTC midnight, term
+      precedence + rollover, Sunday weekly off, working override, `follows_day`, scoped
+      override, exam day, pattern override, fail-closed windows, tenant-clocked alerts,
+      session IDs. Existing fail-open regression test updated to require fail-closed
+- [x] Full backend suite green on `feature/time-calendar-kernel` (integration/performance
+      skipped by default)
+- [ ] Extend `scripts/validate_time_model.py` to check writer invariants and calendar coverage;
+      run it in CI
+- [ ] Refresh `docs/architecture/CONTEXT.md` (stale head `0048`, "all clocks fixed" claim)
+
+### C2. Authority-driven calendar administration (added 2026-11-25)
+
+The school authority — not code, not a script — decides what is a holiday. The admin
+must be able to declare a holiday with: reason, one-day **or multi-day** duration,
+**half-day** (first/second half + boundary time), scope (institution/campus/department/
+program/section) and an optional `follows_day` substitution.
+
+- [x] Extend `calendar_days` (migration `0054`, applied locally): `reason_code`, `notes`,
+      `ends_on` (inclusive range), `is_half_day`, `half_day_part`, `half_day_boundary_time`,
+      `declared_by`, `declared_at`, `source='authority'`; index `(tenant, date, ends_on)`
+- [x] `CalendarResolver` resolves rows covering a date range, not only an exact date,
+      and exposes half-day teaching windows; `SessionWindowResolver` denies a class that
+      falls outside the allowed half (`outside_half_day`)
+- [x] Authority-scoped API: admin/principal for any scope; HOD only for their department.
+      Full CRUD with `PUT`, validation, overlap detection and tenant stamping from the
+      authenticated context (`declared_by` / `declared_at`)
+- [x] Admin panel UI (`IntelliAttend-AdminPanel` branch `feature/calendar-authority-admin`):
+      calendar manager with reason, date range, full/half day + boundary, scope,
+      substitution day, list/edit/delete in Settings → Academic Calendar
+- [x] Legacy `/holidays` clients keep working (`id`/`date`/`name` still present; extra fields
+      are additive)
+- [x] Tests: range resolution, half-day window gating, authority scope rejection,
+      overlapping declarations, tenant isolation, invalid declarations (50 kernel tests;
+      full backend suite green; admin panel `tsc -b` clean)
+
+### Known issues still to resolve (from the 2026-11-25 audit)
+
+- [ ] No writer stamps `term_id` on sections/enrollments/sessions/faculty_allocations —
+      `validate_time_model.py` fails after any new insert
+- [ ] `timetable_assignment_service.py` still uses 0=Mon weekdays and hardcoded +05:30
+- [ ] Session entry points (faculty / board / WebSocket) still use legacy
+      `_is_slot_current()` instead of `SessionWindowResolver`
+- [ ] `slot_definitions` remains the timetable authority; `period_grids`/`periods`/
+      `time_patterns` have no readers and admin slot edits cause mirror drift
+- [ ] No `timetable_versions` / `timetable_entries`, so a mid-term change cannot be
+      resolved by effective date; no `tenant/bootstrap` / `me/context` / `me/schedule` /
+      `boards/{id}/context` projections
+- [ ] No RLS policies on `academic_terms`, `calendar_days`, `period_grids`, `periods`,
+      `time_patterns`
+- [ ] `institutions.timezone` accepts any string; validate as IANA at write time
+- [ ] Real 2026-27 term dates + holiday calendar still needed from MRCET
+      (`academic_terms.source='convention'` is a labelled default, not school data)
+
+### C3. Core Calendar Engine (added 2026-11-25)
+
+The calendar is now a day-state engine, not only a holiday screen. One canonical
+declaration table with a category registry; exams, academic plans and events
+share the same timeline.
+
+- [x] Category registry (`app/core/timekernel/registry.py`): `holiday`, `working`,
+      `exam`, `academic_plan`, `event` with teaching impact, module owner,
+      authority roles and typed Pydantic payloads (extra keys rejected)
+- [x] Migration `0055_calendar_declarations`: canonical tenant-scoped table
+      (`category_code`, range, scope, half-day, follows_day, status/version,
+      authority, typed `payload`); legacy `calendar_days` rows backfilled
+- [x] `CalendarEngine.resolve_day()` → `DayProfile`: one teaching state plus all
+      declarations; impact precedence `restore > restrict > suppress > informational`;
+      exam suppresses regular teaching; plans are informational; multi-category
+      coexistence supported. Old `CalendarResolver` delegates for compatibility
+- [x] Exam category: exam name, series, session, syllabus, seating window;
+      authority = `principal` / `exam_cell`. **Admin has full view access** but
+      is view-only for exam edits (UI lock + backend 403)
+- [x] Admin service/API: `category_code` + typed payload validation, per-category
+      authority, overlap check within the same category, tenant scoping
+- [x] Admin panel: declaration type step with five categories, dynamic exam/plan/
+      event fields, category chips and view-only lock in the list
+- [x] Tests: 63 kernel tests (exam suppression, coexistence, plan informational,
+      working override, authority matrix, payload validation); full backend suite
+      green; Ruff and `tsc -b` clean; migration applied locally (`0055` head)
+- [x] End-to-end verified: principal-created exam declaration returns 201 with
+      full typed payload and is visible via the list endpoint
+- [x] Calendar UI: month grid with ‹ › arrows in the header, duplicate caption hidden,
+      Sunday shown as the weekly holiday and Mon–Sat as working days; category filter
+      chips; clean declaration table with category/authority/version columns
+- [x] In-card day panel: clicking a day slides the calendar left and opens day properties
+      (state, weekday, teaching window, working week, declarations) with category quick
+      actions in the card itself; `GET /api/v2/admin/holidays/day?day=...` backs it
+- [x] Multi-select mode: header Select/Done button; selecting days then Declare Holidays
+      opens the 3-step wizard; GET day endpoint verified 200 on local dev
+
+### H. Ordered execution
+
+1. A (clock/units) + C (calendar) + B (term resolver) — pure kernel + unit tests
+2. Wire kernel into session validation, expiry, alerts and exports
+3. D (grid cutover) + E (session schema) with a local migration
+4. F (versions + context API)
+5. Confirm real dates/holidays with MRCET; flip `source` → `confirmed`; production cut-over is a
+   separate, approved step
+
+---
 
 ## P0 — Institution operating model
 
