@@ -11,8 +11,13 @@ from app.modules.platform.schemas import (
     CreateInstitutionRequest,
     LinkOrgUnitResourceRequest,
     OpenSupportRequest,
+    OperatorActionRequest,
+    PreviewSetupRequest,
+    ProvisionOperatorRequest,
+    PublishSetupRequest,
     SavePlanRequest,
     SaveRoleBundleRequest,
+    SaveSetupDraftRequest,
     SetCapabilityRequest,
     SetCapabilityTemplateRequest,
     SetClientRequest,
@@ -315,6 +320,98 @@ async def save_bundle(institution_id: str, body: SaveRoleBundleRequest, ctx: Aut
         return await service.upsert_role_bundle(
             session, institution_id=institution_id, code=body.code, name=body.name,
             capabilities=body.capabilities, actor_id=actor_id, actor_email=actor_email,
+        )
+
+
+# ── Setup & customization workspace ──────────────────────────────────────
+from app.modules.platform import setup_service as _setup  # noqa: E402
+
+
+@router.post("/api/v1/platform/setup/drafts", status_code=201)
+async def save_setup_draft(body: SaveSetupDraftRequest, ctx: AuthContext = Depends(authorize())):
+    service.require_super_admin(ctx)
+    actor_id, actor_email = _actor(ctx)
+    factory = get_session_factory()
+    async with factory() as session:
+        return await _setup.save_draft(
+            session, draft_id=body.draft_id, institution_id=body.institution_id,
+            mode=body.mode, config=body.config, actor_id=actor_id, actor_email=actor_email,
+        )
+
+
+@router.get("/api/v1/platform/setup/drafts")
+async def list_setup_drafts(institution_id: str | None = None, ctx: AuthContext = Depends(authorize())):
+    service.require_super_admin(ctx)
+    factory = get_session_factory()
+    async with factory() as session:
+        return {"items": await _setup.list_drafts(session, institution_id)}
+
+
+@router.get("/api/v1/platform/setup/drafts/{draft_id}")
+async def get_setup_draft(draft_id: str, ctx: AuthContext = Depends(authorize())):
+    service.require_super_admin(ctx)
+    factory = get_session_factory()
+    async with factory() as session:
+        return await _setup.get_draft(session, draft_id)
+
+
+@router.post("/api/v1/platform/setup/preview")
+async def preview_setup(body: PreviewSetupRequest, ctx: AuthContext = Depends(authorize())):
+    service.require_super_admin(ctx)
+    factory = get_session_factory()
+    async with factory() as session:
+        return await _setup.preview(
+            session, institution_id=body.institution_id,
+            config=body.config, persona=body.persona,
+        )
+
+
+@router.post("/api/v1/platform/setup/publish")
+async def publish_setup(body: PublishSetupRequest, ctx: AuthContext = Depends(authorize())):
+    service.require_super_admin(ctx)
+    actor_id, actor_email = _actor(ctx)
+    factory = get_session_factory()
+    async with factory() as session:
+        return await _setup.publish(
+            session, draft_id=body.draft_id, reason=body.reason,
+            actor_id=actor_id, actor_email=actor_email,
+        )
+
+
+@router.post("/api/v1/platform/setup/operators", status_code=201)
+async def provision_operator(body: ProvisionOperatorRequest, ctx: AuthContext = Depends(authorize())):
+    service.require_super_admin(ctx)
+    actor_id, actor_email = _actor(ctx)
+    factory = get_session_factory()
+    async with factory() as session:
+        return await _setup.provision_operator(
+            session, institution_id=body.institution_id, name=body.name,
+            email=body.email, responsibilities=body.responsibilities,
+            actor_id=actor_id, actor_email=actor_email,
+        )
+
+
+@router.post("/api/v1/platform/setup/operators/reset-password")
+async def reset_operator_password(body: OperatorActionRequest, ctx: AuthContext = Depends(authorize())):
+    service.require_super_admin(ctx)
+    actor_id, actor_email = _actor(ctx)
+    factory = get_session_factory()
+    async with factory() as session:
+        return await _setup.reset_operator_password(
+            session, institution_id=body.institution_id, user_id=body.user_id,
+            actor_id=actor_id, actor_email=actor_email,
+        )
+
+
+@router.post("/api/v1/platform/setup/operators/revoke")
+async def revoke_operator(body: OperatorActionRequest, ctx: AuthContext = Depends(authorize())):
+    service.require_super_admin(ctx)
+    actor_id, actor_email = _actor(ctx)
+    factory = get_session_factory()
+    async with factory() as session:
+        return await _setup.revoke_operator(
+            session, institution_id=body.institution_id, user_id=body.user_id,
+            actor_id=actor_id, actor_email=actor_email,
         )
 
 

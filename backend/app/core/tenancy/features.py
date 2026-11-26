@@ -12,6 +12,7 @@ The result is the single source of truth for both the API gate and the UI.
 
 from __future__ import annotations
 
+from types import SimpleNamespace
 from typing import Any
 
 from sqlalchemy import select
@@ -47,8 +48,16 @@ async def effective_surfaces(
     client_specs: tuple[dict[str, Any], ...],
     surface_functions: dict[str, tuple[dict[str, str], ...]],
     modules: frozenset[Module] | None = None,
+    client_overrides: dict[str, bool] | None = None,
+    function_overrides: dict[tuple[str, str], bool] | None = None,
+    client_priorities: dict[str, int] | None = None,
 ) -> list[dict[str, Any]]:
-    """Every client with its functions and their effective enabled state."""
+    """Every client with its functions and their effective enabled state.
+
+    Overrides are optional overlays used by draft previews: they let the
+    wizard show exactly what a persona would see without writing to the
+    database. Normal callers keep the stored rows as the source of truth.
+    """
     from app.core.tenancy.entitlements import CATALOG, ModuleStatus, parse_module
     from app.models.institution_client import InstitutionClient
     from app.models.institution_function_override import InstitutionFunctionOverride
@@ -56,32 +65,47 @@ async def effective_surfaces(
     modules = modules if modules is not None else await tenant_modules(session, institution_id)
     codes = {str(m) for m in modules}
 
-    stored_clients = {
-        r.client_code: r
-        for r in (
-            await session.execute(
-                scope_select(select(InstitutionClient), InstitutionClient).where(
-                    InstitutionClient.institution_id == institution_id
+    if client_overrides is None:
+        stored_clients = {
+            r.client_code: r
+            for r in (
+                await session.execute(
+                    scope_select(select(InstitutionClient), InstitutionClient).where(
+                        InstitutionClient.institution_id == institution_id
+                    )
                 )
-            )
-        ).scalars().all()
-    }
-    overrides = {
-        (r.client_code, r.function_code): bool(r.enabled)
-        for r in (
-            await session.execute(
-                scope_select(select(InstitutionFunctionOverride), InstitutionFunctionOverride).where(
-                    InstitutionFunctionOverride.institution_id == institution_id
+            ).scalars().all()
+        }
+    else:
+        stored_clients = {
+            code: SimpleNamespace(enabled=enabled, priority=5)
+            for code, enabled in client_overrides.items()
+        }
+    if function_overrides is None:
+        overrides = {
+            (r.client_code, r.function_code): bool(r.enabled)
+            for r in (
+                await session.execute(
+                    scope_select(select(InstitutionFunctionOverride), InstitutionFunctionOverride).where(
+                        InstitutionFunctionOverride.institution_id == institution_id
+                    )
                 )
-            )
-        ).scalars().all()
-    }
+            ).scalars().all()
+        }
+    else:
+        overrides = function_overrides
 
     out: list[dict[str, Any]] = []
     for spec in client_specs:
-        row = stored_clients.get(spec["code"])
+        code = spec["code"]
+        row = stored_clients.get(code)
         implies = spec.get("implies")
         client_enabled = bool(row.enabled) if row else (implies is None or implies in codes)
+        priority = (
+            client_priorities[code]
+            if client_priorities and code in client_priorities
+            else (int(row.priority) if row else int(spec["priority"]))
+        )
         functions = []
         for fn in surface_functions.get(spec["code"], ()):
             try:
@@ -106,7 +130,7 @@ async def effective_surfaces(
                 "code": spec["code"],
                 "name": spec["name"],
                 "enabled": client_enabled,
-                "priority": int(row.priority) if row else int(spec["priority"]),
+                "priority": priority,
                 "functions": functions,
             }
         )

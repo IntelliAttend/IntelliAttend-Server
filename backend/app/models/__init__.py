@@ -104,6 +104,7 @@ from app.models.syllabus import (
     SyllabusUnit,
     TopicCompletion,
 )
+from app.models.tenant_setup_draft import TenantSetupDraft
 from app.models.transport import BusBoarding, BusDevice, BusPosition, BusTrip
 from app.models.user import User
 from app.models.withdrawal import StudentWithdrawal
@@ -175,6 +176,7 @@ __all__ = [
     "InstitutionPersona",
     "OrgAssignment",
     "ModuleSeat",
+    "TenantSetupDraft",
     "OrgUnit",
     "PlanDefinition",
     "RoleBundle",

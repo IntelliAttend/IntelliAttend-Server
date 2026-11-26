@@ -676,6 +676,110 @@ def test_foundation_headers_and_rls_migration():
         assert f'"{table}"' in migration
 
 
+async def test_setup_draft_save_and_preview(db_session):
+    """A draft is staged, previewable, and never read by a gate."""
+    from app.modules.platform import setup_service as setup
+
+    inst = await _institution(db_session, "draft-tenant")
+    saved = await setup.save_draft(
+        db_session, institution_id=inst, mode="subscription",
+        config={
+            "modules": ["attendance_core", "admin_console", "examinations"],
+            "clients": {"student_mobile": False},
+            "functions": {"student_mobile/timetable.view": False},
+            "capabilities": {"student": {"exams.view": False}},
+            "presence": {"student": True},
+            "template": "departmental",
+        },
+        actor_id="operator", actor_email=None,
+    )
+    draft = await setup.get_draft(db_session, saved["draft_id"])
+    assert draft["config"]["clients"]["student_mobile"] is False
+
+    preview = await setup.preview(
+        db_session, institution_id=inst, config=draft["config"], persona="student"
+    )
+    assert preview["tenant_id"] == inst
+    assert "examinations" in preview["modules"]
+    assert "exams.view" in preview["capability_denied"]
+    assert any(s["code"] == "student_mobile" and not s["enabled"] for s in preview["surfaces"])
+    assert all("temporary_password" not in str(v) for v in preview.values())
+
+
+async def test_setup_publish_writes_authoritative_tables(db_session):
+    """Publish must write through; runtime must never read the draft."""
+    from app.models.institution_client import InstitutionClient
+    from app.models.institution_function_override import InstitutionFunctionOverride
+    from app.models.institution_module import InstitutionModule
+    from app.models.role_capability import RoleCapability
+    from app.models.tenant_setup_draft import TenantSetupDraft
+    from app.modules.platform import setup_service as setup
+
+    inst = await _institution(db_session, "publish-tenant")
+    saved = await setup.save_draft(
+        db_session, institution_id=inst, mode="subscription",
+        config={
+            "modules": ["attendance_core", "admin_console", "examinations"],
+            "clients": {"student_mobile": False},
+            "functions": {"student_mobile/timetable.view": False},
+            "capabilities": {"student": {"exams.view": False}},
+        },
+        actor_id="operator", actor_email=None,
+    )
+    out = await setup.publish(
+        db_session, draft_id=saved["draft_id"], reason="test",
+        actor_id="operator", actor_email=None,
+    )
+    assert out["published"] is True
+    assert (await db_session.get(TenantSetupDraft, saved["draft_id"])).status == "published"
+
+    rows = (await db_session.execute(
+        select(InstitutionModule).where(InstitutionModule.institution_id == inst)
+    )).scalars().all()
+    assert {r.module_code for r in rows if r.enabled} >= {
+        "attendance_core", "admin_console", "examinations"
+    }
+    client = (await db_session.execute(
+        select(InstitutionClient).where(
+            InstitutionClient.institution_id == inst,
+            InstitutionClient.client_code == "student_mobile",
+        )
+    )).scalar_one_or_none()
+    assert client is not None and client.enabled is False
+    fn = (await db_session.execute(
+        select(InstitutionFunctionOverride).where(
+            InstitutionFunctionOverride.institution_id == inst,
+            InstitutionFunctionOverride.function_code == "timetable.view",
+        )
+    )).scalar_one_or_none()
+    assert fn is not None and fn.enabled is False
+    cap = await db_session.get(RoleCapability, (inst, "student", "exams.view"))
+    assert cap is not None and cap.allowed is False
+
+
+async def test_operator_revoke_invalidates_tokens(db_session):
+    from app.modules.platform import setup_service as setup
+
+    inst = await _institution(db_session, "operator-tenant")
+    user = await _user(db_session, inst)
+    out = await setup.revoke_operator(
+        db_session, institution_id=inst, user_id=user,
+        actor_id="operator", actor_email=None,
+    )
+    assert out["revoked"] is True
+    assert (await db_session.get(User, user)).permission_revoked_at is not None
+
+
+def test_setup_routes_are_mounted():
+    base = Path(__file__).resolve().parents[2]
+    router = (base / "app" / "modules" / "platform" / "router.py").read_text(encoding="utf-8")
+    for path in (
+        "/api/v1/platform/setup/drafts", "/api/v1/platform/setup/preview",
+        "/api/v1/platform/setup/publish", "/api/v1/platform/setup/operators",
+    ):
+        assert path in router
+
+
 def test_capability_module_map_is_total():
     """Every capability maps to a real module — no orphan capability can be granted."""
     from app.core.tenancy.entitlements import CATALOG

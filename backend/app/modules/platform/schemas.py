@@ -124,6 +124,36 @@ class SetCapabilityTemplateRequest(BaseModel):
     template: str
 
 
+class SaveSetupDraftRequest(BaseModel):
+    draft_id: str | None = None
+    institution_id: str | None = None
+    mode: str
+    config: dict[str, Any] = {}
+
+
+class PreviewSetupRequest(BaseModel):
+    institution_id: str
+    config: dict[str, Any]
+    persona: str
+
+
+class PublishSetupRequest(BaseModel):
+    draft_id: str
+    reason: str | None = None
+
+
+class ProvisionOperatorRequest(BaseModel):
+    institution_id: str
+    name: str
+    email: str | None = None
+    responsibilities: list[dict[str, Any]] = []
+
+
+class OperatorActionRequest(BaseModel):
+    institution_id: str
+    user_id: str
+
+
 class SetModuleSeatRequest(BaseModel):
     user_id: str
     module_code: str
