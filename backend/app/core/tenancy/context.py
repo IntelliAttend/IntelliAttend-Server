@@ -65,6 +65,19 @@ def clear_tenant_context() -> None:
     _current_tenant.set(None)
 
 
+def set_platform_context(*, user_id: str = "") -> None:
+    """Mark this request as a platform operator, not a tenant request.
+
+    The database session hook reads this to set ``app.current_platform``.
+    Without it, RLS hides every tenant row from the platform console in
+    production. ``tenant_id`` stays empty: a platform request is not a
+    request on behalf of any one tenant.
+    """
+    set_tenant_context(
+        TenantContext(tenant_id="", status="platform", role="super_admin", user_id=user_id)
+    )
+
+
 def get_tenant_context() -> TenantContext | None:
     """Return the current tenant context, or None for public/platform paths."""
     return _current_tenant.get()

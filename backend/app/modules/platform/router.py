@@ -212,7 +212,7 @@ async def list_support(limit: int = 20, ctx: AuthContext = Depends(authorize()))
 
 
 @router.get("/api/v1/platform/institutions/{institution_id}/capabilities")
-async def get_capabilities(institution_id: str, template: str = "departmental", ctx: AuthContext = Depends(authorize())):
+async def get_capabilities(institution_id: str, template: str | None = None, ctx: AuthContext = Depends(authorize())):
     service.require_super_admin(ctx)
     factory = get_session_factory()
     async with factory() as session:

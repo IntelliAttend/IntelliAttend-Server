@@ -43,6 +43,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_session_factory
+from app.core.tenancy.capabilities import TEMPLATES
 from app.core.tenancy.repository import scope_select, stamp_instance
 from app.core.tenant_lifecycle import ARCHETYPES
 from app.models.institution_setting import InstitutionSetting
@@ -237,6 +238,17 @@ REGISTRY: dict[str, SettingSpec] = {
                 "path (INSTITUTION_MODEL.md §10)."
             ),
             validator=lambda v: v if v in ("", *ARCHETYPES) else _validate_non_empty(v),
+        ),
+        SettingSpec(
+            key="capability_template",
+            value_type=SettingType.STRING,
+            default="departmental",
+            description=(
+                "Authority preset for this tenant: 'solo_operator', "
+                "'departmental' or 'committee'. Seed preset only — explicit "
+                "role_capabilities rows still win over it."
+            ),
+            validator=lambda v: v if v in TEMPLATES else _validate_non_empty(v),
         ),
         SettingSpec(
             key="tenant_exit_retention_days",

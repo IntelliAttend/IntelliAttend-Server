@@ -209,11 +209,18 @@ async def _has_open_support(session: AsyncSession, institution_id: str) -> bool:
     A school cannot be archived out from under an open support session:
     the operator is mid-conversation with somebody.
     """
+    import json
+
     from app.models.platform_audit import PlatformAuditEvent
 
     rows = (
         await session.execute(
-            select(PlatformAuditEvent.action, PlatformAuditEvent.created_at)
+            select(
+                PlatformAuditEvent.id,
+                PlatformAuditEvent.action,
+                PlatformAuditEvent.detail,
+                PlatformAuditEvent.created_at,
+            )
             .where(
                 PlatformAuditEvent.institution_id == institution_id,
                 PlatformAuditEvent.action.in_(("SUPPORT_OPENED", "SUPPORT_CLOSED")),
@@ -221,8 +228,20 @@ async def _has_open_support(session: AsyncSession, institution_id: str) -> bool:
             .order_by(PlatformAuditEvent.created_at.desc())
         )
     ).all()
-    # The most recent of the two decides: an open that was never closed.
-    return bool(rows) and rows[0][0] == "SUPPORT_OPENED"
+    closed: set[str] = set()
+    for _id, action, detail, _at in rows:
+        if action != "SUPPORT_CLOSED":
+            continue
+        payload = detail if isinstance(detail, dict) else json.loads(detail or "{}")
+        sid = payload.get("session_id")
+        if sid:
+            closed.add(str(sid))
+    # An open that was never closed blocks the exit. Older close rows were
+    # written without a tenant, so match them by session_id as well.
+    for event_id, action, _detail, _at in rows:
+        if action == "SUPPORT_OPENED" and event_id not in closed:
+            return True
+    return False
 
 
 async def exit_gate(

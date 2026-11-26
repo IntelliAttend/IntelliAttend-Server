@@ -27,6 +27,7 @@ sees via `me/context` without any deployment.
 from __future__ import annotations
 
 from enum import StrEnum
+from typing import Any
 
 from app.core.rbac.permissions import PERMISSION_MODULE, Permission
 
@@ -174,6 +175,31 @@ TEMPLATES["committee"] = {
 def default_capabilities(template: str, persona: str) -> frozenset[Capability]:
     """Template default for a persona; unknown persona/template -> empty (fail closed)."""
     return TEMPLATES.get(template, {}).get(persona, frozenset())
+
+
+async def effective_template(session: Any, institution_id: str | None) -> str:
+    """The tenant's stored authority preset, or the safe default.
+
+    One resolver for every reader — the platform matrix, `me/context` and
+    `me/capabilities`. A bad or missing setting must never change behaviour
+    silently into a different preset, so unknown values fall back to
+    ``departmental``.
+    """
+    if not institution_id:
+        return "departmental"
+    try:
+        from app.core.settings import resolve_setting
+        from app.core.tenancy.context import tenant_scope
+
+        # Readers include platform services, which run with no tenant context.
+        # Supply one explicitly so the settings read is scoped to this tenant.
+        with tenant_scope(institution_id, role="super_admin", status="platform"):
+            value = await resolve_setting(
+                session, "capability_template", institution_id=institution_id
+            )
+        return str(value) if value in TEMPLATES else "departmental"
+    except Exception:
+        return "departmental"
 
 
 PERSONAS: frozenset[str] = frozenset(

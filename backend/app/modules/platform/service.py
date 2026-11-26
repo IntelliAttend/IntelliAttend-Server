@@ -126,7 +126,10 @@ async def record_audit(
 
 def require_super_admin(ctx: Any) -> None:
     """Guard: only the platform operator. School admins get 403 (I5)."""
-    if getattr(ctx, "role", "") != "super_admin":
+    # The platform branch of authorize() resolves a platform_admins row and
+    # carries no institution. A school user with a stray `super_admin` role
+    # must never inherit the console.
+    if getattr(ctx, "role", "") != "super_admin" or getattr(ctx, "institution_id", None) is not None:
         raise HTTPException(status_code=403, detail={"error_code": "PLATFORM_REQUIRED"})
 
 
@@ -910,9 +913,9 @@ async def update_profile(session: Any, *, institution_id: str, fields: dict[str,
 
 
 @platform_level
-async def get_matrix(session: Any, *, institution_id: str, template: str = "departmental") -> dict[str, Any]:
+async def get_matrix(session: Any, *, institution_id: str, template: str | None = None) -> dict[str, Any]:
     """Persona × capability matrix, resolved from the module ceiling + overrides."""
-    from app.core.tenancy.capabilities import PERSONAS, persona_matrix
+    from app.core.tenancy.capabilities import PERSONAS, effective_template, persona_matrix
     from app.core.tenancy.entitlements import effective_modules
     from app.models.role_capability import RoleCapability
 
@@ -921,6 +924,7 @@ async def get_matrix(session: Any, *, institution_id: str, template: str = "depa
         raise HTTPException(status_code=404, detail={"error_code": "NOT_FOUND"})
     rows = (await session.execute(select(InstitutionModule.module_code, InstitutionModule.enabled, InstitutionModule.expires_at).where(InstitutionModule.institution_id == institution_id))).all()
     modules = effective_modules([(c, bool(e), x) for c, e, x in rows], now=datetime.now(UTC))
+    template = template or await effective_template(session, institution_id)
     overrides: dict[tuple[str, str], bool] = {
         (r.persona, r.capability): bool(r.allowed)
         for r in (await session.execute(select(RoleCapability).where(RoleCapability.institution_id == institution_id))).scalars().all()
@@ -1012,15 +1016,9 @@ async def get_persona_structure(
     modules = _effective_modules(
         [(c, bool(e), x) for c, e, x in module_rows], now=datetime.now(UTC)
     )
-    try:
-        template = str(
-            await get_setting("capability_template", scope_type="institution", session=session)
-            or "departmental"
-        )
-    except Exception:
-        template = "departmental"
-    if template not in TEMPLATES:
-        template = "departmental"
+    from app.core.tenancy.capabilities import effective_template
+
+    template = await effective_template(session, institution_id)
 
     stored_presence = {
         r.persona: bool(r.present)
@@ -1587,12 +1585,27 @@ async def open_support(session: Any, *, institution_id: str, reason: str, actor_
 
 @platform_level
 async def close_support(session: Any, *, session_id: str, actor_id: str, actor_email: str | None) -> dict[str, Any]:
+    """Close a support session, keeping its tenant on the ledger.
+
+    The close event must carry the tenant of the opening event: the exit gate
+    reads support events by institution, and a platform-level close used to
+    leave the gate permanently blocked.
+    """
+    opened = (
+        await session.execute(
+            select(PlatformAuditEvent).where(
+                PlatformAuditEvent.id == session_id,
+                PlatformAuditEvent.action == "SUPPORT_OPENED",
+            )
+        )
+    ).scalar_one_or_none()
+    institution_id = opened.institution_id if opened is not None else None
     await record_audit(
-        session, actor_id=actor_id, actor_email=actor_email, institution_id=None,
+        session, actor_id=actor_id, actor_email=actor_email, institution_id=institution_id,
         action="SUPPORT_CLOSED", detail={"session_id": session_id},
     )
     await session.commit()
-    return {"session_id": session_id, "closed": True}
+    return {"session_id": session_id, "institution_id": institution_id, "closed": True}
 
 
 def list_templates() -> dict[str, Any]:

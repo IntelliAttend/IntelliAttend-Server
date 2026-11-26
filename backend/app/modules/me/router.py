@@ -68,8 +68,11 @@ async def my_capabilities(ctx: AuthContext = Depends(authorize())):
                 )
             ).scalars().all()
         }
+        from app.core.tenancy.capabilities import effective_template
+
+        template = await effective_template(session, ctx.institution_id)
         capabilities = resolve_capabilities(
-            template="departmental", persona=persona, modules=modules, overrides=overrides
+            template=template, persona=persona, modules=modules, overrides=overrides
         )
     except Exception:
         # Pre-0052 schema (rollout window): template defaults, never 500.
@@ -86,7 +89,7 @@ async def my_capabilities(ctx: AuthContext = Depends(authorize())):
         "persona": persona,
         "modules": sorted(str(m) for m in modules),
         "capabilities": sorted(str(c) for c in capabilities),
-        "template": "departmental",
+        "template": template,
     }
 
 
@@ -215,21 +218,10 @@ async def my_context(ctx: AuthContext = Depends(authorize())):
                     )
                 ).scalars().all()
             }
-            from app.core.settings import get_setting
-            from app.core.tenancy.capabilities import PERSONA_ORDER
+            from app.core.tenancy.capabilities import PERSONA_ORDER, effective_template
             from app.models.institution_persona import InstitutionPersona
 
-            try:
-                template = str(
-                    await get_setting(
-                        "capability_template", scope_type="institution", session=session
-                    )
-                    or "departmental"
-                )
-            except Exception:
-                template = "departmental"
-            if template not in TEMPLATES:
-                template = "departmental"
+            template = await effective_template(session, ctx.institution_id)
 
             presence_rows = {
                 r.persona: bool(r.present)

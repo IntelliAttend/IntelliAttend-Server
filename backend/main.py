@@ -509,6 +509,8 @@ app.add_middleware(
         "X-Device-Model",
         "X-App-Version",
         "X-Trace-ID",
+        "X-Org-Unit",
+        "X-Impersonation-Session",
     ],
 )
 

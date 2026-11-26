@@ -269,9 +269,13 @@ def authorize(
             request.state.user_institution_id = None
             request.state.user_department_id = None
             # The platform exemption is carried to PostgreSQL by the session
-            # hook, which reads the tenant context directly. A platform
-            # operator runs context-free, so the hook sets
-            # `app.current_platform = 'true'` instead of a campus.
+            # hook, which reads the tenant context directly. Setting an
+            # explicit platform context (no tenant id) is what makes the hook
+            # set `app.current_platform = 'true'`; without it RLS hides every
+            # row from the console in production.
+            from app.core.tenancy.context import set_platform_context
+
+            set_platform_context(user_id=platform_ctx.user_id)
             return platform_ctx
 
         # Step 2: Look up user in PostgreSQL by firebase_uid only.

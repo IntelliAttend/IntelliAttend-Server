@@ -602,6 +602,80 @@ def test_break_glass_and_seat_gates_are_mounted():
     assert 'gated_module_seat("examinations")' in exams_py
 
 
+async def test_capability_template_round_trip(db_session):
+    """The authority preset must actually persist and be read back everywhere."""
+    from app.core.tenancy.capabilities import effective_template
+    from app.modules.platform import service as platform_service
+
+    inst = await _institution(db_session, "template-tenant")
+    assert await effective_template(db_session, inst) == "departmental"
+    await platform_service.set_capability_template(
+        db_session, institution_id=inst, template="solo_operator",
+        actor_id="operator", actor_email=None,
+    )
+    assert await effective_template(db_session, inst) == "solo_operator"
+
+
+async def test_support_close_releases_the_exit_gate(db_session):
+    """Closing a support session must clear the open-session blocker."""
+    from app.modules.platform import service as platform_service
+    from app.services.tenant_lifecycle_service import _has_open_support
+
+    inst = await _institution(db_session, "support-exit")
+    out = await platform_service.open_support(
+        db_session, institution_id=inst, reason="test",
+        actor_id="operator", actor_email=None,
+    )
+    assert await _has_open_support(db_session, inst) is True
+    await platform_service.close_support(
+        db_session, session_id=out["session_id"],
+        actor_id="operator", actor_email=None,
+    )
+    assert await _has_open_support(db_session, inst) is False
+
+
+def test_platform_guard_requires_platform_identity():
+    """A school user with a stray role must not inherit platform authority."""
+    from types import SimpleNamespace
+
+    from fastapi import HTTPException
+
+    from app.modules.platform.service import require_super_admin
+
+    require_super_admin(SimpleNamespace(role="super_admin", institution_id=None))
+    with pytest.raises(HTTPException):
+        require_super_admin(SimpleNamespace(role="super_admin", institution_id="mrcet"))
+
+
+def test_platform_context_is_visible_to_rls_hook():
+    from app.core.tenancy.context import (
+        clear_tenant_context,
+        get_tenant_context,
+        set_platform_context,
+    )
+    from app.core.tenant_session import _current_tenant, _is_platform
+
+    try:
+        set_platform_context(user_id="operator")
+        assert _is_platform() is True
+        assert _current_tenant() is None
+        assert get_tenant_context().status == "platform"
+    finally:
+        clear_tenant_context()
+
+
+def test_foundation_headers_and_rls_migration():
+    base = Path(__file__).resolve().parents[2]
+    main_py = (base / "main.py").read_text(encoding="utf-8")
+    assert '"X-Org-Unit"' in main_py
+    assert '"X-Impersonation-Session"' in main_py
+    migration = (
+        base / "alembic" / "versions" / "0078_rls_customization_tables.py"
+    ).read_text(encoding="utf-8")
+    for table in ("org_units", "role_bundles", "module_seats", "institution_settings"):
+        assert f'"{table}"' in migration
+
+
 def test_capability_module_map_is_total():
     """Every capability maps to a real module — no orphan capability can be granted."""
     from app.core.tenancy.entitlements import CATALOG
