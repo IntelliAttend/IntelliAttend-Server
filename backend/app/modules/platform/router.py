@@ -7,6 +7,7 @@ from app.modules.platform.lifecycle import router as lifecycle_router
 from app.modules.platform.schemas import (
     ApplyOrgPresetRequest,
     AssignOrgBundleRequest,
+    AssignRoleRequest,
     CloseSupportRequest,
     CreateInstitutionRequest,
     LinkOrgUnitResourceRequest,
@@ -15,8 +16,10 @@ from app.modules.platform.schemas import (
     PreviewSetupRequest,
     ProvisionOperatorRequest,
     PublishSetupRequest,
+    RoleActionRequest,
     SavePlanRequest,
     SaveRoleBundleRequest,
+    SaveRoleRequest,
     SaveSetupDraftRequest,
     SetCapabilityRequest,
     SetCapabilityTemplateRequest,
@@ -67,6 +70,18 @@ async def capabilities(ctx: AuthContext = Depends(authorize())):
         "capabilities": sorted(c.value for c in ALL_CAPABILITIES),
         "capability_module": {c.value: mod for c, mod in CAPABILITY_MODULE.items()},
     }
+
+
+@router.get("/api/v1/platform/permissions")
+async def permissions_catalog(ctx: AuthContext = Depends(authorize())):
+    """The full permission vocabulary for the super-admin role builder."""
+    service.require_super_admin(ctx)
+    from app.core.rbac.permissions import PERMISSION_MODULE, Permission
+
+    by_module: dict[str, list[str]] = {}
+    for permission in Permission:
+        by_module.setdefault(PERMISSION_MODULE.get(permission, "other"), []).append(permission.value)
+    return {"permissions": sorted(p.value for p in Permission), "by_module": by_module}
 
 
 @router.get("/api/v1/platform/templates")
@@ -324,7 +339,78 @@ async def save_bundle(institution_id: str, body: SaveRoleBundleRequest, ctx: Aut
 
 
 # ── Setup & customization workspace ──────────────────────────────────────
+from app.modules.platform import roles_service as _roles  # noqa: E402
 from app.modules.platform import setup_service as _setup  # noqa: E402
+
+
+@router.get("/api/v1/platform/institutions/{institution_id}/roles")
+async def list_roles(institution_id: str, ctx: AuthContext = Depends(authorize())):
+    service.require_super_admin(ctx)
+    factory = get_session_factory()
+    async with factory() as session:
+        return {"items": await _roles.list_roles(session, institution_id)}
+
+
+@router.post("/api/v1/platform/institutions/{institution_id}/roles", status_code=201)
+async def save_role(institution_id: str, body: SaveRoleRequest, ctx: AuthContext = Depends(authorize())):
+    service.require_super_admin(ctx)
+    actor_id, actor_email = _actor(ctx)
+    factory = get_session_factory()
+    async with factory() as session:
+        return await _roles.save_role(
+            session, institution_id=institution_id, role_key=body.role_key,
+            name=body.name, description=body.description, axis=body.axis,
+            scope_class=body.scope_class, rank=body.rank,
+            use_static_floor=body.use_static_floor, permissions=body.permissions,
+            actor_id=actor_id, actor_email=actor_email,
+        )
+
+
+@router.delete("/api/v1/platform/institutions/{institution_id}/roles/{role_key}")
+async def delete_role(institution_id: str, role_key: str, ctx: AuthContext = Depends(authorize())):
+    service.require_super_admin(ctx)
+    actor_id, actor_email = _actor(ctx)
+    factory = get_session_factory()
+    async with factory() as session:
+        return await _roles.delete_role(
+            session, institution_id=institution_id, role_key=role_key,
+            actor_id=actor_id, actor_email=actor_email,
+        )
+
+
+@router.post("/api/v1/platform/institutions/{institution_id}/roles/assignments")
+async def assign_role(institution_id: str, body: AssignRoleRequest, ctx: AuthContext = Depends(authorize())):
+    service.require_super_admin(ctx)
+    actor_id, actor_email = _actor(ctx)
+    factory = get_session_factory()
+    async with factory() as session:
+        return await _roles.assign_role(
+            session, institution_id=institution_id, user_id=body.user_id,
+            role_key=body.role_key, scope_type=body.scope_type, scope_id=body.scope_id,
+            actor_id=actor_id, actor_email=actor_email,
+        )
+
+
+@router.post("/api/v1/platform/institutions/{institution_id}/roles/assignments/remove")
+async def unassign_role(institution_id: str, body: RoleActionRequest, ctx: AuthContext = Depends(authorize())):
+    service.require_super_admin(ctx)
+    actor_id, actor_email = _actor(ctx)
+    factory = get_session_factory()
+    async with factory() as session:
+        return await _roles.unassign_role(
+            session, institution_id=institution_id, user_id=body.user_id,
+            role_key=body.role_key, actor_id=actor_id, actor_email=actor_email,
+        )
+
+
+@router.post("/api/v1/platform/institutions/{institution_id}/roles/effective-access")
+async def effective_access(institution_id: str, body: RoleActionRequest, ctx: AuthContext = Depends(authorize())):
+    service.require_super_admin(ctx)
+    factory = get_session_factory()
+    async with factory() as session:
+        return await _roles.effective_access(
+            session, institution_id=institution_id, user_id=body.user_id
+        )
 
 
 @router.post("/api/v1/platform/setup/drafts", status_code=201)

@@ -42,7 +42,7 @@ class User(Base):
     __table_args__ = (
         CheckConstraint(
             "role IN ('student', 'faculty', 'admin', 'super_admin', 'hod', 'principal', "
-            "'board', 'watchman', 'infrastructure_admin')",
+            "'board', 'watchman', 'institution_admin')",
             name="ck_users_role",
         ),
         Index("ix_users_institution_role", "institution_id", "role"),

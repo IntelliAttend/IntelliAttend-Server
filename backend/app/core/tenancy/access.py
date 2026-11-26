@@ -100,6 +100,16 @@ def module_ceiling(modules: frozenset[str]) -> frozenset[str]:
     )
 
 
+def scope_class_for_role(role: str) -> str:
+    """The platform's default reach for a role, from the system catalogue."""
+    from app.core.rbac.system_roles import SYSTEM_ROLES
+
+    for definition in SYSTEM_ROLES:
+        if definition.key == role:
+            return definition.scope_class.value
+    return "institution"
+
+
 async def _load_assignments(
     session: AsyncSession, user_id: str, institution_id: str
 ) -> list[RoleAssignment]:
@@ -122,7 +132,7 @@ async def _load_assignments(
         out.append(
             RoleAssignment(
                 role_key=row.role_key,
-                scope_class="institution",
+                scope_class=scope_class_for_role(row.role_key),
                 scope_type=row.scope_type,
                 scope_id=row.scope_id,
                 expires_at=row.expires_at,
@@ -133,8 +143,8 @@ async def _load_assignments(
 
 async def _load_role_definitions(
     session: AsyncSession, institution_id: str, role_keys: set[str]
-) -> dict[str, tuple[str, dict[str, bool]]]:
-    """{role_key: (scope_class, {permission: allowed})} for this campus."""
+) -> dict[str, dict[str, Any]]:
+    """{role_key: definition} — scope, axis, static-floor flag and grants."""
     from app.models.institution_role import InstitutionRole, InstitutionRolePermission
 
     if not role_keys:
@@ -166,7 +176,12 @@ async def _load_role_definitions(
         per_role.setdefault(grant.role_key, {})[grant.permission] = grant.allowed
 
     return {
-        definition.role_key: (definition.scope_class, per_role.get(definition.role_key, {}))
+        definition.role_key: {
+            "scope_class": definition.scope_class,
+            "axis": definition.axis,
+            "use_static_floor": bool(definition.use_static_floor),
+            "permissions": per_role.get(definition.role_key, {}),
+        }
         for definition in definitions
     }
 
@@ -201,7 +216,7 @@ def _static_access(
     ceiling = module_ceiling(modules)
     granted = {p.value for p in get_role_permissions(role)} & ceiling
     return EffectiveAccess(
-        roles=(RoleAssignment(role_key=role, scope_class="institution"),),
+        roles=(RoleAssignment(role_key=role, scope_class=scope_class_for_role(role)),),
         permissions=frozenset(granted),
         from_static_map=True,
         evidence={"role": role, "ceiling": len(ceiling)},
@@ -285,33 +300,37 @@ async def _resolve_access_core(
     granted: set[str] = set()
     withheld: set[str] = set()
     resolved_roles: list[RoleAssignment] = []
+    axes: set[str] = set()
+    use_static_floor = True
 
     for assignment in assignments:
         definition = definitions.get(assignment.role_key)
         if definition is None:
             continue
-        scope_class, per_permission = definition
+        use_static_floor = use_static_floor and definition["use_static_floor"]
+        if definition["axis"]:
+            axes.add(definition["axis"])
         resolved_roles.append(
             RoleAssignment(
                 role_key=assignment.role_key,
-                scope_class=scope_class,
+                scope_class=definition["scope_class"],
                 scope_type=assignment.scope_type,
                 scope_id=assignment.scope_id,
                 expires_at=assignment.expires_at,
             )
         )
-        for permission, allowed in per_permission.items():
+        for permission, allowed in definition["permissions"].items():
             if not allowed:
                 withheld.add(permission)
             elif permission in ceiling:
                 granted.add(permission)
 
-    # A role that is not defined grants nothing, but the person may still
-    # hold the legacy role - so fold the static map in as a floor for the
-    # permissions it carries that the campus has bought. This is what keeps
-    # an institution's first adoption from *losing* access.
-    static = {p.value for p in _static_permissions(role)} & ceiling
-    granted |= static - withheld
+    # A custom role with use_static_floor=false grants exactly what the
+    # operator defined — nothing is inherited from the hardcoded map. This is
+    # what lets the super admin build a role from scratch.
+    if use_static_floor:
+        static = {p.value for p in _static_permissions(role)} & ceiling
+        granted |= static - withheld
 
     overrides = await _load_user_overrides(session, user_id, institution_id)
     for permission, allowed in overrides.items():
@@ -329,6 +348,8 @@ async def _resolve_access_core(
         from_static_map=False,
         evidence={
             "roles": [r.role_key for r in resolved_roles],
+            "axes": sorted(axes),
+            "use_static_floor": use_static_floor,
             "ceiling": len(ceiling),
             "overrides": len(overrides),
         },

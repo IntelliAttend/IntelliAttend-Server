@@ -66,6 +66,9 @@ class AuthContext(BaseModel):
     board_id: str | None = None
     assigned_class_ids: list[str] = Field(default_factory=list)
     permissions: list[str] = Field(default_factory=list)
+    #: Reach of the effective role, resolved from the institution's own role
+    #: definitions. None means "use the legacy role-based mapping".
+    scope_class: str | None = None
     auth_status: str = "active"
 
     model_config = {"from_attributes": True}
@@ -96,6 +99,28 @@ class ScopeBuilder:
         if ctx.role in UserRole.GLOBAL_SCOPED:
             # super_admin: no filters — full access
             return ScopeFilter()
+
+        # A super-admin-defined role decides its own reach. This is what lets
+        # institutions invent roles ("Vice Principal", "Exam Coordinator")
+        # without a code change.
+        if ctx.scope_class == "institution":
+            return ScopeFilter(institution_id=ctx.institution_id)
+        if ctx.scope_class == "department":
+            return ScopeFilter(
+                institution_id=ctx.institution_id, department_id=ctx.department_id
+            )
+        if ctx.scope_class == "class":
+            return ScopeFilter(
+                institution_id=ctx.institution_id,
+                department_id=ctx.department_id,
+                class_section_ids=ctx.assigned_class_ids,
+            )
+        if ctx.scope_class == "self":
+            return ScopeFilter(
+                institution_id=ctx.institution_id, student_id=ctx.user_id
+            )
+        if ctx.scope_class == "campus":
+            return ScopeFilter(institution_id=ctx.institution_id)
 
         if ctx.role in UserRole.INSTITUTION_SCOPED:
             # principal, admin: scoped to institution
@@ -135,7 +160,7 @@ class ScopeBuilder:
             # watchman: perimeter operations only (no data scope)
             return ScopeFilter(institution_id=ctx.institution_id)
 
-        if ctx.role == UserRole.INFRASTRUCTURE_ADMIN:
+        if ctx.role == UserRole.INSTITUTION_ADMIN:
             # infra admin: institution-wide infrastructure
             return ScopeFilter(institution_id=ctx.institution_id)
 
@@ -396,7 +421,7 @@ def authorize(
         # and their own exceptions. An institution that has not defined its
         # own roles gets the platform's static map, so behaviour is
         # unchanged until it does.
-        ctx.permissions = await _resolve_permissions(user, tenant_context, ctx.permissions)
+        ctx.permissions = await _resolve_permissions(user, tenant_context, ctx.permissions, ctx)
 
         # Step 5: Permission check
         if permissions:
@@ -451,6 +476,7 @@ async def _resolve_permissions(
     user: Any,
     tenant_context: Any,
     fallback: list[str],
+    ctx: AuthContext | None = None,
 ) -> list[str]:
     """What this person may do here, as a list of permission strings.
 
@@ -491,6 +517,8 @@ async def _resolve_permissions(
                 modules=frozenset(str(m) for m in getattr(tenant_context, "modules", ())),
                 session=session,
             )
+        if ctx is not None and access.roles:
+            ctx.scope_class = access.roles[0].scope_class
         return sorted(access.permissions)
     except Exception:
         # Fail closed. A resolver failure must never widen access.

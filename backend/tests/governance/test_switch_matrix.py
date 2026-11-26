@@ -870,6 +870,79 @@ def test_people_routes_require_permissions_and_quota():
     assert 'gated_quota("student_records")' in students
 
 
+def test_institution_admin_replaces_infrastructure_admin():
+    from app.core.constants import UserRole
+    from app.core.rbac.system_roles import SYSTEM_ROLES
+    from app.models.user import User
+
+    assert UserRole.INSTITUTION_ADMIN == "institution_admin"
+    assert not hasattr(UserRole, "INFRASTRUCTURE_ADMIN")
+    assert "institution_admin" in {r.key for r in SYSTEM_ROLES}
+    assert "infrastructure_admin" not in str(User.__table__.c.role.type)
+
+
+async def test_super_admin_defines_role_with_no_static_floor(db_session):
+    """A custom role grants exactly what the operator defined."""
+    from app.core.tenancy.context import tenant_scope
+    from app.modules.platform import roles_service as roles
+
+    inst = await _institution(db_session, "custom-role")
+    user = await _user(db_session, inst)
+    await _buy(db_session, inst, "attendance_core", "examinations", "admin_console")
+    await roles.save_role(
+        db_session, institution_id=inst, role_key="exam_steward",
+        name="Examination Steward", description="Runs exams only",
+        axis="academic", scope_class="department", rank=5,
+        use_static_floor=False,
+        permissions={"exam:view": True, "exam:manage": True, "fee:manage": False},
+        actor_id="operator", actor_email=None,
+    )
+    await roles.assign_role(
+        db_session, institution_id=inst, user_id=user, role_key="exam_steward",
+        scope_type="department", scope_id="dept_ci_001",
+        actor_id="operator", actor_email=None,
+    )
+    access = await roles.effective_access(db_session, institution_id=inst, user_id=user)
+    assert "exam:view" in access["permissions"]
+    assert "fee:manage" not in access["permissions"]
+    assert "student:view" not in access["permissions"]  # no static floor
+    assert access["axis"] == "academic"
+    assert access["scope_class"] == "department"
+    assert access["roles"][0]["scope_id"] == "dept_ci_001"
+
+
+async def test_unassign_role_revokes_tokens(db_session):
+    from app.modules.platform import roles_service as roles
+
+    inst = await _institution(db_session, "revoke-role")
+    user = await _user(db_session, inst)
+    await roles.save_role(
+        db_session, institution_id=inst, role_key="hall_incharge",
+        name="Hall Incharge", description=None, axis="academic",
+        scope_class="campus", rank=1, use_static_floor=False,
+        permissions={"room:view": True}, actor_id="operator", actor_email=None,
+    )
+    await roles.assign_role(
+        db_session, institution_id=inst, user_id=user, role_key="hall_incharge",
+        scope_type=None, scope_id=None, actor_id="operator", actor_email=None,
+    )
+    out = await roles.unassign_role(
+        db_session, institution_id=inst, user_id=user,
+        role_key="hall_incharge", actor_id="operator", actor_email=None,
+    )
+    assert out["revoked"] is True
+    assert (await db_session.get(User, user)).permission_revoked_at is not None
+
+
+def test_dynamic_role_routes_are_mounted():
+    base = Path(__file__).resolve().parents[2]
+    router = (base / "app" / "modules" / "platform" / "router.py").read_text(encoding="utf-8")
+    for fragment in (
+        "/roles", "/roles/assignments", "/roles/effective-access", "roles_service"
+    ):
+        assert fragment in router
+
+
 def test_capability_module_map_is_total():
     """Every capability maps to a real module — no orphan capability can be granted."""
     from app.core.tenancy.entitlements import CATALOG

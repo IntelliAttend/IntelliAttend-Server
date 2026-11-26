@@ -202,8 +202,8 @@ ROLE_PERMISSIONS: dict[str, list[Permission]] = {
         Permission.PERIMETER_MANUAL_EXIT,
         Permission.USER_VIEW,
     ],
-    # ── Infrastructure Admin: physical infrastructure ──────────────
-    UserRole.INFRASTRUCTURE_ADMIN: [
+    # ── Institution Admin: physical infrastructure ──────────────
+    UserRole.INSTITUTION_ADMIN: [
         Permission.ROOM_PROVISION,
         Permission.ROOM_LOCK,
         Permission.ROOM_VIEW,

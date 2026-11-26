@@ -134,8 +134,8 @@ SYSTEM_ROLES: tuple[SystemRole, ...] = (
         rank=30,
     ),
     _from_static(
-        UserRole.INFRASTRUCTURE_ADMIN,
-        "Infrastructure Admin",
+        UserRole.INSTITUTION_ADMIN,
+        "Institution Admin",
         ScopeClass.CAMPUS,
         "Provisions and locks rooms and boards.",
         rank=40,
@@ -201,7 +201,7 @@ ROLE_PRESETS: tuple[RolePreset, ...] = (
             UserRole.STUDENT,
             UserRole.BOARD,
             UserRole.WATCHMAN,
-            UserRole.INFRASTRUCTURE_ADMIN,
+            UserRole.INSTITUTION_ADMIN,
         ),
     ),
     RolePreset(
@@ -217,7 +217,7 @@ ROLE_PRESETS: tuple[RolePreset, ...] = (
             UserRole.STUDENT,
             UserRole.BOARD,
             UserRole.WATCHMAN,
-            UserRole.INFRASTRUCTURE_ADMIN,
+            UserRole.INSTITUTION_ADMIN,
         ),
     ),
 )

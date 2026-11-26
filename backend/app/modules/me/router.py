@@ -141,6 +141,8 @@ async def my_context(ctx: AuthContext = Depends(authorize())):
             "capabilities": [],
             "permissions": sorted(ctx.permissions),
             "template": "platform",
+            "role_definition": None,
+            "role_axis": None,
             "dashboards": [],
         }
     if not ctx.institution_id:
@@ -257,6 +259,45 @@ async def my_context(ctx: AuthContext = Depends(authorize())):
 
             plan_definition = await effective_plan(session, _infer_plan(modules))
             feature_flags = plan_definition["feature_flags"]
+
+            from app.models.institution_role import InstitutionRole, UserRole
+
+            assignments = (
+                await session.execute(
+                    select(UserRole)
+                    .where(
+                        UserRole.institution_id == ctx.institution_id,
+                        UserRole.user_id == ctx.user_id,
+                    )
+                    .order_by(UserRole.granted_at.asc())
+                )
+            ).scalars().all()
+            role_def = None
+            # The first assignment may be a legacy role with no stored
+            # definition. Use the first one the operator actually defined.
+            for assignment in assignments:
+                found = (
+                    await session.execute(
+                        scope_select(select(InstitutionRole), InstitutionRole).where(
+                            InstitutionRole.institution_id == ctx.institution_id,
+                            InstitutionRole.role_key == assignment.role_key,
+                        )
+                    )
+                ).scalar_one_or_none()
+                if found is not None:
+                    role_def = found
+                    break
+            role_definition = (
+                {
+                    "role_key": role_def.role_key,
+                    "name": role_def.name,
+                    "axis": role_def.axis,
+                    "scope_class": role_def.scope_class,
+                    "use_static_floor": bool(role_def.use_static_floor),
+                }
+                if role_def is not None
+                else None
+            )
     except Exception:
         logger.exception("me/context entitlement resolution failed — returning empty context")
         # Pre-0052 schema (rollout window): never 500 the console.
@@ -267,6 +308,7 @@ async def my_context(ctx: AuthContext = Depends(authorize())):
         presence = {}
         template = "departmental"
         feature_flags = {}
+        role_definition = None
 
     module_codes = {str(m) for m in modules}
     return {
@@ -282,6 +324,8 @@ async def my_context(ctx: AuthContext = Depends(authorize())):
         "capability_denied": capability_denied,
         "persona_presence": presence,
         "authority_template": template,
+        "role_definition": role_definition,
+        "role_axis": (role_definition or {}).get("axis"),
         "permissions": sorted(ctx.permissions),
         "template": "departmental",
         "dashboards": [d for d in DASHBOARDS if d["module"] in module_codes],

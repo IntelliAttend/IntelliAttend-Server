@@ -124,6 +124,29 @@ class SetCapabilityTemplateRequest(BaseModel):
     template: str
 
 
+class SaveRoleRequest(BaseModel):
+    role_key: str
+    name: str
+    description: str | None = None
+    axis: str | None = None
+    scope_class: str = "institution"
+    rank: int = 0
+    use_static_floor: bool = True
+    permissions: dict[str, bool] = {}
+
+
+class AssignRoleRequest(BaseModel):
+    user_id: str
+    role_key: str
+    scope_type: str | None = None
+    scope_id: str | None = None
+
+
+class RoleActionRequest(BaseModel):
+    user_id: str
+    role_key: str | None = None
+
+
 class SaveSetupDraftRequest(BaseModel):
     draft_id: str | None = None
     institution_id: str | None = None

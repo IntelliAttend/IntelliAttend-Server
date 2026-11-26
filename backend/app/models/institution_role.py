@@ -50,6 +50,15 @@ class InstitutionRole(Base):
     # How far the role reaches by default.
     scope_class: Mapped[str] = mapped_column(String(20), nullable=False, default="institution")
 
+    # UI partition this role lands in. The super admin chooses it; the client
+    # reads it from /me/context instead of deriving it from a hardcoded map.
+    axis: Mapped[str | None] = mapped_column(String(40), nullable=True)
+
+    # When false, the role grants ONLY what is stored in
+    # institution_role_permissions. When true, the platform's static role map
+    # is folded in as a floor (legacy behaviour).
+    use_static_floor: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+
     # True for the roles the platform seeded. An institution may rename one
     # and change what it grants; it may not delete one that people hold.
     is_system: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
