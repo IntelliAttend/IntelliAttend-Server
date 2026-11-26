@@ -245,6 +245,43 @@ async def _load_capability_denies(
     return {row.capability for row in rows if not bool(row.allowed)}
 
 
+async def effective_capability_denies(
+    session: AsyncSession, institution_id: str, user_id: str, role: str
+) -> set[str]:
+    """Every capability explicitly switched OFF for this person.
+
+    Two sources: the legacy persona matrix and switches on any custom role the
+    person holds. Only explicit FALSE rows count — absence is not a denial.
+    """
+    denies = await _load_capability_denies(session, institution_id, role)
+    try:
+        from app.models.institution_role import UserRole
+        from app.models.role_capability_override import RoleCapabilityOverride
+
+        role_keys = (
+            await session.execute(
+                select(UserRole.role_key).where(
+                    UserRole.institution_id == institution_id,
+                    UserRole.user_id == user_id,
+                )
+            )
+        ).scalars().all()
+        if role_keys:
+            rows = (
+                await session.execute(
+                    select(RoleCapabilityOverride.capability).where(
+                        RoleCapabilityOverride.institution_id == institution_id,
+                        RoleCapabilityOverride.role_key.in_(set(role_keys)),
+                        RoleCapabilityOverride.allowed.is_(False),
+                    )
+                )
+            ).scalars().all()
+            denies.update(str(r) for r in rows)
+    except Exception:
+        pass  # pre-0082 schema: persona matrix still applies
+    return denies
+
+
 def apply_capability_denies(
     permissions: frozenset[str], denies: set[str]
 ) -> frozenset[str]:
@@ -382,7 +419,7 @@ async def resolve_access(
     if not institution_id or not access.permissions:
         return access
     try:
-        denies = await _load_capability_denies(session, institution_id, role)
+        denies = await effective_capability_denies(session, institution_id, user_id, role)
     except Exception as exc:
         msg = str(exc).lower()
         if "no such table" not in msg and "does not exist" not in msg:

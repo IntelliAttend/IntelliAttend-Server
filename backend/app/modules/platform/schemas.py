@@ -142,6 +142,10 @@ class AssignRoleRequest(BaseModel):
     scope_id: str | None = None
 
 
+class RoleCapabilitiesRequest(BaseModel):
+    capabilities: dict[str, bool] = {}
+
+
 class RoleActionRequest(BaseModel):
     user_id: str
     role_key: str | None = None

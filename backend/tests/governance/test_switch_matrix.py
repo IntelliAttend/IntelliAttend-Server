@@ -911,6 +911,36 @@ async def test_super_admin_defines_role_with_no_static_floor(db_session):
     assert access["roles"][0]["scope_id"] == "dept_ci_001"
 
 
+async def test_role_capability_switch_withholds_mapped_permission(db_session):
+    """A capability OFF on a custom role removes its enforcement permission."""
+    from app.modules.platform import roles_service as roles
+
+    inst = await _institution(db_session, "role-cap-switch")
+    user = await _user(db_session, inst)
+    await _buy(db_session, inst, "attendance_core", "examinations")
+    await roles.save_role(
+        db_session, institution_id=inst, role_key="exam_viewer",
+        name="Exam Viewer", description=None, axis="academic", scope_class="department",
+        rank=1, use_static_floor=False, permissions={"exam:view": True},
+        actor_id="operator", actor_email=None,
+    )
+    await roles.assign_role(
+        db_session, institution_id=inst, user_id=user, role_key="exam_viewer",
+        scope_type=None, scope_id=None, actor_id="operator", actor_email=None,
+    )
+    assert "exam:view" in (
+        await roles.effective_access(db_session, institution_id=inst, user_id=user)
+    )["permissions"]
+
+    await roles.save_role_capabilities(
+        db_session, institution_id=inst, role_key="exam_viewer",
+        capabilities={"exams.view": False}, actor_id="operator", actor_email=None,
+    )
+    assert "exam:view" not in (
+        await roles.effective_access(db_session, institution_id=inst, user_id=user)
+    )["permissions"]
+
+
 async def test_unassign_role_revokes_tokens(db_session):
     from app.modules.platform import roles_service as roles
 

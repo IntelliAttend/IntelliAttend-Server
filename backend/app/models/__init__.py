@@ -93,6 +93,7 @@ from app.models.report import (
 )
 from app.models.resource import Resource
 from app.models.role_capability import RoleCapability
+from app.models.role_capability_override import RoleCapabilityOverride
 from app.models.slot_definition import SlotDefinition
 from app.models.student_profile import StudentProfile
 from app.models.syllabus import (
@@ -183,6 +184,7 @@ __all__ = [
     "PlanDefinition",
     "RoleBundle",
     "RoleCapability",
+    "RoleCapabilityOverride",
     "UserCapabilityOverride",
     "UserRole",
     "User",

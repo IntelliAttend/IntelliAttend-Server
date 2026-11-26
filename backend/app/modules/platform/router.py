@@ -17,6 +17,7 @@ from app.modules.platform.schemas import (
     ProvisionOperatorRequest,
     PublishSetupRequest,
     RoleActionRequest,
+    RoleCapabilitiesRequest,
     SavePlanRequest,
     SaveRoleBundleRequest,
     SaveRoleRequest,
@@ -375,6 +376,21 @@ async def delete_role(institution_id: str, role_key: str, ctx: AuthContext = Dep
         return await _roles.delete_role(
             session, institution_id=institution_id, role_key=role_key,
             actor_id=actor_id, actor_email=actor_email,
+        )
+
+
+@router.post("/api/v1/platform/institutions/{institution_id}/roles/{role_key}/capabilities")
+async def save_role_capabilities(
+    institution_id: str, role_key: str, body: RoleCapabilitiesRequest,
+    ctx: AuthContext = Depends(authorize()),
+):
+    service.require_super_admin(ctx)
+    actor_id, actor_email = _actor(ctx)
+    factory = get_session_factory()
+    async with factory() as session:
+        return await _roles.save_role_capabilities(
+            session, institution_id=institution_id, role_key=role_key,
+            capabilities=body.capabilities, actor_id=actor_id, actor_email=actor_email,
         )
 
 

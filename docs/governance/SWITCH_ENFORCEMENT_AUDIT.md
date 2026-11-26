@@ -134,13 +134,13 @@ design, so an unconfigured tenant is not silently emptied).
 
 ## 5. Tests
 
-`backend/tests/governance/test_switch_matrix.py` — **37 tests**, covering module,
+`backend/tests/governance/test_switch_matrix.py` — **38 tests**, covering module,
 client, function, capability, persona, plan-flag, plan-resolution parity, quota,
 scope, seat, transfer, break-glass mounting (fees + admissions), person/student/
 phone scope helpers, remaining-gap route mounting, UI contract (every catalog
 module appears in `MODULE_PATHS`) and capability→module mapping totality.
 
-Full backend suite: **758 passed, 34 skipped** (integration tests require
+Full backend suite: **759 passed, 34 skipped** (integration tests require
 `--run-integration` with live Redis/PostgreSQL). `ruff` clean on `main.py`,
 `app/` and `tests/governance/`. `GET /openapi.json` → 200 (a forward-ref in
 `gated_scoped_student` had broken schema generation; `Request` is now imported
@@ -196,6 +196,12 @@ Live evidence: permission catalog and role catalog returned; a custom
 (403); unassign revoked tokens and the role was deleted. Browser: the Roles &
 Authority designer rendered and created a role through the UI
 (`roles-01-designer.png`, `roles-02-created.png`).
+
+Capability switches are also per custom role (`role_capability_overrides`,
+migration 0082). An explicit OFF on a role removes the mapped enforcement
+permission for everyone holding that role, while other grants survive. Live:
+`exams.view=false` on a role removed `exam:view` from effective access and from
+the person's real `/me/context`, leaving `exam:manage` intact.
 
 ## 6. Fixes since the first audit
 

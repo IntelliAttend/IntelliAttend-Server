@@ -42,6 +42,49 @@ def _validate_key(key: str) -> str:
     return key
 
 
+async def save_role_capabilities(
+    session: AsyncSession, *, institution_id: str, role_key: str,
+    capabilities: dict[str, bool], actor_id: str, actor_email: str | None,
+) -> dict[str, Any]:
+    """Set capability switches for one custom role. Only OFF narrows access."""
+    from app.core.tenancy.capabilities import Capability
+    from app.models.role_capability_override import RoleCapabilityOverride
+
+    for code, allowed in capabilities.items():
+        try:
+            Capability(code)
+        except ValueError as exc:
+            raise HTTPException(
+                status_code=400, detail={"error_code": "UNKNOWN_CAPABILITY", "capability": code}
+            ) from exc
+        if not isinstance(allowed, bool):
+            raise HTTPException(status_code=400, detail={"error_code": "INVALID_SWITCH"})
+
+    with tenant_scope(institution_id, role="super_admin", status="platform"):
+        existing = (
+            await session.execute(
+                select(RoleCapabilityOverride).where(
+                    RoleCapabilityOverride.institution_id == institution_id,
+                    RoleCapabilityOverride.role_key == role_key,
+                )
+            )
+        ).scalars().all()
+        for row in existing:
+            await session.delete(row)
+        for code, allowed in capabilities.items():
+            session.add(RoleCapabilityOverride(
+                institution_id=institution_id, role_key=role_key,
+                capability=code, allowed=allowed, updated_by=actor_id,
+            ))
+        await record_audit(
+            session, actor_id=actor_id, actor_email=actor_email,
+            institution_id=institution_id, action="ROLE_CAPABILITIES_SAVED",
+            detail={"role_key": role_key, "switches": capabilities},
+        )
+        await session.commit()
+    return {"role_key": role_key, "saved": True}
+
+
 async def list_roles(session: AsyncSession, institution_id: str) -> list[dict[str, Any]]:
     rows = (
         await session.execute(
@@ -60,6 +103,19 @@ async def list_roles(session: AsyncSession, institution_id: str) -> list[dict[st
     by_role: dict[str, dict[str, bool]] = {}
     for grant in grants:
         by_role.setdefault(grant.role_key, {})[grant.permission] = bool(grant.allowed)
+
+    from app.models.role_capability_override import RoleCapabilityOverride
+
+    cap_rows = (
+        await session.execute(
+            select(RoleCapabilityOverride).where(
+                RoleCapabilityOverride.institution_id == institution_id
+            )
+        )
+    ).scalars().all()
+    caps_by_role: dict[str, dict[str, bool]] = {}
+    for row in cap_rows:
+        caps_by_role.setdefault(row.role_key, {})[row.capability] = bool(row.allowed)
 
     assignments = (
         await session.execute(
@@ -82,6 +138,7 @@ async def list_roles(session: AsyncSession, institution_id: str) -> list[dict[st
             "is_active": bool(r.is_active),
             "use_static_floor": bool(r.use_static_floor),
             "permissions": by_role.get(r.role_key, {}),
+            "capabilities": caps_by_role.get(r.role_key, {}),
             "holders": holders.get(r.role_key, 0),
         }
         for r in rows
