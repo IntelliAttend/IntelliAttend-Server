@@ -142,6 +142,38 @@ class AssignRoleRequest(BaseModel):
     scope_id: str | None = None
 
 
+class SaveGroupRequest(BaseModel):
+    group_id: str | None = None
+    group_key: str
+    name: str
+    description: str | None = None
+    is_active: bool = True
+
+
+class GroupMemberRequest(BaseModel):
+    group_id: str
+    user_id: str
+
+
+class GroupRoleRequest(BaseModel):
+    group_id: str
+    role_key: str
+    scope_type: str | None = None
+    scope_id: str | None = None
+
+
+class CreateTokenRequest(BaseModel):
+    name: str
+    role_keys: list[str] = []
+    scope_type: str | None = None
+    scope_id: str | None = None
+    expires_days: int | None = None
+
+
+class TokenActionRequest(BaseModel):
+    token_id: str
+
+
 class RoleCapabilitiesRequest(BaseModel):
     capabilities: dict[str, bool] = {}
 

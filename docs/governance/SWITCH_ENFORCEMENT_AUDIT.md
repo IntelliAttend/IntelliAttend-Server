@@ -134,13 +134,13 @@ design, so an unconfigured tenant is not silently emptied).
 
 ## 5. Tests
 
-`backend/tests/governance/test_switch_matrix.py` — **38 tests**, covering module,
+`backend/tests/governance/test_switch_matrix.py` — **41 tests**, covering module,
 client, function, capability, persona, plan-flag, plan-resolution parity, quota,
 scope, seat, transfer, break-glass mounting (fees + admissions), person/student/
 phone scope helpers, remaining-gap route mounting, UI contract (every catalog
 module appears in `MODULE_PATHS`) and capability→module mapping totality.
 
-Full backend suite: **759 passed, 34 skipped** (integration tests require
+Full backend suite: **762 passed, 34 skipped** (integration tests require
 `--run-integration` with live Redis/PostgreSQL). `ruff` clean on `main.py`,
 `app/` and `tests/governance/`. `GET /openapi.json` → 200 (a forward-ref in
 `gated_scoped_student` had broken schema generation; `Request` is now imported
@@ -202,6 +202,20 @@ migration 0082). An explicit OFF on a role removes the mapped enforcement
 permission for everyone holding that role, while other grants survive. Live:
 `exams.view=false` on a role removed `exam:view` from effective access and from
 the person's real `/me/context`, leaving `exam:manage` intact.
+
+## 5d. User groups and API tokens (Phase 4)
+
+- `institution_user_groups` + member/role tables (migration 0083) implement
+  Cloudflare-style policies: a group is a named set of people with scoped role
+  assignments. `resolve_access()` and capability-deny resolution take the union
+  of direct and group assignments.
+- `tenant_api_tokens` stores only a SHA-256 hash and a display prefix. Tokens
+  carry role keys and an org scope, authenticate through `authorize()` with the
+  `ita_` prefix, and can be revoked or expired. The plaintext is shown once.
+- Live evidence: a group member received `exam:view` from the group's scoped
+  role; a token authenticated with exactly the role's permissions; the plaintext
+  never appeared in `/me/context` or the token list; after revocation the same
+  token returned 401. Browser: `groups-tokens-01.png`.
 
 ## 6. Fixes since the first audit
 

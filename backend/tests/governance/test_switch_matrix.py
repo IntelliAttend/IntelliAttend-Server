@@ -973,6 +973,81 @@ def test_dynamic_role_routes_are_mounted():
         assert fragment in router
 
 
+async def test_group_membership_grants_scoped_role(db_session):
+    from app.modules.platform import groups_service as groups
+    from app.modules.platform import roles_service as roles
+
+    inst = await _institution(db_session, "group-tenant")
+    user = await _user(db_session, inst)
+    await _buy(db_session, inst, "attendance_core", "examinations")
+    await roles.save_role(
+        db_session, institution_id=inst, role_key="group_exam",
+        name="Group Exam", description=None, axis="academic", scope_class="department",
+        rank=1, use_static_floor=False, permissions={"exam:view": True},
+        actor_id="operator", actor_email=None,
+    )
+    saved = await groups.save_group(
+        db_session, institution_id=inst, group_id=None, group_key="exam_team",
+        name="Exam Team", description=None, is_active=True,
+        actor_id="operator", actor_email=None,
+    )
+    gid = saved["group_id"]
+    await groups.change_member(
+        db_session, institution_id=inst, group_id=gid, user_id=user,
+        add=True, actor_id="operator", actor_email=None,
+    )
+    await groups.change_group_role(
+        db_session, institution_id=inst, group_id=gid, role_key="group_exam",
+        scope_type="department", scope_id="dept_ci_001", add=True,
+        actor_id="operator", actor_email=None,
+    )
+    access = await roles.effective_access(db_session, institution_id=inst, user_id=user)
+    assert "exam:view" in access["permissions"]
+    assert access["roles"][0]["scope_id"] == "dept_ci_001"
+
+
+async def test_api_token_is_scoped_hash_only_and_revocable(db_session):
+    from app.modules.platform import roles_service as roles
+    from app.modules.platform import tokens_service as tokens
+
+    inst = await _institution(db_session, "token-tenant")
+    await _buy(db_session, inst, "attendance_core", "examinations")
+    await roles.save_role(
+        db_session, institution_id=inst, role_key="token_role",
+        name="Token Role", description=None, axis="academic", scope_class="campus",
+        rank=1, use_static_floor=False, permissions={"exam:view": True},
+        actor_id="operator", actor_email=None,
+    )
+    out = await tokens.create_token(
+        db_session, institution_id=inst, name="integration",
+        role_keys=["token_role"], scope_type="campus", scope_id="campus-1",
+        expires_days=None, actor_id="operator", actor_email=None,
+    )
+    assert out["token"].startswith("ita_")
+    resolved = await tokens.resolve_token_access(db_session, out["token"])
+    assert resolved is not None
+    assert "exam:view" in resolved["permissions"]
+    assert resolved["scope_class"] == "campus"
+    assert resolved["scope_id"] == "campus-1"
+
+    listed = await tokens.list_tokens(db_session, inst)
+    assert listed[0]["token_prefix"] == out["token"][:16]
+    assert out["token"] not in str(listed)
+
+    await tokens.revoke_token(
+        db_session, institution_id=inst, token_id=out["token_id"],
+        actor_id="operator", actor_email=None,
+    )
+    assert await tokens.resolve_token_access(db_session, out["token"]) is None
+
+
+def test_groups_and_tokens_routes_are_mounted():
+    base = Path(__file__).resolve().parents[2]
+    router = (base / "app" / "modules" / "platform" / "router.py").read_text(encoding="utf-8")
+    for fragment in ("/groups", "/groups/members", "/groups/roles", "/tokens", "/tokens/revoke"):
+        assert fragment in router
+
+
 def test_capability_module_map_is_total():
     """Every capability maps to a real module — no orphan capability can be granted."""
     from app.core.tenancy.entitlements import CATALOG

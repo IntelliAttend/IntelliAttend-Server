@@ -224,6 +224,46 @@ class ScopeBuilder:
 # ═══════════════════════════════════════════════════════════════════════════
 
 
+async def _authorize_api_token(
+    request: Request, plaintext: str, permissions: list[Permission] | None
+) -> AuthContext:
+    """Authenticate a scoped platform-issued API token."""
+    from app.core.database import get_session_factory
+    from app.core.tenancy.context import TenantContext, set_tenant_context
+    from app.modules.platform.tokens_service import resolve_token_access
+
+    factory = get_session_factory()
+    async with factory() as session:
+        info = await resolve_token_access(session, plaintext)
+    if info is None:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail={"error_code": "API_TOKEN_INVALID"},
+        )
+    ctx = AuthContext(
+        uid=info["token_id"], user_id=info["token_id"],
+        email="", name="API Token", role="api_token",
+        institution_id=info["institution_id"],
+        permissions=info["permissions"],
+        scope_class=info["scope_class"],
+    )
+    set_tenant_context(TenantContext(
+        tenant_id=info["institution_id"], status="active",
+        role="api_token", user_id=info["token_id"], modules=info["modules"],
+    ))
+    if permissions:
+        missing = [p.value for p in permissions if p.value not in ctx.permissions]
+        if missing:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail={"error_code": "INSUFFICIENT_PERMISSIONS", "missing": missing},
+            )
+    request.state.user_id = ctx.user_id
+    request.state.user_role = ctx.role
+    request.state.user_institution_id = ctx.institution_id
+    return ctx
+
+
 def authorize(
     permissions: list[Permission] | None = None,
     require_active: bool = True,
@@ -255,6 +295,11 @@ def authorize(
         credentials: HTTPAuthorizationCredentials = Security(security_scheme),
     ) -> AuthContext:
         token = credentials.credentials
+
+        # API tokens are actors too: a scoped, revocable identity issued by the
+        # super admin for integrations. They never touch Firebase.
+        if token.startswith("ita_"):
+            return await _authorize_api_token(request, token, permissions)
 
         # Step 1: Verify Firebase ID token
         try:

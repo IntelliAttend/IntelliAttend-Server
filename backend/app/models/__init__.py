@@ -64,6 +64,11 @@ from app.models.institution_role import (
     UserRole,
 )
 from app.models.institution_setting import InstitutionSetting
+from app.models.institution_user_group import (
+    InstitutionUserGroup,
+    InstitutionUserGroupMember,
+    InstitutionUserGroupRole,
+)
 from app.models.integration import ApiKey, WebhookDelivery, WebhookEndpoint
 from app.models.leave_request import LeaveRequest
 from app.models.media_push import MediaPushSession
@@ -105,6 +110,7 @@ from app.models.syllabus import (
     SyllabusUnit,
     TopicCompletion,
 )
+from app.models.tenant_api_token import TenantApiToken
 from app.models.tenant_audit import TenantAuditEvent
 from app.models.tenant_setup_draft import TenantSetupDraft
 from app.models.transport import BusBoarding, BusDevice, BusPosition, BusTrip
@@ -171,6 +177,10 @@ __all__ = [
     "InstitutionDomain",
     "InstitutionModule",
     "InstitutionRole",
+    "InstitutionUserGroup",
+    "InstitutionUserGroupMember",
+    "InstitutionUserGroupRole",
+    "TenantApiToken",
     "InstitutionRolePermission",
     "InstitutionSetting",
     "PlatformAdmin",

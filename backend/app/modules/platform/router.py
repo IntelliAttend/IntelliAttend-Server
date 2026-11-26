@@ -10,6 +10,9 @@ from app.modules.platform.schemas import (
     AssignRoleRequest,
     CloseSupportRequest,
     CreateInstitutionRequest,
+    CreateTokenRequest,
+    GroupMemberRequest,
+    GroupRoleRequest,
     LinkOrgUnitResourceRequest,
     OpenSupportRequest,
     OperatorActionRequest,
@@ -18,6 +21,7 @@ from app.modules.platform.schemas import (
     PublishSetupRequest,
     RoleActionRequest,
     RoleCapabilitiesRequest,
+    SaveGroupRequest,
     SavePlanRequest,
     SaveRoleBundleRequest,
     SaveRoleRequest,
@@ -31,6 +35,7 @@ from app.modules.platform.schemas import (
     SetModuleSeatRequest,
     SetPersonaPresenceRequest,
     SetStatusRequest,
+    TokenActionRequest,
     TransferAssignmentRequest,
     UpdateProfileRequest,
 )
@@ -340,7 +345,125 @@ async def save_bundle(institution_id: str, body: SaveRoleBundleRequest, ctx: Aut
 
 
 # ── Setup & customization workspace ──────────────────────────────────────
+from app.modules.platform import groups_service as _groups  # noqa: E402
 from app.modules.platform import roles_service as _roles  # noqa: E402
+from app.modules.platform import tokens_service as _tokens  # noqa: E402
+
+
+@router.get("/api/v1/platform/institutions/{institution_id}/groups")
+async def list_groups(institution_id: str, ctx: AuthContext = Depends(authorize())):
+    service.require_super_admin(ctx)
+    factory = get_session_factory()
+    async with factory() as session:
+        return {"items": await _groups.list_groups(session, institution_id)}
+
+
+@router.post("/api/v1/platform/institutions/{institution_id}/groups", status_code=201)
+async def save_group(institution_id: str, body: SaveGroupRequest, ctx: AuthContext = Depends(authorize())):
+    service.require_super_admin(ctx)
+    actor_id, actor_email = _actor(ctx)
+    factory = get_session_factory()
+    async with factory() as session:
+        return await _groups.save_group(
+            session, institution_id=institution_id, group_id=body.group_id,
+            group_key=body.group_key, name=body.name, description=body.description,
+            is_active=body.is_active, actor_id=actor_id, actor_email=actor_email,
+        )
+
+
+@router.delete("/api/v1/platform/institutions/{institution_id}/groups/{group_id}")
+async def delete_group(institution_id: str, group_id: str, ctx: AuthContext = Depends(authorize())):
+    service.require_super_admin(ctx)
+    actor_id, actor_email = _actor(ctx)
+    factory = get_session_factory()
+    async with factory() as session:
+        return await _groups.delete_group(
+            session, institution_id=institution_id, group_id=group_id,
+            actor_id=actor_id, actor_email=actor_email,
+        )
+
+
+@router.post("/api/v1/platform/institutions/{institution_id}/groups/members")
+async def group_member(institution_id: str, body: GroupMemberRequest, ctx: AuthContext = Depends(authorize())):
+    service.require_super_admin(ctx)
+    actor_id, actor_email = _actor(ctx)
+    factory = get_session_factory()
+    async with factory() as session:
+        return await _groups.change_member(
+            session, institution_id=institution_id, group_id=body.group_id,
+            user_id=body.user_id, add=True, actor_id=actor_id, actor_email=actor_email,
+        )
+
+
+@router.post("/api/v1/platform/institutions/{institution_id}/groups/members/remove")
+async def group_member_remove(institution_id: str, body: GroupMemberRequest, ctx: AuthContext = Depends(authorize())):
+    service.require_super_admin(ctx)
+    actor_id, actor_email = _actor(ctx)
+    factory = get_session_factory()
+    async with factory() as session:
+        return await _groups.change_member(
+            session, institution_id=institution_id, group_id=body.group_id,
+            user_id=body.user_id, add=False, actor_id=actor_id, actor_email=actor_email,
+        )
+
+
+@router.post("/api/v1/platform/institutions/{institution_id}/groups/roles")
+async def group_role(institution_id: str, body: GroupRoleRequest, ctx: AuthContext = Depends(authorize())):
+    service.require_super_admin(ctx)
+    actor_id, actor_email = _actor(ctx)
+    factory = get_session_factory()
+    async with factory() as session:
+        return await _groups.change_group_role(
+            session, institution_id=institution_id, group_id=body.group_id,
+            role_key=body.role_key, scope_type=body.scope_type, scope_id=body.scope_id,
+            add=True, actor_id=actor_id, actor_email=actor_email,
+        )
+
+
+@router.post("/api/v1/platform/institutions/{institution_id}/groups/roles/remove")
+async def group_role_remove(institution_id: str, body: GroupRoleRequest, ctx: AuthContext = Depends(authorize())):
+    service.require_super_admin(ctx)
+    actor_id, actor_email = _actor(ctx)
+    factory = get_session_factory()
+    async with factory() as session:
+        return await _groups.change_group_role(
+            session, institution_id=institution_id, group_id=body.group_id,
+            role_key=body.role_key, scope_type=body.scope_type, scope_id=body.scope_id,
+            add=False, actor_id=actor_id, actor_email=actor_email,
+        )
+
+
+@router.get("/api/v1/platform/institutions/{institution_id}/tokens")
+async def list_tokens(institution_id: str, ctx: AuthContext = Depends(authorize())):
+    service.require_super_admin(ctx)
+    factory = get_session_factory()
+    async with factory() as session:
+        return {"items": await _tokens.list_tokens(session, institution_id)}
+
+
+@router.post("/api/v1/platform/institutions/{institution_id}/tokens", status_code=201)
+async def create_token(institution_id: str, body: CreateTokenRequest, ctx: AuthContext = Depends(authorize())):
+    service.require_super_admin(ctx)
+    actor_id, actor_email = _actor(ctx)
+    factory = get_session_factory()
+    async with factory() as session:
+        return await _tokens.create_token(
+            session, institution_id=institution_id, name=body.name,
+            role_keys=body.role_keys, scope_type=body.scope_type, scope_id=body.scope_id,
+            expires_days=body.expires_days, actor_id=actor_id, actor_email=actor_email,
+        )
+
+
+@router.post("/api/v1/platform/institutions/{institution_id}/tokens/revoke")
+async def revoke_token(institution_id: str, body: TokenActionRequest, ctx: AuthContext = Depends(authorize())):
+    service.require_super_admin(ctx)
+    actor_id, actor_email = _actor(ctx)
+    factory = get_session_factory()
+    async with factory() as session:
+        return await _tokens.revoke_token(
+            session, institution_id=institution_id, token_id=body.token_id,
+            actor_id=actor_id, actor_email=actor_email,
+        )
 from app.modules.platform import setup_service as _setup  # noqa: E402
 
 

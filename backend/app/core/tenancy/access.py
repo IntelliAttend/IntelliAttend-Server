@@ -115,6 +115,10 @@ async def _load_assignments(
 ) -> list[RoleAssignment]:
     """The person's live role assignments in this campus."""
     from app.models.institution_role import UserRole
+    from app.models.institution_user_group import (
+        InstitutionUserGroupMember,
+        InstitutionUserGroupRole,
+    )
 
     rows = (
         await session.execute(
@@ -124,10 +128,31 @@ async def _load_assignments(
             )
         )
     ).scalars().all()
+    # Group membership is another policy: the effective access is the union of
+    # direct assignments and assignments inherited from active groups.
+    group_ids = (
+        await session.execute(
+            select(InstitutionUserGroupMember.group_id).where(
+                InstitutionUserGroupMember.institution_id == institution_id,
+                InstitutionUserGroupMember.user_id == user_id,
+            )
+        )
+    ).scalars().all()
+    group_roles: list[Any] = []
+    if group_ids:
+        group_roles = (
+            await session.execute(
+                select(InstitutionUserGroupRole).where(
+                    InstitutionUserGroupRole.institution_id == institution_id,
+                    InstitutionUserGroupRole.group_id.in_(set(group_ids)),
+                )
+            )
+        ).scalars().all()
     now = datetime.now(UTC)
     out: list[RoleAssignment] = []
-    for row in rows:
-        if row.expires_at is not None and row.expires_at <= now:
+    for row in list(rows) + list(group_roles):
+        expires_at = getattr(row, "expires_at", None)
+        if expires_at is not None and expires_at <= now:
             continue
         out.append(
             RoleAssignment(
@@ -135,7 +160,7 @@ async def _load_assignments(
                 scope_class=scope_class_for_role(row.role_key),
                 scope_type=row.scope_type,
                 scope_id=row.scope_id,
-                expires_at=row.expires_at,
+                expires_at=expires_at,
             )
         )
     return out
@@ -256,16 +281,41 @@ async def effective_capability_denies(
     denies = await _load_capability_denies(session, institution_id, role)
     try:
         from app.models.institution_role import UserRole
+        from app.models.institution_user_group import (
+            InstitutionUserGroupMember,
+            InstitutionUserGroupRole,
+        )
         from app.models.role_capability_override import RoleCapabilityOverride
 
-        role_keys = (
+        role_keys = list(
+            (
+                await session.execute(
+                    select(UserRole.role_key).where(
+                        UserRole.institution_id == institution_id,
+                        UserRole.user_id == user_id,
+                    )
+                )
+            ).scalars().all()
+        )
+        group_ids = (
             await session.execute(
-                select(UserRole.role_key).where(
-                    UserRole.institution_id == institution_id,
-                    UserRole.user_id == user_id,
+                select(InstitutionUserGroupMember.group_id).where(
+                    InstitutionUserGroupMember.institution_id == institution_id,
+                    InstitutionUserGroupMember.user_id == user_id,
                 )
             )
         ).scalars().all()
+        if group_ids:
+            role_keys.extend(
+                (
+                    await session.execute(
+                        select(InstitutionUserGroupRole.role_key).where(
+                            InstitutionUserGroupRole.institution_id == institution_id,
+                            InstitutionUserGroupRole.group_id.in_(set(group_ids)),
+                        )
+                    )
+                ).scalars().all()
+            )
         if role_keys:
             rows = (
                 await session.execute(
