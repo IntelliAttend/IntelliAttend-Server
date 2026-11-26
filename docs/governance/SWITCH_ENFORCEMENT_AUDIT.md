@@ -134,13 +134,13 @@ design, so an unconfigured tenant is not silently emptied).
 
 ## 5. Tests
 
-`backend/tests/governance/test_switch_matrix.py` — **29 tests**, covering module,
+`backend/tests/governance/test_switch_matrix.py` — **33 tests**, covering module,
 client, function, capability, persona, plan-flag, plan-resolution parity, quota,
 scope, seat, transfer, break-glass mounting (fees + admissions), person/student/
 phone scope helpers, remaining-gap route mounting, UI contract (every catalog
 module appears in `MODULE_PATHS`) and capability→module mapping totality.
 
-Full backend suite: **750 passed, 34 skipped** (integration tests require
+Full backend suite: **754 passed, 34 skipped** (integration tests require
 `--run-integration` with live Redis/PostgreSQL). `ruff` clean on `main.py`,
 `app/` and `tests/governance/`. `GET /openapi.json` → 200 (a forward-ref in
 `gated_scoped_student` had broken schema generation; `Request` is now imported
@@ -148,6 +148,31 @@ at module level).
 
 Frontend: `npx tsc -b` clean, `npm run lint` 0 errors (pre-existing warnings only),
 `npm run build` clean.
+
+## 5b. People management and tenant addressing (Phase 2)
+
+Faculty and student creation on the institution side is now subject to explicit
+permissions (`faculty:create` / `student:create`), quotas (`staff_seats` /
+`student_records`) and active org-node scope checks. Security properties:
+
+- user ids are derived from the tenant, never a caller-supplied global key;
+- an existing Firebase identity is **never adopted** across tenants;
+- a failed database write deletes the Firebase account (no orphan identity);
+- credentials are generated, self-tested and shown once, never written to the
+  audit ledger;
+- `tenant_audit_events` (migration 0080, RLS-protected) records every people
+  mutation.
+
+Live evidence (local, Firebase emulator): tenant admin was refused the platform
+setup API (403); an unbound `X-Org-Unit` denied faculty creation (403
+`SCOPED_CAPABILITY_DENIED`); faculty and student were created with one-time
+credentials that both signed in successfully; four audit events were written
+with no passwords in `detail`; a new tenant created with `TENANT_BASE_DOMAIN=intelliattend.com`
+received `livecollege…intelliattend.com`.
+
+Public URLs are `<slug>.<TENANT_BASE_DOMAIN>`; hostname resolution already reads
+registered domains first and the slug second, so changing the base domain does
+not break existing tenants.
 
 ## 6. Fixes since the first audit
 
