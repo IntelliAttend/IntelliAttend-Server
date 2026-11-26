@@ -82,6 +82,15 @@ class Settings(BaseSettings):
     # domain never breaks existing registered domains.
     TENANT_BASE_DOMAIN: str = "intelliattend.app"
 
+    # Production must set this to true. Super-admin access is god-mode; a
+    # second factor is required before the platform console is available.
+    PLATFORM_REQUIRE_MFA: bool = False
+
+    # Hostnames accepted for slug-based tenant resolution. Empty means the
+    # configured TENANT_BASE_DOMAIN only. Registered institution_domains rows
+    # are always accepted regardless of this list.
+    ALLOWED_TENANT_HOST_SUFFIXES: list[str] = []
+
     # OTP & Registration
     OTP_LENGTH: int = 6
     OTP_EXPIRY_SECONDS: int = 300

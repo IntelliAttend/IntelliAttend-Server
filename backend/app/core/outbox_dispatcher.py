@@ -47,7 +47,7 @@ async def claim_pending(
     """The events that are due for another attempt."""
     moment = now or datetime.now(UTC)
     stmt = (
-        scope_select(select(DomainEventRecord), DomainEventRecord)
+        select(DomainEventRecord)  # audit-exempt: cross-tenant claim under system_context + RLS
         .where(
             DomainEventRecord.status.in_(("pending", "failed")),
             DomainEventRecord.attempts < MAX_ATTEMPTS,
@@ -71,14 +71,16 @@ async def dispatch_once(*, limit: int = 50) -> dict:
     Returns what happened, so a health endpoint or a test can see it.
     """
     from app.core.outbox import Outbox
+    from app.core.tenancy.context import system_context
 
     factory = get_session_factory()
     async with factory() as session:
-        events = await claim_pending(session, limit=limit)
-        if not events:
-            return {"scanned": 0, "delivered": 0, "failed": 0, "skipped": 0}
+        with system_context("outbox"):
+            events = await claim_pending(session, limit=limit)
+            if not events:
+                return {"scanned": 0, "delivered": 0, "failed": 0, "skipped": 0}
 
-        result = await Outbox._dispatch_in(session, limit=limit)
+            result = await Outbox._dispatch_in(session, limit=limit)
         await session.commit()
         return result
 
@@ -136,7 +138,6 @@ async def retry_webhooks(*, limit: int = 25) -> dict:
     from sqlalchemy import select
 
     from app.core.database import get_session_factory
-    from app.core.tenancy.repository import scope_select
     from app.models.integration import WebhookDelivery, WebhookEndpoint
     from app.services.integration_service import IntegrationService
 

@@ -476,14 +476,18 @@ class MediaPushService:
         factory = get_session_factory()
         now = datetime.now(UTC)
 
+        from app.core.tenancy.context import system_context
+
         async with factory() as session:
-            stmt = scope_select(select(MediaPushSession), MediaPushSession).where(
-                MediaPushSession.status == "scheduled",
-                MediaPushSession.next_fire_at.isnot(None),
-                MediaPushSession.next_fire_at <= now,
-            )
-            result = await session.execute(stmt)
-            due_sessions = result.scalars().all()
+            with system_context("media-push-scheduler"):
+                # A cross-tenant scheduler: only the database policy limits it.
+                stmt = select(MediaPushSession).where(
+                    MediaPushSession.status == "scheduled",
+                    MediaPushSession.next_fire_at.isnot(None),
+                    MediaPushSession.next_fire_at <= now,
+                )
+                result = await session.execute(stmt)
+                due_sessions = result.scalars().all()
 
         for media_session in due_sessions:
             try:

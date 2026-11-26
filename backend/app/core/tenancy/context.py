@@ -65,6 +65,21 @@ def clear_tenant_context() -> None:
     _current_tenant.set(None)
 
 
+@contextmanager
+def system_context(name: str = "system"):
+    """Run a cross-tenant background job with the RLS platform exemption.
+
+    Use plain (not scope_select) queries inside: there is no single tenant to
+    filter on, and the database policy is what limits the job's reach.
+    """
+    previous = get_tenant_context()
+    set_platform_context(user_id=name)
+    try:
+        yield
+    finally:
+        set_tenant_context(previous)
+
+
 def set_platform_context(*, user_id: str = "") -> None:
     """Mark this request as a platform operator, not a tenant request.
 

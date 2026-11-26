@@ -333,6 +333,15 @@ def authorize(
                     status_code=status.HTTP_403_FORBIDDEN,
                     detail={"error_code": "PLATFORM_REQUIRED"},
                 )
+            from app.core.config import settings
+
+            if settings.PLATFORM_REQUIRE_MFA and not bool(
+                getattr(platform_admin, "mfa_enrolled", False)
+            ):
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail={"error_code": "MFA_REQUIRED"},
+                )
             platform_ctx = await _build_platform_context(platform_admin, decoded)
             request.state.user_id = platform_ctx.user_id
             request.state.user_role = platform_ctx.role

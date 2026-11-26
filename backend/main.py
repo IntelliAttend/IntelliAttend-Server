@@ -496,6 +496,37 @@ async def tenant_context_middleware(request: Request, call_next):
         clear_tenant_context()
 
 
+@app.middleware("http")
+async def platform_read_audit(request: Request, call_next):
+    """Record platform console reads; mutation audits already cover writes."""
+    response = await call_next(request)
+    path = request.url.path
+    actor = getattr(request.state, "user_id", None)
+    if (
+        actor
+        and path.startswith("/api/v1/platform/")
+        and request.method in {"GET", "HEAD"}
+        and response.status_code < 400
+    ):
+        try:
+            from app.core.database import get_session_factory
+            from app.core.tenancy.context import system_context
+            from app.modules.platform.service import record_audit
+
+            factory = get_session_factory()
+            async with factory() as session:
+                with system_context("platform-read-audit"):
+                    await record_audit(
+                        session, actor_id=actor, actor_email=None,
+                        institution_id=None, action="PLATFORM_READ",
+                        detail={"path": path, "method": request.method},
+                    )
+                    await session.commit()
+        except Exception:
+            pass  # auditing must never break the response
+    return response
+
+
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.CORS_ORIGINS,

@@ -134,13 +134,13 @@ design, so an unconfigured tenant is not silently emptied).
 
 ## 5. Tests
 
-`backend/tests/governance/test_switch_matrix.py` — **41 tests**, covering module,
+`backend/tests/governance/test_switch_matrix.py` — **44 tests**, covering module,
 client, function, capability, persona, plan-flag, plan-resolution parity, quota,
 scope, seat, transfer, break-glass mounting (fees + admissions), person/student/
 phone scope helpers, remaining-gap route mounting, UI contract (every catalog
 module appears in `MODULE_PATHS`) and capability→module mapping totality.
 
-Full backend suite: **762 passed, 34 skipped** (integration tests require
+Full backend suite: **765 passed, 34 skipped** (integration tests require
 `--run-integration` with live Redis/PostgreSQL). `ruff` clean on `main.py`,
 `app/` and `tests/governance/`. `GET /openapi.json` → 200 (a forward-ref in
 `gated_scoped_student` had broken schema generation; `Request` is now imported
@@ -216,6 +216,12 @@ the person's real `/me/context`, leaving `exam:manage` intact.
   role; a token authenticated with exactly the role's permissions; the plaintext
   never appeared in `/me/context` or the token list; after revocation the same
   token returned 401. Browser: `groups-tokens-01.png`.
+
+Production-readiness work is tracked in `docs/operations/PRODUCTION_READINESS.md`:
+MFA gating for platform identities, host allowlisting, platform read auditing,
+system-context background jobs, a frontend unit-test runner and a backup/restore
+drill. The remaining no-go items there are operational (real Firebase/SMTP,
+Postgres RLS cutover, DR rehearsal, monitoring).
 
 ## 6. Fixes since the first audit
 

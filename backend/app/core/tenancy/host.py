@@ -75,6 +75,16 @@ async def _resolve(hostname: str, session: AsyncSession) -> str | None:
     if by_domain:
         return str(by_domain)
 
+    from app.core.config import settings
+
+    suffixes = list(settings.ALLOWED_TENANT_HOST_SUFFIXES)
+    if not suffixes:
+        suffixes = [str(settings.TENANT_BASE_DOMAIN or "intelliattend.app")]
+    suffixes = [s.strip().lower().lstrip(".") for s in suffixes if s]
+    if not any(hostname == s or hostname.endswith(f".{s}") for s in suffixes):
+        logger.warning("Host %r is not an allowed tenant domain", hostname)
+        return None
+
     first_label = hostname.split(".", 1)[0]
     by_slug = (
         await session.execute(

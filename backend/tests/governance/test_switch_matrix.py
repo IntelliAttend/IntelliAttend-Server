@@ -1048,6 +1048,40 @@ def test_groups_and_tokens_routes_are_mounted():
         assert fragment in router
 
 
+def test_production_hardening_flags_exist():
+    base = Path(__file__).resolve().parents[2]
+    config = (base / "app" / "core" / "config.py").read_text(encoding="utf-8")
+    auth = (base / "app" / "core" / "authorization.py").read_text(encoding="utf-8")
+    main_py = (base / "main.py").read_text(encoding="utf-8")
+    assert "PLATFORM_REQUIRE_MFA" in config
+    assert "MFA_REQUIRED" in auth
+    assert "PLATFORM_READ" in main_py
+
+
+async def test_host_resolution_rejects_unregistered_domain(db_session, monkeypatch):
+    from app.core.config import settings
+    from app.core.tenancy.host import tenant_from_host
+    from app.models.institution_domain import InstitutionDomain
+
+    inst = await _institution(db_session, "host-tenant")
+    db_session.add(InstitutionDomain(
+        id="dom-host-test", institution_id=inst,
+        domain="host-tenant.custom.com", is_primary=True, tls_status="issued",
+    ))
+    await db_session.flush()
+    assert await tenant_from_host("host-tenant.custom.com", db_session) == inst
+
+    monkeypatch.setattr(settings, "ALLOWED_TENANT_HOST_SUFFIXES", ["intelliattend.app"])
+    assert await tenant_from_host("host-tenant.evil.com", db_session) is None
+
+
+def test_background_jobs_use_system_context():
+    base = Path(__file__).resolve().parents[2]
+    outbox = (base / "app" / "core" / "outbox_dispatcher.py").read_text(encoding="utf-8")
+    media = (base / "app" / "modules" / "media_push" / "service.py").read_text(encoding="utf-8")
+    assert "system_context" in outbox and "system_context" in media
+
+
 def test_capability_module_map_is_total():
     """Every capability maps to a real module — no orphan capability can be granted."""
     from app.core.tenancy.entitlements import CATALOG

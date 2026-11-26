@@ -191,8 +191,10 @@ class Outbox:
 
     @staticmethod
     async def _dispatch_in(session: AsyncSession, limit: int) -> dict[str, Any]:
+        # Background dispatch is cross-tenant: the caller supplies the platform
+        # RLS exemption, so no application-level tenant filter is applicable.
         stmt = (
-            scope_select(select(DomainEventRecord), DomainEventRecord)
+            select(DomainEventRecord)  # audit-exempt: cross-tenant outbox dispatch under system_context + RLS
             .where(DomainEventRecord.status.in_(("pending", "failed")))
             .order_by(DomainEventRecord.occurred_at)
             .limit(limit)

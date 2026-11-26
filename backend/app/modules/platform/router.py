@@ -1,4 +1,5 @@
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException
+from sqlalchemy import select
 
 from app.core.authorization import AuthContext, authorize
 from app.core.database import get_session_factory
@@ -49,6 +50,30 @@ router.include_router(lifecycle_router)
 
 def _actor(ctx: AuthContext) -> tuple[str, str | None]:
     return ctx.user_id, getattr(ctx, "email", None)
+
+
+@router.post("/api/v1/platform/me/mfa/enroll")
+async def enroll_platform_mfa(ctx: AuthContext = Depends(authorize())):
+    """Record that this platform operator completed second-factor enrolment.
+
+    The second factor itself is verified by the identity provider; this call
+    records the outcome so the platform gate can enforce it.
+    """
+    service.require_super_admin(ctx)
+    from app.models.platform_admin import PlatformAdmin
+
+    factory = get_session_factory()
+    async with factory() as session:
+        row = (
+            await session.execute(
+                select(PlatformAdmin).where(PlatformAdmin.id == ctx.user_id)
+            )
+        ).scalar_one_or_none()
+        if row is None:
+            raise HTTPException(status_code=404, detail={"error_code": "PLATFORM_REQUIRED"})
+        row.mfa_enrolled = True
+        await session.commit()
+    return {"mfa_enrolled": True}
 
 
 @router.get("/api/v1/platform/dashboard")
