@@ -134,13 +134,13 @@ design, so an unconfigured tenant is not silently emptied).
 
 ## 5. Tests
 
-`backend/tests/governance/test_switch_matrix.py` — **33 tests**, covering module,
+`backend/tests/governance/test_switch_matrix.py` — **37 tests**, covering module,
 client, function, capability, persona, plan-flag, plan-resolution parity, quota,
 scope, seat, transfer, break-glass mounting (fees + admissions), person/student/
 phone scope helpers, remaining-gap route mounting, UI contract (every catalog
 module appears in `MODULE_PATHS`) and capability→module mapping totality.
 
-Full backend suite: **754 passed, 34 skipped** (integration tests require
+Full backend suite: **758 passed, 34 skipped** (integration tests require
 `--run-integration` with live Redis/PostgreSQL). `ruff` clean on `main.py`,
 `app/` and `tests/governance/`. `GET /openapi.json` → 200 (a forward-ref in
 `gated_scoped_student` had broken schema generation; `Request` is now imported
@@ -173,6 +173,29 @@ received `livecollege…intelliattend.com`.
 Public URLs are `<slug>.<TENANT_BASE_DOMAIN>`; hostname resolution already reads
 registered domains first and the slug second, so changing the base domain does
 not break existing tenants.
+
+## 5c. Super-admin-defined roles (Phase 3)
+
+Roles are now Cloudflare-style policies: permission group + scope + actor.
+
+- `institution_roles` + `institution_role_permissions` are the permission group;
+  `user_roles(scope_type, scope_id)` is the scoped assignment; a person may hold
+  any number of them. `use_static_floor=false` makes a role grant **exactly**
+  what was defined, with no inheritance from the hardcoded map.
+- `infrastructure_admin` was renamed to `institution_admin` (migration 0081).
+- Runtime resolves scope class and UI axis from the role definition;
+  `/me/context` exposes `role_definition` and `role_axis`, and the client uses
+  the server axis before any legacy fallback.
+- Only the platform operator can define or assign roles; every change is
+  audited and unassigning stamps `permission_revoked_at` (current tokens die).
+
+Live evidence: permission catalog and role catalog returned; a custom
+`exam_steward` role with `use_static_floor=false` granted only `exam:view` and
+`exam:manage`, with axis `academic` and department scope; the person's
+`/me/context` returned that same axis; a tenant admin was refused role creation
+(403); unassign revoked tokens and the role was deleted. Browser: the Roles &
+Authority designer rendered and created a role through the UI
+(`roles-01-designer.png`, `roles-02-created.png`).
 
 ## 6. Fixes since the first audit
 
