@@ -77,6 +77,11 @@ class Settings(BaseSettings):
     # CORS
     CORS_ORIGINS: list[str] = ["http://localhost:5173", "http://localhost:3000"]
 
+    # Tenant addressing. A new institution gets <slug>.<TENANT_BASE_DOMAIN>.
+    # Hostname resolution itself is generic (host.py), so changing the base
+    # domain never breaks existing registered domains.
+    TENANT_BASE_DOMAIN: str = "intelliattend.app"
+
     # OTP & Registration
     OTP_LENGTH: int = 6
     OTP_EXPIRY_SECONDS: int = 300

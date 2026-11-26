@@ -2,6 +2,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 
 from app.core.authorization import AuthContext, authorize
 from app.core.database import get_session_factory
+from app.core.rbac.permissions import Permission
 from app.core.tenancy.context import get_required_tenant
 from app.core.tenancy.quotas import gated_quota
 from app.core.tenancy.scoped import scoped_resources
@@ -53,12 +54,26 @@ async def get_faculty(
 
 @router.post("", status_code=status.HTTP_201_CREATED)
 async def create_faculty(
+    request: Request,
     body: schemas.CreateFacultyRequest,
-    ctx: AuthContext = Depends(authorize()),
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.FACULTY_CREATE])),
     _quota: AuthContext = Depends(gated_quota("staff_seats")),
 ):
+    from app.core.tenancy.context import get_required_tenant
+    from app.core.tenancy.scoped import assert_department_in_scope
+
+    payload = body.model_dump(exclude_none=True)
+    factory = get_session_factory()
+    async with factory() as session:
+        await assert_department_in_scope(
+            session, request, ctx, payload.get("department_id")
+        )
+    tctx = get_required_tenant()
     try:
-        result = await FacultyService.create_faculty(body.model_dump(exclude_none=True))
+        result = await FacultyService.create_faculty(
+            payload, actor_id=ctx.user_id,
+            institution_id=tctx.tenant_id if tctx else "",
+        )
         return result
     except ValueError as e:
         if str(e) == "EMAIL_EXISTS":

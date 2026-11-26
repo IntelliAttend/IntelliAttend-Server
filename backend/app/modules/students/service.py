@@ -193,8 +193,19 @@ class StudentService:
             }
 
     @staticmethod
-    async def create_student(data: dict) -> dict:
+    async def create_student(
+        data: dict, *, actor_id: str = "", institution_id: str = ""
+    ) -> dict:
+        """Create a student with one-time credentials, tenant-scoped by design."""
+        import secrets
+        import string
+
+        from firebase_admin import auth as firebase_auth
+
+        from app.services.admin.board_admin_service import BoardAdminService
+
         factory = get_session_factory()
+        fb_uid: str | None = None
         async with factory() as session:
             from app.core.identity import student_identity
 
@@ -202,59 +213,96 @@ class StudentService:
             # The identity is derived from the tenant, never from a literal
             # school domain, so two schools can both have a "26-001".
             user_id, email_domain = await student_identity(session, roll)
+            email = user_id
 
-            # Check if user exists
             existing_user = guard_fetch_or_none(await session.get(User, user_id))
             if existing_user:
                 raise ValueError("STUDENT_EXISTS")
 
-            user = User(
-                id=user_id,
-                email=data.get("email") or user_id,
-                role="student",
-                name=data["name"],
-                phone=data.get("phone"),
-                auth_status="pending",
-                first_login_completed=False,
-                is_test_account=False,
-                is_active=True,
-            )
-            session.add(user)
+            alphabet = string.ascii_letters + string.digits
+            temp_password = "".join(secrets.choice(alphabet) for _ in range(12))
+            try:
+                fb_user = firebase_auth.create_user(
+                    email=email, password=temp_password, display_name=data["name"],
+                )
+                fb_uid = fb_user.uid
+            except firebase_auth.EmailAlreadyExistsError as exc:
+                # Never adopt a Firebase identity that may belong elsewhere.
+                raise ValueError("STUDENT_EXISTS") from exc
+            except Exception as exc:
+                raise ValueError(f"FIREBASE_CREATION_FAILED: {exc}") from exc
+            if not BoardAdminService._verify_firebase_credentials(email, temp_password):
+                firebase_auth.delete_user(fb_uid)
+                fb_uid = None
+                raise ValueError("CREDENTIAL_VERIFICATION_FAILED")
 
-            from app.core.tenancy.repository import stamp_if_context
+            try:
+                user = User(
+                    id=user_id,
+                    email=email,
+                    role="student",
+                    firebase_uid=fb_uid,
+                    name=data["name"],
+                    phone=data.get("phone"),
+                    auth_status="pending",
+                    first_login_completed=False,
+                    is_test_account=False,
+                    is_active=True,
+                )
+                session.add(user)
 
-            sp = StudentProfile(
-                user_id=user_id,
-                roll_number=roll,
-                department_id=data.get("department_id"),
-                section_id=data.get("section_id"),
-                year=data.get("year"),
-                enrollment_year=data.get("enrollment_year"),
-                dob=data.get("dob"),
-                gender=data.get("gender"),
-                personal_email=data.get("personal_email"),
-                father_name=data.get("father_name"),
-                father_phone=data.get("father_phone"),
-                permanent_address=data.get("permanent_address"),
-                admission_type=data.get("admission_type"),
-                entrance_rank=data.get("entrance_rank"),
-                ssc_school=data.get("ssc_school"),
-                ssc_score=data.get("ssc_score"),
-                ssc_passout_year=data.get("ssc_passout_year"),
-                inter_college=data.get("inter_college"),
-                inter_score=data.get("inter_score"),
-                inter_passout_year=data.get("inter_passout_year"),
-                diploma_college=data.get("diploma_college"),
-                diploma_score=data.get("diploma_score"),
-                diploma_passout_year=data.get("diploma_passout_year"),
-                btech_cgpa=data.get("btech_cgpa"),
-                backlogs_count=data.get("backlogs_count"),
-            )
-            stamp_if_context(sp)
-            session.add(sp)
-            await session.commit()
-            logger.info("Created student %s (%s)", user_id, roll)
-            return {"id": user_id, "roll_number": roll, "name": user.name}
+                from app.core.tenancy.audit import record_tenant_audit
+                from app.core.tenancy.repository import stamp_if_context
+
+                await record_tenant_audit(
+                    session, institution_id=institution_id or "", actor_id=actor_id,
+                    action="STUDENT_CREATED", target_id=user_id,
+                    detail={"email": email, "roll_number": roll},
+                )
+
+                sp = StudentProfile(
+                    user_id=user_id,
+                    roll_number=roll,
+                    department_id=data.get("department_id"),
+                    section_id=data.get("section_id"),
+                    year=data.get("year"),
+                    enrollment_year=data.get("enrollment_year"),
+                    dob=data.get("dob"),
+                    gender=data.get("gender"),
+                    personal_email=data.get("personal_email"),
+                    father_name=data.get("father_name"),
+                    father_phone=data.get("father_phone"),
+                    permanent_address=data.get("permanent_address"),
+                    admission_type=data.get("admission_type"),
+                    entrance_rank=data.get("entrance_rank"),
+                    ssc_school=data.get("ssc_school"),
+                    ssc_score=data.get("ssc_score"),
+                    ssc_passout_year=data.get("ssc_passout_year"),
+                    inter_college=data.get("inter_college"),
+                    inter_score=data.get("inter_score"),
+                    inter_passout_year=data.get("inter_passout_year"),
+                    diploma_college=data.get("diploma_college"),
+                    diploma_score=data.get("diploma_score"),
+                    diploma_passout_year=data.get("diploma_passout_year"),
+                    btech_cgpa=data.get("btech_cgpa"),
+                    backlogs_count=data.get("backlogs_count"),
+                )
+                stamp_if_context(sp)
+                session.add(sp)
+                await session.commit()
+            except Exception:
+                if fb_uid:
+                    try:
+                        firebase_auth.delete_user(fb_uid)
+                    except Exception:
+                        logger.exception("could not roll back Firebase user %s", fb_uid)
+                raise
+
+        logger.info("Created student %s (%s)", user_id, roll)
+        return {
+            "id": user_id, "roll_number": roll, "name": data["name"],
+            "email": email, "temporary_password": temp_password,
+        }
 
     @staticmethod
     async def update_student(student_id: str, data: dict) -> None:

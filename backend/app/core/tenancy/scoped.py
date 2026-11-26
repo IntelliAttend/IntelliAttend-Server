@@ -425,6 +425,43 @@ def gated_scoped_student():
     return _guard
 
 
+async def assert_department_in_scope(
+    session: AsyncSession, request: Any, ctx: Any, department_id: str | None
+) -> None:
+    """Deny creating a person in a department outside the active org node."""
+    resource_ids = await request_scope(session, request, ctx)
+    if resource_ids is None or not department_id:
+        return
+    if department_id not in resource_ids:
+        raise HTTPException(
+            status_code=403,
+            detail={"error_code": "SCOPED_RESOURCE_DENIED", "department_id": department_id},
+        )
+
+
+async def assert_section_in_scope(
+    session: AsyncSession, request: Any, ctx: Any, section_id: str | None
+) -> None:
+    """Deny creating a student in a section outside the active org node."""
+    resource_ids = await request_scope(session, request, ctx)
+    if resource_ids is None or not section_id:
+        return
+    from app.models.department import Program, Section
+
+    row = (
+        await session.execute(
+            select(Program.department_id)
+            .join(Section, Section.program_id == Program.id)
+            .where(Section.id == section_id)
+        )
+    ).scalar_one_or_none()
+    if row is not None and str(row) not in resource_ids:
+        raise HTTPException(
+            status_code=403,
+            detail={"error_code": "SCOPED_RESOURCE_DENIED", "section_id": section_id},
+        )
+
+
 def scope_column(query: Any, column: Any, resource_ids: set[str], unrestricted: bool = False) -> Any:
     """Filter a query to visible resources. No configured links = no filter."""
     if unrestricted or not resource_ids:

@@ -27,9 +27,11 @@ from app.core.tenancy.features import effective_surfaces, function_enabled, tena
 from app.core.tenancy.scoped import effective_capabilities, scoped_can, unit_chain
 
 # Models must be registered before the in-memory schema fixture runs.
+from app.models.institution import Institution  # noqa: E402
 from app.models.institution_client import InstitutionClient  # noqa: E402
 from app.models.institution_function_override import InstitutionFunctionOverride  # noqa: E402
 from app.models.institution_module import InstitutionModule  # noqa: E402
+from app.models.institution_setting import InstitutionSetting  # noqa: E402
 from app.models.module_seat import ModuleSeat  # noqa: E402
 from app.models.org_structure import OrgAssignment  # noqa: E402
 from app.models.role_capability import RoleCapability  # noqa: E402
@@ -61,7 +63,6 @@ def _same_session_factory(session):
 
 
 async def _institution(session, slug: str) -> str:
-    from app.models.institution import Institution
 
     session.add(Institution(id=slug, slug=slug, name=f"Test {slug}", timezone="UTC", status="active"))
     await session.flush()
@@ -778,6 +779,95 @@ def test_setup_routes_are_mounted():
         "/api/v1/platform/setup/publish", "/api/v1/platform/setup/operators",
     ):
         assert path in router
+
+
+def test_tenant_hostname_is_configurable(monkeypatch):
+    """The public URL is <college>.<our-domain>, not a hardcoded literal."""
+    from app.core.config import settings
+    from app.core.tenancy.host import tenant_hostname
+
+    monkeypatch.setattr(settings, "TENANT_BASE_DOMAIN", "ourname.com")
+    assert tenant_hostname("mrcet") == "mrcet.ourname.com"
+
+
+async def test_faculty_creation_is_tenant_scoped_and_audited(db_session, monkeypatch):
+    """Faculty ids are tenant-derived and every creation is audited."""
+    from types import SimpleNamespace
+
+    from app.core.tenancy.context import tenant_scope
+    from app.models.tenant_audit import TenantAuditEvent
+    from app.modules.faculties import service as faculty_service
+    from app.services.admin.board_admin_service import BoardAdminService
+
+    inst = await _institution(db_session, "faculty-audit")
+
+    async def _no_setting(*args, **kwargs):
+        return ""
+
+    import app.core.settings as settings_module
+
+    monkeypatch.setattr(settings_module, "get_setting", _no_setting)
+    monkeypatch.setattr(
+        faculty_service, "get_session_factory", _same_session_factory(db_session)
+    )
+    monkeypatch.setattr(
+        faculty_service.firebase_auth, "create_user",
+        lambda **kwargs: SimpleNamespace(uid="fb-faculty"),
+    )
+    monkeypatch.setattr(
+        BoardAdminService, "_verify_firebase_credentials",
+        staticmethod(lambda email, password: True),
+    )
+    with tenant_scope(inst, role="admin", status="active"):
+        out = await faculty_service.FacultyService.create_faculty(
+            {"email": "faculty@example.com", "name": "Faculty", "employee_id": "EMP1"},
+            actor_id="admin", institution_id=inst,
+        )
+    assert "@" in out["id"] and "temporary_password" in out
+    audit = (
+        await db_session.execute(
+            select(TenantAuditEvent).where(
+                TenantAuditEvent.institution_id == inst,
+                TenantAuditEvent.action == "FACULTY_CREATED",
+            )
+        )
+    ).scalar_one_or_none()
+    assert audit is not None
+    assert "temporary_password" not in str(audit.detail)
+
+
+async def test_scope_guard_denies_out_of_scope_department(db_session):
+    """An admin bound to a node cannot create people outside its subtree."""
+    from types import SimpleNamespace
+
+    import pytest
+    from fastapi import HTTPException
+
+    from app.core.tenancy.context import tenant_scope
+    from app.core.tenancy.scoped import assert_department_in_scope
+
+    inst = await _institution(db_session, "scope-create")
+    unit = await _unit(db_session, inst, "branch")
+
+    class Request:
+        headers = {"x-org-unit": unit}
+
+    with tenant_scope(inst, role="admin", status="active"):
+        with pytest.raises(HTTPException) as exc:
+            await assert_department_in_scope(
+                db_session, Request(), SimpleNamespace(user_id="admin", role="admin"), "dept-outside"
+            )
+        assert exc.value.status_code == 403
+
+
+def test_people_routes_require_permissions_and_quota():
+    base = Path(__file__).resolve().parents[2] / "app" / "modules"
+    faculty = (base / "faculties" / "router.py").read_text(encoding="utf-8")
+    students = (base / "students" / "router.py").read_text(encoding="utf-8")
+    assert "Permission.FACULTY_CREATE" in faculty
+    assert 'gated_quota("staff_seats")' in faculty
+    assert "Permission.STUDENT_CREATE" in students
+    assert 'gated_quota("student_records")' in students
 
 
 def test_capability_module_map_is_total():

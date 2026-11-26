@@ -94,4 +94,12 @@ async def tenant_from_request(request) -> str | None:
     return await tenant_from_host(host)
 
 
-__all__ = ["tenant_from_host", "tenant_from_request"]
+def tenant_hostname(slug: str) -> str:
+    """The default public hostname for a tenant: `<slug>.<base domain>`."""
+    from app.core.config import settings
+
+    base = str(settings.TENANT_BASE_DOMAIN or "intelliattend.app").strip().strip(".")
+    return f"{slug.strip().lower()}.{base}"
+
+
+__all__ = ["tenant_from_host", "tenant_from_request", "tenant_hostname"]

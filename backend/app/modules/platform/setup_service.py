@@ -398,7 +398,9 @@ async def provision_operator(
     if inst is None:
         raise HTTPException(status_code=404, detail={"error_code": "NOT_FOUND"})
 
-    domain = getattr(settings, "STAFF_EMAIL_DOMAIN", None) or f"{inst.slug}.intelliattend.app"
+    from app.core.tenancy.host import tenant_hostname
+
+    domain = getattr(settings, "STAFF_EMAIL_DOMAIN", None) or tenant_hostname(inst.slug)
     local = email or f"{inst.slug}.{name.strip().lower().replace(' ', '.')}"
     address = email or f"{local}@{domain}"
     from firebase_admin import auth as firebase_auth

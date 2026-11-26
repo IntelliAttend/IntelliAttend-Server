@@ -30,6 +30,7 @@ from app.core.tenancy.entitlements import (
     parse_plan,
     validate_activation,
 )
+from app.core.tenancy.host import tenant_hostname
 from app.models.board_heartbeat import BoardHeartbeat
 from app.models.board_profile import BoardProfile
 from app.models.institution import Institution
@@ -289,7 +290,7 @@ async def list_institutions(session: Any, q: str = "", status: str = "") -> list
                 "module_count": mod_count,
                 "user_count": user_count,
                 "board_count": board_count,
-                "address": f"{inst.slug}.intelliattend.app",
+                "address": tenant_hostname(inst.slug),
             }
         )
     return out
@@ -304,7 +305,7 @@ async def get_institution(session: Any, institution_id: str) -> dict[str, Any]:
     row = next((r for r in summary if r["id"] == institution_id), None) or {
         "id": inst.id, "slug": inst.slug, "name": inst.name, "timezone": inst.timezone,
         "status": inst.status, "plan_code": None, "module_count": 0, "user_count": 0,
-        "board_count": 0, "address": f"{inst.slug}.intelliattend.app",
+        "board_count": 0, "address": tenant_hostname(inst.slug),
     }
     mods = (await session.execute(select(InstitutionModule).where(InstitutionModule.institution_id == institution_id))).scalars().all()
     domains = (await session.execute(select(InstitutionDomain.domain).where(InstitutionDomain.institution_id == institution_id))).scalars().all()
@@ -420,7 +421,7 @@ async def create_institution(session: Any, *, name: str, slug: str, timezone: st
         InstitutionDomain(
             id=f"dom_{uuid.uuid4().hex[:24]}",
             institution_id=slug,
-            domain=f"{slug}.intelliattend.app",
+            domain=tenant_hostname(slug),
             is_primary=True,
             tls_status="issued",
             verified_at=now,
@@ -464,7 +465,7 @@ async def create_institution(session: Any, *, name: str, slug: str, timezone: st
         "id": slug,
         "slug": slug,
         "name": name,
-        "address": f"{slug}.intelliattend.app",
+        "address": tenant_hostname(slug),
         "state": "provisioning",
         "next_actions": ["begin_configuration", "cancel"],
     }
