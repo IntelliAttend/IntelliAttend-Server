@@ -3,8 +3,30 @@
 Scope: Super Admin → tenant. Rule under test: **anything switched off in the
 control plane must be neither visible nor functional inside the tenant.**
 
-Verification date: 2026-11-25. All evidence below is local (`mrcet`), not production.
+Verification date: 2026-11-25/26. All evidence below is local (`mrcet`), not production.
 No changes were pushed to any remote branch.
+
+## 0. Setup & customization workspace
+
+Institution setup is now a staged flow, not a collection of unrelated toggles:
+
+- `tenant_setup_drafts` (migration 0079) holds a **draft only**. Gates and
+  `/me/context` never read it — runtime truth stays in the authoritative tables.
+- `POST /api/v1/platform/setup/preview` returns the exact `/me/context` payload a
+  chosen persona would get under the draft. Live check: preview modules/surfaces/
+  dashboards matched the live context exactly (13 modules, 8 surfaces, 17 cards),
+  and a published draft left the live context unchanged.
+- `POST /api/v1/platform/setup/publish` writes modules, clients, functions,
+  capability matrix, persona presence and org preset in one transaction, then
+  runs readiness and activates a pre-live tenant when it passes.
+- Operator provisioning is person-centric: one Firebase account can hold several
+  role assignments (principal = examiner + operator). Credentials are generated,
+  self-tested, shown once and audited; reset is issued the same way; revoke
+  disables and invalidates tokens without deleting the account.
+
+UI: `/dashboard/infrastructure/platform/setup` — a 7-step wizard with draft
+resume, a live persona simulator and one-click publish. Screenshots:
+`setup-01-mode.png`, `setup-03-subscription.png`, `setup-04-preview.png`.
 
 ## 1. The control layers
 
@@ -112,13 +134,13 @@ design, so an unconfigured tenant is not silently emptied).
 
 ## 5. Tests
 
-`backend/tests/governance/test_switch_matrix.py` — **20 tests**, covering module,
+`backend/tests/governance/test_switch_matrix.py` — **29 tests**, covering module,
 client, function, capability, persona, plan-flag, plan-resolution parity, quota,
 scope, seat, transfer, break-glass mounting (fees + admissions), person/student/
 phone scope helpers, remaining-gap route mounting, UI contract (every catalog
 module appears in `MODULE_PATHS`) and capability→module mapping totality.
 
-Full backend suite: **741 passed, 34 skipped** (integration tests require
+Full backend suite: **750 passed, 34 skipped** (integration tests require
 `--run-integration` with live Redis/PostgreSQL). `ruff` clean on `main.py`,
 `app/` and `tests/governance/`. `GET /openapi.json` → 200 (a forward-ref in
 `gated_scoped_student` had broken schema generation; `Request` is now imported
@@ -128,6 +150,11 @@ Frontend: `npx tsc -b` clean, `npm run lint` 0 errors (pre-existing warnings onl
 `npm run build` clean.
 
 ## 6. Fixes since the first audit
+
+- Foundation repaired before the wizard: capability template registry + single
+  resolver; support close keeps its tenant so the exit gate releases; platform
+  identity now sets `app.current_platform` for RLS; CORS allows both scope
+  headers; migration 0078 extends tenant RLS to the customization tables.
 
 - Messaging DND/campaign reads now resolve recipient users and phones from the
   active org node. Live: both endpoints 200 unscoped and 200 with a CS node header.
