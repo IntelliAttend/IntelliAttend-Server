@@ -1,4 +1,4 @@
-"""Daily attendance, approved-leave eligibility and guest bed invariants."""
+"""Guest bed rules: approved leave from the Leaves module, never attendance."""
 
 from datetime import UTC, datetime
 
@@ -9,17 +9,16 @@ from app.models import (
     Base,
     Hostel,
     HostelAllocation,
-    HostelAttendance,
     HostelBedAllocationHistory,
     HostelBedTemporaryAvailability,
     HostelBlock,
     HostelFloor,
     HostelGuestAllocation,
     HostelGuestRecord,
-    HostelLeaveRecord,
     HostelRoom,
     HostelSeat,
     Institution,
+    LeaveRequest,
     RoomCategory,
     User,
 )
@@ -34,9 +33,9 @@ _END = datetime(2026, 11, 28, 9, 0, tzinfo=UTC)
 async def operations_db(monkeypatch):
     engine = create_async_engine("sqlite+aiosqlite:///:memory:")
     tables = [
-        Institution.__table__, User.__table__, Hostel.__table__, HostelBlock.__table__,
-        HostelFloor.__table__, RoomCategory.__table__, HostelRoom.__table__, HostelSeat.__table__,
-        HostelAllocation.__table__, HostelAttendance.__table__, HostelLeaveRecord.__table__,
+        Institution.__table__, User.__table__, LeaveRequest.__table__, Hostel.__table__,
+        HostelBlock.__table__, HostelFloor.__table__, RoomCategory.__table__,
+        HostelRoom.__table__, HostelSeat.__table__, HostelAllocation.__table__,
         HostelGuestRecord.__table__, HostelBedTemporaryAvailability.__table__,
         HostelGuestAllocation.__table__, HostelBedAllocationHistory.__table__,
     ]
@@ -56,15 +55,16 @@ async def operations_db(monkeypatch):
                 HostelBlock(id="b1", institution_id=_TENANT, hostel_id="h1", name="Block A", code="A"),
                 HostelFloor(id="f1", institution_id=_TENANT, hostel_id="h1", block_id="b1", floor_number=1),
                 RoomCategory(id="c1", institution_id=_TENANT, hostel_id="h1", name="Double", code="DBL"),
-                HostelRoom(id="r1", institution_id=_TENANT, hostel_id="h1", block_id="b1", floor_id="f1", category_id="c1", room_number="101", capacity=2),
+                HostelRoom(id="r1", institution_id=_TENANT, hostel_id="h1", block_id="b1", floor_id="f1", category_id="c1", room_number="101", capacity=3),
                 HostelSeat(id="s1", institution_id=_TENANT, hostel_id="h1", room_id="r1", seat_code="S1", seat_number=1),
                 HostelSeat(id="s2", institution_id=_TENANT, hostel_id="h1", room_id="r1", seat_code="S2", seat_number=2),
                 HostelSeat(id="s3", institution_id=_TENANT, hostel_id="h1", room_id="r1", seat_code="S3", seat_number=3),
                 HostelAllocation(id="a1", institution_id=_TENANT, hostel_id="h1", seat_id="s1", student_id="student-on-leave"),
                 HostelAllocation(id="a2", institution_id=_TENANT, hostel_id="h1", seat_id="s2", student_id="student-present"),
-                HostelLeaveRecord(
-                    id="leave1", institution_id=_TENANT, hostel_id="h1", student_id="student-on-leave",
-                    leave_type="HOME", valid_from=_START, valid_until=_END, status="APPROVED",
+                LeaveRequest(
+                    id="leave1", institution_id=_TENANT, faculty_id="student-on-leave",
+                    applicant_type="student", leave_type="CL", from_date=_START.date(),
+                    to_date=_END.date(), days=3, reason="Home", status="approved",
                 ),
                 HostelGuestRecord(
                     id="g1", institution_id=_TENANT, hostel_id="h1", full_name="Guest One",
@@ -84,7 +84,7 @@ async def test_absence_alone_does_not_free_bed(operations_db) -> None:
     by_seat = {row["seat_id"]: row for row in seats}
 
     assert by_seat["s1"]["source"] == "APPROVED_LEAVE"
-    assert "s2" not in by_seat  # present student, no leave
+    assert "s2" not in by_seat  # present student, no approved leave
     assert by_seat["s3"]["source"] == "VACANT"
 
 
@@ -161,18 +161,3 @@ async def test_guest_allocation_lifecycle_and_overlap(operations_db) -> None:
         permanent = await session.get(HostelAllocation, "a1")
     assert temp.status == "RELEASED"
     assert permanent.status == "ACTIVE"  # permanent assignment untouched
-
-
-async def test_attendance_dashboard_counts(operations_db) -> None:
-    await HostelOperationsService.upsert_attendance(
-        _TENANT, "h1", "warden-1", _START.date(),
-        [
-            {"student_id": "student-on-leave", "status": "ON_LEAVE"},
-            {"student_id": "student-present", "status": "PRESENT"},
-        ],
-    )
-    dashboard = await HostelOperationsService.attendance_dashboard(_TENANT, "h1", "h1", _START.date())
-    assert dashboard["total_students"] == 2
-    assert dashboard["present"] == 1
-    assert dashboard["on_leave"] == 1
-    assert dashboard["not_marked"] == 0

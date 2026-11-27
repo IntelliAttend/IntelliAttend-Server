@@ -6,13 +6,12 @@ both the tenant and the warden scope.
 """
 
 import uuid
-from datetime import UTC, date, datetime
+from datetime import UTC, datetime
 from decimal import Decimal
 
 from sqlalchemy import (
     Boolean,
     CheckConstraint,
-    Date,
     DateTime,
     ForeignKey,
     Index,
@@ -505,91 +504,6 @@ class HostelPlanPurchaseItem(Base):
     )
 
 
-class HostelAttendance(Base):
-    __tablename__ = "hostel_attendance"
-
-    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_new_id)
-    institution_id: Mapped[str] = mapped_column(
-        String(20), ForeignKey("institutions.id", ondelete="CASCADE"), nullable=False, index=True
-    )
-    hostel_id: Mapped[str] = mapped_column(
-        String(36), ForeignKey("hostels.id", ondelete="CASCADE"), nullable=False, index=True
-    )
-    student_id: Mapped[str] = mapped_column(
-        String(128), ForeignKey("users.id", ondelete="RESTRICT"), nullable=False
-    )
-    seat_id: Mapped[str | None] = mapped_column(
-        String(36), ForeignKey("hostel_seats.id", ondelete="SET NULL"), nullable=True
-    )
-    room_id: Mapped[str | None] = mapped_column(
-        String(36), ForeignKey("hostel_rooms.id", ondelete="SET NULL"), nullable=True
-    )
-    room_number: Mapped[str | None] = mapped_column(String(30), nullable=True)
-    seat_code: Mapped[str | None] = mapped_column(String(30), nullable=True)
-    attendance_date: Mapped[date] = mapped_column(Date, nullable=False, index=True)
-    status: Mapped[str] = mapped_column(String(30), nullable=False, default="NOT_MARKED")
-    check_in_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
-    check_out_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
-    expected_return_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
-    remarks: Mapped[str | None] = mapped_column(Text, nullable=True)
-    marked_by: Mapped[str | None] = mapped_column(
-        String(128), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
-    )
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=_utcnow)
-    updated_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), nullable=False, default=_utcnow, onupdate=_utcnow
-    )
-
-    __table_args__ = (
-        UniqueConstraint(
-            "institution_id", "hostel_id", "student_id", "attendance_date",
-            name="uq_hostel_attendance_scope_student_date",
-        ),
-        CheckConstraint(
-            "status IN ('PRESENT','ABSENT','ON_LEAVE','OUTSIDE_HOSTEL','NOT_MARKED')",
-            name="ck_hostel_attendance_status",
-        ),
-    )
-
-
-class HostelLeaveRecord(Base):
-    __tablename__ = "hostel_leave_records"
-
-    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_new_id)
-    institution_id: Mapped[str] = mapped_column(
-        String(20), ForeignKey("institutions.id", ondelete="CASCADE"), nullable=False, index=True
-    )
-    hostel_id: Mapped[str] = mapped_column(
-        String(36), ForeignKey("hostels.id", ondelete="CASCADE"), nullable=False, index=True
-    )
-    student_id: Mapped[str] = mapped_column(
-        String(128), ForeignKey("users.id", ondelete="RESTRICT"), nullable=False
-    )
-    leave_type: Mapped[str] = mapped_column(String(40), nullable=False, default="OTHER")
-    reason: Mapped[str | None] = mapped_column(Text, nullable=True)
-    valid_from: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
-    valid_until: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
-    status: Mapped[str] = mapped_column(String(20), nullable=False, default="PENDING")
-    created_by: Mapped[str | None] = mapped_column(
-        String(128), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
-    )
-    approved_by: Mapped[str | None] = mapped_column(
-        String(128), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
-    )
-    approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=_utcnow)
-    updated_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), nullable=False, default=_utcnow, onupdate=_utcnow
-    )
-
-    __table_args__ = (
-        CheckConstraint("valid_until > valid_from", name="ck_hostel_leave_range"),
-        CheckConstraint(
-            "status IN ('PENDING','APPROVED','REJECTED','CANCELLED')", name="ck_hostel_leave_status"
-        ),
-    )
-
-
 class HostelGuestRecord(Base):
     __tablename__ = "hostel_guest_records"
 
@@ -642,7 +556,7 @@ class HostelBedTemporaryAvailability(Base):
         String(128), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
     )
     leave_record_id: Mapped[str | None] = mapped_column(
-        String(36), ForeignKey("hostel_leave_records.id", ondelete="SET NULL"), nullable=True
+        String(36), ForeignKey("leave_requests.id", ondelete="SET NULL"), nullable=True
     )
     valid_from: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     valid_until: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)

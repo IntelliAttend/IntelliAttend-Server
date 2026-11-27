@@ -63,8 +63,6 @@ class Capability(StrEnum):
     HOSTEL_PLAN_MANAGE = "hostel.plan.manage"
     HOSTEL_PLAN_PURCHASE = "hostel.plan.purchase"
     HOSTEL_PLAN_REPORT_VIEW = "hostel.plan.report.view"
-    HOSTEL_ATTENDANCE_VIEW = "hostel.attendance.view"
-    HOSTEL_ATTENDANCE_MARK = "hostel.attendance.mark"
     HOSTEL_GUEST_MANAGE = "hostel.guest.manage"
     HOSTEL_BED_AVAILABILITY_VIEW = "hostel.bed.view"
     HOSTEL_BED_AVAILABILITY_APPROVE = "hostel.bed.approve"
@@ -118,8 +116,6 @@ CAPABILITY_MODULE: dict[Capability, str] = {
     Capability.HOSTEL_PLAN_MANAGE: "hostel_seats",
     Capability.HOSTEL_PLAN_PURCHASE: "hostel_seats",
     Capability.HOSTEL_PLAN_REPORT_VIEW: "hostel_seats",
-    Capability.HOSTEL_ATTENDANCE_VIEW: "hostel_seats",
-    Capability.HOSTEL_ATTENDANCE_MARK: "hostel_seats",
     Capability.HOSTEL_GUEST_MANAGE: "hostel_seats",
     Capability.HOSTEL_BED_AVAILABILITY_VIEW: "hostel_seats",
     Capability.HOSTEL_BED_AVAILABILITY_APPROVE: "hostel_seats",
@@ -199,12 +195,13 @@ _HOSTEL_PLAN_CAPABILITIES = frozenset(
         Capability.HOSTEL_PLAN_REPORT_VIEW,
     }
 )
-# Wardens record attendance and run guest check-in/check-out. Temporary bed
-# approval is reserved for the hostel administrator persona.
+# Wardens record attendance through the canonical Attendance Engine and run
+# guest check-in/check-out. Temporary bed approval is reserved for the hostel
+# administrator persona.
 _HOSTEL_WARDEN_OPERATIONS = frozenset(
     {
-        Capability.HOSTEL_ATTENDANCE_VIEW,
-        Capability.HOSTEL_ATTENDANCE_MARK,
+        Capability.ATTENDANCE_VIEW,
+        Capability.ATTENDANCE_MARK,
         Capability.HOSTEL_GUEST_MANAGE,
         Capability.HOSTEL_BED_AVAILABILITY_VIEW,
     }

@@ -55,7 +55,7 @@ def test_capabilities_are_module_masked_and_fail_closed() -> None:
     assert Capability.HOSTEL_ALLOCATE in warden
     assert Capability.HOSTEL_PLAN_MANAGE in warden
     assert Capability.HOSTEL_PLAN_PURCHASE in warden
-    assert Capability.HOSTEL_ATTENDANCE_MARK in warden
+    assert Capability.ATTENDANCE_MARK in warden
     assert Capability.HOSTEL_GUEST_MANAGE in warden
     assert Capability.HOSTEL_BED_AVAILABILITY_APPROVE not in warden
     assert Capability.KITCHEN_VIEW not in warden

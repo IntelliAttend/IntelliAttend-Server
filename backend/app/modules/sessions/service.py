@@ -1,5 +1,7 @@
+import json
 import logging
 from datetime import UTC, datetime, timedelta
+from typing import Any
 
 from fastapi import HTTPException
 from sqlalchemy import func, select
@@ -9,7 +11,7 @@ from app.core.authorization import AuthContext
 from app.core.config import settings
 from app.core.constants import UserRole
 from app.core.database import get_session_factory
-from app.models.attendance_session import AttendanceRecord, AttendanceSession
+from app.models.attendance_session import AttendanceAudit, AttendanceRecord, AttendanceSession
 from app.models.department import Course, Room, Section
 from app.models.enrollment import TimetableSlot
 from app.models.faculty_profile import FacultyProfile
@@ -287,6 +289,156 @@ class SessionService:
             }
 
     @staticmethod
+    async def _apply_attendance_updates(
+        db: Any,
+        session_id: str,
+        attendance: list[dict],
+        actor_id: str,
+        device_prefix: str,
+        *,
+        allowed_student_ids: set[str] | None = None,
+        actor_persona: str | None = None,
+    ) -> int:
+        """Shared upsert + audit writer for academic and hostel attendance."""
+        allowed_statuses = {"present", "absent"}
+        now = datetime.now(UTC)
+        student_ids: list[str] = []
+        for item in attendance:
+            student_id = (item.get("student_id") or "").strip()
+            status = (item.get("status") or "").lower()
+            if not student_id or status not in allowed_statuses:
+                raise HTTPException(status_code=400, detail=f"Invalid attendance entry: {item}")
+            if allowed_student_ids is not None and student_id not in allowed_student_ids:
+                raise HTTPException(status_code=400, detail="Student is not in the session roster")
+            student_ids.append(student_id)
+
+        before_stmt = select(
+            AttendanceRecord.id, AttendanceRecord.student_id, AttendanceRecord.status
+        ).where(
+            AttendanceRecord.session_id == session_id,
+            AttendanceRecord.student_id.in_(student_ids),
+        )
+        before_rows = (await db.execute(before_stmt)).all()
+        before = {row.student_id: (row.id, row.status) for row in before_rows}
+
+        # Upsert each record idempotently (unique on session_id+student_id).
+        # PostgreSQL uses the canonical ON CONFLICT statement; SQLite (tests)
+        # needs an explicit id because it has no sequence-backed default here.
+        use_pg = db.get_bind().dialect.name != "sqlite"
+        next_sqlite_id = 1
+        if not use_pg:
+            next_sqlite_id = (
+                await db.execute(select(func.max(AttendanceRecord.id)))
+            ).scalar_one() or 0
+            next_sqlite_id += 1
+        for item in attendance:
+            student_id = (item.get("student_id") or "").strip()
+            status = (item.get("status") or "").lower()
+            if not use_pg:
+                existing_id = before.get(student_id, (None, None))[0]
+                if existing_id is not None:
+                    row = await db.get(AttendanceRecord, existing_id)
+                    if row is not None:
+                        row.status = status
+                        row.confidence_score = 1.0
+                        row.device_id = f"{device_prefix}_{actor_id}"
+                        row.scanned_at = now
+                        continue
+                db.add(
+                    AttendanceRecord(
+                        id=next_sqlite_id,
+                        session_id=session_id,
+                        student_id=student_id,
+                        status=status,
+                        confidence_score=1.0,
+                        device_id=f"{device_prefix}_{actor_id}",
+                        scanned_at=now,
+                        created_at=now,
+                    )
+                )
+                next_sqlite_id += 1
+                continue
+            stmt = (
+                pg_insert(AttendanceRecord)
+                .values(
+                    session_id=session_id,
+                    student_id=student_id,
+                    status=status,
+                    confidence_score=1.0,
+                    device_id=f"{device_prefix}_{actor_id}",
+                    scanned_at=now,
+                )
+                .on_conflict_do_update(
+                    index_elements=["session_id", "student_id"],
+                    set_={
+                        "status": status,
+                        "confidence_score": 1.0,
+                        "device_id": f"{device_prefix}_{actor_id}",
+                        "scanned_at": now,
+                    },
+                )
+            )
+            await db.execute(stmt)
+
+        after_stmt = select(
+            AttendanceRecord.id, AttendanceRecord.student_id, AttendanceRecord.status
+        ).where(
+            AttendanceRecord.session_id == session_id,
+            AttendanceRecord.student_id.in_(student_ids),
+        )
+        after_rows = (await db.execute(after_stmt)).all()
+        after = {row.student_id: (row.id, row.status) for row in after_rows}
+
+        next_audit_id = 1
+        if not use_pg:
+            next_audit_id = (
+                await db.execute(select(func.max(AttendanceAudit.id)))
+            ).scalar_one() or 0
+            next_audit_id += 1
+
+        for student_id, (record_id, status) in after.items():
+            previous = before.get(student_id)
+            if previous is None:
+                event_type = "marked"
+                from_status = None
+            elif previous[1] != status:
+                event_type = "modified"
+                from_status = previous[1]
+            else:
+                continue
+            db.add(
+                AttendanceAudit(
+                    id=None if use_pg else next_audit_id,
+                    attendance_record_id=record_id,
+                    event_type=event_type,
+                    is_offline=False,
+                    device_fingerprint=f"{device_prefix}_{actor_id}",
+                    details=json.dumps(
+                        {
+                            "session_id": session_id,
+                            "student_id": student_id,
+                            "from_status": from_status,
+                            "to_status": status,
+                            "actor_id": actor_id,
+                            "actor_persona": actor_persona,
+                        }
+                    ),
+                )
+            )
+            if not use_pg:
+                next_audit_id += 1
+        return len(attendance)
+
+    @staticmethod
+    async def _counts_for_session(db: Any, session_id: str) -> dict[str, int]:
+        counts = await db.execute(
+            select(AttendanceRecord.status, func.count())
+            .where(AttendanceRecord.session_id == session_id)
+            .group_by(AttendanceRecord.status)
+        )
+        return dict(counts.all())
+
+    @staticmethod
     async def update_session_attendance(
         session_id: str,
         attendance: list[dict],
@@ -300,15 +452,12 @@ class SessionService:
 
         An edit implies the attendance is final, so `submitted_at` is set if missing.
         """
-        allowed_statuses = {"present", "absent"}
-
         factory = get_session_factory()
         async with factory() as db:
             session = await db.get(AttendanceSession, session_id)
             if not session:
                 raise HTTPException(status_code=404, detail="Session not found")
 
-            # Authorization
             if ctx.role == UserRole.FACULTY:
                 if session.faculty_id != ctx.user_id:
                     raise HTTPException(
@@ -324,53 +473,20 @@ class SessionService:
                 raise HTTPException(status_code=403, detail="Not authorized to modify attendance")
 
             now = datetime.now(UTC)
+            updated = await SessionService._apply_attendance_updates(
+                db,
+                session_id,
+                attendance,
+                ctx.user_id,
+                "ADMIN_EDIT",
+                actor_persona=ctx.role,
+            )
 
-            # Upsert each record idempotently (unique on session_id+student_id)
-            for item in attendance:
-                student_id = (item.get("student_id") or "").strip()
-                status = (item.get("status") or "").lower()
-                if not student_id or status not in allowed_statuses:
-                    raise HTTPException(
-                        status_code=400,
-                        detail=f"Invalid attendance entry: {item}",
-                    )
-                stmt = (
-                    pg_insert(AttendanceRecord)
-                    .values(
-                        session_id=session_id,
-                        student_id=student_id,
-                        status=status,
-                        confidence_score=1.0,
-                        device_id=f"ADMIN_EDIT_{ctx.user_id}",
-                        scanned_at=now,
-                    )
-                    .on_conflict_do_update(
-                        index_elements=["session_id", "student_id"],
-                        set_={
-                            "status": status,
-                            "confidence_score": 1.0,
-                            "device_id": f"ADMIN_EDIT_{ctx.user_id}",
-                            "scanned_at": now,
-                        },
-                    )
-                )
-                await db.execute(stmt)
-
-            # An edit implies final attendance
             if session.submitted_at is None:
                 session.submitted_at = now
-
             await db.commit()
+            count_map = await SessionService._counts_for_session(db, session_id)
 
-            # Recompute present/absent counts for the response
-            counts = await db.execute(
-                select(AttendanceRecord.status, func.count())
-                .where(AttendanceRecord.session_id == session_id)
-                .group_by(AttendanceRecord.status)
-            )
-        count_map = dict(counts.all())
-
-        # Invalidate student attendance caches so percentages refresh
         try:
             from app.services.common.cache_invalidator import invalidate_attendance_students
 
@@ -378,18 +494,19 @@ class SessionService:
         except Exception as e:
             logger.warning("Attendance cache invalidation failed for %s: %s", session_id, e)
 
-        # Broadcast so connected clients (board / faculty app) update in real-time
         try:
             from app.services.system.websocket_manager import manager
 
-            event = {
-                "type": "attendance_updated",
-                "session_id": session_id,
-                "present": count_map.get("present", 0),
-                "absent": count_map.get("absent", 0),
-                "timestamp": datetime.now(UTC).isoformat(),
-            }
-            await manager.broadcast_to_attendance(session_id, event)
+            await manager.broadcast_to_attendance(
+                session_id,
+                {
+                    "type": "attendance_updated",
+                    "session_id": session_id,
+                    "present": count_map.get("present", 0),
+                    "absent": count_map.get("absent", 0),
+                    "timestamp": datetime.now(UTC).isoformat(),
+                },
+            )
         except Exception as e:
             logger.warning("Attendance broadcast failed for %s: %s", session_id, e)
 
@@ -398,11 +515,60 @@ class SessionService:
             session_id,
             ctx.user_id,
             ctx.role,
-            len(attendance),
+            updated,
         )
         return {
             "session_id": session_id,
-            "updated": len(attendance),
+            "updated": updated,
+            "present": count_map.get("present", 0),
+            "absent": count_map.get("absent", 0),
+        }
+
+    @staticmethod
+    async def update_hostel_session_attendance(
+        session_id: str,
+        attendance: list[dict],
+        access: Any,
+        allowed_student_ids: set[str],
+    ) -> dict:
+        """Write hostel attendance through the canonical record writer."""
+        if access.persona not in ("warden", "hostel_admin", "admin", "super_admin"):
+            raise HTTPException(status_code=403, detail="Not authorized to mark hostel attendance")
+
+        factory = get_session_factory()
+        async with factory() as db:
+            session = await db.get(AttendanceSession, session_id)
+            if not session or session.attendance_category != "hostel":
+                raise HTTPException(status_code=404, detail="Hostel session not found")
+            if access.hostel_id and session.hostel_id != access.hostel_id:
+                raise HTTPException(status_code=403, detail="Hostel scope denied")
+
+            now = datetime.now(UTC)
+            updated = await SessionService._apply_attendance_updates(
+                db,
+                session_id,
+                attendance,
+                access.user_id,
+                "HOSTEL_MARK",
+                allowed_student_ids=allowed_student_ids,
+                actor_persona=access.persona,
+            )
+            session.status = "CLOSED"
+            if session.submitted_at is None:
+                session.submitted_at = now
+            await db.commit()
+            count_map = await SessionService._counts_for_session(db, session_id)
+
+        logger.info(
+            "Hostel attendance saved: session=%s by=%s persona=%s entries=%d",
+            session_id,
+            access.user_id,
+            access.persona,
+            updated,
+        )
+        return {
+            "session_id": session_id,
+            "updated": updated,
             "present": count_map.get("present", 0),
             "absent": count_map.get("absent", 0),
         }

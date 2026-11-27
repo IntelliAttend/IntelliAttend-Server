@@ -1,7 +1,4 @@
-"""Daily attendance, leave, guest and temporary-bed endpoints.
-
-Mounted under /api/v1/hostel so Firebase auth and the Hostel module gate apply.
-"""
+"""Guest registration, temporary bed approval and check-in/check-out endpoints."""
 
 from datetime import date, datetime
 
@@ -12,16 +9,12 @@ from app.modules.access.dependencies import ContextualAccess, require_capability
 from app.modules.hostel import schemas
 from app.modules.hostel.operations_service import HostelOperationsService
 
-router = APIRouter(prefix="/operations", tags=["Hostel: Attendance & Guest Beds"])
+router = APIRouter(prefix="/operations", tags=["Hostel: Guest Beds"])
 
 _ERROR_STATUS: dict[str, int] = {
     "HOSTEL_REQUIRED": status.HTTP_400_BAD_REQUEST,
     "HOSTEL_SCOPE_DENIED": status.HTTP_403_FORBIDDEN,
     "HOSTEL_NOT_FOUND": status.HTTP_404_NOT_FOUND,
-    "STUDENT_NOT_IN_HOSTEL": status.HTTP_400_BAD_REQUEST,
-    "STUDENT_NOT_FOUND": status.HTTP_404_NOT_FOUND,
-    "LEAVE_NOT_FOUND": status.HTTP_404_NOT_FOUND,
-    "INVALID_LEAVE_RANGE": status.HTTP_400_BAD_REQUEST,
     "INVALID_BED_WINDOW": status.HTTP_400_BAD_REQUEST,
     "INVALID_GUEST_WINDOW": status.HTTP_400_BAD_REQUEST,
     "INVALID_DECISION": status.HTTP_400_BAD_REQUEST,
@@ -56,85 +49,6 @@ def _tenant(access: ContextualAccess) -> str:
     return access.tenant_id
 
 
-# ── Attendance ─────────────────────────────────────────────────────────────
-
-
-@router.get("/attendance/dashboard", response_model=schemas.AttendanceDashboardResponse)
-async def attendance_dashboard(
-    day: date = date.today(),
-    hostel_id: str | None = None,
-    access: ContextualAccess = Depends(require_capability(Capability.HOSTEL_ATTENDANCE_VIEW)),
-):
-    return await HostelOperationsService.attendance_dashboard(_tenant(access), access.hostel_id, hostel_id, day)
-
-
-@router.get("/attendance", response_model=list[schemas.AttendanceResponse])
-async def list_attendance(
-    day: date = date.today(),
-    student_id: str | None = None,
-    hostel_id: str | None = None,
-    access: ContextualAccess = Depends(require_capability(Capability.HOSTEL_ATTENDANCE_VIEW)),
-):
-    return await HostelOperationsService.list_attendance(
-        _tenant(access), access.hostel_id, hostel_id, day, student_id
-    )
-
-
-@router.post("/attendance")
-async def save_attendance(
-    body: schemas.AttendanceBulkRequest,
-    access: ContextualAccess = Depends(require_capability(Capability.HOSTEL_ATTENDANCE_MARK)),
-):
-    try:
-        return await HostelOperationsService.upsert_attendance(
-            _tenant(access), access.hostel_id, access.user_id,
-            body.attendance_date, [row.model_dump() for row in body.records],
-        )
-    except ValueError as exc:
-        _fail(exc)
-
-
-# ── Leave records ──────────────────────────────────────────────────────────
-
-
-@router.get("/leaves", response_model=list[schemas.LeaveResponse])
-async def list_leaves(
-    leave_status: str | None = None,
-    hostel_id: str | None = None,
-    access: ContextualAccess = Depends(require_capability(Capability.HOSTEL_ATTENDANCE_VIEW)),
-):
-    return await HostelOperationsService.list_leaves(
-        _tenant(access), access.hostel_id, hostel_id, leave_status
-    )
-
-
-@router.post("/leaves", status_code=status.HTTP_201_CREATED, response_model=schemas.LeaveResponse)
-async def create_leave(
-    body: schemas.LeaveCreate,
-    access: ContextualAccess = Depends(require_capability(Capability.HOSTEL_ATTENDANCE_MARK)),
-):
-    try:
-        return await HostelOperationsService.create_leave(
-            _tenant(access), access.hostel_id, access.user_id, body.model_dump()
-        )
-    except ValueError as exc:
-        _fail(exc)
-
-
-@router.put("/leaves/{leave_id}/decision", response_model=schemas.LeaveResponse)
-async def decide_leave(
-    leave_id: str,
-    body: schemas.LeaveDecision,
-    access: ContextualAccess = Depends(require_capability(Capability.HOSTEL_BED_AVAILABILITY_APPROVE)),
-):
-    try:
-        return await HostelOperationsService.decide_leave(
-            _tenant(access), access.hostel_id, leave_id, access.user_id, body.model_dump()
-        )
-    except ValueError as exc:
-        _fail(exc)
-
-
 # ── Temporary beds ─────────────────────────────────────────────────────────
 
 
@@ -145,9 +59,12 @@ async def eligible_beds(
     hostel_id: str | None = None,
     access: ContextualAccess = Depends(require_capability(Capability.HOSTEL_BED_AVAILABILITY_VIEW)),
 ):
-    return await HostelOperationsService.eligible_beds(
-        _tenant(access), access.hostel_id, hostel_id, valid_from, valid_until
-    )
+    try:
+        return await HostelOperationsService.eligible_beds(
+            _tenant(access), access.hostel_id, hostel_id, valid_from, valid_until
+        )
+    except ValueError as exc:
+        _fail(exc)
 
 
 @router.get("/temporary-beds", response_model=list[schemas.TemporaryBedResponse])
@@ -155,9 +72,12 @@ async def list_temporary_beds(
     hostel_id: str | None = None,
     access: ContextualAccess = Depends(require_capability(Capability.HOSTEL_BED_AVAILABILITY_VIEW)),
 ):
-    return await HostelOperationsService.list_temporary_beds(
-        _tenant(access), access.hostel_id, hostel_id
-    )
+    try:
+        return await HostelOperationsService.list_temporary_beds(
+            _tenant(access), access.hostel_id, hostel_id
+        )
+    except ValueError as exc:
+        _fail(exc)
 
 
 @router.post("/temporary-beds", status_code=status.HTTP_201_CREATED, response_model=schemas.TemporaryBedResponse)
@@ -195,7 +115,10 @@ async def list_guests(
     hostel_id: str | None = None,
     access: ContextualAccess = Depends(require_capability(Capability.HOSTEL_GUEST_MANAGE)),
 ):
-    return await HostelOperationsService.list_guests(_tenant(access), access.hostel_id, hostel_id)
+    try:
+        return await HostelOperationsService.list_guests(_tenant(access), access.hostel_id, hostel_id)
+    except ValueError as exc:
+        _fail(exc)
 
 
 @router.post("/guests", status_code=status.HTTP_201_CREATED, response_model=schemas.GuestRecordResponse)
@@ -234,9 +157,12 @@ async def list_allocations(
     hostel_id: str | None = None,
     access: ContextualAccess = Depends(require_capability(Capability.HOSTEL_GUEST_MANAGE)),
 ):
-    return await HostelOperationsService.list_allocations(
-        _tenant(access), access.hostel_id, hostel_id, allocation_status
-    )
+    try:
+        return await HostelOperationsService.list_allocations(
+            _tenant(access), access.hostel_id, hostel_id, allocation_status
+        )
+    except ValueError as exc:
+        _fail(exc)
 
 
 @router.post("/guest-allocations", status_code=status.HTTP_201_CREATED, response_model=schemas.GuestAllocationResponse)
@@ -307,31 +233,21 @@ async def expire_allocation(
         _fail(exc)
 
 
-# ── Dashboard + reports ────────────────────────────────────────────────────
+# ── Dashboard + guest reports ──────────────────────────────────────────────
 
 
 @router.get("/dashboard", response_model=schemas.HostelOperationsDashboardResponse)
 async def operations_dashboard(
     day: date = date.today(),
     hostel_id: str | None = None,
-    access: ContextualAccess = Depends(require_capability(Capability.HOSTEL_ATTENDANCE_VIEW)),
+    access: ContextualAccess = Depends(require_capability(Capability.HOSTEL_VIEW)),
 ):
-    return await HostelOperationsService.operations_dashboard(
-        _tenant(access), access.hostel_id, hostel_id, day
-    )
-
-
-@router.get("/reports/attendance", response_model=schemas.HostelOperationsReportResponse)
-async def attendance_report(
-    start: date,
-    end: date,
-    student_id: str | None = None,
-    hostel_id: str | None = None,
-    access: ContextualAccess = Depends(require_capability(Capability.HOSTEL_REPORT_VIEW)),
-):
-    return await HostelOperationsService.attendance_report(
-        _tenant(access), access.hostel_id, hostel_id, start, end, student_id
-    )
+    try:
+        return await HostelOperationsService.operations_dashboard(
+            _tenant(access), access.hostel_id, hostel_id, day
+        )
+    except ValueError as exc:
+        _fail(exc)
 
 
 @router.get("/reports/{report}", response_model=schemas.HostelOperationsReportResponse)
@@ -348,6 +264,9 @@ async def operations_report(
         "bed_utilization",
     ):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail={"error_code": "REPORT_NOT_FOUND"})
-    return await HostelOperationsService.simple_report(
-        _tenant(access), access.hostel_id, hostel_id, report
-    )
+    try:
+        return await HostelOperationsService.simple_report(
+            _tenant(access), access.hostel_id, hostel_id, report
+        )
+    except ValueError as exc:
+        _fail(exc)

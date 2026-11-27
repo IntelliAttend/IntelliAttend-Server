@@ -31,6 +31,13 @@ class AttendanceSession(Base):
     )
     slot_id: Mapped[int] = mapped_column(nullable=True)
     session_type: Mapped[str] = mapped_column(String(20), nullable=False, default="regular")
+    # Optional canonical category/scope. Academic sessions keep the default;
+    # hostel sessions are created by the hostel adapter without a second engine.
+    attendance_category: Mapped[str | None] = mapped_column(
+        String(20), nullable=True, default="academic", server_default="academic"
+    )
+    hostel_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    hostel_room_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
     academic_year: Mapped[str] = mapped_column(String(9), nullable=True)
     semester: Mapped[str] = mapped_column(String(20), nullable=True)
     term_id: Mapped[str | None] = mapped_column(
@@ -130,4 +137,25 @@ class AttendanceSummary(Base):
             "semester",
             name="uq_attendance_summary",
         ),
+    )
+
+
+class AttendanceAudit(Base):
+    """Existing canonical audit trail for attendance marks and modifications."""
+
+    __tablename__ = "attendance_audit"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    attendance_record_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    event_type: Mapped[str] = mapped_column(String(30), nullable=False)
+    trust_score: Mapped[float | None] = mapped_column(nullable=True)
+    gps_latitude: Mapped[float | None] = mapped_column(nullable=True)
+    gps_longitude: Mapped[float | None] = mapped_column(nullable=True)
+    gps_accuracy: Mapped[float | None] = mapped_column(nullable=True)
+    device_fingerprint: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    integrity_payload: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    is_offline: Mapped[bool] = mapped_column(nullable=False, default=False)
+    details: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=lambda: datetime.now(UTC)
     )

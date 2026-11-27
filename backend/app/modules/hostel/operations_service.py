@@ -1,29 +1,30 @@
-"""Daily hostel attendance, approved-leave verification and guest beds.
+"""Guest bed allocation and temporary availability.
 
-Absence never frees a bed. A temporary guest allocation is only legal for a
-vacant seat or for an occupied seat backed by an approved leave record covering
-the requested window. Permanent allocations are never modified here.
+Attendance is deliberately not part of bed availability here. Absence never
+frees a bed: an occupied seat is eligible only when the student has an
+approved leave in the existing Leaves module covering the requested window,
+and the hostel administrator has approved the temporary availability.
 """
 
 import uuid
 from datetime import UTC, date, datetime, time
 from typing import Any
 
-from sqlalchemy import func, or_, select
+from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 
 from app.core.database import get_session_factory
+from app.core.time import current_zone
 from app.models import (
     Hostel,
     HostelAllocation,
-    HostelAttendance,
     HostelBedAllocationHistory,
     HostelBedTemporaryAvailability,
     HostelGuestAllocation,
     HostelGuestRecord,
-    HostelLeaveRecord,
     HostelRoom,
     HostelSeat,
+    LeaveRequest,
     User,
 )
 from app.modules.hostel.service import _get_scoped, _scoped_query
@@ -47,21 +48,17 @@ def _resolve_hostel(hostel_scope: str | None, hostel_id: str | None) -> str:
     return hostel_id
 
 
+def _iso(value: Any) -> str | None:
+    return value.isoformat() if value else None
+
+
 def _aware(value: datetime) -> datetime:
-    """SQLite returns naive datetimes even for timezone-aware columns."""
+    """SQLite returns naive datetimes for timestamptz columns."""
     return value.replace(tzinfo=UTC) if value.tzinfo is None else value
 
 
-def _start_of_day(value: date) -> datetime:
-    return datetime.combine(value, time.min, tzinfo=UTC)
-
-
-def _end_of_day(value: date) -> datetime:
-    return datetime.combine(value, time.max, tzinfo=UTC)
-
-
-def _iso(value: Any) -> str | None:
-    return value.isoformat() if value else None
+def _local_date(value: datetime) -> date:
+    return value.astimezone(current_zone()).date() if value.tzinfo else value.date()
 
 
 async def _history(
@@ -125,6 +122,22 @@ async def _active_allocation_for_seat(
     ).scalar_one_or_none()
 
 
+async def _active_student_ids(
+    session: Any, tenant_id: str, hostel_id: str
+) -> set[str]:
+    return set(
+        (
+            await session.execute(
+                select(HostelAllocation.student_id).where(
+                    HostelAllocation.institution_id == tenant_id,
+                    HostelAllocation.hostel_id == hostel_id,
+                    HostelAllocation.status == "ACTIVE",
+                )
+            )
+        ).scalars().all()
+    )
+
+
 async def _overlapping_guest_allocation(
     session: Any, tenant_id: str, seat_id: str, valid_from: datetime, valid_until: datetime
 ) -> HostelGuestAllocation | None:
@@ -141,297 +154,31 @@ async def _overlapping_guest_allocation(
     ).scalar_one_or_none()
 
 
-def _approved_leave_covers(leave: HostelLeaveRecord | None, start: datetime, end: datetime) -> bool:
-    return bool(
-        leave
-        and leave.status == "APPROVED"
-        and _aware(leave.valid_from) <= start
-        and _aware(leave.valid_until) >= end
-    )
+async def _approved_leave_covers(
+    session: Any,
+    tenant_id: str,
+    student_id: str,
+    valid_from: datetime,
+    valid_until: datetime,
+) -> LeaveRequest | None:
+    """Approved leave from the existing Leaves module, never attendance status."""
+    start = _local_date(valid_from)
+    end = _local_date(valid_until)
+    return (
+        await session.execute(
+            select(LeaveRequest).where(
+                LeaveRequest.institution_id == tenant_id,
+                LeaveRequest.faculty_id == student_id,
+                LeaveRequest.applicant_type == "student",
+                LeaveRequest.status == "approved",
+                LeaveRequest.from_date <= end,
+                LeaveRequest.to_date >= start,
+            )
+        )
+    ).scalar_one_or_none()
 
 
 class HostelOperationsService:
-    # ── Attendance ─────────────────────────────────────────────────────────
-
-    @staticmethod
-    async def _registered_students(
-        session: Any, tenant_id: str, hostel_id: str
-    ) -> list[tuple[str, str, str | None, str | None]]:
-        rows = (
-            await session.execute(
-                select(HostelAllocation, User, HostelSeat)
-                .join(User, User.id == HostelAllocation.student_id)
-                .outerjoin(HostelSeat, HostelSeat.id == HostelAllocation.seat_id)
-                .where(
-                    HostelAllocation.institution_id == tenant_id,
-                    HostelAllocation.hostel_id == hostel_id,
-                    HostelAllocation.status == "ACTIVE",
-                )
-                .order_by(User.name)
-            )
-        ).all()
-        result = []
-        for allocation, user, seat in rows:
-            room_number, seat_code = await _seat_context(session, seat) if seat else (None, None)
-            result.append((user.id, user.name, room_number, seat_code))
-        return result
-
-    @staticmethod
-    async def list_attendance(
-        tenant_id: str,
-        hostel_scope: str | None,
-        hostel_id: str | None,
-        day: date,
-        student_id: str | None = None,
-    ) -> list[dict]:
-        hid = _resolve_hostel(hostel_scope, hostel_id)
-        factory = get_session_factory()
-        async with factory() as session:
-            students = await HostelOperationsService._registered_students(session, tenant_id, hid)
-            if student_id:
-                students = [row for row in students if row[0] == student_id]
-            rows = (
-                await session.execute(
-                    select(HostelAttendance).where(
-                        HostelAttendance.institution_id == tenant_id,
-                        HostelAttendance.hostel_id == hid,
-                        HostelAttendance.attendance_date == day,
-                    )
-                )
-            ).scalars().all()
-            by_student = {row.student_id: row for row in rows}
-            hostel = (
-                await session.execute(select(Hostel).where(Hostel.id == hid))
-            ).scalar_one_or_none()
-            output = []
-            for sid, name, room_number, seat_code in students:
-                row = by_student.get(sid)
-                output.append(
-                    {
-                        "id": row.id if row else "",
-                        "hostel_id": hid,
-                        "student_id": sid,
-                        "student_name": name,
-                        "hostel_name": hostel.name if hostel else hid,
-                        "room_number": row.room_number if row else room_number,
-                        "seat_code": row.seat_code if row else seat_code,
-                        "attendance_date": day,
-                        "status": row.status if row else "NOT_MARKED",
-                        "check_in_at": row.check_in_at if row else None,
-                        "check_out_at": row.check_out_at if row else None,
-                        "expected_return_at": row.expected_return_at if row else None,
-                        "remarks": row.remarks if row else None,
-                    }
-                )
-            return output
-
-    @staticmethod
-    async def upsert_attendance(
-        tenant_id: str, hostel_scope: str | None, actor_id: str, day: date, records: list[dict]
-    ) -> dict:
-        factory = get_session_factory()
-        async with factory() as session:
-            students = {
-                row[0]: row for row in await HostelOperationsService._registered_students(session, tenant_id, hostel_scope or "")
-            } if hostel_scope else {}
-            if not hostel_scope:
-                allocations = (
-                    await session.execute(
-                        select(HostelAllocation).where(
-                            HostelAllocation.institution_id == tenant_id,
-                            HostelAllocation.status == "ACTIVE",
-                        )
-                    )
-                ).scalars().all()
-                students = {
-                    row.student_id: (row.student_id, None, None, None) for row in allocations
-                }
-            saved = 0
-            for item in records:
-                context = students.get(item["student_id"])
-                if context is None:
-                    raise ValueError("STUDENT_NOT_IN_HOSTEL")
-                hostel_id = hostel_scope or (
-                    await session.execute(
-                        select(HostelAllocation.hostel_id).where(
-                            HostelAllocation.institution_id == tenant_id,
-                            HostelAllocation.student_id == item["student_id"],
-                            HostelAllocation.status == "ACTIVE",
-                        )
-                    )
-                ).scalar_one()
-                row = (
-                    await session.execute(
-                        select(HostelAttendance).where(
-                            HostelAttendance.institution_id == tenant_id,
-                            HostelAttendance.hostel_id == hostel_id,
-                            HostelAttendance.student_id == item["student_id"],
-                            HostelAttendance.attendance_date == day,
-                        )
-                    )
-                ).scalar_one_or_none()
-                if row is None:
-                    row = HostelAttendance(
-                        id=_new_id(),
-                        institution_id=tenant_id,
-                        hostel_id=hostel_id,
-                        student_id=item["student_id"],
-                        attendance_date=day,
-                    )
-                    session.add(row)
-                row.room_number = context[2]
-                row.seat_code = context[3]
-                row.status = item["status"]
-                row.check_in_at = item.get("check_in_at")
-                row.check_out_at = item.get("check_out_at")
-                row.expected_return_at = item.get("expected_return_at")
-                row.remarks = item.get("remarks")
-                row.marked_by = actor_id
-                saved += 1
-            await session.commit()
-            return {"saved": saved, "attendance_date": day.isoformat()}
-
-    @staticmethod
-    async def attendance_dashboard(
-        tenant_id: str, hostel_scope: str | None, hostel_id: str | None, day: date
-    ) -> dict:
-        hid = _resolve_hostel(hostel_scope, hostel_id)
-        roster = await HostelOperationsService.list_attendance(tenant_id, hostel_scope, hid, day)
-        counts = {
-            "PRESENT": 0,
-            "ABSENT": 0,
-            "ON_LEAVE": 0,
-            "OUTSIDE_HOSTEL": 0,
-            "NOT_MARKED": 0,
-        }
-        expected = 0
-        for row in roster:
-            counts[row["status"]] = counts.get(row["status"], 0) + 1
-            if row["status"] == "OUTSIDE_HOSTEL" and row["expected_return_at"]:
-                expected += 1
-        return {
-            "attendance_date": day,
-            "total_students": len(roster),
-            "present": counts["PRESENT"],
-            "absent": counts["ABSENT"],
-            "on_leave": counts["ON_LEAVE"],
-            "outside_hostel": counts["OUTSIDE_HOSTEL"],
-            "expected_to_return": expected,
-            "not_marked": counts["NOT_MARKED"],
-        }
-
-    # ── Leave records ──────────────────────────────────────────────────────
-
-    @staticmethod
-    async def list_leaves(
-        tenant_id: str, hostel_scope: str | None, hostel_id: str | None, status: str | None = None
-    ) -> list[dict]:
-        hid = _resolve_hostel(hostel_scope, hostel_id)
-        factory = get_session_factory()
-        async with factory() as session:
-            stmt = _scoped_query(
-                select(HostelLeaveRecord, User)
-                .join(User, User.id == HostelLeaveRecord.student_id),
-                HostelLeaveRecord,
-                tenant_id,
-                hostel_scope,
-                hid,
-            )
-            if status:
-                stmt = stmt.where(HostelLeaveRecord.status == status)
-            rows = (await session.execute(stmt.order_by(HostelLeaveRecord.valid_from.desc()))).all()
-            return [
-                {
-                    "id": leave.id,
-                    "hostel_id": leave.hostel_id,
-                    "student_id": leave.student_id,
-                    "student_name": user.name,
-                    "leave_type": leave.leave_type,
-                    "reason": leave.reason,
-                    "valid_from": leave.valid_from,
-                    "valid_until": leave.valid_until,
-                    "status": leave.status,
-                    "approved_by": leave.approved_by,
-                    "approved_at": leave.approved_at,
-                }
-                for leave, user in rows
-            ]
-
-    @staticmethod
-    async def create_leave(
-        tenant_id: str, hostel_scope: str | None, actor_id: str, data: dict
-    ) -> dict:
-        hid = _resolve_hostel(hostel_scope, data.get("hostel_id"))
-        if hostel_scope and hostel_scope != hid:
-            raise ValueError("HOSTEL_SCOPE_DENIED")
-        if data["valid_until"] <= data["valid_from"]:
-            raise ValueError("INVALID_LEAVE_RANGE")
-        factory = get_session_factory()
-        async with factory() as session:
-            allocation = (
-                await session.execute(
-                    select(HostelAllocation).where(
-                        HostelAllocation.institution_id == tenant_id,
-                        HostelAllocation.hostel_id == hid,
-                        HostelAllocation.student_id == data["student_id"],
-                        HostelAllocation.status == "ACTIVE",
-                    )
-                )
-            ).scalar_one_or_none()
-            if allocation is None:
-                raise ValueError("STUDENT_NOT_IN_HOSTEL")
-            row = HostelLeaveRecord(
-                id=_new_id(),
-                institution_id=tenant_id,
-                hostel_id=hid,
-                student_id=data["student_id"],
-                leave_type=data.get("leave_type") or "OTHER",
-                reason=data.get("reason"),
-                valid_from=data["valid_from"],
-                valid_until=data["valid_until"],
-                created_by=actor_id,
-            )
-            session.add(row)
-            await session.commit()
-            return {
-                "id": row.id,
-                "hostel_id": row.hostel_id,
-                "student_id": row.student_id,
-                "leave_type": row.leave_type,
-                "reason": row.reason,
-                "valid_from": row.valid_from,
-                "valid_until": row.valid_until,
-                "status": row.status,
-                "approved_by": None,
-                "approved_at": None,
-            }
-
-    @staticmethod
-    async def decide_leave(
-        tenant_id: str, hostel_scope: str | None, leave_id: str, actor_id: str, data: dict
-    ) -> dict:
-        factory = get_session_factory()
-        async with factory() as session:
-            row = await _get_scoped(
-                session, HostelLeaveRecord, tenant_id, hostel_scope, leave_id, "LEAVE_NOT_FOUND"
-            )
-            row.status = data["decision"]
-            row.approved_by = actor_id if data["decision"] == "APPROVED" else None
-            row.approved_at = _now() if data["decision"] == "APPROVED" else None
-            await session.commit()
-            return {
-                "id": row.id,
-                "hostel_id": row.hostel_id,
-                "student_id": row.student_id,
-                "leave_type": row.leave_type,
-                "reason": row.reason,
-                "valid_from": row.valid_from,
-                "valid_until": row.valid_until,
-                "status": row.status,
-                "approved_by": row.approved_by,
-                "approved_at": row.approved_at,
-            }
-
     # ── Temporary beds ─────────────────────────────────────────────────────
 
     @staticmethod
@@ -460,7 +207,9 @@ class HostelOperationsService:
             for seat, room in seats:
                 if seat.status != "AVAILABLE":
                     continue
-                if await _overlapping_guest_allocation(session, tenant_id, seat.id, valid_from, valid_until):
+                if await _overlapping_guest_allocation(
+                    session, tenant_id, seat.id, valid_from, valid_until
+                ):
                     continue
                 allocation = await _active_allocation_for_seat(session, tenant_id, seat.id)
                 if allocation is None:
@@ -475,17 +224,9 @@ class HostelOperationsService:
                         }
                     )
                     continue
-                leave = (
-                    await session.execute(
-                        select(HostelLeaveRecord).where(
-                            HostelLeaveRecord.institution_id == tenant_id,
-                            HostelLeaveRecord.student_id == allocation.student_id,
-                            HostelLeaveRecord.status == "APPROVED",
-                            HostelLeaveRecord.valid_from <= valid_until,
-                            HostelLeaveRecord.valid_until >= valid_from,
-                        )
-                    )
-                ).scalar_one_or_none()
+                leave = await _approved_leave_covers(
+                    session, tenant_id, allocation.student_id, valid_from, valid_until
+                )
                 if leave:
                     output.append(
                         {
@@ -558,16 +299,14 @@ class HostelOperationsService:
             if allocation:
                 if data.get("student_id") != allocation.student_id:
                     raise ValueError("PERMANENT_STUDENT_PROTECTED")
-                leave = (
-                    await session.execute(
-                        select(HostelLeaveRecord).where(
-                            HostelLeaveRecord.id == data.get("leave_record_id"),
-                            HostelLeaveRecord.institution_id == tenant_id,
-                            HostelLeaveRecord.student_id == allocation.student_id,
-                        )
-                    )
-                ).scalar_one_or_none()
-                if not _approved_leave_covers(leave, data["valid_from"], data["valid_until"]):
+                leave = await _approved_leave_covers(
+                    session,
+                    tenant_id,
+                    allocation.student_id,
+                    data["valid_from"],
+                    data["valid_until"],
+                )
+                if leave is None:
                     raise ValueError("APPROVED_LEAVE_REQUIRED")
             row = HostelBedTemporaryAvailability(
                 id=_new_id(),
@@ -1070,10 +809,30 @@ class HostelOperationsService:
         tenant_id: str, hostel_scope: str | None, hostel_id: str | None, day: date
     ) -> dict:
         hid = _resolve_hostel(hostel_scope, hostel_id)
-        attendance = await HostelOperationsService.attendance_dashboard(tenant_id, hostel_scope, hid, day)
+        from app.modules.hostel.attendance_integration_service import (
+            HostelAttendanceIntegration,
+        )
+
+        attendance = await HostelAttendanceIntegration.summary(tenant_id, hostel_scope, hid, day)
         factory = get_session_factory()
         now = _now()
         async with factory() as session:
+            student_ids = await _active_student_ids(session, tenant_id, hid)
+            on_leave = 0
+            if student_ids:
+                on_leave = (
+                    await session.execute(
+                        select(func.count(LeaveRequest.id)).where(
+                            LeaveRequest.institution_id == tenant_id,
+                            LeaveRequest.faculty_id.in_(student_ids),
+                            LeaveRequest.applicant_type == "student",
+                            LeaveRequest.status == "approved",
+                            LeaveRequest.from_date <= day,
+                            LeaveRequest.to_date >= day,
+                        )
+                    )
+                ).scalar_one()
+
             seats = (
                 await session.execute(
                     select(HostelSeat, HostelRoom)
@@ -1119,7 +878,8 @@ class HostelOperationsService:
                         HostelGuestAllocation.hostel_id == hid,
                         HostelGuestAllocation.status == "CHECKED_IN",
                         HostelGuestAllocation.valid_until >= now,
-                        HostelGuestAllocation.valid_until <= _end_of_day(day),
+                        HostelGuestAllocation.valid_until
+                        <= datetime.combine(day, time.max, tzinfo=UTC),
                     )
                 )
             ).scalar_one()
@@ -1161,7 +921,9 @@ class HostelOperationsService:
                 "total_students": attendance["total_students"],
                 "present": attendance["present"],
                 "absent": attendance["absent"],
-                "on_leave": attendance["on_leave"],
+                "not_marked": attendance["not_marked"],
+                "on_leave": on_leave,
+                "attendance_percentage": attendance["attendance_percentage"],
                 "available_beds": available,
                 "temporary_beds": len(guest_seats),
                 "current_guests": current_guests,
@@ -1169,44 +931,6 @@ class HostelOperationsService:
                 "overdue_checkouts": overdue,
                 "room_occupancy": sorted(room_map.values(), key=lambda item: item["room"]),
             }
-
-    @staticmethod
-    async def attendance_report(
-        tenant_id: str,
-        hostel_scope: str | None,
-        hostel_id: str | None,
-        start: date,
-        end: date,
-        student_id: str | None = None,
-    ) -> dict:
-        hid = _resolve_hostel(hostel_scope, hostel_id)
-        factory = get_session_factory()
-        async with factory() as session:
-            stmt = select(HostelAttendance, User).join(User, User.id == HostelAttendance.student_id).where(
-                HostelAttendance.institution_id == tenant_id,
-                HostelAttendance.hostel_id == hid,
-                HostelAttendance.attendance_date >= start,
-                HostelAttendance.attendance_date <= end,
-            )
-            if student_id:
-                stmt = stmt.where(HostelAttendance.student_id == student_id)
-            rows = (await session.execute(stmt.order_by(HostelAttendance.attendance_date))).all()
-            data = [
-                {
-                    "student_id": row.student_id,
-                    "student_name": user.name,
-                    "date": row.attendance_date.isoformat(),
-                    "status": row.status,
-                    "check_in_at": _iso(row.check_in_at),
-                    "check_out_at": _iso(row.check_out_at),
-                    "remarks": row.remarks,
-                }
-                for row, user in rows
-            ]
-            summary: dict[str, int] = {}
-            for item in data:
-                summary[item["status"]] = summary.get(item["status"], 0) + 1
-            return {"rows": data, "summary": summary}
 
     @staticmethod
     async def simple_report(

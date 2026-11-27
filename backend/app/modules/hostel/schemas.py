@@ -339,75 +339,52 @@ class HostelPlanPurchaseReportResponse(BaseModel):
     purchases: list[HostelPlanPurchaseResponse] = []
 
 
-# ── Daily attendance, leave and guest beds ────────────────────────────────
+# ── Canonical attendance integration + guest beds ────────────────────────
 
 
-class AttendanceResponse(BaseModel):
-    id: str
-    hostel_id: str
+class HostelAttendanceStudent(BaseModel):
     student_id: str
-    student_name: str | None = None
+    student_name: str
+    hostel_id: str
     hostel_name: str | None = None
+    room_id: str | None = None
     room_number: str | None = None
+    seat_id: str | None = None
     seat_code: str | None = None
     attendance_date: date
     status: str
-    check_in_at: datetime | None = None
-    check_out_at: datetime | None = None
-    expected_return_at: datetime | None = None
-    remarks: str | None = None
+    marked_at: datetime | None = None
+    session_id: str | None = None
 
 
-class AttendanceUpsert(BaseModel):
+class HostelAttendanceMark(BaseModel):
     student_id: str
-    status: str = Field(pattern="^(PRESENT|ABSENT|ON_LEAVE|OUTSIDE_HOSTEL|NOT_MARKED)$")
-    check_in_at: datetime | None = None
-    check_out_at: datetime | None = None
-    expected_return_at: datetime | None = None
-    remarks: str | None = Field(None, max_length=500)
+    status: str = Field(pattern="^(present|absent)$")
 
 
-class AttendanceBulkRequest(BaseModel):
+class HostelAttendanceSaveRequest(BaseModel):
     attendance_date: date
-    records: list[AttendanceUpsert]
+    room_id: str
+    records: list[HostelAttendanceMark]
 
 
-class AttendanceDashboardResponse(BaseModel):
+class HostelAttendanceSummaryResponse(BaseModel):
     attendance_date: date
     total_students: int = 0
     present: int = 0
     absent: int = 0
-    on_leave: int = 0
-    outside_hostel: int = 0
-    expected_to_return: int = 0
     not_marked: int = 0
+    attendance_percentage: float = 0.0
+    hostel_summary: list[dict] = []
 
 
-class LeaveResponse(BaseModel):
-    id: str
-    hostel_id: str
+class HostelAttendanceHistoryRow(BaseModel):
     student_id: str
     student_name: str | None = None
-    leave_type: str
-    reason: str | None = None
-    valid_from: datetime
-    valid_until: datetime
+    date: str | None = None
+    room_id: str | None = None
     status: str
-    approved_by: str | None = None
-    approved_at: datetime | None = None
-
-
-class LeaveCreate(BaseModel):
-    student_id: str
-    leave_type: str = Field(default="OTHER", max_length=40)
-    reason: str | None = Field(None, max_length=500)
-    valid_from: datetime
-    valid_until: datetime
-
-
-class LeaveDecision(BaseModel):
-    decision: str = Field(pattern="^(APPROVED|REJECTED|CANCELLED)$")
-    remarks: str | None = Field(None, max_length=500)
+    marked_at: datetime | None = None
 
 
 class TemporaryBedResponse(BaseModel):
@@ -542,7 +519,9 @@ class HostelOperationsDashboardResponse(BaseModel):
     total_students: int = 0
     present: int = 0
     absent: int = 0
+    not_marked: int = 0
     on_leave: int = 0
+    attendance_percentage: float = 0.0
     available_beds: int = 0
     temporary_beds: int = 0
     current_guests: int = 0
