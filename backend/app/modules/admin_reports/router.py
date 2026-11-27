@@ -125,6 +125,7 @@ async def get_daily_summary(
                         "total_students": len(students),
                         "present": 0,
                         "absent": 0,
+                        "on_leave": 0,
                         "percentage": 0.0,
                         "sessions_count": 0,
                         "recorded": False,
@@ -136,6 +137,7 @@ async def get_daily_summary(
                 "total_students": sum(s["total_students"] for s in sections),
                 "total_present": 0,
                 "total_absent": sum(s["total_students"] for s in sections),
+                "total_on_leave": 0,
                 "overall_percentage": 0.0,
                 "sections": sections,
             }
@@ -152,12 +154,16 @@ async def get_daily_summary(
         records = (await session.execute(records_stmt)).all()
 
         section_present: dict[str, set[str]] = {}
+        section_on_leave: dict[str, set[str]] = {}
         for student_id, status, section_id in records:
             if student_id not in student_sets.get(section_id, set()):
                 continue
             section_present.setdefault(section_id, set())
+            section_on_leave.setdefault(section_id, set())
             if status == "present":
                 section_present[section_id].add(student_id)
+            elif status == "on_leave":
+                section_on_leave[section_id].add(student_id)
 
         sections = []
         for section_id, students in sorted(student_sets.items()):
@@ -168,6 +174,7 @@ async def get_daily_summary(
                 name = sec.name if sec else section_id
             total = len(students)
             present = len(section_present.get(section_id, set()))
+            on_leave = len(section_on_leave.get(section_id, set()))
             sessions_count = sum(
                 1
                 for s in all_sessions
@@ -179,7 +186,8 @@ async def get_daily_summary(
                     "section_name": name,
                     "total_students": total,
                     "present": present,
-                    "absent": total - present,
+                    "absent": max(0, total - present - on_leave),
+                    "on_leave": on_leave,
                     "percentage": round((present / total) * 100, 1) if total > 0 else 0.0,
                     "sessions_count": sessions_count,
                     "recorded": True,
@@ -189,12 +197,14 @@ async def get_daily_summary(
         recorded_sections = [s for s in sections if s.get("recorded", True)]
         total_students = sum(s["total_students"] for s in recorded_sections)
         total_present = sum(s["present"] for s in recorded_sections)
+        total_on_leave = sum(s.get("on_leave", 0) for s in recorded_sections)
         return {
             "date": target_date,
             "student_filter": student_filter,
             "total_students": total_students,
             "total_present": total_present,
-            "total_absent": total_students - total_present,
+            "total_absent": max(0, total_students - total_present - total_on_leave),
+            "total_on_leave": total_on_leave,
             "overall_percentage": round((total_present / total_students) * 100, 1)
             if total_students > 0
             else 0.0,

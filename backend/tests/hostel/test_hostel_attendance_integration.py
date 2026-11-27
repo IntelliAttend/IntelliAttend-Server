@@ -137,8 +137,20 @@ async def test_hostel_marking_uses_canonical_attendance(integration_db) -> None:
         access,
         _DAY,
         "r1",
-        [{"student_id": "s2-student", "status": "present"}],
+        [{"student_id": "s2-student", "status": "on_leave", "remarks": "Approved leave"}],
     )
+    summary = await HostelAttendanceIntegration.summary(_TENANT, "h1", None, _DAY)
+    assert summary["present"] == 1
+    assert summary["absent"] == 0
+    assert summary["on_leave"] == 1
+    assert summary["not_marked"] == 0
+
     async with integration_db() as session:
         audits = (await session.execute(AttendanceAudit.__table__.select())).all()
+        history = await HostelAttendanceIntegration.history(
+            _TENANT, "h1", None, _DAY, _DAY, "s2-student"
+        )
     assert len(audits) == 3
+    assert history[-1]["status"] == "on_leave"
+    assert history[-1]["remarks"] == "Approved leave"
+    assert history[-1]["marked_by"] == "warden-1"

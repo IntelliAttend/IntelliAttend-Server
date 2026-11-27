@@ -354,17 +354,20 @@ class HostelAttendanceStudent(BaseModel):
     attendance_date: date
     status: str
     marked_at: datetime | None = None
+    marked_by: str | None = None
+    remarks: str | None = None
     session_id: str | None = None
 
 
 class HostelAttendanceMark(BaseModel):
     student_id: str
-    status: str = Field(pattern="^(present|absent)$")
+    status: str = Field(pattern="^(present|absent|on_leave)$")
+    remarks: str | None = Field(None, max_length=500)
 
 
 class HostelAttendanceSaveRequest(BaseModel):
     attendance_date: date
-    room_id: str
+    room_id: str | None = None
     records: list[HostelAttendanceMark]
 
 
@@ -373,9 +376,11 @@ class HostelAttendanceSummaryResponse(BaseModel):
     total_students: int = 0
     present: int = 0
     absent: int = 0
+    on_leave: int = 0
     not_marked: int = 0
     attendance_percentage: float = 0.0
     hostel_summary: list[dict] = []
+    room_summary: list[dict] = []
 
 
 class HostelAttendanceHistoryRow(BaseModel):
@@ -383,8 +388,12 @@ class HostelAttendanceHistoryRow(BaseModel):
     student_name: str | None = None
     date: str | None = None
     room_id: str | None = None
+    room_number: str | None = None
     status: str
     marked_at: datetime | None = None
+    marked_by: str | None = None
+    remarks: str | None = None
+    audit_event: str | None = None
 
 
 class TemporaryBedResponse(BaseModel):

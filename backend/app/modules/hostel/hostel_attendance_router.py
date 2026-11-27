@@ -16,6 +16,8 @@ _ERROR_STATUS = {
     "ROOM_REQUIRED": status.HTTP_400_BAD_REQUEST,
     "SESSION_NOT_HOSTEL": status.HTTP_409_CONFLICT,
     "SESSION_CREATE_FAILED": status.HTTP_409_CONFLICT,
+    "STUDENT_NOT_IN_HOSTEL": status.HTTP_400_BAD_REQUEST,
+    "NO_ATTENDANCE_RECORDS": status.HTTP_400_BAD_REQUEST,
 }
 
 
@@ -35,11 +37,12 @@ def _fail(error: ValueError) -> None:
 async def roster(
     day: date = date.today(),
     room_id: str | None = None,
+    hostel_id: str | None = None,
     access: ContextualAccess = Depends(require_capability(Capability.ATTENDANCE_VIEW)),
 ):
     try:
         return await HostelAttendanceIntegration.roster(
-            _tenant(access), access.hostel_id, None, day, room_id
+            _tenant(access), access.hostel_id, hostel_id, day, room_id
         )
     except ValueError as exc:
         _fail(exc)
@@ -97,11 +100,12 @@ async def history(
     end: date,
     student_id: str | None = None,
     room_id: str | None = None,
+    hostel_id: str | None = None,
     access: ContextualAccess = Depends(require_capability(Capability.ATTENDANCE_VIEW)),
 ):
     try:
         return await HostelAttendanceIntegration.history(
-            _tenant(access), access.hostel_id, start, end, student_id, room_id
+            _tenant(access), access.hostel_id, hostel_id, start, end, student_id, room_id
         )
     except ValueError as exc:
         _fail(exc)

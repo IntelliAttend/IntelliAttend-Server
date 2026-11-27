@@ -237,7 +237,10 @@ class SessionService:
             records = records_result.all()
 
             present_count = sum(1 for r in records if r.status == "present")
-            absent_count = sum(1 for r in records if r.status != "present")
+            on_leave_count = sum(1 for r in records if r.status == "on_leave")
+            absent_count = sum(
+                1 for r in records if r.status not in ("present", "on_leave")
+            )
 
             return {
                 "id": attn_session.id,
@@ -274,6 +277,7 @@ class SessionService:
                     "total_students": len(records),
                     "present": present_count,
                     "absent": absent_count,
+                    "on_leave": on_leave_count,
                 },
                 "attendance_records": [
                     {
@@ -298,9 +302,14 @@ class SessionService:
         *,
         allowed_student_ids: set[str] | None = None,
         actor_persona: str | None = None,
+        allowed_statuses: set[str] | None = None,
     ) -> int:
         """Shared upsert + audit writer for academic and hostel attendance."""
-        allowed_statuses = {"present", "absent"}
+        allowed_statuses = allowed_statuses or {"present", "absent"}
+        remarks_by_student = {
+            (item.get("student_id") or "").strip(): item.get("remarks")
+            for item in attendance
+        }
         now = datetime.now(UTC)
         student_ids: list[str] = []
         for item in attendance:
@@ -421,6 +430,7 @@ class SessionService:
                             "to_status": status,
                             "actor_id": actor_id,
                             "actor_persona": actor_persona,
+                            "remarks": remarks_by_student.get(student_id),
                         }
                     ),
                 )
@@ -522,6 +532,7 @@ class SessionService:
             "updated": updated,
             "present": count_map.get("present", 0),
             "absent": count_map.get("absent", 0),
+            "on_leave": count_map.get("on_leave", 0),
         }
 
     @staticmethod
@@ -552,6 +563,7 @@ class SessionService:
                 "HOSTEL_MARK",
                 allowed_student_ids=allowed_student_ids,
                 actor_persona=access.persona,
+                allowed_statuses={"present", "absent", "on_leave"},
             )
             session.status = "CLOSED"
             if session.submitted_at is None:
@@ -571,4 +583,5 @@ class SessionService:
             "updated": updated,
             "present": count_map.get("present", 0),
             "absent": count_map.get("absent", 0),
+            "on_leave": count_map.get("on_leave", 0),
         }

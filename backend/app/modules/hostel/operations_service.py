@@ -817,22 +817,6 @@ class HostelOperationsService:
         factory = get_session_factory()
         now = _now()
         async with factory() as session:
-            student_ids = await _active_student_ids(session, tenant_id, hid)
-            on_leave = 0
-            if student_ids:
-                on_leave = (
-                    await session.execute(
-                        select(func.count(LeaveRequest.id)).where(
-                            LeaveRequest.institution_id == tenant_id,
-                            LeaveRequest.faculty_id.in_(student_ids),
-                            LeaveRequest.applicant_type == "student",
-                            LeaveRequest.status == "approved",
-                            LeaveRequest.from_date <= day,
-                            LeaveRequest.to_date >= day,
-                        )
-                    )
-                ).scalar_one()
-
             seats = (
                 await session.execute(
                     select(HostelSeat, HostelRoom)
@@ -922,7 +906,7 @@ class HostelOperationsService:
                 "present": attendance["present"],
                 "absent": attendance["absent"],
                 "not_marked": attendance["not_marked"],
-                "on_leave": on_leave,
+                "on_leave": attendance["on_leave"],
                 "attendance_percentage": attendance["attendance_percentage"],
                 "available_beds": available,
                 "temporary_beds": len(guest_seats),
