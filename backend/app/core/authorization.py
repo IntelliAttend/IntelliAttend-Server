@@ -251,15 +251,30 @@ def authorize(
         # `platform_admins` — never from `users` — so school data cannot name a
         # super admin. Claim `platform_admin` must be present AND the row must
         # be active. No tenant context exists for these requests (I5).
+        platform_admin = None
         if decoded.get("platform_admin"):
             from app.core.tenancy.platform_auth import resolve_platform_admin
 
             platform_admin = await resolve_platform_admin(uid)
-            if platform_admin is None:
-                raise HTTPException(
-                    status_code=status.HTTP_403_FORBIDDEN,
-                    detail={"error_code": "PLATFORM_REQUIRED"},
-                )
+        elif settings.ENVIRONMENT.lower() in {"development", "local", "dev"}:
+            # Local dev has a placeholder Firebase service account, so the
+            # `platform_admin` custom claim cannot be issued. A verified
+            # Firebase UID that matches an active platform_admins row is the
+            # dev-only equivalent. School `users` are never consulted here.
+            from app.core.database import get_session_factory
+            from app.models.platform_admin import PlatformAdmin
+
+            factory = get_session_factory()
+            async with factory() as session:
+                platform_admin = (
+                    await session.execute(
+                        select(PlatformAdmin).where(
+                            PlatformAdmin.firebase_uid == uid,
+                            PlatformAdmin.status == "active",
+                        )
+                    )
+                ).scalar_one_or_none()
+        if platform_admin is not None:
             platform_ctx = await _build_platform_context(platform_admin, decoded)
             request.state.user_id = platform_ctx.user_id
             request.state.user_role = platform_ctx.role

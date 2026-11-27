@@ -21,6 +21,18 @@ def _actor(ctx: AuthContext) -> tuple[str, str | None]:
     return ctx.user_id, getattr(ctx, "email", None)
 
 
+@router.get("/api/v1/platform/me")
+async def platform_me(ctx: AuthContext = Depends(authorize())):
+    """Identity projection for platform operators (the panel needs the role)."""
+    service.require_super_admin(ctx)
+    return {
+        "role": "super_admin",
+        "user_id": ctx.user_id,
+        "email": getattr(ctx, "email", None),
+        "name": getattr(ctx, "name", None),
+    }
+
+
 @router.get("/api/v1/platform/dashboard")
 async def dashboard(ctx: AuthContext = Depends(authorize())):
     service.require_super_admin(ctx)
