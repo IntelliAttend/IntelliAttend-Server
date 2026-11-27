@@ -20,6 +20,7 @@ from app.models.faculty_profile import FacultyProfile
 from app.models.institution import Institution
 from app.models.institution_client import InstitutionClient
 from app.models.institution_domain import InstitutionDomain
+from app.models.id_card import IdCardDomain, IdCardOrder, IdCardTemplate
 from app.models.institution_module import InstitutionModule
 from app.models.leave_request import LeaveRequest
 from app.models.media_push import MediaPushSession
@@ -33,6 +34,16 @@ from app.models.period_grid import Period, PeriodGrid, TimePattern
 from app.models.platform_admin import PlatformAdmin
 from app.models.platform_audit import PlatformAuditEvent
 from app.models.resource import Resource
+from app.models.rfid import (
+    RfidAccessPolicy,
+    RfidAssignment,
+    RfidCardEvent,
+    RfidPhysicalCard,
+    RfidReader,
+    RfidTapEvent,
+    RfidUidBlacklist,
+    RfidZone,
+)
 from app.models.role_capability import RoleCapability
 from app.models.slot_definition import SlotDefinition
 from app.models.student_profile import StudentProfile
@@ -58,6 +69,17 @@ __all__ = [
     "InstitutionModule",
     "PlatformAdmin",
     "PlatformAuditEvent",
+    "IdCardTemplate",
+    "IdCardOrder",
+    "IdCardDomain",
+    "RfidPhysicalCard",
+    "RfidAssignment",
+    "RfidUidBlacklist",
+    "RfidCardEvent",
+    "RfidZone",
+    "RfidReader",
+    "RfidAccessPolicy",
+    "RfidTapEvent",
     "RoleCapability",
     "User",
     "StudentProfile",

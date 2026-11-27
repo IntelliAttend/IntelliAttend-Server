@@ -488,6 +488,7 @@ from app.modules.departments.router import router as v2_departments_router
 from app.modules.enrollments.router import router as v2_enrollments_router
 from app.modules.faculties.router import router as v2_faculties_router
 from app.modules.hod.router import router as hod_router
+from app.modules.id_cards.router import router as id_cards_router
 from app.modules.leaves.admin_router import router as v2_admin_leaves_router
 from app.modules.leaves.faculty_router import router as faculty_leaves_router
 from app.modules.leaves.student_router import router as student_leaves_router
@@ -497,6 +498,7 @@ from app.modules.platform.router import router as platform_router
 from app.modules.principal.router import router as principal_router
 from app.modules.reports.router import router as v2_reports_router
 from app.modules.resources.router import router as resource_router
+from app.modules.rfid.router import router as rfid_router
 from app.modules.rooms.router import router as v2_rooms_router
 from app.modules.sections.router import router as v2_sections_router
 from app.modules.sessions.router import router as v2_sessions_router
@@ -782,6 +784,8 @@ from app.core.tenancy.entitlements import Module as _Module
 
 _G_CORE = [Depends(_gated_route(_Module.ATTENDANCE_CORE))]
 _G_ADMIN = [Depends(_gated_route(_Module.ADMIN_CONSOLE))]
+_G_CARDS = [Depends(_gated_route(_Module.ID_CARDS))]
+_G_RFID = [Depends(_gated_route(_Module.RFID_ACCESS))]
 _G_LEAVES = [Depends(_gated_route(_Module.LEAVES))]
 _G_BOARD = [Depends(_gated_route(_Module.SMARTBOARD))]
 _G_NOTIFY = [Depends(_gated_route(_Module.NOTIFICATIONS))]
@@ -805,6 +809,10 @@ app.include_router(device_token.router, prefix="/api/v1", tags=["Device Tokens"]
 app.include_router(user_notifications.router, prefix="/api/v1", tags=["Notifications"], dependencies=_G_NOTIFY)
 app.include_router(student.router, tags=["Student Self-Service"], dependencies=_G_CORE)
 app.include_router(hod_router, prefix="/api", tags=["HOD"], dependencies=_G_CORE)
+
+# Identity cards + physical RFID credentials (ordered-to-issued lifecycle).
+app.include_router(id_cards_router, dependencies=_G_CARDS)
+app.include_router(rfid_router, dependencies=_G_RFID)
 app.include_router(principal_router, prefix="/api", tags=["Principal"], dependencies=_G_CORE)
 
 # V2 Admin Module Routers

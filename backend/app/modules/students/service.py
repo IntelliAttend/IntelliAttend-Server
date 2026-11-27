@@ -238,7 +238,69 @@ class StudentService:
             session.add(sp)
             await session.commit()
             logger.info("Created student %s (%s)", user_id, roll)
+
+            # Admission → identity card. The student is already committed, so a
+            # card-provisioning failure must never roll back the admission; it
+            # is logged and the operator can issue manually from the order page.
+            await StudentService._issue_card_after_admission(session, user)
+
             return {"id": user_id, "roll_number": roll, "name": user.name}
+
+    @staticmethod
+    async def _issue_card_after_admission(session, user: User) -> None:
+        """Best-effort automatic order + issue through the shared card engine."""
+        try:
+            from sqlalchemy import select
+
+            from app.models.id_card import IdCardTemplate
+            from app.modules.id_cards.config import IdCardConfig
+            from app.modules.id_cards.engine import IdentityCardEngine
+            from app.modules.id_cards.schemas import OrderCreate
+            from app.modules.id_cards.service import get_config
+
+            institution_id = user.institution_id
+            if not institution_id:
+                return
+            config = await get_config(session, institution_id)
+            audience = (
+                "student_floral"
+                if "student_floral" in config.enabled_audiences
+                else config.enabled_audiences[0]
+            )
+            template = (
+                await session.execute(
+                    select(IdCardTemplate)
+                    .where(
+                        IdCardTemplate.institution_id == institution_id,
+                        IdCardTemplate.audience == audience,
+                        IdCardTemplate.enabled.is_(True),
+                    )
+                    .order_by(IdCardTemplate.version.desc())
+                    .limit(1)
+                )
+            ).scalar_one_or_none()
+            if template is None:
+                logger.info("No %s card template for %s; card not auto-issued", audience, institution_id)
+                return
+
+            order = await IdentityCardEngine.book_order(
+                session,
+                institution_id,
+                OrderCreate(
+                    template_id=template.id,
+                    person_id=user.id,
+                    person_role="student",
+                    source="ADMISSION",
+                    created_by=None,
+                ),
+                config,
+            )
+            await IdentityCardEngine.issue(session, institution_id, order.id, config=config)
+            await session.commit()
+            logger.info("Auto-issued admission card for %s (order %s)", user.id, order.id_code)
+        except Exception as exc:  # admission is already committed — never fail it
+            await session.rollback()
+            logger.warning("Admission card auto-issue skipped for %s: %s", user.id, exc)
 
     @staticmethod
     async def update_student(student_id: str, data: dict) -> None:

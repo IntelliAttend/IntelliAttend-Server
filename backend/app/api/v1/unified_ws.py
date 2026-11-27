@@ -1031,6 +1031,50 @@ async def _handle_attendance_tap(
     """
     sid = message.get("session_id", session_id)
     student_id = message.get("student_id") or message.get("email")
+    card_uid = message.get("card_uid")
+
+    # RFID tap: the board may send the chip UID instead of a student id.
+    # Resolve it through the registry before any attendance row is written.
+    if card_uid:
+        try:
+            from app.core.database import get_session_factory
+            from app.modules.rfid.registry import RfidRegistryService
+
+            async with get_session_factory()() as session:
+                identity = await RfidRegistryService.lookup_any(session, card_uid)
+            if not identity.get("active"):
+                await websocket.send_json(
+                    {
+                        "type": "attendance_tap_ack",
+                        "success": False,
+                        "error": "CARD_INACTIVE",
+                        "message": f"Card is {identity.get('reason', 'inactive')}",
+                    }
+                )
+                return
+            resolved_person = identity["person_id"]
+            if student_id and student_id != resolved_person:
+                await websocket.send_json(
+                    {
+                        "type": "attendance_tap_ack",
+                        "success": False,
+                        "error": "CARD_MISMATCH",
+                        "message": "Card does not belong to the supplied student",
+                    }
+                )
+                return
+            student_id = resolved_person
+        except Exception as exc:  # malformed UID / registry unavailable
+            logger.warning("RFID tap resolution failed: %s", exc)
+            await websocket.send_json(
+                {
+                    "type": "attendance_tap_ack",
+                    "success": False,
+                    "error": "INVALID_CARD",
+                    "message": "Could not resolve card UID",
+                }
+            )
+            return
 
     if not sid or not student_id:
         await websocket.send_json(

@@ -83,8 +83,12 @@ async def get_session() -> AsyncGenerator[AsyncSession, None]:
             try:
                 bind = session.get_bind()
                 if bind is not None and bind.dialect.name == "postgresql":
+                    # SET LOCAL does not accept bind parameters in PostgreSQL;
+                    # set_config() is the parameter-safe equivalent. A failed
+                    # SET would abort the transaction and break every later
+                    # query on this session (seen on the new id-card routes).
                     await session.execute(
-                        text("SET LOCAL app.current_institution_id = :inst"),
+                        text("SELECT set_config('app.current_institution_id', :inst, true)"),
                         {"inst": ctx.tenant_id},
                     )
             except Exception as exc:

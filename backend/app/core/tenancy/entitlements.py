@@ -48,6 +48,8 @@ class Module(StrEnum):
     LEAVES = "leaves"
     RESOURCES = "resources"
     FEES = "fees"
+    ID_CARDS = "id_cards"
+    RFID_ACCESS = "rfid_access"
 
 
 class Plan(StrEnum):
@@ -164,11 +166,28 @@ CATALOG: dict[Module, ModuleSpec] = {
         ModuleStatus.RESERVED,
         "Fee structures, invoices, payments, receipts. Slot reserved; no routes yet.",
     ),
+    Module.ID_CARDS: ModuleSpec(
+        Module.ID_CARDS,
+        frozenset({Module.ADMIN_CONSOLE}),
+        ("Admin", "Faculty", "Student"),
+        ModuleStatus.SHIPPING,
+        "Template catalogue, card booking, issue/reissue and printable artifacts.",
+    ),
+    Module.RFID_ACCESS: ModuleSpec(
+        Module.RFID_ACCESS,
+        frozenset({Module.ATTENDANCE_CORE}),
+        ("Admin", "Watchman", "SmartBoard", "BusUnit"),
+        ModuleStatus.SHIPPING,
+        "Physical card inventory, UID assignment, adaptive zone policies and tap ledger.",
+    ),
 }
 
 
 # Each plan is the previous plan plus its own modules. Enterprise names every
 # module, including reserved ones. Activation grants only what is shipping.
+# Plan shapes are a commercial contract — leave CAMPUS_CORE unchanged.
+# ID cards / RFID are shipping modules activated explicitly (and seeded for
+# existing tenants by migration 0054), not silently folded into a sold plan.
 _CORE = frozenset({Module.ATTENDANCE_CORE, Module.ADMIN_CONSOLE, Module.EXAMINATIONS})
 _SMART = _CORE | frozenset({Module.SMARTBOARD, Module.MEDIA_PUSH})
 _ENTERPRISE = frozenset(CATALOG)

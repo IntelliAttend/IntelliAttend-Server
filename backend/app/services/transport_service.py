@@ -176,6 +176,27 @@ class TransportService:
 
         detected = _epoch_to_utc(req.detected_at_utc)
         async with get_session_factory()() as session:
+            # RFID registry check (non-breaking): a registered card that is
+            # suspended, lost or blacklisted cannot board. Legacy UIDs that are
+            # not in the registry keep working until they are provisioned.
+            try:
+                from app.modules.rfid.registry import RfidRegistryService
+
+                identity = await RfidRegistryService.lookup_any(session, req.card_uid)
+            except Exception:
+                identity = None
+            if identity and identity.get("institution_id"):
+                if str(identity["institution_id"]) != str(device.institution_id):
+                    raise HTTPException(status_code=403, detail="CARD_WRONG_TENANT")
+                if not identity.get("active"):
+                    raise HTTPException(
+                        status_code=403,
+                        detail={
+                            "error_code": "CARD_INACTIVE",
+                            "message": f"Card is {identity.get('reason', 'inactive')}",
+                        },
+                    )
+
             trip_id = device.active_trip_id
             if trip_id:
                 trip_ok = (

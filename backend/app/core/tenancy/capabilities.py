@@ -37,6 +37,16 @@ class Capability(StrEnum):
     LEAVE_APPROVE = "leave.approve"
     SETTINGS_EDIT = "settings.edit"
     USER_MANAGE = "user.manage"
+    # Identity cards + physical RFID credentials (see C:\Dev\todolist.Md)
+    IDCARD_VIEW = "idcard.view"
+    IDCARD_ISSUE = "idcard.issue"
+    IDCARD_MANAGE = "idcard.manage"
+    RFID_INVENTORY = "rfid.inventory"
+    RFID_ASSIGN = "rfid.assign"
+    RFID_SUSPEND = "rfid.suspend"
+    RFID_REISSUE = "rfid.reissue"
+    RFID_RETIRE = "rfid.retire"
+    RFID_LOOKUP = "rfid.lookup"
 
 
 CAPABILITY_MODULE: dict[Capability, str] = {
@@ -61,6 +71,15 @@ CAPABILITY_MODULE: dict[Capability, str] = {
     Capability.LEAVE_APPROVE: "leaves",
     Capability.SETTINGS_EDIT: "admin_console",
     Capability.USER_MANAGE: "admin_console",
+    Capability.IDCARD_VIEW: "id_cards",
+    Capability.IDCARD_ISSUE: "id_cards",
+    Capability.IDCARD_MANAGE: "id_cards",
+    Capability.RFID_INVENTORY: "rfid_access",
+    Capability.RFID_ASSIGN: "rfid_access",
+    Capability.RFID_SUSPEND: "rfid_access",
+    Capability.RFID_REISSUE: "rfid_access",
+    Capability.RFID_RETIRE: "rfid_access",
+    Capability.RFID_LOOKUP: "rfid_access",
 }
 
 
@@ -71,6 +90,21 @@ def capabilities_for_modules(modules: frozenset) -> frozenset[Capability]:
 
 
 ALL_CAPABILITIES: frozenset[Capability] = frozenset(Capability)
+
+_CARD_CAPS = frozenset(
+    {Capability.IDCARD_VIEW, Capability.IDCARD_ISSUE, Capability.IDCARD_MANAGE}
+)
+_RFID_CAPS = frozenset(
+    {
+        Capability.RFID_INVENTORY,
+        Capability.RFID_ASSIGN,
+        Capability.RFID_SUSPEND,
+        Capability.RFID_REISSUE,
+        Capability.RFID_RETIRE,
+        Capability.RFID_LOOKUP,
+    }
+)
+_CARD_OPERATIONS = _CARD_CAPS | _RFID_CAPS
 
 # persona -> capabilities. Values are the template default; per-user
 # overrides (grants/revokes) are resolved at request time on top.
@@ -91,6 +125,7 @@ TEMPLATES: dict[str, dict[str, frozenset[Capability]]] = {
                 Capability.USER_MANAGE,
                 Capability.SETTINGS_EDIT,
                 Capability.REPORT_VIEW,
+                *_CARD_OPERATIONS,
             }
         ),
         "hod": frozenset(
@@ -99,6 +134,7 @@ TEMPLATES: dict[str, dict[str, frozenset[Capability]]] = {
                 Capability.REPORT_VIEW,
                 Capability.FACULTY_VIEW,
                 Capability.LEAVE_APPROVE,
+                Capability.IDCARD_VIEW,
             }
         ),
         "faculty": frozenset(
@@ -113,6 +149,7 @@ TEMPLATES: dict[str, dict[str, frozenset[Capability]]] = {
             {Capability.EXAMS_SCHEDULE, Capability.ADMISSIONS_VERIFY, Capability.OFFICE_WORKFLOW}
         ),
         "accounts": frozenset({Capability.FEES_VIEW, Capability.FEES_RECONCILE}),
+        "watchman": frozenset({Capability.RFID_LOOKUP}),
     },
     "committee": {
         "principal": ALL_CAPABILITIES,
@@ -129,13 +166,19 @@ TEMPLATES["committee"] = {
             Capability.USER_MANAGE,
             Capability.SETTINGS_EDIT,
             Capability.REPORT_VIEW,
+            *_CARD_OPERATIONS,
         }
     ),
-    "registrar": frozenset({Capability.ADMISSIONS_VERIFY, Capability.OFFICE_WORKFLOW}),
+    "registrar": frozenset(
+        {Capability.ADMISSIONS_VERIFY, Capability.OFFICE_WORKFLOW, Capability.IDCARD_ISSUE}
+    ),
     "exam_cell": frozenset({Capability.EXAMS_SCHEDULE, Capability.EXAMS_VIEW}),
     "accounts": frozenset({Capability.FEES_VIEW, Capability.FEES_RECONCILE}),
-    "hod": frozenset({Capability.TIMETABLE_PUBLISH, Capability.REPORT_VIEW}),
+    "hod": frozenset(
+        {Capability.TIMETABLE_PUBLISH, Capability.REPORT_VIEW, Capability.IDCARD_VIEW}
+    ),
     "faculty": frozenset({Capability.ATTENDANCE_MARK, Capability.ATTENDANCE_VIEW}),
+    "watchman": frozenset({Capability.RFID_LOOKUP}),
 }
 
 
