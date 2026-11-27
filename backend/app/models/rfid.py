@@ -112,6 +112,11 @@ class RfidUidBlacklist(Base):
     """A blocked UID. Kept forever so a retired chip cannot be silently reused."""
 
     __tablename__ = "rfid_uid_blacklist"
+    __table_args__ = (
+        UniqueConstraint(
+            "institution_id", "uid", name="uq_rfid_uid_blacklist_tenant_uid"
+        ),
+    )
 
     id: Mapped[int] = mapped_column(BigIntegerPK, primary_key=True, autoincrement=True)
     institution_id: Mapped[str] = mapped_column(

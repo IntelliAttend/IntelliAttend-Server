@@ -15,64 +15,97 @@ from sqlalchemy import select
 
 from app.core.authorization import AuthContext, authorize
 from app.core.database import get_session_factory
-from app.core.tenancy.capabilities import Capability, resolve_capabilities
+from app.core.tenancy.capabilities import (
+    DEFAULT_TEMPLATE,
+    Capability,
+    resolve_capabilities,
+    template_for_config,
+)
 from app.core.tenancy.entitlements import effective_modules
+
+
+def _resolve_template(rows: list[tuple], modules: frozenset) -> str:
+    """The tenant's configured persona template, defaulting to departmental.
+
+    Only active, entitled modules may configure the template; a stale disabled
+    module must not silently change a person's permissions.
+    """
+    bought = {str(module) for module in modules}
+    for code, _enabled, _expires, config in rows:
+        if code not in bought:
+            continue
+        candidate = template_for_config(config)
+        if candidate != DEFAULT_TEMPLATE:
+            return candidate
+    return DEFAULT_TEMPLATE
+
+
+async def ensure_capability(ctx: AuthContext, capability: Capability) -> None:
+    """Reusable check for dependencies that need a dynamic capability.
+
+    Module ceilings and per-persona overrides are applied on top of the
+    tenant's actual template (stored in institution_modules.config), never a
+    hardcoded template.
+    """
+    if not ctx.institution_id:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail={"error_code": "TENANT_MISMATCH"},
+        )
+
+    from app.models.institution_module import InstitutionModule
+    from app.models.role_capability import RoleCapability
+
+    factory = get_session_factory()
+    async with factory() as session:
+        rows = (
+            await session.execute(
+                select(
+                    InstitutionModule.module_code,
+                    InstitutionModule.enabled,
+                    InstitutionModule.expires_at,
+                    InstitutionModule.config,
+                ).where(InstitutionModule.institution_id == ctx.institution_id)
+            )
+        ).all()
+        modules = effective_modules(
+            [(code, bool(enabled), expires) for code, enabled, expires, _config in rows],
+            now=datetime.now(UTC),
+        )
+        overrides = {
+            row.capability: bool(row.allowed)
+            for row in (
+                await session.execute(
+                    select(RoleCapability).where(
+                        RoleCapability.institution_id == ctx.institution_id,
+                        RoleCapability.persona == ctx.role,
+                    )
+                )
+            ).scalars().all()
+        }
+
+    template = _resolve_template(rows, modules)
+    effective = resolve_capabilities(
+        template=template, persona=ctx.role, modules=modules, overrides=overrides
+    )
+    if capability not in effective:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail={
+                "error_code": "CAPABILITY_DENIED",
+                "message": f"Missing capability {capability.value}",
+            },
+        )
 
 
 def require_capability(capability: Capability) -> Callable:
     """Return a dependency that allows the request only with `capability`."""
 
     async def _guard(ctx: AuthContext = Depends(authorize())) -> AuthContext:
-        if not ctx.institution_id:
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail={"error_code": "TENANT_MISMATCH"},
-            )
-
-        from app.models.institution_module import InstitutionModule
-        from app.models.role_capability import RoleCapability
-
-        factory = get_session_factory()
-        async with factory() as session:
-            rows = (
-                await session.execute(
-                    select(
-                        InstitutionModule.module_code,
-                        InstitutionModule.enabled,
-                        InstitutionModule.expires_at,
-                    ).where(InstitutionModule.institution_id == ctx.institution_id)
-                )
-            ).all()
-            modules = effective_modules(
-                [(code, bool(enabled), expires) for code, enabled, expires in rows],
-                now=datetime.now(UTC),
-            )
-            overrides = {
-                row.capability: bool(row.allowed)
-                for row in (
-                    await session.execute(
-                        select(RoleCapability).where(
-                            RoleCapability.institution_id == ctx.institution_id,
-                            RoleCapability.persona == ctx.role,
-                        )
-                    )
-                ).scalars().all()
-            }
-
-        effective = resolve_capabilities(
-            template="departmental", persona=ctx.role, modules=modules, overrides=overrides
-        )
-        if capability not in effective:
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail={
-                    "error_code": "CAPABILITY_DENIED",
-                    "message": f"Missing capability {capability.value}",
-                },
-            )
+        await ensure_capability(ctx, capability)
         return ctx
 
     return _guard
 
 
-__all__ = ["require_capability"]
+__all__ = ["ensure_capability", "require_capability"]

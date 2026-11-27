@@ -453,6 +453,8 @@ app.add_middleware(
         "X-Device-Model",
         "X-App-Version",
         "X-Trace-ID",
+        "X-Reader-Device-Uid",
+        "X-Reader-Secret",
     ],
 )
 
@@ -488,7 +490,9 @@ from app.modules.departments.router import router as v2_departments_router
 from app.modules.enrollments.router import router as v2_enrollments_router
 from app.modules.faculties.router import router as v2_faculties_router
 from app.modules.hod.router import router as hod_router
+from app.modules.id_cards.public_router import router as id_cards_public_router
 from app.modules.id_cards.router import router as id_cards_router
+from app.modules.idcard_platform.router import router as idcard_platform_router
 from app.modules.leaves.admin_router import router as v2_admin_leaves_router
 from app.modules.leaves.faculty_router import router as faculty_leaves_router
 from app.modules.leaves.student_router import router as student_leaves_router
@@ -498,6 +502,7 @@ from app.modules.platform.router import router as platform_router
 from app.modules.principal.router import router as principal_router
 from app.modules.reports.router import router as v2_reports_router
 from app.modules.resources.router import router as resource_router
+from app.modules.rfid.router import device_router as rfid_device_router
 from app.modules.rfid.router import router as rfid_router
 from app.modules.rooms.router import router as v2_rooms_router
 from app.modules.sections.router import router as v2_sections_router
@@ -812,7 +817,11 @@ app.include_router(hod_router, prefix="/api", tags=["HOD"], dependencies=_G_CORE
 
 # Identity cards + physical RFID credentials (ordered-to-issued lifecycle).
 app.include_router(id_cards_router, dependencies=_G_CARDS)
+# Public QR verification: token-authenticated, no user session or tenant gate.
+app.include_router(id_cards_public_router)
 app.include_router(rfid_router, dependencies=_G_RFID)
+# Reader device routes authenticate with device credentials only (no user JWT).
+app.include_router(rfid_device_router)
 app.include_router(principal_router, prefix="/api", tags=["Principal"], dependencies=_G_CORE)
 
 # V2 Admin Module Routers
@@ -835,6 +844,8 @@ app.include_router(v2_allocation_router, prefix="/api", tags=["V2 Admin: Allocat
 
 # Platform (super-admin ops) — /api/v1/platform/* (class: PLATFORM, audited)
 app.include_router(platform_router, tags=["Platform"])
+# ID Card platform governance: no tenant module gate, no tenant data access.
+app.include_router(idcard_platform_router)
 
 # Me (tenant projections) — /api/v1/me/* (class: TENANT)
 app.include_router(me_router, tags=["Me"])

@@ -22,6 +22,20 @@ from app.modules.id_cards.errors import SubjectNotFoundError
 _STAFF_ROLES = frozenset({"faculty", "hod", "principal", "admin", "registrar", "watchman"})
 
 
+async def _tenant_entity(session, model, entity_id: str | None, institution_id: str):
+    """Fetch a reference row only if it belongs to the resolved subject's tenant."""
+    if not entity_id:
+        return None
+    return (
+        await session.execute(
+            select(model).where(
+                model.id == entity_id,
+                model.institution_id == institution_id,
+            )
+        )
+    ).scalar_one_or_none()
+
+
 async def resolve_subject(
     session: AsyncSession, *, institution_id: str, person_id: str, role: str
 ) -> dict[str, Any]:
@@ -50,7 +64,10 @@ async def resolve_subject(
     if role == "student":
         profile = (
             await session.execute(
-                select(StudentProfile).where(StudentProfile.user_id == user.id)
+                select(StudentProfile).where(
+                    StudentProfile.user_id == user.id,
+                    StudentProfile.institution_id == institution_id,
+                )
             )
         ).scalar_one_or_none()
         if profile is not None:
@@ -65,17 +82,24 @@ async def resolve_subject(
                 }
             )
             if profile.department_id:
-                dept = await session.get(Department, profile.department_id)
+                dept = await _tenant_entity(
+                    session, Department, profile.department_id, institution_id
+                )
                 base["department"] = getattr(dept, "name", None)
             if profile.section_id:
-                section = await session.get(Section, profile.section_id)
+                section = await _tenant_entity(
+                    session, Section, profile.section_id, institution_id
+                )
                 base["section"] = getattr(section, "name", None)
         return base
 
     if role in _STAFF_ROLES:
         profile = (
             await session.execute(
-                select(FacultyProfile).where(FacultyProfile.user_id == user.id)
+                select(FacultyProfile).where(
+                    FacultyProfile.user_id == user.id,
+                    FacultyProfile.institution_id == institution_id,
+                )
             )
         ).scalar_one_or_none()
         if profile is not None:
@@ -87,12 +111,16 @@ async def resolve_subject(
                 }
             )
             if profile.department_id:
-                dept = await session.get(Department, profile.department_id)
+                dept = await _tenant_entity(
+                    session, Department, profile.department_id, institution_id
+                )
                 base["department"] = getattr(dept, "name", None)
         else:
             base["designation"] = role.replace("_", " ").title()
             if user.department_id:
-                dept = await session.get(Department, user.department_id)
+                dept = await _tenant_entity(
+                    session, Department, user.department_id, institution_id
+                )
                 base["department"] = getattr(dept, "name", None)
         return base
 

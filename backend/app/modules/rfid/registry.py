@@ -117,14 +117,18 @@ class RfidRegistryService:
         return card
 
     @staticmethod
-    async def _is_blacklisted(session: AsyncSession, uid: str) -> bool:
+    async def _is_blacklisted(
+        session: AsyncSession, institution_id: str, uid: str
+    ) -> bool:
+        """Blacklist rows are tenant-owned: a foreign block must never deny us."""
         digest = uid_hash(uid)
         return (
             await session.execute(
                 select(func.count())
                 .select_from(RfidUidBlacklist)
                 .where(
-                    (RfidUidBlacklist.uid == uid) | (RfidUidBlacklist.uid_hash == digest)
+                    RfidUidBlacklist.institution_id == institution_id,
+                    (RfidUidBlacklist.uid == uid) | (RfidUidBlacklist.uid_hash == digest),
                 )
             )
         ).scalar() > 0
@@ -138,7 +142,7 @@ class RfidRegistryService:
         reason: str,
         actor: str | None,
     ) -> None:
-        if await RfidRegistryService._is_blacklisted(session, uid):
+        if await RfidRegistryService._is_blacklisted(session, institution_id, uid):
             return
         session.add(
             RfidUidBlacklist(
@@ -313,7 +317,7 @@ class RfidRegistryService:
         physical = await RfidRegistryService._find_physical(session, normalized)
         if str(physical.institution_id) != str(institution_id):
             raise CrossTenantError()
-        if await RfidRegistryService._is_blacklisted(session, normalized):
+        if await RfidRegistryService._is_blacklisted(session, institution_id, normalized):
             raise BlacklistedUidError()
         # Conflict first: an already-bound chip is the actionable error, even
         # though its state is also ACTIVE.
@@ -472,7 +476,9 @@ class RfidRegistryService:
                 continue
             if physical.state in {"RETIRED", "DESTROYED"}:
                 continue
-            if await RfidRegistryService._is_blacklisted(session, physical.uid):
+            if await RfidRegistryService._is_blacklisted(
+                session, institution_id, physical.uid
+            ):
                 continue
             if physical.state == "BLOCKED":
                 continue
@@ -504,6 +510,8 @@ class RfidRegistryService:
         physical = await session.get(RfidPhysicalCard, assignment.physical_card_id)
         if physical is None:
             raise UnknownUidError()
+        if str(physical.institution_id) != str(institution_id):
+            raise CrossTenantError()
         if target_state not in _TRANSITIONS.get(physical.state, frozenset()):
             raise InvalidStateError(physical.state, target_state)
 
@@ -545,7 +553,7 @@ class RfidRegistryService:
             return {"active": False, "reason": "UNKNOWN_UID"}
         if str(physical.institution_id) != str(institution_id):
             return {"active": False, "reason": "CROSS_TENANT"}
-        if await RfidRegistryService._is_blacklisted(session, normalized):
+        if await RfidRegistryService._is_blacklisted(session, institution_id, normalized):
             return {"active": False, "reason": "BLACKLISTED"}
         if physical.state != "ACTIVE":
             return {"active": False, "reason": physical.state}
@@ -591,7 +599,7 @@ class RfidRegistryService:
         stmt = (
             select(RfidCardEvent)
             .where(RfidCardEvent.institution_id == institution_id)
-            .order_by(RfidCardEvent.created_at.desc())
+            .order_by(RfidCardEvent.created_at.desc(), RfidCardEvent.id.desc())
             .limit(min(limit, 500))
         )
         return list((await session.execute(stmt)).scalars().all())

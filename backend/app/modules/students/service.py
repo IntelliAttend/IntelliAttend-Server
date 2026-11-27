@@ -3,7 +3,7 @@ from datetime import UTC
 
 from sqlalchemy import func, select
 
-from app.core.database import get_session_factory
+from app.core.database import bind_session_tenant, get_session_factory
 from app.models.attendance_session import AttendanceSummary
 from app.models.department import Department, Section
 from app.models.enrollment import Enrollment
@@ -239,9 +239,11 @@ class StudentService:
             await session.commit()
             logger.info("Created student %s (%s)", user_id, roll)
 
-            # Admission → identity card. The student is already committed, so a
-            # card-provisioning failure must never roll back the admission; it
-            # is logged and the operator can issue manually from the order page.
+            # Admission → identity card. This session came from the factory
+            # directly (no request TenantContext), so bind it to the student's
+            # tenant before any RLS-protected card write. The student is already
+            # committed: a provisioning failure must never roll back admission.
+            await bind_session_tenant(session, user.institution_id)
             await StudentService._issue_card_after_admission(session, user)
 
             return {"id": user_id, "roll_number": roll, "name": user.name}

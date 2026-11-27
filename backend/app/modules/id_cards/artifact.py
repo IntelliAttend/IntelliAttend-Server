@@ -35,7 +35,9 @@ def _font(size: int, bold: bool = False) -> ImageFont.ImageFont:
     return ImageFont.load_default()
 
 
-def render_card_png(card: IdCardDomain, *, branding_name: str | None = None) -> bytes:
+def render_card_png(
+    card: IdCardDomain, *, branding_name: str | None = None, qr_value: str | None = None
+) -> bytes:
     """Render the card to PNG bytes."""
     snapshot: dict[str, Any] = card.data_snapshot or {}
     subject = snapshot.get("subject", {})
@@ -78,8 +80,9 @@ def render_card_png(card: IdCardDomain, *, branding_name: str | None = None) -> 
     draw.text((60, HEIGHT - 92), f"VALID UPTO: {card.valid_until.date() if card.valid_until else '-'}",
               font=_font(22), fill=MUTED)
 
-    # QR encodes the printed card number — verification resolves it server-side.
-    qr = qrcode.make(card.card_number)
+    # QR encodes a signed token when QR governance is available; the legacy
+    # card number remains the fallback so existing artwork keeps working.
+    qr = qrcode.make(qr_value or card.card_number)
     qr = qr.resize((190, 190))
     image.paste(qr.convert("RGB"), (WIDTH - 250, HEIGHT - 240))
     draw.text((WIDTH - 250, HEIGHT - 40), card.card_number, font=_font(20, True), fill=DARK)

@@ -21,6 +21,21 @@ from app.models.institution import Institution
 from app.models.institution_client import InstitutionClient
 from app.models.institution_domain import InstitutionDomain
 from app.models.id_card import IdCardDomain, IdCardOrder, IdCardTemplate
+from app.models.idcard_platform import (
+    IdcardConfigurationAudit,
+    IdcardFeatureCatalog,
+    IdcardInstitutionAudit,
+    IdcardInstitutionFeature,
+    IdcardInstitutionSettings,
+    IdcardInstitutionTemplate,
+    IdcardRfidSettings,
+    IdcardWorkflowConfig,
+    IdcardPlatformAdminRole,
+    IdcardQrConfiguration,
+    IdcardTemplateBlueprint,
+    IdcardTemplateVersion,
+    IdcardWorkflowPreset,
+)
 from app.models.institution_module import InstitutionModule
 from app.models.leave_request import LeaveRequest
 from app.models.media_push import MediaPushSession
@@ -72,6 +87,19 @@ __all__ = [
     "IdCardTemplate",
     "IdCardOrder",
     "IdCardDomain",
+    "IdcardPlatformAdminRole",
+    "IdcardConfigurationAudit",
+    "IdcardTemplateBlueprint",
+    "IdcardTemplateVersion",
+    "IdcardInstitutionTemplate",
+    "IdcardInstitutionSettings",
+    "IdcardRfidSettings",
+    "IdcardWorkflowConfig",
+    "IdcardInstitutionAudit",
+    "IdcardFeatureCatalog",
+    "IdcardInstitutionFeature",
+    "IdcardQrConfiguration",
+    "IdcardWorkflowPreset",
     "RfidPhysicalCard",
     "RfidAssignment",
     "RfidUidBlacklist",

@@ -5,7 +5,7 @@ PostgreSQL Database Engine — Async SQLAlchemy
 import logging
 from collections.abc import AsyncGenerator
 
-from sqlalchemy import MetaData
+from sqlalchemy import MetaData, text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 from app.core.config import settings
@@ -63,6 +63,25 @@ def get_session_factory():
     return _async_session_factory
 
 
+async def bind_session_tenant(
+    session: AsyncSession, institution_id: str | None
+) -> None:
+    """Bind a session to one tenant for institution-scoped RLS policies.
+
+    Safe to call on any session (including device-initiated ones with no
+    TenantContext). No-op for SQLite, where RLS does not exist.
+    """
+    if not institution_id:
+        return
+    session.info["tenant_id"] = institution_id
+    bind = session.get_bind()
+    if bind is not None and bind.dialect.name == "postgresql":
+        await session.execute(
+            text("SELECT set_config('app.current_institution_id', :inst, true)"),
+            {"inst": institution_id},
+        )
+
+
 async def get_session() -> AsyncGenerator[AsyncSession, None]:
     """Dependency: get a database session bound to the request tenant.
 
@@ -71,26 +90,14 @@ async def get_session() -> AsyncGenerator[AsyncSession, None]:
     policies themselves land separately and are not switched here).
     SQLite (tests) skips the SET LOCAL.
     """
-    from sqlalchemy import text
-
     from app.core.tenancy.context import get_tenant_context
 
     factory = get_session_factory()
     async with factory() as session:
         ctx = get_tenant_context()
         if ctx is not None and ctx.tenant_id:
-            session.info["tenant_id"] = ctx.tenant_id
             try:
-                bind = session.get_bind()
-                if bind is not None and bind.dialect.name == "postgresql":
-                    # SET LOCAL does not accept bind parameters in PostgreSQL;
-                    # set_config() is the parameter-safe equivalent. A failed
-                    # SET would abort the transaction and break every later
-                    # query on this session (seen on the new id-card routes).
-                    await session.execute(
-                        text("SELECT set_config('app.current_institution_id', :inst, true)"),
-                        {"inst": ctx.tenant_id},
-                    )
+                await bind_session_tenant(session, ctx.tenant_id)
             except Exception as exc:
                 logger.debug("RLS session var set skipped: %s", exc)
         try:

@@ -16,6 +16,15 @@ from app.modules.id_cards.config import IdCardConfig
 
 
 async def get_config(session: AsyncSession, institution_id: str) -> IdCardConfig:
+    from app.models.idcard_platform import IdcardInstitutionSettings
+
+    institutional = await session.get(IdcardInstitutionSettings, institution_id)
+    if institutional is not None:
+        overrides: dict = {
+            "id_code_prefix": institutional.id_code_prefix,
+            "enabled_audiences": tuple(institutional.enabled_audiences or ()),
+        }
+        return IdCardConfig.from_overrides(overrides)
     row = (
         await session.execute(
             select(InstitutionModule).where(
@@ -51,5 +60,14 @@ async def set_config(
         )
         session.add(row)
     row.config = validated.model_dump(mode="json")
+
+    from app.models.idcard_platform import IdcardInstitutionSettings
+
+    institutional = await session.get(IdcardInstitutionSettings, institution_id)
+    if institutional is None:
+        institutional = IdcardInstitutionSettings(institution_id=institution_id)
+        session.add(institutional)
+    institutional.id_code_prefix = validated.id_code_prefix
+    institutional.enabled_audiences = list(validated.enabled_audiences)
     await session.flush()
     return validated

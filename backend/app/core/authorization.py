@@ -34,6 +34,7 @@ from firebase_admin import auth as firebase_auth
 from pydantic import BaseModel, Field
 from sqlalchemy import Select, select
 
+from app.core.config import settings
 from app.core.constants import UserRole
 from app.core.rbac.permissions import Permission
 from app.core.rbac.policies import ROLE_PERMISSIONS
@@ -506,7 +507,11 @@ async def _verify_firebase_token(token: str) -> dict[str, Any]:
     import anyio
 
     try:
-        return await anyio.to_thread.run_sync(firebase_auth.verify_id_token, token)
+        return await anyio.to_thread.run_sync(
+            lambda: firebase_auth.verify_id_token(
+                token, clock_skew_seconds=settings.FIREBASE_CLOCK_SKEW_SECONDS
+            )
+        )
     except ValueError as exc:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,

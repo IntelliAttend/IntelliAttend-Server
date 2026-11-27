@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
+
 from fastapi import APIRouter, Depends, HTTPException, status
 from fastapi.responses import Response
 from pydantic import BaseModel
@@ -10,7 +12,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.authorization import AuthContext
 from app.core.database import get_session
-from app.core.tenancy.capabilities import Capability
+from app.core.tenancy.capabilities import (
+    DEFAULT_TEMPLATE,
+    PERSONAS,
+    Capability,
+    persona_matrix,
+    template_for_config,
+)
 from app.core.tenancy.capability_guard import require_capability
 from app.models.id_card import IdCardDomain, IdCardOrder
 from app.modules.id_cards import service as config_service
@@ -26,6 +34,17 @@ from app.modules.id_cards.schemas import (
     TemplateCreate,
     TemplateOut,
 )
+from app.modules.idcard_institution import settings as institution_settings
+from app.modules.idcard_institution.schemas import SettingsUpdate, WorkflowUpdate
+from app.modules.idcard_platform import qr as qr_service
+from app.modules.idcard_platform import service as platform_service
+from app.modules.idcard_platform.features import (
+    feature_enabled,
+    require_feature,
+    tenant_feature_states,
+)
+from app.modules.idcard_platform.governance import published_presets
+from app.modules.idcard_platform.schemas import SelectTemplateInput
 
 router = APIRouter(prefix="/api/v1/id-cards", tags=["Identity Cards"])
 
@@ -78,6 +97,173 @@ async def create_template(
         raise HTTPException(status_code=400, detail={"error_code": "INVALID_CONFIG", "message": str(exc)}) from exc
 
 
+# ------------------------------------------- platform template selection (tenant)
+@router.get("/templates/published")
+async def list_published_templates(
+    ctx: AuthContext = Depends(require_capability(Capability.IDCARD_VIEW)),
+    session: AsyncSession = Depends(get_session),
+):
+    """Published platform versions an institution may explicitly select."""
+    return await platform_service.list_published_versions(session)
+
+
+@router.post("/templates/select")
+async def select_published_template(
+    payload: SelectTemplateInput,
+    ctx: AuthContext = Depends(require_capability(Capability.IDCARD_MANAGE)),
+    session: AsyncSession = Depends(get_session),
+):
+    """Select a published version; existing institution pins are never moved."""
+    try:
+        result = await platform_service.select_published_version(
+            session,
+            institution_id=_tenant(ctx),
+            version_id=payload.version_id,
+            actor=ctx.user_id,
+        )
+        await session.commit()
+        return result
+    except HTTPException:
+        await session.rollback()
+        raise
+
+
+@router.get("/templates/assignments")
+async def list_template_assignments(
+    ctx: AuthContext = Depends(require_capability(Capability.IDCARD_VIEW)),
+    session: AsyncSession = Depends(get_session),
+):
+    return await platform_service.list_institution_templates(session, _tenant(ctx))
+
+
+# ------------------------------------------------ Stage 3: tenant feature surface
+@router.get("/features")
+async def tenant_features(
+    ctx: AuthContext = Depends(require_capability(Capability.IDCARD_VIEW)),
+    session: AsyncSession = Depends(get_session),
+):
+    return await tenant_feature_states(session, _tenant(ctx))
+
+
+@router.get("/workflow-presets")
+async def tenant_workflow_presets(
+    ctx: AuthContext = Depends(require_capability(Capability.IDCARD_VIEW)),
+    session: AsyncSession = Depends(get_session),
+):
+    """Optional starting presets only — institutions choose their own workflow."""
+    return await published_presets(session)
+
+
+class QrResolveRequest(BaseModel):
+    token: str
+
+
+@router.get("/cards/{card_id}/qr-token")
+async def card_qr_token(
+    card_id: int,
+    ctx: AuthContext = Depends(require_capability(Capability.IDCARD_VIEW)),
+    _feature: AuthContext = Depends(require_feature("qr")),
+    session: AsyncSession = Depends(get_session),
+):
+    card = await session.get(IdCardDomain, card_id)
+    if card is None or str(card.institution_id) != str(_tenant(ctx)):
+        raise HTTPException(status_code=404, detail={"error_code": "CARD_NOT_FOUND"})
+    # Printed cards need a QR that keeps working; the live status fingerprint
+    # still invalidates it when the card is blocked or reissued.
+    token = await qr_service.issue_token(session, card, persistent=True)
+    url = await qr_service.verification_url(session, token)
+    return {"token": token, "qr_value": url, "version": card.version, "status": card.status}
+
+
+@router.post("/qr/resolve")
+async def resolve_qr(
+    payload: QrResolveRequest,
+    ctx: AuthContext = Depends(require_capability(Capability.IDCARD_VIEW)),
+    _feature: AuthContext = Depends(require_feature("qr")),
+    session: AsyncSession = Depends(get_session),
+):
+    """Admin-only resolution: exposes only institution name and card status."""
+    return await qr_service.resolve_token(session, payload.token)
+
+
+# ------------------------------------------ Stage 4: institution administration
+@router.get("/settings")
+async def get_institution_settings(
+    ctx: AuthContext = Depends(require_capability(Capability.IDCARD_VIEW)),
+    session: AsyncSession = Depends(get_session),
+):
+    return await institution_settings.get_settings(session, _tenant(ctx))
+
+
+@router.put("/settings")
+async def put_institution_settings(
+    payload: SettingsUpdate,
+    ctx: AuthContext = Depends(require_capability(Capability.IDCARD_MANAGE)),
+    session: AsyncSession = Depends(get_session),
+):
+    try:
+        result = await institution_settings.update_settings(
+            session, institution_id=_tenant(ctx), ctx=ctx, payload=payload
+        )
+        await session.commit()
+        return result
+    except HTTPException:
+        await session.rollback()
+        raise
+
+
+@router.get("/workflow")
+async def get_workflow(
+    ctx: AuthContext = Depends(require_capability(Capability.IDCARD_VIEW)),
+    session: AsyncSession = Depends(get_session),
+):
+    return await institution_settings.get_workflow(session, _tenant(ctx))
+
+
+@router.put("/workflow")
+async def put_workflow(
+    payload: WorkflowUpdate,
+    ctx: AuthContext = Depends(require_capability(Capability.IDCARD_MANAGE)),
+    session: AsyncSession = Depends(get_session),
+):
+    try:
+        result = await institution_settings.update_workflow(
+            session, institution_id=_tenant(ctx), ctx=ctx, payload=payload
+        )
+        await session.commit()
+        return result
+    except HTTPException:
+        await session.rollback()
+        raise
+
+
+@router.post("/workflow/adopt/{preset_id}")
+async def adopt_workflow_preset(
+    preset_id: str,
+    reason: str,
+    ctx: AuthContext = Depends(require_capability(Capability.IDCARD_MANAGE)),
+    session: AsyncSession = Depends(get_session),
+):
+    try:
+        result = await institution_settings.adopt_preset(
+            session, institution_id=_tenant(ctx), ctx=ctx, preset_id=preset_id, reason=reason
+        )
+        await session.commit()
+        return result
+    except HTTPException:
+        await session.rollback()
+        raise
+
+
+@router.get("/audit")
+async def institution_audit(
+    limit: int = 50,
+    ctx: AuthContext = Depends(require_capability(Capability.IDCARD_VIEW)),
+    session: AsyncSession = Depends(get_session),
+):
+    return await institution_settings.list_audit(session, _tenant(ctx), limit=limit)
+
+
 # ----------------------------------------------------------------- config
 @router.get("/config")
 async def get_config(
@@ -108,6 +294,7 @@ async def update_config(
 async def book_order(
     payload: OrderCreate,
     ctx: AuthContext = Depends(require_capability(Capability.IDCARD_ISSUE)),
+    _feature: AuthContext = Depends(require_feature("booking")),
     session: AsyncSession = Depends(get_session),
 ):
     try:
@@ -139,6 +326,7 @@ async def list_orders(
 async def approve_order(
     order_id: int,
     ctx: AuthContext = Depends(require_capability(Capability.IDCARD_ISSUE)),
+    _feature: AuthContext = Depends(require_feature("approval")),
     session: AsyncSession = Depends(get_session),
 ):
     try:
@@ -156,6 +344,7 @@ async def approve_order(
 async def generate_card(
     order_id: int,
     ctx: AuthContext = Depends(require_capability(Capability.IDCARD_ISSUE)),
+    _feature: AuthContext = Depends(require_feature("auto_generation")),
     session: AsyncSession = Depends(get_session),
 ):
     try:
@@ -174,6 +363,7 @@ async def generate_card(
 async def issue_order(
     order_id: int,
     ctx: AuthContext = Depends(require_capability(Capability.IDCARD_ISSUE)),
+    _feature: AuthContext = Depends(require_feature("auto_generation")),
     session: AsyncSession = Depends(get_session),
 ):
     try:
@@ -192,6 +382,7 @@ async def issue_order(
 async def issue_card(
     card_id: int,
     ctx: AuthContext = Depends(require_capability(Capability.IDCARD_ISSUE)),
+    _feature: AuthContext = Depends(require_feature("auto_generation")),
     session: AsyncSession = Depends(get_session),
 ):
     try:
@@ -210,6 +401,7 @@ async def issue_card(
 async def bulk_issue(
     payload: BulkIssueRequest,
     ctx: AuthContext = Depends(require_capability(Capability.IDCARD_ISSUE)),
+    _feature: AuthContext = Depends(require_feature("bulk_issue")),
     session: AsyncSession = Depends(get_session),
 ):
     try:
@@ -263,7 +455,16 @@ async def card_artifact(
     try:
         card = await IdentityCardEngine._get_card(session, _tenant(ctx), card_id)
         config = await config_service.get_config(session, _tenant(ctx))
-        png = render_card_png(card, branding_name=config.branding_name)
+        qr_value = None
+        if await feature_enabled(session, _tenant(ctx), "qr"):
+            try:
+                # Printed cards need a scannable URL and a token that stays valid
+                # until the card's status/version changes (not a 5-minute token).
+                token = await qr_service.issue_token(session, card, persistent=True)
+                qr_value = await qr_service.verification_url(session, token)
+            except HTTPException:
+                qr_value = None  # keep legacy artwork when QR is unavailable
+        png = render_card_png(card, branding_name=config.branding_name, qr_value=qr_value)
         return Response(content=png, media_type="image/png")
     except IdCardError as exc:
         raise _domain_error(exc) from exc
@@ -274,6 +475,7 @@ async def reissue_card(
     card_id: int,
     payload: LifecycleAction,
     ctx: AuthContext = Depends(require_capability(Capability.IDCARD_MANAGE)),
+    _feature: AuthContext = Depends(require_feature("replacement")),
     session: AsyncSession = Depends(get_session),
 ):
     try:
@@ -294,6 +496,7 @@ async def revoke_card(
     card_id: int,
     payload: LifecycleAction,
     ctx: AuthContext = Depends(require_capability(Capability.IDCARD_MANAGE)),
+    _feature: AuthContext = Depends(require_feature("block_suspend")),
     session: AsyncSession = Depends(get_session),
 ):
     try:
@@ -306,3 +509,117 @@ async def revoke_card(
     except IdCardError as exc:
         await session.rollback()
         raise _domain_error(exc) from exc
+
+
+# ------------------------------------------------------- delegation (Stage 5)
+class CapabilityToggle(BaseModel):
+    persona: str
+    capability: str
+    allowed: bool
+    reason: str = ""
+
+
+async def _tenant_matrix(session: AsyncSession, institution_id: str) -> dict:
+    """Institution-scoped capability matrix for the delegation screen."""
+    from app.core.tenancy.entitlements import effective_modules
+    from app.models.institution_module import InstitutionModule
+    from app.models.role_capability import RoleCapability
+
+    rows = (
+        await session.execute(
+            select(
+                InstitutionModule.module_code,
+                InstitutionModule.enabled,
+                InstitutionModule.expires_at,
+                InstitutionModule.config,
+            ).where(InstitutionModule.institution_id == institution_id)
+        )
+    ).all()
+    modules = effective_modules(
+        [(code, bool(enabled), expires) for code, enabled, expires, _ in rows],
+        now=datetime.now(UTC),
+    )
+    template = DEFAULT_TEMPLATE
+    for _code, _enabled, _expires, config in rows:
+        if str(_code) not in {str(m) for m in modules}:
+            continue
+        candidate = template_for_config(config)
+        if candidate != DEFAULT_TEMPLATE:
+            template = candidate
+            break
+    overrides = {
+        (row.persona, row.capability): bool(row.allowed)
+        for row in (
+            await session.execute(
+                select(RoleCapability).where(RoleCapability.institution_id == institution_id)
+            )
+        ).scalars().all()
+    }
+    return {
+        "institution_id": institution_id,
+        "template": template,
+        "personas": sorted(PERSONAS),
+        "matrix": persona_matrix(template=template, modules=modules, overrides=overrides),
+    }
+
+
+@router.get("/access/matrix")
+async def get_access_matrix(
+    ctx: AuthContext = Depends(require_capability(Capability.USER_MANAGE)),
+    session: AsyncSession = Depends(get_session),
+):
+    """Role/persona capability matrix for this institution (no platform data)."""
+    return await _tenant_matrix(session, _tenant(ctx))
+
+
+@router.put("/access/capability")
+async def set_access_capability(
+    payload: CapabilityToggle,
+    ctx: AuthContext = Depends(require_capability(Capability.USER_MANAGE)),
+    session: AsyncSession = Depends(get_session),
+):
+    """Grant or revoke one capability for one persona, scoped to this tenant."""
+    from app.models.role_capability import RoleCapability
+
+    institution_id = _tenant(ctx)
+    if payload.persona not in PERSONAS:
+        raise HTTPException(status_code=400, detail={"error_code": "UNKNOWN_PERSONA"})
+    try:
+        capability = Capability(payload.capability)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail={"error_code": "UNKNOWN_CAPABILITY"}) from exc
+
+    row = await session.get(RoleCapability, (institution_id, payload.persona, capability.value))
+    if row is None:
+        row = RoleCapability(
+            institution_id=institution_id,
+            persona=payload.persona,
+            capability=capability.value,
+            allowed=payload.allowed,
+            updated_by=ctx.user_id,
+            updated_at=datetime.now(UTC),
+        )
+        session.add(row)
+    else:
+        row.allowed = payload.allowed
+        row.updated_by = ctx.user_id
+        row.updated_at = datetime.now(UTC)
+
+    await institution_settings.record_audit(
+        session,
+        institution_id=institution_id,
+        ctx=ctx,
+        action="CAPABILITY_SET",
+        reason=payload.reason or f"{payload.persona}: {capability.value} = {payload.allowed}",
+        detail={
+            "persona": payload.persona,
+            "capability": capability.value,
+            "allowed": payload.allowed,
+        },
+    )
+    await session.commit()
+    return {
+        "persona": payload.persona,
+        "capability": capability.value,
+        "allowed": payload.allowed,
+    }

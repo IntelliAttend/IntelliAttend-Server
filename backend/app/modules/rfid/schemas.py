@@ -104,6 +104,14 @@ class ReaderOut(BaseModel):
     model_config = {"from_attributes": True}
 
 
+class ReaderSecretOut(BaseModel):
+    """One-time response: the plaintext is never stored or returned again."""
+
+    reader_id: int
+    device_uid: str
+    pairing_secret: str
+
+
 class PolicyCreate(BaseModel):
     zone_id: int
     allowed_roles: list[str] | None = None

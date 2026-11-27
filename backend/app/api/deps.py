@@ -18,6 +18,7 @@ from fastapi import Depends, HTTPException, Request, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from firebase_admin import auth as firebase_auth
 
+from app.core.config import settings
 from app.repositories.user_repository import UserRepository
 from app.schemas.auth_schema import UserProfile
 
@@ -41,7 +42,9 @@ async def get_authenticated_user(
         return cached  # type: ignore[no-any-return]
 
     try:
-        decoded = firebase_auth.verify_id_token(id_token)
+        decoded = firebase_auth.verify_id_token(
+            id_token, clock_skew_seconds=settings.FIREBASE_CLOCK_SKEW_SECONDS
+        )
         uid = decoded.get("uid")
         email = decoded.get("email")
 

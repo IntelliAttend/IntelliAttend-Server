@@ -21,7 +21,7 @@ from datetime import UTC, datetime, timedelta
 from fastapi import HTTPException
 from sqlalchemy import select
 
-from app.core.database import get_session_factory
+from app.core.database import bind_session_tenant, get_session_factory
 from app.core.security import create_access_token, decode_token
 from app.models.transport import (
     BusBoarding,
@@ -176,6 +176,10 @@ class TransportService:
 
         detected = _epoch_to_utc(req.detected_at_utc)
         async with get_session_factory()() as session:
+            # Device requests have no user TenantContext; bind the session to
+            # the authenticated bus device's tenant before any RFID lookup so
+            # institution-scoped RLS policies apply to this transaction.
+            await bind_session_tenant(session, device.institution_id)
             # RFID registry check (non-breaking): a registered card that is
             # suspended, lost or blacklisted cannot board. Legacy UIDs that are
             # not in the registry keep working until they are provisioned.

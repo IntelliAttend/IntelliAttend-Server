@@ -8,6 +8,7 @@ returns ALLOW/DENY + a stable reason and writes the generic tap ledger.
 from __future__ import annotations
 
 import hashlib
+import secrets
 from datetime import datetime
 
 from typing import Any
@@ -24,6 +25,7 @@ from app.models.rfid import (
     RfidTapEvent,
     RfidZone,
 )
+from app.modules.idcard_institution.settings import zone_enabled
 from app.modules.rfid.roles import unsupported_roles
 from app.modules.rfid.errors import (
     CrossTenantError,
@@ -71,6 +73,10 @@ class RfidAccessResolver:
     async def create_reader(
         session: AsyncSession, institution_id: str, payload: ReaderCreate
     ) -> RfidReader:
+        if payload.zone_id is not None:
+            zone = await session.get(RfidZone, payload.zone_id)
+            if zone is None or str(zone.institution_id) != str(institution_id):
+                raise CrossTenantError()
         reader = RfidReader(
             institution_id=institution_id,
             device_uid=payload.device_uid,
@@ -120,6 +126,37 @@ class RfidAccessResolver:
         )
         await session.flush()
         return reader
+
+    @staticmethod
+    async def rotate_reader_secret(
+        session: AsyncSession,
+        institution_id: str,
+        reader_id: int,
+        *,
+        actor: str | None = None,
+    ) -> str:
+        """Issue a new one-time pairing secret for an existing reader.
+
+        The plaintext is returned to the caller exactly once; only its hash is
+        persisted. The previous secret stops working immediately.
+        """
+        reader = await session.get(RfidReader, reader_id)
+        if reader is None or str(reader.institution_id) != str(institution_id):
+            raise CrossTenantError()
+        secret = secrets.token_urlsafe(32)
+        reader.pairing_secret_hash = hashlib.sha256(secret.encode("utf-8")).hexdigest()
+        session.add(
+            RfidCardEvent(
+                institution_id=institution_id,
+                action="READER_SECRET_ROTATED",
+                actor=actor,
+                before_state=reader.status,
+                after_state=reader.status,
+                detail={"reader_id": reader.id, "device_uid": reader.device_uid},
+            )
+        )
+        await session.flush()
+        return secret
 
     # ------------------------------------------------------------- policies
     @staticmethod
@@ -173,6 +210,79 @@ class RfidAccessResolver:
                 )
             ).scalars().all()
         )
+
+    @staticmethod
+    async def set_zone_enabled(
+        session: AsyncSession,
+        institution_id: str,
+        zone_id: int,
+        *,
+        enabled: bool,
+        actor: str | None = None,
+        reason: str = "",
+    ) -> RfidZone:
+        """Institution control of one zone only — other zones are unaffected."""
+        zone = await session.get(RfidZone, zone_id)
+        if zone is None or str(zone.institution_id) != str(institution_id):
+            raise CrossTenantError()
+        before = zone.enabled
+        zone.enabled = enabled
+        session.add(
+            RfidCardEvent(
+                institution_id=institution_id,
+                action="ZONE_ENABLED" if enabled else "ZONE_DISABLED",
+                actor=actor,
+                before_state="ENABLED" if before else "DISABLED",
+                after_state="ENABLED" if enabled else "DISABLED",
+                reason=reason[:100] if reason else None,
+                detail={"zone_id": zone.id, "code": zone.code, "zone_type": zone.zone_type},
+            )
+        )
+        await session.flush()
+        return zone
+
+    @staticmethod
+    async def update_policy(
+        session: AsyncSession, institution_id: str, policy_id: int, payload: Any, *, actor: str | None = None
+    ) -> RfidAccessPolicy:
+        """Create a new immutable policy version and deactivate the old one."""
+        previous = await session.get(RfidAccessPolicy, policy_id)
+        if previous is None or str(previous.institution_id) != str(institution_id):
+            raise CrossTenantError()
+        replacement = await RfidAccessResolver.create_policy(session, institution_id, payload)
+        previous.enabled = False
+        session.add(
+            RfidCardEvent(
+                institution_id=institution_id,
+                action="POLICY_VERSION_CREATED",
+                actor=actor,
+                before_state=str(previous.version),
+                after_state=str(replacement.version),
+                detail={"zone_id": replacement.zone_id},
+            )
+        )
+        await session.flush()
+        return replacement
+
+    @staticmethod
+    async def disable_policy(
+        session: AsyncSession, institution_id: str, policy_id: int, *, actor: str | None = None
+    ) -> RfidAccessPolicy:
+        policy = await session.get(RfidAccessPolicy, policy_id)
+        if policy is None or str(policy.institution_id) != str(institution_id):
+            raise CrossTenantError()
+        policy.enabled = False
+        session.add(
+            RfidCardEvent(
+                institution_id=institution_id,
+                action="POLICY_DISABLED",
+                actor=actor,
+                after_state="DISABLED",
+                detail={"zone_id": policy.zone_id, "version": policy.version},
+            )
+        )
+        await session.flush()
+        return policy
 
     # -------------------------------------------------------------- resolve
     @staticmethod
@@ -251,7 +361,9 @@ class RfidAccessResolver:
         zone = await session.get(RfidZone, reader.zone_id) if reader.zone_id else None
         if zone is None or str(zone.institution_id) != str(institution_id):
             raise ZoneDisabledError()
-        if not zone.enabled:
+        if not zone.enabled or not await zone_enabled(
+            session, institution_id, zone.code, zone.zone_type
+        ):
             raise ZoneDisabledError()
 
         if dedupe_key:
@@ -443,7 +555,7 @@ class RfidAccessResolver:
         stmt = (
             select(RfidTapEvent)
             .where(RfidTapEvent.institution_id == institution_id)
-            .order_by(RfidTapEvent.received_at.desc())
+            .order_by(RfidTapEvent.received_at.desc(), RfidTapEvent.id.desc())
             .limit(min(limit, 500))
         )
         return list((await session.execute(stmt)).scalars().all())

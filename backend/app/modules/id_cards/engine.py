@@ -296,8 +296,8 @@ class IdentityCardEngine:
             role=order.person_role,
         )
         template = await session.get(IdCardTemplate, order.template_id)
-        if template is None:
-            raise TemplateNotFoundError()
+        if template is None or str(template.institution_id) != str(institution_id):
+            raise CrossTenantError()
         if await IdentityCardEngine._has_live_card(session, institution_id, order.person_id):
             raise CardStateError("ACTIVE_CARD_EXISTS", "no live card")
 

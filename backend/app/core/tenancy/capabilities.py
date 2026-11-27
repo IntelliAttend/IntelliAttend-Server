@@ -47,6 +47,7 @@ class Capability(StrEnum):
     RFID_REISSUE = "rfid.reissue"
     RFID_RETIRE = "rfid.retire"
     RFID_LOOKUP = "rfid.lookup"
+    RFID_SIMULATE = "rfid.simulate"
 
 
 CAPABILITY_MODULE: dict[Capability, str] = {
@@ -80,6 +81,7 @@ CAPABILITY_MODULE: dict[Capability, str] = {
     Capability.RFID_REISSUE: "rfid_access",
     Capability.RFID_RETIRE: "rfid_access",
     Capability.RFID_LOOKUP: "rfid_access",
+    Capability.RFID_SIMULATE: "rfid_access",
 }
 
 
@@ -102,6 +104,7 @@ _RFID_CAPS = frozenset(
         Capability.RFID_REISSUE,
         Capability.RFID_RETIRE,
         Capability.RFID_LOOKUP,
+        Capability.RFID_SIMULATE,
     }
 )
 _CARD_OPERATIONS = _CARD_CAPS | _RFID_CAPS
@@ -182,6 +185,19 @@ TEMPLATES["committee"] = {
 }
 
 
+DEFAULT_TEMPLATE = "departmental"
+
+
+def template_for_config(config: dict | None) -> str:
+    """Resolve a tenant's capability template from module config.
+
+    Unknown or missing values fall back to the documented default so a bad
+    override can never widen permissions.
+    """
+    value = (config or {}).get("capability_template")
+    return value if value in TEMPLATES else DEFAULT_TEMPLATE
+
+
 def default_capabilities(template: str, persona: str) -> frozenset[Capability]:
     """Template default for a persona; unknown persona/template -> empty (fail closed)."""
     return TEMPLATES.get(template, {}).get(persona, frozenset())
@@ -246,9 +262,11 @@ __all__ = [
     "CAPABILITY_MODULE",
     "PERSONAS",
     "Capability",
+    "DEFAULT_TEMPLATE",
     "TEMPLATES",
     "capabilities_for_modules",
     "default_capabilities",
     "persona_matrix",
     "resolve_capabilities",
+    "template_for_config",
 ]

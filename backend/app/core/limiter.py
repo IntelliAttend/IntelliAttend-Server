@@ -31,5 +31,17 @@ def get_auth_key(request: Request):
     return get_remote_address(request)
 
 
+def get_reader_key(request: Request):
+    """Rate-limit device endpoints per reader UID, falling back to client IP.
+
+    A reader UID is authenticated by its pairing secret, but the limit is
+    applied before auth — a spoofed UID only throttles its own bucket.
+    """
+    device_uid = request.headers.get("X-Reader-Device-Uid")
+    if device_uid:
+        return f"reader_limit:{device_uid.strip().lower()}"
+    return get_remote_address(request)
+
+
 # Global limiter instance
 limiter = Limiter(key_func=get_ip_key)

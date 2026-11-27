@@ -12,7 +12,11 @@ from sqlalchemy import select
 
 from app.core.authorization import AuthContext, authorize
 from app.core.database import get_session_factory
-from app.core.tenancy.capabilities import resolve_capabilities
+from app.core.tenancy.capabilities import (
+    DEFAULT_TEMPLATE,
+    resolve_capabilities,
+    template_for_config,
+)
 
 router = APIRouter(tags=["Me"])
 
@@ -36,30 +40,42 @@ async def my_capabilities(ctx: AuthContext = Depends(authorize())):
     from app.models.role_capability import RoleCapability
 
     factory = get_session_factory()
-    async with factory() as session:
-        factory = get_session_factory()
     try:
         async with factory() as session:
             rows = (
-            await session.execute(
-                select(InstitutionModule.module_code, InstitutionModule.enabled, InstitutionModule.expires_at).where(
-                    InstitutionModule.institution_id == ctx.institution_id
-                )
-            )
-        ).all()
-        modules = effective_modules([(c, bool(e), x) for c, e, x in rows], now=datetime.now(UTC))
-        persona = {"admin": "admin", "principal": "principal", "hod": "hod", "faculty": "faculty", "student": "student", "watchman": "watchman"}.get(ctx.role, ctx.role)
-        overrides = {
-            r.capability: bool(r.allowed)
-            for r in (
                 await session.execute(
-                    select(RoleCapability).where(RoleCapability.institution_id == ctx.institution_id, RoleCapability.persona == persona)
+                    select(
+                        InstitutionModule.module_code,
+                        InstitutionModule.enabled,
+                        InstitutionModule.expires_at,
+                        InstitutionModule.config,
+                    ).where(InstitutionModule.institution_id == ctx.institution_id)
                 )
-            ).scalars().all()
-        }
-        capabilities = resolve_capabilities(
-            template="departmental", persona=persona, modules=modules, overrides=overrides
-        )
+            ).all()
+            modules = effective_modules(
+                [(c, bool(e), x) for c, e, x, _cfg in rows], now=datetime.now(UTC)
+            )
+            template = DEFAULT_TEMPLATE
+            bought_modules = {str(m) for m in modules}
+            for code, _enabled, _expires, config in rows:
+                if code not in bought_modules:
+                    continue
+                candidate = template_for_config(config)
+                if candidate != DEFAULT_TEMPLATE:
+                    template = candidate
+                    break
+            persona = {"admin": "admin", "principal": "principal", "hod": "hod", "faculty": "faculty", "student": "student", "watchman": "watchman"}.get(ctx.role, ctx.role)
+            overrides = {
+                r.capability: bool(r.allowed)
+                for r in (
+                    await session.execute(
+                        select(RoleCapability).where(RoleCapability.institution_id == ctx.institution_id, RoleCapability.persona == persona)
+                    )
+                ).scalars().all()
+            }
+            capabilities = resolve_capabilities(
+                template=template, persona=persona, modules=modules, overrides=overrides
+            )
     except Exception:
         # Pre-0052 schema (rollout window): template defaults, never 500.
         return {
@@ -67,7 +83,7 @@ async def my_capabilities(ctx: AuthContext = Depends(authorize())):
             "persona": None,
             "modules": [],
             "capabilities": [],
-            "template": "departmental",
+            "template": DEFAULT_TEMPLATE,
             "schema": "pre-0052",
         }
     return {
@@ -75,5 +91,5 @@ async def my_capabilities(ctx: AuthContext = Depends(authorize())):
         "persona": persona,
         "modules": sorted(str(m) for m in modules),
         "capabilities": sorted(str(c) for c in capabilities),
-        "template": "departmental",
+        "template": template,
     }

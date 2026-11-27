@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import secrets
 from typing import Any
 
 import sqlalchemy as sa
@@ -100,8 +101,9 @@ def seed_reference_data(connection: sa.Connection, institution_id: str) -> None:
             {
                 "iid": institution_id,
                 "device_uid": device_uid,
-                # Local demo pairing secret only; production readers are provisioned via the API.
-                "secret_hash": hashlib.sha256(f"demo:{device_uid}".encode()).hexdigest(),
+                # Unknown, high-entropy secret: seeded readers are placeholders.
+                # Provision/rotate a real secret through the admin API before use.
+                "secret_hash": hashlib.sha256(secrets.token_urlsafe(32).encode()).hexdigest(),
                 "label": f"{name} Reader",
                 "zone_id": zone_id,
             },

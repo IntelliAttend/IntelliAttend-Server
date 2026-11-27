@@ -22,6 +22,7 @@ class IdCardConfig(BaseModel):
         "student_hero",
         "student_professional",
         "professional",
+        "visitor",
     )
     allow_student_theme_choice: bool = True
     allow_animation_choice: bool = True
