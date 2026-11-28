@@ -50,7 +50,7 @@ slowapi>=0.1.9             # rate limiting (core/limiter.py)
 # Cache & queue
 # ─────────────────────────────────────────────────────────────────────────────
 redis>=5.0.0               # session cache, rate limit counters, tenant key isolation
-cachetools>=7.2.4          # TTLCache in the auth cache and session cache
+cachetools>=8.0.2          # TTLCache in the auth cache and session cache
 
 # ─────────────────────────────────────────────────────────────────────────────
 # Observability
