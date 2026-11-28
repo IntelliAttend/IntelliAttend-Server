@@ -64,10 +64,12 @@ python3 -m venv .venv
 # Secret scan (macOS)
 brew install gitleaks
 
-# Docker Desktop is required for the production-image canary
+# Production-image canary needs a Docker daemon. On a Mac without Docker
+# Desktop (which needs a sudo password), this works without sudo:
+brew install docker colima && colima start
 
 # RLS rehearsal needs a disposable local database, never your dev database:
-#   createdb intelliattend_rls_local
+#   createdb -h /tmp intelliattend_rls_local
 export LOCAL_CI_RLS_DSN="postgresql://postgres@localhost:5432/intelliattend_rls_local"
 ```
 
