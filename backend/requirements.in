@@ -55,7 +55,7 @@ cachetools>=7.2.4          # TTLCache in the auth cache and session cache
 # ─────────────────────────────────────────────────────────────────────────────
 # Observability
 # ─────────────────────────────────────────────────────────────────────────────
-sentry-sdk>=2.0.0          # error tracking (GlitchTip/Sentry-compatible)
+sentry-sdk>=3.0.0          # error tracking (GlitchTip/Sentry-compatible)
 psutil>=7.2.2              # host metrics for /health and the Prometheus sampler
 opentelemetry-api>=1.20.0
 opentelemetry-sdk>=1.20.0
