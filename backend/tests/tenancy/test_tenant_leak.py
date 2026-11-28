@@ -105,10 +105,14 @@ def _seed(conn) -> None:
         conn.execute(
             "SELECT set_config('app.current_institution_id', %s, true)", (tenant,)
         )
+        # Raw SQL does not apply the ORM defaults, so every NOT NULL column
+        # on institutions must be supplied explicitly.
         conn.execute(
-            "INSERT INTO institutions (id, name, code, slug, timezone, isolation_mode, "
-            "status, created_at, updated_at) VALUES "
-            "(%s, 'Leak Test', %s, %s, 'UTC', 'pool', 'active', now(), now()) "
+            "INSERT INTO institutions (id, name, code, slug, legal_name, "
+            "display_name, institution_type, timezone, isolation_mode, status, "
+            "country, fiscal_year_start_month, progression_rule, created_at, updated_at) "
+            "VALUES (%s, 'Leak Test', %s, %s, 'Leak Test', 'Leak Test', 'college', "
+            "'UTC', 'pool', 'active', 'IN', 7, 'annual_grade', now(), now()) "
             "ON CONFLICT (id) DO NOTHING",
             (tenant, short, slug),
         )
