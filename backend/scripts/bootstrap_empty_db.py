@@ -19,12 +19,23 @@ from pathlib import Path
 
 BACKEND = Path(__file__).resolve().parents[1]
 SNAPSHOT = BACKEND / "schema" / "bootstrap.sql"
-SAFE_DB_NAMES = {"intelliattend_dev", "intelliattend_test", "intelliattend_rollback_drill"}
+# Staging is isolated and synthetic-only, so it is safe to bootstrap here too.
+SAFE_DB_NAMES = {
+    "intelliattend_dev",
+    "intelliattend_test",
+    "intelliattend_rollback_drill",
+    "intelliattend_school_staging",
+}
 
 
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--allow-non-dev", action="store_true")
+    parser.add_argument(
+        "--if-empty",
+        action="store_true",
+        help="skip when the database already has an alembic_version table",
+    )
     args = parser.parse_args()
 
     dsn = os.environ.get("DATABASE_URL", "")
@@ -44,6 +55,11 @@ def main() -> None:
     with psycopg2.connect(sync_dsn) as conn:
         conn.autocommit = True
         with conn.cursor() as cur:
+            if args.if_empty:
+                cur.execute("SELECT to_regclass('public.alembic_version')")
+                if cur.fetchone()[0] is not None:
+                    print(f"{db_name} already bootstrapped; skipping")
+                    return
             cur.execute(SNAPSHOT.read_text(encoding="utf-8"))
     print(f"schema snapshot loaded into {db_name}")
 
