@@ -30,8 +30,11 @@ the control plane; the items below must be verified before the words
    SQLite missed a real `timestamptz` bug, so Postgres execution is mandatory.
 4. **Backup / restore drill** (below): verify a restore into a clean database.
 5. **Migration rollback**: one-step `0083 → 0082 → 0083` is verified locally.
-   A full-chain downgrade to base is possible but must be followed by the empty
-   DB bootstrap above; it has not been rehearsed end-to-end on staging.
+   A full-chain downgrade to base is **not** currently viable: legacy
+   merge/branch migrations and dependent objects (e.g. `syllabus_units`) stop it
+   around `0022`. This is recorded as migration debt, not used as a rollback
+   strategy. For a fresh environment use the bootstrap above; for a release
+   rollback use the one-step migration downgrade.
 6. **Exit / retention**: `exit_gate` checks a 90-day default retention, but an
    actual purge has not been implemented or rehearsed.
 7. **Edge hardening**: confirm the wildcard TLS/Caddy and domain allowlist at the
