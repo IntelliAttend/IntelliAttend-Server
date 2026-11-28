@@ -5,8 +5,8 @@ the requirement:
 
   * functional   — the backend refuses the action (module / client / function /
                    capability / persona / scope / quota / plan flag);
-  * visible      — the AdminPanel's route map declares the owning module, so
-                   hiding the nav and the route follows the same decision.
+  * visible      — a versioned contract in this repo declares the owning
+                   module; the AdminPanel route map must match it when present.
 
 A switch that only changes a number on a screen is a bug. These tests exist to
 make that impossible to introduce silently.
@@ -14,6 +14,7 @@ make that impossible to introduce silently.
 
 from __future__ import annotations
 
+import json
 import uuid
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -276,38 +277,50 @@ async def test_plan_flag_edit_is_effective_immediately(db_session):
 # ── UI CONTRACT: every switch must have a visible consequence ────────────
 
 
-def test_frontend_route_map_covers_every_module():
-    """A module that exists in the catalog must be nameable by the UI gate.
+def _ui_contract() -> dict:
+    """The Server-owned UI gate contract.
 
-    Without this, an operator could disable a module that no route declares,
-    and the nav would keep showing a page whose API is dead — exactly the
-    'invisible vs functional' mismatch this audit is meant to prevent.
+    Keeping this in-repo removes the filesystem coupling to a sibling
+    checkout: the contract travels with the branch and works in worktrees,
+    CI and laptops alike.
     """
+    path = Path(__file__).parent / "fixtures" / "ui_contract.json"
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def test_ui_contract_covers_every_module():
+    """Every catalog module with a UI surface must have an owning route."""
     from app.core.tenancy.entitlements import CATALOG
 
-    frontend = (
-        Path(__file__).resolve().parents[4]
-        / "IntelliAttend-AdminPanel"
-        / "src"
-        / "hooks"
-        / "useMeContext.ts"
-    )
-    if not frontend.exists():
-        pytest.skip("AdminPanel checkout is not present next to this repo")
-    source = frontend.read_text(encoding="utf-8")
-    block = source.split("const MODULE_PATHS")[1].split("export function moduleForPath")[0]
+    module_paths = _ui_contract()["module_paths"]
     # Modules with no user-facing page yet: disabling them has no visible
     # consequence by definition — the backend gate still removes the API.
     backend_only = {"transport", "campus_perimeter"}
-    missing = [
-        m.value for m in CATALOG
-        if m.value not in backend_only and f"'{m.value}'" not in block
-    ]
-    assert not missing, f"modules missing from AdminPanel route map: {missing}"
+    expected = {m.value for m in CATALOG} - backend_only
+    assert set(module_paths) == expected, (
+        "UI contract modules drifted from the catalog: "
+        f"missing={sorted(expected - set(module_paths))}, "
+        f"extra={sorted(set(module_paths) - expected)}"
+    )
+    assert all(paths for paths in module_paths.values()), "module without an owning route"
 
 
-def test_frontend_route_map_covers_every_capability_with_module_owner():
-    """Every capability must be reachable from a route the UI gates."""
+def test_ui_contract_covers_every_capability():
+    """Every capability alias must be reachable through a gated UI route."""
+    values = set(_ui_contract()["path_capabilities"].values())
+    expected = {c.value for c in Capability}
+    assert values == expected, (
+        "UI contract capabilities drifted: "
+        f"missing={sorted(expected - values)}, extra={sorted(values - expected)}"
+    )
+
+
+def test_adminpanel_route_map_matches_contract_when_present():
+    """When AdminPanel ships its UI gate, it must match the contract.
+
+    The file is absent from current AdminPanel branches (tracked under
+    INT-73). When it exists, this is a hard parity check, not a warning.
+    """
     frontend = (
         Path(__file__).resolve().parents[4]
         / "IntelliAttend-AdminPanel"
@@ -315,18 +328,21 @@ def test_frontend_route_map_covers_every_capability_with_module_owner():
         / "hooks"
         / "useMeContext.ts"
     )
-    if not frontend.exists():
-        pytest.skip("AdminPanel checkout is not present next to this repo")
+    if not frontend.is_file():
+        pytest.skip("AdminPanel UI gate not present in this checkout (INT-73)")
+
     source = frontend.read_text(encoding="utf-8")
-    block = source.split("const PATH_CAPABILITIES")[1].split("export function pathCapabilityAllowed")[0]
-    missing = [c.value for c in Capability if f"'{c.value}'" not in block]
-    # Some capabilities are action-level (publish/manage) and are gated on
-    # buttons rather than routes; those are acceptable omissions here.
-    route_level = {"timetable.view", "attendance.view", "report.view", "student.view",
-                   "faculty.view", "exams.view", "fees.view", "board.display",
-                   "notify.send", "leave.approve", "settings.edit", "session.create",
-                   "admissions.verify"}
-    assert not (set(missing) & route_level), f"route-level capabilities missing from UI gate: {set(missing) & route_level}"
+    module_block = source.split("const MODULE_PATHS")[1].split("export function moduleForPath")[0]
+    capability_block = source.split(
+        "const PATH_CAPABILITIES"
+    )[1].split("export function pathCapabilityAllowed")[0]
+    contract = _ui_contract()
+    for module in contract["module_paths"]:
+        assert f"'{module}'" in module_block, f"AdminPanel missing module {module}"
+    for capability in contract["path_capabilities"].values():
+        assert f"'{capability}'" in capability_block, (
+            f"AdminPanel missing capability {capability}"
+        )
 
 
 async def test_students_list_filters_rows_by_org_scope(db_session, monkeypatch):

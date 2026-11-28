@@ -204,6 +204,7 @@ Use this only when production is broken and cannot wait for a full staging cycle
 | Copy a production key or DB dump into dev/staging | Environment separation rule |
 | Branch from your stale local `school-main` | It is behind `origin/school-main` |
 | Merge a half-finished time-engine migration | It auto-deploys to staging |
+| Add a module or capability without updating `backend/tests/governance/fixtures/ui_contract.json` | The UI gate silently drifts from the catalog |
 | Call `delete_board(..., purge_firebase=True)` as cleanup | It bricks the physical device |
 | Report `local_ci.sh --fast` as "CI green" | It skipped three gates |
 
