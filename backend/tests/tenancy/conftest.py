@@ -56,12 +56,32 @@ async def pg_async_session():
     if not url:
         pytest.skip("no PostgreSQL configured (set DATABASE_URL to a postgres:// URL)")
 
+    from sqlalchemy import event
     from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
     async_url = url.replace("postgresql://", "postgresql+asyncpg://", 1)
     engine = create_async_engine(async_url)
-    factory = async_sessionmaker(engine, expire_on_commit=False)
-    async with factory() as session:
+    connection = await engine.connect()
+    outer = await connection.begin()
+    factory = async_sessionmaker(bind=connection, expire_on_commit=False)
+    session = factory()
+
+    # The tests call session.commit() to make their fixtures visible to the
+    # resolver. Without a savepoint that would commit to the database, so a
+    # second test run against the same database (the RLS job runs the suite
+    # twice) would fail with duplicate keys. Keep every commit inside an
+    # outer transaction that is rolled back at teardown.
+    await session.begin_nested()
+
+    @event.listens_for(session.sync_session, "after_transaction_end")
+    def _restart_savepoint(sess, transaction):
+        if not transaction.nested and not sess.in_nested_transaction():
+            sess.begin_nested()
+
+    try:
         yield session
-        await session.rollback()
-    await engine.dispose()
+    finally:
+        await session.close()
+        await outer.rollback()
+        await connection.close()
+        await engine.dispose()
