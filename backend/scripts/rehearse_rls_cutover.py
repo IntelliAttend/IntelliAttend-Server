@@ -47,15 +47,18 @@ import os
 import subprocess
 import sys
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
 
 # The migration that installs the tenant policy.
 RLS_MIGRATION = "0066_rls_tenant_policies"
 
-# The revision the policy migration follows. A bootstrapped database is
-# stamped here so that `alembic upgrade head` applies the policy and
-# nothing else.
+# The revision the policy migration follows. Kept for reporting only: a
+# bootstrapped database is loaded from the head structure snapshot (which
+# already contains the policies) and stamped at head, because replaying every
+# migration from this old revision would try to recreate tables that the
+# current ORM metadata already has (e.g. institution_roles from 0068).
 RLS_MIGRATION_PREFIX = "0065_discipline_messaging"
 
 # The role the application must connect as once the backstop is armed.
@@ -163,50 +166,47 @@ def _alembic_upgrade(dsn: str, backend_dir: str) -> tuple[bool, str]:
 # ── the steps ────────────────────────────────────────────────────────────
 
 
-def _bootstrap_dev_schema(dsn: str, backend_dir: str) -> tuple[bool, str]:
-    """Create the schema and stamp it just before the policy migration.
+def _bootstrap_dev_schema(conn, dsn: str, backend_dir: str) -> tuple[bool, str]:
+    """Create the head schema from the committed structure snapshot.
 
-    Development only. The schema comes from the ORM (migration 0001 is a
-    no-op baseline), so a database built from scratch has to be created
-    from the models and then stamped at the revision *before* the policy
-    migration - that way ``alembic upgrade head`` applies exactly the
-    policy migration, and nothing else.
+    Development only. Migration 0001 is a no-op baseline, so a brand-new
+    database cannot reach head with ``alembic upgrade head`` alone. Loading
+    ``schema/bootstrap.sql`` (the same snapshot ``bootstrap_empty_db.py`` uses)
+    gives a complete head schema - including the RLS policies and FORCE
+    settings - and stamping head makes ``alembic upgrade head`` a no-op.
+
+    The previous approach (create from ORM metadata, stamp at
+    ``RLS_MIGRATION_PREFIX``, then replay every migration) broke as the schema
+    grew: tables created by later migrations (e.g. ``institution_roles`` in
+    0068) already existed from ``metadata.create_all()``, so the replay failed
+    with DuplicateTable before any isolation check could run.
 
     In production the schema already exists and this must not run.
     """
-    script = (
-        "import sys;"
-        f"sys.path.insert(0, r'{backend_dir}');"
-        "import app.models;"
-        "from sqlalchemy import create_engine;"
-        "from app.core.database import metadata;"
-        f"engine = create_engine({dsn.replace('postgresql://', 'postgresql+psycopg://', 1)!r});"
-        "metadata.create_all(engine);"
-        "engine.dispose();"
-        "print('tables:', len(metadata.tables))"
-    )
-
-    env = _subprocess_env(dsn)
-    created = subprocess.run(
-        [sys.executable, "-c", script],
-        cwd=backend_dir,
-        env=env,
-        capture_output=True,
-        text=True,
-    )
-    if created.returncode != 0:
-        return False, (created.stdout or "") + (created.stderr or "")
+    snapshot = Path(backend_dir) / "schema" / "bootstrap.sql"
+    try:
+        conn.execute(snapshot.read_text(encoding="utf-8"))
+        # The dump sets `search_path = ''` and creates every object fully
+        # qualified. That setting persists on this connection and would make
+        # every later unqualified query (institutions, departments, ...) fail.
+        conn.execute("RESET search_path")
+        # The dump also disables row security so it can dump every row. That
+        # would make every probe query fail once the connection assumes the
+        # non-bypassing runtime role ("query would be affected by RLS policy").
+        conn.execute("RESET row_security")
+    except Exception as exc:  # noqa: BLE001
+        return False, f"could not load schema snapshot: {exc}"
 
     stamped = subprocess.run(
-        [sys.executable, "-m", "alembic", "stamp", RLS_MIGRATION_PREFIX],
+        [sys.executable, "-m", "alembic", "stamp", "head"],
         cwd=backend_dir,
-        env=env,
+        env=_subprocess_env(dsn),
         capture_output=True,
         text=True,
     )
     if stamped.returncode != 0:
         return False, (stamped.stdout or "") + (stamped.stderr or "")
-    return True, (created.stdout or "").strip()
+    return True, f"head schema loaded from {snapshot.name} and stamped at head"
 
 
 def _run_postgres_tests(dsn: str, backend_dir: str) -> tuple[bool, str]:
@@ -634,14 +634,13 @@ def run(
     steps: list[Step] = []
     with _connect(dsn) as conn:
         if bootstrap:
-            ok, output = _bootstrap_dev_schema(dsn, backend_dir)
+            ok, output = _bootstrap_dev_schema(conn, dsn, backend_dir)
             steps.append(
                 Step(
                     name="bootstrap",
                     passed=ok,
                     detail=(
-                        "schema created from the ORM and stamped at "
-                        f"{RLS_MIGRATION_PREFIX}"
+                        "head schema loaded from bootstrap.sql and stamped at head"
                         if ok
                         else "could not create the schema:\n" + output[-2000:]
                     ),

@@ -20,10 +20,17 @@ class Institution(Base):
 
     # --- Identity metadata (who the institution actually is) -------------
     # These are facts about the tenant, not tenant-specific code branches.
-    legal_name: Mapped[str] = mapped_column(String(255), nullable=False, default="")
-    display_name: Mapped[str] = mapped_column(String(120), nullable=False, default="")
+    # `server_default` mirrors migration 0070 (NOT NULL DEFAULT ...). Without it,
+    # an ORM-created schema (e.g. the RLS rehearsal) has no database default, so
+    # raw SQL INSERTs that omit these columns fail with a NOT NULL violation.
+    legal_name: Mapped[str] = mapped_column(
+        String(255), nullable=False, default="", server_default=""
+    )
+    display_name: Mapped[str] = mapped_column(
+        String(120), nullable=False, default="", server_default=""
+    )
     institution_type: Mapped[str] = mapped_column(
-        String(20), nullable=False, default="college"
+        String(20), nullable=False, default="college", server_default="college"
     )
     affiliation_board: Mapped[str | None] = mapped_column(String(120), nullable=True)
     affiliation_code: Mapped[str | None] = mapped_column(String(40), nullable=True)
@@ -32,12 +39,16 @@ class Institution(Base):
     city: Mapped[str | None] = mapped_column(String(100), nullable=True)
     state: Mapped[str | None] = mapped_column(String(100), nullable=True)
     postal_code: Mapped[str | None] = mapped_column(String(20), nullable=True)
-    country: Mapped[str] = mapped_column(String(60), nullable=False, default="IN")
+    country: Mapped[str] = mapped_column(
+        String(60), nullable=False, default="IN", server_default="IN"
+    )
     contact_email: Mapped[str | None] = mapped_column(String(255), nullable=True)
     contact_phone: Mapped[str | None] = mapped_column(String(40), nullable=True)
-    fiscal_year_start_month: Mapped[int] = mapped_column(Integer, nullable=False, default=7)
+    fiscal_year_start_month: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=7, server_default="7"
+    )
     progression_rule: Mapped[str] = mapped_column(
-        String(20), nullable=False, default="annual_grade"
+        String(20), nullable=False, default="annual_grade", server_default="annual_grade"
     )
 
     created_at: Mapped[datetime] = mapped_column(

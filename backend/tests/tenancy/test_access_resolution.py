@@ -132,13 +132,13 @@ async def _resolve(session, user_id: str, role: str, institution_id: str, module
 
 
 @pytest.mark.asyncio
-async def test_a_role_grants_what_the_institution_says(pg_session):
+async def test_a_role_grants_what_the_institution_says(pg_async_session):
     """The institution's configuration decides, not the platform's map."""
     from app.models.institution_role import InstitutionRole
 
-    slug = await _make_institution(pg_session, "rls_campus_a")
-    await _make_user(pg_session, slug, "u_dean", "admin")
-    pg_session.add(
+    slug = await _make_institution(pg_async_session, "rls-campus-a")
+    await _make_user(pg_async_session, slug, "u_dean", "admin")
+    pg_async_session.add(
         InstitutionRole(
             institution_id=slug,
             role_key="dean",
@@ -147,12 +147,12 @@ async def test_a_role_grants_what_the_institution_says(pg_session):
             is_system=False,
         )
     )
-    await _grant(pg_session, slug, "dean", Permission.FEE_MANAGE.value)
-    await _assign(pg_session, slug, "u_dean", "dean")
-    await pg_session.commit()
+    await _grant(pg_async_session, slug, "dean", Permission.FEE_MANAGE.value)
+    await _assign(pg_async_session, slug, "u_dean", "dean")
+    await pg_async_session.commit()
 
     access = await _resolve(
-        pg_session,
+        pg_async_session,
         "u_dean",
         "admin",
         slug,
@@ -167,13 +167,13 @@ async def test_a_role_grants_what_the_institution_says(pg_session):
 
 
 @pytest.mark.asyncio
-async def test_the_ceiling_holds_even_with_an_explicit_grant(pg_session):
+async def test_the_ceiling_holds_even_with_an_explicit_grant(pg_async_session):
     """A grant cannot buy what the campus did not buy."""
     from app.models.institution_role import InstitutionRole
 
-    slug = await _make_institution(pg_session, "rls_campus_b")
-    await _make_user(pg_session, slug, "u_principal", "principal")
-    pg_session.add(
+    slug = await _make_institution(pg_async_session, "rls-campus-b")
+    await _make_user(pg_async_session, slug, "u_principal", "principal")
+    pg_async_session.add(
         InstitutionRole(
             institution_id=slug,
             role_key="principal",
@@ -182,28 +182,28 @@ async def test_the_ceiling_holds_even_with_an_explicit_grant(pg_session):
             is_system=True,
         )
     )
-    await _grant(pg_session, slug, "principal", Permission.FEE_MANAGE.value)
-    await _assign(pg_session, slug, "u_principal", "principal")
-    await pg_session.commit()
+    await _grant(pg_async_session, slug, "principal", Permission.FEE_MANAGE.value)
+    await _assign(pg_async_session, slug, "u_principal", "principal")
+    await pg_async_session.commit()
 
     access = await _resolve(
-        pg_session, "u_principal", "principal", slug, {Module.ATTENDANCE_CORE}
+        pg_async_session, "u_principal", "principal", slug, {Module.ATTENDANCE_CORE}
     )
     assert Permission.FEE_MANAGE.value not in access.permissions
 
 
 @pytest.mark.asyncio
-async def test_several_roles_add_up(pg_session):
+async def test_several_roles_add_up(pg_async_session):
     """A person may hold more than one role."""
     from app.models.institution_role import InstitutionRole
 
-    slug = await _make_institution(pg_session, "rls_campus_c")
-    await _make_user(pg_session, slug, "u_both", "admin")
+    slug = await _make_institution(pg_async_session, "rls-campus-c")
+    await _make_user(pg_async_session, slug, "u_both", "admin")
     for key, name, permission in (
         ("dean", "Dean", Permission.FEE_MANAGE.value),
         ("exam_cell", "Exam Cell", Permission.EXAM_SCHEDULE.value),
     ):
-        pg_session.add(
+        pg_async_session.add(
             InstitutionRole(
                 institution_id=slug,
                 role_key=key,
@@ -212,12 +212,12 @@ async def test_several_roles_add_up(pg_session):
                 is_system=False,
             )
         )
-        await _grant(pg_session, slug, key, permission)
-        await _assign(pg_session, slug, "u_both", key)
-    await pg_session.commit()
+        await _grant(pg_async_session, slug, key, permission)
+        await _assign(pg_async_session, slug, "u_both", key)
+    await pg_async_session.commit()
 
     access = await _resolve(
-        pg_session,
+        pg_async_session,
         "u_both",
         "admin",
         slug,
@@ -229,17 +229,13 @@ async def test_several_roles_add_up(pg_session):
 
 
 @pytest.mark.asyncio
-async def test_a_withhold_always_applies(pg_session):
+async def test_a_withhold_always_applies(pg_async_session):
     """An explicit withhold survives everything else."""
-    from app.models.institution_role import (
-        InstitutionRole,
-        InstitutionRolePermission,
-        UserCapabilityOverride,
-    )
+    from app.models.institution_role import InstitutionRole, UserCapabilityOverride
 
-    slug = await _make_institution(pg_session, "rls_campus_d")
-    await _make_user(pg_session, slug, "u_no", "admin")
-    pg_session.add(
+    slug = await _make_institution(pg_async_session, "rls-campus-d")
+    await _make_user(pg_async_session, slug, "u_no", "admin")
+    pg_async_session.add(
         InstitutionRole(
             institution_id=slug,
             role_key="admin",
@@ -248,17 +244,12 @@ async def test_a_withhold_always_applies(pg_session):
             is_system=True,
         )
     )
-    await _grant(pg_session, slug, "admin", Permission.FEE_MANAGE.value)
-    await _assign(pg_session, slug, "u_no", "admin")
-    pg_session.add(
-        InstitutionRolePermission(
-            institution_id=slug,
-            role_key="admin",
-            permission=Permission.FEE_MANAGE.value,
-            allowed=False,
-        )
-    )
-    pg_session.add(
+    await _grant(pg_async_session, slug, "admin", Permission.FEE_MANAGE.value)
+    await _assign(pg_async_session, slug, "u_no", "admin")
+    # The withhold is the user-level override below. Adding a second
+    # InstitutionRolePermission for the same (institution, role, permission)
+    # would violate the composite primary key - a role permission is one row.
+    pg_async_session.add(
         UserCapabilityOverride(
             user_id="u_no",
             institution_id=slug,
@@ -266,22 +257,22 @@ async def test_a_withhold_always_applies(pg_session):
             allowed=False,
         )
     )
-    await pg_session.commit()
+    await pg_async_session.commit()
 
     access = await _resolve(
-        pg_session, "u_no", "admin", slug, {Module.ATTENDANCE_CORE, Module.FEES}
+        pg_async_session, "u_no", "admin", slug, {Module.ATTENDANCE_CORE, Module.FEES}
     )
     assert Permission.FEE_MANAGE.value not in access.permissions
 
 
 @pytest.mark.asyncio
-async def test_a_person_grant_cannot_exceed_the_ceiling(pg_session):
+async def test_a_person_grant_cannot_exceed_the_ceiling(pg_async_session):
     """An individual's grant is bounded by the module ceiling too."""
     from app.models.institution_role import UserCapabilityOverride
 
-    slug = await _make_institution(pg_session, "rls_campus_e")
-    await _make_user(pg_session, slug, "u_special", "faculty")
-    pg_session.add(
+    slug = await _make_institution(pg_async_session, "rls-campus-e")
+    await _make_user(pg_async_session, slug, "u_special", "faculty")
+    pg_async_session.add(
         UserCapabilityOverride(
             user_id="u_special",
             institution_id=slug,
@@ -289,23 +280,23 @@ async def test_a_person_grant_cannot_exceed_the_ceiling(pg_session):
             allowed=True,
         )
     )
-    await pg_session.commit()
+    await pg_async_session.commit()
 
     access = await _resolve(
-        pg_session, "u_special", "faculty", slug, {Module.ATTENDANCE_CORE}
+        pg_async_session, "u_special", "faculty", slug, {Module.ATTENDANCE_CORE}
     )
     assert Permission.FEE_MANAGE.value not in access.permissions
 
 
 @pytest.mark.asyncio
-async def test_an_institution_with_no_roles_behaves_as_before(pg_session):
+async def test_an_institution_with_no_roles_behaves_as_before(pg_async_session):
     """Nothing changes until the institution says otherwise."""
-    slug = await _make_institution(pg_session, "rls_campus_f")
-    await _make_user(pg_session, slug, "u_plain", "admin")
-    await pg_session.commit()
+    slug = await _make_institution(pg_async_session, "rls-campus-f")
+    await _make_user(pg_async_session, slug, "u_plain", "admin")
+    await pg_async_session.commit()
 
     access = await _resolve(
-        pg_session,
+        pg_async_session,
         "u_plain",
         "admin",
         slug,
@@ -317,13 +308,13 @@ async def test_an_institution_with_no_roles_behaves_as_before(pg_session):
 
 
 @pytest.mark.asyncio
-async def test_an_expired_assignment_grants_nothing(pg_session):
+async def test_an_expired_assignment_grants_nothing(pg_async_session):
     """A role that ran out is not a role."""
     from app.models.institution_role import InstitutionRole, UserRole
 
-    slug = await _make_institution(pg_session, "rls_campus_g")
-    await _make_user(pg_session, slug, "u_gone", "faculty")
-    pg_session.add(
+    slug = await _make_institution(pg_async_session, "rls-campus-g")
+    await _make_user(pg_async_session, slug, "u_gone", "faculty")
+    pg_async_session.add(
         InstitutionRole(
             institution_id=slug,
             role_key="temp",
@@ -331,8 +322,8 @@ async def test_an_expired_assignment_grants_nothing(pg_session):
             scope_class=str(ScopeClass.INSTITUTION),
         )
     )
-    await _grant(pg_session, slug, "temp", Permission.FEE_MANAGE.value)
-    pg_session.add(
+    await _grant(pg_async_session, slug, "temp", Permission.FEE_MANAGE.value)
+    pg_async_session.add(
         UserRole(
             id="ur_gone_temp",
             user_id="u_gone",
@@ -341,9 +332,9 @@ async def test_an_expired_assignment_grants_nothing(pg_session):
             expires_at=datetime.now(UTC) - timedelta(days=1),
         )
     )
-    await pg_session.commit()
+    await pg_async_session.commit()
 
     access = await _resolve(
-        pg_session, "u_gone", "faculty", slug, {Module.ATTENDANCE_CORE, Module.FEES}
+        pg_async_session, "u_gone", "faculty", slug, {Module.ATTENDANCE_CORE, Module.FEES}
     )
     assert Permission.FEE_MANAGE.value not in access.permissions
