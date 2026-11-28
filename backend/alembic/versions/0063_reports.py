@@ -199,7 +199,5 @@ def downgrade() -> None:
     op.drop_index("ix_report_definitions_scope_id", table_name="report_definitions")
     op.drop_index("ix_report_definitions_module_code", table_name="report_definitions")
     op.drop_index("ix_report_definitions_code", table_name="report_definitions")
-    op.drop_index(
-        "ix_report_definitions_institution_id", "report_definitions", ["institution_id"]
-    )
+    op.drop_index("ix_report_definitions_institution_id", table_name="report_definitions")
     op.drop_table("report_definitions")

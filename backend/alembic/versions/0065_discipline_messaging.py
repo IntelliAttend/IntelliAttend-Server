@@ -67,9 +67,9 @@ def upgrade() -> None:
         sa.PrimaryKeyConstraint("id"),
     )
     op.create_index(
-        "ix_discipline_categories_institution_id", "discipline_categories", ["institution_id"]
+        "ix_discipline_categories_institution_id", table_name="discipline_categories"
     )
-    op.create_index("ix_discipline_categories_code", "discipline_categories", ["code"])
+    op.create_index("ix_discipline_categories_code", table_name="discipline_categories")
 
     op.create_table(
         "discipline_types",
@@ -92,11 +92,11 @@ def upgrade() -> None:
         sa.PrimaryKeyConstraint("id"),
     )
     op.create_index(
-        "ix_discipline_types_institution_id", "discipline_types", ["institution_id"]
+        "ix_discipline_types_institution_id", table_name="discipline_types"
     )
-    op.create_index("ix_discipline_types_category_id", "discipline_types", ["category_id"])
-    op.create_index("ix_discipline_types_code", "discipline_types", ["code"])
-    op.create_index("ix_discipline_types_severity", "discipline_types", ["severity"])
+    op.create_index("ix_discipline_types_category_id", table_name="discipline_types")
+    op.create_index("ix_discipline_types_code", table_name="discipline_types")
+    op.create_index("ix_discipline_types_severity", table_name="discipline_types")
 
     op.create_table(
         "discipline_records",
@@ -119,13 +119,13 @@ def upgrade() -> None:
         sa.PrimaryKeyConstraint("id"),
     )
     op.create_index(
-        "ix_discipline_records_institution_id", "discipline_records", ["institution_id"]
+        "ix_discipline_records_institution_id", table_name="discipline_records"
     )
-    op.create_index("ix_discipline_records_student_id", "discipline_records", ["student_id"])
-    op.create_index("ix_discipline_records_type_id", "discipline_records", ["type_id"])
-    op.create_index("ix_discipline_records_occurred_on", "discipline_records", ["occurred_on"])
-    op.create_index("ix_discipline_records_status", "discipline_records", ["status"])
-    op.create_index("ix_discipline_records_created_at", "discipline_records", ["created_at"])
+    op.create_index("ix_discipline_records_student_id", table_name="discipline_records")
+    op.create_index("ix_discipline_records_type_id", table_name="discipline_records")
+    op.create_index("ix_discipline_records_occurred_on", table_name="discipline_records")
+    op.create_index("ix_discipline_records_status", table_name="discipline_records")
+    op.create_index("ix_discipline_records_created_at", table_name="discipline_records")
 
     # ── messaging ───────────────────────────────────────────────
     op.create_table(
@@ -146,10 +146,10 @@ def upgrade() -> None:
         sa.PrimaryKeyConstraint("id"),
     )
     op.create_index(
-        "ix_notification_channels_institution_id", "notification_channels", ["institution_id"]
+        "ix_notification_channels_institution_id", table_name="notification_channels"
     )
-    op.create_index("ix_notification_channels_scope_id", "notification_channels", ["scope_id"])
-    op.create_index("ix_notification_channels_event", "notification_channels", ["event"])
+    op.create_index("ix_notification_channels_scope_id", table_name="notification_channels")
+    op.create_index("ix_notification_channels_event", table_name="notification_channels")
 
     op.create_table(
         "sms_messages",
@@ -177,15 +177,15 @@ def upgrade() -> None:
         ),
         sa.PrimaryKeyConstraint("id"),
     )
-    op.create_index("ix_sms_messages_institution_id", "sms_messages", ["institution_id"])
-    op.create_index("ix_sms_messages_phone", "sms_messages", ["phone"])
-    op.create_index("ix_sms_messages_event", "sms_messages", ["event"])
-    op.create_index("ix_sms_messages_campaign_id", "sms_messages", ["campaign_id"])
+    op.create_index("ix_sms_messages_institution_id", table_name="sms_messages")
+    op.create_index("ix_sms_messages_phone", table_name="sms_messages")
+    op.create_index("ix_sms_messages_event", table_name="sms_messages")
+    op.create_index("ix_sms_messages_campaign_id", table_name="sms_messages")
     op.create_index(
-        "ix_sms_messages_recipient_user_id", "sms_messages", ["recipient_user_id"]
+        "ix_sms_messages_recipient_user_id", table_name="sms_messages"
     )
-    op.create_index("ix_sms_messages_status", "sms_messages", ["status"])
-    op.create_index("ix_sms_messages_queued_at", "sms_messages", ["queued_at"])
+    op.create_index("ix_sms_messages_status", table_name="sms_messages")
+    op.create_index("ix_sms_messages_queued_at", table_name="sms_messages")
 
     op.create_table(
         "dnd_registry",
@@ -202,9 +202,9 @@ def upgrade() -> None:
         ),
         sa.PrimaryKeyConstraint("id"),
     )
-    op.create_index("ix_dnd_registry_institution_id", "dnd_registry", ["institution_id"])
-    op.create_index("ix_dnd_registry_phone", "dnd_registry", ["phone"])
-    op.create_index("ix_dnd_registry_created_at", "dnd_registry", ["created_at"])
+    op.create_index("ix_dnd_registry_institution_id", table_name="dnd_registry")
+    op.create_index("ix_dnd_registry_phone", table_name="dnd_registry")
+    op.create_index("ix_dnd_registry_created_at", table_name="dnd_registry")
 
     # ── integrations ─────────────────────────────────────────────
     op.create_table(
@@ -232,9 +232,9 @@ def upgrade() -> None:
         ),
         sa.PrimaryKeyConstraint("id"),
     )
-    op.create_index("ix_api_keys_institution_id", "api_keys", ["institution_id"])
-    op.create_index("ix_api_keys_key_prefix", "api_keys", ["key_prefix"])
-    op.create_index("ix_api_keys_key_hash", "api_keys", ["key_hash"])
+    op.create_index("ix_api_keys_institution_id", table_name="api_keys")
+    op.create_index("ix_api_keys_key_prefix", table_name="api_keys")
+    op.create_index("ix_api_keys_key_hash", table_name="api_keys")
 
     op.create_table(
         "webhook_endpoints",
@@ -258,7 +258,7 @@ def upgrade() -> None:
         sa.PrimaryKeyConstraint("id"),
     )
     op.create_index(
-        "ix_webhook_endpoints_institution_id", "webhook_endpoints", ["institution_id"]
+        "ix_webhook_endpoints_institution_id", table_name="webhook_endpoints"
     )
 
     op.create_table(
@@ -291,12 +291,12 @@ def upgrade() -> None:
         sa.PrimaryKeyConstraint("id"),
     )
     op.create_index(
-        "ix_webhook_deliveries_institution_id", "webhook_deliveries", ["institution_id"]
+        "ix_webhook_deliveries_institution_id", table_name="webhook_deliveries"
     )
-    op.create_index("ix_webhook_deliveries_endpoint_id", "webhook_deliveries", ["endpoint_id"])
-    op.create_index("ix_webhook_deliveries_event_type", "webhook_deliveries", ["event_type"])
-    op.create_index("ix_webhook_deliveries_status", "webhook_deliveries", ["status"])
-    op.create_index("ix_webhook_deliveries_created_at", "webhook_deliveries", ["created_at"])
+    op.create_index("ix_webhook_deliveries_endpoint_id", table_name="webhook_deliveries")
+    op.create_index("ix_webhook_deliveries_event_type", table_name="webhook_deliveries")
+    op.create_index("ix_webhook_deliveries_status", table_name="webhook_deliveries")
+    op.create_index("ix_webhook_deliveries_created_at", table_name="webhook_deliveries")
 
     # ── withdrawal ───────────────────────────────────────────────
     op.create_table(
@@ -328,13 +328,13 @@ def upgrade() -> None:
         sa.PrimaryKeyConstraint("id"),
     )
     op.create_index(
-        "ix_student_withdrawals_institution_id", "student_withdrawals", ["institution_id"]
+        "ix_student_withdrawals_institution_id", table_name="student_withdrawals"
     )
-    op.create_index("ix_student_withdrawals_student_id", "student_withdrawals", ["student_id"])
-    op.create_index("ix_student_withdrawals_category", "student_withdrawals", ["category"])
-    op.create_index("ix_student_withdrawals_status", "student_withdrawals", ["status"])
+    op.create_index("ix_student_withdrawals_student_id", table_name="student_withdrawals")
+    op.create_index("ix_student_withdrawals_category", table_name="student_withdrawals")
+    op.create_index("ix_student_withdrawals_status", table_name="student_withdrawals")
     op.create_index(
-        "ix_student_withdrawals_workflow_code", "student_withdrawals", ["workflow_code"]
+        "ix_student_withdrawals_workflow_code", table_name="student_withdrawals"
     )
     op.create_index(
         "ix_student_withdrawals_workflow_instance_id",
@@ -342,7 +342,7 @@ def upgrade() -> None:
         ["workflow_instance_id"],
     )
     op.create_index(
-        "ix_student_withdrawals_requested_at", "student_withdrawals", ["requested_at"]
+        "ix_student_withdrawals_requested_at", table_name="student_withdrawals"
     )
 
 
@@ -356,7 +356,7 @@ def downgrade() -> None:
     op.drop_index("ix_student_withdrawals_category", table_name="student_withdrawals")
     op.drop_index("ix_student_withdrawals_student_id", table_name="student_withdrawals")
     op.drop_index(
-        "ix_student_withdrawals_institution_id", "student_withdrawals", ["institution_id"]
+        "ix_student_withdrawals_institution_id", table_name="student_withdrawals"
     )
     op.drop_table("student_withdrawals")
 
@@ -394,7 +394,7 @@ def downgrade() -> None:
     op.drop_index("ix_notification_channels_event", table_name="notification_channels")
     op.drop_index("ix_notification_channels_scope_id", table_name="notification_channels")
     op.drop_index(
-        "ix_notification_channels_institution_id", "notification_channels", ["institution_id"]
+        "ix_notification_channels_institution_id", table_name="notification_channels"
     )
     op.drop_table("notification_channels")
 
@@ -404,7 +404,7 @@ def downgrade() -> None:
     op.drop_index("ix_discipline_records_type_id", table_name="discipline_records")
     op.drop_index("ix_discipline_records_student_id", table_name="discipline_records")
     op.drop_index(
-        "ix_discipline_records_institution_id", "discipline_records", ["institution_id"]
+        "ix_discipline_records_institution_id", table_name="discipline_records"
     )
     op.drop_table("discipline_records")
 
@@ -416,6 +416,6 @@ def downgrade() -> None:
 
     op.drop_index("ix_discipline_categories_code", table_name="discipline_categories")
     op.drop_index(
-        "ix_discipline_categories_institution_id", "discipline_categories", ["institution_id"]
+        "ix_discipline_categories_institution_id", table_name="discipline_categories"
     )
     op.drop_table("discipline_categories")
