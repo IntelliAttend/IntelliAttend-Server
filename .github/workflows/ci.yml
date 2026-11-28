@@ -117,6 +117,25 @@ jobs:
         run: python -m pytest tests -m "not integration and not performance"
 
   # ─────────────────────────────────────────────────────────────────────────────
+  # Tenant-local time must come from app.core.time (institutions.timezone).
+  # Baseline: the existing 19 legacy clock call sites are debt, but a NEW
+  # bare clock or fixed timezone fails the build.
+  # Re-baseline deliberately with:
+  #   python scripts/audit_time_clocks.py --write-baseline
+  time-clocks:
+    name: Time clock gate
+    if: >-
+      github.event_name == 'pull_request' ||
+      (github.event_name == 'push' && github.ref_name == 'school-dev')
+    runs-on: [self-hosted, Linux, staging-runner]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Audit business clocks
+        working-directory: backend
+        run: python3 scripts/audit_time_clocks.py --check-baseline
+
+  # ─────────────────────────────────────────────────────────────────────────────
   # Tenant isolation gate.
   #
   # The audit finds the three ways a query escapes its campus:
