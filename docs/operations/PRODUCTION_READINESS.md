@@ -29,8 +29,9 @@ the control plane; the items below must be verified before the words
    integration tests with `--run-integration`, and the frontend `npm run test`.
    SQLite missed a real `timestamptz` bug, so Postgres execution is mandatory.
 4. **Backup / restore drill** (below): verify a restore into a clean database.
-5. **Migration rollback**: rehearse `alembic downgrade` through 0083, especially
-   0081 which rewrites role values.
+5. **Migration rollback**: one-step `0083 → 0082 → 0083` is verified locally.
+   A full-chain downgrade to base is possible but must be followed by the empty
+   DB bootstrap above; it has not been rehearsed end-to-end on staging.
 6. **Exit / retention**: `exit_gate` checks a 90-day default retention, but an
    actual purge has not been implemented or rehearsed.
 7. **Edge hardening**: confirm the wildcard TLS/Caddy and domain allowlist at the
@@ -41,6 +42,22 @@ the control plane; the items below must be verified before the words
    shipping and immutability for both audit tables.
 10. **Deployment policy**: staging is triggered on push to `school-dev` **and**
     manual dispatch in the workflow. AGENTS.md must say the same thing.
+
+## Empty database bootstrap (important)
+
+`0001_baseline.py` is a no-op that assumes an existing schema. An empty database
+therefore **cannot** reach head with `alembic upgrade head` alone. Use the
+committed structure-only snapshot first:
+
+```bash
+export DATABASE_URL='postgresql+asyncpg://user:pass@host:5432/intelliattend_dev'
+python backend/scripts/bootstrap_empty_db.py
+```
+
+The script refuses non-dev database names unless `--allow-non-dev` is passed,
+loads `backend/schema/bootstrap.sql` (structure only, no data or secrets), stamps
+head and verifies `alembic upgrade head`. Verified locally: empty DB → head, then
+`downgrade 0082` → `upgrade head` cleanly.
 
 ## Backup and restore drill
 
