@@ -1,6 +1,6 @@
 from datetime import UTC, datetime, timezone
 
-from sqlalchemy import JSON, DateTime, ForeignKey, Index, String
+from sqlalchemy import JSON, DateTime, ForeignKey, Index, Integer, String
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.models.base import Base
@@ -57,6 +57,10 @@ class Section(Base):
     # backfills it). Once no writer leaves it NULL, make it NOT NULL (0049).
     term_id: Mapped[str | None] = mapped_column(
         String(64), ForeignKey("academic_terms.id", ondelete="SET NULL"), nullable=True
+    )
+    # Stable intake cohort; sections stay A/B/C while the term changes.
+    batch_id: Mapped[int | None] = mapped_column(
+        Integer, ForeignKey("admission_batches.id", ondelete="SET NULL"), nullable=True
     )
     created_at: Mapped[datetime] = mapped_column(nullable=False, default=lambda: datetime.now(UTC))
     updated_at: Mapped[datetime] = mapped_column(nullable=False, default=lambda: datetime.now(UTC))

@@ -570,9 +570,28 @@ from app.api.v1 import (
 from app.api.v1 import (
     workflow as workflow_api,
 )
+from app.api.v1.board_context import router as board_context_router
 from app.api.v1.board_update import router as board_update_router
 from app.api.v1.permissions import router as permissions_router
 from app.modules.academics.router import router as academics_router
+from app.modules.admin_reports.authority_documents_router import (
+    router as authority_documents_router,
+)
+from app.modules.admin_reports.calendar_actions_router import (
+    router as calendar_actions_router,
+)
+from app.modules.admin_reports.calendar_day_tasks_router import (
+    router as calendar_day_tasks_router,
+)
+from app.modules.admin_reports.calendar_sources_router import (
+    router as calendar_sources_router,
+)
+from app.modules.admin_reports.exam_series_router import (
+    router as exam_series_router,
+)
+from app.modules.admin_reports.exam_sessions_router import (
+    router as exam_sessions_router,
+)
 from app.modules.admin_reports.holidays_router import router as holidays_router
 from app.modules.admin_reports.router import router as admin_reports_router
 from app.modules.admissions.router import router as admissions_router
@@ -598,6 +617,7 @@ from app.modules.leaves.student_router import router as student_leaves_router
 from app.modules.me.router import router as me_router
 from app.modules.media_push.router import router as v2_media_push_router
 from app.modules.messaging.router import router as messaging_router
+from app.modules.planning.router import router as planning_grids_router
 from app.modules.platform.router import router as platform_router
 from app.modules.principal.router import router as principal_router
 from app.modules.progression.router import router as progression_router
@@ -726,14 +746,9 @@ async def get_server_time():
     """
     High-precision server time for TOTP synchronization (old client compat).
     """
-    from datetime import UTC, datetime
+    from app.core.timekernel.clock import server_time_payload
 
-    now = datetime.now(UTC)
-    return {
-        "status": "success",
-        "server_time": now.isoformat(),
-        "epoch_ms": int(now.timestamp() * 1000),
-    }
+    return {"status": "success", **server_time_payload()}
 
 
 # ── WebSocket Ticket (board Flutter client expects POST /api/v1/websocket/ticket) ──
@@ -997,6 +1012,7 @@ app.include_router(
     board.router, prefix="/api/v1/board", tags=["SmartBoard"],
     dependencies=_G_BOARD + _G_BOARD_CLIENT,
 )
+app.include_router(board_context_router, tags=["SmartBoard Context"], dependencies=_G_BOARD)
 app.include_router(
     board_update_router, prefix="/api/v1/board", tags=["Board Updates"], dependencies=_G_BOARD
 )
@@ -1124,6 +1140,27 @@ app.include_router(
 
 app.include_router(admin_reports_router, tags=["Admin: Reports"], dependencies=_G_ADMIN)
 app.include_router(holidays_router, tags=["Admin: Holidays"], dependencies=_G_ADMIN)
+app.include_router(
+    calendar_day_tasks_router, tags=["Admin: Calendar Day Tasks"], dependencies=_G_ADMIN
+)
+app.include_router(
+    calendar_sources_router, tags=["Admin: Calendar Sources"], dependencies=_G_ADMIN
+)
+app.include_router(
+    authority_documents_router, tags=["Admin: Authority Documents"], dependencies=_G_ADMIN
+)
+app.include_router(
+    exam_series_router, tags=["Admin: Exam Series"], dependencies=_G_ADMIN
+)
+app.include_router(
+    exam_sessions_router, tags=["Admin: Exam Sessions"], dependencies=_G_ADMIN
+)
+app.include_router(
+    calendar_actions_router, tags=["Admin: Calendar Actions"], dependencies=_G_ADMIN
+)
+app.include_router(
+    planning_grids_router, tags=["Admin: Planning Grids"], dependencies=_G_ADMIN
+)
 
 # V1 Faculty Resources Router
 app.include_router(resource_router, tags=["Faculty: Resources"], dependencies=_G_RESOURCES)

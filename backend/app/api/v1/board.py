@@ -22,6 +22,7 @@ from app.core.authorization import AuthContext, authorize
 from app.core.constants import SessionStatus
 from app.core.json_serializer import safe_json_dumps
 from app.core.tenancy.repository import guard_fetch_or_none, scope_select
+from app.core.timekernel.clock import context_clock, server_time_payload
 from app.schemas.board_hydration_schema import BoardHydrateResponse
 from app.services.board.board_hydration_service import BoardHydrationService
 from app.services.runtime_state_store import runtime_state_store
@@ -265,6 +266,7 @@ async def sync_board_time(
     server_timestamp_ms = int(datetime.now(UTC).timestamp() * 1000)
 
     return {
+        **server_time_payload(context_clock()),
         "server_timestamp_ms": server_timestamp_ms,
         "server_received_at_ms": server_received_at_ms,
         "client_timestamp_ms": body.client_timestamp_ms,

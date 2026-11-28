@@ -79,7 +79,14 @@ else
   bad "audit_tenant_isolation.py --check-baseline"
 fi
 
-section "5/8 RLS cutover rehearsal (needs disposable PostgreSQL)"
+section "5/9 Time clock baseline"
+if (cd backend && "$PY" scripts/audit_time_clocks.py --check-baseline); then
+  ok "audit_time_clocks.py --check-baseline"
+else
+  bad "audit_time_clocks.py --check-baseline"
+fi
+
+section "6/9 RLS cutover rehearsal (needs disposable PostgreSQL)"
 if [[ -z "${LOCAL_CI_RLS_DSN:-}" ]]; then
   if [[ $FAST -eq 1 ]]; then
     skip "RLS rehearsal (no LOCAL_CI_RLS_DSN; see header for setup)"
@@ -95,7 +102,7 @@ else
   fi
 fi
 
-section "6/8 Production image build (Docker)"
+section "7/9 Production image build (Docker)"
 if ! command -v docker >/dev/null 2>&1; then
   if [[ $FAST -eq 1 ]]; then
     skip "docker build (Docker not installed)"
@@ -108,7 +115,7 @@ else
   bad "docker build -f backend/Dockerfile backend"
 fi
 
-section "7/8 Secret scan (gitleaks, full history)"
+section "8/9 Secret scan (gitleaks, full history)"
 if ! command -v gitleaks >/dev/null 2>&1; then
   if [[ $FAST -eq 1 ]]; then
     skip "gitleaks (not installed: brew install gitleaks)"
@@ -121,7 +128,7 @@ else
   bad "gitleaks detect"
 fi
 
-section "8/8 Environment separation audit"
+section "9/9 Environment separation audit"
 if "$PY" scripts/audit_environment_separation.py; then
   ok "audit_environment_separation.py"
 else

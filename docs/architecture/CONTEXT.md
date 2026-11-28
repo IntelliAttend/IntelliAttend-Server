@@ -246,9 +246,10 @@ cd backend && ../.venv/bin/python -m pytest tests/tenancy -q                # ch
 
 - Local DB: `intelliattend_dev` (`intelliattend_owner` / `intelliattend_owner_dev`).
 - Snapshots: `~/Dev/IntelliAttend-local-db/*.dump`.
-- Alembic: always local first; current head on `school-dev` is
-  `0083_groups_and_api_tokens` (verify with `.venv/bin/python -m alembic heads`).
-  An empty DB needs `python backend/scripts/bootstrap_empty_db.py` first.
+- Alembic: always local first; verify the current head with
+  `.venv/bin/python -m alembic heads` (the ICOP line renumbers revisions, so a
+  hardcoded number is always stale). An empty DB needs
+  `python backend/scripts/bootstrap_empty_db.py` first.
 - New tenant table? It must carry `institution_id` from day one; then stamp it
   at the creation site (`stamp_if_context` for request paths, explicit tenant
   for device paths). New route? It is `TENANT` by default — confirm in the manifest.
