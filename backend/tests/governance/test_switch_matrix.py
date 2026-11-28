@@ -292,6 +292,8 @@ def test_frontend_route_map_covers_every_module():
         / "hooks"
         / "useMeContext.ts"
     )
+    if not frontend.exists():
+        pytest.skip("AdminPanel checkout is not present next to this repo")
     source = frontend.read_text(encoding="utf-8")
     block = source.split("const MODULE_PATHS")[1].split("export function moduleForPath")[0]
     # Modules with no user-facing page yet: disabling them has no visible
@@ -313,6 +315,8 @@ def test_frontend_route_map_covers_every_capability_with_module_owner():
         / "hooks"
         / "useMeContext.ts"
     )
+    if not frontend.exists():
+        pytest.skip("AdminPanel checkout is not present next to this repo")
     source = frontend.read_text(encoding="utf-8")
     block = source.split("const PATH_CAPABILITIES")[1].split("export function pathCapabilityAllowed")[0]
     missing = [c.value for c in Capability if f"'{c.value}'" not in block]

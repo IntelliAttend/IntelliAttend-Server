@@ -25,8 +25,11 @@
 #   8. env-separation    — dev/staging config must not reference production
 #                          Firebase, DB name, keys, or data dumps
 #
-# Deploy engineering (deploy-do.yml / deploy-staging.yml / release.yml /
-# security.yml / ops-shell.yml) is untouched — it was already self-contained.
+# All jobs (here and in the deploy/security/release workflows) run on the
+# repo-scoped self-hosted runner labelled `staging-runner`. GitHub-hosted
+# `ubuntu-latest` minutes are billed; self-hosted minutes are not. The runner
+# lives on an isolated staging droplet, is registered at repo scope only, and
+# is never placed on the production droplet (it can execute repository code).
 # ─────────────────────────────────────────────────────────────────────────────
 
 name: CI
@@ -47,7 +50,7 @@ permissions:
 jobs:
   lint:
     name: Lint
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, Linux, staging-runner]
     steps:
       - uses: actions/checkout@v4
 
@@ -66,7 +69,7 @@ jobs:
 
   type-check:
     name: Type Check
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, Linux, staging-runner]
     # ADVISORY (was `mypy-advisory: true`): the codebase carries ~106 pre-existing
     # mypy errors, so the job reports them without blocking the pipeline.
     # `continue-on-error` sits on the STEP, not the job: at job level the check
@@ -92,7 +95,7 @@ jobs:
 
   test:
     name: Test
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, Linux, staging-runner]
     steps:
       - uses: actions/checkout@v4
 
@@ -131,7 +134,7 @@ jobs:
   # ─────────────────────────────────────────────────────────────────────────────
   tenant-isolation:
     name: Tenant isolation
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, Linux, staging-runner]
     steps:
       - uses: actions/checkout@v4
 
@@ -165,7 +168,7 @@ jobs:
   # ─────────────────────────────────────────────────────────────────────────────
   rls-cutover:
     name: RLS cutover rehearsal
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, Linux, staging-runner]
     services:
       postgres:
         image: postgres:16
@@ -226,7 +229,7 @@ jobs:
 
   build:
     name: Build (docker)
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, Linux, staging-runner]
     steps:
       - uses: actions/checkout@v4
 
@@ -234,7 +237,7 @@ jobs:
         run: docker build -f backend/Dockerfile backend
   security:
     name: Security (gitleaks)
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, Linux, staging-runner]
     steps:
       - uses: actions/checkout@v4
         with:
@@ -254,7 +257,7 @@ jobs:
 
   env-separation:
     name: Environment separation audit
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, Linux, staging-runner]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -273,7 +276,7 @@ jobs:
   integration-guard:
     name: Guard — school-dev is PR-only
     if: github.event_name == 'push' && github.ref_name == 'school-dev'
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, Linux, staging-runner]
     permissions:
       contents: read
       pull-requests: read
@@ -307,7 +310,7 @@ jobs:
     name: Backport — reconcile school-main into school-dev
     if: github.event_name == 'push' && github.ref_name == 'school-main'
     needs: [build]
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, Linux, staging-runner]
     permissions:
       contents: write
       pull-requests: write

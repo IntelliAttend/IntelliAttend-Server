@@ -31,7 +31,7 @@ env:
 jobs:
   deploy-staging:
     name: Isolated staging deploy + smoke
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, Linux, staging-runner]
     environment: test
     steps:
       - uses: actions/checkout@v4

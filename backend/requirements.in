@@ -76,3 +76,10 @@ openpyxl>=3.1.0            # .xlsx report templates + export (core/report_engine
 # ─────────────────────────────────────────────────────────────────────────────
 httpx>=0.25.0              # outbound HTTP: webhooks, WhatsApp gateway, board calls
 python-dateutil>=2.8.2     # date arithmetic (modules/dashboard/service.py)
+
+# ── Constraints on transitive dependencies ────────────────────────────────────
+# `deprecated` is pulled in by `limits`. Versions 2.x/3.x require Python >=3.12,
+# but this service (CI + Dockerfile) runs on Python 3.11. Pin 1.3.1: it supports
+# 3.11 and is compatible with the pinned wrapt 2.x (wrapt<3). Without this pin a
+# fresh `pip-compile` can silently reintroduce an uninstallable version.
+deprecated==1.3.1

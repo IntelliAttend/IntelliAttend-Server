@@ -27,7 +27,7 @@ env:
 jobs:
   run:
     name: Run command on droplet
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, Linux, staging-runner]
     # Scopes this job to the production environment. The environment only
     # accepts deployments from the school-main branch, so dispatch this
     # workflow against the school-main ref (Actions → Ops Shell → Run
