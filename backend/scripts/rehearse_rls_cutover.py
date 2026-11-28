@@ -274,7 +274,16 @@ def step_migrate(conn, dsn: str, backend_dir: str, skip: bool) -> Step:
         revision = row[0] if row else None
     except Exception:
         pass
-    applied = bool(revision and revision.endswith(RLS_MIGRATION))
+    # The RLS policy was installed at 0066; later migrations keep it. Requiring
+    # 0066 to be the literal head made every subsequent migration look like a
+    # failed cutover even though the policies were still correct (step 4 checks
+    # them directly).
+    applied = bool(
+        revision
+        and len(revision) >= 4
+        and revision[:4].isdigit()
+        and int(revision[:4]) >= int(RLS_MIGRATION[:4])
+    )
     return Step(
         name="migrate",
         passed=ok and applied,
