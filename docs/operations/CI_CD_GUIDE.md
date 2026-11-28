@@ -19,9 +19,9 @@ those workflows do not exist in this repo.
 
 | File | Trigger | Job |
 |---|---|---|
-| `ci.yml` | push + PR to `school-main`, `school-dev` | lint, mypy (advisory), SQLite tests, tenant-isolation baseline, RLS cutover rehearsal, Docker build, gitleaks, env audit, `integration-guard`, `backport` |
+| `ci.yml` | push + PR to `school-main`, `school-dev` | **light** on every PR and `school-dev` push: lint, mypy (advisory), SQLite tests, gitleaks. **heavy** only on `school-main` push: tenant-isolation, RLS rehearsal, Docker build, env audit. Plus `integration-guard` and `backport`. |
 | `deploy-staging.yml` | push to `school-dev` touching `backend/**`, staging compose or smoke script; also manual dispatch | deploy to isolated staging droplet, migrate, health check, smoke suite |
-| `deploy-do.yml` | push to `school-main`; manual dispatch | guard (PR discipline / `(#hotfix)`), pre-deploy DB backup, sync, build, health check |
+| `deploy-do.yml` | `workflow_run`: CI completed successfully with head branch `school-main` | guard (PR discipline / `(#hotfix)`), pre-deploy DB backup, sync, build, health check. Cannot start on a red CI run. |
 | `security.yml` | PR to both branches, push to `school-main`, weekly | pip-audit + CodeQL |
 | `release.yml` | `v*` tags | GitHub Release + container image |
 | `ops-shell.yml` | manual only | operator shell |
@@ -45,7 +45,10 @@ See `../architecture/ENVIRONMENT_SEPARATION.md` and `../runbooks/STAGING_DROPLET
 
 ## 3. Production deploy
 
-On push to `school-main`, `deploy-do.yml`:
+`workflow_dispatch` was deliberately removed from `deploy-do.yml`: a manual button
+would bypass the CI gate. During the Actions outage use the SSH checklist below.
+
+After CI finishes **green** on `school-main`, its `workflow_run` starts `deploy-do.yml`, which:
 
 1. verifies PR discipline (merge from `school-dev`, or a `(#hotfix)` subject);
 2. takes a pre-deploy database backup outside `/opt/intelliattend`;

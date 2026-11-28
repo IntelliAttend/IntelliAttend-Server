@@ -7,23 +7,20 @@
 # A pipeline that can vanish without a commit here is not a pipeline.
 # Same rationale as IntelliAttend-AdminPanel/.github/workflows/ci.yml.
 #
-# Jobs:
-#   1. lint              — ruff over backend/ (config: backend/pyproject.toml)
-#   2. type-check        — mypy, ADVISORY: pre-existing errors never block CI
-#   3. test              — pytest backend/tests. Self-contained: conftest pins
-#                          DATABASE_URL to in-memory sqlite and mocks Firebase,
-#                          so no Postgres/Redis services are needed. The
-#                          `integration` and `performance` markers are
-#                          deselected — those need live infrastructure.
-#   4. build             — production Docker image canary (backend/Dockerfile is
-#                          what deploy-do.yml ships, so a failure here is a
-#                          deploy failure caught before it reaches production)
-#   5. security          — gitleaks secret scan against .gitleaks.toml
-#   6. integration-guard — school-dev is PR-only (rejects direct pushes)
-#   7. backport          — school-main → school-dev reconciliation after a
-#                          production push (hotfix path)
-#   8. env-separation    — dev/staging config must not reference production
-#                          Firebase, DB name, keys, or data dumps
+# Two tiers, to keep the monthly Actions budget for what actually ships:
+#
+#   LIGHT (every PR, plus pushes to school-dev):
+#     lint, advisory type-check, SQLite tests, gitleaks
+#   HEAVY (only on a push to school-main, i.e. the promotion):
+#     tenant-isolation, RLS rehearsal, production image build, env audit
+#
+#   ALWAYS (cheap guards):
+#     integration-guard on school-dev pushes;
+#     backport on school-main pushes.
+#
+# `deploy-do.yml` listens for a SUCCESSFUL CI run on school-main via
+# `workflow_run`, so the deploy cannot start on a red run. There is no
+# duplicate preflight: CI runs once as the final gate, then deploy starts.
 #
 # All jobs (here and in the deploy/security/release workflows) run on the
 # repo-scoped self-hosted runner labelled `staging-runner`. GitHub-hosted
@@ -50,6 +47,9 @@ permissions:
 jobs:
   lint:
     name: Lint
+    if: >-
+      github.event_name == 'pull_request' ||
+      (github.event_name == 'push' && github.ref_name == 'school-dev')
     runs-on: [self-hosted, Linux, staging-runner]
     steps:
       - uses: actions/checkout@v4
@@ -69,6 +69,9 @@ jobs:
 
   type-check:
     name: Type Check
+    if: >-
+      github.event_name == 'pull_request' ||
+      (github.event_name == 'push' && github.ref_name == 'school-dev')
     runs-on: [self-hosted, Linux, staging-runner]
     # ADVISORY (was `mypy-advisory: true`): the codebase carries ~106 pre-existing
     # mypy errors, so the job reports them without blocking the pipeline.
@@ -95,6 +98,9 @@ jobs:
 
   test:
     name: Test
+    if: >-
+      github.event_name == 'pull_request' ||
+      (github.event_name == 'push' && github.ref_name == 'school-dev')
     runs-on: [self-hosted, Linux, staging-runner]
     steps:
       - uses: actions/checkout@v4
@@ -153,6 +159,7 @@ jobs:
   # ─────────────────────────────────────────────────────────────────────────────
   tenant-isolation:
     name: Tenant isolation
+    if: github.event_name == 'push' && github.ref_name == 'school-main'
     runs-on: [self-hosted, Linux, staging-runner]
     steps:
       - uses: actions/checkout@v4
@@ -187,6 +194,7 @@ jobs:
   # ─────────────────────────────────────────────────────────────────────────────
   rls-cutover:
     name: RLS cutover rehearsal
+    if: github.event_name == 'push' && github.ref_name == 'school-main'
     runs-on: [self-hosted, Linux, staging-runner]
     services:
       postgres:
@@ -248,6 +256,7 @@ jobs:
 
   build:
     name: Build (docker)
+    if: github.event_name == 'push' && github.ref_name == 'school-main'
     runs-on: [self-hosted, Linux, staging-runner]
     steps:
       - uses: actions/checkout@v4
@@ -256,6 +265,9 @@ jobs:
         run: docker build -f backend/Dockerfile backend
   security:
     name: Security (gitleaks)
+    if: >-
+      github.event_name == 'pull_request' ||
+      (github.event_name == 'push' && github.ref_name == 'school-dev')
     runs-on: [self-hosted, Linux, staging-runner]
     steps:
       - uses: actions/checkout@v4
@@ -276,6 +288,7 @@ jobs:
 
   env-separation:
     name: Environment separation audit
+    if: github.event_name == 'push' && github.ref_name == 'school-main'
     runs-on: [self-hosted, Linux, staging-runner]
     steps:
       - uses: actions/checkout@v4
@@ -328,7 +341,8 @@ jobs:
   backport:
     name: Backport — reconcile school-main into school-dev
     if: github.event_name == 'push' && github.ref_name == 'school-main'
-    needs: [build]
+    # Independent of the heavy gate: even a failed promotion must not strand
+    # a hotfix in production only. The reconciliation PR is reviewable.
     runs-on: [self-hosted, Linux, staging-runner]
     permissions:
       contents: write
