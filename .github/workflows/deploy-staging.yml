@@ -80,6 +80,10 @@ jobs:
             export STAGING_API_PORT=8001
             export STAGING_DB_PORT=5433
             docker compose -f docker-compose.staging.yml --env-file ${{ env.APP_DIR }}/backend/.env.staging up -d --build
+            # 0001 is a no-op baseline: a blank database cannot reach head with
+            # `alembic upgrade head` alone. Load the structure snapshot first
+            # (idempotent via --if-empty), then let Alembic own the schema.
+            docker compose -f docker-compose.staging.yml --env-file ${{ env.APP_DIR }}/backend/.env.staging run --rm api-staging python scripts/bootstrap_empty_db.py --if-empty
             docker compose -f docker-compose.staging.yml --env-file ${{ env.APP_DIR }}/backend/.env.staging run --rm api-staging alembic upgrade head
             docker compose -f docker-compose.staging.yml --env-file ${{ env.APP_DIR }}/backend/.env.staging ps
           BUILD
