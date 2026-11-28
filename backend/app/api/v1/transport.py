@@ -8,8 +8,13 @@ M1 source). Streaming/WS fan-out lands in M2 — Postgres is the truth.
 import logging
 from datetime import UTC, datetime, timedelta
 
-from fastapi import APIRouter, Depends, Header
+from fastapi import APIRouter, Depends, Header, Query
+from sqlalchemy import select
 
+from app.core.authorization import AuthContext, authorize
+from app.core.database import get_session_factory
+from app.core.tenancy.repository import scope_select
+from app.models.transport import BusTapEvent
 from app.schemas.transport_schema import (
     DeviceLoginRequest,
     DeviceLoginResponse,
@@ -23,9 +28,42 @@ from app.schemas.transport_schema import (
 from app.services.transport_service import TransportService
 
 router = APIRouter()
+# Admin read surface. Mounted separately so device credentials never apply here.
+admin_router = APIRouter(prefix="/api/v1/admin/transport", tags=["Transport: Admin"])
 logger = logging.getLogger(__name__)
 
 EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
+
+
+@admin_router.get("/tap-events")
+async def admin_tap_events(
+    limit: int = Query(100, ge=1, le=500),
+    ctx: AuthContext = Depends(authorize()),
+):
+    """Recent bus tap history for the institution admin (module-gated)."""
+    factory = get_session_factory()
+    async with factory() as session:
+        rows = (
+            await session.execute(
+                scope_select(select(BusTapEvent), BusTapEvent)
+                .order_by(BusTapEvent.received_at.desc())
+                .limit(limit)
+            )
+        ).scalars().all()
+        return [
+            {
+                "id": r.id,
+                "trip_id": r.trip_id,
+                "device_id": r.device_id,
+                "card_uid": r.card_uid,
+                "direction": r.direction,
+                "lat": r.lat,
+                "lng": r.lng,
+                "detected_at": r.detected_at_utc.isoformat() if r.detected_at_utc else None,
+                "received_at": r.received_at.isoformat() if r.received_at else None,
+            }
+            for r in rows
+        ]
 
 
 @router.post("/device/login", response_model=DeviceLoginResponse)

@@ -1,0 +1,49 @@
+# IntelliAttend Server — development & test dependencies (direct)
+#
+# The locked, hash-pinned install is `requirements-dev.txt`:
+#
+#     pip-compile requirements-dev.in -o requirements-dev.txt
+#
+# These are NOT installed in the production image. The previous
+# `requirements.txt` mixed them in, so every production container shipped
+# the test framework, the formatter and the type checker.
+#
+# `-r requirements.txt` pulls the runtime set in as well, so a developer
+# needs only this one file.
+
+-r requirements.in
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Test framework
+# ─────────────────────────────────────────────────────────────────────────────
+pytest>=7.4.0
+pytest-asyncio>=0.21.0     # REQUIRED by pyproject's asyncio_mode = "auto"
+pytest-cov>=4.1.0           # REQUIRED by the CI --cov flags
+pytest-timeout>=2.3.0       # REQUIRED by pyproject's timeout = 120 / timeout_method = "thread".
+                            # The pyproject comment is explicit: it "must be a declared
+                            # dependency (not an ad-hoc CI pip install) or local runs hang".
+fakeredis>=2.24.0           # a real Redis for the tenant-key isolation tests
+aiosqlite>=0.19.0           # the SQLite async driver the whole unit suite runs on:
+                            # tests/conftest.py sets DATABASE_URL=sqlite+aiosqlite:///:memory:
+                            # Production uses asyncpg; this is NOT a runtime dependency.
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Lint & types
+# ─────────────────────────────────────────────────────────────────────────────
+ruff>=0.9.0                 # linter AND formatter (ruff check / ruff-format).
+                            # Replaces black entirely — black was in the old
+                            # requirements.txt but is not imported and is not
+                            # run by CI or pre-commit.
+mypy>=1.14.0                # type checker, configured in pyproject [tool.mypy]
+pip-audit>=2.7              # CVE scan; already used by .github/workflows/security.yml
+bandit>=1.7.9               # static security lint; add to CI (currently pre-commit only,
+                            # which --no-verify can bypass)
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Operational scripts
+#
+# These run from scripts/ and alembic/, never from the application.
+# ─────────────────────────────────────────────────────────────────────────────
+psycopg[binary]>=3.1        # psycopg v3, used by dev_stack.py, rehearse_rls_cutover.py,
+                            # consolidate_tenant.py, repair_academic_metadata.py.
+                            # The app itself uses asyncpg; alembic uses psycopg2.

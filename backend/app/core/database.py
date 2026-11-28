@@ -23,6 +23,13 @@ convention = {
 
 metadata = MetaData(naming_convention=convention)
 
+# The tenant session variables must be set on every transaction, on every
+# path that opens a session - not only on the FastAPI dependency path.
+# See app/core/tenant_session.py for why.
+from app.core.tenant_session import install_tenant_session_hooks  # noqa: E402
+
+install_tenant_session_hooks()
+
 _engine = None
 _async_session_factory = None
 
@@ -66,29 +73,24 @@ def get_session_factory():
 async def get_session() -> AsyncGenerator[AsyncSession, None]:
     """Dependency: get a database session bound to the request tenant.
 
-    Attaches the TenantContext to session.info and, on PostgreSQL, sets the
-    RLS session variable for this transaction (Phase 3 backstop plumbing —
-    policies themselves land separately and are not switched here).
-    SQLite (tests) skips the SET LOCAL.
+    The tenant reaches PostgreSQL through the session hook, not through
+    this function: `app/core/tenant_session.py` installs an `after_begin`
+    hook on the async session class, so EVERY transaction carries
+    `app.current_institution_id` — including the hundreds of places that
+    build their own session through `get_session_factory()` and never
+    come through this dependency.
+
+    This function used to set the variable itself, with
+    `SET LOCAL app.current_institution_id = :inst`. PostgreSQL's `SET` is a
+    utility statement and does NOT accept bind parameters, so that is a
+    syntax error; the error aborted the transaction, and every later
+    statement in it failed with "current transaction is aborted". The
+    exception was swallowed at DEBUG level, and SQLite — which the unit
+    suite runs on, and which has no session variables — never executed the
+    statement at all, so nothing noticed.
     """
-    from sqlalchemy import text
-
-    from app.core.tenancy.context import get_tenant_context
-
     factory = get_session_factory()
     async with factory() as session:
-        ctx = get_tenant_context()
-        if ctx is not None and ctx.tenant_id:
-            session.info["tenant_id"] = ctx.tenant_id
-            try:
-                bind = session.get_bind()
-                if bind is not None and bind.dialect.name == "postgresql":
-                    await session.execute(
-                        text("SET LOCAL app.current_institution_id = :inst"),
-                        {"inst": ctx.tenant_id},
-                    )
-            except Exception as exc:
-                logger.debug("RLS session var set skipped: %s", exc)
         try:
             yield session
         finally:

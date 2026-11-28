@@ -1,9 +1,10 @@
 """HOD routes — scoped to department."""
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
 
 from app.core.authorization import AuthContext, authorize
 from app.core.rbac.permissions import Permission
+from app.modules.dashboard.service import DashboardService
 from app.modules.hod.service import HodService
 
 router = APIRouter(prefix="/v1/hod", tags=["HOD"])
@@ -25,6 +26,17 @@ async def get_attendance_trends(
     ctx: AuthContext = Depends(authorize()),
 ):
     return await HodService.get_attendance_trends(ctx, days)
+
+
+@router.get("/dashboard/day-view")
+async def get_day_view(
+    date: str = Query(..., pattern=r"^\d{4}-\d{2}-\d{2}$"),
+    ctx: AuthContext = Depends(authorize()),
+):
+    try:
+        return await DashboardService.get_day_view(date, ctx)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
 @router.get("/students")

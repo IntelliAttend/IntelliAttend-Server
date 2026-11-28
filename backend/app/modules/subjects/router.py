@@ -1,6 +1,8 @@
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 
 from app.core.authorization import AuthContext, authorize
+from app.core.database import get_session_factory
+from app.core.tenancy.scoped import request_scope
 from app.modules.subjects.service import SubjectService
 
 router = APIRouter(prefix="/v2/admin/subjects", tags=["Admin: Subjects"])
@@ -8,9 +10,13 @@ router = APIRouter(prefix="/v2/admin/subjects", tags=["Admin: Subjects"])
 
 @router.get("")
 async def list_subjects(
+    request: Request,
     ctx: AuthContext = Depends(authorize()),
 ):
-    return await SubjectService.list_subjects()
+    factory = get_session_factory()
+    async with factory() as session:
+        resource_ids = await request_scope(session, request, ctx)
+    return await SubjectService.list_subjects(resource_ids=resource_ids)
 
 
 @router.get("/{code}")

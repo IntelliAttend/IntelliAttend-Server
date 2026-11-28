@@ -20,14 +20,19 @@ from app.core.tenancy.capabilities import TEMPLATES
 from app.core.tenancy.context import platform_level
 from app.core.tenancy.entitlements import (
     CATALOG,
+    PLAN_MODULES,
     Module,
     ModuleStatus,
     Plan,
     activate_plan,
+    effective_modules,
     parse_module,
     parse_plan,
     validate_activation,
 )
+from app.core.tenancy.host import tenant_hostname
+from app.models.board_heartbeat import BoardHeartbeat
+from app.models.board_profile import BoardProfile
 from app.models.institution import Institution
 from app.models.institution_domain import InstitutionDomain
 from app.models.institution_module import InstitutionModule
@@ -122,7 +127,10 @@ async def record_audit(
 
 def require_super_admin(ctx: Any) -> None:
     """Guard: only the platform operator. School admins get 403 (I5)."""
-    if getattr(ctx, "role", "") != "super_admin":
+    # The platform branch of authorize() resolves a platform_admins row and
+    # carries no institution. A school user with a stray `super_admin` role
+    # must never inherit the console.
+    if getattr(ctx, "role", "") != "super_admin" or getattr(ctx, "institution_id", None) is not None:
         raise HTTPException(status_code=403, detail={"error_code": "PLATFORM_REQUIRED"})
 
 
@@ -247,14 +255,25 @@ async def list_institutions(session: Any, q: str = "", status: str = "") -> list
             )
             or 0
         )
+        from app.models.board_profile import BoardProfile
         from app.models.user import User
 
         user_count = int(await session.scalar(select(func.count(User.id)).where(User.institution_id == inst.id)) or 0)
-        # First row wins: one plan_code per tenant, stored on the newest activation.
+        board_count = int(
+            await session.scalar(
+                select(func.count(BoardProfile.id)).where(BoardProfile.institution_id == inst.id)
+            )
+            or 0
+        )
+        # Only activations that actually carry a plan code define the tenant plan.
+        # Ordering by date alone can pick a later module row with plan_code NULL.
         plan_row = (
             await session.execute(
                 select(InstitutionModule.plan_code)
-                .where(InstitutionModule.institution_id == inst.id)
+                .where(
+                    InstitutionModule.institution_id == inst.id,
+                    InstitutionModule.plan_code.is_not(None),
+                )
                 .order_by(InstitutionModule.activated_at.desc())
                 .limit(1)
             )
@@ -270,8 +289,8 @@ async def list_institutions(session: Any, q: str = "", status: str = "") -> list
                 "plan_code": plan,
                 "module_count": mod_count,
                 "user_count": user_count,
-                "board_count": 0,
-                "address": f"{inst.slug}.intelliattend.app",
+                "board_count": board_count,
+                "address": tenant_hostname(inst.slug),
             }
         )
     return out
@@ -286,7 +305,7 @@ async def get_institution(session: Any, institution_id: str) -> dict[str, Any]:
     row = next((r for r in summary if r["id"] == institution_id), None) or {
         "id": inst.id, "slug": inst.slug, "name": inst.name, "timezone": inst.timezone,
         "status": inst.status, "plan_code": None, "module_count": 0, "user_count": 0,
-        "board_count": 0, "address": f"{inst.slug}.intelliattend.app",
+        "board_count": 0, "address": tenant_hostname(inst.slug),
     }
     mods = (await session.execute(select(InstitutionModule).where(InstitutionModule.institution_id == institution_id))).scalars().all()
     domains = (await session.execute(select(InstitutionDomain.domain).where(InstitutionDomain.institution_id == institution_id))).scalars().all()
@@ -326,6 +345,9 @@ async def get_institution(session: Any, institution_id: str) -> dict[str, Any]:
     detail = dict(row)
     detail.update(
         {
+            # Round-trip the editable identity so the console can show real
+            # values instead of 13 blank boxes.
+            **{field: getattr(inst, field, None) for field in PROFILE_FIELDS},
             "isolation_mode": inst.isolation_mode,
             "created_at": inst.created_at,
             "users_by_role": users_by_role_t,
@@ -375,19 +397,31 @@ async def catalog(session: Any) -> list[dict[str, Any]]:
 
 @platform_level
 async def create_institution(session: Any, *, name: str, slug: str, timezone: str, plan: str, actor_id: str, actor_email: str | None) -> dict[str, Any]:
-    """Onboard one tenant: identity + default domain + seed modules from a plan."""
+    """Onboard one tenant: identity + default domain + seed modules from a plan.
+
+    The tenant is created in `provisioning`, **not** `active`.
+
+    A tenant that is `active` before it has a department, a term, a
+    timetable or a single person is a tenant the school can sign in to and
+    find broken. The lifecycle gate (`app/core/tenant_lifecycle.py`) makes
+    that state explicit: the tenant is created, the operator configures it,
+    the readiness gate says whether it is ready, and only then does it go
+    live. See `docs/architecture/INSTITUTION_MODEL.md` §10.
+    """
     if await session.get(Institution, slug) is not None:
         raise HTTPException(status_code=409, detail={"error_code": "SLUG_TAKEN"})
     plan_enum = parse_plan(plan)
     activation = activate_plan(plan_enum)
     now = datetime.now(UTC)
-    inst = Institution(id=slug, slug=slug, name=name, timezone=timezone, status="active")
+    inst = Institution(
+        id=slug, slug=slug, name=name, timezone=timezone, status="provisioning"
+    )
     session.add(inst)
     session.add(
         InstitutionDomain(
             id=f"dom_{uuid.uuid4().hex[:24]}",
             institution_id=slug,
-            domain=f"{slug}.intelliattend.app",
+            domain=tenant_hostname(slug),
             is_primary=True,
             tls_status="issued",
             verified_at=now,
@@ -404,12 +438,37 @@ async def create_institution(session: Any, *, name: str, slug: str, timezone: st
                 activated_at=now,
             )
         )
+
+    # The campus's roles. A new institution starts with the platform's
+    # catalogue - principal, admin, HOD, faculty and the rest - and from
+    # that moment it owns them: it can rename them, change what they
+    # grant, add its own, and decide who holds them.
+    from app.core.rbac.system_roles import seed_institution_roles
+
+    role_count = await seed_institution_roles(
+        session, slug, preset_key="departmental", actor=actor_id
+    )
+
     await record_audit(
         session, actor_id=actor_id, actor_email=actor_email, institution_id=slug,
-        action="TENANT_CREATED", detail={"name": name, "plan": plan_enum.value, "granted": sorted(c.value for c in activation.granted)},
+        action="TENANT_CREATED",
+        detail={
+            "name": name,
+            "plan": plan_enum.value,
+            "granted": sorted(c.value for c in activation.granted),
+            "roles": role_count,
+            "lifecycle_state": "provisioning",
+        },
     )
     await session.commit()
-    return {"id": slug, "slug": slug, "name": name, "address": f"{slug}.intelliattend.app"}
+    return {
+        "id": slug,
+        "slug": slug,
+        "name": name,
+        "address": tenant_hostname(slug),
+        "state": "provisioning",
+        "next_actions": ["begin_configuration", "cancel"],
+    }
 
 
 @platform_level
@@ -497,17 +556,88 @@ async def set_module(session: Any, *, institution_id: str, module_code: str, ena
 
 @platform_level
 async def set_status(session: Any, *, institution_id: str, status: str, actor_id: str, actor_email: str | None) -> dict[str, Any]:
+    """Move a tenant between lifecycle states — through the guarded machine.
+
+    This used to be a bare column write: `inst.status = status`, with no
+    check on where the tenant was or where it was going. That is how an
+    archived tenant came back to life without a single onboarding step
+    being performed.
+
+    It is now a thin adapter over the lifecycle machine, so it can only
+    perform a move the machine declares. The moves that need a gate or a
+    reason are refused here with a pointer to the transition route, which
+    is where those moves belong.
+
+    Prefer `POST /api/v1/platform/institutions/{id}/lifecycle/transition`.
+    """
+    from app.core.tenant_lifecycle import actions_from
+    from app.services.tenant_lifecycle_service import (
+        LifecycleServiceError,
+        transition,
+    )
+
     inst = await session.get(Institution, institution_id)
     if inst is None:
         raise HTTPException(status_code=404, detail={"error_code": "NOT_FOUND"})
-    inst.status = status
-    inst.updated_at = datetime.now(UTC)
-    await record_audit(
-        session, actor_id=actor_id, actor_email=actor_email, institution_id=institution_id,
-        action="TENANT_STATUS", detail={"status": status},
-    )
+
+    current = str(inst.status)
+    legal = sorted(actions_from(current))
+
+    # The target status tells us which move the caller means. Only the
+    # single-step moves are reachable from here.
+    ACTION_FOR_STATUS = {
+        "suspended": "suspend",
+        "active": "resume",
+    }
+    action = ACTION_FOR_STATUS.get(status)
+    if action is None:
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "error_code": "USE_LIFECYCLE_TRANSITION",
+                "message": (
+                    f"{status!r} is not reachable in one step from {current!r}. "
+                    f"Legal moves here: {', '.join(legal)}. "
+                    "Use POST /api/v1/platform/institutions/{id}/lifecycle/transition."
+                ),
+            },
+        )
+    if action not in legal:
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "error_code": "ILLEGAL_TRANSITION",
+                "message": (
+                    f"The {action!r} move is not legal from {current!r}. "
+                    f"Legal moves here: {', '.join(legal)}."
+                ),
+            },
+        )
+    if action in ("suspend", "begin_exit"):
+        # These need a reason, and the reason is the whole point.
+        raise HTTPException(
+            status_code=400,
+            detail={
+                "error_code": "REASON_REQUIRED",
+                "message": (
+                    f"The {action!r} move needs a reason. "
+                    "Use POST /api/v1/platform/institutions/{id}/lifecycle/transition."
+                ),
+            },
+        )
+
+    try:
+        out = await transition(
+            session,
+            institution_id=institution_id,
+            action=action,
+            actor_id=actor_id,
+            actor_email=actor_email,
+        )
+    except LifecycleServiceError as exc:
+        raise HTTPException(status_code=409, detail={"error_code": "TRANSITION_REFUSED", "message": str(exc)}) from exc
     await session.commit()
-    return {"id": institution_id, "status": status}
+    return {"id": institution_id, "status": out["to_state"], "from_status": current}
 
 
 @platform_level
@@ -617,8 +747,21 @@ async def list_functions(session: Any, *, institution_id: str, client_code: str)
         raise HTTPException(status_code=404, detail={"error_code": "NOT_FOUND"})
     if client_code not in SURFACE_FUNCTIONS:
         raise HTTPException(status_code=400, detail={"error_code": "UNKNOWN_CLIENT"})
+    from app.models.institution_function_override import InstitutionFunctionOverride
+
     rows = (await session.execute(select(InstitutionModule.module_code, InstitutionModule.enabled, InstitutionModule.expires_at).where(InstitutionModule.institution_id == institution_id))).all()
     enabled = effective_modules([(c, bool(e), x) for c, e, x in rows], now=datetime.now(UTC))
+    override_map = {
+        r.function_code: bool(r.enabled)
+        for r in (
+            await session.execute(
+                select(InstitutionFunctionOverride).where(
+                    InstitutionFunctionOverride.institution_id == institution_id,
+                    InstitutionFunctionOverride.client_code == client_code,
+                )
+            )
+        ).scalars().all()
+    }
     out = []
     for fn in SURFACE_FUNCTIONS[client_code]:
         try:
@@ -632,10 +775,55 @@ async def list_functions(session: Any, *, institution_id: str, client_code: str)
                 "code": fn["code"],
                 "label": fn["label"],
                 "module": fn["module"],
-                "enabled": parse_module(fn["module"]) in enabled,
+                "enabled": override_map.get(fn["code"], parse_module(fn["module"]) in enabled),
             }
         )
     return out
+
+
+@platform_level
+async def set_function(
+    session: Any,
+    *,
+    institution_id: str,
+    client_code: str,
+    function_code: str,
+    enabled: bool,
+    actor_id: str,
+    actor_email: str | None,
+) -> dict[str, Any]:
+    from app.models.institution_function_override import InstitutionFunctionOverride
+
+    if client_code not in SURFACE_FUNCTIONS:
+        raise HTTPException(status_code=400, detail={"error_code": "UNKNOWN_CLIENT"})
+    if not any(f["code"] == function_code for f in SURFACE_FUNCTIONS[client_code]):
+        raise HTTPException(status_code=400, detail={"error_code": "UNKNOWN_FUNCTION"})
+    row = (
+        await session.execute(
+            select(InstitutionFunctionOverride).where(
+                InstitutionFunctionOverride.institution_id == institution_id,
+                InstitutionFunctionOverride.client_code == client_code,
+                InstitutionFunctionOverride.function_code == function_code,
+            )
+        )
+    ).scalar_one_or_none()
+    if row is None:
+        row = InstitutionFunctionOverride(
+            institution_id=institution_id, client_code=client_code, function_code=function_code
+        )
+        session.add(row)
+    row.enabled = enabled
+    row.updated_by = actor_id
+    await record_audit(
+        session,
+        actor_id=actor_id,
+        actor_email=actor_email,
+        institution_id=institution_id,
+        action="FUNCTION_SET",
+        detail={"client": client_code, "function": function_code, "enabled": enabled},
+    )
+    await session.commit()
+    return {"client_code": client_code, "function_code": function_code, "enabled": enabled}
 
 
 @platform_level
@@ -684,32 +872,51 @@ async def set_client(
     }
 
 
+PROFILE_FIELDS = (
+    "name",
+    "timezone",
+    "legal_name",
+    "display_name",
+    "institution_type",
+    "affiliation_board",
+    "affiliation_code",
+    "address_line1",
+    "address_line2",
+    "city",
+    "state",
+    "postal_code",
+    "country",
+    "contact_email",
+    "contact_phone",
+    "fiscal_year_start_month",
+    "progression_rule",
+)
+
+
 @platform_level
-async def update_profile(session: Any, *, institution_id: str, name: str | None, timezone: str | None, actor_id: str, actor_email: str | None) -> dict[str, Any]:
-    """Edit tenant identity fields (name, timezone). Audited."""
+async def update_profile(session: Any, *, institution_id: str, fields: dict[str, Any], actor_id: str, actor_email: str | None) -> dict[str, Any]:
+    """Edit tenant identity metadata. Whitelisted fields only; fully audited."""
     inst = await session.get(Institution, institution_id)
     if inst is None:
         raise HTTPException(status_code=404, detail={"error_code": "NOT_FOUND"})
     changed: dict[str, Any] = {}
-    if name is not None:
-        inst.name = name
-        changed["name"] = name
-    if timezone is not None:
-        inst.timezone = timezone
-        changed["timezone"] = timezone
+    for field in PROFILE_FIELDS:
+        if field in fields and fields[field] is not None:
+            setattr(inst, field, fields[field])
+            changed[field] = fields[field]
     inst.updated_at = datetime.now(UTC)
     await record_audit(
         session, actor_id=actor_id, actor_email=actor_email, institution_id=institution_id,
         action="TENANT_PROFILE", detail=changed,
     )
     await session.commit()
-    return {"id": institution_id, "name": inst.name, "timezone": inst.timezone}
+    return {"id": institution_id, "changed": sorted(changed)}
 
 
 @platform_level
-async def get_matrix(session: Any, *, institution_id: str, template: str = "departmental") -> dict[str, Any]:
+async def get_matrix(session: Any, *, institution_id: str, template: str | None = None) -> dict[str, Any]:
     """Persona × capability matrix, resolved from the module ceiling + overrides."""
-    from app.core.tenancy.capabilities import PERSONAS, persona_matrix
+    from app.core.tenancy.capabilities import PERSONAS, effective_template, persona_matrix
     from app.core.tenancy.entitlements import effective_modules
     from app.models.role_capability import RoleCapability
 
@@ -718,6 +925,7 @@ async def get_matrix(session: Any, *, institution_id: str, template: str = "depa
         raise HTTPException(status_code=404, detail={"error_code": "NOT_FOUND"})
     rows = (await session.execute(select(InstitutionModule.module_code, InstitutionModule.enabled, InstitutionModule.expires_at).where(InstitutionModule.institution_id == institution_id))).all()
     modules = effective_modules([(c, bool(e), x) for c, e, x in rows], now=datetime.now(UTC))
+    template = template or await effective_template(session, institution_id)
     overrides: dict[tuple[str, str], bool] = {
         (r.persona, r.capability): bool(r.allowed)
         for r in (await session.execute(select(RoleCapability).where(RoleCapability.institution_id == institution_id))).scalars().all()
@@ -769,6 +977,602 @@ async def set_capability(
 
 
 @platform_level
+async def get_persona_structure(
+    session: Any, *, institution_id: str
+) -> dict[str, Any]:
+    """The institution's authority topology and effective rights per persona.
+
+    Presence defaults to True for every persona, so an institution that has
+    never configured a structure keeps today's behaviour. A persona marked
+    absent shows zero rights of its own; its rights are reported under
+    `inherited_by` so the operator can see exactly where authority moved.
+    """
+    from app.core.settings import get_setting
+    from app.core.tenancy.capabilities import (
+        PERSONA_ORDER,
+        PERSONA_PARENT,
+        TOP_PERSONA,
+        Capability,
+        resolve_structure,
+        rollup_target,
+    )
+    from app.models.institution_persona import InstitutionPersona
+    from app.models.role_capability import RoleCapability
+
+    inst = await session.get(Institution, institution_id)
+    if inst is None:
+        raise HTTPException(status_code=404, detail={"error_code": "NOT_FOUND"})
+
+    from app.core.tenancy.entitlements import effective_modules as _effective_modules
+
+    module_rows = (
+        await session.execute(
+            select(
+                InstitutionModule.module_code,
+                InstitutionModule.enabled,
+                InstitutionModule.expires_at,
+            ).where(InstitutionModule.institution_id == institution_id)
+        )
+    ).all()
+    modules = _effective_modules(
+        [(c, bool(e), x) for c, e, x in module_rows], now=datetime.now(UTC)
+    )
+    from app.core.tenancy.capabilities import effective_template
+
+    template = await effective_template(session, institution_id)
+
+    stored_presence = {
+        r.persona: bool(r.present)
+        for r in (
+            await session.execute(
+                select(InstitutionPersona).where(
+                    InstitutionPersona.institution_id == institution_id
+                )
+            )
+        ).scalars().all()
+    }
+    presence = {p: stored_presence.get(p, True) for p in PERSONA_ORDER}
+
+    overrides = {
+        (r.persona, r.capability): bool(r.allowed)
+        for r in (
+            await session.execute(
+                select(RoleCapability).where(RoleCapability.institution_id == institution_id)
+            )
+        ).scalars().all()
+    } if _table_exists(session, "role_capabilities") else {}
+
+    effective = resolve_structure(
+        template=template, modules=modules, presence=presence, overrides=overrides
+    )
+
+    personas = []
+    inherited_by: dict[str, list[str]] = {p: [] for p in PERSONA_ORDER}
+    for persona in reversed(PERSONA_ORDER):
+        if persona == TOP_PERSONA or presence[persona]:
+            continue
+        target = rollup_target(persona, presence)
+        inherited_by[target].append(persona)
+
+    for persona in PERSONA_ORDER:
+        personas.append(
+            {
+                "persona": persona,
+                "present": presence[persona],
+                "parent": PERSONA_PARENT.get(persona),
+                "locked": persona == TOP_PERSONA,
+                "inherited_from": inherited_by[persona],
+                "rights": sorted(c.value for c in effective[persona]),
+                "right_count": len(effective[persona]),
+            }
+        )
+
+    return {
+        "institution_id": institution_id,
+        "template": template,
+        "personas": personas,
+        "matrix": {
+            persona: {c.value: c in effective[persona] for c in Capability}
+            for persona in PERSONA_ORDER
+        },
+        "capabilities": sorted(c.value for c in Capability),
+    }
+
+
+def _table_exists(session: Any, name: str) -> bool:
+    from sqlalchemy import text
+
+    try:
+        session.execute(text(f"SELECT 1 FROM {name} LIMIT 1"))
+        return True
+    except Exception:
+        return False
+
+
+@platform_level
+async def set_persona_presence(
+    session: Any,
+    *,
+    institution_id: str,
+    persona: str,
+    present: bool,
+    actor_id: str,
+    actor_email: str | None,
+) -> dict[str, Any]:
+    """Mark one authority persona present or absent in this institution."""
+    from app.core.tenancy.capabilities import PERSONA_ORDER, TOP_PERSONA
+    from app.models.institution_persona import InstitutionPersona
+
+    inst = await session.get(Institution, institution_id)
+    if inst is None:
+        raise HTTPException(status_code=404, detail={"error_code": "NOT_FOUND"})
+    if persona not in PERSONA_ORDER:
+        raise HTTPException(status_code=400, detail={"error_code": "UNKNOWN_PERSONA"})
+    if persona == TOP_PERSONA and not present:
+        raise HTTPException(status_code=400, detail={"error_code": "TOP_AUTHORITY_REQUIRED"})
+
+    row = await session.get(InstitutionPersona, (institution_id, persona))
+    now = datetime.now(UTC)
+    if row is None:
+        row = InstitutionPersona(
+            institution_id=institution_id,
+            persona=persona,
+            present=present,
+            updated_by=actor_id,
+            updated_at=now,
+        )
+        session.add(row)
+    else:
+        row.present = present
+        row.updated_by = actor_id
+        row.updated_at = now
+    await record_audit(
+        session,
+        actor_id=actor_id,
+        actor_email=actor_email,
+        institution_id=institution_id,
+        action="PERSONA_PRESENCE",
+        detail={"persona": persona, "present": present},
+    )
+    await session.commit()
+    return {"institution_id": institution_id, "persona": persona, "present": present}
+
+
+@platform_level
+async def set_capability_template(
+    session: Any, *, institution_id: str, template: str, actor_id: str, actor_email: str | None
+) -> dict[str, Any]:
+    """Choose the institution's authority preset (solo / departmental / committee)."""
+    from app.core.settings import set_setting
+    from app.core.tenancy.capabilities import TEMPLATES
+    from app.core.tenancy.context import tenant_scope
+
+    inst = await session.get(Institution, institution_id)
+    if inst is None:
+        raise HTTPException(status_code=404, detail={"error_code": "NOT_FOUND"})
+    if template not in TEMPLATES:
+        raise HTTPException(status_code=400, detail={"error_code": "UNKNOWN_TEMPLATE"})
+    with tenant_scope(institution_id, role="super_admin", status="platform"):
+        await set_setting(
+            "capability_template", template, scope_type="institution", actor_id=actor_id, session=session
+        )
+    await record_audit(
+        session,
+        actor_id=actor_id,
+        actor_email=actor_email,
+        institution_id=institution_id,
+        action="CAPABILITY_TEMPLATE",
+        detail={"template": template},
+    )
+    await session.commit()
+    return {"institution_id": institution_id, "template": template}
+
+
+@platform_level
+async def get_org_structure(session: Any, *, institution_id: str) -> dict[str, Any]:
+    """The institution's tree, composable bundles and scoped assignments."""
+    import json
+
+    from app.models.org_structure import OrgAssignment, OrgUnit, RoleBundle
+
+    inst = await session.get(Institution, institution_id)
+    if inst is None:
+        raise HTTPException(status_code=404, detail={"error_code": "NOT_FOUND"})
+
+    units = (
+        (await session.execute(select(OrgUnit).where(OrgUnit.institution_id == institution_id)))
+        .scalars().all()
+    )
+    bundles = (
+        (await session.execute(select(RoleBundle).where(RoleBundle.institution_id == institution_id)))
+        .scalars().all()
+    )
+    assignments = (
+        (await session.execute(select(OrgAssignment).where(OrgAssignment.institution_id == institution_id)))
+        .scalars().all()
+    )
+    return {
+        "institution_id": institution_id,
+        "units": [
+            {
+                "id": u.id, "code": u.code, "name": u.name,
+                "kind": u.kind, "parent_id": u.parent_id,
+                "resource_type": u.resource_type, "resource_id": u.resource_id,
+            }
+            for u in units
+        ],
+        "bundles": [
+            {
+                "id": b.id, "code": b.code, "name": b.name,
+                "capabilities": json.loads(b.capabilities_json),
+                "is_system": b.is_system,
+            }
+            for b in bundles
+        ],
+        "assignments": [
+            {
+                "id": a.id, "user_id": a.user_id,
+                "org_unit_id": a.org_unit_id, "bundle_id": a.bundle_id,
+                "inherit": a.inherit,
+            }
+            for a in assignments
+        ],
+    }
+
+
+@platform_level
+async def apply_org_preset(
+    session: Any, *, institution_id: str, preset: str,
+    root_admin_user_id: str, actor_id: str, actor_email: str | None,
+) -> dict[str, Any]:
+    """Seed a starter tree + bundles + root binding, idempotently."""
+    from app.services.org_preset_service import apply_preset as _apply
+
+    try:
+        out = await _apply(
+            session, institution_id=institution_id,
+            preset=preset, root_admin_user_id=root_admin_user_id,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail={"error_code": "UNKNOWN_PRESET", "message": str(exc)})
+    await record_audit(
+        session, actor_id=actor_id, actor_email=actor_email,
+        institution_id=institution_id, action="ORG_PRESET_APPLIED",
+        detail={"preset": preset, "root_admin_user_id": root_admin_user_id},
+    )
+    await session.commit()
+    return out
+
+
+@platform_level
+async def assign_org_bundle(
+    session: Any, *, institution_id: str, user_id: str, org_unit_id: str,
+    bundle_id: str, inherit: bool, actor_id: str, actor_email: str | None,
+) -> dict[str, Any]:
+    """Bind a composable bundle to a person at one tree node."""
+    import uuid
+
+    from app.models.org_structure import OrgAssignment, OrgUnit, RoleBundle
+
+    for model, ident in (
+        (OrgUnit, org_unit_id), (RoleBundle, bundle_id),
+    ):
+        if await session.get(model, ident) is None:
+            raise HTTPException(status_code=404, detail={"error_code": "NOT_FOUND"})
+    existing = (
+        await session.execute(
+            select(OrgAssignment).where(
+                OrgAssignment.institution_id == institution_id,
+                OrgAssignment.user_id == user_id,
+                OrgAssignment.org_unit_id == org_unit_id,
+                OrgAssignment.bundle_id == bundle_id,
+            )
+        )
+    ).scalar_one_or_none()
+    if existing is None:
+        existing = OrgAssignment(
+            id=f"oa_{uuid.uuid4().hex[:20]}",
+            institution_id=institution_id, user_id=user_id,
+            org_unit_id=org_unit_id, bundle_id=bundle_id, inherit=inherit,
+        )
+        session.add(existing)
+    else:
+        existing.inherit = inherit
+    await record_audit(
+        session, actor_id=actor_id, actor_email=actor_email,
+        institution_id=institution_id, action="ORG_ASSIGNMENT_SET",
+        detail={"user_id": user_id, "org_unit_id": org_unit_id, "bundle_id": bundle_id},
+    )
+    await session.commit()
+    return {"id": existing.id, "user_id": user_id, "org_unit_id": org_unit_id, "bundle_id": bundle_id}
+
+
+@platform_level
+async def upsert_role_bundle(
+    session: Any, *, institution_id: str, code: str, name: str,
+    capabilities: list[str], actor_id: str, actor_email: str | None,
+) -> dict[str, Any]:
+    """Create or edit a composable bundle from the atomic capability catalog."""
+    import json
+    import uuid
+
+    from app.core.tenancy.capabilities import Capability
+    from app.models.org_structure import RoleBundle
+
+    inst = await session.get(Institution, institution_id)
+    if inst is None:
+        raise HTTPException(status_code=404, detail={"error_code": "NOT_FOUND"})
+    valid = {c.value for c in Capability}
+    unknown = [c for c in capabilities if c not in valid]
+    if unknown:
+        raise HTTPException(
+            status_code=400,
+            detail={"error_code": "UNKNOWN_CAPABILITY", "capabilities": unknown},
+        )
+    row = (
+        await session.execute(
+            select(RoleBundle).where(
+                RoleBundle.institution_id == institution_id, RoleBundle.code == code
+            )
+        )
+    ).scalar_one_or_none()
+    if row is None:
+        row = RoleBundle(
+            id=f"rb_{uuid.uuid4().hex[:20]}",
+            institution_id=institution_id, code=code, name=name,
+            capabilities_json="[]", is_system=False,
+        )
+        session.add(row)
+    else:
+        row.name = name
+    row.capabilities_json = json.dumps(sorted(set(capabilities)))
+    row.updated_at = datetime.now(UTC)
+    await record_audit(
+        session, actor_id=actor_id, actor_email=actor_email,
+        institution_id=institution_id, action="ROLE_BUNDLE_SAVED",
+        detail={"code": code, "capabilities": sorted(set(capabilities))},
+    )
+    await session.commit()
+    return {
+        "id": row.id, "code": code, "name": name,
+        "capabilities": sorted(set(capabilities)),
+    }
+
+
+@platform_level
+async def set_module_seat(
+    session: Any, *, institution_id: str, user_id: str,
+    module_code: str, enabled: bool, actor_id: str, actor_email: str | None,
+) -> dict[str, Any]:
+    """Assign or remove one person's licence for a high-value module."""
+    from app.core.tenancy.entitlements import parse_module
+    from app.models.module_seat import ModuleSeat
+
+    code = parse_module(module_code).value
+    row = (
+        await session.execute(
+            select(ModuleSeat).where(
+                ModuleSeat.institution_id == institution_id,
+                ModuleSeat.user_id == user_id,
+                ModuleSeat.module_code == code,
+            )
+        )
+    ).scalar_one_or_none()
+    if enabled and row is None:
+        row = ModuleSeat(
+            institution_id=institution_id, user_id=user_id,
+            module_code=code, assigned_by=actor_id,
+        )
+        session.add(row)
+    elif not enabled and row is not None:
+        await session.delete(row)
+    await record_audit(
+        session, actor_id=actor_id, actor_email=actor_email,
+        institution_id=institution_id, action="MODULE_SEAT_SET",
+        detail={"user_id": user_id, "module": code, "enabled": enabled},
+    )
+    await session.commit()
+    return {"user_id": user_id, "module": code, "enabled": enabled}
+
+
+@platform_level
+async def transfer_org_assignment(
+    session: Any, *, institution_id: str, user_id: str,
+    from_unit_id: str, to_unit_id: str, bundle_id: str,
+    reason: str, actor_id: str, actor_email: str | None,
+) -> dict[str, Any]:
+    """Move a person between org nodes (mid-term transfer).
+
+    The old binding is removed and the user's permission epoch is stamped, so
+    the very next request on their current token is denied. Historical audit
+    rows are untouched — they still show who acted at the time.
+    """
+    import uuid
+
+    from app.models.org_structure import OrgAssignment, OrgUnit, RoleBundle
+    from app.models.user import User
+
+    for unit_id in (from_unit_id, to_unit_id):
+        if await session.get(OrgUnit, unit_id) is None:
+            raise HTTPException(status_code=404, detail={"error_code": "UNKNOWN_ORG_UNIT"})
+    if await session.get(RoleBundle, bundle_id) is None:
+        raise HTTPException(status_code=404, detail={"error_code": "UNKNOWN_BUNDLE"})
+
+    old = (
+        await session.execute(
+            select(OrgAssignment).where(
+                OrgAssignment.institution_id == institution_id,
+                OrgAssignment.user_id == user_id,
+                OrgAssignment.org_unit_id == from_unit_id,
+                OrgAssignment.bundle_id == bundle_id,
+            )
+        )
+    ).scalar_one_or_none()
+    if old is None:
+        raise HTTPException(status_code=404, detail={"error_code": "ASSIGNMENT_NOT_FOUND"})
+
+    await session.delete(old)
+    new_assignment = OrgAssignment(
+        id=f"oa_{uuid.uuid4().hex[:20]}",
+        institution_id=institution_id, user_id=user_id,
+        org_unit_id=to_unit_id, bundle_id=bundle_id, inherit=True,
+    )
+    session.add(new_assignment)
+
+    user = await session.get(User, user_id)
+    if user is not None:
+        user.permission_revoked_at = datetime.now(UTC)
+
+    await record_audit(
+        session, actor_id=actor_id, actor_email=actor_email,
+        institution_id=institution_id, action="ORG_ASSIGNMENT_TRANSFERRED",
+        detail={
+            "user_id": user_id, "from_unit_id": from_unit_id,
+            "to_unit_id": to_unit_id, "bundle_id": bundle_id, "reason": reason,
+        },
+    )
+    await session.commit()
+    return {
+        "assignment_id": new_assignment.id,
+        "user_id": user_id,
+        "from_unit_id": from_unit_id,
+        "to_unit_id": to_unit_id,
+    }
+
+
+@platform_level
+async def link_org_unit_resource(
+    session: Any, *, institution_id: str, unit_id: str,
+    resource_type: str, resource_id: str,
+    actor_id: str, actor_email: str | None,
+) -> dict[str, Any]:
+    """Bind a tree node to a real department/section/team for row-level scope."""
+    from app.models.org_structure import OrgUnit
+
+    unit = await session.get(OrgUnit, unit_id)
+    if unit is None or unit.institution_id != institution_id:
+        raise HTTPException(status_code=404, detail={"error_code": "NOT_FOUND"})
+    if unit.kind == "root":
+        raise HTTPException(status_code=409, detail={"error_code": "ROOT_UNIT_IMMUTABLE"})
+    unit.resource_type = resource_type
+    unit.resource_id = resource_id
+    await record_audit(
+        session, actor_id=actor_id, actor_email=actor_email,
+        institution_id=institution_id, action="ORG_UNIT_RESOURCE_LINKED",
+        detail={"org_unit_id": unit_id, "resource_type": resource_type, "resource_id": resource_id},
+    )
+    await session.commit()
+    return {"org_unit_id": unit_id, "resource_type": resource_type, "resource_id": resource_id}
+
+
+@platform_level
+async def delete_org_unit(
+    session: Any, *, institution_id: str, unit_id: str,
+    actor_id: str, actor_email: str | None,
+) -> dict[str, Any]:
+    """Archive-safe deletion: refuse while children or live bindings exist.
+
+    Permissions must never dangle on a node that no longer exists.
+    """
+    from app.models.org_structure import OrgAssignment, OrgUnit
+
+    unit = await session.get(OrgUnit, unit_id)
+    if unit is None or unit.institution_id != institution_id:
+        raise HTTPException(status_code=404, detail={"error_code": "NOT_FOUND"})
+    if unit.kind == "root":
+        raise HTTPException(status_code=409, detail={"error_code": "ROOT_UNIT_IMMUTABLE"})
+    children = (
+        await session.execute(
+            select(func.count()).select_from(OrgUnit).where(OrgUnit.parent_id == unit_id)
+        )
+    ).scalar_one()
+    bindings = (
+        await session.execute(
+            select(func.count()).select_from(OrgAssignment).where(
+                OrgAssignment.org_unit_id == unit_id
+            )
+        )
+    ).scalar_one()
+    if children or bindings:
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "error_code": "ORG_UNIT_NOT_EMPTY",
+                "children": children,
+                "bindings": bindings,
+                "message": "Reassign or revoke child units and bindings before deleting this node.",
+            },
+        )
+    await session.delete(unit)
+    await record_audit(
+        session, actor_id=actor_id, actor_email=actor_email,
+        institution_id=institution_id, action="ORG_UNIT_DELETED",
+        detail={"org_unit_id": unit_id, "code": unit.code},
+    )
+    await session.commit()
+    return {"org_unit_id": unit_id, "deleted": True}
+
+
+@platform_level
+async def revoke_org_assignment(
+    session: Any, *, institution_id: str, assignment_id: str,
+    actor_id: str, actor_email: str | None,
+) -> dict[str, Any]:
+    """Revoke a scoped binding and invalidate every token minted before now.
+
+    Guardrail: the last active root binding cannot be revoked — that would
+    lock the institution out of its own control plane. Only an operator with
+    another root binding may transfer root ownership first.
+    """
+    from app.models.org_structure import OrgAssignment, OrgUnit, RoleBundle
+    from app.models.user import User
+
+    assignment = await session.get(OrgAssignment, assignment_id)
+    if assignment is None or assignment.institution_id != institution_id:
+        raise HTTPException(status_code=404, detail={"error_code": "NOT_FOUND"})
+
+    unit = await session.get(OrgUnit, assignment.org_unit_id)
+    bundle = await session.get(RoleBundle, assignment.bundle_id)
+    if unit is not None and unit.kind == "root" and bundle is not None and bundle.code == "root_administrator":
+        remaining = (
+            await session.execute(
+                select(func.count())
+                .select_from(OrgAssignment)
+                .join(RoleBundle, RoleBundle.id == OrgAssignment.bundle_id)
+                .join(OrgUnit, OrgUnit.id == OrgAssignment.org_unit_id)
+                .where(
+                    OrgAssignment.institution_id == institution_id,
+                    OrgUnit.kind == "root",
+                    RoleBundle.code == "root_administrator",
+                )
+            )
+        ).scalar_one()
+        if remaining <= 1:
+            raise HTTPException(
+                status_code=409, detail={"error_code": "LAST_ROOT_ADMIN_LOCKOUT"}
+            )
+
+    user = await session.get(User, assignment.user_id)
+    now = datetime.now(UTC)
+    if user is not None:
+        user.permission_revoked_at = now
+        user.updated_at = now
+    await session.delete(assignment)
+    await record_audit(
+        session, actor_id=actor_id, actor_email=actor_email,
+        institution_id=institution_id, action="ORG_ASSIGNMENT_REVOKED",
+        detail={
+            "assignment_id": assignment_id,
+            "user_id": assignment.user_id,
+            "org_unit_id": assignment.org_unit_id,
+            "bundle_id": assignment.bundle_id,
+        },
+    )
+    await session.commit()
+    return {"assignment_id": assignment_id, "revoked_at": now.isoformat()}
+
+
+@platform_level
 async def open_support(session: Any, *, institution_id: str, reason: str, actor_id: str, actor_email: str | None) -> dict[str, Any]:
     """Open a 30-minute read-only support session (audit-only until the WS ticket lands)."""
     expires = datetime.now(UTC) + timedelta(minutes=30)
@@ -782,30 +1586,289 @@ async def open_support(session: Any, *, institution_id: str, reason: str, actor_
 
 @platform_level
 async def close_support(session: Any, *, session_id: str, actor_id: str, actor_email: str | None) -> dict[str, Any]:
+    """Close a support session, keeping its tenant on the ledger.
+
+    The close event must carry the tenant of the opening event: the exit gate
+    reads support events by institution, and a platform-level close used to
+    leave the gate permanently blocked.
+    """
+    opened = (
+        await session.execute(
+            select(PlatformAuditEvent).where(
+                PlatformAuditEvent.id == session_id,
+                PlatformAuditEvent.action == "SUPPORT_OPENED",
+            )
+        )
+    ).scalar_one_or_none()
+    institution_id = opened.institution_id if opened is not None else None
     await record_audit(
-        session, actor_id=actor_id, actor_email=actor_email, institution_id=None,
+        session, actor_id=actor_id, actor_email=actor_email, institution_id=institution_id,
         action="SUPPORT_CLOSED", detail={"session_id": session_id},
     )
     await session.commit()
-    return {"session_id": session_id, "closed": True}
+    return {"session_id": session_id, "institution_id": institution_id, "closed": True}
 
 
 def list_templates() -> dict[str, Any]:
     return {name: {persona: sorted(caps) for persona, caps in personas.items()} for name, personas in TEMPLATES.items()}
 
 
+@platform_level
+async def list_plans(session: Any) -> list[dict[str, Any]]:
+    """Editable plan catalog: modules, quotas and feature flags per plan."""
+    from app.core.tenancy.plan_catalog import all_effective_plans
+
+    plans = await all_effective_plans(session)
+    for plan in plans:
+        plan["shipping"] = sorted(
+            m for m in plan["modules"]
+            if m in CATALOG and CATALOG[Module(m)].status is ModuleStatus.SHIPPING
+        )
+    return plans
+
+
+@platform_level
+async def save_plan(
+    session: Any, *, code: str, name: str, description: str | None,
+    modules: list[str], quotas: dict[str, Any], feature_flags: dict[str, bool],
+    is_active: bool, actor_id: str, actor_email: str | None,
+) -> dict[str, Any]:
+    """Operator edits one plan definition. Effective immediately, no migration."""
+    import json
+    import uuid
+
+    from app.core.tenancy.entitlements import parse_module
+    from app.core.tenancy.plan_catalog import DEFAULT_FEATURE_FLAGS
+    from app.models.plan_definition import PlanDefinition
+
+    try:
+        Plan(code)
+    except ValueError:
+        raise HTTPException(status_code=400, detail={"error_code": "UNKNOWN_PLAN"})
+    try:
+        module_codes = [parse_module(m).value for m in modules]
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail={"error_code": "UNKNOWN_MODULE", "message": str(exc)})
+
+    row = await session.get(PlanDefinition, code)
+    now = datetime.now(UTC)
+    if row is None:
+        row = PlanDefinition(code=code, name=name, updated_by=actor_id, updated_at=now)
+        session.add(row)
+    row.name = name
+    row.description = description
+    row.modules_json = json.dumps(sorted(set(module_codes)))
+    row.quotas_json = json.dumps(quotas)
+    row.feature_flags_json = json.dumps({**DEFAULT_FEATURE_FLAGS, **feature_flags})
+    row.is_active = is_active
+    row.updated_by = actor_id
+    row.updated_at = now
+    await record_audit(
+        session, actor_id=actor_id, actor_email=actor_email,
+        institution_id=None, action="PLAN_DEFINITION_SAVED",
+        detail={
+            "code": code, "modules": sorted(set(module_codes)),
+            "quotas": quotas, "feature_flags": row.feature_flags_json,
+        },
+    )
+    await session.commit()
+    return {
+        "code": code, "name": name, "modules": sorted(set(module_codes)),
+        "quotas": quotas, "feature_flags": json.loads(row.feature_flags_json),
+        "is_active": is_active,
+    }
+
+
+@platform_level
+async def subscription(session: Any, *, institution_id: str) -> dict[str, Any]:
+    """One tenant's commercial state: plan code + effective module set."""
+    rows = (
+        await session.execute(
+            select(InstitutionModule.module_code, InstitutionModule.enabled, InstitutionModule.expires_at, InstitutionModule.plan_code)
+            .where(InstitutionModule.institution_id == institution_id)
+        )
+    ).all()
+    plan_code = next((r[3] for r in rows if r[3]), None)
+    modules = effective_modules([(r[0], bool(r[1]), r[2]) for r in rows], now=datetime.now(UTC))
+    return {
+        "institution_id": institution_id,
+        "plan_code": plan_code,
+        "modules": [
+            {
+                "code": m.value,
+                "name": m.value.replace("_", " ").title(),
+                "label": CATALOG[m].summary,
+                "status": CATALOG[m].status.value,
+                "requires": sorted(r.value for r in CATALOG[m].requires),
+                "enabled": m in modules,
+            }
+            for m in sorted(
+                (k for k in CATALOG if CATALOG[k].status is ModuleStatus.SHIPPING),
+                key=lambda x: x.value,
+            )
+        ],
+        "reserved": [
+            m.value for m in CATALOG if CATALOG[m].status is ModuleStatus.RESERVED
+        ],
+    }
+
+
+@platform_level
+async def list_domains(session: Any, *, institution_id: str) -> list[dict[str, Any]]:
+    rows = (
+        await session.execute(
+            select(InstitutionDomain).where(InstitutionDomain.institution_id == institution_id).order_by(InstitutionDomain.domain)
+        )
+    ).scalars().all()
+    return [
+        {
+            "id": r.id,
+            "domain": r.domain,
+            "is_primary": bool(r.is_primary),
+            "tls_status": r.tls_status,
+            "verified_at": r.verified_at.isoformat() if r.verified_at else None,
+        }
+        for r in rows
+    ]
+
+
+@platform_level
+async def set_domain(
+    session: Any,
+    *,
+    institution_id: str,
+    domain: str,
+    is_primary: bool,
+    actor_id: str,
+    actor_email: str | None,
+) -> dict[str, Any]:
+    import re
+
+    if not re.fullmatch(r"[a-z0-9-]+(?:\.[a-z0-9-]+)+", domain.lower()):
+        raise HTTPException(status_code=400, detail="INVALID_DOMAIN")
+    existing = (
+        await session.execute(select(InstitutionDomain).where(InstitutionDomain.domain == domain.lower()))
+    ).scalar_one_or_none()
+    if existing is not None and existing.institution_id != institution_id:
+        raise HTTPException(status_code=409, detail="DOMAIN_IN_USE")
+    if is_primary:
+        for row in (
+            await session.execute(
+                select(InstitutionDomain).where(
+                    InstitutionDomain.institution_id == institution_id,
+                    InstitutionDomain.is_primary.is_(True),
+                )
+            )
+        ).scalars().all():
+            row.is_primary = False
+    row = existing or InstitutionDomain(
+        id=f"dom_{uuid.uuid4().hex[:16]}", institution_id=institution_id, domain=domain.lower()
+    )
+    row.is_primary = is_primary
+    if existing is None:
+        session.add(row)
+    await record_audit(
+        session,
+        actor_id=actor_id,
+        actor_email=actor_email,
+        institution_id=institution_id,
+        action="DOMAIN_SET",
+        detail={"domain": row.domain, "is_primary": is_primary},
+    )
+    await session.commit()
+    return {"domain": row.domain, "is_primary": row.is_primary, "tls_status": row.tls_status}
+
+
+@platform_level
+async def fleet(session: Any) -> list[dict[str, Any]]:
+    """Board fleet with last heartbeat and an explicit online calculation."""
+    boards = (await session.execute(select(BoardProfile).order_by(BoardProfile.device_name))).scalars().all()
+    latest: dict[str, datetime] = {}
+    for board_id, seen in (
+        await session.execute(
+            select(BoardHeartbeat.board_id, func.max(BoardHeartbeat.last_heartbeat_at)).group_by(BoardHeartbeat.board_id)
+        )
+    ).all():
+        latest[board_id] = seen
+    now = datetime.now(UTC)
+    return [
+        {
+            "id": b.id,
+            "board_id": b.user_id,
+            "name": b.device_name or b.user_id,
+            "institution_id": b.institution_id,
+            "status": b.status,
+            "app_version": b.app_version,
+            "last_heartbeat_at": latest.get(b.user_id).isoformat() if latest.get(b.user_id) else None,
+            "online": bool(latest.get(b.user_id) and (now - latest[b.user_id]) < timedelta(minutes=5)),
+        }
+        for b in boards
+    ]
+
+
+@platform_level
+async def audit_rows(session: Any, *, institution_id: str = "", limit: int = 100) -> list[dict[str, Any]]:
+    stmt = select(PlatformAuditEvent).order_by(PlatformAuditEvent.created_at.desc()).limit(min(limit, 500))
+    if institution_id:
+        stmt = stmt.where(PlatformAuditEvent.institution_id == institution_id)
+    rows = (await session.execute(stmt)).scalars().all()
+    return [
+        {
+            "id": r.id,
+            "action": r.action,
+            "institution_id": r.institution_id,
+            "actor": r.actor_email or r.actor_id,
+            "detail": r.detail,
+            "created_at": r.created_at.isoformat() if r.created_at else None,
+        }
+        for r in rows
+    ]
+
+
+@platform_level
+async def usage(session: Any, *, institution_id: str) -> dict[str, Any]:
+    async def count(model, extra=None):
+        stmt = select(func.count()).select_from(model)
+        if hasattr(model, "institution_id"):
+            stmt = stmt.where(model.institution_id == institution_id)
+        if extra is not None:
+            stmt = stmt.where(extra)
+        return (await session.execute(stmt)).scalar_one()
+
+    from app.models.attendance_session import AttendanceSession
+    from app.models.user import User
+
+    return {
+        "institution_id": institution_id,
+        "users": await count(User),
+        "students": await count(User, User.role == "student"),
+        "faculty": await count(User, User.role == "faculty"),
+        "boards": await count(BoardProfile),
+        "sessions": await count(AttendanceSession),
+    }
+
+
 __all__ = [
+    "audit_rows",
     "catalog",
     "close_support",
     "create_institution",
     "dashboard",
+    "fleet",
     "get_institution",
     "list_audit",
+    "list_domains",
     "list_institutions",
     "list_templates",
+    "list_plans",
     "open_support",
     "record_audit",
     "require_super_admin",
+    "set_domain",
+    "set_function",
     "set_module",
     "set_status",
+    "subscription",
+    "update_profile",
+    "usage",
 ]

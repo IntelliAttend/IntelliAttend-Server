@@ -276,6 +276,12 @@ survive context changes:
   green, every scoped row tenant-covered, RLS leak test blocked, context API
   resolving a fresh tenant's faculty/student/board. That is the industry-standard
   gate; there is no shortcut through it.
+  **Done:** the *per-tenant* half of this is now implemented — the lifecycle
+  state machine (`app/core/tenant_lifecycle.py`), the readiness gate
+  (`app/services/tenant_readiness.py`) and the exit process
+  (`app/services/tenant_lifecycle_service.py`). A tenant is created in
+  `provisioning`, not `active`, and reaches `active` only when the gate
+  passes. The *platform* gate (`scripts/onboarding_gate.py`) is unchanged.
 - **Pre-existing failures (do not chase):**
   `tests/test_registration_flow_simulation.py` — migrations use the Postgres-only
   `~` operator (`slug` check) which fails on SQLite at table creation. Fails on

@@ -8,6 +8,7 @@ from sqlalchemy import func, select
 
 from app.core import redis as redis_core
 from app.core.database import get_session_factory
+from app.core.tenancy.repository import scope_select
 from app.models.board_config import BoardConfig
 from app.schemas.board_config_schema import (
     BoardConfigResponse,
@@ -116,7 +117,7 @@ class BoardConfigService:
 
                 # Level 0: Global config from upload-update (no board_id, no institution_id)
                 global_stmt = (
-                    select(BoardConfig)
+                    scope_select(select(BoardConfig), BoardConfig)
                     .where(
                         BoardConfig.board_id.is_(None),
                         BoardConfig.institution_id.is_(None),
@@ -129,7 +130,7 @@ class BoardConfigService:
 
                 if institution_id:
                     stmt = (
-                        select(BoardConfig)
+                        scope_select(select(BoardConfig), BoardConfig)
                         .where(
                             BoardConfig.institution_id == institution_id,
                             BoardConfig.board_id.is_(None),
@@ -141,7 +142,7 @@ class BoardConfigService:
                     configs.extend(rows)
 
                 stmt = (
-                    select(BoardConfig)
+                    scope_select(select(BoardConfig), BoardConfig)
                     .where(BoardConfig.board_id == board_id)
                     .order_by(BoardConfig.config_version.desc())
                     .limit(1)
@@ -178,7 +179,7 @@ class BoardConfigService:
         factory = get_session_factory()
         async with factory() as session:
             stmt = (
-                select(BoardConfig)
+                scope_select(select(BoardConfig), BoardConfig)
                 .where(
                     BoardConfig.institution_id == institution_id,
                     BoardConfig.board_id.is_(None),
@@ -274,15 +275,15 @@ class BoardConfigService:
         factory = get_session_factory()
         async with factory() as session:
             latest_per_board = (
-                select(
+                scope_select(select(
                     BoardUpdateLog.board_id,
                     func.max(BoardUpdateLog.recorded_at).label("max_ts"),
-                )
+                ), BoardUpdateLog)
                 .group_by(BoardUpdateLog.board_id)
                 .subquery()
             )
 
-            stmt = select(BoardUpdateLog).join(
+            stmt = scope_select(select(BoardUpdateLog), BoardUpdateLog).join(
                 latest_per_board,
                 (BoardUpdateLog.board_id == latest_per_board.c.board_id)
                 & (BoardUpdateLog.recorded_at == latest_per_board.c.max_ts),

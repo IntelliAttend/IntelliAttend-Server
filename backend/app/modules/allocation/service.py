@@ -5,6 +5,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import selectinload
 
 from app.core.database import get_session_factory
+from app.core.tenancy.repository import scope_select
 from app.models.department import Course, Section
 from app.models.faculty_allocation import FacultyAllocation
 from app.models.syllabus import Regulation
@@ -28,7 +29,7 @@ class AllocationService:
     ) -> dict:
         factory = get_session_factory()
         async with factory() as session:
-            stmt = select(FacultyAllocation)
+            stmt = scope_select(select(FacultyAllocation), FacultyAllocation)
             count_stmt = select(func.count(FacultyAllocation.id))
 
             if institution_id:
@@ -69,28 +70,28 @@ class AllocationService:
 
             faculty_map = {}
             if faculty_ids:
-                f_stmt = select(User).where(User.id.in_(faculty_ids))
+                f_stmt = scope_select(select(User), User).where(User.id.in_(faculty_ids))
                 f_res = await session.execute(f_stmt)
                 for u in f_res.scalars().all():
                     faculty_map[u.id] = u
 
             course_map = {}
             if course_codes:
-                c_stmt = select(Course).where(Course.code.in_(course_codes))
+                c_stmt = scope_select(select(Course), Course).where(Course.code.in_(course_codes))
                 c_res = await session.execute(c_stmt)
                 for c in c_res.scalars().all():
                     course_map[c.code] = c
 
             section_map = {}
             if section_ids:
-                s_stmt = select(Section).where(Section.id.in_(section_ids))
+                s_stmt = scope_select(select(Section), Section).where(Section.id.in_(section_ids))
                 s_res = await session.execute(s_stmt)
                 for s in s_res.scalars().all():
                     section_map[s.id] = s
 
             reg_map = {}
             if regulation_ids:
-                r_stmt = select(Regulation).where(Regulation.id.in_(regulation_ids))
+                r_stmt = scope_select(select(Regulation), Regulation).where(Regulation.id.in_(regulation_ids))
                 r_res = await session.execute(r_stmt)
                 for r in r_res.scalars().all():
                     reg_map[r.id] = r
@@ -109,7 +110,7 @@ class AllocationService:
     async def get_allocation(allocation_id: str) -> dict | None:
         factory = get_session_factory()
         async with factory() as session:
-            stmt = select(FacultyAllocation).where(FacultyAllocation.id == allocation_id)
+            stmt = scope_select(select(FacultyAllocation), FacultyAllocation).where(FacultyAllocation.id == allocation_id)
             result = await session.execute(stmt)
             alloc = result.scalar_one_or_none()
             if not alloc:
@@ -124,7 +125,7 @@ class AllocationService:
         async with factory() as session:
             # Check for duplicate
             existing = await session.execute(
-                select(FacultyAllocation).where(
+                scope_select(select(FacultyAllocation), FacultyAllocation).where(
                     FacultyAllocation.faculty_id == data["faculty_id"],
                     FacultyAllocation.course_code == data["course_code"],
                     FacultyAllocation.section_id == data["section_id"],
@@ -184,7 +185,7 @@ class AllocationService:
     async def update_allocation(allocation_id: str, data: dict) -> dict:
         factory = get_session_factory()
         async with factory() as session:
-            stmt = select(FacultyAllocation).where(FacultyAllocation.id == allocation_id)
+            stmt = scope_select(select(FacultyAllocation), FacultyAllocation).where(FacultyAllocation.id == allocation_id)
             result = await session.execute(stmt)
             alloc = result.scalar_one_or_none()
             if not alloc:
@@ -205,7 +206,7 @@ class AllocationService:
     async def delete_allocation(allocation_id: str) -> bool:
         factory = get_session_factory()
         async with factory() as session:
-            stmt = select(FacultyAllocation).where(FacultyAllocation.id == allocation_id)
+            stmt = scope_select(select(FacultyAllocation), FacultyAllocation).where(FacultyAllocation.id == allocation_id)
             result = await session.execute(stmt)
             alloc = result.scalar_one_or_none()
             if not alloc:
@@ -220,7 +221,7 @@ class AllocationService:
     async def get_my_allocations(faculty_id: str, semester: int | None = None) -> list[dict]:
         factory = get_session_factory()
         async with factory() as session:
-            stmt = select(FacultyAllocation).where(
+            stmt = scope_select(select(FacultyAllocation), FacultyAllocation).where(
                 FacultyAllocation.faculty_id == faculty_id,
                 FacultyAllocation.is_active.is_(True),
             )
@@ -250,25 +251,25 @@ async def _resolve_related(session, allocations):
 
     faculty_map = {}
     if faculty_ids:
-        f_res = await session.execute(select(User).where(User.id.in_(faculty_ids)))
+        f_res = await session.execute(scope_select(select(User), User).where(User.id.in_(faculty_ids)))
         for u in f_res.scalars().all():
             faculty_map[u.id] = u
 
     course_map = {}
     if course_codes:
-        c_res = await session.execute(select(Course).where(Course.code.in_(course_codes)))
+        c_res = await session.execute(scope_select(select(Course), Course).where(Course.code.in_(course_codes)))
         for c in c_res.scalars().all():
             course_map[c.code] = c
 
     section_map = {}
     if section_ids:
-        s_res = await session.execute(select(Section).where(Section.id.in_(section_ids)))
+        s_res = await session.execute(scope_select(select(Section), Section).where(Section.id.in_(section_ids)))
         for s in s_res.scalars().all():
             section_map[s.id] = s
 
     reg_map = {}
     if regulation_ids:
-        r_res = await session.execute(select(Regulation).where(Regulation.id.in_(regulation_ids)))
+        r_res = await session.execute(scope_select(select(Regulation), Regulation).where(Regulation.id.in_(regulation_ids)))
         for r in r_res.scalars().all():
             reg_map[r.id] = r
 

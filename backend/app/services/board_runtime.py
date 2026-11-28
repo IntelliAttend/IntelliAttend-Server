@@ -14,6 +14,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 from app.core import redis as redis_core
+from app.core.tenancy.repository import scope_select
 
 logger = logging.getLogger(__name__)
 
@@ -137,14 +138,14 @@ class BoardRuntime:
             factory = get_session_factory()
             async with factory() as session:
                 latest_per_board = (
-                    select(
+                    scope_select(select(
                         BoardHeartbeat.board_id,
                         func.max(BoardHeartbeat.last_heartbeat_at).label("last_hb"),
-                    )
+                    ), BoardHeartbeat)
                     .group_by(BoardHeartbeat.board_id)
                     .subquery()
                 )
-                q = select(BoardHeartbeat).join(
+                q = scope_select(select(BoardHeartbeat), BoardHeartbeat).join(
                     latest_per_board,
                     (BoardHeartbeat.board_id == latest_per_board.c.board_id)
                     & (BoardHeartbeat.last_heartbeat_at == latest_per_board.c.last_hb),
@@ -218,7 +219,7 @@ class BoardRuntime:
             async with factory() as db:
                 # Get session
                 session_result = await db.execute(
-                    select(AttendanceSession).where(AttendanceSession.id == session_id)
+                    scope_select(select(AttendanceSession), AttendanceSession).where(AttendanceSession.id == session_id)
                 )
                 session = session_result.scalar_one_or_none()
                 if not session:
@@ -233,7 +234,7 @@ class BoardRuntime:
 
                 # Get roster
                 roster_result = await db.execute(
-                    select(Enrollment.student_id).where(
+                    scope_select(select(Enrollment.student_id), Enrollment).where(
                         Enrollment.section_id == session.section_id,
                         Enrollment.status == "active",
                     )

@@ -5,6 +5,7 @@ from typing import Any
 from sqlalchemy import and_, case, func, select
 
 from app.core.database import get_session_factory
+from app.core.tenancy.repository import scope_select
 from app.models.attendance_session import AttendanceRecord, AttendanceSession
 from app.models.department import Course
 from app.models.enrollment import Enrollment, TimetableSlot
@@ -20,7 +21,7 @@ async def _student_directory(session, student_ids: list[str]) -> dict[str, dict[
         return {}
     rows = (
         await session.execute(
-            select(User.id, User.name, StudentProfile.roll_number, User.email)
+            scope_select(select(User.id, User.name, StudentProfile.roll_number, User.email), User)
             .outerjoin(StudentProfile, StudentProfile.user_id == User.id)
             .where(User.id.in_(set(student_ids)))
         )
@@ -36,11 +37,11 @@ async def _dominant_course(session, faculty_id: str, student_ids: list[str]) -> 
         return {}
     rows = (
         await session.execute(
-            select(
+            scope_select(select(
                 AttendanceRecord.student_id,
                 AttendanceSession.course_code,
                 func.count(AttendanceRecord.id).label("n"),
-            )
+            ), AttendanceRecord)
             .join(AttendanceSession, AttendanceSession.id == AttendanceRecord.session_id)
             .where(
                 AttendanceSession.faculty_id == faculty_id,
@@ -77,7 +78,7 @@ class ReportsService:
 
             # Get all sessions conducted by this faculty
             sessions_result = await session.execute(
-                select(
+                scope_select(select(
                     AttendanceSession.course_code,
                     func.count(AttendanceSession.id).label("session_count"),
                     func.avg(
@@ -86,7 +87,7 @@ class ReportsService:
                             else_=0,
                         )
                     ).label("avg_attendance"),
-                )
+                ), AttendanceSession)
                 .join(AttendanceRecord, AttendanceRecord.session_id == AttendanceSession.id)
                 .where(and_(*filters))
                 .group_by(AttendanceSession.course_code)
@@ -101,7 +102,7 @@ class ReportsService:
             # Get course names
             if course_stats:
                 courses_result = await session.execute(
-                    select(Course.code, Course.name, Course.short_name).where(
+                    scope_select(select(Course.code, Course.name, Course.short_name), Course).where(
                         Course.code.in_(course_stats.keys())
                     )
                 )
@@ -129,13 +130,13 @@ class ReportsService:
 
             # At-risk students (below 75%)
             at_risk_result = await session.execute(
-                select(
+                scope_select(select(
                     AttendanceRecord.student_id,
                     func.count(AttendanceRecord.id).label("total"),
                     func.sum(case((AttendanceRecord.status == "present", 1), else_=0)).label(
                         "attended"
                     ),
-                )
+                ), AttendanceRecord)
                 .join(AttendanceSession, AttendanceSession.id == AttendanceRecord.session_id)
                 .where(AttendanceSession.faculty_id == faculty_id)
                 .group_by(AttendanceRecord.student_id)
@@ -188,7 +189,7 @@ class ReportsService:
 
             # Sessions for this course by this faculty
             sessions_result = await session.execute(
-                select(
+                scope_select(select(
                     AttendanceSession.id,
                     AttendanceSession.started_at,
                     AttendanceSession.section_id,
@@ -196,7 +197,7 @@ class ReportsService:
                     func.sum(case((AttendanceRecord.status == "present", 1), else_=0)).label(
                         "present"
                     ),
-                )
+                ), AttendanceSession)
                 .outerjoin(AttendanceRecord, AttendanceRecord.session_id == AttendanceSession.id)
                 .where(and_(*session_filters))
                 .group_by(
@@ -233,13 +234,13 @@ class ReportsService:
 
             student_rows = (
                 await session.execute(
-                    select(
+                    scope_select(select(
                         AttendanceRecord.student_id,
                         func.count(AttendanceRecord.id).label("total"),
                         func.sum(case((AttendanceRecord.status == "present", 1), else_=0)).label(
                             "attended"
                         ),
-                    )
+                    ), AttendanceRecord)
                     .join(AttendanceSession, AttendanceSession.id == AttendanceRecord.session_id)
                     .where(and_(*roster_filters))
                     .group_by(AttendanceRecord.student_id)
@@ -316,13 +317,13 @@ class ReportsService:
                 filters.append(AttendanceSession.semester == semester)
 
             result = await session.execute(
-                select(
+                scope_select(select(
                     AttendanceRecord.student_id,
                     func.count(AttendanceRecord.id).label("total"),
                     func.sum(case((AttendanceRecord.status == "present", 1), else_=0)).label(
                         "attended"
                     ),
-                )
+                ), AttendanceRecord)
                 .join(AttendanceSession, AttendanceSession.id == AttendanceRecord.session_id)
                 .where(and_(*filters))
                 .group_by(AttendanceRecord.student_id)
@@ -386,13 +387,13 @@ class ReportsService:
                 filters.append(AttendanceSession.semester == semester)
 
             result = await session.execute(
-                select(
+                scope_select(select(
                     AttendanceRecord.student_id,
                     func.count(AttendanceRecord.id).label("total"),
                     func.sum(case((AttendanceRecord.status == "present", 1), else_=0)).label(
                         "attended"
                     ),
-                )
+                ), AttendanceRecord)
                 .join(AttendanceSession, AttendanceSession.id == AttendanceRecord.session_id)
                 .where(and_(*filters))
                 .group_by(AttendanceRecord.student_id)
@@ -443,7 +444,7 @@ class ReportsService:
         factory = get_session_factory()
         async with factory() as session:
             result = await session.execute(
-                select(
+                scope_select(select(
                     AttendanceSession.id,
                     AttendanceSession.course_code,
                     AttendanceSession.section_id,
@@ -453,7 +454,7 @@ class ReportsService:
                     func.sum(case((AttendanceRecord.status == "present", 1), else_=0)).label(
                         "present"
                     ),
-                )
+                ), AttendanceSession)
                 .outerjoin(AttendanceRecord, AttendanceRecord.session_id == AttendanceSession.id)
                 .where(AttendanceSession.faculty_id == faculty_id)
                 .group_by(
@@ -494,7 +495,7 @@ class ReportsService:
         async with factory() as session:
             # Get all sessions ordered by date
             sessions_result = await session.execute(
-                select(AttendanceSession.id, AttendanceSession.started_at)
+                scope_select(select(AttendanceSession.id, AttendanceSession.started_at), AttendanceSession)
                 .where(AttendanceSession.faculty_id == faculty_id)
                 .order_by(AttendanceSession.started_at.asc())
             )
@@ -505,11 +506,11 @@ class ReportsService:
 
             # Get all attendance records
             records_result = await session.execute(
-                select(
+                scope_select(select(
                     AttendanceRecord.student_id,
                     AttendanceRecord.session_id,
                     AttendanceRecord.status,
-                )
+                ), AttendanceRecord)
                 .where(AttendanceRecord.session_id.in_(session_ids))
                 .order_by(AttendanceRecord.student_id)
             )

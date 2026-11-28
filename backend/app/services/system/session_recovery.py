@@ -72,12 +72,15 @@ async def persist_section_state(section_id: str | None, session: dict[str, Any])
     if not section_id:
         return
     try:
-        from app.core.redis import redis_client
+        from app.core.redis import redis_client, tenant_key
 
         if not redis_client:
             return
         payload = build_section_state_from_session(session)
-        await redis_client.set(f"session:state:{section_id}", json.dumps(payload), ex=7200)
+        # A section code is only unique inside a campus.
+        await redis_client.set(
+            tenant_key(f"session:state:{section_id}"), json.dumps(payload), ex=7200
+        )
     except Exception as exc:
         logger.warning("Failed to persist section state for %s: %s", section_id, exc)
 
@@ -86,7 +89,7 @@ async def clear_section_state(section_id: str | None, session_id: str | None = N
     if not section_id:
         return
     try:
-        from app.core.redis import redis_client
+        from app.core.redis import redis_client, tenant_key
 
         if not redis_client:
             return
@@ -98,7 +101,9 @@ async def clear_section_state(section_id: str | None, session_id: str | None = N
             "state": SessionStatus.CLOSED,
             "version": int(datetime.now(UTC).timestamp() * 1000),
         }
-        await redis_client.set(f"session:state:{section_id}", json.dumps(payload), ex=600)
+        await redis_client.set(
+            tenant_key(f"session:state:{section_id}"), json.dumps(payload), ex=600
+        )
     except Exception as exc:
         logger.warning("Failed to clear section state for %s: %s", section_id, exc)
 
@@ -106,16 +111,18 @@ async def clear_section_state(section_id: str | None, session_id: str | None = N
 async def get_section_state(section_id: str) -> dict[str, Any]:
     """Recover current state for a section from either Redis session layout."""
     try:
-        from app.core.redis import redis_client
+        from app.core.redis import redis_client, tenant_key
+        from app.services.runtime_state_store import ACTIVE_SESSIONS_SET
 
         if not redis_client:
             return {"type": "NO_ACTIVE_SESSION", "event": "NO_ACTIVE_SESSION"}
 
-        cached = await redis_client.get(f"session:state:{section_id}")
+        cached = await redis_client.get(tenant_key(f"session:state:{section_id}"))
         if cached:
             return json.loads(cached.decode() if isinstance(cached, bytes) else cached)  # type: ignore[no-any-return]
 
-        active_ids = await redis_client.smembers("active_sessions:ids")  # type: ignore
+        # Namespaced per campus: never walk another campus's sessions.
+        active_ids = await redis_client.smembers(tenant_key(ACTIVE_SESSIONS_SET))  # type: ignore
         for raw_sid in active_ids or []:
             sid = raw_sid.decode() if isinstance(raw_sid, bytes) else raw_sid
             data = await redis_client.hgetall(f"session:{sid}")  # type: ignore
@@ -128,7 +135,7 @@ async def get_section_state(section_id: str) -> dict[str, Any]:
                 await persist_section_state(section_id, session)
                 return payload
 
-        async for key in redis_client.scan_iter("active_session:*"):
+        async for key in redis_client.scan_iter(tenant_key("active_session:*")):
             cached_session = await redis_client.get(key)
             if not cached_session:
                 continue

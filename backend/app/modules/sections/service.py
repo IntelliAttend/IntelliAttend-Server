@@ -5,6 +5,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import joinedload
 
 from app.core.database import get_session_factory
+from app.core.tenancy.repository import guard_fetch_or_none, scope_select
 from app.models.department import Section
 from app.models.enrollment import Enrollment
 
@@ -16,14 +17,26 @@ class SectionService:
     async def list_sections(
         academic_year: str | None = None,
         semester: str | None = None,
+        resource_ids: set[str] | None = None,
     ) -> list[dict]:
         factory = get_session_factory()
         async with factory() as session:
-            stmt = select(Section)
+            stmt = scope_select(select(Section), Section)
             if academic_year:
                 stmt = stmt.where(Section.academic_year == academic_year)
             if semester:
                 stmt = stmt.where(Section.semester == semester)
+            if resource_ids:
+                from sqlalchemy import select as _select
+
+                from app.models.department import Program
+
+                allowed_programs = (
+                    await session.execute(
+                        _select(Program.id).where(Program.department_id.in_(resource_ids))
+                    )
+                ).scalars().all()
+                stmt = stmt.where(Section.program_id.in_(allowed_programs))
             stmt = stmt.order_by(Section.name)
             result = await session.execute(stmt)
             sections = result.scalars().all()
@@ -57,16 +70,16 @@ class SectionService:
     async def get_section_detail(section_id: str) -> dict:
         factory = get_session_factory()
         async with factory() as session:
-            section = await session.get(Section, section_id)
+            section = guard_fetch_or_none(await session.get(Section, section_id))
             if not section:
                 raise ValueError("SECTION_NOT_FOUND")
 
             # Unique students
             student_result = await session.execute(
-                select(
+                scope_select(select(
                     Enrollment.student_id,
                     func.count(func.distinct(Enrollment.course_code)).label("course_count"),
-                )
+                ), Enrollment)
                 .where(
                     Enrollment.section_id == section_id,
                     Enrollment.status == "active",
@@ -82,7 +95,7 @@ class SectionService:
                 from app.models.user import User
 
                 name_result = await session.execute(
-                    select(User.id, User.name).where(User.id.in_(student_ids))
+                    scope_select(select(User.id, User.name), User).where(User.id.in_(student_ids))
                 )
                 for row in name_result.all():
                     student_names[row.id] = row.name
@@ -98,10 +111,10 @@ class SectionService:
 
             # Subjects (courses enrolled in this section)
             subject_result = await session.execute(
-                select(
+                scope_select(select(
                     Enrollment.course_code,
                     func.count(func.distinct(Enrollment.student_id)).label("enrolled_count"),
-                )
+                ), Enrollment)
                 .where(
                     Enrollment.section_id == section_id,
                     Enrollment.status == "active",
@@ -117,7 +130,7 @@ class SectionService:
                 from app.models.department import Course
 
                 name_result = await session.execute(
-                    select(Course.code, Course.name).where(Course.code.in_(course_codes))
+                    scope_select(select(Course.code, Course.name), Course).where(Course.code.in_(course_codes))
                 )
                 for row in name_result.all():
                     course_names[row.code] = row.name
@@ -135,7 +148,7 @@ class SectionService:
             from app.models.enrollment import TimetableSlot
 
             slot_result = await session.execute(
-                select(TimetableSlot)
+                scope_select(select(TimetableSlot), TimetableSlot)
                 .where(TimetableSlot.section_id == section_id)
                 .order_by(TimetableSlot.day_of_week, TimetableSlot.start_time)
             )
@@ -163,7 +176,7 @@ class SectionService:
                 from app.models.user import User
 
                 name_result = await session.execute(
-                    select(User.id, User.name).where(User.id.in_(faculty_ids))
+                    scope_select(select(User.id, User.name), User).where(User.id.in_(faculty_ids))
                 )
                 for row in name_result.all():
                     faculty_names[row.id] = row.name
@@ -192,7 +205,7 @@ class SectionService:
         factory = get_session_factory()
         async with factory() as session:
             existing = await session.execute(
-                select(Section).where(
+                scope_select(select(Section), Section).where(
                     Section.name == data["name"],
                     Section.academic_year == data["academic_year"],
                     Section.semester == data["semester"],
@@ -232,7 +245,7 @@ class SectionService:
     async def update_section(section_id: str, data: dict) -> None:
         factory = get_session_factory()
         async with factory() as session:
-            section = await session.get(Section, section_id)
+            section = guard_fetch_or_none(await session.get(Section, section_id))
             if not section:
                 raise ValueError("SECTION_NOT_FOUND")
 
@@ -246,7 +259,7 @@ class SectionService:
     async def delete_section(section_id: str) -> None:
         factory = get_session_factory()
         async with factory() as session:
-            section = await session.get(Section, section_id)
+            section = guard_fetch_or_none(await session.get(Section, section_id))
             if not section:
                 raise ValueError("SECTION_NOT_FOUND")
 

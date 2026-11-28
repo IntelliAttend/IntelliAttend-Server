@@ -1,6 +1,7 @@
 import hashlib
 import logging
 
+from app.core.tenancy.repository import scope_select
 from app.schemas.smartboard_schema import SmartBoardHardwareInfo
 
 logger = logging.getLogger(__name__)
@@ -44,7 +45,7 @@ class SmartBoardService:
         from app.models.board_profile import BoardProfile
 
         async for session in get_session():
-            stmt = select(BoardProfile).where(
+            stmt = scope_select(select(BoardProfile), BoardProfile).where(
                 BoardProfile.user_id == device_id,
                 BoardProfile.room_id == room_id,
                 BoardProfile.status == "active",

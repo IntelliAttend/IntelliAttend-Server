@@ -34,6 +34,12 @@ from pathlib import Path
 # Imported lazily inside main() so --help works without app dependencies.
 
 AUTHORIZATION_FILE = "authorization.py"
+# The router-level gate used by include_router(..., dependencies=[...]) is
+# gated_route() from app/core/tenancy/context.py. It chains off authorize(),
+# but the call the detector sees is context.py's inner ``_route``, so the
+# detector has to recognise it as an authorize-equivalent.
+TENANCY_CONTEXT_FILE = "tenancy" + "/" + "context.py"
+GATED_ROUTE_NAMES = ("_route", "gated_route")
 
 # Ordered (module, prefixes) rules. First match wins, so broad surfaces such
 # as /api/v1/admin are matched before narrower board/system paths.
@@ -138,45 +144,88 @@ def load_app():
     return main.app
 
 
-def walk_routes(routes, prefix: str = ""):
+def walk_routes(routes, prefix: str = "", inherited: list | None = None):
     """Flatten FastAPI's included-router tree, reconstructing effective paths.
 
     FastAPI >= 0.115 keeps included routers as ``_IncludedRouter`` wrappers
     whose child routes no longer carry the include prefix. ``openapi()`` has
     the final paths but not the ``dependant`` tree we need, so we rebuild the
     paths ourselves from each wrapper's ``include_context``.
+
+    Router-level dependencies (``include_router(..., dependencies=[...])``)
+    are inherited by every child route, so they are carried down the tree.
+    Without that, a route guarded only by its router looked unguarded - the
+    detector understated the exposure of every gated surface.
     """
     out = []
     for route in routes:
         if type(route).__name__ == "_IncludedRouter":
             ctx = route.include_context
-            out.extend(walk_routes(ctx.included_router.routes, prefix + (ctx.prefix or "")))
+            deps = list(inherited or []) + list(getattr(ctx, "dependencies", None) or [])
+            out.extend(
+                walk_routes(
+                    ctx.included_router.routes, prefix + (ctx.prefix or ""), deps
+                )
+            )
         else:
             full_path = prefix + (getattr(route, "path", "") or "")
-            out.append((full_path, route))
+            out.append((full_path, route, list(inherited or [])))
     return out
 
 
-def auth_kind(route) -> str:
-    """Classify a route's guard: authorize | custom | none."""
-    dependant = getattr(route, "dependant", None)
-    if dependant is None:
-        return "none"
+def _dependency_call(dep):
+    """The callable behind a dependency.
 
+    Two shapes appear: a resolved ``Dependant`` (with ``.call``) and a raw
+    ``fastapi.params.Depends`` (with ``.dependency``) - the latter is what
+    an ``include_router(..., dependencies=[...])`` gate looks like before
+    FastAPI resolves it into the route's dependant tree.
+    """
+    call = getattr(dep, "call", None)
+    if call is not None:
+        return call
+    return getattr(dep, "dependency", None)
+
+
+def _is_authorize_call(call) -> bool:
+    """Is this dependency an authorize() (or a router-level gated_route())?"""
+    code = getattr(call, "__code__", None)
+    if code is None:
+        return False
+    filename = code.co_filename.replace("\\", "/")
+    if filename.endswith(AUTHORIZATION_FILE):
+        return True
+    if filename.endswith(TENANCY_CONTEXT_FILE) and code.co_name in GATED_ROUTE_NAMES:
+        return True
+    return False
+
+
+def auth_kind(route, inherited: list | None = None) -> str:
+    """Classify a route's guard: authorize | custom | none."""
     has_authorize = False
     has_dependency = False
 
-    def visit(dep) -> None:
+    def check(dep) -> None:
         nonlocal has_authorize, has_dependency
-        for child in getattr(dep, "dependencies", None) or []:
-            has_dependency = True
-            call = getattr(child, "call", None)
-            code = getattr(call, "__code__", None)
-            if code is not None and code.co_filename.endswith(AUTHORIZATION_FILE):
-                has_authorize = True
-            visit(child)
+        has_dependency = True
+        if _is_authorize_call(_dependency_call(dep)):
+            has_authorize = True
 
-    visit(dependant)
+    # Router-level gates apply to every child route.
+    for dep in inherited or []:
+        check(dep)
+
+    dependant = getattr(route, "dependant", None)
+    if dependant is not None:
+
+        def visit(dep) -> None:
+            nonlocal has_authorize, has_dependency
+            for child in getattr(dep, "dependencies", None) or []:
+                check(child)
+                visit(child)
+
+        visit(dependant)
+
     if has_authorize:
         return "authorize"
     return "custom" if has_dependency else "none"
@@ -195,7 +244,7 @@ def classify(path: str) -> str:
 
 def collect(app):
     rows = []
-    for full_path, route in walk_routes(app.routes):
+    for full_path, route, inherited in walk_routes(app.routes):
         methods = getattr(route, "methods", None)
         kind = type(route).__name__
         tags = list(getattr(route, "tags", None) or [])
@@ -213,7 +262,7 @@ def collect(app):
                     "method": method,
                     "path": full_path,
                     "module": classify(full_path),
-                    "auth": auth_kind(route),
+                    "auth": auth_kind(route, inherited),
                     "tags": ", ".join(tags) if tags else "—",
                     "name": getattr(route, "name", ""),
                 }

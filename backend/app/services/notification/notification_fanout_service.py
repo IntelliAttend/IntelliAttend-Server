@@ -11,6 +11,7 @@ from firebase_admin.exceptions import FirebaseError
 from sqlalchemy import select
 
 from app.core.database import get_session_factory
+from app.core.tenancy.repository import scope_select
 from app.models.notification import StoredNotification
 from app.models.notification_audience import NotificationAudience, NotificationAudienceMember
 from app.models.notification_delivery import NotificationDelivery
@@ -47,7 +48,7 @@ class NotificationFanoutService:
         factory = get_session_factory()
         async with factory() as session:
             if scope == "institution":
-                stmt = select(User.id, User.role).where(
+                stmt = scope_select(select(User.id, User.role), User).where(
                     User.institution_id == institution_id,
                     User.is_active.is_(True),
                 )
@@ -55,7 +56,7 @@ class NotificationFanoutService:
                 return list(result.all())
 
             if scope == "faculty":
-                stmt = select(User.id, User.role).where(
+                stmt = scope_select(select(User.id, User.role), User).where(
                     User.institution_id == institution_id,
                     User.role == "faculty",
                     User.is_active.is_(True),
@@ -64,7 +65,7 @@ class NotificationFanoutService:
                 return list(result.all())
 
             if scope == "students":
-                stmt = select(User.id, User.role).where(
+                stmt = scope_select(select(User.id, User.role), User).where(
                     User.institution_id == institution_id,
                     User.role == "student",
                     User.is_active.is_(True),
@@ -75,7 +76,7 @@ class NotificationFanoutService:
             if scope == "users":
                 if not refs:
                     return []
-                stmt = select(User.id, User.role).where(
+                stmt = scope_select(select(User.id, User.role), User).where(
                     User.id.in_(refs),
                     User.institution_id == institution_id,
                     User.is_active.is_(True),
@@ -89,7 +90,7 @@ class NotificationFanoutService:
                 from app.models.enrollment import Enrollment
 
                 stmt = (
-                    select(User.id, User.role)
+                    scope_select(select(User.id, User.role), User)
                     .join(Enrollment, Enrollment.student_id == User.id)
                     .where(
                         Enrollment.section_id.in_(refs),
@@ -107,7 +108,7 @@ class NotificationFanoutService:
                 from app.models.enrollment import Enrollment
 
                 stmt = (
-                    select(User.id, User.role)
+                    scope_select(select(User.id, User.role), User)
                     .join(Enrollment, Enrollment.student_id == User.id)
                     .join(Section, Section.id == Enrollment.section_id)
                     .where(
@@ -265,7 +266,7 @@ class NotificationFanoutService:
         )
 
         async with factory() as session:
-            stmt = select(NotificationMaster).where(NotificationMaster.id == notif_id)
+            stmt = scope_select(select(NotificationMaster), NotificationMaster).where(NotificationMaster.id == notif_id)
             result = await session.execute(stmt)
             master = result.scalar_one()
             master.status = "ACTIVE"
@@ -298,7 +299,7 @@ class NotificationFanoutService:
 
         factory = get_session_factory()
         async with factory() as session:
-            stmt = select(DeviceToken).where(
+            stmt = scope_select(select(DeviceToken), DeviceToken).where(
                 DeviceToken.user_id.in_(user_ids),
                 DeviceToken.active.is_(True),
             )

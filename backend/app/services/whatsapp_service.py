@@ -17,6 +17,7 @@ from typing import Any
 import httpx
 
 from app.core.config import settings
+from app.core.tenancy.repository import scope_select
 
 logger = logging.getLogger(__name__)
 
@@ -279,7 +280,7 @@ async def _get_faculty_contact(faculty_id: str) -> tuple[str | None, str | None]
 
     factory = get_session_factory()
     async with factory() as db:
-        result = await db.execute(select(User.name, User.phone).where(User.id == faculty_id))
+        result = await db.execute(scope_select(select(User.name, User.phone), User).where(User.id == faculty_id))
         row = result.first()
         if not row:
             return None, None

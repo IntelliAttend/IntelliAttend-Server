@@ -556,6 +556,47 @@ Two accelerators:
 - **Clone** — copy the configuration graph (not the data) from an existing tenant, then edit.
 - **Export/import** — a tenant's configuration as a signed bundle for support and staging.
 
+### 10.1 What is implemented
+
+The **state machine** and the **readiness gate** are implemented.
+
+- `app/core/tenant_lifecycle.py` — the seven states and every declared move
+  between them. A move that is not declared raises; it is never a silent
+  no-op. Every move out of service carries a reason.
+
+  ```
+  provisioning -> configuring -> validating -> active
+  active       -> suspended | exiting
+  suspended    -> active | exiting
+  exiting      -> archived | suspended
+  archived     -> provisioning   (reinstatement: a return to the START)
+  ```
+
+- `app/services/tenant_readiness.py` — steps 1–8 above as eight
+  questions the database can answer. Each returns a detail and a remedy,
+  not just a boolean, and a check that cannot run counts as **failed**.
+
+- `app/services/tenant_lifecycle_service.py` — the moves, the audit
+  trail, and the exit process: export, then observe the retention
+  promise, then archive. A school cannot be archived over an open support
+  session.
+
+- `app/modules/platform/lifecycle.py` — seven platform routes. The
+  transition route is the only way a tenant's status changes anywhere in
+  the product.
+
+Two consequences worth stating plainly:
+
+- **A tenant is not live until the gate passes.** `create_institution`
+  creates it in `provisioning`, not `active`.
+- **A pre-live tenant may sign in.** The school is still building itself
+  and must be able to log in and configure. The three off states —
+  `suspended`, `exiting`, `archived` — deny sign-in.
+
+Still to build: the **wizard itself** — bulk import with dry-run
+validation (steps 5 and 6), the clone accelerator, and the signed
+configuration bundle.
+
 ---
 
 ## 11. Migration path from today

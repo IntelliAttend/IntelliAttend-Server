@@ -7,6 +7,7 @@ from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, Uplo
 from app.core.authorization import AuthContext, authorize
 from app.core.config import settings
 from app.core.rbac.permissions import Permission
+from app.core.tenancy.repository import scope_select
 from app.schemas.board_config_schema import (
     BoardConfigForceUpdateRequest,
     BoardConfigSetFlagsRequest,
@@ -48,7 +49,7 @@ async def _resolve_institution_id(ctx: AuthContext) -> str:
 
     factory = get_session_factory()
     async with factory() as session:
-        stmt = select(User.institution_id).where(User.id == ctx.user_id)
+        stmt = scope_select(select(User.institution_id), User).where(User.id == ctx.user_id)
         result = await session.execute(stmt)
         inst = result.scalar_one_or_none()
     if not inst:

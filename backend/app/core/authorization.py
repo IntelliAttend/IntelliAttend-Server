@@ -37,6 +37,7 @@ from sqlalchemy import Select, select
 from app.core.constants import UserRole
 from app.core.rbac.permissions import Permission
 from app.core.rbac.policies import ROLE_PERMISSIONS
+from app.core.tenancy.repository import scope_select
 
 logger = logging.getLogger(__name__)
 
@@ -60,8 +61,14 @@ class AuthContext(BaseModel):
     department_id: str | None = None
     section_id: str | None = None
     room_id: str | None = None
+    #: The board's own user id, for a classroom board. Mirrors what the old
+    #: UserProfile exposed, so the routes that read it keep working.
+    board_id: str | None = None
     assigned_class_ids: list[str] = Field(default_factory=list)
     permissions: list[str] = Field(default_factory=list)
+    #: Reach of the effective role, resolved from the institution's own role
+    #: definitions. None means "use the legacy role-based mapping".
+    scope_class: str | None = None
     auth_status: str = "active"
 
     model_config = {"from_attributes": True}
@@ -92,6 +99,28 @@ class ScopeBuilder:
         if ctx.role in UserRole.GLOBAL_SCOPED:
             # super_admin: no filters — full access
             return ScopeFilter()
+
+        # A super-admin-defined role decides its own reach. This is what lets
+        # institutions invent roles ("Vice Principal", "Exam Coordinator")
+        # without a code change.
+        if ctx.scope_class == "institution":
+            return ScopeFilter(institution_id=ctx.institution_id)
+        if ctx.scope_class == "department":
+            return ScopeFilter(
+                institution_id=ctx.institution_id, department_id=ctx.department_id
+            )
+        if ctx.scope_class == "class":
+            return ScopeFilter(
+                institution_id=ctx.institution_id,
+                department_id=ctx.department_id,
+                class_section_ids=ctx.assigned_class_ids,
+            )
+        if ctx.scope_class == "self":
+            return ScopeFilter(
+                institution_id=ctx.institution_id, student_id=ctx.user_id
+            )
+        if ctx.scope_class == "campus":
+            return ScopeFilter(institution_id=ctx.institution_id)
 
         if ctx.role in UserRole.INSTITUTION_SCOPED:
             # principal, admin: scoped to institution
@@ -131,7 +160,7 @@ class ScopeBuilder:
             # watchman: perimeter operations only (no data scope)
             return ScopeFilter(institution_id=ctx.institution_id)
 
-        if ctx.role == UserRole.INFRASTRUCTURE_ADMIN:
+        if ctx.role == UserRole.INSTITUTION_ADMIN:
             # infra admin: institution-wide infrastructure
             return ScopeFilter(institution_id=ctx.institution_id)
 
@@ -195,6 +224,46 @@ class ScopeBuilder:
 # ═══════════════════════════════════════════════════════════════════════════
 
 
+async def _authorize_api_token(
+    request: Request, plaintext: str, permissions: list[Permission] | None
+) -> AuthContext:
+    """Authenticate a scoped platform-issued API token."""
+    from app.core.database import get_session_factory
+    from app.core.tenancy.context import TenantContext, set_tenant_context
+    from app.modules.platform.tokens_service import resolve_token_access
+
+    factory = get_session_factory()
+    async with factory() as session:
+        info = await resolve_token_access(session, plaintext)
+    if info is None:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail={"error_code": "API_TOKEN_INVALID"},
+        )
+    ctx = AuthContext(
+        uid=info["token_id"], user_id=info["token_id"],
+        email="", name="API Token", role="api_token",
+        institution_id=info["institution_id"],
+        permissions=info["permissions"],
+        scope_class=info["scope_class"],
+    )
+    set_tenant_context(TenantContext(
+        tenant_id=info["institution_id"], status="active",
+        role="api_token", user_id=info["token_id"], modules=info["modules"],
+    ))
+    if permissions:
+        missing = [p.value for p in permissions if p.value not in ctx.permissions]
+        if missing:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail={"error_code": "INSUFFICIENT_PERMISSIONS", "missing": missing},
+            )
+    request.state.user_id = ctx.user_id
+    request.state.user_role = ctx.role
+    request.state.user_institution_id = ctx.institution_id
+    return ctx
+
+
 def authorize(
     permissions: list[Permission] | None = None,
     require_active: bool = True,
@@ -226,6 +295,11 @@ def authorize(
         credentials: HTTPAuthorizationCredentials = Security(security_scheme),
     ) -> AuthContext:
         token = credentials.credentials
+
+        # API tokens are actors too: a scoped, revocable identity issued by the
+        # super admin for integrations. They never touch Firebase.
+        if token.startswith("ita_"):
+            return await _authorize_api_token(request, token, permissions)
 
         # Step 1: Verify Firebase ID token
         try:
@@ -259,14 +333,28 @@ def authorize(
                     status_code=status.HTTP_403_FORBIDDEN,
                     detail={"error_code": "PLATFORM_REQUIRED"},
                 )
+            from app.core.config import settings
+
+            if settings.PLATFORM_REQUIRE_MFA and not bool(
+                getattr(platform_admin, "mfa_enrolled", False)
+            ):
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail={"error_code": "MFA_REQUIRED"},
+                )
             platform_ctx = await _build_platform_context(platform_admin, decoded)
             request.state.user_id = platform_ctx.user_id
             request.state.user_role = platform_ctx.role
             request.state.user_institution_id = None
             request.state.user_department_id = None
-            from app.core.rls import set_rls_context
+            # The platform exemption is carried to PostgreSQL by the session
+            # hook, which reads the tenant context directly. Setting an
+            # explicit platform context (no tenant id) is what makes the hook
+            # set `app.current_platform = 'true'`; without it RLS hides every
+            # row from the console in production.
+            from app.core.tenancy.context import set_platform_context
 
-            set_rls_context(user_id=platform_ctx.user_id, role=platform_ctx.role, institution_id=None, department_id=None)
+            set_platform_context(user_id=platform_ctx.user_id)
             return platform_ctx
 
         # Step 2: Look up user in PostgreSQL by firebase_uid only.
@@ -296,6 +384,21 @@ def authorize(
                 status_code=status.HTTP_401_UNAUTHORIZED,
                 detail="User profile not found. Please complete registration.",
             )
+
+        # Immediate authority revocation. A token minted before the stamp is
+        # refused on its very next request — including WebSocket upgrades that
+        # go through this path. No waiting for natural token expiry.
+        revoked = getattr(user, "permission_revoked_at", None)
+        if revoked is not None:
+            from datetime import UTC
+
+            issued = decoded.get("auth_time") or decoded.get("iat")
+            revoked_at = revoked if revoked.tzinfo else revoked.replace(tzinfo=UTC)
+            if issued is not None and float(issued) <= revoked_at.timestamp():
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail={"error_code": "AUTHORITY_REVOKED"},
+                )
 
         # Backfill firebase_uid if missing
         if not user.firebase_uid and uid:
@@ -354,30 +457,25 @@ def authorize(
         # Enforces claim-vs-row match, active-institution status, and loads
         # the entitlement snapshot. Failures map to D7 responses before any
         # product query is issued. Sets the TenantContext + RLS context vars.
-        from app.core.tenancy.context import resolve_tenant_context, set_tenant_context
-        from app.core.tenancy.errors import TenantMismatchError, TenantSuspendedError
+        #
+        # The tenant context is resolved once here and the result reused -
+        # it used to be resolved twice, which cost a second round trip and
+        # a second copy of the same failure handling.
+        from app.core.tenancy.context import get_tenant_context, set_tenant_context
 
-        super_admin_tenant: Any = None
-        try:
-            super_admin_tenant = await resolve_tenant_context(user, decoded)
-        except TenantMismatchError:
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail={
-                    "error_code": "TENANT_MISMATCH",
-                    "message": "Token tenant does not match the user record.",
-                },
-            ) from None
-        except TenantSuspendedError:
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail={
-                    "error_code": "TENANT_SUSPENDED",
-                    "message": "This institution is suspended — access denied.",
-                },
-            ) from None
-        if super_admin_tenant is not None and super_admin_tenant.tenant_id:
-            set_tenant_context(super_admin_tenant)
+        resolved_context = get_tenant_context()
+        if resolved_context is not None and resolved_context.tenant_id:
+            set_tenant_context(resolved_context)
+
+        # Step 4c: resolve what this person may do here.
+        #
+        # The permission list is no longer a static projection of the role
+        # name: it is the answer to "who may do what in THIS campus" - the
+        # roles they hold, what those roles grant, what this campus bought,
+        # and their own exceptions. An institution that has not defined its
+        # own roles gets the platform's static map, so behaviour is
+        # unchanged until it does.
+        ctx.permissions = await _resolve_permissions(user, tenant_context, ctx.permissions, ctx)
 
         # Step 5: Permission check
         if permissions:
@@ -391,21 +489,17 @@ def authorize(
                     },
                 )
 
-        # Attach to request state for RLS middleware
+        # Attach to request state, for the observability and audit layers.
         request.state.user_id = ctx.user_id
         request.state.user_role = ctx.role
         request.state.user_institution_id = ctx.institution_id
         request.state.user_department_id = ctx.department_id
 
-        # Set RLS context vars NOW (before any DB queries in the route handler)
-        from app.core.rls import set_rls_context
-
-        set_rls_context(
-            user_id=ctx.user_id,
-            role=ctx.role,
-            institution_id=ctx.institution_id,
-            department_id=ctx.department_id,
-        )
+        # No RLS context is set here on purpose. The session hook
+        # (`app/core/tenant_session.py`) reads the tenant context itself and
+        # sets `app.current_institution_id` on every transaction, so a
+        # service cannot forget to do it. A second, parallel mechanism would
+        # only create a way for the two to disagree.
 
         return ctx
 
@@ -430,6 +524,64 @@ async def _build_platform_context(platform_admin: Any, decoded: dict) -> AuthCon
         auth_status=platform_admin.status,
         permissions=[],
     )
+
+
+async def _resolve_permissions(
+    user: Any,
+    tenant_context: Any,
+    fallback: list[str],
+    ctx: AuthContext | None = None,
+) -> list[str]:
+    """What this person may do here, as a list of permission strings.
+
+    The static role map is the platform's default: the right answer for a
+    tenant that has not defined its own roles, and for a platform operator
+    who runs context-free.
+
+    Once a tenant DOES define its own roles, the static map is only a
+    fallback - and a dangerous one, because it is usually **broader** than
+    the tenant's own configuration. A tenant that narrowed "faculty" to
+    attendance marking only would, on a resolver failure, get the
+    platform's full faculty permission set instead.
+
+    So: an exception in the resolver **denies** rather than falls back.
+    A person gets fewer permissions until the resolver works again, which
+    is recoverable; they get more permissions because a database blipped,
+    which is not.
+
+    The narrow, legitimate fallback - a tenant with no custom role rows -
+    is decided by a *successful* query inside the resolver, never by an
+    exception.
+    """
+    if tenant_context is None or not getattr(tenant_context, "tenant_id", ""):
+        # No tenant on the stack: a platform operator. The static map is
+        # the right answer.
+        return fallback
+
+    try:
+        from app.core.database import get_session_factory
+        from app.core.tenancy.access import resolve_access
+
+        factory = get_session_factory()
+        async with factory() as session:
+            access = await resolve_access(
+                user_id=user.id,
+                role=user.role,
+                institution_id=tenant_context.tenant_id,
+                modules=frozenset(str(m) for m in getattr(tenant_context, "modules", ())),
+                session=session,
+            )
+        if ctx is not None and access.roles:
+            ctx.scope_class = access.roles[0].scope_class
+        return sorted(access.permissions)
+    except Exception:
+        # Fail closed. A resolver failure must never widen access.
+        logger.exception(
+            "could not resolve access for user=%s; DENYING all permissions "
+            "until the resolver recovers",
+            getattr(user, "id", None),
+        )
+        return []
 
 
 async def _build_auth_context(user: Any, decoded: dict) -> AuthContext:
@@ -458,7 +610,9 @@ async def _build_auth_context(user: Any, decoded: dict) -> AuthContext:
             from app.models.student_profile import StudentProfile
 
             result = await session.execute(
-                select(StudentProfile).where(StudentProfile.user_id == user.id)
+                scope_select(select(StudentProfile), StudentProfile).where(
+                    StudentProfile.user_id == user.id
+                )
             )
             sp = result.scalar_one_or_none()
             if sp:
@@ -474,14 +628,18 @@ async def _build_auth_context(user: Any, decoded: dict) -> AuthContext:
             from app.models.faculty_profile import FacultyProfile
 
             result = await session.execute(
-                select(FacultyProfile).where(FacultyProfile.user_id == user.id)
+                scope_select(select(FacultyProfile), FacultyProfile).where(
+                    FacultyProfile.user_id == user.id
+                )
             )
             fp = result.scalar_one_or_none()
             if fp and fp.department_id:
                 ctx.department_id = fp.department_id
 
             result = await session.execute(
-                select(FacultyAllocation.section_id).where(FacultyAllocation.faculty_id == user.id)
+                scope_select(select(FacultyAllocation.section_id), FacultyAllocation).where(
+                    FacultyAllocation.faculty_id == user.id
+                )
             )
             ctx.assigned_class_ids = [row[0] for row in result.all()]
 
@@ -492,11 +650,14 @@ async def _build_auth_context(user: Any, decoded: dict) -> AuthContext:
             from app.models.board_profile import BoardProfile
 
             result = await session.execute(
-                select(BoardProfile).where(BoardProfile.user_id == user.id)
+                scope_select(select(BoardProfile), BoardProfile).where(
+                    BoardProfile.user_id == user.id
+                )
             )
             bp = result.scalar_one_or_none()
             if bp and bp.room_id:
                 ctx.room_id = bp.room_id
+                ctx.board_id = user.id
 
     return ctx
 

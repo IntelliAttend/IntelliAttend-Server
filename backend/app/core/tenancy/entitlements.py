@@ -36,6 +36,7 @@ class ModuleStatus(StrEnum):
 
 class Module(StrEnum):
     ATTENDANCE_CORE = "attendance_core"
+    ADMISSIONS = "admissions"
     ADMIN_CONSOLE = "admin_console"
     EXAMINATIONS = "examinations"
     SMARTBOARD = "smartboard"
@@ -80,6 +81,13 @@ CATALOG: dict[Module, ModuleSpec] = {
         ModuleStatus.SHIPPING,
         "Sessions, attendance, timetable, sections, faculty, students, enrollments.",
     ),
+    Module.ADMISSIONS: ModuleSpec(
+        Module.ADMISSIONS,
+        frozenset({Module.ATTENDANCE_CORE}),
+        ("Admin", "Faculty"),
+        ModuleStatus.SHIPPING,
+        "Enquiry to enrolment: application, admission, seat, onboarding checklists.",
+    ),
     Module.ADMIN_CONSOLE: ModuleSpec(
         Module.ADMIN_CONSOLE,
         frozenset({Module.ATTENDANCE_CORE}),
@@ -91,8 +99,8 @@ CATALOG: dict[Module, ModuleSpec] = {
         Module.EXAMINATIONS,
         frozenset({Module.ATTENDANCE_CORE}),
         ("Admin", "Faculty", "SmartBoard"),
-        ModuleStatus.RESERVED,
-        "Exam calendar, seating, and the exam-day screen. Slot reserved; no routes yet.",
+        ModuleStatus.SHIPPING,
+        "Exam calendar, seating, marks, grading, and the exam-day board screen.",
     ),
     Module.SMARTBOARD: ModuleSpec(
         Module.SMARTBOARD,
@@ -161,15 +169,23 @@ CATALOG: dict[Module, ModuleSpec] = {
         Module.FEES,
         frozenset({Module.ATTENDANCE_CORE}),
         ("Admin", "Parent", "Student"),
-        ModuleStatus.RESERVED,
-        "Fee structures, invoices, payments, receipts. Slot reserved; no routes yet.",
+        ModuleStatus.SHIPPING,
+        "Fee catalogue, structures, agreements, collection, refunds, and the ledger.",
     ),
 }
 
 
 # Each plan is the previous plan plus its own modules. Enterprise names every
 # module, including reserved ones. Activation grants only what is shipping.
-_CORE = frozenset({Module.ATTENDANCE_CORE, Module.ADMIN_CONSOLE, Module.EXAMINATIONS})
+_CORE = frozenset(
+    {
+        Module.ATTENDANCE_CORE,
+        Module.ADMIN_CONSOLE,
+        Module.ADMISSIONS,
+        Module.FEES,
+        Module.EXAMINATIONS,
+    }
+)
 _SMART = _CORE | frozenset({Module.SMARTBOARD, Module.MEDIA_PUSH})
 _ENTERPRISE = frozenset(CATALOG)
 
@@ -230,6 +246,23 @@ def validate_activation(requested: set[Module]) -> None:
         missing = definition.requires - requested
         if missing:
             raise UnsatisfiedDependencyError(code.value, sorted(m.value for m in missing)[0])
+
+
+def infer_plan(modules: frozenset | set) -> str:
+    """Plan code implied by the tenant's effective module set.
+
+    This is the single authoritative plan resolution shared by /me/context
+    (what the UI shows) and the commercial gates (what the API enforces).
+    Deriving it from modules — instead of the stale per-module `plan_code`
+    column — keeps the console honest about what is actually enforced.
+    """
+    codes = {str(m) for m in modules}
+    enterprise = {"notifications", "student_app", "transport", "syllabus", "leaves", "resources"}
+    if enterprise & codes:
+        return "campus_enterprise"
+    if codes & {"smartboard", "media_push"}:
+        return "smart_campus"
+    return "campus_core"
 
 
 def effective_modules(

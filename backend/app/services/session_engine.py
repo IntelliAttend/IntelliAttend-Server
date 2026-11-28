@@ -19,6 +19,7 @@ from fastapi import HTTPException, status
 from app.core import redis as redis_core
 from app.core.constants import SessionStatus
 from app.core.database import get_session_factory
+from app.core.tenancy.repository import scope_select
 from app.models.attendance_session import AttendanceSession
 from app.repositories.session_repository import SessionRepository
 
@@ -329,7 +330,7 @@ class SessionEngine:
         factory = get_session_factory()
         async with factory() as db:
             result = await db.execute(
-                select(WhatsAppGroupMapping).where(
+                scope_select(select(WhatsAppGroupMapping), WhatsAppGroupMapping).where(
                     WhatsAppGroupMapping.course_code == handle.course_code,
                     WhatsAppGroupMapping.section_id == handle.section_id,
                     WhatsAppGroupMapping.enabled == True,
@@ -375,14 +376,14 @@ class SessionEngine:
                 from app.models.user import User
 
                 enrolled_ids = await db.execute(
-                    select(Enrollment.student_id).where(
+                    scope_select(select(Enrollment.student_id), Enrollment).where(
                         Enrollment.section_id == handle.section_id,
                     )
                 )
                 all_students = set(r[0] for r in enrolled_ids.fetchall())
 
                 present_ids = await db.execute(
-                    select(AttendanceRecord.student_id).where(
+                    scope_select(select(AttendanceRecord.student_id), AttendanceRecord).where(
                         AttendanceRecord.session_id == handle.id,
                         AttendanceRecord.status == "present",
                     )
@@ -391,7 +392,7 @@ class SessionEngine:
 
                 absent_ids = all_students - present_students
                 if absent_ids:
-                    users_result = await db.execute(select(User).where(User.id.in_(absent_ids)))
+                    users_result = await db.execute(scope_select(select(User), User).where(User.id.in_(absent_ids)))
                     absent_names = [u.name for u in users_result.scalars().all()]
 
         # Fetch course name
@@ -401,7 +402,7 @@ class SessionEngine:
 
             async with _gsf() as db:
                 course_result = await db.execute(
-                    select(Course).where(Course.code == handle.course_code)
+                    scope_select(select(Course), Course).where(Course.code == handle.course_code)
                 )
                 course = course_result.scalar_one_or_none()
                 if course:
@@ -543,7 +544,7 @@ class SessionEngine:
         factory = get_session_factory()
         async with factory() as db:
             # Find existing record
-            stmt = select(AttendanceRecord).where(
+            stmt = scope_select(select(AttendanceRecord), AttendanceRecord).where(
                 AttendanceRecord.session_id == session_id,
                 AttendanceRecord.student_id == student_id,
             )

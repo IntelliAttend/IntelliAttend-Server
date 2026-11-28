@@ -8,6 +8,7 @@ from sqlalchemy import and_, select, text
 
 from app.core.database import get_session_factory
 from app.core.redis import redis_client as _redis_client
+from app.core.tenancy.repository import scope_select
 from app.models.board_profile import BoardProfile
 from app.models.department import Room
 from app.models.enrollment import TimetableSlot
@@ -22,10 +23,13 @@ class MediaPushService:
     @staticmethod
     async def resolve_targets(config: TargetConfig) -> list[str]:
         """Resolve target_config to a list of board user IDs."""
+        from app.core.tenancy.context import get_required_tenant
+
+        campus_id = get_required_tenant().tenant_id
         factory = get_session_factory()
         async with factory() as session:
             stmt = (
-                select(User.id, Room.building, Room.floor, Room.department_id)
+                scope_select(select(User.id, Room.building, Room.floor, Room.department_id), User)
                 .join(BoardProfile, User.id == BoardProfile.user_id)
                 .outerjoin(Room, BoardProfile.room_id == Room.id)
                 .where(
@@ -50,7 +54,7 @@ class MediaPushService:
 
             if config.section:
                 stmt_joined = (
-                    select(User.id)
+                    scope_select(select(User.id), User)
                     .join(BoardProfile, User.id == BoardProfile.user_id)
                     .outerjoin(Room, BoardProfile.room_id == Room.id)
                     .outerjoin(
@@ -78,7 +82,7 @@ class MediaPushService:
 
                 if config.timetable_condition == "on_break":
                     stmt_break = (
-                        select(User.id)
+                        scope_select(select(User.id), User)
                         .join(BoardProfile, User.id == BoardProfile.user_id)
                         .outerjoin(Room, BoardProfile.room_id == Room.id)
                         .outerjoin(
@@ -100,14 +104,23 @@ class MediaPushService:
 
                     on_break_ids = set()
                     for bid in all_board_ids:
-                        slot_stmt = select(TimetableSlot.start_time, TimetableSlot.end_time).where(
+                        slot_stmt = scope_select(
+                            select(
+                                TimetableSlot.start_time,
+                                TimetableSlot.end_time,
+                            ),
+                            TimetableSlot,
+                        ).where(
                             TimetableSlot.room_id
                             == text(
-                                "(SELECT bp.room_id FROM board_profiles bp WHERE bp.user_id = :bid)"
+                                "(SELECT bp.room_id FROM board_profiles bp "
+                                "WHERE bp.user_id = :bid AND bp.institution_id = :campus)"
                             ),
                             TimetableSlot.day_of_week == today_dow,
                         )
-                        slot_result = await session.execute(slot_stmt.params(bid=bid))
+                        slot_result = await session.execute(
+                            slot_stmt.params(bid=bid, campus=campus_id)
+                        )
                         slots = slot_result.all()
 
                         if not slots:
@@ -130,7 +143,7 @@ class MediaPushService:
 
                 elif config.timetable_condition == "no_class":
                     stmt_no_class = (
-                        select(User.id)
+                        scope_select(select(User.id), User)
                         .join(BoardProfile, User.id == BoardProfile.user_id)
                         .outerjoin(Room, BoardProfile.room_id == Room.id)
                         .outerjoin(
@@ -163,7 +176,7 @@ class MediaPushService:
                     ).time()
 
                     stmt_upcoming = (
-                        select(User.id)
+                        scope_select(select(User.id), User)
                         .join(BoardProfile, User.id == BoardProfile.user_id)
                         .outerjoin(Room, BoardProfile.room_id == Room.id)
                         .outerjoin(
@@ -304,7 +317,7 @@ class MediaPushService:
 
         factory = get_session_factory()
         async with factory() as session:
-            stmt = select(MediaPushSession).where(MediaPushSession.id == session_id)
+            stmt = scope_select(select(MediaPushSession), MediaPushSession).where(MediaPushSession.id == session_id)
             result = await session.execute(stmt)
             media_session = result.scalar_one_or_none()
 
@@ -349,7 +362,7 @@ class MediaPushService:
         factory = get_session_factory()
         async with factory() as session:
             stmt = (
-                select(MediaPushSession)
+                scope_select(select(MediaPushSession), MediaPushSession)
                 .where(MediaPushSession.status == "active")
                 .order_by(MediaPushSession.created_at.desc())
             )
@@ -378,7 +391,7 @@ class MediaPushService:
         factory = get_session_factory()
         async with factory() as session:
             stmt = (
-                select(MediaPushSession)
+                scope_select(select(MediaPushSession), MediaPushSession)
                 .where(MediaPushSession.status == "scheduled")
                 .order_by(MediaPushSession.created_at.desc())
             )
@@ -404,7 +417,7 @@ class MediaPushService:
         """Delete a media push session. Clears if active."""
         factory = get_session_factory()
         async with factory() as session:
-            stmt = select(MediaPushSession).where(MediaPushSession.id == session_id)
+            stmt = scope_select(select(MediaPushSession), MediaPushSession).where(MediaPushSession.id == session_id)
             result = await session.execute(stmt)
             media_session = result.scalar_one_or_none()
             if not media_session:
@@ -422,7 +435,7 @@ class MediaPushService:
         """Update a schedule's config and recompute next_fire_at."""
         factory = get_session_factory()
         async with factory() as session:
-            stmt = select(MediaPushSession).where(MediaPushSession.id == session_id)
+            stmt = scope_select(select(MediaPushSession), MediaPushSession).where(MediaPushSession.id == session_id)
             result = await session.execute(stmt)
             media_session = result.scalar_one_or_none()
             if not media_session:
@@ -463,14 +476,18 @@ class MediaPushService:
         factory = get_session_factory()
         now = datetime.now(UTC)
 
+        from app.core.tenancy.context import system_context
+
         async with factory() as session:
-            stmt = select(MediaPushSession).where(
-                MediaPushSession.status == "scheduled",
-                MediaPushSession.next_fire_at.isnot(None),
-                MediaPushSession.next_fire_at <= now,
-            )
-            result = await session.execute(stmt)
-            due_sessions = result.scalars().all()
+            with system_context("media-push-scheduler"):
+                # A cross-tenant scheduler: only the database policy limits it.
+                stmt = select(MediaPushSession).where(
+                    MediaPushSession.status == "scheduled",
+                    MediaPushSession.next_fire_at.isnot(None),
+                    MediaPushSession.next_fire_at <= now,
+                )
+                result = await session.execute(stmt)
+                due_sessions = result.scalars().all()
 
         for media_session in due_sessions:
             try:
@@ -502,7 +519,7 @@ class MediaPushService:
                             )
 
                 async with factory() as session:
-                    stmt = select(MediaPushSession).where(MediaPushSession.id == media_session.id)
+                    stmt = scope_select(select(MediaPushSession), MediaPushSession).where(MediaPushSession.id == media_session.id)
                     result = await session.execute(stmt)
                     sess = result.scalar_one()
                     sess.last_fired_at = now

@@ -13,7 +13,11 @@ class DepartmentResponse(BaseModel):
 
 class CreateDepartmentRequest(BaseModel):
     id: str = Field(..., min_length=2, max_length=20)
-    institution_id: str = Field("mrcet", max_length=20)
+    institution_id: str | None = Field(
+        None,
+        max_length=20,
+        description="Optional - resolved from the tenant context when omitted.",
+    )
     name: str = Field(..., min_length=2, max_length=100)
     code: str = Field(..., min_length=2, max_length=10)
 

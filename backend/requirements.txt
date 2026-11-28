@@ -1,86 +1,321 @@
-# Core FastAPI Dependencies
-fastapi>=0.104.0
-uvicorn[standard]>=0.24.0
-python-multipart>=0.0.6
-
-# Firebase Admin SDK (Auth only)
-firebase-admin>=6.2.0
-
-# Data Validation
-pydantic>=2.4.0
-pydantic-settings>=2.1.0
-email-validator>=2.1.0
-
-# Scientific Computing
-numpy>=1.26.0
-scipy>=1.11.0
-
-# Authentication & Security
-PyJWT>=2.8.0
-passlib[bcrypt]>=1.7.4
-python-dotenv>=1.2.4
-
-# QR Code Generation
-qrcode[pil]>=8.2
-Pillow>=10.1.0
-
-# Stability & Rate Limiting
-slowapi>=0.1.9
-
-# WebSockets
-websockets>=12.0
-
-# Background Jobs (optional for future)
-apscheduler>=3.10.4
-
-# HTTP Client
-httpx>=0.25.0
-
-# Utilities
-python-dateutil>=2.8.2
-cachetools>=7.2.4
-
-# Error Tracking (GlitchTip / Sentry-compatible)
-sentry-sdk>=2.0.0
-
-# Microservices & Observability
-grpcio>=1.59.0
-grpcio-tools>=1.59.0
-opentelemetry-api>=1.20.0
-opentelemetry-sdk>=1.20.0
-opentelemetry-instrumentation-fastapi>=0.41b0
-opentelemetry-exporter-otlp>=1.20.0
-opentelemetry-exporter-prometheus>=0.41b0
-prometheus-client>=0.26.0
-psutil>=7.2.2
-opentelemetry-instrumentation-logging>=0.41b0
-
-# Redis Integration
-redis>=5.0.0
-hiredis>=2.3.2
-
-# Development
-pytest>=7.4.0
-pytest-asyncio>=0.21.0
-pytest-cov>=4.1.0
-# Backstop so a blocking test fails instead of hanging the run. Must be a
-# declared dependency (not an ad-hoc CI pip install) or local runs hang.
-pytest-timeout>=2.3.0
-black>=23.10.0
-ruff>=0.1.0
-google-api-python-client>=2.111.0
-google-auth>=2.62.0
-aiosqlite>=0.19.0
-
-
-# PostgreSQL
-asyncpg>=0.29.0
-sqlalchemy>=2.1.6
-alembic>=1.13.0
-greenlet>=3.0
-psycopg2-binary>=2.9
-psycopg[binary]>=3.1
-
-# Cloud Storage (R2 / S3 compatible)
-boto3>=1.43.118
-openpyxl>=3.1.0
+alembic==1.20.1
+    # via -r requirements.in
+annotated-doc==0.0.6
+    # via fastapi
+annotated-types==0.8.0
+    # via pydantic
+anyio==4.16.0
+    # via
+    #   fastapi
+    #   httpx
+    #   starlette
+    #   watchfiles
+asgiref==3.13.0
+    # via opentelemetry-instrumentation-asgi
+asyncpg==0.32.0
+    # via -r requirements.in
+boto3==1.44.3
+    # via -r requirements.in
+botocore==1.44.3
+    # via
+    #   boto3
+    #   s3transfer
+cachecontrol==0.14.4
+    # via firebase-admin
+cachetools==8.0.0
+    # via -r requirements.in
+certifi==2026.10.23
+    # via
+    #   httpcore
+    #   httpx
+    #   requests
+    #   sentry-sdk
+cffi==2.1.1
+    # via cryptography
+charset-normalizer==3.5.2
+    # via requests
+click==8.5.1
+    # via uvicorn
+cryptography==50.0.2
+    # via
+    #   firebase-admin
+    #   google-auth
+    #   pyjwt
+deprecated==3.0.1
+    # via limits
+dnspython==2.9.2
+    # via email-validator
+email-validator==2.4.0
+    # via -r requirements.in
+et-xmlfile==2.0.0
+    # via openpyxl
+fastapi==0.163.1
+    # via -r requirements.in
+firebase-admin==7.8.0
+    # via -r requirements.in
+google-api-core==2.44.0
+    # via
+    #   firebase-admin
+    #   google-cloud-core
+    #   google-cloud-firestore
+    #   google-cloud-storage
+google-auth==2.62.2
+    # via
+    #   google-api-core
+    #   google-cloud-core
+    #   google-cloud-firestore
+    #   google-cloud-storage
+google-cloud-core==2.8.0
+    # via
+    #   google-cloud-firestore
+    #   google-cloud-storage
+google-cloud-firestore==2.34.1
+    # via firebase-admin
+google-cloud-storage==3.17.1
+    # via firebase-admin
+google-crc32c==1.9.0
+    # via
+    #   google-cloud-storage
+    #   google-resumable-media
+google-resumable-media==2.11.0
+    # via google-cloud-storage
+googleapis-common-protos==1.76.0
+    # via
+    #   google-api-core
+    #   grpcio-status
+    #   opentelemetry-exporter-otlp-proto-grpc
+    #   opentelemetry-exporter-otlp-proto-http
+greenlet==3.5.6
+    # via -r requirements.in
+grpcio==1.85.1
+    # via
+    #   google-api-core
+    #   google-cloud-firestore
+    #   grpcio-status
+    #   opentelemetry-exporter-otlp-proto-grpc
+grpcio-status==1.85.1
+    # via google-api-core
+h11==0.16.0
+    # via
+    #   httpcore
+    #   uvicorn
+h2==4.4.1
+    # via httpx
+hpack==4.2.0
+    # via h2
+httpcore==1.0.9
+    # via httpx
+httptools==0.9.0
+    # via uvicorn
+httpx==0.28.1
+    # via
+    #   -r requirements.in
+    #   firebase-admin
+hyperframe==6.1.0
+    # via h2
+idna==3.20
+    # via
+    #   anyio
+    #   email-validator
+    #   httpx
+    #   requests
+jmespath==1.1.0
+    # via
+    #   boto3
+    #   botocore
+limits==5.8.0
+    # via slowapi
+mako==1.4.3
+    # via alembic
+markupsafe==3.0.4
+    # via mako
+msgpack==1.2.4
+    # via cachecontrol
+openpyxl==3.1.5
+    # via -r requirements.in
+opentelemetry-api==1.45.2
+    # via
+    #   -r requirements.in
+    #   fastapi
+    #   google-api-core
+    #   opentelemetry-exporter-http-transport
+    #   opentelemetry-exporter-otlp-proto-grpc
+    #   opentelemetry-exporter-otlp-proto-http
+    #   opentelemetry-exporter-prometheus
+    #   opentelemetry-instrumentation
+    #   opentelemetry-instrumentation-asgi
+    #   opentelemetry-instrumentation-fastapi
+    #   opentelemetry-instrumentation-logging
+    #   opentelemetry-sdk
+    #   opentelemetry-semantic-conventions
+opentelemetry-exporter-http-transport==0.66b2
+    # via opentelemetry-exporter-otlp-proto-http
+opentelemetry-exporter-otlp==1.45.2
+    # via -r requirements.in
+opentelemetry-exporter-otlp-common==0.66b2
+    # via
+    #   opentelemetry-exporter-otlp-proto-grpc
+    #   opentelemetry-exporter-otlp-proto-http
+opentelemetry-exporter-otlp-proto-common==1.45.2
+    # via
+    #   opentelemetry-exporter-otlp-proto-grpc
+    #   opentelemetry-exporter-otlp-proto-http
+opentelemetry-exporter-otlp-proto-grpc==1.45.2
+    # via opentelemetry-exporter-otlp
+opentelemetry-exporter-otlp-proto-http==1.45.2
+    # via opentelemetry-exporter-otlp
+opentelemetry-exporter-prometheus==0.66b2
+    # via -r requirements.in
+opentelemetry-instrumentation==0.66b2
+    # via
+    #   opentelemetry-instrumentation-asgi
+    #   opentelemetry-instrumentation-fastapi
+    #   opentelemetry-instrumentation-logging
+opentelemetry-instrumentation-asgi==0.66b2
+    # via opentelemetry-instrumentation-fastapi
+opentelemetry-instrumentation-fastapi==0.66b2
+    # via -r requirements.in
+opentelemetry-instrumentation-logging==0.66b2
+    # via -r requirements.in
+opentelemetry-proto==1.45.2
+    # via
+    #   opentelemetry-exporter-otlp-proto-common
+    #   opentelemetry-exporter-otlp-proto-grpc
+    #   opentelemetry-exporter-otlp-proto-http
+opentelemetry-sdk==1.45.2
+    # via
+    #   -r requirements.in
+    #   opentelemetry-exporter-otlp-common
+    #   opentelemetry-exporter-otlp-proto-grpc
+    #   opentelemetry-exporter-otlp-proto-http
+    #   opentelemetry-exporter-prometheus
+opentelemetry-semantic-conventions==0.66b2
+    # via
+    #   opentelemetry-instrumentation
+    #   opentelemetry-instrumentation-asgi
+    #   opentelemetry-instrumentation-fastapi
+    #   opentelemetry-instrumentation-logging
+    #   opentelemetry-sdk
+opentelemetry-util-http==0.66b2
+    # via
+    #   opentelemetry-instrumentation-asgi
+    #   opentelemetry-instrumentation-fastapi
+packaging==26.3
+    # via
+    #   limits
+    #   opentelemetry-instrumentation
+prometheus-client==0.26.0
+    # via
+    #   -r requirements.in
+    #   opentelemetry-exporter-prometheus
+proto-plus==1.29.0
+    # via
+    #   google-api-core
+    #   google-cloud-firestore
+protobuf==7.36.2
+    # via
+    #   google-api-core
+    #   google-cloud-firestore
+    #   googleapis-common-protos
+    #   grpcio-status
+    #   opentelemetry-proto
+    #   proto-plus
+psutil==7.2.2
+    # via -r requirements.in
+psycopg2-binary==2.9.13
+    # via -r requirements.in
+pyasn1==0.6.5
+    # via pyasn1-modules
+pyasn1-modules==0.4.2
+    # via google-auth
+pycparser==3.12
+    # via cffi
+pydantic==2.14.3
+    # via
+    #   -r requirements.in
+    #   fastapi
+    #   pydantic-settings
+pydantic-core==2.50.4
+    # via pydantic
+pydantic-settings==2.16.3
+    # via -r requirements.in
+pyjwt==2.15.1
+    # via
+    #   -r requirements.in
+    #   firebase-admin
+python-dateutil==2.9.0.post0
+    # via
+    #   -r requirements.in
+    #   botocore
+python-dotenv==1.2.4
+    # via
+    #   -r requirements.in
+    #   pydantic-settings
+    #   uvicorn
+python-multipart==0.0.33
+    # via -r requirements.in
+pyyaml==6.0.3
+    # via uvicorn
+redis==8.1.0
+    # via -r requirements.in
+requests==2.34.2
+    # via
+    #   cachecontrol
+    #   google-api-core
+    #   google-cloud-storage
+    #   opentelemetry-exporter-http-transport
+    #   opentelemetry-exporter-otlp-proto-http
+s3transfer==0.19.3
+    # via boto3
+sentry-sdk==2.75.0
+    # via -r requirements.in
+six==1.17.0
+    # via python-dateutil
+slowapi==0.1.10
+    # via -r requirements.in
+sqlalchemy==2.1.8
+    # via
+    #   -r requirements.in
+    #   alembic
+starlette==1.10.0
+    # via
+    #   -r requirements.in
+    #   fastapi
+typing-extensions==4.16.0
+    # via
+    #   alembic
+    #   anyio
+    #   fastapi
+    #   grpcio
+    #   limits
+    #   opentelemetry-api
+    #   opentelemetry-exporter-otlp-proto-grpc
+    #   opentelemetry-exporter-otlp-proto-http
+    #   opentelemetry-sdk
+    #   opentelemetry-semantic-conventions
+    #   pydantic
+    #   pydantic-core
+    #   pydantic-settings
+    #   sqlalchemy
+    #   starlette
+    #   typing-inspection
+typing-inspection==0.4.5
+    # via
+    #   fastapi
+    #   pydantic
+    #   pydantic-settings
+urllib3==2.8.0
+    # via
+    #   botocore
+    #   requests
+    #   sentry-sdk
+uvicorn==0.54.0
+    # via -r requirements.in
+watchfiles==1.3.0
+    # via uvicorn
+websockets==17.4
+    # via uvicorn
+wrapt==2.5.2
+    # via
+    #   deprecated
+    #   opentelemetry-instrumentation

@@ -1,6 +1,8 @@
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 
 from app.core.authorization import AuthContext, authorize
+from app.core.database import get_session_factory
+from app.core.tenancy.scoped import request_scope
 from app.modules.rooms import schemas
 from app.modules.rooms.service import RoomService
 
@@ -9,10 +11,14 @@ router = APIRouter(prefix="/v2/admin/rooms", tags=["Admin: Rooms"])
 
 @router.get("")
 async def list_rooms(
+    request: Request,
     include_archived: bool = Query(False),
     ctx: AuthContext = Depends(authorize()),
 ):
-    return await RoomService.list_rooms(include_archived=include_archived)
+    factory = get_session_factory()
+    async with factory() as session:
+        resource_ids = await request_scope(session, request, ctx)
+    return await RoomService.list_rooms(include_archived=include_archived, resource_ids=resource_ids)
 
 
 @router.get("/{room_id}", response_model=schemas.RoomDetailResponse)

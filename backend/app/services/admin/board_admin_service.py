@@ -14,6 +14,7 @@ from firebase_admin import auth as firebase_auth
 from sqlalchemy import select
 
 from app.core.database import get_session_factory
+from app.core.tenancy.repository import guard_fetch_or_none, scope_select
 from app.models.board_profile import BoardProfile
 from app.models.board_update_log import BoardUpdateLog
 from app.models.department import Room
@@ -41,7 +42,7 @@ class BoardAdminService:
         if admin_firebase_uid:
             async with factory() as session:
                 admin_user = await session.execute(
-                    select(User).where(
+                    scope_select(select(User), User).where(
                         User.firebase_uid == admin_firebase_uid,
                         User.is_active.is_(True),
                     )
@@ -52,7 +53,7 @@ class BoardAdminService:
 
         # Validate room
         async with factory() as session:
-            room = await session.get(Room, room_id)
+            room = guard_fetch_or_none(await session.get(Room, room_id))
             if not room:
                 raise ValueError("ROOM_NOT_FOUND")
 
@@ -67,7 +68,7 @@ class BoardAdminService:
 
         # Check email uniqueness
         async with factory() as session:
-            existing = await session.execute(select(User).where(User.email == email))
+            existing = await session.execute(scope_select(select(User), User).where(User.email == email))
             if existing.scalar_one_or_none():
                 raise ValueError("EMAIL_EXISTS")
 
@@ -231,7 +232,7 @@ class BoardAdminService:
         """Create a board user in PostgreSQL with its BoardProfile."""
         factory = get_session_factory()
         async with factory() as session:
-            existing = await session.get(User, board_id)
+            existing = guard_fetch_or_none(await session.get(User, board_id))
             if existing:
                 raise ValueError(f"Board user {board_id} already exists")
 
@@ -362,16 +363,17 @@ class BoardAdminService:
         return base
 
     @staticmethod
-    async def list_boards() -> list[dict[str, Any]]:
+    async def list_boards(resource_ids: set[str] | None = None) -> list[dict[str, Any]]:
         """List all board users with their profiles."""
         factory = get_session_factory()
         async with factory() as session:
             stmt = (
-                select(User, BoardProfile, Room, Institution)
+                scope_select(select(User, BoardProfile, Room, Institution), User)
                 .outerjoin(BoardProfile, User.id == BoardProfile.user_id)
                 .outerjoin(Room, BoardProfile.room_id == Room.id)
                 .outerjoin(Institution, User.institution_id == Institution.id)
                 .where(User.role == "board", User.deleted_at.is_(None))
+                .where(Room.department_id.in_(resource_ids) if resource_ids else True)
                 .order_by(User.name)
             )
             result = await session.execute(stmt)
@@ -380,7 +382,7 @@ class BoardAdminService:
             boards = []
             for user, bp, room, institution in rows:
                 last_update_stmt = (
-                    select(BoardUpdateLog)
+                    scope_select(select(BoardUpdateLog), BoardUpdateLog)
                     .where(BoardUpdateLog.board_id == user.id)
                     .order_by(BoardUpdateLog.recorded_at.desc())
                     .limit(1)
@@ -404,7 +406,7 @@ class BoardAdminService:
         factory = get_session_factory()
         async with factory() as session:
             stmt = (
-                select(User, BoardProfile, Room, Institution)
+                scope_select(select(User, BoardProfile, Room, Institution), User)
                 .outerjoin(BoardProfile, User.id == BoardProfile.user_id)
                 .outerjoin(Room, BoardProfile.room_id == Room.id)
                 .outerjoin(Institution, User.institution_id == Institution.id)
@@ -419,7 +421,7 @@ class BoardAdminService:
             user, bp, room, institution = row
 
             last_update_stmt = (
-                select(BoardUpdateLog)
+                scope_select(select(BoardUpdateLog), BoardUpdateLog)
                 .where(BoardUpdateLog.board_id == board_id)
                 .order_by(BoardUpdateLog.recorded_at.desc())
                 .limit(1)
@@ -441,7 +443,7 @@ class BoardAdminService:
         factory = get_session_factory()
         async with factory() as session:
             stmt = (
-                select(BoardUpdateLog)
+                scope_select(select(BoardUpdateLog), BoardUpdateLog)
                 .where(BoardUpdateLog.board_id == board_id)
                 .order_by(BoardUpdateLog.recorded_at.desc())
             )
@@ -472,7 +474,7 @@ class BoardAdminService:
         """Update a board user's User and/or BoardProfile."""
         factory = get_session_factory()
         async with factory() as session:
-            user = await session.get(User, board_id)
+            user = guard_fetch_or_none(await session.get(User, board_id))
             if not user or user.role != "board":
                 return None
 
@@ -483,7 +485,7 @@ class BoardAdminService:
             if is_active is not None:
                 user.is_active = is_active
 
-            stmt = select(BoardProfile).where(BoardProfile.user_id == board_id)
+            stmt = scope_select(select(BoardProfile), BoardProfile).where(BoardProfile.user_id == board_id)
             result = await session.execute(stmt)
             bp = result.scalar_one_or_none()
 
@@ -530,7 +532,7 @@ class BoardAdminService:
         factory = get_session_factory()
         firebase_uid = None
         async with factory() as session:
-            user = await session.get(User, board_id)
+            user = guard_fetch_or_none(await session.get(User, board_id))
             if not user or user.role != "board":
                 return False
 
@@ -540,7 +542,7 @@ class BoardAdminService:
             user.auth_status = "disabled"
             user.firebase_uid = None
 
-            stmt = select(BoardProfile).where(BoardProfile.user_id == board_id)
+            stmt = scope_select(select(BoardProfile), BoardProfile).where(BoardProfile.user_id == board_id)
             result = await session.execute(stmt)
             bp = result.scalar_one_or_none()
             if bp:
@@ -618,7 +620,7 @@ class BoardAdminService:
         async with factory() as session:
             # Load board user regardless of soft-delete state
             user = await session.execute(
-                select(User).where(User.id == board_id, User.role == "board")
+                scope_select(select(User), User).where(User.id == board_id, User.role == "board")
             )
             user = user.scalar_one_or_none()
             if not user:
@@ -629,7 +631,7 @@ class BoardAdminService:
             device_name = user.name
             room_id = None
             bp_result = await session.execute(
-                select(BoardProfile).where(BoardProfile.user_id == board_id)
+                scope_select(select(BoardProfile), BoardProfile).where(BoardProfile.user_id == board_id)
             )
             bp = bp_result.scalar_one_or_none()
             if bp:
@@ -744,7 +746,7 @@ class BoardAdminService:
         """
         factory = get_session_factory()
         async with factory() as session:
-            user = await session.get(User, board_id)
+            user = guard_fetch_or_none(await session.get(User, board_id))
             if not user or user.role != "board":
                 return None
 
@@ -754,7 +756,7 @@ class BoardAdminService:
             user.updated_at = now
 
             bp_result = await session.execute(
-                select(BoardProfile).where(BoardProfile.user_id == board_id)
+                scope_select(select(BoardProfile), BoardProfile).where(BoardProfile.user_id == board_id)
             )
             bp = bp_result.scalar_one_or_none()
             if bp:
@@ -784,7 +786,7 @@ class BoardAdminService:
         """Force a board to re-register by clearing its Firebase UID and auth status."""
         factory = get_session_factory()
         async with factory() as session:
-            user = await session.get(User, board_id)
+            user = guard_fetch_or_none(await session.get(User, board_id))
             if not user or user.role != "board":
                 return False
 
@@ -792,7 +794,7 @@ class BoardAdminService:
             user.auth_status = "pending"
             user.updated_at = datetime.now(UTC)
 
-            stmt = select(BoardProfile).where(BoardProfile.user_id == board_id)
+            stmt = scope_select(select(BoardProfile), BoardProfile).where(BoardProfile.user_id == board_id)
             result = await session.execute(stmt)
             bp = result.scalar_one_or_none()
             if bp:
@@ -825,15 +827,15 @@ class BoardAdminService:
         """Assign or reassign a board to a room."""
         factory = get_session_factory()
         async with factory() as session:
-            user = await session.get(User, board_id)
+            user = guard_fetch_or_none(await session.get(User, board_id))
             if not user or user.role != "board":
                 return None
 
-            room = await session.get(Room, room_id)
+            room = guard_fetch_or_none(await session.get(Room, room_id))
             if not room:
                 raise ValueError(f"Room {room_id} not found")
 
-            stmt = select(BoardProfile).where(BoardProfile.user_id == board_id)
+            stmt = scope_select(select(BoardProfile), BoardProfile).where(BoardProfile.user_id == board_id)
             result = await session.execute(stmt)
             bp = result.scalar_one_or_none()
 

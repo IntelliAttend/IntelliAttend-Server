@@ -1,6 +1,6 @@
 from datetime import UTC, datetime
 
-from sqlalchemy import CheckConstraint, String
+from sqlalchemy import CheckConstraint, DateTime, Integer, String
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.models.base import Base
@@ -17,34 +17,96 @@ class Institution(Base):
     timezone: Mapped[str] = mapped_column(String(50), nullable=False, default="Asia/Kolkata")
     isolation_mode: Mapped[str] = mapped_column(String(10), nullable=False, default="pool")
     status: Mapped[str] = mapped_column(String(20), nullable=False, default="active")
-    created_at: Mapped[datetime] = mapped_column(nullable=False, default=lambda: datetime.now(UTC))
-    updated_at: Mapped[datetime] = mapped_column(nullable=False, default=lambda: datetime.now(UTC))
+
+    # --- Identity metadata (who the institution actually is) -------------
+    # These are facts about the tenant, not tenant-specific code branches.
+    legal_name: Mapped[str] = mapped_column(String(255), nullable=False, default="")
+    display_name: Mapped[str] = mapped_column(String(120), nullable=False, default="")
+    institution_type: Mapped[str] = mapped_column(
+        String(20), nullable=False, default="college"
+    )
+    affiliation_board: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    affiliation_code: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    address_line1: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    address_line2: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    city: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    state: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    postal_code: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    country: Mapped[str] = mapped_column(String(60), nullable=False, default="IN")
+    contact_email: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    contact_phone: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    fiscal_year_start_month: Mapped[int] = mapped_column(Integer, nullable=False, default=7)
+    progression_rule: Mapped[str] = mapped_column(
+        String(20), nullable=False, default="annual_grade"
+    )
+
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=lambda: datetime.now(UTC)
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=lambda: datetime.now(UTC)
+    )
 
     __table_args__ = (
+        # The tenant lifecycle vocabulary. `app/core/tenant_lifecycle.py`
+        # owns it; migration 0069 owns it on PostgreSQL, and
+        # tests/architecture/test_sqlite_postgres_constraints.py checks the
+        # two against each other so they cannot drift.
+        #
+        # `active` is the only state in which a tenant may be used. The
+        # three pre-live states mean "still being built" — the school may
+        # sign in and configure itself. The three off states mean "not
+        # using the product" — nobody may sign in.
         CheckConstraint(
-            "status IN ('active', 'suspended', 'archived')", name="ck_institutions_status"
+            "status IN ('provisioning', 'configuring', 'validating', 'active',"
+            " 'suspended', 'exiting', 'archived')",
+            name="ck_institutions_status",
         ),
         CheckConstraint(
             "isolation_mode IN ('pool', 'dedicated')", name="ck_institutions_isolation_mode"
         ),
         CheckConstraint(
-            # Portable form of `slug ~ '^[a-z][a-z0-9-]{2,31}$'`: SQLite (test
-            # suite) has no `~`. Same rules — starts lowercase a-z, then
-            # lowercase/digits/dash, total 3..32. Migration 0043 installs the
-            # strict regex on PostgreSQL, guarded so this name is not
-            # re-created there.
+            "institution_type IN ('k12', 'college', 'university', 'coaching')",
+            name="ck_institutions_type",
+        ),
+        CheckConstraint(
+            "progression_rule IN ('annual_grade', 'credit_based')",
+            name="ck_institutions_progression_rule",
+        ),
+        CheckConstraint(
+            "fiscal_year_start_month BETWEEN 1 AND 12",
+            name="ck_institutions_fiscal_month",
+        ),
+        CheckConstraint(
+            # Mirror of `slug ~ '^[a-z][a-z0-9-]{2,31}$'` (migration
+            # 0043, the authoritative PostgreSQL constraint). SQLite has no
+            # `~`, so this is the shape check.
+            #
+            # The previous SQLite form checked only that the slug was
+            # lowercase, 3..32 characters, and started with a letter. That
+            # PERMITTED characters PostgreSQL rejects - "my_school",
+            # "my school" - so a slug that passes the test suite could fail
+            # in production.
+            #
+            # `dialect="sqlite"` says what this is: the SQLite mirror of
+            # the PostgreSQL constraint, not a portable substitute for it.
+            # The equivalence is pinned by
+            # tests/architecture/test_sqlite_postgres_constraints.py.
             "slug = lower(slug)"
             " AND length(slug) BETWEEN 3 AND 32"
-            " AND substr(slug, 1, 1) BETWEEN 'a' AND 'z'",
+            " AND substr(slug, 1, 1) BETWEEN 'a' AND 'z'"
+            " AND substr(slug, 2) NOT GLOB '*[^a-z0-9-]*'",
             name="ck_institutions_slug_format",
-        ),
+        ).ddl_if(dialect="sqlite"),
     )
 
     domains = relationship(
         "InstitutionDomain", back_populates="institution", cascade="all, delete-orphan"
     )
-    modules = relationship(
-        "InstitutionModule", back_populates="institution", cascade="all, delete-orphan"
+    modules = relationship(        "InstitutionModule", back_populates="institution", cascade="all, delete-orphan"
+    )
+    roles = relationship(
+        "InstitutionRole", back_populates="institution", cascade="all, delete-orphan"
     )
     users = relationship("User", back_populates="institution")
     departments = relationship("Department", back_populates="institution")

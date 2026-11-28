@@ -5,6 +5,7 @@ from typing import Any
 from sqlalchemy import select, tuple_
 
 from app.core import time as time_mod
+from app.core.tenancy.repository import scope_select
 from app.models.department import Course, Department, Room, Section
 from app.models.enrollment import Enrollment, TimetableSlot
 from app.models.faculty_profile import FacultyProfile
@@ -14,8 +15,8 @@ from app.services.academic.slot_definition_service import SlotDefinitionService
 from app.services.common.hydration_base import (
     compute_manifest_hash,
     get_cached,
-    get_session,
     invalidate_hydration_cache,
+    session_maker,
     set_cache,
 )
 
@@ -114,9 +115,9 @@ class FacultyHydrationService:
 
     @staticmethod
     async def _get_profile(faculty_id: str) -> dict[str, Any]:
-        async with get_session()() as session:
+        async with session_maker() as session:
             stmt = (
-                select(User, FacultyProfile, Department)
+                scope_select(select(User, FacultyProfile, Department), User)
                 .outerjoin(FacultyProfile, User.id == FacultyProfile.user_id)
                 .outerjoin(Department, FacultyProfile.department_id == Department.id)
                 .where(User.id == faculty_id)
@@ -143,17 +144,20 @@ class FacultyHydrationService:
 
     @staticmethod
     async def _get_cohorts(faculty_id: str) -> list[dict[str, Any]]:
-        async with get_session()() as session:
+        async with session_maker() as session:
             stmt = (
-                select(
-                    TimetableSlot.section_id,
-                    TimetableSlot.course_code,
-                    Section.name.label("section_name"),
-                    Section.academic_year,
-                    Section.semester,
-                    Course.name.label("course_name"),
-                    Course.short_name,
-                    Course.regulation_code,
+                scope_select(
+                    select(
+                        TimetableSlot.section_id,
+                        TimetableSlot.course_code,
+                        Section.name.label("section_name"),
+                        Section.academic_year,
+                        Section.semester,
+                        Course.name.label("course_name"),
+                        Course.short_name,
+                        Course.regulation_code,
+                    ),
+                    TimetableSlot,
                 )
                 .join(Section, TimetableSlot.section_id == Section.id)
                 .join(Course, TimetableSlot.course_code == Course.code)
@@ -194,13 +198,16 @@ class FacultyHydrationService:
         if slot_definitions:
             break_slots = [s for s in slot_definitions.get("slots", []) if s.get("is_break")]
 
-        async with get_session()() as session:
+        async with session_maker() as session:
             stmt = (
-                select(
+                scope_select(
+                    select(
+                        TimetableSlot,
+                        Course.name.label("course_name"),
+                        Section.name.label("section_name"),
+                        Room.room_number,
+                    ),
                     TimetableSlot,
-                    Course.name.label("course_name"),
-                    Section.name.label("section_name"),
-                    Room.room_number,
                 )
                 .join(Course, TimetableSlot.course_code == Course.code)
                 .join(Section, TimetableSlot.section_id == Section.id)
@@ -304,23 +311,26 @@ class FacultyHydrationService:
             return {}
 
         rosters: dict[str, list[dict[str, Any]]] = {}
-        async with get_session()() as session:
+        async with session_maker() as session:
             pairs = [(c["section_id"], c["course_code"]) for c in cohorts]
             cohort_keys = [f"{s}_{c}" for s, c in pairs]
 
             stmt = (
-                select(
-                    User.id.label("student_id"),
-                    User.name,
-                    User.email,
-                    User.phone,
-                    StudentProfile.roll_number,
-                    StudentProfile.gender,
-                    StudentProfile.department_id,
-                    StudentProfile.father_name,
-                    StudentProfile.father_phone,
-                    Enrollment.section_id,
-                    Enrollment.course_code,
+                scope_select(
+                    select(
+                        User.id.label("student_id"),
+                        User.name,
+                        User.email,
+                        User.phone,
+                        StudentProfile.roll_number,
+                        StudentProfile.gender,
+                        StudentProfile.department_id,
+                        StudentProfile.father_name,
+                        StudentProfile.father_phone,
+                        Enrollment.section_id,
+                        Enrollment.course_code,
+                    ),
+                    User,
                 )
                 .join(Enrollment, User.id == Enrollment.student_id)
                 .outerjoin(StudentProfile, User.id == StudentProfile.user_id)
@@ -362,12 +372,14 @@ class FacultyHydrationService:
         from app.models.syllabus import SyllabusUnit, TopicCompletion
 
         topics_map: dict[str, list[dict[str, Any]]] = {}
-        async with get_session()() as session:
+        async with session_maker() as session:
             course_codes = list({c["course_code"] for c in cohorts})
             if not course_codes:
                 return {}
 
-            units_stmt = select(SyllabusUnit).where(SyllabusUnit.course_code.in_(course_codes))
+            units_stmt = scope_select(select(SyllabusUnit), SyllabusUnit).where(
+                SyllabusUnit.course_code.in_(course_codes)
+            )
             units_res = await session.execute(units_stmt)
             units = units_res.scalars().all()
 
@@ -387,7 +399,9 @@ class FacultyHydrationService:
 
             section_course_pairs = [(c["section_id"], c["course_code"]) for c in cohorts]
             if section_course_pairs:
-                comp_stmt = select(TopicCompletion).where(TopicCompletion.is_completed.is_(True))
+                comp_stmt = scope_select(select(TopicCompletion), TopicCompletion).where(
+                    TopicCompletion.is_completed.is_(True)
+                )
                 from sqlalchemy import tuple_
 
                 comp_stmt = comp_stmt.where(
@@ -440,7 +454,7 @@ class FacultyHydrationService:
         from app.models.attendance_session import AttendanceSummary
 
         stats_map: dict[str, dict[str, Any]] = {}
-        async with get_session()() as session:
+        async with session_maker() as session:
             for roster_key, students in rosters.items():
                 if not students:
                     continue
@@ -452,11 +466,14 @@ class FacultyHydrationService:
 
                 student_ids = [s["student_id"] for s in students]
 
-                stmt = select(
-                    AttendanceSummary.student_id,
-                    AttendanceSummary.total_sessions,
-                    AttendanceSummary.attended_sessions,
-                    AttendanceSummary.attendance_percentage,
+                stmt = scope_select(
+                    select(
+                        AttendanceSummary.student_id,
+                        AttendanceSummary.total_sessions,
+                        AttendanceSummary.attended_sessions,
+                        AttendanceSummary.attendance_percentage,
+                    ),
+                    AttendanceSummary,
                 ).where(
                     AttendanceSummary.section_id == section_id,
                     AttendanceSummary.course_code == "OVERALL",

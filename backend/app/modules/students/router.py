@@ -1,6 +1,10 @@
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 
 from app.core.authorization import AuthContext, authorize
+from app.core.database import get_session_factory
+from app.core.rbac.permissions import Permission
+from app.core.tenancy.quotas import gated_quota
+from app.core.tenancy.scoped import assert_section_in_scope, request_scope
 from app.modules.students import schemas
 from app.modules.students.service import StudentService
 
@@ -9,17 +13,22 @@ router = APIRouter(prefix="/v2/admin/students", tags=["Admin: Students"])
 
 @router.get("", response_model=list[schemas.StudentResponse])
 async def list_students(
+    request: Request,
     limit: int = Query(100, ge=1, le=5000),
     offset: int = Query(0, ge=0),
     department: str | None = Query(None),
     section: str | None = Query(None),
     ctx: AuthContext = Depends(authorize()),
 ):
+    factory = get_session_factory()
+    async with factory() as session:
+        resource_ids = await request_scope(session, request, ctx)
     return await StudentService.list_students(
         limit=limit,
         offset=offset,
         department=department,
         section=section,
+        resource_ids=resource_ids,
     )
 
 
@@ -36,11 +45,23 @@ async def get_student(
 
 @router.post("", status_code=status.HTTP_201_CREATED)
 async def create_student(
+    request: Request,
     body: schemas.CreateStudentRequest,
-    ctx: AuthContext = Depends(authorize()),
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.STUDENT_CREATE])),
+    _quota: AuthContext = Depends(gated_quota("student_records")),
 ):
+    from app.core.tenancy.context import get_required_tenant
+
+    payload = body.model_dump(exclude_none=True)
+    factory = get_session_factory()
+    async with factory() as session:
+        await assert_section_in_scope(session, request, ctx, payload.get("section_id"))
+    tctx = get_required_tenant()
     try:
-        result = await StudentService.create_student(body.model_dump(exclude_none=True))
+        result = await StudentService.create_student(
+            payload, actor_id=ctx.user_id,
+            institution_id=tctx.tenant_id if tctx else "",
+        )
         return {"success": True, "student": result}
     except ValueError as e:
         if str(e) == "STUDENT_EXISTS":

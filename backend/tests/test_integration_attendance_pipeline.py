@@ -269,15 +269,14 @@ def _mock_auth_deps():
     mock_user.name = "Test Board"
     mock_user.phone = ""
 
-    async def fake_get_user(*args, **kwargs):
+    async def fake_authorize(*args, **kwargs):
         return mock_user
 
     async def fake_role_checker(*args, **kwargs):
         return mock_user
 
     patches = [
-        patch("app.api.deps.get_authenticated_user", fake_get_user),
-        patch("app.api.deps.get_active_user", fake_get_user),
+        patch("app.core.authorization.authorize", fake_authorize),
     ]
     for p in patches:
         p.start()

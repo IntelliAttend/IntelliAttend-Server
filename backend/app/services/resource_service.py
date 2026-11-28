@@ -6,6 +6,7 @@ from typing import Any
 from sqlalchemy import select, update
 
 from app.core.database import get_session_factory
+from app.core.tenancy.repository import scope_select
 from app.models.resource import Resource
 from app.services.storage.clamav_client import scan_bytes
 from app.services.storage.r2_client import (
@@ -29,7 +30,7 @@ async def _validate_faculty_teaches_course(faculty_id: str, subject_code: str) -
     async with factory() as session:
         # Check faculty_allocations first
         alloc_stmt = (
-            select(FacultyAllocation.id)
+            scope_select(select(FacultyAllocation.id), FacultyAllocation)
             .where(
                 FacultyAllocation.faculty_id == faculty_id,
                 FacultyAllocation.course_code == subject_code,
@@ -43,7 +44,7 @@ async def _validate_faculty_teaches_course(faculty_id: str, subject_code: str) -
 
         # Fallback to timetable_slots
         slot_stmt = (
-            select(TimetableSlot.id)
+            scope_select(select(TimetableSlot.id), TimetableSlot)
             .where(
                 TimetableSlot.faculty_id == faculty_id,
                 TimetableSlot.course_code == subject_code,
@@ -63,7 +64,7 @@ async def _validate_faculty_teaches_section(faculty_id: str, section_id: str) ->
     async with factory() as session:
         # Check faculty_allocations first
         alloc_stmt = (
-            select(FacultyAllocation.id)
+            scope_select(select(FacultyAllocation.id), FacultyAllocation)
             .where(
                 FacultyAllocation.faculty_id == faculty_id,
                 FacultyAllocation.section_id == section_id,
@@ -77,7 +78,7 @@ async def _validate_faculty_teaches_section(faculty_id: str, section_id: str) ->
 
         # Fallback to timetable_slots
         slot_stmt = (
-            select(TimetableSlot.id)
+            scope_select(select(TimetableSlot.id), TimetableSlot)
             .where(
                 TimetableSlot.faculty_id == faculty_id,
                 TimetableSlot.section_id == section_id,
@@ -164,7 +165,7 @@ async def _find_existing_by_hash(institution_id: str, sha256: str, scope: str) -
     factory = get_session_factory()
     async with factory() as session:
         stmt = (
-            select(Resource)
+            scope_select(select(Resource), Resource)
             .where(
                 Resource.institution_id == institution_id,
                 Resource.sha256_hash == sha256,
@@ -264,7 +265,7 @@ async def get_presigned_url_for_resource(resource_id: str, faculty_id: str) -> d
 async def _get_resource_by_id(resource_id: str) -> Resource | None:
     factory = get_session_factory()
     async with factory() as session:
-        stmt = select(Resource).where(Resource.id == resource_id)
+        stmt = scope_select(select(Resource), Resource).where(Resource.id == resource_id)
         result = await session.execute(stmt)
         return result.scalar_one_or_none()  # type: ignore[no-any-return]
 
@@ -282,7 +283,7 @@ async def list_faculty_resources(
         if subject_code:
             conditions.append(Resource.subject_code == subject_code)
 
-        stmt = select(Resource).where(*conditions).order_by(Resource.created_at.desc())
+        stmt = scope_select(select(Resource), Resource).where(*conditions).order_by(Resource.created_at.desc())
         result = await session.execute(stmt)
         resources = result.scalars().all()
         return [_resource_to_dict(r) for r in resources]
@@ -301,7 +302,7 @@ async def list_college_resources(
         if subject_code:
             conditions.append(Resource.subject_code == subject_code)
 
-        stmt = select(Resource).where(*conditions).order_by(Resource.created_at.desc())
+        stmt = scope_select(select(Resource), Resource).where(*conditions).order_by(Resource.created_at.desc())
         result = await session.execute(stmt)
         resources = result.scalars().all()
         return [_resource_to_dict(r) for r in resources]
@@ -337,7 +338,7 @@ async def get_resources_for_sections(
         ]
         if scope:
             conditions.append(Resource.scope == scope)
-        stmt = select(Resource).where(*conditions).order_by(Resource.created_at.desc())
+        stmt = scope_select(select(Resource), Resource).where(*conditions).order_by(Resource.created_at.desc())
         result = await session.execute(stmt)
         resources = result.scalars().all()
 
@@ -377,7 +378,7 @@ async def push_resource_to_session(
 
     factory = get_session_factory()
     async with factory() as session:
-        stmt = select(AttendanceSession).where(AttendanceSession.id == session_id)
+        stmt = scope_select(select(AttendanceSession), AttendanceSession).where(AttendanceSession.id == session_id)
         result = await session.execute(stmt)
         attn_session = result.scalar_one_or_none()
         if not attn_session:
@@ -390,7 +391,7 @@ async def push_resource_to_session(
 
         boards = []
         if room_id:
-            board_stmt = select(BoardProfile).where(
+            board_stmt = scope_select(select(BoardProfile), BoardProfile).where(
                 BoardProfile.room_id == room_id,
                 BoardProfile.status == "active",
             )
@@ -474,7 +475,8 @@ async def push_resource_to_current_smartboard(
         return {"success": False, "error": "ACCESS_DENIED"}
 
     # Try to find active session from Redis first
-    from app.core.redis import redis_client
+    from app.core.redis import redis_client, tenant_key
+    from app.services.runtime_state_store import ACTIVE_SESSIONS_SET
 
     session_id = None
     room_id = None
@@ -482,7 +484,11 @@ async def push_resource_to_current_smartboard(
 
     if redis_client:
         try:
-            active_ids = await redis_client.smembers("active_sessions:ids")  # type: ignore
+            # Namespaced per campus: the scan must not walk another
+            # campus's sessions.
+            active_ids = await redis_client.smembers(
+                tenant_key(ACTIVE_SESSIONS_SET)
+            )  # type: ignore
             for sid in active_ids:
                 sid_str = sid.decode() if isinstance(sid, bytes) else sid
                 session_data = await redis_client.hgetall(f"session:{sid_str}")  # type: ignore
@@ -524,7 +530,7 @@ async def push_resource_to_current_smartboard(
 
         factory = get_session_factory()
         async with factory() as session:
-            stmt = select(TimetableSlot).where(
+            stmt = scope_select(select(TimetableSlot), TimetableSlot).where(
                 TimetableSlot.faculty_id == faculty_id,
                 TimetableSlot.day_of_week == day_of_week,
             )
@@ -548,7 +554,7 @@ async def push_resource_to_current_smartboard(
     factory = get_session_factory()
     boards = []
     async with factory() as session:
-        board_stmt = select(BoardProfile).where(
+        board_stmt = scope_select(select(BoardProfile), BoardProfile).where(
             BoardProfile.room_id == room_id,
             BoardProfile.status == "active",
         )
@@ -636,7 +642,7 @@ async def admin_list_all_resources(
         if faculty_id:
             conditions.append(Resource.faculty_id == faculty_id)
 
-        stmt = select(Resource).where(*conditions).order_by(Resource.created_at.desc())
+        stmt = scope_select(select(Resource), Resource).where(*conditions).order_by(Resource.created_at.desc())
         result = await session.execute(stmt)
         resources = result.scalars().all()
         return [_resource_to_dict(r) for r in resources]
