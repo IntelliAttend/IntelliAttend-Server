@@ -44,7 +44,41 @@ the control plane; the items below must be verified before the words
 9. **Audit**: platform reads now write `PLATFORM_READ` events; confirm log
    shipping and immutability for both audit tables.
 10. **Deployment policy**: staging is triggered on push to `school-dev` **and**
-    manual dispatch in the workflow. AGENTS.md must say the same thing.
+    manual dispatch in the workflow. AGENTS.md must say the same thing. The
+    staging promotion gate is green on the rebuilt host; a release PR
+    `school-dev → school-main` must still be reviewed and merged by a human.
+
+## Verification status (2026-11-28)
+
+Evidence gathered on `school-dev` **before** any promotion to `school-main`:
+
+- **CI/CD runs without GitHub-hosted billing.** All workflows in this repo and
+  in `IntelliAttend-AdminPanel` run on repo-scoped self-hosted runners
+  (`staging-runner` / `adminpanel-runner`) on an isolated staging droplet.
+- **Server CI green**: lint, type-check (advisory), test, tenant-isolation,
+  RLS cutover rehearsal, Docker build, gitleaks, environment-separation,
+  dependency scan, CodeQL, container scan and security gate all pass.
+- **RLS rehearsal** passes against real PostgreSQL, including the full
+  postgres-marked suite and both probe and platform-bypass checks.
+- **AdminPanel CI green**, and its `school-dev` Cloudflare Pages development
+  deploy succeeds.
+- **Staging deploy green** on the rebuilt isolated host: structure bootstrap,
+  Alembic head, health, DB, Redis readiness, OpenAPI contract, auth guards and
+  routing smoke suite all pass.
+- **Migration rollback**: one-step `0083 → 0082 → 0083` verified; full-chain
+  downgrade remains migration debt (see item 5 above).
+
+Explicitly **not** verified (carry into the promotion decision):
+
+- The Redis-dependent websocket integration test was skipped by decision;
+  staging smoke only proves Redis readiness, not the full socket flow.
+- Production was not inspected or changed; no push, dispatch or deploy was
+  made against `school-main`.
+- The DigitalOcean token and an earlier runner-registration token were exposed
+  in chat and **must be rotated** before any production work.
+- Firebase MFA enrolment for platform admins, SMTP delivery, edge TLS/domain
+  allowlist, monitoring alerts and audit-log shipping still require the
+  production checklist items above to be completed on the real environment.
 
 ## Empty database bootstrap (important)
 
