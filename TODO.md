@@ -441,9 +441,10 @@ it never selects a code path.
       and ETag; SmartBoard renders only this payload
 - [ ] Cut SmartBoard, Faculty, Student and Parent apps over to the context API;
       stop board/day computation from weekday-only caches
-- [ ] Add scenario suite: 26/27/28 Nov exams, holiday, `follows_day`, half-day,
-      00:00/12:00 result release, version rollover, two tenants/timezones,
-      K-12 vs BA vs B.Tech archetype projections
+- [x] Add scenario suite: 26/27/28 Nov exams, holiday, `follows_day`, half-day,
+      00:00/12:00 result release, version rollover and two tenants/timezones
+      (`tests/time_kernel/test_icop_scenarios.py`). K-12/BA/B.Tech archetype
+      projections remain pending on `institution_profiles`/settings.
 
 **Acceptance:** a report, a board and a student projection generated for the same
 tenant/date/time must agree on term, day state, exam session, timetable version
