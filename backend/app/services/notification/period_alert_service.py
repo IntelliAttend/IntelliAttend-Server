@@ -9,6 +9,7 @@ from firebase_admin import messaging
 from firebase_admin.exceptions import FirebaseError
 from sqlalchemy import select
 
+from app.core.config import settings
 from app.core.database import get_session_factory
 from app.core.redis import tenant_key
 from app.core.tenancy.repository import scope_select
@@ -73,7 +74,7 @@ class PeriodAlertService:
                     )
                 )
             ).all()
-        return [(str(r[0]), r[1] or "Asia/Kolkata") for r in rows]
+        return [(str(r[0]), r[1] or settings.TIMEZONE) for r in rows]
 
     @staticmethod
     async def _tenant_clocks() -> list[tuple[str, Clock]]:
@@ -94,7 +95,7 @@ class PeriodAlertService:
         clocks: list[tuple[str, Clock]] = []
         for institution_id, timezone_name in rows:
             try:
-                clocks.append((str(institution_id), Clock(timezone_name or "Asia/Kolkata")))
+                clocks.append((str(institution_id), Clock(timezone_name or settings.TIMEZONE)))
             except ValueError as exc:
                 logger.warning(
                     "[FacultyPeriodAlert] skipping tenant %s: %s", institution_id, exc

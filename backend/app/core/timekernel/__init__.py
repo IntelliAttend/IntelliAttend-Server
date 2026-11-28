@@ -9,8 +9,9 @@ Layered resolvers, all tenant-scoped and clock-injectable:
 - :mod:`patterns` — working week + period grid for a scope
 - :mod:`sessions` — is a class live right now?
 
-Nothing in here calls ``datetime.now()`` directly in business logic: pass a
-:class:`Clock` (a fixed clock in tests) and an explicit ``tenant_id``.
+All clocks come through :class:`Clock`; business logic must not call the
+platform clock directly. Pass a fixed clock in tests and an explicit
+``tenant_id``.
 """
 
 from app.core.timekernel.actions import (
