@@ -389,6 +389,11 @@ separate products. They are configurations of one engine. The archetype selects
 defaults for curriculum, enrollment policy, progression and attendance scope;
 it never selects a code path.
 
+Migration note: the ICOP migrations originally used `0054`–`0062`, which collided
+with the notification-receipts/workflow line from the second computer. They are
+now `0084`–`0091`, chained from incoming `0083_groups_and_api_tokens`. The
+combined graph has one head, `0091_authority_documents`.
+
 - [ ] Define canonical academic context key:
       `tenant_id + term_id + program_id + regulation_id + batch_id + section_id + group_id`;
       every timeline item, exam session, timetable entry, attendance session,
