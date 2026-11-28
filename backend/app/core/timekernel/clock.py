@@ -129,6 +129,26 @@ def clock_for_timezone(timezone_name: str | None = None) -> Clock:
     return Clock(validate_timezone(timezone_name or settings.TIMEZONE))
 
 
+def server_time_payload(clock: Clock | None = None) -> dict:
+    """One clock payload for every client (apps, boards and reports).
+
+    The aliases exist because shipped clients read different field names; all
+    of them carry the same server instant. Never derive this from device time.
+    """
+    active = clock or context_clock()
+    now = active.now_utc()
+    epoch_ms = int(now.timestamp() * 1000)
+    return {
+        "server_time": now.isoformat(),
+        "server_now": now.isoformat(),
+        "epoch_ms": epoch_ms,
+        "timestamp_ms": epoch_ms,
+        "server_time_ms": epoch_ms,
+        "timezone": active.timezone_name,
+        "local_time": active.to_local(now).isoformat(),
+    }
+
+
 def context_clock() -> Clock:
     """Clock for the current request's tenant, or the platform default.
 

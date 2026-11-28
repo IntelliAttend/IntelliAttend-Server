@@ -478,6 +478,7 @@ from app.api.v1 import (
     user_notifications,
     whatsapp,
 )
+from app.api.v1.board_context import router as board_context_router
 from app.api.v1.board_update import router as board_update_router
 from app.api.v1.permissions import router as permissions_router
 from app.modules.admin_reports.calendar_actions_router import (
@@ -811,6 +812,7 @@ app.include_router(session.router, prefix="/api/v1/session", tags=["Sessions"], 
 app.include_router(schedule.router, prefix="/api/v1/schedule", tags=["Schedule"], dependencies=_G_CORE)
 app.include_router(device.router, prefix="/api/v1/device", tags=["SmartBoard Registration"], dependencies=_G_BOARD)
 app.include_router(board.router, prefix="/api/v1/board", tags=["SmartBoard"], dependencies=_G_BOARD)
+app.include_router(board_context_router, tags=["SmartBoard Context"], dependencies=_G_BOARD)
 app.include_router(board_update_router, prefix="/api/v1/board", tags=["Board Updates"], dependencies=_G_BOARD)
 app.include_router(unified_ws.router, tags=["WebSocket"])
 app.include_router(faculty.router, prefix="/api/v1/faculty", tags=["Faculty"], dependencies=_G_CORE)

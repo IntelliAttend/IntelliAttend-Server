@@ -14,6 +14,7 @@ from app.core import time as time_mod
 from app.core.authorization import AuthContext, authorize
 from app.core.constants import SessionStatus
 from app.core.limiter import limiter
+from app.core.timekernel.clock import server_time_payload
 from app.services.runtime_state_store import runtime_state_store
 
 # New architecture engines
@@ -259,14 +260,7 @@ async def get_server_time():
     """
     Get high-precision server time for TOTP synchronization
     """
-    from datetime import UTC, datetime
-
-    now = datetime.now(UTC)
-    return {
-        "status": "success",
-        "server_time": now.isoformat(),
-        "epoch_ms": int(now.timestamp() * 1000),
-    }
+    return {"status": "success", **server_time_payload()}
 
 
 @router.get("/active")

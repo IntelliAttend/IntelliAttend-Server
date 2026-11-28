@@ -419,7 +419,7 @@ it never selects a code path.
 
 ### C6b. Report & clock correctness
 
-- [ ] Add `ReportContextResolver` returning one contract:
+- [x] Add `ReportContextResolver` returning one contract:
       `tenant_id`, `timezone`, `term_id`, `academic_year`, `semester`,
       `local_date_range`, `utc_range`, `version_ids`, `server_now`, `as_of`
 - [ ] Route every report (attendance, HOD, principal, faculty, result/marks and
@@ -427,16 +427,16 @@ it never selects a code path.
       calculations from report code
 - [ ] Reports must state the exact term and version they used; two reports for the
       same tenant/date must agree
-- [ ] Unify client clock contract: `/api/v1/time`, `/board/time` and tenant
-      bootstrap return `server_time`, `epoch_ms`, `timestamp_ms`, `timezone`
-      and `server_now`; fix the current `server_time_ms` mismatch in Faculty and
-      Student apps
+- [x] Unify server clock contract: `/api/v1/time` and `/board/time` now return
+      `server_time`, `epoch_ms`, `timestamp_ms`, `server_time_ms`, `timezone`
+      and `server_now` from one helper; the Faculty/Student app field mismatch
+      is fixed on the server side (client cutover still pending below)
 - [ ] Every client derives `now = device_ms + server_offset_ms`; resync on boot,
       app resume, local day boundary and T-3; fail closed if drift > 3s or offset
       is unknown
-- [ ] Build `GET /api/v1/boards/{board_id}/context` with server-resolved
-      `now.period`, `current`, `next`, exam session, `schedule_version`,
-      `server_now` and ETag; SmartBoard renders only this payload
+- [x] Build `GET /api/v1/boards/{board_id}/context` with server-resolved
+      day state, `now.period`, `next`, active exam session, term, clock payload
+      and ETag; SmartBoard renders only this payload
 - [ ] Cut SmartBoard, Faculty, Student and Parent apps over to the context API;
       stop board/day computation from weekday-only caches
 - [ ] Add scenario suite: 26/27/28 Nov exams, holiday, `follows_day`, half-day,

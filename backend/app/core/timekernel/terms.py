@@ -32,6 +32,7 @@ class TermInfo:
     starts_on: date | None
     ends_on: date | None
     source: str
+    term_scheme: str = "semester"
 
     def contains(self, day: date) -> bool:
         return (
@@ -51,6 +52,7 @@ def _info(row: AcademicTerm) -> TermInfo:
         starts_on=row.starts_on,
         ends_on=row.ends_on,
         source=row.source,
+        term_scheme=getattr(row, "term_scheme", "semester"),
     )
 
 

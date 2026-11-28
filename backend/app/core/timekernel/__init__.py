@@ -23,6 +23,7 @@ from app.core.timekernel.clock import (
     Clock,
     clock_for_timezone,
     context_clock,
+    server_time_payload,
     time_to_minutes,
     validate_timezone,
 )
@@ -36,6 +37,7 @@ from app.core.timekernel.registry import (
     authority_for,
     validate_payload,
 )
+from app.core.timekernel.reports import ReportContext, ReportContextResolver
 from app.core.timekernel.scopes import ScopeRef, scope_chain
 from app.core.timekernel.sessions import (
     SessionWindowResolver,
@@ -57,6 +59,8 @@ __all__ = [
     "IMPACT_PRECEDENCE",
     "TeachingImpact",
     "PatternInfo",
+    "ReportContext",
+    "ReportContextResolver",
     "ScopeRef",
     "SessionPolicy",
     "SessionWindowResolver",
@@ -68,6 +72,7 @@ __all__ = [
     "authority_for",
     "clock_for_timezone",
     "context_clock",
+    "server_time_payload",
     "scope_chain",
     "time_to_minutes",
     "validate_action_payload",
