@@ -375,6 +375,79 @@ resolved day/schedule context; no client may compute its own truth.
 - [ ] Published planning versions with `effective_from`
 - [ ] Unified resolver that replaces `CalendarEngine` + `TimetableService` read paths
 
+### C6. Domain completeness & institution adaptivity (added 2026-11-28)
+
+Source audit: official MRCET artifacts in `untitled folder` — 15 unique PDFs,
+1 unique section timetable workbook, 2 unique support spreadsheets and 16 unique
+WhatsApp images. They show a real academic operating matrix: academic year,
+semester, regulation (R18/R20/R22/R24/R25), admitted batch (2019–2024),
+program/branch, section A–E, FN/AN exam windows, fee slabs, substitute subjects,
+holidays, mid/regular/supplementary/honors exams and separate jury/student data.
+
+**Decision:** a K-12 school, a BA degree college and a B.Tech college are not
+separate products. They are configurations of one engine. The archetype selects
+defaults for curriculum, enrollment policy, progression and attendance scope;
+it never selects a code path.
+
+- [ ] Define canonical academic context key:
+      `tenant_id + term_id + program_id + regulation_id + batch_id + section_id + group_id`;
+      every timeline item, exam session, timetable entry, attendance session,
+      projection and report carries it
+- [x] Add `admission_batches` (2019, 2020, 2021, 2022, 2023, 2024 …) as a real
+      entity; link sections and exam eligibility to it (migration `0061`)
+- [x] Add `term_scheme` (`annual` / `semester`) to `academic_terms`; stop deriving
+      semester from a student's batch year (backlog = current-term offering)
+- [x] Add first-class `exam_series`: term, regulation, program, exam kind
+      (`mid` / `regular` / `supplementary` / `honors`), eligible batches, exam
+      window, fee window, hall-ticket rule, result release time, status, version,
+      source notice (migration `0061`, service + admin API)
+- [x] Link `exam_sessions` to `exam_series_id`, real `section_id`, room and
+      FN/AN session window; `course_offering_id` lands with Phase 4 offerings
+- [ ] Add `authority_documents`: official notice file hash, source, declared date,
+      published version, `supersedes` link; corrections create a new version
+- [ ] Add pre-publish clash detection: room, faculty, section, student and time;
+      failed validation blocks publication (no silent overwrites)
+- [ ] Model exam fee windows and late-fee slabs as typed `calendar_actions` tied
+      to an exam series and eligible batches; do not hardcode MRCET dates
+- [ ] Model substitute-subject notices as dated overrides linked to a published
+      timetable/exam version, with faculty/room/slot and an audit trail
+- [ ] Treat jury panels, event teams and student Aadhaar/email/mobile lists as
+      module-owned data; never put PII into timeline projections or board payloads
+- [ ] Add `institution_profiles` / typed `institution_settings` for archetype,
+      curriculum model, enrollment policy, progression rule, attendance scope and
+      student-device policy; platform defaults + tenant override, no per-tenant code
+
+### C6b. Report & clock correctness
+
+- [ ] Add `ReportContextResolver` returning one contract:
+      `tenant_id`, `timezone`, `term_id`, `academic_year`, `semester`,
+      `local_date_range`, `utc_range`, `version_ids`, `server_now`, `as_of`
+- [ ] Route every report (attendance, HOD, principal, faculty, result/marks and
+      exports) through `ReportContextResolver`; delete local today/week/term
+      calculations from report code
+- [ ] Reports must state the exact term and version they used; two reports for the
+      same tenant/date must agree
+- [ ] Unify client clock contract: `/api/v1/time`, `/board/time` and tenant
+      bootstrap return `server_time`, `epoch_ms`, `timestamp_ms`, `timezone`
+      and `server_now`; fix the current `server_time_ms` mismatch in Faculty and
+      Student apps
+- [ ] Every client derives `now = device_ms + server_offset_ms`; resync on boot,
+      app resume, local day boundary and T-3; fail closed if drift > 3s or offset
+      is unknown
+- [ ] Build `GET /api/v1/boards/{board_id}/context` with server-resolved
+      `now.period`, `current`, `next`, exam session, `schedule_version`,
+      `server_now` and ETag; SmartBoard renders only this payload
+- [ ] Cut SmartBoard, Faculty, Student and Parent apps over to the context API;
+      stop board/day computation from weekday-only caches
+- [ ] Add scenario suite: 26/27/28 Nov exams, holiday, `follows_day`, half-day,
+      00:00/12:00 result release, version rollover, two tenants/timezones,
+      K-12 vs BA vs B.Tech archetype projections
+
+**Acceptance:** a report, a board and a student projection generated for the same
+tenant/date/time must agree on term, day state, exam session, timetable version
+and server time. If any client cannot prove it has fresh server context, it shows
+no truth rather than a guessed one.
+
 **Audit findings (P0 — ecosystem truth broken/absent)**
 - `time_sync_service.dart` in Faculty/Student apps reads `timestamp`/`server_time_ms`;
   server `/api/v1/time` returns `server_time`/`epoch_ms` → sync never succeeds; both apps

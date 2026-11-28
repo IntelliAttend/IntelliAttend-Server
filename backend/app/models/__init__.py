@@ -1,4 +1,5 @@
 from app.models.academic_term import AcademicTerm
+from app.models.admission_batch import AdmissionBatch
 from app.models.attendance_session import (
     AttendanceRecord,
     AttendanceSession,
@@ -14,6 +15,7 @@ from app.models.calendar_day import CalendarDay
 from app.models.department import Course, Department, Device, Program, Room, Section
 from app.models.device_token import DeviceToken
 from app.models.enrollment import Enrollment, TimetableSlot
+from app.models.exam_series import ExamSeries
 from app.models.faculty_allocation import FacultyAllocation
 from app.models.faculty_period_alert import FacultyPeriodAlert
 from app.models.faculty_profile import FacultyProfile
@@ -51,6 +53,8 @@ from app.models.user import User
 __all__ = [
     "Base",
     "AcademicTerm",
+    "AdmissionBatch",
+    "ExamSeries",
     "CalendarDay",
     "Institution",
     "InstitutionClient",

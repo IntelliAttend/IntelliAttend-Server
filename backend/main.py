@@ -489,6 +489,9 @@ from app.modules.admin_reports.calendar_day_tasks_router import (
 from app.modules.admin_reports.calendar_sources_router import (
     router as calendar_sources_router,
 )
+from app.modules.admin_reports.exam_series_router import (
+    router as exam_series_router,
+)
 from app.modules.admin_reports.exam_sessions_router import (
     router as exam_sessions_router,
 )
@@ -856,6 +859,9 @@ app.include_router(
 )
 app.include_router(
     calendar_sources_router, tags=["Admin: Calendar Sources"], dependencies=_G_ADMIN
+)
+app.include_router(
+    exam_series_router, tags=["Admin: Exam Series"], dependencies=_G_ADMIN
 )
 app.include_router(
     exam_sessions_router, tags=["Admin: Exam Sessions"], dependencies=_G_ADMIN

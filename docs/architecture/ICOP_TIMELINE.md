@@ -1,6 +1,6 @@
 # ICOP Timeline Engine
 
-**Status:** active design · **Branch:** `feature/time-calendar-kernel` · **Updated:** 2026-11-25
+**Status:** active design · **Branch:** `feature/time-calendar-kernel` · **Updated:** 2026-11-28
 
 The Inclusion Campus Operating Platform (ICOP) has one authoritative answer to:
 
@@ -35,6 +35,11 @@ Only the server answers that question. Clients render a versioned projection.
 | D7 | Fail closed: no context or stale version means no session, no exam display, no attendance. |
 | D8 | Scheduled work is tenant configuration with module gating — never a per-tenant code branch. |
 | D9 | Clock: server bootstrap + monotonic drift; refetch on boot, resume, day boundary and T-3. |
+| D10 | Institution archetype is configuration (curriculum/enrollment/progression/attendance policy), never a code branch. |
+| D11 | Reports consume `ReportContextResolver`; no report computes time, term or version locally. |
+| D12 | Clients use server offset for time and fail closed on drift > 3s or unknown offset. |
+| D13 | ExamSeries, admission batch and authority-document version are first-class domain entities. |
+| D14 | PII stays in module-owned tables; timeline projections carry only role-required facts. |
 
 ## Timeline item categories
 

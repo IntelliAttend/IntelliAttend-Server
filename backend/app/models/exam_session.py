@@ -35,13 +35,19 @@ class ExamSession(Base):
     declaration_id: Mapped[int | None] = mapped_column(
         ForeignKey("calendar_declarations.id", ondelete="SET NULL"), nullable=True
     )
+    exam_series_id: Mapped[int | None] = mapped_column(
+        ForeignKey("exam_series.id", ondelete="SET NULL"), nullable=True
+    )
 
     exam_name: Mapped[str] = mapped_column(String(120), nullable=False)
     series: Mapped[str | None] = mapped_column(String(40), nullable=True)
     session_label: Mapped[str | None] = mapped_column(String(40), nullable=True)
     syllabus: Mapped[str | None] = mapped_column(String(120), nullable=True)
     course_code: Mapped[str | None] = mapped_column(String(50), nullable=True)
-    section_id: Mapped[str | None] = mapped_column(String(50), nullable=True)
+    section_id: Mapped[str | None] = mapped_column(
+        String(50), ForeignKey("sections.id", ondelete="SET NULL"), nullable=True
+    )
+    session_window: Mapped[str | None] = mapped_column(String(10), nullable=True)
 
     exam_date: Mapped[date] = mapped_column(Date, nullable=False)
     start_time: Mapped[time] = mapped_column(Time, nullable=False)
@@ -67,10 +73,15 @@ class ExamSession(Base):
     __table_args__ = (
         CheckConstraint("end_time > start_time", name="ck_exam_sessions_time_order"),
         CheckConstraint(
+            "session_window IS NULL OR session_window IN ('FN', 'AN', 'EVENING')",
+            name="ck_exam_sessions_window",
+        ),
+        CheckConstraint(
             "status IN ('scheduled', 'published', 'cancelled')",
             name="ck_exam_sessions_status",
         ),
         Index("ix_exam_sessions_date", "institution_id", "exam_date"),
         Index("ix_exam_sessions_room_date", "institution_id", "room_id", "exam_date"),
         Index("ix_exam_sessions_declaration", "declaration_id"),
+        Index("ix_exam_sessions_series", "institution_id", "exam_series_id"),
     )

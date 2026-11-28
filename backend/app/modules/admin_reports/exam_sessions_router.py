@@ -36,6 +36,8 @@ class ExamSessionCreate(BaseModel):
     seating_end_time: str | None = None
     room_id: str | None = None
     declaration_id: int | None = None
+    exam_series_id: int | None = None
+    session_window: str | None = None
     status: str = "published"
 
     def to_input(self) -> ExamSessionInput:
@@ -53,6 +55,8 @@ class ExamSessionCreate(BaseModel):
             seating_end_time=_time(self.seating_end_time),
             room_id=self.room_id,
             declaration_id=self.declaration_id,
+            exam_series_id=self.exam_series_id,
+            session_window=self.session_window,
             status=self.status,
         )
 
