@@ -635,14 +635,9 @@ async def get_server_time():
     """
     High-precision server time for TOTP synchronization (old client compat).
     """
-    from datetime import UTC, datetime
+    from app.core.timekernel.clock import server_time_payload
 
-    now = datetime.now(UTC)
-    return {
-        "status": "success",
-        "server_time": now.isoformat(),
-        "epoch_ms": int(now.timestamp() * 1000),
-    }
+    return {"status": "success", **server_time_payload()}
 
 
 # ── WebSocket Ticket (board Flutter client expects POST /api/v1/websocket/ticket) ──
