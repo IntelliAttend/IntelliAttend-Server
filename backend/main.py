@@ -481,6 +481,9 @@ from app.api.v1 import (
 from app.api.v1.board_context import router as board_context_router
 from app.api.v1.board_update import router as board_update_router
 from app.api.v1.permissions import router as permissions_router
+from app.modules.admin_reports.authority_documents_router import (
+    router as authority_documents_router,
+)
 from app.modules.admin_reports.calendar_actions_router import (
     router as calendar_actions_router,
 )
@@ -856,6 +859,9 @@ app.include_router(
 )
 app.include_router(
     calendar_sources_router, tags=["Admin: Calendar Sources"], dependencies=_G_ADMIN
+)
+app.include_router(
+    authority_documents_router, tags=["Admin: Authority Documents"], dependencies=_G_ADMIN
 )
 app.include_router(
     exam_series_router, tags=["Admin: Exam Series"], dependencies=_G_ADMIN

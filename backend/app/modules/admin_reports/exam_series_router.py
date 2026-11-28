@@ -41,6 +41,7 @@ class ExamSeriesCreate(BaseModel):
     result_release_note: str | None = None
     status: str = "draft"
     source_notice_ref: str | None = None
+    source_document_id: int | None = None
     effective_from: date | None = None
     effective_to: date | None = None
 

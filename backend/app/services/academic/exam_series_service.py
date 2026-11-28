@@ -17,6 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.timekernel.registry import CATEGORIES
 from app.models.academic_term import AcademicTerm
 from app.models.admission_batch import AdmissionBatch
+from app.models.authority_document import AuthorityDocument
 from app.models.department import Program
 from app.models.exam_series import (
     EXAM_SERIES_KINDS,
@@ -52,6 +53,7 @@ class ExamSeriesInput:
     result_release_note: str | None = None
     status: str = "draft"
     source_notice_ref: str | None = None
+    source_document_id: int | None = None
     effective_from: date | None = None
     effective_to: date | None = None
 
@@ -122,6 +124,7 @@ class ExamSeriesService:
             "status": row.status,
             "version_no": row.version_no,
             "source_notice_ref": row.source_notice_ref,
+            "source_document_id": row.source_document_id,
             "effective_from": row.effective_from.isoformat() if row.effective_from else None,
             "effective_to": row.effective_to.isoformat() if row.effective_to else None,
             "created_by": row.created_by,
@@ -152,6 +155,15 @@ class ExamSeriesService:
             )
             if program is None:
                 raise ExamSeriesError("program_id does not belong to this institution")
+        if data.source_document_id is not None:
+            document = await self.session.scalar(
+                select(AuthorityDocument.id).where(
+                    AuthorityDocument.id == data.source_document_id,
+                    AuthorityDocument.institution_id == tenant_id,
+                )
+            )
+            if document is None:
+                raise ExamSeriesError("source_document_id does not belong to this institution")
         batch_ids = list(data.eligible_batches or [])
         if batch_ids:
             found = set(
@@ -187,6 +199,7 @@ class ExamSeriesService:
         row.result_release_note = data.result_release_note
         row.status = data.status
         row.source_notice_ref = data.source_notice_ref
+        row.source_document_id = data.source_document_id
         row.effective_from = data.effective_from
         row.effective_to = data.effective_to
         row.created_by = created_by or None

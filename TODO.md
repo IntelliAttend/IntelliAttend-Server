@@ -403,10 +403,12 @@ it never selects a code path.
       source notice (migration `0061`, service + admin API)
 - [x] Link `exam_sessions` to `exam_series_id`, real `section_id`, room and
       FN/AN session window; `course_offering_id` lands with Phase 4 offerings
-- [ ] Add `authority_documents`: official notice file hash, source, declared date,
+- [x] Add `authority_documents`: official notice file hash, source, declared date,
       published version, `supersedes` link; corrections create a new version
-- [ ] Add pre-publish clash detection: room, faculty, section, student and time;
-      failed validation blocks publication (no silent overwrites)
+      (migration `0062`, service + admin API)
+- [x] Add pre-publish clash detection for exam sessions: room and section/time
+      overlaps block validation and publication; failed checks leave the notice
+      in `received` state (no silent overwrites)
 - [ ] Model exam fee windows and late-fee slabs as typed `calendar_actions` tied
       to an exam series and eligible batches; do not hardcode MRCET dates
 - [ ] Model substitute-subject notices as dated overrides linked to a published

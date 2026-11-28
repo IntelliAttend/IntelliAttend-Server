@@ -9,6 +9,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from app.models.academic_term import AcademicTerm
 from app.models.admission_batch import AdmissionBatch
+from app.models.authority_document import AuthorityDocument
 from app.models.base import Base
 from app.models.department import Department, Program, Section
 from app.models.exam_series import ExamSeries
@@ -45,6 +46,7 @@ async def domain_db():
         User.__table__,
         Program.__table__,
         AdmissionBatch.__table__,
+        AuthorityDocument.__table__,
         Section.__table__,
         ExamSeries.__table__,
         ExamSession.__table__,
@@ -135,6 +137,18 @@ async def domain_db():
                 admission_year=2019,
             )
         )
+        session.add(
+            AuthorityDocument(
+                id=1,
+                institution_id="mrcet",
+                document_type="exam_series",
+                title="Supplementary notice",
+                source_channel="whatsapp",
+                declared_on=date(2026, 10, 26),
+                file_hash="b" * 64,
+                status="published",
+            )
+        )
         await session.commit()
         yield session
     await engine.dispose()
@@ -183,6 +197,18 @@ async def test_exam_series_crud_versioning_and_tenant_scope(domain_db):
     assert (await service.get("mrcet", created["id"]))["status"] == "superseded"
 
     assert len(await service.list("mrcet", exam_kind="supplementary")) == 2
+
+
+async def test_exam_series_links_to_source_authority_document(domain_db):
+    service = ExamSeriesService(domain_db)
+    created = await service.create(
+        "mrcet", series_input(source_document_id=1), "admin-1"
+    )
+    assert created["source_document_id"] == 1
+    with pytest.raises(ExamSeriesError):
+        await service.create(
+            "west", series_input(source_document_id=1, eligible_batches=[]), "admin-1"
+        )
 
 
 async def test_exam_series_rejects_cross_tenant_and_bad_data(domain_db):

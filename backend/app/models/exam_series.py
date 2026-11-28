@@ -71,6 +71,11 @@ class ExamSeries(Base):
     status: Mapped[str] = mapped_column(String(20), nullable=False, default="draft")
     version_no: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
     source_notice_ref: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    source_document_id: Mapped[int | None] = mapped_column(
+        Integer,
+        ForeignKey("authority_documents.id", ondelete="SET NULL"),
+        nullable=True,
+    )
     effective_from: Mapped[date | None] = mapped_column(Date, nullable=True)
     effective_to: Mapped[date | None] = mapped_column(Date, nullable=True)
     created_by: Mapped[str | None] = mapped_column(

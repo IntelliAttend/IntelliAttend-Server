@@ -5,6 +5,7 @@ from app.models.attendance_session import (
     AttendanceSession,
     AttendanceSummary,
 )
+from app.models.authority_document import AuthorityDocument
 from app.models.base import Base
 from app.models.board_config import BoardConfig
 from app.models.board_drift_log import BoardDriftLog
@@ -54,6 +55,7 @@ __all__ = [
     "Base",
     "AcademicTerm",
     "AdmissionBatch",
+    "AuthorityDocument",
     "ExamSeries",
     "CalendarDay",
     "Institution",
