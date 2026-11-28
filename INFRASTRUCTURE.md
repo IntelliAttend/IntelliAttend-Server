@@ -31,7 +31,7 @@
 | DATABASE_URL | postgresql+asyncpg://intelliattend:***@localhost:5432/intelliattend_school | ENV_FILE_PROD |
 | REDIS_URL | redis://localhost:6379 | ENV_FILE_PROD |
 | JWT_SECRET | (random hex 32) | ENV_FILE_PROD |
-| FIREBASE_PROJECT_ID | intelliattend-a2564 | ENV_FILE_PROD |
+| FIREBASE_PROJECT_ID | intelliattend-3745-prod | ENV_FILE_PROD |
 | GOOGLE_APPLICATION_CREDENTIALS | /app/firebase-credentials.json | ENV_FILE_PROD |
 | DEPLOY_KEY | (random hex 32, must match SmartBoard secret) | Docker -e flag |
 
@@ -40,9 +40,9 @@
 |----------|-------|-------|
 | QR_SECRET_KEY | (random hex 32) | ENV_FILE_PROD |
 | RESET_TOKEN_SECRET | (random hex 32) | ENV_FILE_PROD |
-| R2_ACCOUNT_ID | fc8a21dba62ac64063637a1bb41ad974 | ENV_FILE_PROD |
-| R2_ACCESS_KEY_ID | b880bcec302e040194afd7fd50fd226c | ENV_FILE_PROD |
-| R2_SECRET_ACCESS_KEY | (see password manager) | ENV_FILE_PROD |
+| R2_ACCOUNT_ID | (see GitHub secret) | ENV_FILE_PROD |
+| R2_ACCESS_KEY_ID | (see GitHub secret) | ENV_FILE_PROD |
+| R2_SECRET_ACCESS_KEY | (see GitHub secret) | ENV_FILE_PROD |
 | METRICS_AUTH_TOKEN | (random hex 32) | ENV_FILE_PROD |
 
 ## Health Endpoints

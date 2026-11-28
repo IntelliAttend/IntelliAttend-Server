@@ -1,19 +1,10 @@
 #!/bin/bash
-# PostgreSQL initialization script
-# This script restores the database dump from the remote server
-
+# PostgreSQL init hook for the local dev stack (docker-compose.local.yml).
+#
+# Deliberately does NOT restore any production snapshot. Local databases start
+# empty; apply migrations and seed synthetic data only. Real student/faculty
+# data must never be copied to a developer machine.
 set -e
 
-echo "=== Restoring PostgreSQL database from dump ==="
-
-# Check if the dump file exists
-if [ -f "/docker-entrypoint-initdb.d/01-restore.dump" ]; then
-    echo "Found dump file, restoring..."
-    
-    # Restore the dump (database already exists from POSTGRES_DB env var)
-    pg_restore --no-owner --no-privileges --username "$POSTGRES_USER" --dbname "$POSTGRES_DB" /docker-entrypoint-initdb.d/01-restore.dump || true
-    
-    echo "=== Database restore completed ==="
-else
-    echo "No dump file found, skipping restore"
-fi
+echo "=== Local DB starts empty (no production snapshot) ==="
+echo "Next steps: alembic upgrade head, then seed synthetic dev data."

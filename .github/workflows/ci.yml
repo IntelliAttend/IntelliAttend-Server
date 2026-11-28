@@ -22,6 +22,8 @@
 #   6. integration-guard — school-dev is PR-only (rejects direct pushes)
 #   7. backport          — school-main → school-dev reconciliation after a
 #                          production push (hotfix path)
+#   8. env-separation    — dev/staging config must not reference production
+#                          Firebase, DB name, keys, or data dumps
 #
 # Deploy engineering (deploy-do.yml / deploy-staging.yml / release.yml /
 # security.yml / ops-shell.yml) is untouched — it was already self-contained.
@@ -249,6 +251,17 @@ jobs:
 
       - name: Scan for secrets
         run: gitleaks detect --source . --config .gitleaks.toml --redact --no-banner
+
+  env-separation:
+    name: Environment separation audit
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Audit dev/staging config for production identifiers
+        run: python3 scripts/audit_environment_separation.py
 
   # L1 enforcement — the integration branch is PR-only.
   #

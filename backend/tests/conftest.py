@@ -23,6 +23,7 @@ os.environ["JWT_SECRET"] = "test_jwt_secret_key_for_unit_tests_only"
 # async driver. A plain "sqlite://" URL makes SQLAlchemy raise
 # InvalidRequestError("The asyncio extension requires an async driver") at import
 # time, which cascades into every test that imports app.api.v1.session.
+
 #
 # The row-level-security tests need a REAL PostgreSQL - SQLite has no row-level
 # security at all, so they would prove nothing. Set INTELLIATTEND_TEST_POSTGRES=1
@@ -50,7 +51,7 @@ if os.environ.get("INTELLIATTEND_TEST_POSTGRES") == "1":
         asyncio.set_event_loop_policy(asyncio.WindowsSelectorEventLoopPolicy())
 else:
     os.environ["DATABASE_URL"] = "sqlite+aiosqlite:///:memory:"
-os.environ["FIREBASE_PROJECT_ID"] = "intelliattend-a2564"
+os.environ["FIREBASE_PROJECT_ID"] = "test-firebase-project"
 # Set a dummy path for credentials to avoid some libraries complaining,
 # but we will mock the actual client calls.
 os.environ["GOOGLE_APPLICATION_CREDENTIALS"] = "/tmp/fake-creds.json"

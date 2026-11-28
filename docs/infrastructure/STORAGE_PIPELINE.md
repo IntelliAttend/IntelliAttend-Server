@@ -350,9 +350,9 @@ Add to `.env`:
 
 ```bash
 # ── R2 Cloud Object Storage ─────────────────────────────────
-R2_ACCOUNT_ID=fc8a21dba62ac64063637a1bb41ad974
-R2_ACCESS_KEY_ID=b880bcec302e040194afd7fd50fd226c
-R2_SECRET_ACCESS_KEY=886de4bc8f642a636c18b4544cac5b307a70e7eef0fabe7e693797d1ad74ee4c
+R2_ACCOUNT_ID=<REDACTED - stored in GitHub secret>
+R2_ACCESS_KEY_ID=<REDACTED - stored in GitHub secret>
+R2_SECRET_ACCESS_KEY=<REDACTED - stored in GitHub secret>
 R2_BUCKET_NAME=intelliattend-assets
 
 # ── ClamAV (in-memory malware scan) ────────────────────────

@@ -29,7 +29,6 @@ $Root       = Split-Path -Parent $PSScriptRoot
 $EnvFile    = Join-Path $Root 'backend\.env.staging'
 $ExampleFile= Join-Path $Root 'backend\.env.staging.example'
 $ComposeFile= Join-Path $Root 'docker-compose.staging.yml'
-$DumpFile   = Join-Path $Root 'backup\intelliattend_school.dump'
 
 function New-HexSecret {
     param([int]$Bytes = 32)
@@ -43,7 +42,7 @@ function New-HexSecret {
 }
 
 # ── Preflight ───────────────────────────────────────────────
-foreach ($f in @($ComposeFile, $ExampleFile, $DumpFile)) {
+foreach ($f in @($ComposeFile, $ExampleFile)) {
     if (-not (Test-Path -LiteralPath $f)) { throw "Missing required file: $f" }
 }
 if ((Test-Path -LiteralPath $EnvFile) -and -not $Force) {

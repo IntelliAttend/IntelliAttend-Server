@@ -25,7 +25,17 @@ Long-lived branches: `school-dev` (development, local MacBook stack) and `school
 - NEVER push directly to `school-main`. Work goes: `feature/*` → PR → `school-dev` → validate on dev → PR → `school-main`.
 - Production deploy workflows reject non-merge pushes to `school-main` (guard job). Genuine emergencies: add `(#hotfix)` to the commit message — then immediately port the fix back into `school-dev` via PR.
 - Alembic migrations: run against the LOCAL dev DB first; production upgrades are a deliberate manual step (`alembic upgrade head` in the prod container) after the deploy succeeds.
-- The staging workflow (`deploy-staging.yml`) runs on pushes to `school-dev` **and** on manual dispatch; it uses an isolated directory + separate database — never the production `.env`.
+- The staging workflow (`deploy-staging.yml`) auto-runs on pushes to `school-dev` that change `backend/**` or the staging compose file, and also supports manual dispatch. It uses an isolated directory + separate database — never the production `.env`.
+
+## Environment separation (MANDATORY)
+
+Dev, staging, and production must not share **any** of: Firebase project, Firebase admin key, database name/data, API base URL, or secrets source.
+See `docs/architecture/ENVIRONMENT_SEPARATION.md` for the full matrix.
+
+- Never copy a production service account key to a laptop or to staging; each environment has its own Firebase project and key.
+- Never restore a production database dump into local or staging. Both start empty; apply migrations and seed synthetic data only.
+- `FIREBASE_PROJECT_ID` comes only from configuration — no hardcoded production fallbacks in code.
+- Run `python3 scripts/audit_environment_separation.py` before pushing; it also runs in CI.
 
 ---
 

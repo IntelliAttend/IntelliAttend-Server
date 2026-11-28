@@ -104,14 +104,22 @@ jobs:
       - name: Pre-deploy database backup
         run: |
           ssh $SSH_OPTS ${{ env.DO_USER }}@${{ env.DO_HOST }} << 'BACKUP_DB'
-            mkdir -p /opt/intelliattend/backups
-            if command -v pg_dump &> /dev/null; then
+            set -euo pipefail
+            # Store OUTSIDE /opt/intelliattend: the rsync --delete step below
+            # wipes any directory that is not in the repository.
+            BACKUP_DIR=/root/db-backups
+            mkdir -p "$BACKUP_DIR"
+            if command -v pg_dump >/dev/null 2>&1; then
               TIMESTAMP=$(date +%Y%m%d_%H%M%S)
               DATABASE_URL=$(grep -E '^DATABASE_URL=' /opt/intelliattend/backend/.env | sed 's/^DATABASE_URL=//' | tr -d '"' | tr -d "'")
-              PG_URL=$(echo "$DATABASE_URL" | sed 's/+asyncpg//')
+              # The DATABASE_URL uses container-only DNS; pg_dump runs on the host.
+              PG_URL=$(echo "$DATABASE_URL" | sed 's/+asyncpg//' | sed 's/host.docker.internal/localhost/g')
               if [ -n "$PG_URL" ]; then
-                pg_dump --clean --if-exists --no-owner "$PG_URL" | gzip > "/opt/intelliattend/backups/pre_deploy_${TIMESTAMP}.sql.gz"
-                echo "Database backup: backups/pre_deploy_${TIMESTAMP}.sql.gz"
+                BACKUP_FILE="$BACKUP_DIR/pre_deploy_${TIMESTAMP}.sql.gz"
+                pg_dump --clean --if-exists --no-owner "$PG_URL" | gzip > "$BACKUP_FILE"
+                gzip -t "$BACKUP_FILE"
+                chmod 600 "$BACKUP_FILE"
+                echo "Database backup verified: $BACKUP_FILE"
               fi
             fi
           BACKUP_DB
@@ -164,8 +172,8 @@ jobs:
           # Remove directory if it exists, then write file atomically
           ssh $SSH_OPTS ${{ env.DO_USER }}@${{ env.DO_HOST }} "rm -rf /opt/intelliattend/backend/serviceAccountKey.json"
           echo "$SERVICE_ACCOUNT_KEY" | ssh $SSH_OPTS ${{ env.DO_USER }}@${{ env.DO_HOST }} "cat > /opt/intelliattend/backend/serviceAccountKey.json"
-          # Verify it's a file
-          ssh $SSH_OPTS ${{ env.DO_USER }}@${{ env.DO_HOST }} "ls -la /opt/intelliattend/backend/serviceAccountKey.json"
+          # Verify it's a file and restrict access (Firebase admin credential)
+          ssh $SSH_OPTS ${{ env.DO_USER }}@${{ env.DO_HOST }} "chown 1000:1000 /opt/intelliattend/backend/serviceAccountKey.json && chmod 600 /opt/intelliattend/backend/serviceAccountKey.json && ls -la /opt/intelliattend/backend/serviceAccountKey.json"
 
       - name: Write environment variables
         run: |
@@ -182,7 +190,7 @@ jobs:
           JWT_REFRESH_EXPIRES_IN=604800
           RESET_TOKEN_SECRET=${{ secrets.RESET_TOKEN_SECRET }}
           QR_SECRET_KEY=${{ secrets.QR_SECRET_KEY }}
-          FIREBASE_PROJECT_ID=intelliattend-a2564
+          FIREBASE_PROJECT_ID=intelliattend-3745-prod
           GOOGLE_APPLICATION_CREDENTIALS=/app/serviceAccountKey.json
           DEPLOY_KEY=${{ secrets.DEPLOY_KEY }}
           SERVER_PUBLIC_URL=https://api.intelliattend.app
@@ -246,14 +254,6 @@ jobs:
             echo "Container healthy and serving traffic"
           DEPLOYAPI
 
-      - name: Ensure admin Firebase user exists with correct password
-        run: |
-          ssh $SSH_OPTS ${{ env.DO_USER }}@${{ env.DO_HOST }} << 'ENSUREADMIN'
-            cd /opt/intelliattend/backend
-            # Run ensure_admin.py inside the container to sync Firebase Auth user
-            docker exec intelliattend-api-prod python scripts/ensure_admin.py 2>&1 || echo "ensure_admin failed (non-fatal)"
-          ENSUREADMIN
-
       - name: Verify deployment
         run: |
           ssh $SSH_OPTS ${{ env.DO_USER }}@${{ env.DO_HOST }} << 'VERIFY'
@@ -305,9 +305,8 @@ jobs:
             # Remove rollback images older than 7 days
             docker image prune --force --filter "until=168h" --filter "reference=intelliattend-api:rollback-*" 2>/dev/null || true
 
-            # Remove database backups older than 7 days
-            cd /opt/intelliattend/backups 2>/dev/null && \
-              find . -name "pre_deploy_*.sql.gz" -mtime +7 -delete 2>/dev/null || true
+            # Remove database backups older than 7 days (stored outside the deploy tree)
+            find /root/db-backups -maxdepth 1 -name "pre_deploy_*.sql.gz" -mtime +7 -delete 2>/dev/null || true
 
             echo "Old backups cleaned"
           CLEANUP

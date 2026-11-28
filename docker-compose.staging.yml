@@ -2,8 +2,8 @@
 #
 # Purpose: run the same architecture as the production droplet on a
 # developer machine (same images, same healthchecks, same limits, same
-# logging policy) with an isolated database cloned from the production
-# snapshot at backup/intelliattend_school.dump.
+# logging policy) with an isolated database that starts EMPTY. No production
+# data or credentials are ever copied into staging.
 #
 # Usage (always pass the env file — it provides ${...} interpolation):
 #   scripts/staging-setup.ps1                       # one-time: writes backend/.env.staging
@@ -51,9 +51,9 @@ services:
       - "${STAGING_DB_PORT:-5433}:5432"
     volumes:
       - intelliattend_pgstaging:/var/lib/postgresql/data
-      # First boot (empty volume) auto-restores the production snapshot —
-      # same mechanism backup/init-db.sh documents for the droplet.
-      - ./backup/intelliattend_school.dump:/docker-entrypoint-initdb.d/01-restore.dump:ro
+      # First boot starts EMPTY — no production data is ever copied here.
+      # Apply migrations with scripts/staging-migrate.ps1 and seed only
+      # synthetic data. Real data stays in the production database.
       - ./scripts/staging-init-restore.sh:/docker-entrypoint-initdb.d/01-restore.sh:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
@@ -72,8 +72,8 @@ services:
     deploy:
       resources:
         limits:
-          cpus: '1'
-          memory: 1G
+          cpus: '0.5'
+          memory: 512M
 
   redis-staging:
     image: redis:7-alpine
@@ -105,8 +105,8 @@ services:
     deploy:
       resources:
         limits:
-          cpus: '1'
-          memory: 512M
+          cpus: '0.5'
+          memory: 256M
 
   api-staging:
     build:
@@ -154,8 +154,8 @@ services:
     deploy:
       resources:
         limits:
-          cpus: '2'
-          memory: 1G
+          cpus: '0.5'
+          memory: 768M
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:8000/api/v1/health"]
       interval: 30s

@@ -1,7 +1,12 @@
 # IntelliAttend Production Deployment Inconsistency Report
 
+> **Status update (2026-11-24):** This is a historical incident report from 2026-07-17.
+> It is **no longer accurate**. `DO_HOST` and `DO_SSH_KEY` are configured, and production
+> runs PostgreSQL-backed code on the droplet (`68.183.83.100`), not the Firestore version
+> described below. Keep this file only as incident history; do not use it as current state.
+
 **Date**: 2026-07-17  
-**Status**: ROOT CAUSE IDENTIFIED
+**Status**: RESOLVED (historical — see note above)
 
 ---
 

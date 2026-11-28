@@ -147,7 +147,7 @@ FastAPI + PostgreSQL backend for **K-12 school attendance** with SmartBoard live
 | `DATABASE_URL` | PostgreSQL connection string | `postgresql+asyncpg://...` |
 | `JWT_SECRET` | JWT signing secret (min 32 chars) | — |
 | `REDIS_URL` | Redis server URL | `redis://localhost:6379` |
-| `FIREBASE_PROJECT_ID` | Firebase project ID | `intelliattend-a2564` |
+| `FIREBASE_PROJECT_ID` | Firebase project ID | set per environment; production: `intelliattend-3745-prod` |
 | `GOOGLE_APPLICATION_CREDENTIALS` | Path to service account JSON | `serviceAccountKey.json` |
 | `MAILTRAP_API_TOKEN` | Email delivery (OTP, notifications) | — |
 
