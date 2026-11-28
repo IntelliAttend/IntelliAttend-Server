@@ -164,6 +164,12 @@ Done on this branch:
   2026-27 I-Sem with `source='convention'`. All "now"/"today" call sites go through
   `app/core/time.py` — tenant timezone, then `settings.TIMEZONE`. Gate:
   `scripts/validate_time_model.py`.
+  **Correction (2026-11-25):** the schema landed but runtime consumers largely did not —
+  `academic_terms` / `calendar_days` / `period_grids` were read by migrations and validators
+  only. The execution kernel now lives in `app/core/timekernel/` (tenant clock, term,
+  calendar, pattern and session-window resolvers); period alerts, session freshness/expiry,
+  session IDs and attendance exports consume it. Remaining work is in `TODO.md` under
+  "Time & Calendar kernel".
 
 Still open, in order:
 
@@ -240,7 +246,8 @@ cd backend && ../.venv/bin/python -m pytest tests/tenancy -q                # ch
 
 - Local DB: `intelliattend_dev` (`intelliattend_owner` / `intelliattend_owner_dev`).
 - Snapshots: `~/Dev/IntelliAttend-local-db/*.dump`.
-- Alembic: always local first; single head (`0048_academic_terms_calendar`).
+- Alembic: always local first; single head (`0053_institution_clients` — `0048` is the
+  Phase-1 time migration, not the head).
 - New tenant table? It must carry `institution_id` from day one; then stamp it
   at the creation site (`stamp_if_context` for request paths, explicit tenant
   for device paths). New route? It is `TENANT` by default — confirm in the manifest.

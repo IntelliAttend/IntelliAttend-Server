@@ -12,9 +12,11 @@ from sqlalchemy import select
 from app.core.database import get_session_factory
 from app.core.redis import tenant_key
 from app.core.tenancy.repository import scope_select
+from app.core.timekernel import CalendarResolver, Clock
 from app.models.attendance_session import AttendanceSession
 from app.models.enrollment import TimetableOverride, TimetableSlot
 from app.models.faculty_period_alert import FacultyPeriodAlert
+from app.models.institution import Institution
 from app.models.user import User
 from app.services.system.broadcast_helper import build_notification_payload
 from app.services.system.websocket_manager import manager
@@ -74,6 +76,32 @@ class PeriodAlertService:
         return [(str(r[0]), r[1] or "Asia/Kolkata") for r in rows]
 
     @staticmethod
+    async def _tenant_clocks() -> list[tuple[str, Clock]]:
+        """One clock per active tenant, from its IANA timezone.
+
+        Kept alongside the tenant-context scan so background callers and tests
+        can inject a fixed clock without weakening tenant scoping.
+        """
+        factory = get_session_factory()
+        async with factory() as session:
+            rows = (
+                await session.execute(
+                    select(Institution.id, Institution.timezone).where(
+                        Institution.status == "active"
+                    )
+                )
+            ).all()
+        clocks: list[tuple[str, Clock]] = []
+        for institution_id, timezone_name in rows:
+            try:
+                clocks.append((str(institution_id), Clock(timezone_name or "Asia/Kolkata")))
+            except ValueError as exc:
+                logger.warning(
+                    "[FacultyPeriodAlert] skipping tenant %s: %s", institution_id, exc
+                )
+        return clocks
+
+    @staticmethod
     async def _scan_all_tenants(scan) -> None:
         """Run a scan once per campus, in that campus's own time.
 
@@ -103,20 +131,57 @@ class PeriodAlertService:
                 clear_tenant_context()
 
     @staticmethod
-    async def _scan_upcoming_periods(institution_id: str) -> None:
+    async def _scan_upcoming_periods(
+        institution_id: str | None = None, clock: Clock | None = None
+    ) -> None:
+        if institution_id is None:
+            from app.core.tenancy.context import (
+                TenantContext,
+                clear_tenant_context,
+                set_tenant_context,
+            )
+
+            for tenant_id, tenant_clock in await PeriodAlertService._tenant_clocks():
+                set_tenant_context(
+                    TenantContext(
+                        tenant_id=tenant_id, timezone=tenant_clock.timezone_name
+                    )
+                )
+                try:
+                    await PeriodAlertService._scan_upcoming_periods(tenant_id, tenant_clock)
+                finally:
+                    clear_tenant_context()
+            return
+
         from app.core import time as time_mod
 
-        today = time_mod.today()
-        day_of_week = today.weekday()
-        now_time = time_mod.now().time().replace(microsecond=0)
-
-        if day_of_week >= 5:
-            return
+        if clock is None:
+            today = time_mod.today()
+            now_time = time_mod.now().time().replace(microsecond=0)
+        else:
+            today = clock.today()
+            now_time = clock.now_local().time().replace(microsecond=0)
+        now_minutes = now_time.hour * 60 + now_time.minute
 
         factory = get_session_factory()
         async with factory() as session:
+            # Server-resolved day state: weekly off, holiday, exam and
+            # follows_day substitution all come from the calendar engine.
+            eff_day = await CalendarResolver(session).effective_day(institution_id, today)
+            if not eff_day.is_teaching_day:
+                return
+            if (
+                eff_day.teaching_window_start is not None
+                and now_minutes < eff_day.teaching_window_start
+            ):
+                return
+            if (
+                eff_day.teaching_window_end is not None
+                and now_minutes > eff_day.teaching_window_end
+            ):
+                return
             stmt = scope_select(select(TimetableSlot), TimetableSlot).where(
-                TimetableSlot.day_of_week == day_of_week,
+                TimetableSlot.day_of_week == eff_day.timetable_weekday,
                 TimetableSlot.institution_id == institution_id,
             )
             result = await session.execute(stmt)
@@ -153,9 +218,6 @@ class PeriodAlertService:
                     if already_sent:
                         continue
 
-                institution_id = await PeriodAlertService._get_faculty_institution_id(
-                    effective_faculty
-                )
 
                 if window == 3:
                     await PeriodAlertService._send_reminder(
@@ -170,20 +232,59 @@ class PeriodAlertService:
                     await redis_client.set(dedup_key, "1", ex=DEDUP_TTL_SECONDS)
 
     @staticmethod
-    async def _scan_late_starting_periods(institution_id: str) -> None:
+    async def _scan_late_starting_periods(
+        institution_id: str | None = None, clock: Clock | None = None
+    ) -> None:
+        if institution_id is None:
+            from app.core.tenancy.context import (
+                TenantContext,
+                clear_tenant_context,
+                set_tenant_context,
+            )
+
+            for tenant_id, tenant_clock in await PeriodAlertService._tenant_clocks():
+                set_tenant_context(
+                    TenantContext(
+                        tenant_id=tenant_id, timezone=tenant_clock.timezone_name
+                    )
+                )
+                try:
+                    await PeriodAlertService._scan_late_starting_periods(
+                        tenant_id, tenant_clock
+                    )
+                finally:
+                    clear_tenant_context()
+            return
+
         from app.core import time as time_mod
 
-        today = time_mod.today()
-        day_of_week = today.weekday()
-        now_time = time_mod.now().time().replace(microsecond=0)
-
-        if day_of_week >= 5:
-            return
+        if clock is None:
+            today = time_mod.today()
+            now_time = time_mod.now().time().replace(microsecond=0)
+        else:
+            today = clock.today()
+            now_time = clock.now_local().time().replace(microsecond=0)
+        now_minutes = now_time.hour * 60 + now_time.minute
 
         factory = get_session_factory()
         async with factory() as session:
+            # Server-resolved day state: weekly off, holiday, exam and
+            # follows_day substitution all come from the calendar engine.
+            eff_day = await CalendarResolver(session).effective_day(institution_id, today)
+            if not eff_day.is_teaching_day:
+                return
+            if (
+                eff_day.teaching_window_start is not None
+                and now_minutes < eff_day.teaching_window_start
+            ):
+                return
+            if (
+                eff_day.teaching_window_end is not None
+                and now_minutes > eff_day.teaching_window_end
+            ):
+                return
             stmt = scope_select(select(TimetableSlot), TimetableSlot).where(
-                TimetableSlot.day_of_week == day_of_week,
+                TimetableSlot.day_of_week == eff_day.timetable_weekday,
                 TimetableSlot.institution_id == institution_id,
             )
             result = await session.execute(stmt)
@@ -226,9 +327,6 @@ class PeriodAlertService:
                     if already_sent:
                         continue
 
-                institution_id = await PeriodAlertService._get_faculty_institution_id(
-                    effective_faculty
-                )
                 await PeriodAlertService._send_late_start_alert(
                     slot, institution_id, effective_faculty
                 )
@@ -243,9 +341,6 @@ class PeriodAlertService:
                     if already_sent:
                         continue
 
-                institution_id = await PeriodAlertService._get_faculty_institution_id(
-                    effective_faculty
-                )
 
                 # Send escalation to the faculty
                 await PeriodAlertService._send_overdue_start_alert(

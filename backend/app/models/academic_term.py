@@ -41,6 +41,9 @@ class AcademicTerm(Base):
     name: Mapped[str] = mapped_column(String(80), nullable=False)
     academic_year: Mapped[str] = mapped_column(String(9), nullable=False)
     semester: Mapped[str] = mapped_column(String(20), nullable=False)
+    term_scheme: Mapped[str] = mapped_column(
+        String(20), nullable=False, default="semester", server_default="semester"
+    )
     term_no: Mapped[int | None] = mapped_column(Integer, nullable=True)
     starts_on: Mapped[date | None] = mapped_column(Date, nullable=True)
     ends_on: Mapped[date | None] = mapped_column(Date, nullable=True)
@@ -86,6 +89,9 @@ class AcademicTerm(Base):
         ).ddl_if(dialect="sqlite"),
         CheckConstraint("trim(semester) <> ''", name="ck_academic_terms_semester"),
         CheckConstraint(
+            "term_scheme IN ('annual', 'semester')", name="ck_academic_terms_term_scheme"
+        ),
+        CheckConstraint(
             "starts_on IS NULL OR ends_on IS NULL OR starts_on < ends_on",
             name="ck_academic_terms_bounds",
         ),
@@ -99,5 +105,9 @@ class AcademicTerm(Base):
             "institution_id",
             unique=True,
             postgresql_where=text("is_current"),
+            # SQLite ignores postgresql_where and would otherwise create a
+            # plain UNIQUE(institution_id), forbidding a second term on a
+            # fresh test DB. Keep the partial semantics on both dialects.
+            sqlite_where=text("is_current"),
         ),
     )

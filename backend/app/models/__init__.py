@@ -1,10 +1,12 @@
 from app.models.academic_term import AcademicTerm
 from app.models.admission import Admission
+from app.models.admission_batch import AdmissionBatch
 from app.models.attendance_session import (
     AttendanceRecord,
     AttendanceSession,
     AttendanceSummary,
 )
+from app.models.authority_document import AuthorityDocument
 from app.models.base import Base
 from app.models.board_config import BoardConfig
 from app.models.board_drift_log import BoardDriftLog
@@ -37,6 +39,7 @@ from app.models.exam import (
     GradeBand,
     GradeScale,
 )
+from app.models.exam_series import ExamSeries
 from app.models.exit import ExitClearance, ExitDocument, ExitRequest
 from app.models.faculty_allocation import FacultyAllocation
 from app.models.faculty_period_alert import FacultyPeriodAlert
@@ -171,6 +174,9 @@ __all__ = [
     "WorkflowInstance",
     "WorkflowTransition",
     "AcademicTerm",
+    "AdmissionBatch",
+    "AuthorityDocument",
+    "ExamSeries",
     "CalendarDay",
     "Institution",
     "InstitutionClient",
