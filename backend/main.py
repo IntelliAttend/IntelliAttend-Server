@@ -493,12 +493,15 @@ from app.modules.hod.router import router as hod_router
 from app.modules.id_cards.public_router import router as id_cards_public_router
 from app.modules.id_cards.router import router as id_cards_router
 from app.modules.idcard_platform.router import router as idcard_platform_router
+from app.modules.idcard_access import platform_router as idcard_access_platform_router
+from app.modules.idcard_access import tenant_router as idcard_access_tenant_router
 from app.modules.leaves.admin_router import router as v2_admin_leaves_router
 from app.modules.leaves.faculty_router import router as faculty_leaves_router
 from app.modules.leaves.student_router import router as student_leaves_router
 from app.modules.me.router import router as me_router
 from app.modules.media_push.router import router as v2_media_push_router
 from app.modules.platform.router import router as platform_router
+from app.modules.support_router import router as support_router
 from app.modules.principal.router import router as principal_router
 from app.modules.reports.router import router as v2_reports_router
 from app.modules.resources.router import router as resource_router
@@ -817,6 +820,7 @@ app.include_router(hod_router, prefix="/api", tags=["HOD"], dependencies=_G_CORE
 
 # Identity cards + physical RFID credentials (ordered-to-issued lifecycle).
 app.include_router(id_cards_router, dependencies=_G_CARDS)
+app.include_router(idcard_access_tenant_router, dependencies=_G_CARDS)
 # Public QR verification: token-authenticated, no user session or tenant gate.
 app.include_router(id_cards_public_router)
 app.include_router(rfid_router, dependencies=_G_RFID)
@@ -844,8 +848,10 @@ app.include_router(v2_allocation_router, prefix="/api", tags=["V2 Admin: Allocat
 
 # Platform (super-admin ops) — /api/v1/platform/* (class: PLATFORM, audited)
 app.include_router(platform_router, tags=["Platform"])
+app.include_router(support_router, tags=["Support Sessions"])
 # ID Card platform governance: no tenant module gate, no tenant data access.
 app.include_router(idcard_platform_router)
+app.include_router(idcard_access_platform_router)
 
 # Me (tenant projections) — /api/v1/me/* (class: TENANT)
 app.include_router(me_router, tags=["Me"])

@@ -48,6 +48,8 @@ from app.models.notification_preference import NotificationPreference
 from app.models.period_grid import Period, PeriodGrid, TimePattern
 from app.models.platform_admin import PlatformAdmin
 from app.models.platform_audit import PlatformAuditEvent
+from app.models.support_session import PlatformSupportSession
+from app.models.idcard_user_access import IdcardInstitutionAdmin, IdcardUserCapability
 from app.models.resource import Resource
 from app.models.rfid import (
     RfidAccessPolicy,
@@ -84,6 +86,9 @@ __all__ = [
     "InstitutionModule",
     "PlatformAdmin",
     "PlatformAuditEvent",
+    "PlatformSupportSession",
+    "IdcardInstitutionAdmin",
+    "IdcardUserCapability",
     "IdCardTemplate",
     "IdCardOrder",
     "IdCardDomain",

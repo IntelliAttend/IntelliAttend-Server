@@ -74,6 +74,7 @@ class IdcardConfigurationAudit(Base):
     action: Mapped[str] = mapped_column(String(60), nullable=False, index=True)
     target_type: Mapped[str] = mapped_column(String(40), nullable=False)
     target_id: Mapped[str | None] = mapped_column(String(60), nullable=True)
+    reason: Mapped[str | None] = mapped_column(String(200), nullable=True)
     detail: Mapped[dict[str, Any]] = mapped_column(
         JSONB, nullable=False, default=dict, server_default=text("'{}'")
     )

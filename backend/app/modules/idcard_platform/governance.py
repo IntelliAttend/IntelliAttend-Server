@@ -46,7 +46,7 @@ async def list_features(session: AsyncSession) -> list[dict[str, Any]]:
 
 @platform_level
 async def set_platform_feature(
-    session: AsyncSession, *, ctx: AuthContext, feature_code: str, enabled: bool
+    session: AsyncSession, *, ctx: AuthContext, feature_code: str, enabled: bool, reason: str = ""
 ) -> dict[str, Any]:
     row = (
         await session.execute(
@@ -63,7 +63,7 @@ async def set_platform_feature(
         action="ID_CARD_FEATURE_PLATFORM_SET",
         target_type="idcard_feature",
         target_id=feature_code,
-        detail={"enabled": enabled},
+        detail={"enabled": enabled, "reason": reason},
     )
     await session.flush()
     return {"code": feature_code, "enabled": row.enabled}
@@ -103,6 +103,7 @@ async def set_institution_feature(
     institution_id: str,
     feature_code: str,
     enabled: bool,
+    reason: str = "",
 ) -> dict[str, Any]:
     feature = (
         await session.execute(
@@ -139,7 +140,7 @@ async def set_institution_feature(
         action="ID_CARD_FEATURE_INSTITUTION_SET",
         target_type="institution_feature",
         target_id=f"{institution_id}:{feature_code}",
-        detail={"enabled": enabled},
+        detail={"enabled": enabled, "reason": reason},
     )
     await session.flush()
     return {"institution_id": institution_id, "code": feature_code, "enabled": row.enabled}
@@ -212,7 +213,7 @@ async def create_qr_config(
     session.add(row)
     await audit_service.record_audit(
         session, ctx=ctx, action="ID_CARD_QR_CONFIG_CREATED",
-        target_type="idcard_qr_configuration", target_id=row.id, detail={"version": row.version},
+        target_type="idcard_qr_configuration", target_id=row.id, detail={"version": row.version, "reason": getattr(payload, "reason", reason) if "payload" in locals() else reason},
     )
     await session.flush()
     return _qr_view(row)
@@ -220,7 +221,7 @@ async def create_qr_config(
 
 @platform_level
 async def publish_qr_config(
-    session: AsyncSession, *, ctx: AuthContext, config_id: str
+    session: AsyncSession, *, ctx: AuthContext, config_id: str, reason: str = ""
 ) -> dict[str, Any]:
     row = await session.get(IdcardQrConfiguration, config_id)
     if row is None or row.status != "DRAFT":
@@ -231,7 +232,7 @@ async def publish_qr_config(
     row.updated_at = datetime.now(UTC)
     await audit_service.record_audit(
         session, ctx=ctx, action="ID_CARD_QR_CONFIG_PUBLISHED",
-        target_type="idcard_qr_configuration", target_id=row.id, detail={"version": row.version},
+        target_type="idcard_qr_configuration", target_id=row.id, detail={"version": row.version, "reason": getattr(payload, "reason", reason) if "payload" in locals() else reason},
     )
     await session.flush()
     return _qr_view(row)
@@ -239,7 +240,7 @@ async def publish_qr_config(
 
 @platform_level
 async def archive_qr_config(
-    session: AsyncSession, *, ctx: AuthContext, config_id: str
+    session: AsyncSession, *, ctx: AuthContext, config_id: str, reason: str = ""
 ) -> dict[str, Any]:
     row = await session.get(IdcardQrConfiguration, config_id)
     if row is None or row.status == "ARCHIVED":
@@ -330,7 +331,7 @@ async def create_preset(
 
 @platform_level
 async def publish_preset(
-    session: AsyncSession, *, ctx: AuthContext, preset_id: str
+    session: AsyncSession, *, ctx: AuthContext, preset_id: str, reason: str = ""
 ) -> dict[str, Any]:
     row = await session.get(IdcardWorkflowPreset, preset_id)
     if row is None or row.status != "DRAFT":
@@ -341,7 +342,7 @@ async def publish_preset(
     row.updated_at = datetime.now(UTC)
     await audit_service.record_audit(
         session, ctx=ctx, action="ID_CARD_WORKFLOW_PRESET_PUBLISHED",
-        target_type="idcard_workflow_preset", target_id=row.id, detail={"version": row.version},
+        target_type="idcard_workflow_preset", target_id=row.id, detail={"version": row.version, "reason": getattr(payload, "reason", reason) if "payload" in locals() else reason},
     )
     await session.flush()
     return _preset_view(row)
@@ -349,7 +350,7 @@ async def publish_preset(
 
 @platform_level
 async def archive_preset(
-    session: AsyncSession, *, ctx: AuthContext, preset_id: str
+    session: AsyncSession, *, ctx: AuthContext, preset_id: str, reason: str = ""
 ) -> dict[str, Any]:
     row = await session.get(IdcardWorkflowPreset, preset_id)
     if row is None or row.status == "ARCHIVED":

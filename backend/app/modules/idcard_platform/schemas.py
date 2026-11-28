@@ -21,6 +21,7 @@ class BlueprintCreate(BaseModel):
     palette: dict[str, Any] = Field(default_factory=dict)
     field_layout: list[Any] = Field(default_factory=list)
     animation_preset: str | None = Field(default=None, max_length=50)
+    reason: str = Field(default="", max_length=200)
 
 
 class BlueprintOut(BaseModel):
@@ -69,10 +70,12 @@ class SelectTemplateInput(BaseModel):
 
 class FeatureUpdate(BaseModel):
     enabled: bool
+    reason: str = Field(default="", max_length=200)
 
 
 class InstitutionFeatureUpdate(BaseModel):
     enabled: bool
+    reason: str = Field(default="", max_length=200)
 
 
 class QrConfigCreate(BaseModel):
@@ -81,6 +84,7 @@ class QrConfigCreate(BaseModel):
     payload_type: str = Field(default="SIGNED_TOKEN", pattern=r"^SIGNED_TOKEN$")
     exposed_fields: list[str] = Field(default_factory=lambda: ["institution_name", "status"])
     verification_url: str | None = Field(default=None, max_length=500)
+    reason: str = Field(default="", max_length=200)
 
 
 class WorkflowPresetCreate(BaseModel):
@@ -90,6 +94,7 @@ class WorkflowPresetCreate(BaseModel):
     approval_required: bool = True
     generate_before_issue: bool = True
     allowed_transitions: list[str] = Field(default_factory=list)
+    reason: str = Field(default="", max_length=200)
 
 
 class InstitutionTemplateOut(BaseModel):
@@ -105,6 +110,10 @@ class InstitutionTemplateOut(BaseModel):
 
 class GrantAdminRequest(BaseModel):
     platform_admin_id: str = Field(min_length=1, max_length=40)
+
+
+class BootstrapRequest(BaseModel):
+    reason: str = Field(min_length=3, max_length=200)
 
 
 class AdminRoleOut(BaseModel):

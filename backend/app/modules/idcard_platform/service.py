@@ -65,6 +65,56 @@ async def require_idcard_platform_admin(
 
 
 @platform_level
+async def bootstrap_platform_admin(
+    session: AsyncSession, *, ctx: AuthContext, reason: str
+) -> dict[str, Any]:
+    """Explicit one-time grant for a Super Admin created after migration 0060.
+
+    Guarded only by Super Admin identity (not the dedicated role), so it breaks
+    the /admins deadlock without silently granting authority on every request.
+    Idempotent and audited.
+    """
+    require_super_admin(ctx)
+    role = await active_role(session, ctx.user_id)
+    if role is not None:
+        return {"platform_admin_id": ctx.user_id, "scope": SCOPE, "status": role.status, "already_granted": True}
+    from sqlalchemy import select
+    role = (
+        await session.execute(
+            select(IdcardPlatformAdminRole).where(
+                IdcardPlatformAdminRole.platform_admin_id == ctx.user_id,
+                IdcardPlatformAdminRole.scope == SCOPE,
+            )
+        )
+    ).scalar_one_or_none()
+    if role is not None:
+        role.status = "ACTIVE"
+        role.updated_at = datetime.now(UTC)
+        await session.commit()
+        return {"platform_admin_id": ctx.user_id, "scope": SCOPE, "status": "ACTIVE", "already_granted": True}
+    role = IdcardPlatformAdminRole(
+        id=f"ipar_{uuid.uuid4().hex[:24]}",
+        platform_admin_id=ctx.user_id,
+        scope=SCOPE,
+        status="ACTIVE",
+        granted_by="bootstrap:super_admin",
+        created_at=datetime.now(UTC),
+        updated_at=datetime.now(UTC),
+    )
+    session.add(role)
+    await record_audit(
+        session,
+        ctx=ctx,
+        action="ID_CARD_PLATFORM_ADMIN_GRANTED",
+        target_type="platform_admin",
+        target_id=ctx.user_id,
+        detail={"scope": SCOPE, "bootstrap": True, "reason": reason},
+    )
+    await session.commit()
+    return {"platform_admin_id": ctx.user_id, "scope": SCOPE, "status": "ACTIVE", "already_granted": False}
+
+
+@platform_level
 async def record_audit(
     session: AsyncSession,
     *,
@@ -73,7 +123,9 @@ async def record_audit(
     target_type: str,
     target_id: str | None = None,
     detail: dict[str, Any] | None = None,
+    reason: str | None = None,
 ) -> IdcardConfigurationAudit:
+    payload = detail or {}
     row = IdcardConfigurationAudit(
         id=f"ica_{uuid.uuid4().hex[:24]}",
         actor_id=ctx.user_id,
@@ -81,7 +133,8 @@ async def record_audit(
         action=action,
         target_type=target_type,
         target_id=target_id,
-        detail=detail or {},
+        reason=reason or payload.get("reason"),
+        detail=payload,
         created_at=datetime.now(UTC),
     )
     session.add(row)
@@ -265,6 +318,7 @@ async def list_audit(session: AsyncSession, limit: int = 50) -> list[dict[str, A
             "action": row.action,
             "target_type": row.target_type,
             "target_id": row.target_id,
+            "reason": row.reason,
             "detail": row.detail or {},
             "created_at": row.created_at,
         }

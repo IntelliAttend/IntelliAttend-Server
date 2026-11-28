@@ -55,7 +55,7 @@ async def test_create_institution_seeds_plan_modules_and_audits():
     async with factory() as session:
         created = await service.create_institution(
             session, name="Garden School", slug="garden", timezone="Asia/Kolkata",
-            plan="campus_core", actor_id="ops1", actor_email="ops@x.com",
+            plan="campus_core", reason="test onboarding", actor_id="ops1", actor_email="ops@x.com",
         )
         assert created["id"] == "garden"
         inst = await session.get(Institution, "garden")
@@ -71,19 +71,19 @@ async def test_activate_rejects_missing_dependency():
     async with factory() as session:
         await service.create_institution(
             session, name="Garden School", slug="garden", timezone="Asia/Kolkata",
-            plan="campus_core", actor_id="ops1", actor_email="ops@x.com",
+            plan="campus_core", reason="test onboarding", actor_id="ops1", actor_email="ops@x.com",
         )
         # media_push requires smartboard (and transitively core) — garden has core only.
         with pytest.raises(HTTPException) as exc:
             await service.set_module(
                 session, institution_id="garden", module_code="media_push",
-                enabled=True, plan_code=None, actor_id="ops1", actor_email="ops@x.com",
+                enabled=True, plan_code=None, reason="test activation", actor_id="ops1", actor_email="ops@x.com",
             )
         assert exc.value.status_code == 400
         assert exc.value.detail["error_code"] == "MODULE_DEPENDENCY"
 
 
-async def test_dashboard_returns_god_view_shape():
+async def test_dashboard_returns_platform_only_shape():
     from app.modules.platform import service
 
     _, factory = await _session()
@@ -91,11 +91,13 @@ async def test_dashboard_returns_god_view_shape():
         d = await service.dashboard(session)
     assert set(d) >= {
         "live_tenants", "suspended", "archived", "modules_shipping",
-        "boards_online", "boards_total", "boards_dark",
-        "users_total", "users_by_role", "sessions_today",
         "expiring", "attention", "recent_activity",
     }
-    assert isinstance(d["users_by_role"], dict) and isinstance(d["expiring"], list)
+    # Tenant operational metrics must never reach Super Admin.
+    for forbidden in ("users_total", "users_by_role", "sessions_today",
+                      "boards_online", "boards_total", "boards_dark"):
+        assert forbidden not in d
+    assert isinstance(d["expiring"], list)
 
 
 async def test_capability_toggle_persists_into_matrix():
@@ -105,17 +107,17 @@ async def test_capability_toggle_persists_into_matrix():
     async with factory() as session:
         await service.create_institution(
             session, name="Garden School", slug="garden", timezone="Asia/Kolkata",
-            plan="campus_core", actor_id="ops1", actor_email="ops@x.com",
+            plan="campus_core", reason="test onboarding", actor_id="ops1", actor_email="ops@x.com",
         )
         await service.set_capability(
             session, institution_id="garden", persona="faculty",
-            capability="session.create", allowed=False, actor_id="ops1", actor_email="ops@x.com",
+            capability="session.create", allowed=False, reason="test revoke", actor_id="ops1", actor_email="ops@x.com",
         )
         matrix = await service.get_matrix(session, institution_id="garden")
         assert matrix["matrix"]["faculty"]["session.create"] is False
         await service.set_capability(
             session, institution_id="garden", persona="faculty",
-            capability="session.create", allowed=True, actor_id="ops1", actor_email="ops@x.com",
+            capability="session.create", allowed=True, reason="test grant", actor_id="ops1", actor_email="ops@x.com",
         )
         matrix = await service.get_matrix(session, institution_id="garden")
         assert matrix["matrix"]["faculty"]["session.create"] is True
@@ -129,9 +131,9 @@ async def test_suspend_fills_audit_row():
     async with factory() as session:
         await service.create_institution(
             session, name="Garden School", slug="garden", timezone="Asia/Kolkata",
-            plan="campus_core", actor_id="ops1", actor_email="ops@x.com",
+            plan="campus_core", reason="test onboarding", actor_id="ops1", actor_email="ops@x.com",
         )
-        out = await service.set_status(session, institution_id="garden", status="suspended", actor_id="ops1", actor_email="ops@x.com")
+        out = await service.set_status(session, institution_id="garden", status="suspended", reason="test suspension", actor_id="ops1", actor_email="ops@x.com")
         assert out["status"] == "suspended"
         inst = await session.get(Institution, "garden")
         assert inst.status == "suspended"

@@ -40,54 +40,80 @@ def _resolve_template(rows: list[tuple], modules: frozenset) -> str:
     return DEFAULT_TEMPLATE
 
 
-async def ensure_capability(ctx: AuthContext, capability: Capability) -> None:
-    """Reusable check for dependencies that need a dynamic capability.
-
-    Module ceilings and per-persona overrides are applied on top of the
-    tenant's actual template (stored in institution_modules.config), never a
-    hardcoded template.
+async def resolve_user_capabilities(session, institution_id: str, user_id: str, role: str) -> frozenset:
+    """Resolve one user's effective capabilities from module ceiling, persona
+    overrides and per-user GRANT/DENY overlays. Reads live rows on every call,
+    so revocation takes effect immediately. An explicit DENY always wins.
     """
+    from app.models.idcard_user_access import IdcardUserCapability
+    from app.models.institution_module import InstitutionModule
+    from app.models.role_capability import RoleCapability
+
+    rows = (
+        await session.execute(
+            select(
+                InstitutionModule.module_code,
+                InstitutionModule.enabled,
+                InstitutionModule.expires_at,
+                InstitutionModule.config,
+            ).where(InstitutionModule.institution_id == institution_id)
+        )
+    ).all()
+    modules = effective_modules(
+        [(code, bool(enabled), expires) for code, enabled, expires, _config in rows],
+        now=datetime.now(UTC),
+    )
+    overrides = {
+        row.capability: bool(row.allowed)
+        for row in (
+            await session.execute(
+                select(RoleCapability).where(
+                    RoleCapability.institution_id == institution_id,
+                    RoleCapability.persona == role,
+                )
+            )
+        ).scalars().all()
+    }
+    overlays = {
+        row.capability: row.effect
+        for row in (
+            await session.execute(
+                select(IdcardUserCapability).where(
+                    IdcardUserCapability.institution_id == institution_id,
+                    IdcardUserCapability.user_id == user_id,
+                )
+            )
+        ).scalars().all()
+    }
+    template = _resolve_template(rows, modules)
+    effective = set(resolve_capabilities(
+        template=template, persona=role, modules=modules, overrides=overrides
+    ))
+    for name, effect in overlays.items():
+        try:
+            cap = Capability(name)
+        except ValueError:
+            continue
+        if effect == "DENY":
+            effective.discard(cap)
+        elif effect == "GRANT":
+            effective.add(cap)
+    return frozenset(effective)
+
+
+async def ensure_capability(ctx: AuthContext, capability: Capability) -> None:
+    """Reusable check for dependencies that need a dynamic capability."""
     if not ctx.institution_id:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail={"error_code": "TENANT_MISMATCH"},
         )
 
-    from app.models.institution_module import InstitutionModule
-    from app.models.role_capability import RoleCapability
-
     factory = get_session_factory()
     async with factory() as session:
-        rows = (
-            await session.execute(
-                select(
-                    InstitutionModule.module_code,
-                    InstitutionModule.enabled,
-                    InstitutionModule.expires_at,
-                    InstitutionModule.config,
-                ).where(InstitutionModule.institution_id == ctx.institution_id)
-            )
-        ).all()
-        modules = effective_modules(
-            [(code, bool(enabled), expires) for code, enabled, expires, _config in rows],
-            now=datetime.now(UTC),
+        effective = await resolve_user_capabilities(
+            session, ctx.institution_id, ctx.user_id, ctx.role
         )
-        overrides = {
-            row.capability: bool(row.allowed)
-            for row in (
-                await session.execute(
-                    select(RoleCapability).where(
-                        RoleCapability.institution_id == ctx.institution_id,
-                        RoleCapability.persona == ctx.role,
-                    )
-                )
-            ).scalars().all()
-        }
-
-    template = _resolve_template(rows, modules)
-    effective = resolve_capabilities(
-        template=template, persona=ctx.role, modules=modules, overrides=overrides
-    )
     if capability not in effective:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
@@ -108,4 +134,4 @@ def require_capability(capability: Capability) -> Callable:
     return _guard
 
 
-__all__ = ["ensure_capability", "require_capability"]
+__all__ = ["ensure_capability", "require_capability", "resolve_user_capabilities"]

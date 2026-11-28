@@ -7,7 +7,10 @@ from app.modules.platform.schemas import (
     CloseSupportRequest,
     CreateInstitutionRequest,
     OpenSupportRequest,
+    RevokeClientRequest,
+    RotateClientRequest,
     SetCapabilityRequest,
+    SetClientScopesRequest,
     SetClientRequest,
     SetModuleRequest,
     SetStatusRequest,
@@ -89,7 +92,7 @@ async def create_institution(body: CreateInstitutionRequest, ctx: AuthContext = 
     factory = get_session_factory()
     async with factory() as session:
         return await service.create_institution(
-            session, name=body.name, slug=body.slug, timezone=body.timezone, plan=body.plan,
+            session, name=body.name, slug=body.slug, timezone=body.timezone, plan=body.plan, reason=body.reason,
             actor_id=actor_id, actor_email=actor_email,
         )
 
@@ -102,7 +105,7 @@ async def set_module(institution_id: str, body: SetModuleRequest, ctx: AuthConte
     async with factory() as session:
         return await service.set_module(
             session, institution_id=institution_id, module_code=body.module_code,
-            enabled=body.enabled, plan_code=body.plan_code, with_dependencies=body.with_dependencies,
+            enabled=body.enabled, plan_code=body.plan_code, with_dependencies=body.with_dependencies, reason=body.reason,
             actor_id=actor_id, actor_email=actor_email,
         )
 
@@ -115,7 +118,7 @@ async def update_profile(institution_id: str, body: UpdateProfileRequest, ctx: A
     async with factory() as session:
         return await service.update_profile(
             session, institution_id=institution_id, name=body.name,
-            timezone=body.timezone, actor_id=actor_id, actor_email=actor_email,
+            timezone=body.timezone, reason=body.reason, actor_id=actor_id, actor_email=actor_email,
         )
 
 
@@ -126,7 +129,7 @@ async def set_status(institution_id: str, body: SetStatusRequest, ctx: AuthConte
     factory = get_session_factory()
     async with factory() as session:
         return await service.set_status(
-            session, institution_id=institution_id, status=body.status,
+            session, institution_id=institution_id, status=body.status, reason=body.reason,
             actor_id=actor_id, actor_email=actor_email,
         )
 
@@ -157,7 +160,7 @@ async def close_support(body: CloseSupportRequest, ctx: AuthContext = Depends(au
     actor_id, actor_email = _actor(ctx)
     factory = get_session_factory()
     async with factory() as session:
-        return await service.close_support(session, session_id=body.session_id, actor_id=actor_id, actor_email=actor_email)
+        return await service.close_support(session, session_id=body.session_id, reason=body.reason, actor_id=actor_id, actor_email=actor_email)
 
 
 @router.get("/api/v1/platform/institutions/{institution_id}/clients")
@@ -176,7 +179,53 @@ async def set_client(institution_id: str, body: SetClientRequest, ctx: AuthConte
     async with factory() as session:
         return await service.set_client(
             session, institution_id=institution_id, client_code=body.client_code,
-            enabled=body.enabled, priority=body.priority, actor_id=actor_id, actor_email=actor_email,
+            enabled=body.enabled, priority=body.priority, reason=body.reason, actor_id=actor_id, actor_email=actor_email,
+        )
+
+
+@router.post("/api/v1/platform/institutions/{institution_id}/clients/{client_code}/rotate-secret")
+async def rotate_client_secret(
+    institution_id: str, client_code: str, body: RotateClientRequest,
+    ctx: AuthContext = Depends(authorize()),
+):
+    service.require_super_admin(ctx)
+    actor_id, actor_email = _actor(ctx)
+    factory = get_session_factory()
+    async with factory() as session:
+        return await service.rotate_client_secret(
+            session, institution_id=institution_id, client_code=client_code,
+            reason=body.reason, actor_id=actor_id, actor_email=actor_email,
+        )
+
+
+@router.put("/api/v1/platform/institutions/{institution_id}/clients/{client_code}/scopes")
+async def set_client_scopes(
+    institution_id: str, client_code: str, body: SetClientScopesRequest,
+    ctx: AuthContext = Depends(authorize()),
+):
+    service.require_super_admin(ctx)
+    actor_id, actor_email = _actor(ctx)
+    factory = get_session_factory()
+    async with factory() as session:
+        return await service.set_client_scopes(
+            session, institution_id=institution_id, client_code=client_code,
+            scopes=body.scopes, reason=body.reason,
+            actor_id=actor_id, actor_email=actor_email,
+        )
+
+
+@router.post("/api/v1/platform/institutions/{institution_id}/clients/{client_code}/revoke")
+async def revoke_client(
+    institution_id: str, client_code: str, body: RevokeClientRequest,
+    ctx: AuthContext = Depends(authorize()),
+):
+    service.require_super_admin(ctx)
+    actor_id, actor_email = _actor(ctx)
+    factory = get_session_factory()
+    async with factory() as session:
+        return await service.revoke_client(
+            session, institution_id=institution_id, client_code=client_code,
+            reason=body.reason, actor_id=actor_id, actor_email=actor_email,
         )
 
 
@@ -188,20 +237,22 @@ async def list_functions(institution_id: str, client_code: str, ctx: AuthContext
         return await service.list_functions(session, institution_id=institution_id, client_code=client_code)
 
 
-@router.get("/api/v1/platform/institutions/{institution_id}/users")
-async def institution_users(institution_id: str, limit: int = 100, role: str = "", ctx: AuthContext = Depends(authorize())):
-    service.require_super_admin(ctx)
-    factory = get_session_factory()
-    async with factory() as session:
-        return await service.list_users(session, institution_id=institution_id, limit=limit, role=role)
-
-
 @router.get("/api/v1/platform/support-sessions")
 async def list_support(limit: int = 20, ctx: AuthContext = Depends(authorize())):
     service.require_super_admin(ctx)
     factory = get_session_factory()
     async with factory() as session:
-        return await service.list_support(session, limit=limit)
+        return await service.list_sessions(session, limit=limit)
+
+
+@router.get("/api/v1/platform/support-sessions/{session_id}/diagnostics")
+async def support_diagnostics(session_id: str, ctx: AuthContext = Depends(authorize())):
+    service.require_super_admin(ctx)
+    factory = get_session_factory()
+    async with factory() as session:
+        return await service.support_diagnostics(
+            session, session_id=session_id, actor_id=ctx.user_id
+        )
 
 
 @router.get("/api/v1/platform/institutions/{institution_id}/capabilities")
@@ -220,6 +271,6 @@ async def set_capability(institution_id: str, body: SetCapabilityRequest, ctx: A
     async with factory() as session:
         return await service.set_capability(
             session, institution_id=institution_id, persona=body.persona,
-            capability=body.capability, allowed=body.allowed,
+            capability=body.capability, allowed=body.allowed, reason=body.reason,
             actor_id=actor_id, actor_email=actor_email,
         )

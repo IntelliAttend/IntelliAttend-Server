@@ -19,7 +19,7 @@ from app.core.tenancy.capabilities import (
     persona_matrix,
     template_for_config,
 )
-from app.core.tenancy.capability_guard import require_capability
+from app.core.tenancy.capability_guard import require_capability, resolve_user_capabilities
 from app.models.id_card import IdCardDomain, IdCardOrder
 from app.modules.id_cards import service as config_service
 from app.modules.id_cards.artifact import render_card_png
@@ -588,6 +588,13 @@ async def set_access_capability(
         capability = Capability(payload.capability)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail={"error_code": "UNKNOWN_CAPABILITY"}) from exc
+
+    # An admin may only delegate capabilities they personally possess.
+    possessed = await resolve_user_capabilities(session, institution_id, ctx.user_id, ctx.role)
+    if capability not in possessed:
+        raise HTTPException(
+            status_code=403, detail={"error_code": "CANNOT_DELEGATE_UNHELD_CAPABILITY"}
+        )
 
     row = await session.get(RoleCapability, (institution_id, payload.persona, capability.value))
     if row is None:

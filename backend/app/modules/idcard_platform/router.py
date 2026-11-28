@@ -14,6 +14,7 @@ from app.core.database import get_session
 from app.modules.idcard_platform import governance, service
 from app.modules.idcard_platform.schemas import (
     BlueprintCreate,
+    BootstrapRequest,
     FeatureUpdate,
     GrantAdminRequest,
     InstitutionFeatureUpdate,
@@ -31,6 +32,19 @@ async def _guard(
 ) -> tuple[AuthContext, AsyncSession]:
     await service.require_idcard_platform_admin(session, ctx)
     return ctx, session
+
+
+@router.post("/bootstrap")
+async def bootstrap(
+    payload: BootstrapRequest,
+    ctx: AuthContext = Depends(authorize()),
+    session: AsyncSession = Depends(get_session),
+):
+    """One-time bootstrap of the dedicated ID Card platform authority."""
+    service.require_super_admin(ctx)
+    return await service.bootstrap_platform_admin(
+        session, ctx=ctx, reason=payload.reason
+    )
 
 
 @router.get("/dashboard")
@@ -187,7 +201,8 @@ async def set_feature(
     ctx, session = guard
     try:
         result = await governance.set_platform_feature(
-            session, ctx=ctx, feature_code=feature_code, enabled=payload.enabled
+            session, ctx=ctx, feature_code=feature_code, enabled=payload.enabled,
+            reason=payload.reason,
         )
         await session.commit()
         return result
@@ -216,7 +231,7 @@ async def set_institution_feature(
     try:
         result = await governance.set_institution_feature(
             session, ctx=ctx, institution_id=institution_id,
-            feature_code=feature_code, enabled=payload.enabled,
+            feature_code=feature_code, enabled=payload.enabled, reason=payload.reason,
         )
         await session.commit()
         return result
@@ -250,11 +265,12 @@ async def create_qr_config(
 @router.post("/qr-configs/{config_id}/publish")
 async def publish_qr_config(
     config_id: str,
+    reason: str = "",
     guard: tuple[AuthContext, AsyncSession] = Depends(_guard),
 ):
     ctx, session = guard
     try:
-        result = await governance.publish_qr_config(session, ctx=ctx, config_id=config_id)
+        result = await governance.publish_qr_config(session, ctx=ctx, config_id=config_id, reason=reason)
         await session.commit()
         return result
     except HTTPException:
@@ -265,11 +281,12 @@ async def publish_qr_config(
 @router.post("/qr-configs/{config_id}/archive")
 async def archive_qr_config(
     config_id: str,
+    reason: str = "",
     guard: tuple[AuthContext, AsyncSession] = Depends(_guard),
 ):
     ctx, session = guard
     try:
-        result = await governance.archive_qr_config(session, ctx=ctx, config_id=config_id)
+        result = await governance.archive_qr_config(session, ctx=ctx, config_id=config_id, reason=reason)
         await session.commit()
         return result
     except HTTPException:
@@ -302,11 +319,12 @@ async def create_preset(
 @router.post("/workflow-presets/{preset_id}/publish")
 async def publish_preset(
     preset_id: str,
+    reason: str = "",
     guard: tuple[AuthContext, AsyncSession] = Depends(_guard),
 ):
     ctx, session = guard
     try:
-        result = await governance.publish_preset(session, ctx=ctx, preset_id=preset_id)
+        result = await governance.publish_preset(session, ctx=ctx, preset_id=preset_id, reason=reason)
         await session.commit()
         return result
     except HTTPException:
@@ -317,11 +335,12 @@ async def publish_preset(
 @router.post("/workflow-presets/{preset_id}/archive")
 async def archive_preset(
     preset_id: str,
+    reason: str = "",
     guard: tuple[AuthContext, AsyncSession] = Depends(_guard),
 ):
     ctx, session = guard
     try:
-        result = await governance.archive_preset(session, ctx=ctx, preset_id=preset_id)
+        result = await governance.archive_preset(session, ctx=ctx, preset_id=preset_id, reason=reason)
         await session.commit()
         return result
     except HTTPException:
