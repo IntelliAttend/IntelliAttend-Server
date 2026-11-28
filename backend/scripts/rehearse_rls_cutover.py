@@ -149,11 +149,13 @@ def _subprocess_env(dsn: str) -> dict[str, str]:
     return env
 
 
-def _alembic_upgrade(dsn: str, backend_dir: str) -> tuple[bool, str]:
-    """Run ``alembic upgrade head`` with the rehearsal DSN."""
+def _alembic_upgrade(
+    dsn: str, backend_dir: str, target: str = "head"
+) -> tuple[bool, str]:
+    """Run ``alembic upgrade <target>`` with the rehearsal DSN."""
     env = _subprocess_env(dsn)
     proc = subprocess.run(
-        [sys.executable, "-m", "alembic", "upgrade", "head"],
+        [sys.executable, "-m", "alembic", "upgrade", target],
         cwd=backend_dir,
         env=env,
         capture_output=True,
@@ -259,7 +261,9 @@ def step_preflight(conn, dsn: str) -> Step:
     )
 
 
-def step_migrate(conn, dsn: str, backend_dir: str, skip: bool) -> Step:
+def step_migrate(
+    conn, dsn: str, backend_dir: str, skip: bool, target: str = "head"
+) -> Step:
     """Apply the migration that installs the policy."""
     if skip:
         return Step(
@@ -267,7 +271,7 @@ def step_migrate(conn, dsn: str, backend_dir: str, skip: bool) -> Step:
             passed=True,
             detail="skipped (--skip-migrate)",
         )
-    ok, output = _alembic_upgrade(dsn, backend_dir)
+    ok, output = _alembic_upgrade(dsn, backend_dir, target)
     revision = None
     try:
         row = conn.execute("SELECT version_num FROM alembic_version").fetchone()
@@ -288,9 +292,9 @@ def step_migrate(conn, dsn: str, backend_dir: str, skip: bool) -> Step:
         name="migrate",
         passed=ok and applied,
         detail=(
-            f"alembic upgrade head -> {revision}"
+            f"alembic upgrade {target} -> {revision}"
             if ok
-            else "alembic upgrade head failed:\n" + output[-2000:]
+            else f"alembic upgrade {target} failed:\n" + output[-2000:]
         ),
         evidence={"revision": revision, "output": output[-2000:]},
     )
@@ -465,10 +469,15 @@ def step_probe(conn) -> Step:
             conn.execute(
                 "SELECT set_config('app.current_institution_id', %s, true)", (tenant,)
             )
+            # Raw SQL does not apply the ORM defaults, so every NOT NULL
+            # column on institutions must be supplied explicitly.
             conn.execute(
-                "INSERT INTO institutions (id, name, code, slug, timezone, isolation_mode, "
-                "status, created_at, updated_at) VALUES (%s, 'RLS Rehearsal', %s, %s, "
-                "'UTC', 'pool', 'active', now(), now()) ON CONFLICT (id) DO NOTHING",
+                "INSERT INTO institutions (id, name, code, slug, legal_name, "
+                "display_name, institution_type, timezone, isolation_mode, status, "
+                "country, fiscal_year_start_month, progression_rule, created_at, updated_at) "
+                "VALUES (%s, 'RLS Rehearsal', %s, %s, 'RLS Rehearsal', 'RLS Rehearsal', "
+                "'college', 'UTC', 'pool', 'active', 'IN', 7, 'annual_grade', now(), now()) "
+                "ON CONFLICT (id) DO NOTHING",
                 (tenant, short, f"reh-rls-rehearse-{index}"),
             )
             conn.execute(
@@ -564,10 +573,15 @@ def step_platform_bypass(conn) -> Step:
             conn.execute(
                 "SELECT set_config('app.current_institution_id', %s, true)", (tenant,)
             )
+            # Raw SQL does not apply the ORM defaults, so every NOT NULL
+            # column on institutions must be supplied explicitly.
             conn.execute(
-                "INSERT INTO institutions (id, name, code, slug, timezone, isolation_mode, "
-                "status, created_at, updated_at) VALUES (%s, 'RLS Rehearsal', %s, %s, "
-                "'UTC', 'pool', 'active', now(), now()) ON CONFLICT (id) DO NOTHING",
+                "INSERT INTO institutions (id, name, code, slug, legal_name, "
+                "display_name, institution_type, timezone, isolation_mode, status, "
+                "country, fiscal_year_start_month, progression_rule, created_at, updated_at) "
+                "VALUES (%s, 'RLS Rehearsal', %s, %s, 'RLS Rehearsal', 'RLS Rehearsal', "
+                "'college', 'UTC', 'pool', 'active', 'IN', 7, 'annual_grade', now(), now()) "
+                "ON CONFLICT (id) DO NOTHING",
                 (tenant, short, f"reh-rls-rehearse-{index}"),
             )
             conn.execute(
@@ -651,7 +665,12 @@ def run(
                 return 1
 
         steps.append(step_preflight(conn, dsn))
-        steps.append(step_migrate(conn, dsn, backend_dir, skip_migrate))
+        # The bootstrap creates every ORM table, so replaying every migration
+        # after 0065 would try to recreate them (0067, 0071-0077 do exactly
+        # that). Upgrade only to the policy migration: that is the cutover
+        # being rehearsed, and later migrations do not change the policy.
+        migrate_target = RLS_MIGRATION if bootstrap else "head"
+        steps.append(step_migrate(conn, dsn, backend_dir, skip_migrate, migrate_target))
         steps.append(step_runtime_role(conn, dsn, dry_run, verify_only))
         steps.append(step_policies(conn))
         if not dry_run:

@@ -1,0 +1,42 @@
+{
+  "version": 1,
+  "owner": "IntelliAttend-Server",
+  "purpose": "UI gate contract: every catalog module with a visible surface and every capability alias must have an owning AdminPanel route. AdminPanel must mirror this file in src/hooks/useMeContext.ts when that file exists (tracked under INT-73).",
+  "module_paths": {
+    "attendance_core": ["/attendance", "/timetable", "/students", "/faculty", "/sessions"],
+    "admissions": ["/admissions"],
+    "admin_console": ["/admin", "/settings", "/users", "/reports"],
+    "examinations": ["/examinations"],
+    "smartboard": ["/smartboard"],
+    "media_push": ["/media-push"],
+    "notifications": ["/notifications"],
+    "student_app": ["/student-app"],
+    "syllabus": ["/syllabus"],
+    "leaves": ["/leaves"],
+    "resources": ["/resources"],
+    "fees": ["/fees"]
+  },
+  "path_capabilities": {
+    "/attendance": "attendance.view",
+    "/attendance/mark": "attendance.mark",
+    "/timetable": "timetable.view",
+    "/timetable/publish": "timetable.publish",
+    "/sessions": "session.create",
+    "/reports": "report.view",
+    "/reports/export": "report.export",
+    "/students": "student.view",
+    "/faculty": "faculty.view",
+    "/smartboard": "board.display",
+    "/smartboard/manage": "board.update",
+    "/examinations": "exams.view",
+    "/examinations/schedule": "exams.schedule",
+    "/fees": "fees.view",
+    "/fees/reconcile": "fees.reconcile",
+    "/admissions": "admissions.verify",
+    "/workflow": "office.workflow",
+    "/notifications": "notify.send",
+    "/leaves": "leave.approve",
+    "/settings": "settings.edit",
+    "/users": "user.manage"
+  }
+}

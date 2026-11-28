@@ -1,7 +1,7 @@
 # Architecture context — read this first
 
-**Branch:** `feature/multitenancy-foundation`
-**Status:** choke point + schema completion landed (unpushed) · **Last updated:** 2026-11-09
+**Scope:** architecture baseline for the multitenancy/time work (not a branch status).
+**Status:** model notes below are a snapshot from 2026-11-09 and need re-verification against current `school-dev`; workflow rules now live in [`../DEVELOPER_WORKFLOW.md`](../DEVELOPER_WORKFLOW.md). **Last updated:** 2026-11-28 (docs only)
 **Scope:** design and local changes only. Production is untouched until the cut-over in
 [`MULTITENANCY.md`](./MULTITENANCY.md) Appendix B.5.
 
@@ -246,8 +246,10 @@ cd backend && ../.venv/bin/python -m pytest tests/tenancy -q                # ch
 
 - Local DB: `intelliattend_dev` (`intelliattend_owner` / `intelliattend_owner_dev`).
 - Snapshots: `~/Dev/IntelliAttend-local-db/*.dump`.
-- Alembic: always local first; single head (`0053_institution_clients` — `0048` is the
-  Phase-1 time migration, not the head).
+- Alembic: always local first; verify the current head with
+  `.venv/bin/python -m alembic heads` (the ICOP line renumbers revisions, so a
+  hardcoded number is always stale). An empty DB needs
+  `python backend/scripts/bootstrap_empty_db.py` first.
 - New tenant table? It must carry `institution_id` from day one; then stamp it
   at the creation site (`stamp_if_context` for request paths, explicit tenant
   for device paths). New route? It is `TENANT` by default — confirm in the manifest.
@@ -283,12 +285,6 @@ survive context changes:
   green, every scoped row tenant-covered, RLS leak test blocked, context API
   resolving a fresh tenant's faculty/student/board. That is the industry-standard
   gate; there is no shortcut through it.
-  **Done:** the *per-tenant* half of this is now implemented — the lifecycle
-  state machine (`app/core/tenant_lifecycle.py`), the readiness gate
-  (`app/services/tenant_readiness.py`) and the exit process
-  (`app/services/tenant_lifecycle_service.py`). A tenant is created in
-  `provisioning`, not `active`, and reaches `active` only when the gate
-  passes. The *platform* gate (`scripts/onboarding_gate.py`) is unchanged.
 - **Pre-existing failures (do not chase):**
   `tests/test_registration_flow_simulation.py` — migrations use the Postgres-only
   `~` operator (`slug` check) which fails on SQLite at table creation. Fails on

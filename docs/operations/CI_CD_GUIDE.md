@@ -1,81 +1,119 @@
-# IntelliAttend CI/CD Guide
+# IntelliAttend CI/CD Guide — Server
 
-This document explains the deployment pipeline for the IntelliAttend Backend.
+How code moves from a laptop to staging and production.
+For the developer steps, read [`../DEVELOPER_WORKFLOW.md`](../DEVELOPER_WORKFLOW.md).
 
-## Deployment Architecture
+## Deployment architecture
 
-**Production** runs on a Linux PC behind Cloudflare tunnel using Docker Compose.
+Production runs on a Linux droplet behind Cloudflare tunnel using Docker Compose:
 
 ```
-GitHub (source) → git pull on Linux server → docker compose up -d --build
+GitHub (school-main) → Actions guard → SSH to droplet → backup → rsync → docker compose up -d --build
 ```
 
-There is no GCP Cloud Run, no GCR, no Workload Identity Federation.
+There is **no** GCP Cloud Run, no GCR and no Workload Identity Federation.
+Older docs describing `deploy-backend.yml` / `deploy-presence.yml` were removed —
+those workflows do not exist in this repo.
 
----
+## Workflows
 
-## Manual Deploy (Current Process)
+| File | Trigger | Job |
+|---|---|---|
+| `ci.yml` | push + PR to `school-main`, `school-dev` | **light** on every PR and `school-dev` push: lint, mypy (advisory), SQLite tests, gitleaks. **heavy** only on `school-main` push: tenant-isolation, RLS rehearsal, Docker build, env audit. Plus `integration-guard` and `backport`. |
+| `deploy-staging.yml` | push to `school-dev` touching `backend/**`, staging compose or smoke script; also manual dispatch | deploy to isolated staging droplet, migrate, health check, smoke suite |
+| `deploy-do.yml` | `workflow_run`: CI completed successfully with head branch `school-main` | guard (PR discipline / `(#hotfix)`), pre-deploy DB backup, sync, build, health check. Cannot start on a red CI run. |
+| `security.yml` | PR to both branches, push to `school-main`, weekly | pip-audit + CodeQL |
+| `release.yml` | `v*` tags | GitHub Release + container image |
+| `ops-shell.yml` | manual only | operator shell |
 
-### On the Linux server:
+## 1. Local gate (first, always)
 
 ```bash
-cd IntelliAttend-Server
-git pull origin main
+./scripts/local_ci.sh
+```
+
+It mirrors the real `ci.yml` checks. Strict mode fails if Docker, gitleaks or
+the RLS rehearsal cannot run. `--fast` is for iteration only and is **not** a
+green gate. See the script header for setup.
+
+## 2. Staging gate
+
+Merging to `school-dev` (backend changes) deploys automatically to the isolated
+staging droplet: API on `:8001`, its own Firebase project and database, synthetic
+data only. The smoke suite must be green before you open the promotion PR.
+See `../architecture/ENVIRONMENT_SEPARATION.md` and `../runbooks/STAGING_DROPLET.md`.
+
+## 3. Production deploy
+
+`workflow_dispatch` was deliberately removed from `deploy-do.yml`: a manual button
+would bypass the CI gate. During the Actions outage use the SSH checklist below.
+
+After CI finishes **green** on `school-main`, its `workflow_run` starts `deploy-do.yml`, which:
+
+1. verifies PR discipline (merge from `school-dev`, or a `(#hotfix)` subject);
+2. takes a pre-deploy database backup outside `/opt/intelliattend`;
+3. syncs code to the droplet, builds and starts the stack;
+4. runs the health check.
+
+Production migrations are **manual** after a successful deploy, in the prod
+container: `alembic upgrade head`. A brand-new empty database needs the
+structure bootstrap first (`python backend/scripts/bootstrap_empty_db.py`).
+
+### Manual deploy (used while Actions is unavailable)
+
+```bash
+# on the Linux production server
+cd ~/IntelliAttend-Server
+git fetch origin && git checkout school-main && git pull --ff-only origin school-main
 docker compose -f docker-compose.prod.yml up -d --build spatial-auth-backend
-```
-
-### Check deployment:
-
-```bash
 docker compose -f docker-compose.prod.yml ps
-docker compose -f docker-compose.prod.yml logs -f spatial-auth-backend
 curl -I https://intelliattend.balaseetharamanjaneyulu.com/api/v1/health
 ```
 
----
+Use the full checklist in `../DEVELOPER_WORKFLOW.md` §5.
 
-## GitHub Actions (Automated CI)
-
-Two workflows exist in `.github/workflows/`:
-
-### `deploy-backend.yml` — GCP Cloud Run (blocked)
-- Professional CI/CD pipeline targeting GCP Cloud Run
-- **BLOCKED** — requires GCP secrets (`GCP_SA_EMAIL`, `GCP_WIF_PROVIDER`) to be set in GitHub
-- Not used until infrastructure migrates from Docker Compose to Cloud Run
-
-### `deploy-presence.yml` — Presence Service CI/CD
-- Builds and deploys the Python presence service
-
----
-
-## Rollback
-
-On the Linux server:
+## 4. Rollback
 
 ```bash
-cd IntelliAttend-Server
-git log --oneline -5           # find the previous commit
+git log --oneline -5              # find the previous good commit
 git checkout <previous-sha>
 docker compose -f docker-compose.prod.yml up -d --build spatial-auth-backend
 ```
 
----
+Recovery details: `../RECOVERY_RUNBOOK.md`, `../INCIDENT_RUNBOOKS.md`.
 
-## Monitoring Deployments
+## 5. Secrets and environments
 
-- **Grafana:** `http://<linux-ip>:3000` (CPU, memory, request latency, error rate)
-- **Logs:** `docker compose -f docker-compose.prod.yml logs -f spatial-auth-backend`
-- **Errors:** GlitchTip at `http://<linux-ip>:9000`
-- **Health check:** `curl https://intelliattend.balaseetharamanjaneyulu.com/api/v1/health`
+| Environment | Secrets source |
+|---|---|
+| local dev | gitignored local `.env` |
+| staging | GitHub secrets `ENV_FILE_STAGING`, `FIREBASE_CREDENTIALS_STAGING`, `STAGING_SSH_KEY`, written to the staging droplet |
+| production | GitHub secrets `ENV_FILE_PROD`, `FIREBASE_CREDENTIALS_PROD`, `DO_SSH_KEY`, `DO_HOST`; values live on the droplet |
 
----
+Never copy a production key or dump to a laptop or staging. No credential value
+belongs in a tracked file. `python3 scripts/audit_environment_separation.py`
+enforces this in local CI and in GitHub CI.
 
-## Environment Variables
+## 6. Current incident: GitHub Actions billing
 
-Set in `backend/.env` on the Linux server. Key variables:
+As of 2026-11-28, all Actions jobs fail in seconds with
+*"The job was not started because recent account payments have failed or your
+spending limit needs to be increased."*
 
-| Variable | Production Value |
-|----------|-----------------|
-| `ENVIRONMENT` | `production` |
-| `REDIS_URL` | `redis://redis-cache:6379/0` |
-| `CORS_ORIGINS` | Includes `https://intelliattend.balaseetharamanjaneyulu.com` |
+Consequences: no PR gate, no staging auto-deploy, no production auto-deploy and
+no backport bot. GitHub Free private repos have no native branch protection, so
+the CI jobs *were* the discipline layer. Until billing is restored, use the
+manual path and the human checklist, and record every deploy.
+
+Tracked work: INT-73 (CI/CD trust repair), INT-72 (deploy isolation),
+INT-24 (blocking gates). Do not duplicate — link.
+
+## 7. Monitoring
+
+- Grafana on the server: CPU, memory, latency, error rate
+- `docker compose -f docker-compose.prod.yml logs -f spatial-auth-backend`
+- GlitchTip for errors
+- `curl https://intelliattend.balaseetharamanjaneyulu.com/api/v1/health`
+
+_Config values and their environment separation rules:
+`../architecture/ENVIRONMENT_SEPARATION.md`._

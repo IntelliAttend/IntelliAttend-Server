@@ -3,7 +3,11 @@
 # This file lists the packages the APPLICATION ITSELF needs. The locked,
 # hash-pinned install is `requirements.txt`, generated from this file:
 #
-#     pip-compile requirements.in -o requirements.txt
+#     pip-compile --python-version 3.11 requirements.in -o requirements.txt
+#
+# The production image is python:3.11-slim. Compiling with a newer interpreter
+# can lock transitive packages that require >=3.12 (deprecated 3.x did), which
+# breaks the image build even though local tests pass on a newer Python.
 #
 # Do not add a package here without proving it is imported. The audit that
 # produced this file scanned app/, tests/, scripts/ and alembic/ for imports
