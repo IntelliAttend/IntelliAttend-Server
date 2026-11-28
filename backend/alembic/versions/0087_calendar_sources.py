@@ -1,7 +1,7 @@
 """Calendar sources — coloured, toggleable calendars (Apple/Google model).
 
-Revision ID: 0057_calendar_sources
-Revises: 0056_calendar_day_tasks
+Revision ID: 0087_calendar_sources
+Revises: 0086_calendar_day_tasks
 
 Adds tenant-scoped sources so items can be filtered by visibility without
 deletion. Seeds the standard sources for every existing institution.
@@ -10,12 +10,13 @@ deletion. Seeds the standard sources for every existing institution.
 from typing import Sequence, Union
 
 import sqlalchemy as sa
+
 from alembic import op
 
-revision: str = "0057_calendar_sources"
-down_revision: Union[str, None] = "0056_calendar_day_tasks"
-branch_labels: Union[str, Sequence[str], None] = None
-depends_on: Union[str, Sequence[str], None] = None
+revision: str = "0087_calendar_sources"
+down_revision: str | None = "0086_calendar_day_tasks"
+branch_labels: str | Sequence[str] | None = None
+depends_on: str | Sequence[str] | None = None
 
 TABLE = "calendar_sources"
 

@@ -1,7 +1,7 @@
 """Domain completeness: admission batches and versioned exam series.
 
-Revision ID: 0061_domain_context
-Revises: 0060_calendar_actions
+Revision ID: 0090_domain_context
+Revises: 0089_calendar_actions
 
 Adds the academic identity matrix needed by the official MRCET notices:
 admission cohorts, term scheme (annual/semester), exam series with
@@ -15,8 +15,8 @@ import sqlalchemy as sa
 
 from alembic import op
 
-revision: str = "0061_domain_context"
-down_revision: str | None = "0060_calendar_actions"
+revision: str = "0090_domain_context"
+down_revision: str | None = "0089_calendar_actions"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

@@ -1,7 +1,7 @@
 """Authority documents and clash-ready publication state.
 
-Revision ID: 0062_authority_documents
-Revises: 0061_domain_context
+Revision ID: 0091_authority_documents
+Revises: 0090_domain_context
 
 Records official notices as versioned source documents and links exam series
 to the notice they came from. Publication is gated by validation, so a bad
@@ -14,8 +14,8 @@ import sqlalchemy as sa
 
 from alembic import op
 
-revision: str = "0062_authority_documents"
-down_revision: str | None = "0061_domain_context"
+revision: str = "0091_authority_documents"
+down_revision: str | None = "0090_domain_context"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

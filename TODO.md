@@ -163,7 +163,7 @@ academic years are `YYYY-YY` with `I-Sem` / `II-Sem`. No fixed `+05:30`, no bare
 - [x] `follows_day` resolves to the referenced weekday's timetable; a substituted day is a
       **teaching day** (semantics chosen, confirm with MRCET)
 - [x] Complete calendar API: `kind` / `scope` / `follows_day` in and out, PUT, bulk, overlap
-      validation and authority stamping (migration `0054`, `calendar_admin_service.py`)
+      validation and authority stamping (migration `0084`, `calendar_admin_service.py`)
 - [x] `attendance_export_service.generate_attendance_excel` now resolves teaching days through
       the kernel (Sunday off, working overrides, scoped holidays, `follows_day`)
 - [ ] Delete the hardcoded holiday set in `scripts/import_historical_attendance.py`
@@ -220,7 +220,7 @@ must be able to declare a holiday with: reason, one-day **or multi-day** duratio
 **half-day** (first/second half + boundary time), scope (institution/campus/department/
 program/section) and an optional `follows_day` substitution.
 
-- [x] Extend `calendar_days` (migration `0054`, applied locally): `reason_code`, `notes`,
+- [x] Extend `calendar_days` (migration `0084`, applied locally): `reason_code`, `notes`,
       `ends_on` (inclusive range), `is_half_day`, `half_day_part`, `half_day_boundary_time`,
       `declared_by`, `declared_at`, `source='authority'`; index `(tenant, date, ends_on)`
 - [x] `CalendarResolver` resolves rows covering a date range, not only an exact date,
@@ -265,7 +265,7 @@ share the same timeline.
 - [x] Category registry (`app/core/timekernel/registry.py`): `holiday`, `working`,
       `exam`, `academic_plan`, `event` with teaching impact, module owner,
       authority roles and typed Pydantic payloads (extra keys rejected)
-- [x] Migration `0055_calendar_declarations`: canonical tenant-scoped table
+- [x] Migration `0085_calendar_declarations`: canonical tenant-scoped table
       (`category_code`, range, scope, half-day, follows_day, status/version,
       authority, typed `payload`); legacy `calendar_days` rows backfilled
 - [x] `CalendarEngine.resolve_day()` → `DayProfile`: one teaching state plus all
@@ -281,7 +281,7 @@ share the same timeline.
       event fields, category chips and view-only lock in the list
 - [x] Tests: 63 kernel tests (exam suppression, coexistence, plan informational,
       working override, authority matrix, payload validation); full backend suite
-      green; Ruff and `tsc -b` clean; migration applied locally (`0055` head)
+      green; Ruff and `tsc -b` clean; migration applied locally (`0085` head)
 - [x] End-to-end verified: principal-created exam declaration returns 201 with
       full typed payload and is visible via the list endpoint
 - [x] Calendar UI: month grid with ‹ › arrows in the header, duplicate caption hidden,
@@ -292,7 +292,7 @@ share the same timeline.
       actions in the card itself; `GET /api/v2/admin/holidays/day?day=...` backs it
 - [x] Multi-select mode: header Select/Done button; selecting days then Declare Holidays
       opens the 3-step wizard; GET day endpoint verified 200 on local dev
-- [x] Day tasks/events (migration `0056`): tenant-scoped `calendar_day_tasks` with generic
+- [x] Day tasks/events (migration `0086`): tenant-scoped `calendar_day_tasks` with generic
       `task_type` (task/event/reminder/follow_up) and `status`; admin-only authoring,
       tenant-scoped API, included in the day profile; inline task editor in the day panel
 - [x] Terminology: generic "calendar day declaration" / "day task" names throughout new
@@ -306,7 +306,7 @@ share the same timeline.
 Everything is an **item on a calendar**; a day's meaning is a projection. Adopt the
 industry patterns instead of screen-specific rules:
 
-- [x] `calendar_sources` table (migration `0057`): tenant-scoped source with `code`,
+- [x] `calendar_sources` table (migration `0087`): tenant-scoped source with `code`,
       `label`, `colour`, `module`, `authority_roles`, `visible_by_default`, `is_active`;
       seed the standard sources (holiday, working, exam, academic plan, event, day tasks)
 - [x] Source colour/visibility admin API; toggling hides items but never deletes them
@@ -339,7 +339,7 @@ resolved day/schedule context; no client may compute its own truth.
 - [ ] Prioritise integrations by risk and produce an implementation sequence
 
 **Slice 1 — exam-day architecture (in progress)**
-- [x] First-class `exam_sessions` table/model/service/API (migration `0058`): dated,
+- [x] First-class `exam_sessions` table/model/service/API (migration `0088`): dated,
       timed, room-bound exam facts replace free-text payload as the exam authority
 - [x] Admin authority = admin / principal / exam_cell; tenant-scoped CRUD; versioning
 - [x] Day profile includes `exam_sessions` and exam items in the unified agenda
@@ -351,7 +351,7 @@ resolved day/schedule context; no client may compute its own truth.
 - [ ] Scenario suite: 26/27/28 Nov, holiday, follows_day, half-day, version rollover
 
 **Slice 1b — tenant-configurable scheduled actions (state B)**
-- [x] `calendar_actions` table/model/API (migration `0060`) with time / calendar_event /
+- [x] `calendar_actions` table/model/API (migration `0089`) with time / calendar_event /
       threshold triggers, typed payload registry and module gating
 - [x] Result release at 00:00 / 12:00, SmartBoard exam context, inventory reorder,
       audit task and notifications expressible as tenant configuration
@@ -394,18 +394,18 @@ it never selects a code path.
       every timeline item, exam session, timetable entry, attendance session,
       projection and report carries it
 - [x] Add `admission_batches` (2019, 2020, 2021, 2022, 2023, 2024 …) as a real
-      entity; link sections and exam eligibility to it (migration `0061`)
+      entity; link sections and exam eligibility to it (migration `0090`)
 - [x] Add `term_scheme` (`annual` / `semester`) to `academic_terms`; stop deriving
       semester from a student's batch year (backlog = current-term offering)
 - [x] Add first-class `exam_series`: term, regulation, program, exam kind
       (`mid` / `regular` / `supplementary` / `honors`), eligible batches, exam
       window, fee window, hall-ticket rule, result release time, status, version,
-      source notice (migration `0061`, service + admin API)
+      source notice (migration `0090`, service + admin API)
 - [x] Link `exam_sessions` to `exam_series_id`, real `section_id`, room and
       FN/AN session window; `course_offering_id` lands with Phase 4 offerings
 - [x] Add `authority_documents`: official notice file hash, source, declared date,
       published version, `supersedes` link; corrections create a new version
-      (migration `0062`, service + admin API)
+      (migration `0091`, service + admin API)
 - [x] Add pre-publish clash detection for exam sessions: room and section/time
       overlaps block validation and publication; failed checks leave the notice
       in `received` state (no silent overwrites)

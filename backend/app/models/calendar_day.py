@@ -56,7 +56,7 @@ class CalendarDay(Base):
     scope_type: Mapped[str] = mapped_column(String(20), nullable=False, default="institution")
     scope_id: Mapped[str | None] = mapped_column(String(50), nullable=True)
 
-    # Authority declaration (migration 0054). A row can cover one day or a
+    # Authority declaration (migration 0084). A row can cover one day or a
     # range; a half-day row still teaches, but only on one side of the boundary.
     reason_code: Mapped[str | None] = mapped_column(String(30), nullable=True)
     notes: Mapped[str | None] = mapped_column(Text, nullable=True)

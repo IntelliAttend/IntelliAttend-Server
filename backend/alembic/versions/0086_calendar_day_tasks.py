@@ -1,7 +1,7 @@
 """Day tasks and events attached to the academic calendar.
 
-Revision ID: 0056_calendar_day_tasks
-Revises: 0055_calendar_declarations
+Revision ID: 0086_calendar_day_tasks
+Revises: 0085_calendar_declarations
 
 Adds tenant-scoped day tasks (task / event / reminder / follow_up) that are
 shown in the day-properties panel alongside calendar declarations.
@@ -10,12 +10,13 @@ shown in the day-properties panel alongside calendar declarations.
 from typing import Sequence, Union
 
 import sqlalchemy as sa
+
 from alembic import op
 
-revision: str = "0056_calendar_day_tasks"
-down_revision: Union[str, None] = "0055_calendar_declarations"
-branch_labels: Union[str, Sequence[str], None] = None
-depends_on: Union[str, Sequence[str], None] = None
+revision: str = "0086_calendar_day_tasks"
+down_revision: str | None = "0085_calendar_declarations"
+branch_labels: str | Sequence[str] | None = None
+depends_on: str | Sequence[str] | None = None
 
 TABLE = "calendar_day_tasks"
 INDEXES = {

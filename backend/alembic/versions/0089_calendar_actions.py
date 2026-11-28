@@ -1,7 +1,7 @@
 """Tenant-configured scheduled actions on the timeline.
 
-Revision ID: 0060_calendar_actions
-Revises: 0058_exam_sessions
+Revision ID: 0089_calendar_actions
+Revises: 0088_exam_sessions
 
 Adds time/event/threshold-triggered actions with typed payloads and module
 gating, so one tenant can disable SmartBoard scheduling while another enables
@@ -11,12 +11,13 @@ kitchen reorder or result-release workflows without code changes.
 from typing import Sequence, Union
 
 import sqlalchemy as sa
+
 from alembic import op
 
-revision: str = "0060_calendar_actions"
-down_revision: Union[str, None] = "0058_exam_sessions"
-branch_labels: Union[str, Sequence[str], None] = None
-depends_on: Union[str, Sequence[str], None] = None
+revision: str = "0089_calendar_actions"
+down_revision: str | None = "0088_exam_sessions"
+branch_labels: str | Sequence[str] | None = None
+depends_on: str | Sequence[str] | None = None
 
 TABLE = "calendar_actions"
 INDEXES = {

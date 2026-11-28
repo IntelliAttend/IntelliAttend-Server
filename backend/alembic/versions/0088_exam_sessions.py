@@ -1,7 +1,7 @@
 """First-class examination sessions.
 
-Revision ID: 0058_exam_sessions
-Revises: 0057_calendar_sources
+Revision ID: 0088_exam_sessions
+Revises: 0087_calendar_sources
 
 Adds a dated, timed, room-bound exam model so boards and mobile apps receive
 resolved exam facts from the server instead of reading free-text payloads.
@@ -10,12 +10,13 @@ resolved exam facts from the server instead of reading free-text payloads.
 from typing import Sequence, Union
 
 import sqlalchemy as sa
+
 from alembic import op
 
-revision: str = "0058_exam_sessions"
-down_revision: Union[str, None] = "0057_calendar_sources"
-branch_labels: Union[str, Sequence[str], None] = None
-depends_on: Union[str, Sequence[str], None] = None
+revision: str = "0088_exam_sessions"
+down_revision: str | None = "0087_calendar_sources"
+branch_labels: str | Sequence[str] | None = None
+depends_on: str | Sequence[str] | None = None
 
 TABLE = "exam_sessions"
 INDEXES = {

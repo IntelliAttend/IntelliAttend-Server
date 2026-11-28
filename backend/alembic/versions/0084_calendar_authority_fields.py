@@ -1,7 +1,7 @@
 """Authority-decided calendar: reason, range, half-day, declaration metadata.
 
-Revision ID: 0054_calendar_authority_fields
-Revises: 0053_institution_clients
+Revision ID: 0084_calendar_authority_fields
+Revises: 0083_groups_and_api_tokens
 
 The old ``calendar_days`` row was a single, unnamed holiday date with no author,
 no reason and no duration. This migration makes a calendar declaration rich
@@ -16,12 +16,13 @@ range, so all prior readers keep working.
 from typing import Sequence, Union
 
 import sqlalchemy as sa
+
 from alembic import op
 
-revision: str = "0054_calendar_authority_fields"
-down_revision: Union[str, None] = "0053_institution_clients"
-branch_labels: Union[str, Sequence[str], None] = None
-depends_on: Union[str, Sequence[str], None] = None
+revision: str = "0084_calendar_authority_fields"
+down_revision: str | None = "0083_groups_and_api_tokens"
+branch_labels: str | Sequence[str] | None = None
+depends_on: str | Sequence[str] | None = None
 
 
 def _columns(table: str) -> set[str]:
@@ -37,18 +38,18 @@ def _foreign_keys(table: str) -> set[str]:
 
 
 _NEW_COLUMNS = [
-    ("reason_code", sa.String(30), dict(nullable=True)),
-    ("notes", sa.Text(), dict(nullable=True)),
-    ("ends_on", sa.Date(), dict(nullable=True)),
-    ("is_half_day", sa.Boolean(), dict(nullable=False, server_default=sa.false())),
-    ("half_day_part", sa.String(10), dict(nullable=True)),
-    ("half_day_boundary_time", sa.Time(), dict(nullable=True)),
-    ("source", sa.String(20), dict(nullable=False, server_default="authority")),
-    ("declared_by", sa.String(128), dict(nullable=True)),
+    ("reason_code", sa.String(30), {"nullable": True}),
+    ("notes", sa.Text(), {"nullable": True}),
+    ("ends_on", sa.Date(), {"nullable": True}),
+    ("is_half_day", sa.Boolean(), {"nullable": False, "server_default": sa.false()}),
+    ("half_day_part", sa.String(10), {"nullable": True}),
+    ("half_day_boundary_time", sa.Time(), {"nullable": True}),
+    ("source", sa.String(20), {"nullable": False, "server_default": "authority"}),
+    ("declared_by", sa.String(128), {"nullable": True}),
     (
         "declared_at",
         sa.DateTime(timezone=True),
-        dict(nullable=True),
+        {"nullable": True},
     ),
 ]
 

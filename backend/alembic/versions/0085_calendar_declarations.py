@@ -1,7 +1,7 @@
 """Canonical calendar declarations — holidays, exams, plans and events.
 
-Revision ID: 0055_calendar_declarations
-Revises: 0054_calendar_authority_fields
+Revision ID: 0085_calendar_declarations
+Revises: 0084_calendar_authority_fields
 
 Creates one canonical, tenant-scoped declaration table for every category on
 the academic timeline. Existing ``calendar_days`` rows are backfilled as the
@@ -12,12 +12,13 @@ legacy read table and is no longer written by the application.
 from typing import Sequence, Union
 
 import sqlalchemy as sa
+
 from alembic import op
 
-revision: str = "0055_calendar_declarations"
-down_revision: Union[str, None] = "0054_calendar_authority_fields"
-branch_labels: Union[str, Sequence[str], None] = None
-depends_on: Union[str, Sequence[str], None] = None
+revision: str = "0085_calendar_declarations"
+down_revision: str | None = "0084_calendar_authority_fields"
+branch_labels: str | Sequence[str] | None = None
+depends_on: str | Sequence[str] | None = None
 
 TABLE = "calendar_declarations"
 INDEXES = {
