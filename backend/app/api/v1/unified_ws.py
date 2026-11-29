@@ -31,6 +31,11 @@ from uuid import uuid4
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 
 from app.core.security import decode_token
+from app.core.tenancy.context import (
+    TenantContext,
+    set_tenant_context,
+    system_context,
+)
 from app.core.tenancy.repository import scope_select
 from app.repositories.user_repository import UserRepository
 from app.services.system.broadcast_helper import (
@@ -64,7 +69,16 @@ async def legacy_section_websocket(websocket: WebSocket, section_id: str):
         decoded = firebase_auth.verify_id_token(token)
         uid = decoded.get("uid", "")
         user_repo = UserRepository()
-        user_doc = await user_repo.get_user_by_firebase_uid(uid)
+        with system_context("ws-auth-legacy"):
+            user_doc = await user_repo.get_user_by_firebase_uid(uid)
+        if user_doc and getattr(user_doc, "institution_id", None):
+            set_tenant_context(
+                TenantContext(
+                    tenant_id=user_doc.institution_id,
+                    user_id=getattr(user_doc, "id", "") or uid,
+                    role=getattr(user_doc, "role", "") or "",
+                )
+            )
         if not user_doc:
             await manager.connect(websocket)
             await websocket.close(code=1008, reason="User not found")
@@ -209,7 +223,16 @@ async def unified_websocket(websocket: WebSocket):
                 decoded = firebase_auth.verify_id_token(token)
                 uid = decoded.get("uid", "")
                 user_repo = UserRepository()
-                user_doc = await user_repo.get_user_by_firebase_uid(uid)
+                with system_context("ws-auth"):
+                    user_doc = await user_repo.get_user_by_firebase_uid(uid)
+                if user_doc and getattr(user_doc, "institution_id", None):
+                    set_tenant_context(
+                        TenantContext(
+                            tenant_id=user_doc.institution_id,
+                            user_id=getattr(user_doc, "id", "") or uid,
+                            role=getattr(user_doc, "role", "") or "",
+                        )
+                    )
                 if not user_doc:
                     await websocket.accept()
                     await websocket.close(code=1008, reason="User not found")

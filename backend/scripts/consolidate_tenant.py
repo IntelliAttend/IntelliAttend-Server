@@ -29,7 +29,10 @@ import os
 import sys
 from collections import Counter
 
-import psycopg
+try:
+    import psycopg
+except ImportError:  # older hosts only have psycopg2
+    import psycopg2 as psycopg
 
 DEFAULT_DSN = os.environ.get("CONSOLIDATE_DSN") or os.environ.get("DATABASE_URL")
 SAFE_DATABASES = {"intelliattend_dev", "intelliattend_test"}
@@ -135,10 +138,12 @@ def verify(cur, target: str) -> list[str]:
 
 def report(cur, title: str, target: str) -> None:
     print(f"\n=== {title} ===")
-    print("institutions:", [r[0] for r in cur.execute("select id from institutions order by 1")])
-    print("users by tenant:", list(cur.execute(
+    cur.execute("select id from institutions order by 1")
+    print("institutions:", [r[0] for r in cur.fetchall()])
+    cur.execute(
         "select coalesce(institution_id,'(null)'), count(*) from users group by 1 order by 1"
-    )))
+    )
+    print("users by tenant:", list(cur.fetchall()))
     print("live students:", scalar(
         cur,
         "select count(*) from student_profiles sp join users u on u.id=sp.user_id "
@@ -216,15 +221,26 @@ def main() -> int:
                 from academic_terms s
                 join academic_terms t
                   on t.institution_id = %s
-                 and t.academic_year = s.academic_year
-                 and t.semester = s.semester
+                 and (
+                        t.code = s.code
+                     or (t.academic_year = s.academic_year and t.semester = s.semester)
+                 )
                 where s.institution_id = %s
                 """,
                 (args.target, args.source),
             )
-            collisions = cur.fetchall()
-            for source_term, target_term in collisions:
+            pairs = cur.fetchall()
+            collisions: dict[str, str] = {}
+            for source_term, target_term in pairs:
+                collisions[source_term] = target_term
+            cur.execute(
+                "select table_name from information_schema.tables where table_schema = 'public'"
+            )
+            existing_tables = {row[0] for row in cur.fetchall()}
+            for source_term, target_term in collisions.items():
                 for ref_table in term_ref_tables:
+                    if ref_table not in existing_tables:
+                        continue
                     cur.execute(
                         f'update public."{ref_table}" set term_id = %s where term_id = %s',
                         (target_term, source_term),

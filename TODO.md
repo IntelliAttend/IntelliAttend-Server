@@ -676,6 +676,20 @@ that gate stays closed — see `backend/app/core/tenant_session.py`.
 
 Do not start without a deploy window and approval.
 
+Completed 2026-11-29 (data correction in the existing production DB):
+- [x] Fresh backup before writes: `/root/db-backups/pre_tenant_consolidation_20261129_073855.sql.gz`
+- [x] Tenant consolidation: `mrcet_001` → `mrcet`; 21 inert test tenants deleted; one institution row remains.
+- [x] All tenant-owned rows moved to `mrcet`; cross-tenant user/session records = 0.
+- [x] Hydration/version caches cleared.
+- [x] Academic metadata repair executed: enrollment years, program/department links, session terms, course regulations, timetable grid links and room floors all corrected.
+- [x] `attendance_core` and other modules are enabled for `mrcet`; the faculty dashboard root cause (`MODULE_NOT_ENABLED` for `mrcet_001`) is removed.
+- [x] Production Alembic upgraded `0065_discipline_messaging` → `0091_authority_documents` (backup: `/root/db-backups/pre_alembic_upgrade_20261129_083108.sql.gz`); this added `users.permission_revoked_at`, which `/auth/status` required.
+- [x] Production container patched for tenant-context bootstrap in `/auth/status`, WebSocket Firebase auth and `authorize()`; verified `auth_status=active`, `role=faculty`, WS connection with the user's token, and `GET /api/v2/admin/students` returning 200 with real rows. The code fix is committed on `fix/production-tenant-consolidation` (`da4f2adf`, `fe7ea5f7`) and is not in `school-main` yet.
+
+Still pending for the formal cut-over:
+- [ ] Database/role rename as documented below, if that step is still required.
+- [ ] Full production promotion of the ICOP kernel through `school-main`.
+
 - [ ] Stop the API container
 - [ ] Rename production DB `intelliattend_school` → `intelliattend_prod`
 - [ ] Drop the stray empty `intelliattend` database
