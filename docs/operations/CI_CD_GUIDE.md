@@ -19,9 +19,9 @@ those workflows do not exist in this repo.
 
 | File | Trigger | Job |
 |---|---|---|
-| `ci.yml` | push + PR to `school-main`, `school-dev` | **light** on every PR and `school-dev` push: lint, mypy (advisory), SQLite tests, gitleaks. **heavy** only on `school-main` push: tenant-isolation, RLS rehearsal, Docker build, env audit. Plus `integration-guard` and `backport`. |
+| `ci.yml` | push + PR to `school-main`, `school-dev` | **light** on every PR and `school-dev` push: lint, mypy (advisory), SQLite tests, gitleaks. **heavy** only on `school-main` push: tenant-isolation, RLS rehearsal, Docker build, env audit. Plus `integration-guard`, `school-main-guard`, `backport` and **`production-deploy`** as the final job. |
 | `deploy-staging.yml` | push to `school-dev` touching `backend/**`, staging compose or smoke script; also manual dispatch | deploy to isolated staging droplet, migrate, health check, smoke suite |
-| `deploy-do.yml` | `workflow_run`: CI completed successfully with head branch `school-main` | guard (PR discipline / `(#hotfix)`), pre-deploy DB backup, sync, build, health check. Cannot start on a red CI run. |
+| `deploy-do.yml` | **manual dispatch only**, requires typing `DEPLOY` | emergency production path; normal deploys never use this file |
 | `security.yml` | PR to both branches, push to `school-main`, weekly | pip-audit + CodeQL |
 | `release.yml` | `v*` tags | GitHub Release + container image |
 | `ops-shell.yml` | manual only | operator shell |
@@ -45,13 +45,20 @@ See `../architecture/ENVIRONMENT_SEPARATION.md` and `../runbooks/STAGING_DROPLET
 
 ## 3. Production deploy
 
-`workflow_dispatch` was deliberately removed from `deploy-do.yml`: a manual button
-would bypass the CI gate. During the Actions outage use the SSH checklist below.
+Normal production deploys are the **last job of `ci.yml`**, triggered by the
+push to `school-main`. It has `needs:` on `school-main-guard`, `tenant-isolation`,
+`rls-cutover`, `build` and `env-separation`, so it cannot start unless every
+gate passed. There is no second workflow and no `workflow_run` in the normal path.
 
-After CI finishes **green** on `school-main`, its `workflow_run` starts `deploy-do.yml`, which:
+`deploy-do.yml` is now an **emergency manual-only** workflow: it requires a
+`workflow_dispatch` with the literal input `DEPLOY` and a `school-main` ref.
+Use it only when the CI chain is genuinely unavailable.
+
+The deployment steps:
 
 1. verifies PR discipline (merge from `school-dev`, or a `(#hotfix)` subject);
-2. takes a pre-deploy database backup outside `/opt/intelliattend`;
+2. takes a pre-deploy database backup outside `/opt/intelliattend` as the
+   `postgres` OS user over the local socket (FORCE RLS blocks the app role);
 3. syncs code to the droplet, builds and starts the stack;
 4. runs the health check.
 

@@ -1,17 +1,17 @@
-name: Deploy to Production
+name: Deploy to Production (emergency manual)
 
-# Deploy only AFTER CI has finished green on school-main. A plain push trigger
-# would start the deploy in parallel with CI — a gate that cannot block is not
-# a gate. `workflow_run` is the only way to chain two workflows without a
-# duplicate preflight job.
+# Normal production deploys happen in ci.yml as the final job of the
+# school-main gate. This workflow exists ONLY for a deliberate emergency.
 on:
-  workflow_run:
-    workflows: ["CI"]
-    types: [completed]
-    branches: [school-main]
+  workflow_dispatch:
+    inputs:
+      confirm:
+        description: "Type DEPLOY to confirm an emergency production deploy"
+        type: string
+        required: true
 
 concurrency:
-  group: deploy-production
+  group: deploy-production-manual
   cancel-in-progress: false
 
 permissions:
@@ -29,14 +29,13 @@ jobs:
   guard:
     name: Guard — PR discipline check
     if: >-
-      github.event.workflow_run.conclusion == 'success' &&
-      github.event.workflow_run.head_branch == 'school-main'
+      github.event_name == 'workflow_dispatch' &&
+      github.ref_name == 'school-main' &&
+      inputs.confirm == 'DEPLOY'
     runs-on: [self-hosted, Linux, staging-runner]
     steps:
       - uses: actions/checkout@v4
         with:
-          # Check the exact commit CI just validated, not the default branch.
-          ref: ${{ github.event.workflow_run.head_sha }}
           # Full history is required to verify ancestry against school-dev.
           fetch-depth: 0
 
@@ -46,7 +45,7 @@ jobs:
         run: |
           set -euo pipefail
 
-          SHA="${{ github.event.workflow_run.head_sha }}"
+          SHA="${{ github.sha }}"
           MSG="$(git log -1 --pretty=%B "$SHA")"
           SUBJECT="$(git log -1 --pretty=%s "$SHA")"
 
@@ -90,15 +89,14 @@ jobs:
     name: Deploy to Production
     needs: guard
     if: >-
-      github.event.workflow_run.conclusion == 'success' &&
-      github.event.workflow_run.head_branch == 'school-main'
+      github.event_name == 'workflow_dispatch' &&
+      github.ref_name == 'school-main' &&
+      inputs.confirm == 'DEPLOY'
     runs-on: [self-hosted, Linux, staging-runner]
     environment: production
 
     steps:
       - uses: actions/checkout@v4
-        with:
-          ref: ${{ github.event.workflow_run.head_sha }}
 
       - name: Setup SSH key
         run: |
