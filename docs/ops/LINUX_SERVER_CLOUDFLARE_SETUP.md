@@ -94,7 +94,7 @@ nano backend/.env
 Find the `CORS_ORIGINS` line and add `https://intelliattend.balaseetharamanjaneyulu.com`:
 
 ```
-CORS_ORIGINS=["http://localhost:5173","http://localhost:3000","https://admin.intelliattend.com","http://localhost:8080","http://192.168.0.5:8000","https://intelliattend.balaseetharamanjaneyulu.com","https://api-dev.balaseetharamanjaneyulu.com"]
+CORS_ORIGINS=["http://localhost:5173","http://localhost:3000","https://admin.intelliattend.com","http://localhost:8080","http://192.168.0.5:8000","https://intelliattend.balaseetharamanjaneyulu.com","https://api-stage.intelliattend.app"]
 ```
 
 ---
@@ -125,6 +125,6 @@ Expected: `200 OK`
 |--------|---------|--------|
 | `intelliattend.balaseetharamanjaneyulu.com` | Production API (mobile apps) | `intelliattend` (Linux) |
 | `api.balaseetharamanjaneyulu.com` | Secondary API domain (same Linux tunnel) | `intelliattend` (Linux) |
-| `api-dev.balaseetharamanjaneyulu.com` | Development API (separate tunnel on Mac) | `intelliattend-dev` (Mac) |
+| `api-stage.intelliattend.app` | Development API (separate tunnel on Mac) | `intelliattend-dev` (Mac) |
 
 > ⚠️ The `api-dev` domain is handled by a separate tunnel on the Mac. Do not add it to the Linux server config.

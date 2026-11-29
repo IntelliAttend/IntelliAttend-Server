@@ -7,7 +7,7 @@ The core system operates via a FastAPI-based High-Performance Backend communicat
 
 - **Base URLs**:
   - Production: `https://intelliattend.balaseetharamanjaneyulu.com`
-  - Development/Debug: `https://api-dev.balaseetharamanjaneyulu.com`
+  - Development/Debug: `https://api-stage.intelliattend.app`
   - Local Dev / Android Emulator: `http://10.0.2.2:8000/` or Local IP.
 
 - **Key API Domains**:

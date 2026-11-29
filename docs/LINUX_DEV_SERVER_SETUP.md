@@ -12,7 +12,7 @@ Cloudflare Edge
     ├── intelliattend.balaseetharamanjaneyulu.com  (Production)
     │   └── Cloudflare Tunnel ───► localhost:8000
     │
-    └── api-dev.balaseetharamanjaneyulu.com         (Development — Mac tunnel)
+    └── api-stage.intelliattend.app         (Development — Mac tunnel)
         └── Cloudflare Tunnel ───► localhost:8000 (Mac)
 
 Linux Host (Docker Compose)
@@ -94,7 +94,7 @@ The server is exposed via the **intelliattend** Cloudflare tunnel, which routes:
 | Domain | Tunnel | Service |
 |--------|--------|---------|
 | `intelliattend.balaseetharamanjaneyulu.com` | `intelliattend` | `http://localhost:8000` |
-| `api-dev.balaseetharamanjaneyulu.com` | `intelliattend` | `http://localhost:8000` |
+| `api-stage.intelliattend.app` | `intelliattend` | `http://localhost:8000` |
 
 ### Config file (`~/.cloudflared/config.yml`):
 
@@ -105,7 +105,7 @@ credentials-file: /home/<user>/.cloudflared/<uuid>.json
 ingress:
   - hostname: intelliattend.balaseetharamanjaneyulu.com
     service: http://localhost:8000
-  - hostname: api-dev.balaseetharamanjaneyulu.com
+  - hostname: api-stage.intelliattend.app
     service: http://localhost:8000
   - service: http_status:404
 ```
@@ -194,7 +194,7 @@ docker exec -it spatial-auth-backend-prod /bin/bash
 | Service | URL | Internal Port |
 |---------|-----|---------------|
 | API (Production) | `https://intelliattend.balaseetharamanjaneyulu.com` | 8000 |
-| API (Dev) | `https://api-dev.balaseetharamanjaneyulu.com` | 8000 |
+| API (Dev) | `https://api-stage.intelliattend.app` | 8000 |
 | Grafana | `http://<linux-ip>:3000` | 3000 |
 | GlitchTip | `http://<linux-ip>:9000` | 9000 |
 | Redis | `redis://redis-cache:6379` | 6379 |
