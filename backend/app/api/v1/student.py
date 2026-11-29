@@ -4,6 +4,7 @@ from datetime import date, timedelta
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import select
 
+from app.core import time as time_mod
 from app.core.authorization import AuthContext, authorize
 from app.core.database import get_session_factory
 from app.core.tenancy.repository import scope_select
@@ -34,7 +35,7 @@ async def student_timetable(
         except ValueError:
             raise HTTPException(status_code=400, detail="Invalid date format, use YYYY-MM-DD")
     else:
-        today = date.today()
+        today = time_mod.today()
         start = today - timedelta(days=today.weekday())
 
     end = start + timedelta(days=6)
@@ -229,7 +230,7 @@ async def hydrate_student_device(
 
         timetable_data = []
         if section_id:
-            today = date.today()
+            today = time_mod.today()
             day_of_week = today.isoweekday()
             slots_stmt = (
                 scope_select(select(TimetableSlot, Course.name), TimetableSlot)

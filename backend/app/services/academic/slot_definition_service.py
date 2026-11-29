@@ -12,9 +12,10 @@ Cache strategy:
 
 import json
 import logging
-from datetime import datetime, time
+from datetime import time
 from typing import Any
 
+from app.core import time as time_mod
 from app.core.tenancy.repository import scope_select
 
 logger = logging.getLogger(__name__)
@@ -202,7 +203,7 @@ class SlotDefinitionService:
             result = await session.execute(stmt)
             existing = {sd.period_number: sd for sd in result.scalars().all()}
 
-            now = datetime.now()
+            now = time_mod.utc_now()
 
             for slot_data in new_slots:
                 period_number = slot_data.get("period_number")
@@ -349,14 +350,12 @@ class SlotDefinitionService:
 
     @staticmethod
     def _now_minutes() -> int:
-        """Current local time in minutes since midnight."""
-        now = datetime.now()
-        return now.hour * 60 + now.minute
+        """Current tenant-local time in minutes since midnight."""
+        return time_mod.minutes_since_midnight()
 
     @staticmethod
     def _get_today_day() -> str:
-        days = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
-        return days[datetime.now().weekday()]
+        return time_mod.today().strftime("%A")
 
     @staticmethod
     def format_time(minutes: int) -> str:
