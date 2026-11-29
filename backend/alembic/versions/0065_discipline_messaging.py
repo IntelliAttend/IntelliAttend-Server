@@ -27,6 +27,15 @@ from sqlalchemy.dialects import postgresql
 
 from alembic import op
 
+
+def _create_index(name: str, table_name: str, *columns: str, **kwargs) -> None:
+    """Alembic 1.16 requires columns; legacy calls named them in the index name."""
+    if not columns:
+        prefix = f"ix_{table_name}_"
+        column = name[len(prefix):] if name.startswith(prefix) else name.rsplit("_", 1)[-1]
+        columns = (column,)
+    op.create_index(name, table_name, list(columns), **kwargs)
+
 revision = "0065_discipline_messaging"
 down_revision = "0064_student_year_k12"
 branch_labels = None
@@ -66,10 +75,10 @@ def upgrade() -> None:
         ),
         sa.PrimaryKeyConstraint("id"),
     )
-    op.create_index(
+    _create_index(
         "ix_discipline_categories_institution_id", table_name="discipline_categories"
     )
-    op.create_index("ix_discipline_categories_code", table_name="discipline_categories")
+    _create_index("ix_discipline_categories_code", table_name="discipline_categories")
 
     op.create_table(
         "discipline_types",
@@ -91,12 +100,12 @@ def upgrade() -> None:
         ),
         sa.PrimaryKeyConstraint("id"),
     )
-    op.create_index(
+    _create_index(
         "ix_discipline_types_institution_id", table_name="discipline_types"
     )
-    op.create_index("ix_discipline_types_category_id", table_name="discipline_types")
-    op.create_index("ix_discipline_types_code", table_name="discipline_types")
-    op.create_index("ix_discipline_types_severity", table_name="discipline_types")
+    _create_index("ix_discipline_types_category_id", table_name="discipline_types")
+    _create_index("ix_discipline_types_code", table_name="discipline_types")
+    _create_index("ix_discipline_types_severity", table_name="discipline_types")
 
     op.create_table(
         "discipline_records",
@@ -118,14 +127,14 @@ def upgrade() -> None:
         sa.ForeignKeyConstraint(["type_id"], ["discipline_types.id"], ondelete="RESTRICT"),
         sa.PrimaryKeyConstraint("id"),
     )
-    op.create_index(
+    _create_index(
         "ix_discipline_records_institution_id", table_name="discipline_records"
     )
-    op.create_index("ix_discipline_records_student_id", table_name="discipline_records")
-    op.create_index("ix_discipline_records_type_id", table_name="discipline_records")
-    op.create_index("ix_discipline_records_occurred_on", table_name="discipline_records")
-    op.create_index("ix_discipline_records_status", table_name="discipline_records")
-    op.create_index("ix_discipline_records_created_at", table_name="discipline_records")
+    _create_index("ix_discipline_records_student_id", table_name="discipline_records")
+    _create_index("ix_discipline_records_type_id", table_name="discipline_records")
+    _create_index("ix_discipline_records_occurred_on", table_name="discipline_records")
+    _create_index("ix_discipline_records_status", table_name="discipline_records")
+    _create_index("ix_discipline_records_created_at", table_name="discipline_records")
 
     # ── messaging ───────────────────────────────────────────────
     op.create_table(
@@ -145,11 +154,11 @@ def upgrade() -> None:
         ),
         sa.PrimaryKeyConstraint("id"),
     )
-    op.create_index(
+    _create_index(
         "ix_notification_channels_institution_id", table_name="notification_channels"
     )
-    op.create_index("ix_notification_channels_scope_id", table_name="notification_channels")
-    op.create_index("ix_notification_channels_event", table_name="notification_channels")
+    _create_index("ix_notification_channels_scope_id", table_name="notification_channels")
+    _create_index("ix_notification_channels_event", table_name="notification_channels")
 
     op.create_table(
         "sms_messages",
@@ -177,15 +186,15 @@ def upgrade() -> None:
         ),
         sa.PrimaryKeyConstraint("id"),
     )
-    op.create_index("ix_sms_messages_institution_id", table_name="sms_messages")
-    op.create_index("ix_sms_messages_phone", table_name="sms_messages")
-    op.create_index("ix_sms_messages_event", table_name="sms_messages")
-    op.create_index("ix_sms_messages_campaign_id", table_name="sms_messages")
-    op.create_index(
+    _create_index("ix_sms_messages_institution_id", table_name="sms_messages")
+    _create_index("ix_sms_messages_phone", table_name="sms_messages")
+    _create_index("ix_sms_messages_event", table_name="sms_messages")
+    _create_index("ix_sms_messages_campaign_id", table_name="sms_messages")
+    _create_index(
         "ix_sms_messages_recipient_user_id", table_name="sms_messages"
     )
-    op.create_index("ix_sms_messages_status", table_name="sms_messages")
-    op.create_index("ix_sms_messages_queued_at", table_name="sms_messages")
+    _create_index("ix_sms_messages_status", table_name="sms_messages")
+    _create_index("ix_sms_messages_queued_at", table_name="sms_messages")
 
     op.create_table(
         "dnd_registry",
@@ -202,9 +211,9 @@ def upgrade() -> None:
         ),
         sa.PrimaryKeyConstraint("id"),
     )
-    op.create_index("ix_dnd_registry_institution_id", table_name="dnd_registry")
-    op.create_index("ix_dnd_registry_phone", table_name="dnd_registry")
-    op.create_index("ix_dnd_registry_created_at", table_name="dnd_registry")
+    _create_index("ix_dnd_registry_institution_id", table_name="dnd_registry")
+    _create_index("ix_dnd_registry_phone", table_name="dnd_registry")
+    _create_index("ix_dnd_registry_created_at", table_name="dnd_registry")
 
     # ── integrations ─────────────────────────────────────────────
     op.create_table(
@@ -232,9 +241,9 @@ def upgrade() -> None:
         ),
         sa.PrimaryKeyConstraint("id"),
     )
-    op.create_index("ix_api_keys_institution_id", table_name="api_keys")
-    op.create_index("ix_api_keys_key_prefix", table_name="api_keys")
-    op.create_index("ix_api_keys_key_hash", table_name="api_keys")
+    _create_index("ix_api_keys_institution_id", table_name="api_keys")
+    _create_index("ix_api_keys_key_prefix", table_name="api_keys")
+    _create_index("ix_api_keys_key_hash", table_name="api_keys")
 
     op.create_table(
         "webhook_endpoints",
@@ -257,7 +266,7 @@ def upgrade() -> None:
         ),
         sa.PrimaryKeyConstraint("id"),
     )
-    op.create_index(
+    _create_index(
         "ix_webhook_endpoints_institution_id", table_name="webhook_endpoints"
     )
 
@@ -290,13 +299,13 @@ def upgrade() -> None:
         ),
         sa.PrimaryKeyConstraint("id"),
     )
-    op.create_index(
+    _create_index(
         "ix_webhook_deliveries_institution_id", table_name="webhook_deliveries"
     )
-    op.create_index("ix_webhook_deliveries_endpoint_id", table_name="webhook_deliveries")
-    op.create_index("ix_webhook_deliveries_event_type", table_name="webhook_deliveries")
-    op.create_index("ix_webhook_deliveries_status", table_name="webhook_deliveries")
-    op.create_index("ix_webhook_deliveries_created_at", table_name="webhook_deliveries")
+    _create_index("ix_webhook_deliveries_endpoint_id", table_name="webhook_deliveries")
+    _create_index("ix_webhook_deliveries_event_type", table_name="webhook_deliveries")
+    _create_index("ix_webhook_deliveries_status", table_name="webhook_deliveries")
+    _create_index("ix_webhook_deliveries_created_at", table_name="webhook_deliveries")
 
     # ── withdrawal ───────────────────────────────────────────────
     op.create_table(
@@ -327,21 +336,21 @@ def upgrade() -> None:
         ),
         sa.PrimaryKeyConstraint("id"),
     )
-    op.create_index(
+    _create_index(
         "ix_student_withdrawals_institution_id", table_name="student_withdrawals"
     )
-    op.create_index("ix_student_withdrawals_student_id", table_name="student_withdrawals")
-    op.create_index("ix_student_withdrawals_category", table_name="student_withdrawals")
-    op.create_index("ix_student_withdrawals_status", table_name="student_withdrawals")
-    op.create_index(
+    _create_index("ix_student_withdrawals_student_id", table_name="student_withdrawals")
+    _create_index("ix_student_withdrawals_category", table_name="student_withdrawals")
+    _create_index("ix_student_withdrawals_status", table_name="student_withdrawals")
+    _create_index(
         "ix_student_withdrawals_workflow_code", table_name="student_withdrawals"
     )
-    op.create_index(
+    _create_index(
         "ix_student_withdrawals_workflow_instance_id",
         "student_withdrawals",
         ["workflow_instance_id"],
     )
-    op.create_index(
+    _create_index(
         "ix_student_withdrawals_requested_at", table_name="student_withdrawals"
     )
 
