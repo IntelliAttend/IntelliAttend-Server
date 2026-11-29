@@ -128,13 +128,16 @@ academic years are `YYYY-YY` with `I-Sem` / `II-Sem`. No fixed `+05:30`, no bare
       tenant-local dates/times, ISO 1–7 weekdays, integer minutes, IANA validation,
       `time_to_minutes()` that rejects bad values instead of returning midnight
 - [ ] Validate `institutions.timezone` at write time (platform router still accepts any string)
-- [ ] Add lint/CI gate forbidding `datetime.now()`, `date.today()`, `datetime.utcnow()` and
+- [x] Add lint/CI gate forbidding `datetime.now()`, `date.today()`, `datetime.utcnow()` and
       fixed UTC offsets in business modules; route all business clocks through the kernel
+      (`scripts/audit_time_clocks.py`, CI job `time-clocks`, baseline now empty)
 - [x] Replace the highest-risk clocks: `period_alert_service.py` (now per-tenant clocks +
       calendar-aware), `session.py` freshness, `session_engine.py` expiry sweeper,
       `core/session_id.py` (tenant-local date)
-- [ ] Replace the rest: `timetable_assignment_service.py:414/444/471`, `student.py:36`,
-      `faculty.py:878`, dashboards/exports, `resource_service.py`, `media_push`
+- [x] Replace the rest of the bare-clock call sites (`student.py`, `faculty.py`,
+      `slot_definition_service.py`, `otp_service.py`, `accountable_device_service.py`).
+      `datetime.now(UTC)` remains allowed — UTC instants are the storage rule.
+      Audit: `python scripts/audit_time_clocks.py` reports 0 findings.
 - [x] Standardise weekday numbering in `period_alert_service.py` (was 0=Mon against a 1–7
       column); `timetable_assignment_service.py:38` still uses 0=Mon
 - [ ] Wire the typed `SessionPolicy` into all callers (30/30, 30/0, ±3, 10/90, 5/60,
@@ -211,7 +214,8 @@ academic years are `YYYY-YY` with `I-Sem` / `II-Sem`. No fixed `+05:30`, no bare
       skipped by default)
 - [ ] Extend `scripts/validate_time_model.py` to check writer invariants and calendar coverage;
       run it in CI
-- [ ] Refresh `docs/architecture/CONTEXT.md` (stale head `0048`, "all clocks fixed" claim)
+- [x] Refresh `docs/architecture/CONTEXT.md` (stale head `0048`, "all clocks fixed" claim;
+      now verifies Alembic head dynamically and links the developer workflow)
 
 ### C2. Authority-driven calendar administration (added 2026-11-25)
 
