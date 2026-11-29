@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import select
 
 from app.core.authorization import AuthContext, authorize
@@ -101,6 +101,64 @@ async def capabilities(ctx: AuthContext = Depends(authorize())):
         "capabilities": sorted(c.value for c in ALL_CAPABILITIES),
         "capability_module": {c.value: mod for c, mod in CAPABILITY_MODULE.items()},
     }
+
+
+# ── Server infrastructure: Cloudflare R2 (platform operator only) ───────────
+# R2 is shared across tenants, so it belongs to the platform console, not to
+# a tenant's admin config. All three endpoints are super-admin gated; the
+# frontend never receives R2 credentials, only a short-lived presigned URL.
+
+
+@router.get("/api/v1/platform/storage/r2/status")
+async def r2_storage_status(ctx: AuthContext = Depends(authorize())):
+    service.require_super_admin(ctx)
+    from app.services.storage.r2_client import r2_status
+
+    return await r2_status()
+
+
+@router.get("/api/v1/platform/storage/r2/objects")
+async def r2_storage_objects(
+    prefix: str = "",
+    max_keys: int = Query(100, ge=1, le=1000),
+    continuation_token: str | None = None,
+    ctx: AuthContext = Depends(authorize()),
+):
+    service.require_super_admin(ctx)
+    from app.services.storage.r2_client import list_r2_objects
+
+    return await list_r2_objects(
+        prefix=prefix, max_keys=max_keys, continuation_token=continuation_token
+    )
+
+
+@router.get("/api/v1/platform/storage/r2/presigned")
+async def r2_storage_presigned(
+    key: str = Query(..., min_length=1, max_length=1024),
+    expires_in: int = Query(300, ge=60, le=3600),
+    ctx: AuthContext = Depends(authorize()),
+):
+    """Short-lived read URL for one object. Audited like other platform grants."""
+    service.require_super_admin(ctx)
+    from app.services.storage.r2_client import generate_presigned_url
+
+    url = await generate_presigned_url(key, expires_in=expires_in)
+    if not url:
+        raise HTTPException(status_code=503, detail={"error_code": "R2_UNAVAILABLE"})
+
+    actor_id, actor_email = _actor(ctx)
+    factory = get_session_factory()
+    async with factory() as session:
+        await service.record_audit(
+            session,
+            actor_id=actor_id,
+            actor_email=actor_email,
+            institution_id=None,
+            action="R2_PRESIGNED_URL",
+            detail={"key": key, "expires_in": expires_in},
+        )
+        await session.commit()
+    return {"url": url, "expires_in": expires_in}
 
 
 @router.get("/api/v1/platform/permissions")

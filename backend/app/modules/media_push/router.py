@@ -38,6 +38,12 @@ ALLOWED_EXTENSIONS = {
     ".webp",
 }
 
+# Scheduled and recurring board pushes can fire days after upload, so boards
+# fetch these URLs without auth headers. Seven days is the deliberate ceiling;
+# anything longer turns a presigned URL into a permanent bearer token.
+MEDIA_PRESIGNED_TTL_SECONDS = 7 * 24 * 3600
+MEDIA_MAX_BYTES = 50 * 1024 * 1024
+
 
 @router.post("/upload")
 async def upload_media(
@@ -65,12 +71,25 @@ async def upload_media(
     file_data = await file.read()
     if not file_data:
         raise HTTPException(status_code=400, detail="Empty file")
+    if len(file_data) > MEDIA_MAX_BYTES:
+        raise HTTPException(status_code=413, detail="Media file exceeds 50 MB limit")
 
+    from app.services.storage.clamav_client import scan_bytes
     from app.services.storage.r2_client import generate_presigned_url, upload_to_r2
+
+    is_clean, scan_result = await scan_bytes(file_data)
+    if not is_clean:
+        raise HTTPException(status_code=400, detail=scan_result)
+
+    # The literal "media_push" used to land here produced keys containing
+    # `faculty_private/None/...`. Media belongs to the caller's tenant.
+    institution_id = getattr(ctx, "institution_id", None)
+    if not institution_id:
+        raise HTTPException(status_code=403, detail={"error_code": "TENANT_MISMATCH"})
 
     storage_path = await upload_to_r2(
         data=file_data,
-        institution_id="media_push",
+        institution_id=institution_id,
         scope="media",
         file_name=file.filename,
     )
@@ -78,7 +97,9 @@ async def upload_media(
     if not storage_path:
         raise HTTPException(status_code=500, detail="Failed to upload to storage")
 
-    presigned_url = await generate_presigned_url(storage_path, expires_in=86400 * 7)
+    presigned_url = await generate_presigned_url(
+        storage_path, expires_in=MEDIA_PRESIGNED_TTL_SECONDS
+    )
     if not presigned_url:
         raise HTTPException(status_code=500, detail="Failed to generate download URL")
 

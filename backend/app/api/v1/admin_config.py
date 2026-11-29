@@ -63,6 +63,35 @@ async def _resolve_institution_id(ctx: AuthContext) -> str:
     return inst
 
 
+async def _validate_board_ids(institution_id: str, board_ids: list[str]) -> None:
+    """Reject board IDs that do not belong to the caller's institution.
+
+    A caller-supplied board ID is untrusted input. Without this check a tenant
+    admin could write promo flags into a board owned by another tenant.
+    """
+    from sqlalchemy import select
+
+    from app.core.database import get_session_factory
+    from app.models.user import User
+
+    factory = get_session_factory()
+    async with factory() as session:
+        stmt = scope_select(select(User.id), User).where(
+            User.institution_id == institution_id,
+            User.role == "board",
+            User.id.in_(board_ids),
+        )
+        owned = set((await session.execute(stmt)).scalars().all())
+    if any(board_id not in owned for board_id in board_ids):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail={
+                "error_code": "TENANT_MISMATCH",
+                "message": "One or more board IDs do not belong to your institution.",
+            },
+        )
+
+
 def _promo_public_url(request: Request, institution_id: str, storage_path: str) -> str:
     filename = storage_path.rsplit("/", 1)[-1]
     base = settings.PUBLIC_BASE_URL.rstrip("/") or str(request.base_url).rstrip("/")
@@ -181,7 +210,6 @@ async def set_promo_poster(
     start_date: str | None = Form(None),
     end_date: str | None = Form(None),
     board_ids: str | None = Form(None),
-    institution_id: str | None = Form(None),
     ctx: AuthContext = Depends(authorize(permissions=[Permission.CONFIG_UPDATE])),
 ):
     """Upload a promo poster, store on R2, and publish to boards via config flags.
@@ -190,7 +218,9 @@ async def set_promo_poster(
     next heartbeat — no restart). Dates are optional ISO-8601 strings; boards show
     the poster only while `now` is within [start_date, end_date].
     """
-    inst = institution_id or await _resolve_institution_id(ctx)
+    # Never trust a tenant supplied by the request body. The caller's auth
+    # context is the only source of the institution being written to.
+    inst = await _resolve_institution_id(ctx)
 
     for label, value in (("start_date", start_date), ("end_date", end_date)):
         if value:
@@ -255,6 +285,7 @@ async def set_promo_poster(
             )
 
     if target_boards:
+        await _validate_board_ids(inst, target_boards)
         for bid in target_boards:
             # Board-level override carries only the promo keys so institution-wide
             # flags keep flowing through the normal merge order.
