@@ -152,7 +152,7 @@ import 'package:http/http.dart' as http;
 
 class SmartBoardApi {
   final _auth = FirebaseAuth.instance;
-  static const _baseUrl = 'https://api-dev.balaseetharamanjaneyulu.com';
+  static const _baseUrl = 'https://api-stage.intelliattend.app';
 
   Future<Map<String, String>> _authHeaders() async {
     final token = await _auth.currentUser?.getIdToken();
