@@ -1,29 +1,6 @@
 {
-  "bare_datetime_now": [
-    "app/services/academic/slot_definition_service.py::now = datetime.now()",
-    "app/services/academic/slot_definition_service.py::now = datetime.now()",
-    "app/services/academic/slot_definition_service.py::return days[datetime.now().weekday()]"
-  ],
-  "date_today": [
-    "app/api/v1/faculty.py::today = date.today()",
-    "app/api/v1/student.py::today = date.today()",
-    "app/api/v1/student.py::today = date.today()"
-  ],
-  "utcnow": [
-    "app/services/admin/accountable_device_service.py::bp.last_heartbeat_at = datetime.utcnow()",
-    "app/services/admin/accountable_device_service.py::bp.last_heartbeat_at = datetime.utcnow()",
-    "app/services/admin/accountable_device_service.py::bp.last_telemetry_at = datetime.utcnow()",
-    "app/services/admin/accountable_device_service.py::bp.last_telemetry_at = datetime.utcnow()",
-    "app/services/admin/accountable_device_service.py::bp.updated_at = datetime.utcnow()",
-    "app/services/admin/accountable_device_service.py::created_at=datetime.utcnow(),",
-    "app/services/admin/accountable_device_service.py::return {\"status\": \"ok\", \"server_time\": datetime.utcnow()}",
-    "app/services/admin/accountable_device_service.py::return {\"status\": \"ok\", \"server_time\": datetime.utcnow()}",
-    "app/services/admin/accountable_device_service.py::updated_at=datetime.utcnow(),",
-    "app/services/admin/accountable_device_service.py::user.updated_at = datetime.utcnow()",
-    "app/services/auth/otp_service.py::data[\"verified_at\"] = datetime.utcnow().isoformat()"
-  ],
-  "fixed_timezone": [
-    "app/modules/platform/schemas.py::timezone: str = \"Asia/Kolkata\"",
-    "app/services/notification/period_alert_service.py::return [(str(r[0]), r[1] or \"Asia/Kolkata\") for r in rows]"
-  ]
+  "bare_datetime_now": [],
+  "date_today": [],
+  "utcnow": [],
+  "fixed_timezone": []
 }

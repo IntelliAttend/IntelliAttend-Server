@@ -866,6 +866,7 @@ async def faculty_timetable(
 
     from sqlalchemy import outerjoin, select
 
+    from app.core import time as time_mod
     from app.core.database import get_session_factory
     from app.models.department import Course
     from app.models.enrollment import TimetableSlot
@@ -876,7 +877,7 @@ async def faculty_timetable(
         except ValueError:
             raise HTTPException(status_code=400, detail="Invalid date format, use YYYY-MM-DD")
     else:
-        today = date.today()
+        today = time_mod.today()
         start = today - timedelta(days=today.weekday())
 
     end = start + timedelta(days=6)

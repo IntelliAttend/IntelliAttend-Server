@@ -7,6 +7,8 @@ from typing import Any
 
 from pydantic import BaseModel, Field
 
+from app.core.config import settings
+
 
 class DashboardResponse(BaseModel):
     live_tenants: int
@@ -42,7 +44,7 @@ class InstitutionDetail(InstitutionSummary):
 class CreateInstitutionRequest(BaseModel):
     name: str = Field(min_length=2, max_length=150)
     slug: str = Field(pattern=r"^[a-z][a-z0-9-]{2,31}$")
-    timezone: str = "Asia/Kolkata"
+    timezone: str = settings.TIMEZONE
     plan: str = "campus_core"
 
 

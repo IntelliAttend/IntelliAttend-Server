@@ -1,9 +1,10 @@
 import logging
-from datetime import datetime, timedelta
+from datetime import timedelta
 
 from fastapi import HTTPException, status
 from sqlalchemy import select
 
+from app.core import time as time_mod
 from app.core.database import get_session_factory
 from app.core.security import create_access_token, decode_token
 from app.core.tenancy.repository import guard_fetch_or_none, scope_select
@@ -155,7 +156,7 @@ class AccountableDeviceService:
                 )
                 if metadata:
                     bp.hardware_details = metadata
-                bp.updated_at = datetime.utcnow()
+                bp.updated_at = time_mod.utc_now()
             else:
                 bp = BoardProfile(
                     user_id=board_id,
@@ -165,13 +166,13 @@ class AccountableDeviceService:
                     if metadata
                     else f"SmartBoard-{board_id}",
                     hardware_details=metadata,
-                    created_at=datetime.utcnow(),
-                    updated_at=datetime.utcnow(),
+                    created_at=time_mod.utc_now(),
+                    updated_at=time_mod.utc_now(),
                 )
                 session.add(bp)
 
             user.auth_status = "active"
-            user.updated_at = datetime.utcnow()
+            user.updated_at = time_mod.utc_now()
 
             if firebase_uid and not user.firebase_uid:
                 user.firebase_uid = firebase_uid
@@ -290,8 +291,8 @@ class AccountableDeviceService:
                 result = await session.execute(stmt)
                 bp = result.scalar_one_or_none()
                 if bp:
-                    bp.last_heartbeat_at = datetime.utcnow()
-                    bp.last_telemetry_at = datetime.utcnow()
+                    bp.last_heartbeat_at = time_mod.utc_now()
+                    bp.last_telemetry_at = time_mod.utc_now()
                     bp.app_version = heartbeat.app_version
                     bp.screen_state = heartbeat.screen_state
                     if heartbeat.system_metrics:
@@ -300,7 +301,7 @@ class AccountableDeviceService:
                         bp.network_latency_ms = heartbeat.system_metrics.network_latency_ms
                     await session.commit()
 
-            return {"status": "ok", "server_time": datetime.utcnow()}
+            return {"status": "ok", "server_time": time_mod.utc_now()}
 
         async with get_session_factory()() as session:
             stmt = scope_select(select(BoardProfile), BoardProfile, allow_no_campus=True).where(BoardProfile.user_id == board_id).limit(1)
@@ -315,8 +316,8 @@ class AccountableDeviceService:
             if not binding_valid:
                 raise HTTPException(status_code=401, detail="Hardware security binding violation.")
 
-            bp.last_heartbeat_at = datetime.utcnow()
-            bp.last_telemetry_at = datetime.utcnow()
+            bp.last_heartbeat_at = time_mod.utc_now()
+            bp.last_telemetry_at = time_mod.utc_now()
             bp.app_version = heartbeat.app_version
             bp.screen_state = heartbeat.screen_state
             if heartbeat.system_metrics:
@@ -331,4 +332,4 @@ class AccountableDeviceService:
                 except Exception as e:
                     logger.debug("Failed to cache hardware_id for %s: %s", board_id, e)
 
-        return {"status": "ok", "server_time": datetime.utcnow()}
+        return {"status": "ok", "server_time": time_mod.utc_now()}
