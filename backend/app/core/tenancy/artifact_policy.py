@@ -142,6 +142,11 @@ def build_storage_path(
     validate_entity_type(entity_type)
     if any(c in institution_id for c in ("/", "\\", "..", " ")) or not institution_id:
         raise ArtifactPolicyError("INVALID_TENANT", "Invalid institution id")
+    # Promo posters are consumed by the unauthenticated public branding proxy,
+    # whose key shape is part of the board contract. Keep that shape here —
+    # still centrally defined, never assembled by a router.
+    if entity_type == "promo":
+        return f"{institution_id}/promo/{artifact_id}{ext}"
     target = entity_id or UNBOUND_ENTITY_ID
     if any(c in target for c in ("/", "\\", "..", " ")):
         raise ArtifactPolicyError("INVALID_ENTITY", "Invalid entity id")
