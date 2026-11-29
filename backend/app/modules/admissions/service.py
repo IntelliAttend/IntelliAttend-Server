@@ -218,6 +218,24 @@ class AdmissionService:
         session.add(admission)
         await session.flush()
 
+        attachment_ids = data.get("attachment_ids") or []
+        if attachment_ids:
+            from app.services.storage.artifact_service import (
+                ArtifactService,
+                ArtifactServiceError,
+            )
+
+            try:
+                await ArtifactService.bind(
+                    session,
+                    artifact_ids=list(attachment_ids),
+                    entity_type="admission",
+                    entity_id=str(admission.id),
+                    actor_id=created_by or "",
+                )
+            except ArtifactServiceError as exc:
+                raise AdmissionError(exc.message) from exc
+
         instance = await WorkflowEngine.start(
             workflow_code=WORKFLOW_CODE,
             entity_type="admission",
