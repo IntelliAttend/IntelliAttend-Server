@@ -365,19 +365,25 @@ def authorize(
         from app.repositories.user_repository import UserRepository
 
         repo = UserRepository()
-        user = await repo.get_user_by_firebase_uid(uid)
+        # The tenant binding is derived from the user row, but RLS already
+        # hides that row without a context. Bootstrap the identity under the
+        # platform exemption, then bind the request normally below.
+        from app.core.tenancy.context import system_context
 
-        if not user:
-            email = decoded.get("email")
-            if email:
-                candidate = await repo.get_user_by_email(email)
-                if candidate is not None and not getattr(candidate, "firebase_uid", None):
-                    user = candidate
-                    logger.warning(
-                        "Linking unlinked account email=%s uid=%s (one-time backfill)",
-                        email,
-                        uid,
-                    )
+        with system_context("authorize"):
+            user = await repo.get_user_by_firebase_uid(uid)
+
+            if not user:
+                email = decoded.get("email")
+                if email:
+                    candidate = await repo.get_user_by_email(email)
+                    if candidate is not None and not getattr(candidate, "firebase_uid", None):
+                        user = candidate
+                        logger.warning(
+                            "Linking unlinked account email=%s uid=%s (one-time backfill)",
+                            email,
+                            uid,
+                        )
 
         if not user:
             raise HTTPException(
@@ -402,15 +408,30 @@ def authorize(
 
         # Backfill firebase_uid if missing
         if not user.firebase_uid and uid:
-            await repo.backfill_firebase_uid(user.id, uid)
+            with system_context("authorize-backfill"):
+                await repo.backfill_firebase_uid(user.id, uid)
 
         # Tenancy choke point (MULTITENANCY.md D6/D7): bind the request to the
         # user's institution. Claim-vs-row mismatch and suspended tenants
         # fail closed before any product query is issued. Sets TenantContext
         # for repository helpers + RLS plumbing.
-        from app.core.tenancy.context import resolve_tenant_context, set_tenant_context
+        from app.core.tenancy.context import (
+            TenantContext,
+            resolve_tenant_context,
+            set_tenant_context,
+        )
         from app.core.tenancy.errors import TenantMismatchError, TenantSuspendedError
 
+        # resolve_tenant_context() reads the institution and its module rows.
+        # RLS must see the user's tenant before that query, otherwise every
+        # module appears disabled and the request fails closed with 403.
+        set_tenant_context(
+            TenantContext(
+                tenant_id=str(user.institution_id),
+                user_id=getattr(user, "id", "") or "",
+                role=getattr(user, "role", "") or "",
+            )
+        )
         try:
             tenant_context = await resolve_tenant_context(user, decoded)
         except TenantMismatchError:
