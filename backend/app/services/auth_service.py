@@ -14,6 +14,12 @@ from fastapi import HTTPException, Request, status
 from firebase_admin import auth
 
 from app.core.config import settings
+from app.core.tenancy.context import (
+    TenantContext,
+    clear_tenant_context,
+    set_tenant_context,
+    system_context,
+)
 from app.core.tenancy.repository import scope_select
 from app.repositories.user_repository import UserRepository
 from app.schemas.auth_schema import VerifySessionRequest
@@ -217,9 +223,14 @@ class AuthService:
 
         user_repo = UserRepository()
 
-        user_data = await user_repo.get_user_by_firebase_uid(uid)
-        if not user_data:
-            user_data = await user_repo.get_user_by_email(email)
+        # /auth/status receives the token in the request body, so the HTTP
+        # tenant middleware cannot set a tenant context. Resolve the identity
+        # under the platform exemption first, then scope the rest of the
+        # lookup to that user's institution.
+        with system_context("auth-status"):
+            user_data = await user_repo.get_user_by_firebase_uid(uid)
+            if not user_data:
+                user_data = await user_repo.get_user_by_email(email)
 
         if not user_data:
             return {
@@ -231,20 +242,33 @@ class AuthService:
             }
 
         section_id = None
-        if user_data.role == "student":
-            from sqlalchemy import select
-
-            from app.core.database import get_session_factory
-            from app.models.student_profile import StudentProfile
-
-            factory = get_session_factory()
-            async with factory() as session:
-                result = await session.execute(
-                    scope_select(select(StudentProfile), StudentProfile).where(StudentProfile.user_id == user_data.id)
+        if user_data.institution_id:
+            set_tenant_context(
+                TenantContext(
+                    tenant_id=user_data.institution_id,
+                    user_id=user_data.id,
+                    role=user_data.role,
                 )
-                sp = result.scalar_one_or_none()
-                if sp and sp.section_id:
-                    section_id = sp.section_id
+            )
+        try:
+            if user_data.role == "student":
+                from sqlalchemy import select
+
+                from app.core.database import get_session_factory
+                from app.models.student_profile import StudentProfile
+
+                factory = get_session_factory()
+                async with factory() as session:
+                    result = await session.execute(
+                        scope_select(select(StudentProfile), StudentProfile).where(
+                            StudentProfile.user_id == user_data.id
+                        )
+                    )
+                    sp = result.scalar_one_or_none()
+                    if sp and sp.section_id:
+                        section_id = sp.section_id
+        finally:
+            clear_tenant_context()
 
         return {
             "auth_status": user_data.auth_status or "",
