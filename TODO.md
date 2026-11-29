@@ -676,6 +676,18 @@ that gate stays closed — see `backend/app/core/tenant_session.py`.
 
 Do not start without a deploy window and approval.
 
+Completed 2026-11-29 (data correction in the existing production DB):
+- [x] Fresh backup before writes: `/root/db-backups/pre_tenant_consolidation_20261129_073855.sql.gz`
+- [x] Tenant consolidation: `mrcet_001` → `mrcet`; 21 inert test tenants deleted; one institution row remains.
+- [x] All tenant-owned rows moved to `mrcet`; cross-tenant user/session records = 0.
+- [x] Hydration/version caches cleared.
+- [x] Academic metadata repair executed: enrollment years, program/department links, session terms, course regulations, timetable grid links and room floors all corrected.
+- [x] `attendance_core` and other modules are enabled for `mrcet`; the faculty dashboard root cause (`MODULE_NOT_ENABLED` for `mrcet_001`) is removed.
+
+Still pending for the formal cut-over:
+- [ ] Database/role rename as documented below, if that step is still required.
+- [ ] Full production promotion of the ICOP kernel through `school-main`.
+
 - [ ] Stop the API container
 - [ ] Rename production DB `intelliattend_school` → `intelliattend_prod`
 - [ ] Drop the stray empty `intelliattend` database
