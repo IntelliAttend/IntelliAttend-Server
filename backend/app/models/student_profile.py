@@ -7,6 +7,7 @@ from sqlalchemy import (
     DateTime,
     Float,
     ForeignKey,
+    Integer,
     SmallInteger,
     String,
     Text,
@@ -19,7 +20,11 @@ from app.models.base import Base
 class StudentProfile(Base):
     __tablename__ = "student_profiles"
 
-    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    # SQLite only auto-increments an INTEGER PRIMARY KEY, so the bigint
+    # key gets a sqlite variant. PostgreSQL behaviour is unchanged.
+    id: Mapped[int] = mapped_column(
+        BigInteger().with_variant(Integer, "sqlite"), primary_key=True, autoincrement=True
+    )
     institution_id: Mapped[str] = mapped_column(
         String(20), ForeignKey("institutions.id", ondelete="CASCADE"), nullable=True
     )
@@ -80,6 +85,11 @@ class StudentProfile(Base):
         DateTime(timezone=True), nullable=False, default=lambda: datetime.now(UTC)
     )
 
-    __table_args__ = (CheckConstraint("year BETWEEN 1 AND 5", name="ck_student_profiles_year"),)
+    __table_args__ = (
+        # K-12 grades run 1..12; higher education runs years 1..5. One range
+        # covers both, so a school may hold Class 8 and an engineering
+        # college year 3 in the same table.
+        CheckConstraint("year BETWEEN 1 AND 12", name="ck_student_profiles_year"),
+    )
 
     user = relationship("User", back_populates="student_profile")

@@ -7,6 +7,7 @@ from firebase_admin import auth as firebase_auth
 from sqlalchemy import select
 
 from app.core.database import get_session_factory
+from app.core.tenancy.repository import guard_fetch_or_none, scope_select
 from app.models.department import Department
 from app.models.faculty_profile import FacultyProfile
 from app.models.user import User
@@ -21,11 +22,12 @@ class FacultyService:
         limit: int = 100,
         offset: int = 0,
         department: str | None = None,
+        resource_ids: set[str] | None = None,
     ) -> list[dict]:
         factory = get_session_factory()
         async with factory() as session:
             stmt = (
-                select(
+                scope_select(select(
                     User.id,
                     User.name,
                     User.email,
@@ -35,7 +37,7 @@ class FacultyService:
                     FacultyProfile.designation,
                     FacultyProfile.department_id,
                     Department.name.label("department_name"),
-                )
+                ), User)
                 .outerjoin(FacultyProfile, User.id == FacultyProfile.user_id)
                 .outerjoin(Department, FacultyProfile.department_id == Department.id)
                 .where(User.role == "faculty", User.is_active == True)
@@ -45,6 +47,8 @@ class FacultyService:
             )
             if department:
                 stmt = stmt.where(Department.name == department)
+            if resource_ids:
+                stmt = stmt.where(FacultyProfile.department_id.in_(resource_ids))
 
             result = await session.execute(stmt)
             rows = result.all()
@@ -70,7 +74,7 @@ class FacultyService:
         factory = get_session_factory()
         async with factory() as session:
             stmt = (
-                select(
+                scope_select(select(
                     User.id,
                     User.name,
                     User.email,
@@ -81,7 +85,7 @@ class FacultyService:
                     FacultyProfile.designation,
                     FacultyProfile.department_id,
                     Department.name.label("department_name"),
-                )
+                ), User)
                 .outerjoin(FacultyProfile, User.id == FacultyProfile.user_id)
                 .outerjoin(Department, FacultyProfile.department_id == Department.id)
                 .where(User.id == faculty_id, User.role == "faculty")
@@ -104,81 +108,101 @@ class FacultyService:
             }
 
     @staticmethod
-    async def create_faculty(data: dict) -> dict:
+    async def create_faculty(
+        data: dict, *, actor_id: str = "", institution_id: str = ""
+    ) -> dict:
+        """Create a faculty account with one-time credentials.
+
+        Security rules: the user id is tenant-derived (never a caller-supplied
+        global key), an existing Firebase identity is never adopted across
+        tenants, and a failed database write rolls back the Firebase account.
+        """
         factory = get_session_factory()
         now = datetime.now(UTC)
+        fb_uid: str | None = None
 
         async with factory() as session:
-            existing = await session.execute(select(User).where(User.email == data["email"]))
+            from app.core.identity import user_email_for
+
+            local = data.get("employee_id") or data["email"].split("@")[0]
+            user_id = await user_email_for(session, local, institution_id=institution_id or None)
+            email = user_id
+            existing = await session.execute(
+                scope_select(select(User), User).where(User.email == email)
+            )
             if existing.scalar_one_or_none():
                 raise ValueError("EMAIL_EXISTS")
 
-            user_id = data.get("employee_id") or data["email"].split("@")[0]
+            temp_password = FacultyService._generate_temp_password()
+            from app.services.admin.board_admin_service import BoardAdminService
 
-            user = User(
-                id=user_id,
-                email=data["email"],
-                name=data["name"],
-                phone=data.get("phone", ""),
-                role="faculty",
-                auth_status="pending",
-                is_active=True,
-                created_at=now,
-                updated_at=now,
-            )
-            session.add(user)
-            await session.flush()
+            try:
+                fb_user = firebase_auth.create_user(
+                    email=email, password=temp_password, display_name=data["name"],
+                )
+                fb_uid = fb_user.uid
+            except firebase_auth.EmailAlreadyExistsError as exc:
+                # Never take over a Firebase account that may belong to a
+                # different tenant — this is a cross-tenant account-linking
+                # vector. Refuse and let the operator resolve it explicitly.
+                raise ValueError("EMAIL_EXISTS") from exc
+            except Exception as exc:
+                raise ValueError(f"FIREBASE_CREATION_FAILED: {exc}") from exc
 
-            from app.core.tenancy.repository import stamp_if_context
+            if not BoardAdminService._verify_firebase_credentials(email, temp_password):
+                firebase_auth.delete_user(fb_uid)
+                fb_uid = None
+                raise ValueError("CREDENTIAL_VERIFICATION_FAILED")
 
-            profile = FacultyProfile(
-                user_id=user.id,
-                employee_id=data.get("employee_id"),
-                department_id=data.get("department_id"),
-                designation=data.get("designation"),
-                created_at=now,
-                updated_at=now,
-            )
-            stamp_if_context(profile)
-            session.add(profile)
-            await session.commit()
+            try:
+                user = User(
+                    id=user_id,
+                    email=email,
+                    name=data["name"],
+                    phone=data.get("phone", ""),
+                    role="faculty",
+                    firebase_uid=fb_uid,
+                    auth_status="pending",
+                    is_active=True,
+                    created_at=now,
+                    updated_at=now,
+                )
+                session.add(user)
+                await session.flush()
 
-        # Create Firebase Auth user with temporary password
-        temp_password = FacultyService._generate_temp_password()
-        try:
-            fb_user = firebase_auth.create_user(
-                email=data["email"],
-                password=temp_password,
-                display_name=data["name"],
-            )
-            # Backfill firebase_uid
-            async with factory() as session:
-                db_user = await session.get(User, user_id)
-                if db_user:
-                    db_user.firebase_uid = fb_user.uid
-                    await session.commit()
-        except firebase_auth.EmailAlreadyExistsError:
-            fb_user = firebase_auth.get_user_by_email(data["email"])
-            firebase_auth.update_user(fb_user.uid, password=temp_password)
-            async with factory() as session:
-                db_user = await session.get(User, user_id)
-                if db_user:
-                    db_user.firebase_uid = fb_user.uid
-                    await session.commit()
-        except Exception as e:
-            logger.error("Failed to create Firebase user for %s: %s", data["email"], e)
-            raise ValueError(f"FIREBASE_CREATION_FAILED: {e}")
+                from app.core.tenancy.audit import record_tenant_audit
+                from app.core.tenancy.repository import stamp_if_context
 
-        logger.info(
-            "Created faculty %s (%s) firebase_uid=%s",
-            user.id,
-            user.email,
-            fb_user.uid,
-        )
+                profile = FacultyProfile(
+                    user_id=user.id,
+                    employee_id=data.get("employee_id"),
+                    department_id=data.get("department_id"),
+                    designation=data.get("designation"),
+                    created_at=now,
+                    updated_at=now,
+                )
+                stamp_if_context(profile)
+                session.add(profile)
+                await record_tenant_audit(
+                    session, institution_id=institution_id or "", actor_id=actor_id,
+                    action="FACULTY_CREATED", target_id=user.id,
+                    detail={"email": email, "department_id": data.get("department_id")},
+                )
+                await session.commit()
+            except Exception:
+                # Compensate: do not leave an orphan Firebase identity behind.
+                if fb_uid:
+                    try:
+                        firebase_auth.delete_user(fb_uid)
+                    except Exception:
+                        logger.exception("could not roll back Firebase user %s", fb_uid)
+                raise
+
+        logger.info("Created faculty %s (%s) firebase_uid=%s", user_id, email, fb_uid)
         return {
-            "id": user.id,
-            "name": user.name,
-            "email": user.email,
+            "id": user_id,
+            "name": data["name"],
+            "email": email,
             "temporary_password": temp_password,
         }
 
@@ -199,7 +223,7 @@ class FacultyService:
     async def update_faculty(faculty_id: str, data: dict) -> None:
         factory = get_session_factory()
         async with factory() as session:
-            user = await session.get(User, faculty_id)
+            user = guard_fetch_or_none(await session.get(User, faculty_id))
             if not user or user.role != "faculty":
                 raise ValueError("FACULTY_NOT_FOUND")
 
@@ -207,7 +231,7 @@ class FacultyService:
                 user.name = data["name"]
             if "email" in data:
                 existing = await session.execute(
-                    select(User).where(User.email == data["email"], User.id != faculty_id)
+                    scope_select(select(User), User).where(User.email == data["email"], User.id != faculty_id)
                 )
                 if existing.scalar_one_or_none():
                     raise ValueError("EMAIL_EXISTS")
@@ -215,7 +239,7 @@ class FacultyService:
             if "phone" in data:
                 user.phone = data["phone"]
 
-            fp_stmt = select(FacultyProfile).where(FacultyProfile.user_id == faculty_id)
+            fp_stmt = scope_select(select(FacultyProfile), FacultyProfile).where(FacultyProfile.user_id == faculty_id)
             fp = (await session.execute(fp_stmt)).scalar_one_or_none()
             if fp:
                 if "employee_id" in data:
@@ -234,14 +258,14 @@ class FacultyService:
     async def delete_faculty(faculty_id: str) -> None:
         factory = get_session_factory()
         async with factory() as session:
-            user = await session.get(User, faculty_id)
+            user = guard_fetch_or_none(await session.get(User, faculty_id))
             if not user or user.role != "faculty":
                 raise ValueError("FACULTY_NOT_FOUND")
 
             user.is_active = False
             user.deleted_at = datetime.now(UTC)
 
-            fp_stmt = select(FacultyProfile).where(FacultyProfile.user_id == faculty_id)
+            fp_stmt = scope_select(select(FacultyProfile), FacultyProfile).where(FacultyProfile.user_id == faculty_id)
             fp = (await session.execute(fp_stmt)).scalar_one_or_none()
             if fp:
                 fp.deleted_at = datetime.now(UTC)

@@ -8,11 +8,28 @@ Templates are seed presets, not code paths: `solo_operator` (one person does
 everything), `departmental` (typical college), `committee` (office split).
 The DB stores only per-user overrides; granting here changes what a login
 sees via `me/context` without any deployment.
+
+.. note::
+
+   **This vocabulary is on its way out.** It duplicated the RBAC
+   `Permission` enum with a coarser alias for each one, and — because no
+   route ever checked a capability — the two drifted: `admissions.verify`
+   and `office.workflow` were mapped to a module named ``office`` that is
+   not a module at all, so they were unreachable under any configuration.
+
+   `Permission` is now the single enforcement vocabulary, and
+   `PERMISSION_MODULE` in `app.core.rbac.permissions` is the single module
+   mapping. This module keeps the alias table so the platform console and
+   the older clients can still speak the coarse vocabulary, and so the
+   mapping is not lost in the rename.
 """
 
 from __future__ import annotations
 
 from enum import StrEnum
+from typing import Any
+
+from app.core.rbac.permissions import PERMISSION_MODULE, Permission
 
 
 class Capability(StrEnum):
@@ -39,28 +56,41 @@ class Capability(StrEnum):
     USER_MANAGE = "user.manage"
 
 
+#: Each coarse capability is the alias of exactly one enforcement
+#: permission. This is the single place the two vocabularies meet.
+CAPABILITY_PERMISSION: dict[Capability, Permission] = {
+    Capability.ATTENDANCE_MARK: Permission.ATTENDANCE_OVERRIDE,
+    Capability.ATTENDANCE_VIEW: Permission.ATTENDANCE_VIEW,
+    Capability.TIMETABLE_VIEW: Permission.TIMETABLE_VIEW,
+    Capability.TIMETABLE_PUBLISH: Permission.TIMETABLE_PUBLISH,
+    Capability.SESSION_CREATE: Permission.SESSION_CREATE,
+    Capability.REPORT_VIEW: Permission.REPORT_VIEW,
+    Capability.REPORT_EXPORT: Permission.REPORT_EXPORT,
+    Capability.STUDENT_VIEW: Permission.STUDENT_VIEW,
+    Capability.FACULTY_VIEW: Permission.FACULTY_VIEW,
+    Capability.BOARD_DISPLAY: Permission.SMARTBOARD_VIEW,
+    Capability.BOARD_UPDATE: Permission.SMARTBOARD_MANAGE,
+    Capability.EXAMS_SCHEDULE: Permission.EXAM_SCHEDULE,
+    Capability.EXAMS_VIEW: Permission.EXAM_VIEW,
+    Capability.FEES_VIEW: Permission.FEE_VIEW,
+    Capability.FEES_RECONCILE: Permission.FEE_MANAGE,
+    Capability.ADMISSIONS_VERIFY: Permission.ADMISSION_APPROVE,
+    Capability.OFFICE_WORKFLOW: Permission.WORKFLOW_ACT,
+    Capability.NOTIFY_SEND: Permission.NOTIFICATION_SEND,
+    Capability.LEAVE_APPROVE: Permission.LEAVE_APPROVE,
+    Capability.SETTINGS_EDIT: Permission.CONFIG_UPDATE,
+    Capability.USER_MANAGE: Permission.USER_UPDATE,
+}
+
+
+#: The module that owns each capability, derived from the permission it
+#: aliases. Deriving it rather than declaring it is what fixed the
+#: ``office`` bug: ``admissions.verify`` and ``office.workflow`` pointed at
+#: a module named ``office``, which is not a module, so they sat outside
+#: every ceiling and could never be granted - not even explicitly.
 CAPABILITY_MODULE: dict[Capability, str] = {
-    Capability.ATTENDANCE_MARK: "attendance_core",
-    Capability.ATTENDANCE_VIEW: "attendance_core",
-    Capability.TIMETABLE_VIEW: "attendance_core",
-    Capability.TIMETABLE_PUBLISH: "attendance_core",
-    Capability.SESSION_CREATE: "attendance_core",
-    Capability.REPORT_VIEW: "attendance_core",
-    Capability.REPORT_EXPORT: "attendance_core",
-    Capability.STUDENT_VIEW: "attendance_core",
-    Capability.FACULTY_VIEW: "attendance_core",
-    Capability.BOARD_DISPLAY: "smartboard",
-    Capability.BOARD_UPDATE: "smartboard",
-    Capability.EXAMS_SCHEDULE: "examinations",
-    Capability.EXAMS_VIEW: "examinations",
-    Capability.FEES_VIEW: "fees",
-    Capability.FEES_RECONCILE: "fees",
-    Capability.ADMISSIONS_VERIFY: "office",
-    Capability.OFFICE_WORKFLOW: "office",
-    Capability.NOTIFY_SEND: "notifications",
-    Capability.LEAVE_APPROVE: "leaves",
-    Capability.SETTINGS_EDIT: "admin_console",
-    Capability.USER_MANAGE: "admin_console",
+    capability: PERMISSION_MODULE[permission]
+    for capability, permission in CAPABILITY_PERMISSION.items()
 }
 
 
@@ -77,6 +107,7 @@ ALL_CAPABILITIES: frozenset[Capability] = frozenset(Capability)
 TEMPLATES: dict[str, dict[str, frozenset[Capability]]] = {
     "solo_operator": {
         "principal": ALL_CAPABILITIES,
+        "dean": ALL_CAPABILITIES,
         "admin": ALL_CAPABILITIES,
         "hod": frozenset({Capability.TIMETABLE_PUBLISH, Capability.REPORT_VIEW}),
         "faculty": frozenset({Capability.ATTENDANCE_MARK, Capability.ATTENDANCE_VIEW}),
@@ -84,6 +115,7 @@ TEMPLATES: dict[str, dict[str, frozenset[Capability]]] = {
     },
     "departmental": {
         "principal": ALL_CAPABILITIES,
+        "dean": ALL_CAPABILITIES - frozenset({Capability.STUDENT_VIEW, Capability.USER_MANAGE}),
         "admin": frozenset(
             {
                 Capability.STUDENT_VIEW,
@@ -123,6 +155,7 @@ TEMPLATES: dict[str, dict[str, frozenset[Capability]]] = {
 # no single operator holding everything except the principal.
 TEMPLATES["committee"] = {
     "principal": ALL_CAPABILITIES,
+    "dean": ALL_CAPABILITIES - frozenset({Capability.STUDENT_VIEW, Capability.USER_MANAGE}),
     "admin": frozenset(
         {
             Capability.STUDENT_VIEW,
@@ -144,10 +177,91 @@ def default_capabilities(template: str, persona: str) -> frozenset[Capability]:
     return TEMPLATES.get(template, {}).get(persona, frozenset())
 
 
+async def effective_template(session: Any, institution_id: str | None) -> str:
+    """The tenant's stored authority preset, or the safe default.
+
+    One resolver for every reader — the platform matrix, `me/context` and
+    `me/capabilities`. A bad or missing setting must never change behaviour
+    silently into a different preset, so unknown values fall back to
+    ``departmental``.
+    """
+    if not institution_id:
+        return "departmental"
+    try:
+        from app.core.settings import resolve_setting
+        from app.core.tenancy.context import tenant_scope
+
+        # Readers include platform services, which run with no tenant context.
+        # Supply one explicitly so the settings read is scoped to this tenant.
+        with tenant_scope(institution_id, role="super_admin", status="platform"):
+            value = await resolve_setting(
+                session, "capability_template", institution_id=institution_id
+            )
+        return str(value) if value in TEMPLATES else "departmental"
+    except Exception:
+        return "departmental"
+
+
 PERSONAS: frozenset[str] = frozenset(
-    {"principal", "admin", "hod", "faculty", "student", "registrar", "accounts", "exam_cell", "watchman"}
+    {
+        "principal", "admin", "dean", "hod", "faculty", "student",
+        "registrar", "accounts", "exam_cell", "watchman",
+    }
 )
 """Person-types a tenant operator can toggle — user.role values plus office personas."""
+
+# Top authority first. Used for roll-up: when a persona is absent from an
+# institution, its capabilities move to the nearest active ancestor.
+PERSONA_ORDER: tuple[str, ...] = (
+    "principal",
+    "admin", "dean", "registrar", "exam_cell", "accounts", "watchman",
+    "hod",
+    "faculty",
+    "student",
+)
+PERSONA_PARENT: dict[str, str] = {
+    "admin": "principal",
+    "dean": "principal",
+    "registrar": "principal",
+    "exam_cell": "principal",
+    "accounts": "principal",
+    "watchman": "principal",
+    "hod": "dean",
+    "faculty": "hod",
+    "student": "faculty",
+}
+TOP_PERSONA = "principal"
+
+ROLE_PERSONA: dict[str, str] = {
+    "admin": "admin",
+    "principal": "principal",
+    "dean": "dean",
+    "hod": "hod",
+    "faculty": "faculty",
+    "student": "student",
+    "watchman": "watchman",
+}
+"""Login role -> capability persona. Office personas are already role keys."""
+
+
+def persona_for_role(role: str) -> str:
+    """The persona a login role maps to in the capability matrix."""
+    return ROLE_PERSONA.get(str(role), str(role))
+
+
+def rollup_target(persona: str, present: dict[str, bool]) -> str:
+    """Nearest active ancestor for an absent persona; always ends at principal."""
+    parent = PERSONA_PARENT.get(persona, TOP_PERSONA)
+    seen: set[str] = set()
+    while parent in seen:
+        return TOP_PERSONA
+    seen.add(parent)
+    while parent != TOP_PERSONA and not present.get(parent, False):
+        parent = PERSONA_PARENT.get(parent, TOP_PERSONA)
+        if parent in seen:
+            return TOP_PERSONA
+        seen.add(parent)
+    return parent
 
 
 def resolve_capabilities(
@@ -180,6 +294,58 @@ def resolve_capabilities(
     return frozenset(result)
 
 
+def resolve_structure(
+    *,
+    template: str,
+    modules: frozenset,
+    presence: dict[str, bool] | None = None,
+    overrides: dict[tuple[str, str], bool] | None = None,
+) -> dict[str, frozenset[Capability]]:
+    """Effective capabilities for every persona after role roll-up.
+
+    A persona the operator marked ABSENT contributes nothing itself: its
+    template capabilities move to the nearest active ancestor (ultimately the
+    principal). So an institution with one authority concentrates every
+    capability there, while an institution with a full office keeps them split.
+    Personas not mentioned in `presence` are present, so nothing changes for
+    institutions that have not configured their structure.
+    """
+    ceiling = capabilities_for_modules(modules)
+    presence = presence or {}
+    overrides = overrides or {}
+
+    active = {p: bool(presence.get(p, True)) for p in PERSONA_ORDER}
+    active[TOP_PERSONA] = True
+
+    effective: dict[str, set[Capability]] = {
+        p: set(default_capabilities(template, p) & ceiling) for p in PERSONA_ORDER
+    }
+
+    # Deepest first: an absent parent carries up everything already rolled
+    # into it from its own absent children.
+    for persona in reversed(PERSONA_ORDER):
+        if persona == TOP_PERSONA or active[persona]:
+            continue
+        target = rollup_target(persona, active)
+        effective[target] |= effective[persona]
+        effective[persona] = set()
+
+    for (persona, code), allowed in overrides.items():
+        if persona not in effective or not active.get(persona, False):
+            continue
+        try:
+            kind = Capability(code)
+        except ValueError:
+            continue
+        if allowed:
+            if kind in ceiling:
+                effective[persona].add(kind)
+        else:
+            effective[persona].discard(kind)
+
+    return {p: frozenset(caps) for p, caps in effective.items()}
+
+
 def persona_matrix(
     *,
     template: str,
@@ -202,10 +368,15 @@ __all__ = [
     "ALL_CAPABILITIES",
     "CAPABILITY_MODULE",
     "PERSONAS",
+    "PERSONA_ORDER",
+    "PERSONA_PARENT",
+    "TOP_PERSONA",
     "Capability",
     "TEMPLATES",
     "capabilities_for_modules",
     "default_capabilities",
     "persona_matrix",
     "resolve_capabilities",
+    "resolve_structure",
+    "rollup_target",
 ]

@@ -1,7 +1,7 @@
 # Architecture context — read this first
 
-**Branch:** `feature/multitenancy-foundation`
-**Status:** choke point + schema completion landed (unpushed) · **Last updated:** 2026-11-09
+**Scope:** architecture baseline for the multitenancy/time work (not a branch status).
+**Status:** model notes below are a snapshot from 2026-11-09 and need re-verification against current `school-dev`; workflow rules now live in [`../DEVELOPER_WORKFLOW.md`](../DEVELOPER_WORKFLOW.md). **Last updated:** 2026-11-28 (docs only)
 **Scope:** design and local changes only. Production is untouched until the cut-over in
 [`MULTITENANCY.md`](./MULTITENANCY.md) Appendix B.5.
 
@@ -164,6 +164,12 @@ Done on this branch:
   2026-27 I-Sem with `source='convention'`. All "now"/"today" call sites go through
   `app/core/time.py` — tenant timezone, then `settings.TIMEZONE`. Gate:
   `scripts/validate_time_model.py`.
+  **Correction (2026-11-25):** the schema landed but runtime consumers largely did not —
+  `academic_terms` / `calendar_days` / `period_grids` were read by migrations and validators
+  only. The execution kernel now lives in `app/core/timekernel/` (tenant clock, term,
+  calendar, pattern and session-window resolvers); period alerts, session freshness/expiry,
+  session IDs and attendance exports consume it. Remaining work is in `TODO.md` under
+  "Time & Calendar kernel".
 
 Still open, in order:
 
@@ -240,7 +246,10 @@ cd backend && ../.venv/bin/python -m pytest tests/tenancy -q                # ch
 
 - Local DB: `intelliattend_dev` (`intelliattend_owner` / `intelliattend_owner_dev`).
 - Snapshots: `~/Dev/IntelliAttend-local-db/*.dump`.
-- Alembic: always local first; single head (`0048_academic_terms_calendar`).
+- Alembic: always local first; verify the current head with
+  `.venv/bin/python -m alembic heads` (the ICOP line renumbers revisions, so a
+  hardcoded number is always stale). An empty DB needs
+  `python backend/scripts/bootstrap_empty_db.py` first.
 - New tenant table? It must carry `institution_id` from day one; then stamp it
   at the creation site (`stamp_if_context` for request paths, explicit tenant
   for device paths). New route? It is `TENANT` by default — confirm in the manifest.

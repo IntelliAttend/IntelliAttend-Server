@@ -14,8 +14,10 @@ while providing 80 bits of collision resistance.
 """
 
 import hashlib
-from datetime import UTC, datetime
-from typing import Optional
+from typing import TYPE_CHECKING, Optional
+
+if TYPE_CHECKING:
+    from app.core.timekernel.clock import Clock
 
 
 def generate_deterministic_session_id(
@@ -23,9 +25,15 @@ def generate_deterministic_session_id(
     section_id: str | None = None,
     smartboard_id: str | None = None,
     date: str | None = None,
+    clock: "Clock | None" = None,
 ) -> str:
     if date is None:
-        date = datetime.now(UTC).date().isoformat()
+        # The old code used the UTC date while session freshness used the
+        # tenant-local date. Between 00:00 and 05:30 IST a class could get an
+        # ID for "yesterday" while being validated as today.
+        from app.core.timekernel import context_clock
+
+        date = (clock or context_clock()).today().isoformat()
 
     if slot_id:
         raw = f"{slot_id}_{date}"

@@ -22,6 +22,7 @@ from sqlalchemy import select
 
 from app.core import redis as redis_core
 from app.core.database import get_session_factory
+from app.core.tenancy.repository import scope_select
 from app.models.faculty_pin import FacultyPin
 
 logger = logging.getLogger(__name__)
@@ -78,7 +79,7 @@ class PinService:
         async with factory() as db:
             # Upsert: update if exists, insert otherwise
             existing = (
-                await db.execute(select(FacultyPin).where(FacultyPin.faculty_id == faculty_id))
+                await db.execute(scope_select(select(FacultyPin), FacultyPin).where(FacultyPin.faculty_id == faculty_id))
             ).scalar_one_or_none()
 
             if existing:
@@ -114,7 +115,7 @@ class PinService:
         factory = get_session_factory()
         async with factory() as db:
             record = (
-                await db.execute(select(FacultyPin).where(FacultyPin.faculty_id == faculty_id))
+                await db.execute(scope_select(select(FacultyPin), FacultyPin).where(FacultyPin.faculty_id == faculty_id))
             ).scalar_one_or_none()
 
             if not record:
@@ -156,7 +157,7 @@ class PinService:
         factory = get_session_factory()
         async with factory() as db:
             record = (
-                await db.execute(select(FacultyPin).where(FacultyPin.faculty_id == faculty_id))
+                await db.execute(scope_select(select(FacultyPin), FacultyPin).where(FacultyPin.faculty_id == faculty_id))
             ).scalar_one_or_none()
 
             if not record:
@@ -225,7 +226,7 @@ class PinService:
         factory = get_session_factory()
         async with factory() as db:
             record = (
-                await db.execute(select(FacultyPin).where(FacultyPin.pin_lookup_hash == lookup))
+                await db.execute(scope_select(select(FacultyPin), FacultyPin).where(FacultyPin.pin_lookup_hash == lookup))
             ).scalar_one_or_none()
 
             if not record:
@@ -275,7 +276,7 @@ class PinService:
         factory = get_session_factory()
         async with factory() as db:
             record = (
-                await db.execute(select(FacultyPin).where(FacultyPin.faculty_id == faculty_id))
+                await db.execute(scope_select(select(FacultyPin), FacultyPin).where(FacultyPin.faculty_id == faculty_id))
             ).scalar_one_or_none()
 
             if not record:

@@ -198,7 +198,55 @@ def main() -> int:
         tables = tenant_tables(cur)
         reassigned: Counter[str] = Counter()
 
+        # Tables that point at academic_terms. A source tenant may hold the
+        # same (year, semester) term as the target; the unique index forbids
+        # moving both rows, so repoint references and drop the duplicate first.
+        term_ref_tables = (
+            "attendance_sessions",
+            "enrollments",
+            "exam_cycles",
+            "faculty_allocations",
+            "sections",
+        )
+
         if source_exists:
+            cur.execute(
+                """
+                select s.id, t.id
+                from academic_terms s
+                join academic_terms t
+                  on t.institution_id = %s
+                 and t.academic_year = s.academic_year
+                 and t.semester = s.semester
+                where s.institution_id = %s
+                """,
+                (args.target, args.source),
+            )
+            collisions = cur.fetchall()
+            for source_term, target_term in collisions:
+                for ref_table in term_ref_tables:
+                    cur.execute(
+                        f'update public."{ref_table}" set term_id = %s where term_id = %s',
+                        (target_term, source_term),
+                    )
+                cur.execute("delete from academic_terms where id = %s", (source_term,))
+            print(f"\nacademic term collisions merged: {len(collisions)}")
+
+            # institution_domains allows only one primary per institution. The
+            # target keeps its primary; the source's default domain is demoted
+            # so the reassign does not violate uq_institution_domains_primary.
+            cur.execute(
+                "select 1 from institution_domains where institution_id = %s and is_primary limit 1",
+                (args.target,),
+            )
+            if cur.fetchone():
+                cur.execute(
+                    "update institution_domains set is_primary = false "
+                    "where institution_id = %s and is_primary",
+                    (args.source,),
+                )
+                print("demoted source primary domain(s)")
+
             # 1. Move every tenant-scoped row onto the target.
             for table in tables:
                 cur.execute(
@@ -300,6 +348,16 @@ def main() -> int:
                 (doomed,),
             )
             print(f"\ntest tenants deleted: {len(doomed)} ({', '.join(doomed) if doomed else '-'})")
+
+        # 4b. Any remaining tenant-owned NULLs (boards, heartbeats, update
+        # logs, stored notifications) belong to the one surviving tenant.
+        for table in tables:
+            cur.execute(
+                f'update public."{table}" set institution_id = %s where institution_id is null',
+                (args.target,),
+            )
+            if cur.rowcount:
+                print(f"assigned {cur.rowcount} null institution_id rows in {table}")
 
         # 5. Rename the surviving tenant.
         if args.target_name:

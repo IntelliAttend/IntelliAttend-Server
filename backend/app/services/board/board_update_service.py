@@ -10,6 +10,7 @@ from sqlalchemy import select
 
 from app.core import redis as redis_core
 from app.core.database import get_session_factory
+from app.core.tenancy.repository import scope_select
 from app.models.board_config import BoardConfig
 
 logger = logging.getLogger(__name__)
@@ -43,7 +44,7 @@ class BoardUpdateService:
             factory = get_session_factory()
             async with factory() as session:
                 stmt = (
-                    select(BoardConfig)
+                    scope_select(select(BoardConfig), BoardConfig)
                     .where(
                         BoardConfig.board_id.is_(None),
                         BoardConfig.institution_id.is_(None),

@@ -20,6 +20,17 @@ from fastapi.responses import JSONResponse
 from slowapi import _rate_limit_exceeded_handler
 from slowapi.errors import RateLimitExceeded
 
+# Windows' default event loop is the Proactor loop, which psycopg cannot
+# use in async mode - the application fails to start against PostgreSQL with
+# "Psycopg cannot use the 'ProactorEventLoop' to run in async mode". The
+# selector loop can, so a Windows developer gets the same behaviour as the
+# Linux container the app actually runs in.
+#
+# This has to happen before anything creates a loop, which is why it is at
+# import time rather than in the startup hook.
+if sys.platform == "win32":
+    asyncio.set_event_loop_policy(asyncio.WindowsSelectorEventLoopPolicy())
+
 from app.core.config import settings
 from app.core.database import close_db, init_db
 from app.core.firebase import initialize_firebase
@@ -65,13 +76,33 @@ async def lifespan(app: FastAPI):
     await init_db()
     await init_redis()
 
-    # Install RLS session listener — sets PG session vars for Row-Level Security
-    # TEMPORARILY DISABLED: after_begin on sync Session causes 500 errors
-    # in async sessions. ScopeBuilder provides query-level filtering already.
-    # from app.core.database import get_session_factory
-    # from app.core.rls import install_rls_listener
-    # install_rls_listener(get_session_factory())
-    logger.info("RLS session listener DISABLED (ScopeBuilder provides filtering)")
+    # ── Row-level security ────────────────────────────────────────────────
+    #
+    # The tenant session variables are set by the session hook, not here:
+    # `app/core/tenant_session.py` installs an `after_begin` hook on the
+    # async session class, so EVERY transaction carries
+    # `app.current_institution_id` — including the 696 places that build
+    # their own session through `get_session_factory()` and would
+    # otherwise bypass the FastAPI dependency path.
+    #
+    # It is installed at import of `app.core.database`, which `init_db()`
+    # has already done by the time this line runs.
+    #
+    # The hook uses `set_config(..., is_local => true)`, NOT `SET LOCAL`.
+    # PostgreSQL's SET is a utility statement and does not accept bind
+    # parameters, so `SET LOCAL x = :param` is a syntax error that aborts
+    # every statement in the transaction.
+    #
+    # `app.current_user_role` is deliberately NOT set here: migration
+    # 0037's permissive policy reads it as `!= ''`, and PostgreSQL ORs
+    # permissive policies together, so a non-empty role variable would arm
+    # that policy to match every row of every campus. See
+    # app/core/tenant_session.py for the full reasoning.
+    #
+    # The role-scoped policies in app/core/rls.py were removed: nothing read
+    # their context variables, and their SQL was not the policy that
+    # migration 0066 actually applies.
+    logger.info("Row-level security: tenant session hook installed by app.core.database")
 
     # Wire v2 services
     from app.services.attendance_engine import attendance_engine
@@ -102,6 +133,10 @@ async def lifespan(app: FastAPI):
             await asyncio.sleep(settings.METRICS_SYSTEM_INTERVAL_SECONDS)
 
     # Register background tasks with supervisor
+    # The outbox dispatcher retries events whose inline delivery failed.
+    from app.core.outbox_dispatcher import dispatch_loop
+
+    supervisor.register("outbox", dispatch_loop, interval=60, owner="OutboxDispatcher")
     supervisor.register("heartbeat", realtime_gateway.heartbeat_loop, owner="RealtimeGateway")
     supervisor.register("backplane", realtime_gateway.start_backplane, owner="RealtimeGateway")
     supervisor.register(
@@ -440,6 +475,58 @@ async def trace_id_middleware(request: Request, call_next):
         request_trace_id.reset(token)
 
 
+@app.middleware("http")
+async def tenant_context_middleware(request: Request, call_next):
+    """Clear the tenant context when the request is over.
+
+    ``authorize()`` puts the tenant on a context variable. A request that
+    ends with that variable still set means any later work on the same
+    task - a background job, a scheduler tick, a websocket message - can
+    read or write under a tenant that is no longer the caller's.
+
+    Clearing it here means the context always describes *this* request.
+    The request handler and its background tasks have already finished by
+    the time this runs.
+    """
+    from app.core.tenancy.context import clear_tenant_context
+
+    try:
+        return await call_next(request)
+    finally:
+        clear_tenant_context()
+
+
+@app.middleware("http")
+async def platform_read_audit(request: Request, call_next):
+    """Record platform console reads; mutation audits already cover writes."""
+    response = await call_next(request)
+    path = request.url.path
+    actor = getattr(request.state, "user_id", None)
+    if (
+        actor
+        and path.startswith("/api/v1/platform/")
+        and request.method in {"GET", "HEAD"}
+        and response.status_code < 400
+    ):
+        try:
+            from app.core.database import get_session_factory
+            from app.core.tenancy.context import system_context
+            from app.modules.platform.service import record_audit
+
+            factory = get_session_factory()
+            async with factory() as session:
+                with system_context("platform-read-audit"):
+                    await record_audit(
+                        session, actor_id=actor, actor_email=None,
+                        institution_id=None, action="PLATFORM_READ",
+                        detail={"path": path, "method": request.method},
+                    )
+                    await session.commit()
+        except Exception:
+            pass  # auditing must never break the response
+    return response
+
+
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.CORS_ORIGINS,
@@ -453,6 +540,8 @@ app.add_middleware(
         "X-Device-Model",
         "X-App-Version",
         "X-Trace-ID",
+        "X-Org-Unit",
+        "X-Impersonation-Session",
     ],
 )
 
@@ -478,23 +567,61 @@ from app.api.v1 import (
     user_notifications,
     whatsapp,
 )
+from app.api.v1 import (
+    workflow as workflow_api,
+)
+from app.api.v1.board_context import router as board_context_router
 from app.api.v1.board_update import router as board_update_router
 from app.api.v1.permissions import router as permissions_router
+from app.modules.academics.router import router as academics_router
+from app.modules.admin_reports.authority_documents_router import (
+    router as authority_documents_router,
+)
+from app.modules.admin_reports.calendar_actions_router import (
+    router as calendar_actions_router,
+)
+from app.modules.admin_reports.calendar_day_tasks_router import (
+    router as calendar_day_tasks_router,
+)
+from app.modules.admin_reports.calendar_sources_router import (
+    router as calendar_sources_router,
+)
+from app.modules.admin_reports.exam_series_router import (
+    router as exam_series_router,
+)
+from app.modules.admin_reports.exam_sessions_router import (
+    router as exam_sessions_router,
+)
 from app.modules.admin_reports.holidays_router import router as holidays_router
 from app.modules.admin_reports.router import router as admin_reports_router
+from app.modules.admissions.router import router as admissions_router
 from app.modules.allocation.router import router as v2_allocation_router
 from app.modules.dashboard.router import router as v2_dashboard_router
 from app.modules.departments.router import router as v2_departments_router
+from app.modules.discipline.router import router as discipline_router
 from app.modules.enrollments.router import router as v2_enrollments_router
+from app.modules.exams.router import router as exams_router
+from app.modules.exit.router import router as exit_router
 from app.modules.faculties.router import router as v2_faculties_router
+from app.modules.fees.router import router as fees_router
 from app.modules.hod.router import router as hod_router
+from app.modules.integrations.router import (
+    public_router as public_api_router,
+)
+from app.modules.integrations.router import (
+    router as integrations_router,
+)
 from app.modules.leaves.admin_router import router as v2_admin_leaves_router
 from app.modules.leaves.faculty_router import router as faculty_leaves_router
 from app.modules.leaves.student_router import router as student_leaves_router
 from app.modules.me.router import router as me_router
 from app.modules.media_push.router import router as v2_media_push_router
+from app.modules.messaging.router import router as messaging_router
+from app.modules.planning.router import router as planning_grids_router
 from app.modules.platform.router import router as platform_router
 from app.modules.principal.router import router as principal_router
+from app.modules.progression.router import router as progression_router
+from app.modules.reporting.router import router as reporting_router
 from app.modules.reports.router import router as v2_reports_router
 from app.modules.resources.router import router as resource_router
 from app.modules.rooms.router import router as v2_rooms_router
@@ -508,6 +635,7 @@ from app.modules.subjects.router import router as v2_subjects_router
 from app.modules.syllabus.router import router as v2_syllabus_router
 from app.modules.timetable.router import router as v2_timetable_router
 from app.modules.user_notifications.router import router as v2_user_notifications_router
+from app.modules.withdrawal.router import router as withdrawal_router
 
 
 # Phase 4.2: Zero-Cold-Start Health Heartbeat
@@ -618,14 +746,9 @@ async def get_server_time():
     """
     High-precision server time for TOTP synchronization (old client compat).
     """
-    from datetime import UTC, datetime
+    from app.core.timekernel.clock import server_time_payload
 
-    now = datetime.now(UTC)
-    return {
-        "status": "success",
-        "server_time": now.isoformat(),
-        "epoch_ms": int(now.timestamp() * 1000),
-    }
+    return {"status": "success", **server_time_payload()}
 
 
 # ── WebSocket Ticket (board Flutter client expects POST /api/v1/websocket/ticket) ──
@@ -774,56 +897,232 @@ async def start_existing_session(
     }
 
 
+# Event subscribers register themselves on import. Importing the module
+# is what wires the handlers into the EventBus.
+from app.modules.admissions import subscribers as _admission_subscribers
+from app.modules.fees import subscribers as _fee_subscribers
+from app.modules.integrations import subscribers as _integration_subscribers
+from app.modules.progression import subscribers as _progression_subscribers
+
+_admission_subscribers.register()
+_fee_subscribers.register()
+_integration_subscribers.register()
+_progression_subscribers.register()
+
 # V1 API Routes — School Operating System
 # Gate: a tenant without the module gets 403 MODULE_NOT_ENABLED (D7). The menu
 # hides, and the API now refuses. Module -> routers wiring (I6).
-from app.core.tenancy.context import gated_route as _gated_route
+from app.core.tenancy.context import (
+    gated_capability as _gated_capability,
+)
+from app.core.tenancy.context import (
+    gated_client as _gated_client,
+)
+from app.core.tenancy.context import (
+    gated_function as _gated_function,
+)
+from app.core.tenancy.context import (
+    gated_route as _gated_route,
+)
+from app.core.tenancy.context import (
+    gated_scoped_capability as _gated_scoped_capability,
+)
 from app.core.tenancy.entitlements import Module as _Module
 
-_G_CORE = [Depends(_gated_route(_Module.ATTENDANCE_CORE))]
-_G_ADMIN = [Depends(_gated_route(_Module.ADMIN_CONSOLE))]
-_G_LEAVES = [Depends(_gated_route(_Module.LEAVES))]
-_G_BOARD = [Depends(_gated_route(_Module.SMARTBOARD))]
-_G_NOTIFY = [Depends(_gated_route(_Module.NOTIFICATIONS))]
+# Every family also carries the scoped capability gate. It is a no-op unless
+# the caller supplies X-Org-Unit, but when a node is named it enforces step 4
+# of the central pipeline uniformly — one wiring point per family, never a
+# check inside endpoint business logic.
+_G_CORE = [
+    Depends(_gated_route(_Module.ATTENDANCE_CORE)),
+    Depends(_gated_scoped_capability("attendance.view")),
+]
+_G_ADMIN = [
+    Depends(_gated_route(_Module.ADMIN_CONSOLE)),
+    Depends(_gated_scoped_capability("report.view")),
+]
+_G_LEAVES = [
+    Depends(_gated_route(_Module.LEAVES)),
+    Depends(_gated_capability("leave.approve")),
+    Depends(_gated_scoped_capability("leave.approve")),
+]
+_G_BOARD = [
+    Depends(_gated_route(_Module.SMARTBOARD)),
+    Depends(_gated_capability("board.display", "board.update")),
+    Depends(_gated_scoped_capability("board.display")),
+]
+_G_NOTIFY = [
+    Depends(_gated_route(_Module.NOTIFICATIONS)),
+    Depends(_gated_capability("notify.send")),
+    Depends(_gated_scoped_capability("notify.send")),
+]
 _G_RESOURCES = [Depends(_gated_route(_Module.RESOURCES))]
 _G_SYLLABUS = [Depends(_gated_route(_Module.SYLLABUS))]
 _G_TRANSPORT = [Depends(_gated_route(_Module.TRANSPORT))]
+# The student-lifecycle modules have their own gate. They used to be gated
+# by attendance_core, which meant buying (or not buying) admissions, fees
+# and examinations changed nothing at all - the module code was inert.
+_G_ADMISSIONS = [
+    Depends(_gated_route(_Module.ADMISSIONS)),
+    Depends(_gated_capability("admissions.verify")),
+    Depends(_gated_scoped_capability("admissions.verify")),
+]
+_G_FEES = [
+    Depends(_gated_route(_Module.FEES)),
+    Depends(_gated_capability("fees.view", "fees.reconcile")),
+    Depends(_gated_scoped_capability("fees.view")),
+]
+_G_EXAMS = [
+    Depends(_gated_route(_Module.EXAMINATIONS)),
+    Depends(_gated_capability("exams.view", "exams.schedule")),
+    Depends(_gated_scoped_capability("exams.view")),
+]
 
+# App-surface gates: a tenant can switch a whole app or one function off.
+_G_STUDENT_APP = [Depends(_gated_client("student_mobile"))]
+_G_FACULTY_APP = [Depends(_gated_client("faculty_mobile"))]
+_G_BOARD_CLIENT = [Depends(_gated_client("smartboard"))]
+_G_BUS_APP = [Depends(_gated_client("bus_unit"))]
+_G_STUDENT_TIMETABLE = [
+    Depends(_gated_function("student_mobile", "timetable", "/api/v1/student/timetable"))
+]
+_G_FACULTY_MARK = [
+    Depends(_gated_function("faculty_mobile", "mark", "/api/v1/faculty/attendance"))
+]
+# Persona capability gates. Only explicit OFF switches deny; untouched
+# capabilities are a no-op. Reads need view, mutations need publish.
+_G_TIMETABLE_CAPABILITY = [
+    Depends(_gated_capability("timetable.view", "timetable.publish")),
+    # Step 4 of the central gate: scoped capability at the target org node.
+    # No-op unless the caller supplies X-Org-Unit, so existing clients are unaffected.
+    Depends(_gated_scoped_capability("timetable.view")),
+]
 app.include_router(auth.router, prefix="/api/v1/auth", tags=["Authentication"])
 app.include_router(permissions_router, prefix="/api/v1/auth", tags=["Authorization"])
-app.include_router(session.router, prefix="/api/v1/session", tags=["Sessions"], dependencies=_G_CORE)
-app.include_router(schedule.router, prefix="/api/v1/schedule", tags=["Schedule"], dependencies=_G_CORE)
-app.include_router(device.router, prefix="/api/v1/device", tags=["SmartBoard Registration"], dependencies=_G_BOARD)
-app.include_router(board.router, prefix="/api/v1/board", tags=["SmartBoard"], dependencies=_G_BOARD)
-app.include_router(board_update_router, prefix="/api/v1/board", tags=["Board Updates"], dependencies=_G_BOARD)
+app.include_router(
+    session.router, prefix="/api/v1/session", tags=["Sessions"], dependencies=_G_CORE
+)
+app.include_router(
+    schedule.router, prefix="/api/v1/schedule", tags=["Schedule"], dependencies=_G_CORE
+)
+app.include_router(
+    device.router, prefix="/api/v1/device", tags=["SmartBoard Registration"], dependencies=_G_BOARD
+)
+app.include_router(
+    board.router, prefix="/api/v1/board", tags=["SmartBoard"],
+    dependencies=_G_BOARD + _G_BOARD_CLIENT,
+)
+app.include_router(board_context_router, tags=["SmartBoard Context"], dependencies=_G_BOARD)
+app.include_router(
+    board_update_router, prefix="/api/v1/board", tags=["Board Updates"], dependencies=_G_BOARD
+)
 app.include_router(unified_ws.router, tags=["WebSocket"])
-app.include_router(faculty.router, prefix="/api/v1/faculty", tags=["Faculty"], dependencies=_G_CORE)
-app.include_router(faculty_leaves_router, prefix="/api/v1/faculty", tags=["Faculty: Leaves"], dependencies=_G_LEAVES)
-app.include_router(student_leaves_router, prefix="/api/v1/student", tags=["Student: Leaves"], dependencies=_G_LEAVES)
-app.include_router(notifications.router, prefix="/api/v1/board", tags=["Board Notifications"], dependencies=_G_NOTIFY)
-app.include_router(device_token.router, prefix="/api/v1", tags=["Device Tokens"], dependencies=_G_BOARD)
-app.include_router(user_notifications.router, prefix="/api/v1", tags=["Notifications"], dependencies=_G_NOTIFY)
-app.include_router(student.router, tags=["Student Self-Service"], dependencies=_G_CORE)
+app.include_router(
+    faculty.router, prefix="/api/v1/faculty", tags=["Faculty"],
+    dependencies=_G_CORE + _G_FACULTY_APP + _G_FACULTY_MARK,
+)
+app.include_router(
+    faculty_leaves_router,
+    prefix="/api/v1/faculty",
+    tags=["Faculty: Leaves"],
+    dependencies=_G_LEAVES,
+)
+app.include_router(
+    student_leaves_router,
+    prefix="/api/v1/student",
+    tags=["Student: Leaves"],
+    dependencies=_G_LEAVES,
+)
+app.include_router(
+    notifications.router,
+    prefix="/api/v1/board",
+    tags=["Board Notifications"],
+    dependencies=_G_NOTIFY,
+)
+app.include_router(
+    device_token.router, prefix="/api/v1", tags=["Device Tokens"], dependencies=_G_BOARD
+)
+app.include_router(
+    user_notifications.router, prefix="/api/v1", tags=["Notifications"], dependencies=_G_NOTIFY
+)
+app.include_router(
+    student.router, tags=["Student Self-Service"],
+    dependencies=_G_CORE + _G_STUDENT_APP + _G_STUDENT_TIMETABLE,
+)
 app.include_router(hod_router, prefix="/api", tags=["HOD"], dependencies=_G_CORE)
 app.include_router(principal_router, prefix="/api", tags=["Principal"], dependencies=_G_CORE)
 
 # V2 Admin Module Routers
-app.include_router(v2_dashboard_router, prefix="/api", tags=["V2 Admin: Dashboard"], dependencies=_G_ADMIN)
-app.include_router(v2_enrollments_router, prefix="/api", tags=["V2 Admin: Enrollments"], dependencies=_G_ADMIN)
-app.include_router(v2_faculties_router, prefix="/api", tags=["V2 Admin: Faculties"], dependencies=_G_ADMIN)
+app.include_router(
+    v2_dashboard_router, prefix="/api", tags=["V2 Admin: Dashboard"], dependencies=_G_ADMIN
+)
+app.include_router(
+    v2_enrollments_router, prefix="/api", tags=["V2 Admin: Enrollments"], dependencies=_G_ADMIN
+)
+app.include_router(
+    v2_faculties_router, prefix="/api", tags=["V2 Admin: Faculties"], dependencies=_G_ADMIN
+)
 app.include_router(v2_rooms_router, prefix="/api", tags=["V2 Admin: Rooms"], dependencies=_G_ADMIN)
-app.include_router(v2_sessions_router, prefix="/api", tags=["V2 Admin: Sessions"], dependencies=_G_CORE)
-app.include_router(v2_settings_router, prefix="/api", tags=["V2 Admin: Settings"], dependencies=_G_ADMIN)
-app.include_router(v2_students_router, prefix="/api", tags=["V2 Admin: Students"], dependencies=_G_ADMIN)
-app.include_router(v2_subjects_router, prefix="/api", tags=["V2 Admin: Subjects"], dependencies=_G_ADMIN)
-app.include_router(v2_timetable_router, prefix="/api", tags=["V2 Admin: Timetable"], dependencies=_G_ADMIN)
-app.include_router(v2_admin_leaves_router, prefix="/api", tags=["V2 Admin: Leaves"], dependencies=_G_LEAVES)
-app.include_router(v2_smartboards_router, prefix="/api", tags=["V2 Admin: SmartBoards"], dependencies=_G_BOARD)
-app.include_router(v2_media_push_router, prefix="/api", tags=["V2 Admin: Media Push"], dependencies=[Depends(_gated_route(_Module.MEDIA_PUSH))])
-app.include_router(v2_sections_router, prefix="/api", tags=["V2 Admin: Sections"], dependencies=_G_ADMIN)
-app.include_router(v2_departments_router, prefix="/api", tags=["V2 Admin: Departments"], dependencies=_G_ADMIN)
-app.include_router(v2_syllabus_router, prefix="/api", tags=["Syllabus & Curriculum"], dependencies=_G_SYLLABUS)
-app.include_router(v2_allocation_router, prefix="/api", tags=["V2 Admin: Allocations"], dependencies=_G_ADMIN)
+app.include_router(
+    v2_sessions_router, prefix="/api", tags=["V2 Admin: Sessions"], dependencies=_G_CORE
+)
+app.include_router(
+    v2_settings_router, prefix="/api", tags=["V2 Admin: Settings"], dependencies=_G_ADMIN
+)
+app.include_router(
+    v2_students_router, prefix="/api", tags=["V2 Admin: Students"], dependencies=_G_ADMIN
+)
+app.include_router(
+    v2_subjects_router, prefix="/api", tags=["V2 Admin: Subjects"], dependencies=_G_ADMIN
+)
+app.include_router(
+    v2_timetable_router,
+    prefix="/api",
+    tags=["V2 Admin: Timetable"],
+    dependencies=[*_G_ADMIN, *_G_TIMETABLE_CAPABILITY],
+)
+app.include_router(
+    v2_admin_leaves_router, prefix="/api", tags=["V2 Admin: Leaves"], dependencies=_G_LEAVES
+)
+app.include_router(workflow_api.router, dependencies=_G_CORE)
+from app.core.tenancy.break_glass import gated_no_impersonation as _gated_no_impersonation  # noqa: E402
+
+app.include_router(
+    admissions_router, dependencies=[*_G_ADMISSIONS, Depends(_gated_no_impersonation())]
+)
+app.include_router(fees_router, dependencies=[*_G_FEES, Depends(_gated_no_impersonation())])
+app.include_router(exit_router, dependencies=_G_CORE)
+app.include_router(exams_router, dependencies=_G_EXAMS)
+app.include_router(progression_router, dependencies=_G_CORE)
+app.include_router(reporting_router, dependencies=_G_ADMIN)
+app.include_router(discipline_router, dependencies=_G_ADMIN)
+app.include_router(academics_router, dependencies=_G_ADMIN)
+app.include_router(messaging_router, dependencies=_G_NOTIFY)
+app.include_router(withdrawal_router, dependencies=_G_ADMIN)
+app.include_router(integrations_router, dependencies=_G_ADMIN)
+app.include_router(public_api_router)
+app.include_router(workflow_api.documents_router, dependencies=_G_CORE)
+app.include_router(
+    v2_smartboards_router, prefix="/api", tags=["V2 Admin: SmartBoards"], dependencies=_G_BOARD
+)
+app.include_router(
+    v2_media_push_router,
+    prefix="/api",
+    tags=["V2 Admin: Media Push"],
+    dependencies=[Depends(_gated_route(_Module.MEDIA_PUSH))],
+)
+app.include_router(
+    v2_sections_router, prefix="/api", tags=["V2 Admin: Sections"], dependencies=_G_ADMIN
+)
+app.include_router(
+    v2_departments_router, prefix="/api", tags=["V2 Admin: Departments"], dependencies=_G_ADMIN
+)
+app.include_router(
+    v2_syllabus_router, prefix="/api", tags=["Syllabus & Curriculum"], dependencies=_G_SYLLABUS
+)
+app.include_router(
+    v2_allocation_router, prefix="/api", tags=["V2 Admin: Allocations"], dependencies=_G_ADMIN
+)
 
 # Platform (super-admin ops) — /api/v1/platform/* (class: PLATFORM, audited)
 app.include_router(platform_router, tags=["Platform"])
@@ -833,17 +1132,43 @@ app.include_router(me_router, tags=["Me"])
 
 app.include_router(v2_reports_router, tags=["Faculty: Reports"], dependencies=_G_CORE)
 app.include_router(
-    v2_user_notifications_router, prefix="/api", tags=["V2 Admin: User Notifications"], dependencies=_G_NOTIFY
+    v2_user_notifications_router,
+    prefix="/api",
+    tags=["V2 Admin: User Notifications"],
+    dependencies=_G_NOTIFY,
 )
 
 app.include_router(admin_reports_router, tags=["Admin: Reports"], dependencies=_G_ADMIN)
 app.include_router(holidays_router, tags=["Admin: Holidays"], dependencies=_G_ADMIN)
+app.include_router(
+    calendar_day_tasks_router, tags=["Admin: Calendar Day Tasks"], dependencies=_G_ADMIN
+)
+app.include_router(
+    calendar_sources_router, tags=["Admin: Calendar Sources"], dependencies=_G_ADMIN
+)
+app.include_router(
+    authority_documents_router, tags=["Admin: Authority Documents"], dependencies=_G_ADMIN
+)
+app.include_router(
+    exam_series_router, tags=["Admin: Exam Series"], dependencies=_G_ADMIN
+)
+app.include_router(
+    exam_sessions_router, tags=["Admin: Exam Sessions"], dependencies=_G_ADMIN
+)
+app.include_router(
+    calendar_actions_router, tags=["Admin: Calendar Actions"], dependencies=_G_ADMIN
+)
+app.include_router(
+    planning_grids_router, tags=["Admin: Planning Grids"], dependencies=_G_ADMIN
+)
 
 # V1 Faculty Resources Router
 app.include_router(resource_router, tags=["Faculty: Resources"], dependencies=_G_RESOURCES)
 
 # V1 Admin Board Config Router
-app.include_router(admin_config.router, prefix="/api/v1/admin", tags=["Admin: Board Config"], dependencies=_G_BOARD)
+app.include_router(
+    admin_config.router, prefix="/api/v1/admin", tags=["Admin: Board Config"], dependencies=_G_BOARD
+)
 app.include_router(public_branding.router, prefix="/api/v1", tags=["Public: Promo Poster"])
 app.include_router(whatsapp.router, prefix="/api/v1", tags=["WhatsApp"], dependencies=_G_NOTIFY)
 
@@ -851,7 +1176,14 @@ app.include_router(whatsapp.router, prefix="/api/v1", tags=["WhatsApp"], depende
 app.include_router(student_resource_router, tags=["Student: Resources"], dependencies=_G_RESOURCES)
 
 # Transport (bus attendance) — /api/v1/transport/* (M1 MVP)
-app.include_router(transport.router, prefix="/api/v1/transport", tags=["Transport: Bus"], dependencies=_G_TRANSPORT)
+app.include_router(
+    transport.router, prefix="/api/v1/transport", tags=["Transport: Bus"],
+    dependencies=_G_TRANSPORT + _G_BUS_APP,
+)
+app.include_router(
+    transport.admin_router,
+    dependencies=_G_CORE + _G_TRANSPORT,
+)
 
 
 # ── Slot Definitions (Time blueprint) ─────────────────────────────────────────
@@ -869,7 +1201,14 @@ async def _resolve_institution_from_ctx(user_id: str) -> str:
         stmt = select(User.institution_id).where(User.id == user_id)
         result = await session.execute(stmt)
         inst = result.scalar_one_or_none()
-        return inst or "mrcet_001"  # fallback to default
+        if not inst:
+            # No default tenant. A row with no institution belongs to
+            # no school, and guessing one would leak data across tenants.
+            raise HTTPException(
+                status_code=403,
+                detail="User has no institution - refusing to guess a tenant.",
+            )
+        return inst
 
 
 @app.get("/api/v1/admin/slot-definitions")

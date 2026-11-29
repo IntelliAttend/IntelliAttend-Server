@@ -5,13 +5,14 @@ Firebase projects, service-account keys, database names, data, and secrets are
 
 | Dimension | Local dev | Staging | Production |
 |---|---|---|---|
-| Firebase project | `intelliattend-a2564` (legacy, dev-only) | `intelliattend-a2564` ⚠️ not yet separated | **`intelliattend-3745-prod`** |
+| Firebase project | `intelliattend-a2564` (dev) | `intelliattend-a2564` (shared non-prod, by decision) | **`intelliattend-3745-prod`** |
 | Firebase admin key | dev service account | staging service account | production service account |
 | Postgres database | `intelliattend_school_dev` / `intelliattend_dev` | `intelliattend_school_staging` | `intelliattend_school` |
 | Data | synthetic only | synthetic only | real |
 | API base URL | `localhost` / `api-dev` | staging host | `api.intelliattend.app` |
 | Secrets source | local `.env` (gitignored) | `ENV_FILE_STAGING` GitHub secret | `ENV_FILE_PROD` GitHub secret |
 | Backups | none committed | none committed | `/root/db-backups` on the droplet |
+| Host | local Mac | dedicated staging droplet (SSH-only, API :8001) | production droplet |
 
 ## Rules
 

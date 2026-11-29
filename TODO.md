@@ -3,7 +3,7 @@
 **Branch:** `feature/multitenancy-foundation`
 **Scope:** local `intelliattend_dev` only. Production is untouched until the cut-over item below.
 **Contract:** [`docs/architecture/MULTITENANCY.md`](docs/architecture/MULTITENANCY.md)
-**Last updated:** 2026-11-09
+**Last updated:** 2026-11-28 (time/calendar kernel + ICOP domain completeness)
 
 This is the working checklist for making IntelliAttend a real multitenant school OS.
 It tracks the metadata gaps found in the 2026-11-08 audit of the production-copy database.
@@ -110,6 +110,412 @@ its routes and keeps its rows.
 - [x] **Creation is a CLI, never an API** — `scripts/create_platform_admin.py` (one-off, owner creds);
   refuses if the email exists in the school `users` table.
 - [x] **Tests** — separation + suspended/missing fail-closed (`tests/tenancy/test_platform_identity.py`).
+
+## P0 — Time & Calendar kernel (added 2026-11-25)
+
+**Branch:** `feature/time-calendar-kernel` (off `school-dev`). Scope: local `intelliattend_dev`
+first; production untouched. Source audit: 2026-11-25 codebase audit — the *schema* for time
+(0048/0051) exists, but almost no runtime code reads it.
+
+**The invariant:** instants are stored UTC; dates and class times are tenant-local
+(`institutions.timezone`); weekdays are ISO 1=Mon..7=Sun; durations are integer minutes;
+academic years are `YYYY-YY` with `I-Sem` / `II-Sem`. No fixed `+05:30`, no bare
+`datetime.now()` / `date.today()` in business logic.
+
+### A. Clock & units — one authority
+
+- [x] Injectable `Clock` + canonical units in `app/core/timekernel/clock.py`: UTC instants,
+      tenant-local dates/times, ISO 1–7 weekdays, integer minutes, IANA validation,
+      `time_to_minutes()` that rejects bad values instead of returning midnight
+- [ ] Validate `institutions.timezone` at write time (platform router still accepts any string)
+- [x] Add lint/CI gate forbidding `datetime.now()`, `date.today()`, `datetime.utcnow()` and
+      fixed UTC offsets in business modules; route all business clocks through the kernel
+      (`scripts/audit_time_clocks.py`, CI job `time-clocks`, baseline now empty)
+- [x] Replace the highest-risk clocks: `period_alert_service.py` (now per-tenant clocks +
+      calendar-aware), `session.py` freshness, `session_engine.py` expiry sweeper,
+      `core/session_id.py` (tenant-local date)
+- [x] Replace the rest of the bare-clock call sites (`student.py`, `faculty.py`,
+      `slot_definition_service.py`, `otp_service.py`, `accountable_device_service.py`).
+      `datetime.now(UTC)` remains allowed — UTC instants are the storage rule.
+      Audit: `python scripts/audit_time_clocks.py` reports 0 findings.
+- [x] Standardise weekday numbering in `period_alert_service.py` (was 0=Mon against a 1–7
+      column); `timetable_assignment_service.py:38` still uses 0=Mon
+- [ ] Wire the typed `SessionPolicy` into all callers (30/30, 30/0, ±3, 10/90, 5/60,
+      post-close 30/120/360, max age 180 still coexist)
+
+### B. Academic session / year start — `TermResolver`
+
+- [x] Resolve the active term from `starts_on` / `ends_on` + `source` precedence
+      (`confirmed > observed > convention`); `is_current` is ignored. Unbounded terms fail closed
+- [ ] Make every writer stamp `term_id` (sections, enrollments, sessions, faculty allocations);
+      today **no writer does**, so `validate_time_model.py` fails after any new insert
+- [ ] Normalise year/semester vocabulary (`2025-2026`, `Fall`, integer `1..8` → `YYYY-YY` +
+      `I-Sem`/`II-Sem`); decide migration vs compatibility view
+- [x] Term rollover at local midnight is resolved by dates (test freezes 18:30 UTC = 00:00 IST);
+      the old `is_current` flag is no longer the authority
+- [ ] Keep a session bound to its original term after rollover (requires the `term_id` writer)
+- [ ] Get exact 2026-27 term start/end dates from MRCET → `source='confirmed'`
+
+### C. Calendar — `CalendarResolver`
+
+- [x] `effective_day(tenant, date, scope)` → `{kind, is_teaching_day, follows_weekday,
+      timetable_date}`; consumed by alerts. Exports/board/session validation still to wire
+- [x] Weekly holidays: Sundays are off by default via `time_patterns.working_days`; a
+      `kind='working'` calendar day turns a Sunday into a teaching day
+- [x] Inherit-with-override scope chain (section > program > department > campus > institution)
+- [x] `follows_day` resolves to the referenced weekday's timetable; a substituted day is a
+      **teaching day** (semantics chosen, confirm with MRCET)
+- [x] Complete calendar API: `kind` / `scope` / `follows_day` in and out, PUT, bulk, overlap
+      validation and authority stamping (migration `0084`, `calendar_admin_service.py`)
+- [x] `attendance_export_service.generate_attendance_excel` now resolves teaching days through
+      the kernel (Sunday off, working overrides, scoped holidays, `follows_day`)
+- [ ] Delete the hardcoded holiday set in `scripts/import_historical_attendance.py`
+- [ ] Seed the real 2026-27 holiday/exam calendar once MRCET supplies it (currently 0 rows)
+
+### D. Period grids & working week — `TimePatternResolver`
+
+- [x] `pattern_for(tenant, date, scope)` → working days + grid; `validate_working_days()` is now
+      called. No DB CHECK on `working_days` yet
+- [ ] Make `periods` / `period_grids` authoritative; keep `slot_definitions` as a compatibility
+      mirror (dual-write) until every reader moves; admin slot edits currently cause drift
+- [ ] Fix remaining ORM/migration drift: `NULLS NOT DISTINCT` and partial `WHERE is_default`
+      indexes exist in 0048/0051 but not in the ORM models. Fixed so far: `academic_terms`
+      year check (was length 9, must be 7) and the SQLite partial current-term index
+- [ ] Add RLS policies for `academic_terms`, `calendar_days`, `period_grids`, `periods`,
+      `time_patterns` (0037 predates them)
+- [ ] Scope grids per department (CSE 8 periods vs MBA 6) and support two shifts
+
+### E. Attendance session window
+
+- [x] `SessionWindowResolver` in `timekernel/sessions.py` implements term ∧ teaching day ∧
+      weekday ∧ grace window and **fails closed**. `_is_slot_current()` now fails closed too
+- [ ] Route every session entry point (faculty, board, WS, expiry) through the resolver instead
+      of the legacy raw-SQL `_is_slot_current`
+- [ ] Add `date` to `attendance_sessions`, FK `slot_id`, and `term_id` writer; snapshot roster
+- [x] Fix stale ACTIVE auto-close (`end_session(..., force=True)` in both stale paths)
+- [x] Derive deterministic session IDs from the tenant-local date, not the UTC date
+
+### F. Versioned timetable + projections (after A–E)
+
+- [ ] `timetable_versions` + `timetable_entries` with `effective_from/to`; dual-write
+      `timetable_slots`; publish v1
+- [ ] Context API: `tenant/bootstrap`, `me/context`, `me/schedule`, `boards/{id}/context` —
+      server resolves current/next period; payloads carry `tenant_id`, `term_id`,
+      `timetable_version` + ETag
+- [ ] Propagate `TIMETABLE_CHANGED` on publish/override/term change
+
+### G. Gates & docs
+
+- [x] `tests/time_kernel/`: 30 passing tests — injectable clock, local/UTC midnight, term
+      precedence + rollover, Sunday weekly off, working override, `follows_day`, scoped
+      override, exam day, pattern override, fail-closed windows, tenant-clocked alerts,
+      session IDs. Existing fail-open regression test updated to require fail-closed
+- [x] Full backend suite green on `feature/time-calendar-kernel` (integration/performance
+      skipped by default)
+- [ ] Extend `scripts/validate_time_model.py` to check writer invariants and calendar coverage;
+      run it in CI
+- [x] Refresh `docs/architecture/CONTEXT.md` (stale head `0048`, "all clocks fixed" claim;
+      now verifies Alembic head dynamically and links the developer workflow)
+
+### C2. Authority-driven calendar administration (added 2026-11-25)
+
+The school authority — not code, not a script — decides what is a holiday. The admin
+must be able to declare a holiday with: reason, one-day **or multi-day** duration,
+**half-day** (first/second half + boundary time), scope (institution/campus/department/
+program/section) and an optional `follows_day` substitution.
+
+- [x] Extend `calendar_days` (migration `0084`, applied locally): `reason_code`, `notes`,
+      `ends_on` (inclusive range), `is_half_day`, `half_day_part`, `half_day_boundary_time`,
+      `declared_by`, `declared_at`, `source='authority'`; index `(tenant, date, ends_on)`
+- [x] `CalendarResolver` resolves rows covering a date range, not only an exact date,
+      and exposes half-day teaching windows; `SessionWindowResolver` denies a class that
+      falls outside the allowed half (`outside_half_day`)
+- [x] Authority-scoped API: admin/principal for any scope; HOD only for their department.
+      Full CRUD with `PUT`, validation, overlap detection and tenant stamping from the
+      authenticated context (`declared_by` / `declared_at`)
+- [x] Admin panel UI (`IntelliAttend-AdminPanel` branch `feature/calendar-authority-admin`):
+      calendar manager with reason, date range, full/half day + boundary, scope,
+      substitution day, list/edit/delete in Settings → Academic Calendar
+- [x] Legacy `/holidays` clients keep working (`id`/`date`/`name` still present; extra fields
+      are additive)
+- [x] Tests: range resolution, half-day window gating, authority scope rejection,
+      overlapping declarations, tenant isolation, invalid declarations (50 kernel tests;
+      full backend suite green; admin panel `tsc -b` clean)
+
+### Known issues still to resolve (from the 2026-11-25 audit)
+
+- [ ] No writer stamps `term_id` on sections/enrollments/sessions/faculty_allocations —
+      `validate_time_model.py` fails after any new insert
+- [ ] `timetable_assignment_service.py` still uses 0=Mon weekdays and hardcoded +05:30
+- [ ] Session entry points (faculty / board / WebSocket) still use legacy
+      `_is_slot_current()` instead of `SessionWindowResolver`
+- [ ] `slot_definitions` remains the timetable authority; `period_grids`/`periods`/
+      `time_patterns` have no readers and admin slot edits cause mirror drift
+- [ ] No `timetable_versions` / `timetable_entries`, so a mid-term change cannot be
+      resolved by effective date; no `tenant/bootstrap` / `me/context` / `me/schedule` /
+      `boards/{id}/context` projections
+- [ ] No RLS policies on `academic_terms`, `calendar_days`, `period_grids`, `periods`,
+      `time_patterns`
+- [ ] `institutions.timezone` accepts any string; validate as IANA at write time
+- [ ] Real 2026-27 term dates + holiday calendar still needed from MRCET
+      (`academic_terms.source='convention'` is a labelled default, not school data)
+
+### C3. Core Calendar Engine (added 2026-11-25)
+
+The calendar is now a day-state engine, not only a holiday screen. One canonical
+declaration table with a category registry; exams, academic plans and events
+share the same timeline.
+
+- [x] Category registry (`app/core/timekernel/registry.py`): `holiday`, `working`,
+      `exam`, `academic_plan`, `event` with teaching impact, module owner,
+      authority roles and typed Pydantic payloads (extra keys rejected)
+- [x] Migration `0085_calendar_declarations`: canonical tenant-scoped table
+      (`category_code`, range, scope, half-day, follows_day, status/version,
+      authority, typed `payload`); legacy `calendar_days` rows backfilled
+- [x] `CalendarEngine.resolve_day()` → `DayProfile`: one teaching state plus all
+      declarations; impact precedence `restore > restrict > suppress > informational`;
+      exam suppresses regular teaching; plans are informational; multi-category
+      coexistence supported. Old `CalendarResolver` delegates for compatibility
+- [x] Exam category: exam name, series, session, syllabus, seating window;
+      authority = `principal` / `exam_cell`. **Admin has full view access** but
+      is view-only for exam edits (UI lock + backend 403)
+- [x] Admin service/API: `category_code` + typed payload validation, per-category
+      authority, overlap check within the same category, tenant scoping
+- [x] Admin panel: declaration type step with five categories, dynamic exam/plan/
+      event fields, category chips and view-only lock in the list
+- [x] Tests: 63 kernel tests (exam suppression, coexistence, plan informational,
+      working override, authority matrix, payload validation); full backend suite
+      green; Ruff and `tsc -b` clean; migration applied locally (`0085` head)
+- [x] End-to-end verified: principal-created exam declaration returns 201 with
+      full typed payload and is visible via the list endpoint
+- [x] Calendar UI: month grid with ‹ › arrows in the header, duplicate caption hidden,
+      Sunday shown as the weekly holiday and Mon–Sat as working days; category filter
+      chips; clean declaration table with category/authority/version columns
+- [x] In-card day panel: clicking a day slides the calendar left and opens day properties
+      (state, weekday, teaching window, working week, declarations) with category quick
+      actions in the card itself; `GET /api/v2/admin/holidays/day?day=...` backs it
+- [x] Multi-select mode: header Select/Done button; selecting days then Declare Holidays
+      opens the 3-step wizard; GET day endpoint verified 200 on local dev
+- [x] Day tasks/events (migration `0086`): tenant-scoped `calendar_day_tasks` with generic
+      `task_type` (task/event/reminder/follow_up) and `status`; admin-only authoring,
+      tenant-scoped API, included in the day profile; inline task editor in the day panel
+- [x] Terminology: generic "calendar day declaration" / "day task" names throughout new
+      code so future categories do not inherit holiday-specific wording
+- [x] Month-grid legend and markers: red date = holiday/weekly off, green ring = today,
+      filled green = selected, coloured dot = declaration category, teal dot = day task;
+      `/day-tasks/markers` supplies task counts for the displayed month
+
+### C4. Big-tech calendar principles (Apple / Google) — added 2026-11-25
+
+Everything is an **item on a calendar**; a day's meaning is a projection. Adopt the
+industry patterns instead of screen-specific rules:
+
+- [x] `calendar_sources` table (migration `0087`): tenant-scoped source with `code`,
+      `label`, `colour`, `module`, `authority_roles`, `visible_by_default`, `is_active`;
+      seed the standard sources (holiday, working, exam, academic plan, event, day tasks)
+- [x] Source colour/visibility admin API; toggling hides items but never deletes them
+      (Google Calendar checkbox model)
+- [x] Unified day agenda: declarations + day tasks in one chronological list with
+      source chips, replacing two separate sections
+- [x] Month-grid source filters (checkbox list) — filter markers and agenda by source
+- [x] "Today" jump button in the calendar header, plus current-day highlight
+- [x] Multi-day declarations render as a continuous range band across month cells
+- [x] Source binding in the declaration wizard: choosing a category also selects its
+      source; future sources are configuration, not new UI code
+- [x] Preserve existing invariants: fail-closed engine, tenant scope, generic terminology
+
+### C5. Inclusion Campus Operating Platform (ICOP) — deep audit (added 2026-11-25)
+
+The calendar is the shared source of truth for the whole ecosystem: server, admin
+panel, Web, faculty/student/parent apps, SmartBoard, BusUnit, Watchman, schedules,
+timetables, attendance, exams and analytics. Every client must ask the server for
+resolved day/schedule context; no client may compute its own truth.
+
+- [x] Inventory **every** time/date/calendar/schedule/session/exam touchpoint in every
+      repository with exact paths and severity (four parallel repo audits complete)
+- [x] Classify each touchpoint: server-authoritative, client-computed, hardcoded,
+      stale-cache risk, or missing integration
+- [ ] Map client → server API contract (time, day profile, schedule, board context,
+      exam sessions, notifications, transport schedules)
+- [ ] Define the robust core engine contract that any application can consume
+- [ ] Identify exam-day behaviour for SmartBoard: board asks server for context on
+      26/27/28 Nov and must render the exam/session/slot the server resolved
+- [ ] Prioritise integrations by risk and produce an implementation sequence
+
+**Slice 1 — exam-day architecture (in progress)**
+- [x] First-class `exam_sessions` table/model/service/API (migration `0088`): dated,
+      timed, room-bound exam facts replace free-text payload as the exam authority
+- [x] Admin authority = admin / principal / exam_cell; tenant-scoped CRUD; versioning
+- [x] Day profile includes `exam_sessions` and exam items in the unified agenda
+- [x] Scenario tests: board resolution by room+date+time, tenant isolation, status,
+      authority, day-profile integration
+- [ ] Build `boards/{id}/context` endpoint resolving day profile + exam session
+- [ ] SmartBoard exam screen and full-date refresh (stop computing current slot)
+- [ ] Propagate exam projection to Faculty mobile and AdminPanel
+- [ ] Scenario suite: 26/27/28 Nov, holiday, follows_day, half-day, version rollover
+
+**Slice 1b — tenant-configurable scheduled actions (state B)**
+- [x] `calendar_actions` table/model/API (migration `0089`) with time / calendar_event /
+      threshold triggers, typed payload registry and module gating
+- [x] Result release at 00:00 / 12:00, SmartBoard exam context, inventory reorder,
+      audit task and notifications expressible as tenant configuration
+- [x] Idempotent dispatch gate: once per tenant/action/local date
+- [x] Scenario tests: precise triggers, disabled actions, module gating, tenant isolation,
+      payload validation, authority
+- [x] Architecture document `docs/architecture/ICOP_TIMELINE.md`
+- [x] Admin UI visibility: Exam Sessions page (date-scoped CRUD) and Scheduled Actions page
+      (registry-driven forms, due-action panel), both in the main navigation
+- [x] Day-profile agenda renders exam-session details (series/session/syllabus/room) and
+      links exam items to the Exam Sessions page
+
+**Slice 1c — unified planning core (start)**
+- [x] Backend planning module `app/modules/planning` + `app/services/planning/grid_service.py`
+      mirrors the timetable blueprint layer using canonical `period_grids`/`periods`
+- [x] Tenant-scoped grid/period CRUD API with admin authority and scenario tests
+- [x] Admin UI "Planning Grids" page: grid list + period table, minimal cells, dialogs,
+      added to main navigation
+- [ ] Weekly planning matrix (day × period) like the Timetable screen
+- [ ] Date-specific planning overrides (like `timetable_overrides`)
+- [ ] Published planning versions with `effective_from`
+- [ ] Unified resolver that replaces `CalendarEngine` + `TimetableService` read paths
+
+### C6. Domain completeness & institution adaptivity (added 2026-11-28)
+
+Source audit: official MRCET artifacts in `untitled folder` — 15 unique PDFs,
+1 unique section timetable workbook, 2 unique support spreadsheets and 16 unique
+WhatsApp images. They show a real academic operating matrix: academic year,
+semester, regulation (R18/R20/R22/R24/R25), admitted batch (2019–2024),
+program/branch, section A–E, FN/AN exam windows, fee slabs, substitute subjects,
+holidays, mid/regular/supplementary/honors exams and separate jury/student data.
+
+**Decision:** a K-12 school, a BA degree college and a B.Tech college are not
+separate products. They are configurations of one engine. The archetype selects
+defaults for curriculum, enrollment policy, progression and attendance scope;
+it never selects a code path.
+
+Migration note: the ICOP migrations originally used `0054`–`0062`, which collided
+with the notification-receipts/workflow line from the second computer. They are
+now `0084`–`0091`, chained from incoming `0083_groups_and_api_tokens`. The
+combined graph has one head, `0091_authority_documents`.
+
+- [ ] Define canonical academic context key:
+      `tenant_id + term_id + program_id + regulation_id + batch_id + section_id + group_id`;
+      every timeline item, exam session, timetable entry, attendance session,
+      projection and report carries it
+- [x] Add `admission_batches` (2019, 2020, 2021, 2022, 2023, 2024 …) as a real
+      entity; link sections and exam eligibility to it (migration `0090`)
+- [x] Add `term_scheme` (`annual` / `semester`) to `academic_terms`; stop deriving
+      semester from a student's batch year (backlog = current-term offering)
+- [x] Add first-class `exam_series`: term, regulation, program, exam kind
+      (`mid` / `regular` / `supplementary` / `honors`), eligible batches, exam
+      window, fee window, hall-ticket rule, result release time, status, version,
+      source notice (migration `0090`, service + admin API)
+- [x] Link `exam_sessions` to `exam_series_id`, real `section_id`, room and
+      FN/AN session window; `course_offering_id` lands with Phase 4 offerings
+- [x] Add `authority_documents`: official notice file hash, source, declared date,
+      published version, `supersedes` link; corrections create a new version
+      (migration `0091`, service + admin API)
+- [x] Add pre-publish clash detection for exam sessions: room and section/time
+      overlaps block validation and publication; failed checks leave the notice
+      in `received` state (no silent overwrites)
+- [ ] Model exam fee windows and late-fee slabs as typed `calendar_actions` tied
+      to an exam series and eligible batches; do not hardcode MRCET dates
+- [ ] Model substitute-subject notices as dated overrides linked to a published
+      timetable/exam version, with faculty/room/slot and an audit trail
+- [ ] Treat jury panels, event teams and student Aadhaar/email/mobile lists as
+      module-owned data; never put PII into timeline projections or board payloads
+- [ ] Add `institution_profiles` / typed `institution_settings` for archetype,
+      curriculum model, enrollment policy, progression rule, attendance scope and
+      student-device policy; platform defaults + tenant override, no per-tenant code
+
+### C6b. Report & clock correctness
+
+- [x] Add `ReportContextResolver` returning one contract:
+      `tenant_id`, `timezone`, `term_id`, `academic_year`, `semester`,
+      `local_date_range`, `utc_range`, `version_ids`, `server_now`, `as_of`
+- [ ] Route every report (attendance, HOD, principal, faculty, result/marks and
+      exports) through `ReportContextResolver`; delete local today/week/term
+      calculations from report code
+- [ ] Reports must state the exact term and version they used; two reports for the
+      same tenant/date must agree
+- [x] Unify server clock contract: `/api/v1/time` and `/board/time` now return
+      `server_time`, `epoch_ms`, `timestamp_ms`, `server_time_ms`, `timezone`
+      and `server_now` from one helper; the Faculty/Student app field mismatch
+      is fixed on the server side (client cutover still pending below)
+- [ ] Every client derives `now = device_ms + server_offset_ms`; resync on boot,
+      app resume, local day boundary and T-3; fail closed if drift > 3s or offset
+      is unknown
+- [x] Build `GET /api/v1/boards/{board_id}/context` with server-resolved
+      day state, `now.period`, `next`, active exam session, term, clock payload
+      and ETag; SmartBoard renders only this payload
+- [ ] Cut SmartBoard, Faculty, Student and Parent apps over to the context API;
+      stop board/day computation from weekday-only caches
+- [x] Add scenario suite: 26/27/28 Nov exams, holiday, `follows_day`, half-day,
+      00:00/12:00 result release, version rollover and two tenants/timezones
+      (`tests/time_kernel/test_icop_scenarios.py`). K-12/BA/B.Tech archetype
+      projections remain pending on `institution_profiles`/settings.
+
+**Acceptance:** a report, a board and a student projection generated for the same
+tenant/date/time must agree on term, day state, exam session, timetable version
+and server time. If any client cannot prove it has fresh server context, it shows
+no truth rather than a guessed one.
+
+**Audit findings (P0 — ecosystem truth broken/absent)**
+- `time_sync_service.dart` in Faculty/Student apps reads `timestamp`/`server_time_ms`;
+  server `/api/v1/time` returns `server_time`/`epoch_ms` → sync never succeeds; both apps
+  run on device clocks.
+- Faculty mobile repository fabricates attendance history (July→June, Mon–Sat, random
+  P/A) and presents it as server data (`students_repository.dart:419-579`).
+- No public day/context API: `GET /api/v2/admin/holidays/day` is admin-gated; SmartBoard,
+  faculty/student/parent cannot call it. `me/context`, `me/schedule`,
+  `boards/{id}/context`, `tenant/bootstrap` are documented but unbuilt.
+- SmartBoard has no exam screen and no dated context call; it computes "current period"
+  from a weekly weekday-only cache. Day-change detection keys on `weekday`, so 19 Nov and
+  26 Nov (both Thursday) are indistinguishable. On 26/27/28 Nov it will show the regular
+  Thursday/Friday/Saturday grid, not the exam.
+- Exam truth is a free-text payload (`exam_name`, `series`, `session`, seating window)
+  with no dated exam-session/seating entity; a full exam module exists only on an unmerged
+  branch (`34299654`). Decide one authority before shipping.
+- AdminPanel Faculty Dashboard, Start-Session, Reports and Student Attendance Calendar
+  compute today/current/working-day/exam on the client; five copies of hardcoded
+  09:30–15:50 period grid; Sunday-off/09:30 cutoff duplicated in Reports/FacultyReports
+  and absent in HOD reports.
+- Parent app is a transport prototype: no attendance/timetable/exam integration, no API
+  calls, hardcoded +05:30.
+- Web portals are static demos with hardcoded schedules that contradict product claims.
+- BusUnit firmware is a skeleton; Watchman app has no source on any branch.
+
+**Audit findings (P1 — high risk)**
+- Kernel `SessionWindowResolver` and `TermResolver` have zero production callers;
+  `_is_slot_current()` remains the live authority and still fails open when slot times
+  are missing.
+- ISO 1–7 vs 0=Mon weekday contracts conflict in `timetable_assignment_service.py`,
+  `schedule_service.py`, media push, reports, mobile engines and server schema — one
+  timetable value interpreted two ways.
+- UTC/IST literals remain in dashboards, HOD/Principal services, media push, WhatsApp,
+  timetable fallbacks and hydration schemas; a non-IST tenant would be wrong.
+- Scope chain (section/program/department/campus) is never passed to `CalendarEngine`.
+- `calendar_days` legacy table/validator still exists beside `calendar_declarations`.
+- `institutions.timezone` is written without IANA validation; `SessionPolicy` is unwired.
+- Stale validators/docs still assert the old time model; notification `scheduled_at`
+  is stored but never dispatched.
+
+**Correct today (keep and extend)**
+- Tenant-local clock/units, UTC instants, ISO weekdays; fail-closed calendar engine;
+  per-tenant calendar declaration CRUD/sources/day tasks; day profile + unified agenda;
+  period alerts and attendance export using the kernel; session IDs on local date;
+  report date→UTC range helper; board clock sync via `/board/time`.
+
+### H. Ordered execution
+
+1. A (clock/units) + C (calendar) + B (term resolver) — pure kernel + unit tests
+2. Wire kernel into session validation, expiry, alerts and exports
+3. D (grid cutover) + E (session schema) with a local migration
+4. F (versions + context API)
+5. Confirm real dates/holidays with MRCET; flip `source` → `confirmed`; production cut-over is a
+   separate, approved step
+
+---
 
 ## P0 — Institution operating model
 
@@ -234,15 +640,35 @@ added + linked on all four tables, `institution_holidays` renamed to
 
 ## P1 — RLS and runtime role
 
-- [ ] Rewrite migration `0037` policies: replace boolean gates on unset
-      `app.current_user_role` with real `institution_id = current_setting('app.institution_id')`
-- [ ] Enable `FORCE ROW LEVEL SECURITY` on every tenant table
-- [ ] Switch the API runtime role from `intelliattend_owner` to `intelliattend_app`
-- [ ] Test: app role sees exactly MRCET rows; cannot `CREATE` / `ALTER`; cross-tenant read → 0 rows
-- [ ] Add an RLS regression test to CI
+> Done on 2026-11-11 and **proven against a real PostgreSQL 16.2**. The policy
+> body, `FORCE`, the `ENABLE`, the runtime role and its grants are all in
+> migration `0066_rls_tenant_policies`, and `scripts/rehearse_rls_cutover.py`
+> applies it and proves the isolation from the runtime role's side. What
+> remains is the **production** cutover, which is a deliberate act.
 
-**Blocker:** with `intelliattend_app` today, 29 tables return 0 rows because the 0037 policies
-gate on an unset setting. Owner access hides this. Hazard 17.
+- [x] Rewrite migration `0037` policies: replace boolean gates on unset
+      `app.current_user_role` with real `institution_id = current_setting('app.current_institution_id')`
+      — done in `0066_rls_tenant_policies`
+- [x] Enable row-level security on every tenant table — `ALTER TABLE … ENABLE
+      ROW LEVEL SECURITY`. This step is the one `CREATE POLICY` does **not** do,
+      and its absence made the whole policy decorative.
+- [x] Enable `FORCE ROW LEVEL SECURITY` on every tenant table — so the table
+      owner is subject to it too
+- [x] Switch the API runtime role from `intelliattend_owner` to `intelliattend_app`
+      — the role is created by the migration, with `NOBYPASSRLS`, and the grants
+      are part of the migration too
+- [x] Test: app role sees exactly MRCET rows; cannot `CREATE` / `ALTER`; cross-tenant read → 0 rows
+      — `tests/tenancy/test_tenant_leak.py`, run against a real PostgreSQL
+- [x] Add an RLS regression test to the suite — and to CI, against a real
+      `postgres:16` service (`rls-cutover` job)
+- [ ] **Run the rehearsal against the production database** in a maintenance
+      window, then point the application at the runtime role. This is the last
+      step of the cutover, and the only one that cannot be rehearsed.
+
+**Note on the order:** `0066` must be applied **before** the application stops
+connecting as the owner. Until then the old `role_scoped_access` login gate is
+live, and the application deliberately leaves `app.current_user_role` unset so
+that gate stays closed — see `backend/app/core/tenant_session.py`.
 
 ---
 
@@ -286,6 +712,213 @@ Do not start without a deploy window and approval.
 - [ ] `notification_preferences` and `whatsapp_group_mappings` defaults (currently 0 rows)
 - [ ] Decide whether `attendance_audit`, `attendance_decisions`, `audit_logs` and
       `security_events` should be populated, or are intentionally unused
+
+---
+
+## P0 — Tenant isolation hardening (found 2026-11-11, code audit)
+
+**Why this is P0.** The architecture is right, but the enforcement is not
+finished. An audit of `backend/app` (see `backend/scripts/audit_tenant_isolation.py`)
+found **760 reads that bypass the tenant filter**, and the row-level-security
+backstop is both **wrong** and **not armed**. Today the application layer is
+the only boundary.
+
+**Measured baseline (2026-11-11, `school-dev`, before this pass):**
+
+| Measure | Count |
+|---|---|
+| Tenant-owned models carrying `institution_id` | 106 / 106 (correct) |
+| Unscoped `select()` on a tenant-owned model | **696** |
+| Primary-key fetch (`session.get(Model, pk)`) bypassing every filter | **50** |
+| Raw SQL naming a tenant-owned table | **14** |
+
+**After this pass (2026-11-13):**
+
+| Measure | Count | Note |
+|---|---|---|
+| Unscoped `select()` on a tenant-owned model | **0** | was 696. Every read is `scope_select(...)`. |
+| Primary-key fetch bypassing every filter | **0** | was 50. The platform console's 4 deliberate cross-tenant reads are exempt by name. |
+| Raw SQL naming a tenant-owned table | **0** | was 14. Four were genuinely unscoped and are fixed. |
+| RLS policy in force | **none** (listener commented out at `main.py:73`) | replaced by migration `0066`; still needs to be armed |
+| RLS policy body | **a login gate, not a tenant filter** | replaced by a real tenant filter |
+
+The application layer no longer depends on the backstop. It is a second
+line of defence rather than the only one.
+
+Two kinds of path run before a campus is known, and both are now *named*
+rather than accidental:
+
+* **device authentication** — a board proves itself with a globally unique
+  id and the campus is read *from* the row it fetches. Those queries use
+  `scope_select(..., allow_no_campus=True)`: they filter by campus whenever
+  a campus IS on the stack, and pass through only when there is none.
+* **request-path services** — the services behind `authorize()` now require
+  a campus, so the tests that call them directly set one, which is what the
+  request does.
+
+The audit itself was wrong in two ways, and both are fixed: it compared the
+selected *columns* against the `scope_select` arguments (so
+`scope_select(select(User.id, User.name), User)` was still reported), and
+it reported raw SQL fragments individually (so one scoped statement with
+three fragments was three findings). It now finds scoped selects
+structurally and looks at the whole statement.
+
+### The dangerous part
+
+Migration `0037` creates this policy on 31 tables:
+
+```sql
+CREATE POLICY role_scoped_access ON <table> FOR ALL
+USING (current_setting('app.current_user_role', true) != '')
+```
+
+That reads *"if you are logged in, you may see every row."* It is **not**
+tenant isolation. It is not armed today, so it is inert — but if anyone
+arms it, it **permits** cross-tenant reads rather than blocking them. A trap
+for the next person. It must be replaced, not merely enabled.
+
+### The work
+
+- [x] **Audit script** — `backend/scripts/audit_tenant_isolation.py` finds unscoped
+      reads, PK fetches and raw SQL on tenant tables. Now recognises a fetch that is
+      already wrapped in `guard_fetch_or_none`, and refuses to silently skip a file
+      it cannot parse (a file it cannot read is a file it cannot vouch for).
+- [x] **Set the tenant variable on every transaction, not one path.**
+      `get_session()` set `SET LOCAL app.current_institution_id`, but the other
+      **696** sites build their own session through `get_session_factory()` and
+      never set it. Moved into an `after_begin` session hook
+      (`app/core/tenant_session.py`) so it cannot be forgotten, whatever path the
+      code takes. Sets `app.current_institution_id`, `app.current_user_role` and
+      `app.current_platform`.
+- [x] **Replace the RLS policy** (migration `0066_rls_tenant_policies`) with a real
+      tenant filter `USING (platform OR institution_id = current_setting('app.current_institution_id', true))`,
+      `FORCE`d, so the table owner is subject to it too. `current_setting(..., true)`
+      returns NULL when unset, and `NULL = x` is not true — so **unset means invisible**.
+      The tables are discovered dynamically (every table carrying `institution_id`),
+      so a new tenant-owned table is covered without editing the migration.
+- [x] **Runtime role is not the owner.** The API must run as `intelliattend_app`
+      (`NOBYPASSRLS`, not the owner). The owner bypasses RLS by definition, so an
+      owner connection makes the whole backstop decorative.
+- [x] **Leak test** — a deliberate cross-tenant read must return **zero rows**, not an
+      error. Proves the backstop actually blocks. The probe table is `departments`
+      (it carries `institution_id` and has one FK); `institutions` is the tenant
+      registry and carries no policy, so a test against it would prove nothing.
+- [x] **Guard the 50 primary-key fetches.** `guard_fetch_or_none` already exists and
+      is exactly the right tool; it was simply not used. A PK fetch bypasses every
+      filter, so it is an IDOR surface whenever a caller can supply an id.
+      `guard_fetch_or_none` was also made safe for the two legitimate pass-throughs:
+      *no tenant on the stack* (the caller is deriving the tenant **from** this row —
+      device authentication) and *a platform-level context* (the platform console
+      reads across tenants on purpose, and every such read is audited).
+- [x] **Fix the cross-tenant joins.** `api/v1/board.py:961` builds the classroom
+      roster by joining `User → Enrollment → StudentProfile` filtered only on
+      `course_code` and `section_id`, with **no tenant filter**. Two tenants
+      using `course_code="C1"` and `section_id="sec-a"` — likely with K-12
+      naming — and one campus's board renders another campus's student names and
+      roll numbers. Now filtered on `institution_id` on all three joined tables.
+- [x] **Namespace the remaining Redis keys.** `timetable_cache_service.py:238`
+      deleted an *un-namespaced* section key while the write was namespaced, so
+      the delete missed. A second audit (`scripts/audit_redis_tenant_keys.py`)
+      found the rest: `timetable:master`, `distinct:faculty_ids`,
+      `distinct:section_ids`, `distinct:classroom_ids`, `timetable:{faculty_id}`,
+      and the section-state key `session:state:{section_id}` — all of which embed
+      a **campus-local** id, not a globally unique one.
+- [x] **Namespace the session runtime state.** `session:{id}` is keyed by a globally
+      unique id, but the id is **caller-supplied** on several routes — an IDOR
+      surface. The hash now carries the owning `institution_id` and a read whose
+      owner does not match the caller's campus reads as absent.
+- [x] **Namespace the active-session set and the websocket section room.** The
+      `active_sessions:ids` set was **global**: a scan for "the faculty's active
+      session" walked every campus's sessions. The websocket section room was
+      named after a section code (`section:CSE-3A`), which is only unique inside
+      a campus — two campuses with the same code shared a room, so a timetable
+      broadcast reached the other campus's students.
+- [x] **Reset the tenant context after each request.** It was set by `authorize()`
+      and never cleared, so it survived for the life of the task. Safe under
+      ASGI's per-request task model, but a background task spawned inside a
+      request inherits that tenant's context. Now cleared by middleware after
+      every request.
+- [x] **Bind the tenant on a websocket.** A websocket authenticates in its body
+      rather than through a FastAPI dependency, so nothing established a tenant
+      context for it — and every namespaced key resolves its campus from that
+      context. `bind_tenant_context()` now does it at connect time.
+- [x] **CI gate** — `scripts/audit_tenant_isolation.py --check-baseline` runs in CI
+      and fails the build when a **new** finding appears. It compares against
+      `scripts/tenant_isolation_baseline.json`, so the hundreds of legacy sites do
+      not block every commit while a new leak still does. Re-baseline deliberately
+      with `--write-baseline`.
+
+### Still open after this pass
+
+- [ ] **Arm the RLS backstop.** The policy is written (`0066_rls_tenant_policies`)
+      but the listener is still commented out at `main.py:73`. Arming it is a
+      deliberate act with a deliberate DB role change, so it needs the local dev
+      database and a rehearsal - it cannot be done blind. The rehearsal script
+      now exists; see `backend/docs/architecture/RLS_CUTOVER.md`.
+- [x] Migrate the remaining unscoped `select()` calls to `scope_select` -
+      **done, 696 -> 0**. Applied by `scripts/apply_scope_select.py`, which
+      rewrites the exact source segment of each call and refuses to write a
+      file that does not re-parse.
+- [x] Migrate the remaining raw SQL (14 sites) to a scoped form - **done**.
+      Four were genuinely unscoped: `timetable_cache_service` loaded *every*
+      campus's timetable into every campus's cache, and the roster count read
+      by section and course code, which are only unique inside a campus.
+- [ ] Decide the fate of `institution_modules`, `institution_clients` and
+      `role_capabilities`: they are tenant-scoped but read by the platform
+      layer, so their isolation needs its own rule. They are exempt from the
+      audit by name, with the reason recorded.
+- [ ] Run the leak test against a real PostgreSQL. It needs `DATABASE_URL` pointing
+      at a migrated database; it skips otherwise. **Done locally and in CI** -
+      the `rls-cutover` job runs it against a `postgres:16` service, and the
+      *whole* suite now runs there too.
+- [ ] Add `scripts/audit_redis_tenant_keys.py` to CI. It currently reports but does
+      not gate: the remaining 36 findings are keys built from globally unique ids
+      (a board id, a session id) and are safe by construction, but the rule should
+      be enforced rather than assumed.
+- [ ] Second-campus dry run: run `scripts/onboarding_gate.py` against a real
+      second tenant, then onboard it.
+- [ ] The old global Redis keys (`active_sessions:ids`, `session:state:*`) expire
+      on their own within the session TTL, but the namespaced replacements are
+      written from now on. A deployment note should mention it.
+
+### The rehearsal — `scripts/rehearse_rls_cutover.py`
+
+One command that proves the cutover is safe, instead of a checklist:
+
+```bash
+python scripts/rehearse_rls_cutover.py \
+  --dsn postgresql://postgres:postgres@localhost:5432/intelliattend_dev \
+  --bootstrap-dev-schema --run-tests
+```
+
+It refuses a database that does not look like a development one (unless
+`--allow-non-dev`), applies the migration, gives the runtime role its
+attributes and its grants, and then **reads as the runtime role** — because
+a superuser, and the table owner unless FORCE is set, bypasses row-level
+security by definition. A probe run as the owner proves nothing.
+
+It runs in CI (`rls-cutover` job, against a real `postgres:16` service) and
+locally against any PostgreSQL.
+
+**It has already earned its place.** Running it for the first time found
+three defects that would have shipped:
+
+| Defect | Consequence |
+|---|---|
+| `CREATE POLICY` does not switch row-level security on — only `ALTER TABLE … ENABLE ROW LEVEL SECURITY` does | the policy was **decorative**: every row of every campus still visible. The whole backstop was a no-op. |
+| The runtime role was never granted privileges | the app would see nothing at all — "safe" only because broken |
+| The leak test ran as the owner | it passed no matter what the policy said |
+
+Two more were found by running the schema against a real database:
+
+| Defect | Consequence |
+|---|---|
+| `report_definitions.code` was not unique, yet three tables carry a foreign key to it | a fresh database could not be created at all, and migration `0063` could not be applied to an empty one |
+| The revision id `0065_discipline_messaging_integrations` was 38 characters | `alembic_version.version_num` is `varchar(32)` — the migration could never be stamped or applied. Renamed to `0065_discipline_messaging`. |
+
+So the isolation is now **proven**, not asserted: 11 tests against a real
+PostgreSQL 16.2, and a rehearsal that fails loudly if it is not true.
+
 
 ---
 

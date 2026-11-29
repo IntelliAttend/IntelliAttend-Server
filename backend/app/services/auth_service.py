@@ -14,6 +14,7 @@ from fastapi import HTTPException, Request, status
 from firebase_admin import auth
 
 from app.core.config import settings
+from app.core.tenancy.repository import scope_select
 from app.repositories.user_repository import UserRepository
 from app.schemas.auth_schema import VerifySessionRequest
 from app.services.audit_service import AuditService
@@ -62,13 +63,15 @@ class AuthService:
         uid = decoded_token.get("uid")
         email = decoded_token.get("email")
 
-        # Lookup chain: firebase_uid → email → roll_number (same as deps.py)
+        # Lookup chain: firebase_uid → email only.
+        #
+        # The roll-number fallback that used to sit here was removed: a
+        # token whose email local-part equals some student's roll number
+        # could bind to that student's account, which crosses tenants
+        # whenever two schools use the same roll-number scheme.
         user_data = await user_repo.get_user_by_firebase_uid(uid)
         if not user_data and email:
             user_data = await user_repo.get_user_by_email(email)
-        if not user_data and email and "@" in email.lower():
-            roll = email.split("@")[0].upper()
-            user_data = await user_repo.get_user_by_roll_number(roll)
 
         if not user_data:
             return {"status": "registration_required", "auth_status": "not_found"}
@@ -237,7 +240,7 @@ class AuthService:
             factory = get_session_factory()
             async with factory() as session:
                 result = await session.execute(
-                    select(StudentProfile).where(StudentProfile.user_id == user_data.id)
+                    scope_select(select(StudentProfile), StudentProfile).where(StudentProfile.user_id == user_data.id)
                 )
                 sp = result.scalar_one_or_none()
                 if sp and sp.section_id:

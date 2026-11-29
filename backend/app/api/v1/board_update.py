@@ -6,6 +6,7 @@ from fastapi import APIRouter, Depends, File, Form, Header, HTTPException, Uploa
 from fastapi.responses import FileResponse
 
 from app.core.authorization import AuthContext, authorize
+from app.core.rbac.permissions import Permission
 from app.schemas.board_update_schema import UpdateManifestResponse, UpdateUploadResponse
 from app.services.board.board_update_service import BoardUpdateService
 
@@ -42,10 +43,16 @@ async def upload_update(
     force: bool = Form(True),
     rollout_percentage: int = Form(100),
     file: UploadFile = File(...),
-    ctx: AuthContext = Depends(authorize()),
+    ctx: AuthContext = Depends(
+        authorize(permissions=[Permission.SMARTBOARD_MANAGE])
+    ),
     flutter_version: str = Form(""),
 ):
-    """Admin uploads a new SmartBoard installer update. Requires admin/super_admin role.
+    """Admin uploads a new SmartBoard installer update.
+
+    Requires ``smartboard:manage``. The uploaded installer is served to
+    every board in every tenant, so this must not be reachable by an
+    ordinary authenticated user of a SMARTBOARD-enabled tenant.
 
     CI usage:
       curl -X POST ${SERVER_URL}/api/v1/board/upload-update \\

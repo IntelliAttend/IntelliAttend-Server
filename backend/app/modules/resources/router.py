@@ -4,6 +4,7 @@ from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Upload
 
 from app.core.authorization import AuthContext, authorize
 from app.core.constants import UserRole
+from app.core.tenancy.repository import scope_select
 from app.modules.resources.schemas import (
     PresignedUrlResponse,
     PushResponse,
@@ -28,12 +29,12 @@ async def _resolve_institution(faculty_id: str) -> str:
 
     factory = get_session_factory()
     async with factory() as session:
-        stmt = select(User.institution_id).where(User.id == faculty_id)
+        stmt = scope_select(select(User.institution_id), User).where(User.id == faculty_id)
         result = await session.execute(stmt)
         inst = result.scalar_one_or_none()
         if inst:
             return inst  # type: ignore[no-any-return]
-        stmt = select(User.institution_id).where(User.firebase_uid == faculty_id)
+        stmt = scope_select(select(User.institution_id), User).where(User.firebase_uid == faculty_id)
         result = await session.execute(stmt)
         inst = result.scalar_one_or_none()
         return inst or ""
@@ -48,12 +49,12 @@ async def _resolve_institution_for_admin(uid: str) -> str:
 
     factory = get_session_factory()
     async with factory() as session:
-        stmt = select(User.institution_id).where(User.firebase_uid == uid)
+        stmt = scope_select(select(User.institution_id), User).where(User.firebase_uid == uid)
         result = await session.execute(stmt)
         inst = result.scalar_one_or_none()
         if inst:
             return inst  # type: ignore[no-any-return]
-        stmt = select(User.institution_id).where(User.id == uid)
+        stmt = scope_select(select(User.institution_id), User).where(User.id == uid)
         result = await session.execute(stmt)
         inst = result.scalar_one_or_none()
         return inst or ""
@@ -83,7 +84,7 @@ async def upload_resource(
 
         factory = get_session_factory()
         async with factory() as session:
-            result = await session.execute(select(User.id).where(User.firebase_uid == faculty_id))
+            result = await session.execute(scope_select(select(User.id), User).where(User.firebase_uid == faculty_id))
             db_uid = result.scalar_one_or_none()
             if db_uid:
                 faculty_id = db_uid

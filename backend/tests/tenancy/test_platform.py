@@ -59,9 +59,15 @@ async def test_create_institution_seeds_plan_modules_and_audits():
         )
         assert created["id"] == "garden"
         inst = await session.get(Institution, "garden")
-        assert inst is not None and inst.status == "active"
+        # A new tenant is NOT live. It is `provisioning`: it has an identity,
+        # a plan and a set of roles, and nothing else. It becomes `active`
+        # only after the readiness gate passes.
+        assert inst is not None and inst.status == "provisioning"
+        assert created["state"] == "provisioning"
         rows = await service.list_audit(session, institution_id="garden")
         assert any(r["action"] == "TENANT_CREATED" for r in rows)
+        created_event = next(r for r in rows if r["action"] == "TENANT_CREATED")
+        assert created_event["detail"]["lifecycle_state"] == "provisioning"
 
 
 async def test_activate_rejects_missing_dependency():
@@ -121,8 +127,16 @@ async def test_capability_toggle_persists_into_matrix():
         assert matrix["matrix"]["faculty"]["session.create"] is True
 
 
-async def test_suspend_fills_audit_row():
-    from app.models.institution import Institution
+async def test_set_status_refuses_an_illegal_move():
+    """`set_status` is no longer a bare column write.
+
+    It used to be `inst.status = status`, so a tenant could be suspended
+    from `provisioning`, or moved straight from `archived` to `active`
+    with no onboarding performed. It is now a thin adapter over the
+    lifecycle machine, so it can only perform a move the machine
+    declares - and the moves that need a gate or a reason are refused
+    here with a pointer to the transition route.
+    """
     from app.modules.platform import service
 
     _, factory = await _session()
@@ -131,9 +145,20 @@ async def test_suspend_fills_audit_row():
             session, name="Garden School", slug="garden", timezone="Asia/Kolkata",
             plan="campus_core", actor_id="ops1", actor_email="ops@x.com",
         )
-        out = await service.set_status(session, institution_id="garden", status="suspended", actor_id="ops1", actor_email="ops@x.com")
-        assert out["status"] == "suspended"
-        inst = await session.get(Institution, "garden")
-        assert inst.status == "suspended"
-        rows = await service.list_audit(session, institution_id="garden")
-        assert any(r["action"] == "TENANT_STATUS" for r in rows)
+
+        # `suspended` is not reachable in one step from `provisioning`.
+        with pytest.raises(HTTPException) as exc:
+            await service.set_status(
+                session, institution_id="garden", status="suspended",
+                actor_id="ops1", actor_email="ops@x.com",
+            )
+        assert exc.value.status_code == 409
+        assert exc.value.detail["error_code"] == "ILLEGAL_TRANSITION"
+
+        # `archived` is never a one-step move: offboarding is a process.
+        with pytest.raises(HTTPException) as exc:
+            await service.set_status(
+                session, institution_id="garden", status="archived",
+                actor_id="ops1", actor_email="ops@x.com",
+            )
+        assert exc.value.status_code == 409

@@ -21,6 +21,7 @@ from fastapi import (
 from app.core.authorization import AuthContext, authorize
 from app.core.config import settings
 from app.core.constants import SessionStatus
+from app.core.tenancy.repository import guard_fetch_or_none, scope_select
 from app.models.student_profile import StudentProfile
 from app.models.user import User
 from app.repositories.faculty_repository import FacultyRepository
@@ -235,7 +236,7 @@ async def _attach_cohort_counts(cohorts: list[FacultyCohort]) -> list[FacultyCoh
     factory = get_session_factory()
     async with factory() as session:
         stmt = (
-            select(Enrollment.section_id, func.count(func.distinct(Enrollment.student_id)))
+            scope_select(select(Enrollment.section_id, func.count(func.distinct(Enrollment.student_id))), Enrollment)
             .where(
                 Enrollment.section_id.in_(section_ids),
                 Enrollment.status == "active",
@@ -369,9 +370,9 @@ async def _start_session_inner(
 
     factory = get_session_factory()
     async with factory() as session:
-        room = await session.get(Room, classroom_id)
+        room = guard_fetch_or_none(await session.get(Room, classroom_id))
         bp_result = await session.execute(
-            select(BoardProfile)
+            scope_select(select(BoardProfile), BoardProfile)
             .where(BoardProfile.room_id == classroom_id, BoardProfile.status == "active")
             .limit(1)
         )
@@ -569,7 +570,7 @@ async def get_live_status(
     factory = get_session_factory()
     async with factory() as db:
         result = await db.execute(
-            select(AttendanceRecord)
+            scope_select(select(AttendanceRecord), AttendanceRecord)
             .options(selectinload(AttendanceRecord.student))
             .where(AttendanceRecord.session_id == session_id)
         )
@@ -865,6 +866,7 @@ async def faculty_timetable(
 
     from sqlalchemy import outerjoin, select
 
+    from app.core import time as time_mod
     from app.core.database import get_session_factory
     from app.models.department import Course
     from app.models.enrollment import TimetableSlot
@@ -875,7 +877,7 @@ async def faculty_timetable(
         except ValueError:
             raise HTTPException(status_code=400, detail="Invalid date format, use YYYY-MM-DD")
     else:
-        today = date.today()
+        today = time_mod.today()
         start = today - timedelta(days=today.weekday())
 
     end = start + timedelta(days=6)
@@ -890,12 +892,12 @@ async def faculty_timetable(
             from app.models.slot_definition import SlotDefinition
 
             stmt = (
-                select(
+                scope_select(select(
                     TimetableSlot,
                     Course.name,
                     SlotDefinition.period_number,
                     SlotDefinition.period_name,
-                )
+                ), TimetableSlot)
                 .outerjoin(Course, TimetableSlot.course_code == Course.code)
                 .outerjoin(SlotDefinition, TimetableSlot.slot_definition_id == SlotDefinition.id)
                 .where(
@@ -940,7 +942,7 @@ async def faculty_attendance_summary(
     factory = get_session_factory()
     async with factory() as session:
         s_result = await session.execute(
-            select(AttendanceSession).where(AttendanceSession.id == session_id)
+            scope_select(select(AttendanceSession), AttendanceSession).where(AttendanceSession.id == session_id)
         )
         attn_session = s_result.scalar_one_or_none()
         if not attn_session:
@@ -951,13 +953,13 @@ async def faculty_attendance_summary(
                 raise HTTPException(status_code=403, detail="Not your session")
 
         records = await session.execute(
-            select(
+            scope_select(select(
                 AttendanceRecord.student_id,
                 AttendanceRecord.status,
                 AttendanceRecord.scanned_at,
                 User.name.label("student_name"),
                 StudentProfile.roll_number,
-            )
+            ), AttendanceRecord)
             .outerjoin(User, AttendanceRecord.student_id == User.id)
             .outerjoin(StudentProfile, StudentProfile.user_id == AttendanceRecord.student_id)
             .where(
@@ -1019,19 +1021,19 @@ async def faculty_session_history(
 
         # Per-session attendance counts computed in one grouped subquery
         counts_sq = (
-            select(
+            scope_select(select(
                 AttendanceRecord.session_id,
                 func.count().label("total_count"),
                 func.sum(case((AttendanceRecord.status == "present", 1), else_=0)).label(
                     "present_count"
                 ),
-            )
+            ), AttendanceRecord)
             .group_by(AttendanceRecord.session_id)
             .subquery()
         )
 
         stmt = (
-            select(AttendanceSession, counts_sq.c.total_count, counts_sq.c.present_count)
+            scope_select(select(AttendanceSession, counts_sq.c.total_count, counts_sq.c.present_count), AttendanceSession)
             .outerjoin(counts_sq, AttendanceSession.id == counts_sq.c.session_id)
             .where(AttendanceSession.faculty_id == ctx.user_id)
             .order_by(AttendanceSession.created_at.desc())

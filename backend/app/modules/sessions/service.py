@@ -9,6 +9,7 @@ from app.core.authorization import AuthContext
 from app.core.config import settings
 from app.core.constants import UserRole
 from app.core.database import get_session_factory
+from app.core.tenancy.repository import guard_fetch_or_none, scope_select
 from app.models.attendance_session import AttendanceRecord, AttendanceSession
 from app.models.department import Course, Room, Section
 from app.models.enrollment import TimetableSlot
@@ -36,30 +37,31 @@ class SessionService:
         section_id: str | None = None,
         date_from: str | None = None,
         date_to: str | None = None,
+        section_ids: set[str] | None = None,
     ) -> list[dict]:
         factory = get_session_factory()
         async with factory() as session:
             present_subq = (
-                select(
+                scope_select(select(
                     AttendanceRecord.session_id,
                     func.count(AttendanceRecord.id).label("present_count"),
-                )
+                ), AttendanceRecord)
                 .where(AttendanceRecord.status == "present")
                 .group_by(AttendanceRecord.session_id)
                 .subquery()
             )
 
             total_subq = (
-                select(
+                scope_select(select(
                     AttendanceRecord.session_id,
                     func.count(AttendanceRecord.id).label("total_count"),
-                )
+                ), AttendanceRecord)
                 .group_by(AttendanceRecord.session_id)
                 .subquery()
             )
 
             stmt = (
-                select(
+                scope_select(select(
                     AttendanceSession.id,
                     AttendanceSession.course_code,
                     AttendanceSession.faculty_id,
@@ -74,7 +76,7 @@ class SessionService:
                     TimetableSlot.end_time.label("slot_end_time"),
                     present_subq.c.present_count,
                     total_subq.c.total_count,
-                )
+                ), AttendanceSession)
                 .join(Course, AttendanceSession.course_code == Course.code)
                 .outerjoin(TimetableSlot, AttendanceSession.slot_id == TimetableSlot.id)
                 .outerjoin(present_subq, AttendanceSession.id == present_subq.c.session_id)
@@ -87,6 +89,8 @@ class SessionService:
                 stmt = stmt.where(AttendanceSession.status == status_filter)
             if section_id:
                 stmt = stmt.where(AttendanceSession.section_id == section_id)
+            if section_ids:
+                stmt = stmt.where(AttendanceSession.section_id.in_(section_ids))
             if date_from or date_to:
                 # The frontend sends IST calendar dates (YYYY-MM-DD). created_at
                 # is stored in UTC. Convert the IST day boundaries to UTC so the
@@ -165,7 +169,7 @@ class SessionService:
                 owns = None
                 factory = get_session_factory()
                 async with factory() as check_db:
-                    owns = await check_db.get(AttendanceSession, session_id)
+                    owns = guard_fetch_or_none(await check_db.get(AttendanceSession, session_id))
                 if owns is None:
                     raise HTTPException(status_code=404, detail="Session not found")
                 if owns.faculty_id != ctx.user_id:
@@ -185,7 +189,7 @@ class SessionService:
         async with factory() as db:
             # Fetch the session with joined course, faculty, section, room
             stmt = (
-                select(
+                scope_select(select(
                     AttendanceSession,
                     Course.name.label("course_name"),
                     Course.credits,
@@ -200,7 +204,7 @@ class SessionService:
                     Room.building,
                     TimetableSlot.start_time.label("slot_start_time"),
                     TimetableSlot.end_time.label("slot_end_time"),
-                )
+                ), AttendanceSession)
                 .join(Course, AttendanceSession.course_code == Course.code)
                 .join(User, AttendanceSession.faculty_id == User.id)
                 .outerjoin(FacultyProfile, User.id == FacultyProfile.user_id)
@@ -218,14 +222,14 @@ class SessionService:
 
             # Fetch attendance records with student details
             records_stmt = (
-                select(
+                scope_select(select(
                     AttendanceRecord.student_id,
                     AttendanceRecord.status,
                     AttendanceRecord.confidence_score,
                     AttendanceRecord.scanned_at,
                     User.name.label("student_name"),
                     StudentProfile.roll_number,
-                )
+                ), AttendanceRecord)
                 .join(User, AttendanceRecord.student_id == User.id)
                 .outerjoin(StudentProfile, User.id == StudentProfile.user_id)
                 .where(AttendanceRecord.session_id == session_id)
@@ -304,7 +308,7 @@ class SessionService:
 
         factory = get_session_factory()
         async with factory() as db:
-            session = await db.get(AttendanceSession, session_id)
+            session = guard_fetch_or_none(await db.get(AttendanceSession, session_id))
             if not session:
                 raise HTTPException(status_code=404, detail="Session not found")
 
@@ -364,7 +368,7 @@ class SessionService:
 
             # Recompute present/absent counts for the response
             counts = await db.execute(
-                select(AttendanceRecord.status, func.count())
+                scope_select(select(AttendanceRecord.status, func.count()), AttendanceRecord)
                 .where(AttendanceRecord.session_id == session_id)
                 .group_by(AttendanceRecord.status)
             )

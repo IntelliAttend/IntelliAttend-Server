@@ -1,6 +1,8 @@
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 
 from app.core.authorization import AuthContext, authorize
+from app.core.database import get_session_factory
+from app.core.tenancy.scoped import request_scope
 from app.modules.sections.schemas import (
     CreateSectionRequest,
     SectionResponse,
@@ -13,11 +15,17 @@ router = APIRouter(prefix="/v2/admin/sections", tags=["Admin: Sections"])
 
 @router.get("", response_model=list[SectionResponse])
 async def list_sections(
+    request: Request,
     academic_year: str | None = Query(None),
     semester: str | None = Query(None),
     ctx: AuthContext = Depends(authorize()),
 ):
-    return await SectionService.list_sections(academic_year=academic_year, semester=semester)
+    factory = get_session_factory()
+    async with factory() as session:
+        resource_ids = await request_scope(session, request, ctx)
+    return await SectionService.list_sections(
+        academic_year=academic_year, semester=semester, resource_ids=resource_ids,
+    )
 
 
 @router.get("/{section_id}")

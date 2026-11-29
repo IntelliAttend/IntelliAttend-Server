@@ -1,7 +1,9 @@
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, Query, Request
 from pydantic import BaseModel, Field
 
 from app.core.authorization import AuthContext, authorize
+from app.core.database import get_session_factory
+from app.core.tenancy.scoped import request_scope, scoped_section_ids
 from app.modules.sessions.service import SessionService
 
 router = APIRouter(prefix="/v2/admin/sessions", tags=["Admin: Sessions"])
@@ -18,6 +20,7 @@ class AttendanceUpdateRequest(BaseModel):
 
 @router.get("")
 async def list_sessions(
+    request: Request,
     limit: int = Query(100, ge=1, le=10000),
     offset: int = Query(0, ge=0),
     status_filter: str | None = Query(None, alias="status"),
@@ -26,6 +29,10 @@ async def list_sessions(
     date_to: str | None = Query(None, alias="date_to"),
     ctx: AuthContext = Depends(authorize()),
 ):
+    factory = get_session_factory()
+    async with factory() as session:
+        resource_ids = await request_scope(session, request, ctx)
+        section_ids = await scoped_section_ids(session, ctx.institution_id, resource_ids)
     return await SessionService.list_sessions(
         limit=limit,
         offset=offset,
@@ -33,6 +40,7 @@ async def list_sessions(
         section_id=section_id,
         date_from=date_from,
         date_to=date_to,
+        section_ids=section_ids,
     )
 
 

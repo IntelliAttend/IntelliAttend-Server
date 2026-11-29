@@ -34,19 +34,26 @@ def _model_tenant_column(model: Any) -> Any | None:
     return getattr(model, "institution_id", None)
 
 
-def scope_select(stmt: Any, model: Any, *, platform: bool = False) -> Any:
+def scope_select(stmt: Any, model: Any, *, allow_no_campus: bool = False) -> Any:
     """Return `stmt` filtered to the current tenant.
 
     Raises TenantContextMissingError when no context is set (fail closed).
     Models without an institution_id column pass through unchanged — that
     is a Phase 1 schema gap, not a hidden default.
+
+    ``allow_no_campus=True`` is for the paths that run *before* a campus is
+    known — device authentication, where the board proves itself by a
+    globally unique id and the campus is read *from* the row being fetched.
+    Those paths filter by campus whenever a campus IS on the stack, and
+    pass through only when there is none, so they never widen a filter
+    that could be applied.
     """
     tenant_col = _model_tenant_column(model)
     if tenant_col is None:
         return stmt
     ctx = get_tenant_context()
     if ctx is None:
-        if platform:
+        if allow_no_campus:
             return stmt
         raise TenantContextMissingError(
             f"No tenant context — refusing to query {getattr(model, '__tablename__', model)!r}."
@@ -113,9 +120,30 @@ def guard_fetch_or_none(obj: Any | None) -> Any | None:
 
     Usage: `row = guard_fetch_or_none(await session.get(Model, id))`
     A row from another tenant becomes None so the route returns 404.
+
+    Two cases deliberately pass through:
+
+    * **no tenant on the stack** - the caller is *deriving* the tenant from
+      this row (device authentication: the board's own user row says which
+      campus it belongs to). There is nothing to compare against yet, and
+      raising here would break every board heartbeat.
+    * **a platform-level context** - the platform console reads across
+      tenants on purpose, and every such read is audited in
+      ``platform_audit_events``.
+
+    The fail-closed guarantee for *queries* is unaffected: ``scope_select``
+    still raises when no tenant is on the stack.
     """
     if obj is None:
         return None
+
+    from app.core.tenancy.context import get_tenant_context
+
+    ctx = get_tenant_context()
+    if ctx is None:
+        return obj
+    if ctx.status == "platform" or ctx.role == "super_admin":
+        return obj
     return obj if belongs_to_current_tenant(obj) else None
 
 

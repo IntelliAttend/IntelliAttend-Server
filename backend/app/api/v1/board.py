@@ -21,6 +21,8 @@ from app.core import redis as _redis_module
 from app.core.authorization import AuthContext, authorize
 from app.core.constants import SessionStatus
 from app.core.json_serializer import safe_json_dumps
+from app.core.tenancy.repository import guard_fetch_or_none, scope_select
+from app.core.timekernel.clock import context_clock, server_time_payload
 from app.schemas.board_hydration_schema import BoardHydrateResponse
 from app.services.board.board_hydration_service import BoardHydrationService
 from app.services.runtime_state_store import runtime_state_store
@@ -144,12 +146,12 @@ async def _log_heartbeat_to_db(
             # Derive tenant from the board user row (device auth has no
             # request context). Unresolved boards keep NULL for the
             # validator instead of inheriting a default tenant.
-            board_user = await session.get(User, board_id)
+            board_user = guard_fetch_or_none(await session.get(User, board_id))
             if board_user is not None:
                 hb.institution_id = board_user.institution_id
             session.add(hb)
 
-            stmt = select(BoardProfile).where(BoardProfile.user_id == board_id)
+            stmt = scope_select(select(BoardProfile), BoardProfile).where(BoardProfile.user_id == board_id)
             bp = (await session.execute(stmt)).scalar_one_or_none()
             if bp:
                 bp.last_heartbeat_at = datetime.now(UTC)
@@ -264,6 +266,7 @@ async def sync_board_time(
     server_timestamp_ms = int(datetime.now(UTC).timestamp() * 1000)
 
     return {
+        **server_time_payload(context_clock()),
         "server_timestamp_ms": server_timestamp_ms,
         "server_received_at_ms": server_received_at_ms,
         "client_timestamp_ms": body.client_timestamp_ms,
@@ -525,7 +528,7 @@ async def _log_telemetry_to_db(
     factory = get_session_factory()
     try:
         async with factory() as session:
-            stmt = select(BoardProfile).where(BoardProfile.user_id == board_id)
+            stmt = scope_select(select(BoardProfile), BoardProfile).where(BoardProfile.user_id == board_id)
             bp = (await session.execute(stmt)).scalar_one_or_none()
             if bp:
                 bp.last_telemetry_at = datetime.now(UTC)
@@ -717,7 +720,7 @@ async def _handle_pin_ignition(
     factory = get_session_factory()
     async with factory() as db:
         bp_result = await db.execute(
-            select(BoardProfile)
+            scope_select(select(BoardProfile), BoardProfile)
             .where(BoardProfile.user_id == board_id, BoardProfile.status == "active")
             .limit(1)
         )
@@ -752,7 +755,7 @@ async def _handle_pin_ignition(
         from app.models.enrollment import TimetableSlot
 
         slot_result = await db.execute(
-            select(TimetableSlot).where(
+            scope_select(select(TimetableSlot), TimetableSlot).where(
                 TimetableSlot.faculty_id == faculty_id,
                 TimetableSlot.room_id == classroom_id,
                 TimetableSlot.day_of_week == current_day,
@@ -947,7 +950,7 @@ async def initiate_session(
             context_ids = otp_result.context_ids if hasattr(otp_result, "context_ids") else {}
             section_id = context_ids.get("section_id") if context_ids else None
             course_code = context_ids.get("subject_id") if context_ids else None
-            if section_id and course_code:
+            if section_id and course_code and ctx.institution_id:
                 from sqlalchemy import select
 
                 from app.core.database import get_session_factory
@@ -957,14 +960,21 @@ async def initiate_session(
 
                 factory = get_session_factory()
                 async with factory() as db:
+                    # A section id and a course code are only unique *within*
+                    # a campus. Without the tenant filter on every joined
+                    # table this returns the roster of whichever other
+                    # campus happens to use the same identifiers.
                     stmt = (
-                        select(User.id, User.name, StudentProfile.roll_number)
+                        scope_select(select(User.id, User.name, StudentProfile.roll_number), User)
                         .join(Enrollment, User.id == Enrollment.student_id)
                         .join(StudentProfile, User.id == StudentProfile.user_id)
                         .where(
                             Enrollment.status == "active",
                             Enrollment.course_code == course_code,
                             StudentProfile.section_id == section_id,
+                            User.institution_id == ctx.institution_id,
+                            Enrollment.institution_id == ctx.institution_id,
+                            StudentProfile.institution_id == ctx.institution_id,
                         )
                         .order_by(User.name)
                     )
@@ -1406,7 +1416,7 @@ async def get_session_present_students(
     factory = get_session_factory()
     async with factory() as db:
         result = await db.execute(
-            select(AttendanceRecord).where(AttendanceRecord.session_id == session_id)
+            scope_select(select(AttendanceRecord), AttendanceRecord).where(AttendanceRecord.session_id == session_id)
         )
         records = result.scalars().all()
 
@@ -1510,7 +1520,7 @@ async def get_board_notifications(
     factory = get_session_factory()
     async with factory() as session:
         stmt = (
-            select(StoredNotification)
+            scope_select(select(StoredNotification), StoredNotification)
             .where(StoredNotification.user_id == board_id)
             .order_by(StoredNotification.created_at.desc())
             .offset(offset)

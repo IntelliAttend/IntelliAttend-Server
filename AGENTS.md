@@ -24,8 +24,8 @@ Long-lived branches: `school-dev` (development, local MacBook stack) and `school
 
 - NEVER push directly to `school-main`. Work goes: `feature/*` → PR → `school-dev` → validate on dev → PR → `school-main`.
 - Production deploy workflows reject non-merge pushes to `school-main` (guard job). Genuine emergencies: add `(#hotfix)` to the commit message — then immediately port the fix back into `school-dev` via PR.
-- Alembic migrations: run against the LOCAL dev DB first; production upgrades are a deliberate manual step (`alembic upgrade head` in the prod container) after the deploy succeeds.
-- The staging workflow (`deploy-staging.yml`) auto-runs on every push to `school-dev` that changes `backend/**` or the staging compose file. It uses an isolated directory + separate database — never the production `.env`.
+- Alembic migrations: run against the LOCAL dev DB first; production upgrades are a deliberate manual step (`alembic upgrade head` in the prod container) after the deploy succeeds. An **empty** database cannot reach head with `alembic upgrade head` alone because `0001` is a no-op baseline; bootstrap the structure snapshot first (`python backend/scripts/bootstrap_empty_db.py`), then Alembic owns the database from head.
+- The staging workflow (`deploy-staging.yml`) auto-runs on pushes to `school-dev` that change `backend/**` or the staging compose file, and also supports manual dispatch. It uses an isolated directory + separate database — never the production `.env`.
 
 ## Environment separation (MANDATORY)
 
