@@ -683,6 +683,8 @@ Completed 2026-11-29 (data correction in the existing production DB):
 - [x] Hydration/version caches cleared.
 - [x] Academic metadata repair executed: enrollment years, program/department links, session terms, course regulations, timetable grid links and room floors all corrected.
 - [x] `attendance_core` and other modules are enabled for `mrcet`; the faculty dashboard root cause (`MODULE_NOT_ENABLED` for `mrcet_001`) is removed.
+- [x] Production Alembic upgraded `0065_discipline_messaging` → `0091_authority_documents` (backup: `/root/db-backups/pre_alembic_upgrade_20261129_083108.sql.gz`); this added `users.permission_revoked_at`, which `/auth/status` required.
+- [x] Production container patched for tenant-context bootstrap in `/auth/status` and WebSocket Firebase auth; verified `auth_status=active`, `role=faculty`, and WS connection with the user's token. The code fix is committed on `fix/production-tenant-consolidation` (`da4f2adf`) and is not in `school-main` yet.
 
 Still pending for the formal cut-over:
 - [ ] Database/role rename as documented below, if that step is still required.
