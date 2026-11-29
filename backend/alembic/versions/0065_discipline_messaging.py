@@ -34,6 +34,8 @@ def _create_index(name: str, table_name: str, *columns: str, **kwargs) -> None:
         prefix = f"ix_{table_name}_"
         column = name[len(prefix):] if name.startswith(prefix) else name.rsplit("_", 1)[-1]
         columns = (column,)
+    elif isinstance(columns[0], (list, tuple)):
+        columns = tuple(columns[0])
     op.create_index(name, table_name, list(columns), **kwargs)
 
 revision = "0065_discipline_messaging"
@@ -348,7 +350,7 @@ def upgrade() -> None:
     _create_index(
         "ix_student_withdrawals_workflow_instance_id",
         "student_withdrawals",
-        ["workflow_instance_id"],
+        "workflow_instance_id",
     )
     _create_index(
         "ix_student_withdrawals_requested_at", table_name="student_withdrawals"
