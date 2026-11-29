@@ -15,34 +15,9 @@ logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/v2/admin/media-push", tags=["Admin: Media Push"])
 
-ALLOWED_MEDIA_TYPES = {
-    "video/mp4",
-    "video/webm",
-    "video/quicktime",
-    "video/x-msvideo",
-    "image/jpeg",
-    "image/png",
-    "image/gif",
-    "image/webp",
-}
-
-ALLOWED_EXTENSIONS = {
-    ".mp4",
-    ".webm",
-    ".mov",
-    ".avi",
-    ".jpg",
-    ".jpeg",
-    ".png",
-    ".gif",
-    ".webp",
-}
-
-# Scheduled and recurring board pushes can fire days after upload, so boards
-# fetch these URLs without auth headers. Seven days is the deliberate ceiling;
-# anything longer turns a presigned URL into a permanent bearer token.
-MEDIA_PRESIGNED_TTL_SECONDS = 7 * 24 * 3600
-MEDIA_MAX_BYTES = 50 * 1024 * 1024
+# Type, size and TTL rules for board media live in the single kind policy:
+# app/core/tenancy/artifact_policy.py (kind="media_push"). Duplicating them
+# here is how the old pipeline drifted into three different limits.
 
 
 @router.post("/upload")
@@ -50,64 +25,43 @@ async def upload_media(
     file: UploadFile = File(...),
     ctx: AuthContext = Depends(authorize()),
 ):
-    """Upload a media file to R2 and return the presigned URL."""
+    """Upload board media through the artifact engine and return its URL."""
     if not file.filename:
         raise HTTPException(status_code=400, detail="No filename provided")
 
-    ext = "." + file.filename.rsplit(".", 1)[-1].lower() if "." in file.filename else ""
-    if ext not in ALLOWED_EXTENSIONS:
-        raise HTTPException(
-            status_code=400,
-            detail=f"File type {ext} not allowed. Accepted: {', '.join(sorted(ALLOWED_EXTENSIONS))}",
-        )
-
-    content_type = file.content_type or ""
-    if content_type and content_type not in ALLOWED_MEDIA_TYPES:
-        raise HTTPException(
-            status_code=400,
-            detail=f"Content type {content_type} not allowed",
-        )
-
     file_data = await file.read()
-    if not file_data:
-        raise HTTPException(status_code=400, detail="Empty file")
-    if len(file_data) > MEDIA_MAX_BYTES:
-        raise HTTPException(status_code=413, detail="Media file exceeds 50 MB limit")
+    ext = "." + file.filename.rsplit(".", 1)[-1].lower() if "." in file.filename else ""
 
-    from app.services.storage.clamav_client import scan_bytes
-    from app.services.storage.r2_client import generate_presigned_url, upload_to_r2
+    from app.core.database import get_session_factory
+    from app.services.storage.artifact_service import ArtifactService, ArtifactServiceError
 
-    is_clean, scan_result = await scan_bytes(file_data)
-    if not is_clean:
-        raise HTTPException(status_code=400, detail=scan_result)
-
-    # The literal "media_push" used to land here produced keys containing
-    # `faculty_private/None/...`. Media belongs to the caller's tenant.
-    institution_id = getattr(ctx, "institution_id", None)
-    if not institution_id:
-        raise HTTPException(status_code=403, detail={"error_code": "TENANT_MISMATCH"})
-
-    storage_path = await upload_to_r2(
-        data=file_data,
-        institution_id=institution_id,
-        scope="media",
-        file_name=file.filename,
-    )
-
-    if not storage_path:
-        raise HTTPException(status_code=500, detail="Failed to upload to storage")
-
-    presigned_url = await generate_presigned_url(
-        storage_path, expires_in=MEDIA_PRESIGNED_TTL_SECONDS
-    )
-    if not presigned_url:
-        raise HTTPException(status_code=500, detail="Failed to generate download URL")
+    factory = get_session_factory()
+    async with factory() as session:
+        try:
+            artifact = await ArtifactService.upload(
+                session,
+                data=file_data,
+                file_name=file.filename,
+                mime_type=file.content_type or "",
+                kind="media_push",
+                entity_type="media_push",
+                owner_id=ctx.user_id,
+                actor_id=ctx.user_id,
+            )
+            issued = await ArtifactService.get_url(
+                session, artifact_id=artifact.id, actor_id=ctx.user_id, role=ctx.role
+            )
+            await session.commit()
+        except ArtifactServiceError as exc:
+            raise HTTPException(
+                status_code=exc.status_code,
+                detail={"error_code": exc.code, "message": exc.message},
+            ) from exc
 
     media_type = "video" if ext in {".mp4", ".webm", ".mov", ".avi"} else "image"
-
     return {
-        "url": presigned_url,
-        "storage_path": storage_path,
+        "url": issued["url"],
+        "storage_path": artifact.storage_path,
         "media_type": media_type,
         "filename": file.filename,
         "size_bytes": len(file_data),
