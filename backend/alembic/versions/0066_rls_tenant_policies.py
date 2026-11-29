@@ -181,9 +181,14 @@ def _ensure_runtime_role(connection) -> None:
             """
         )
     )
-    # Whatever the role was, these three properties must hold.
-    connection.execute(sa.text(f"ALTER ROLE {RUNTIME_ROLE} NOSUPERUSER NOBYPASSRLS NOCREATEDB"))
-    connection.execute(sa.text(f"ALTER ROLE {RUNTIME_ROLE} INHERIT"))
+    # Attribute changes require superuser. Production creates this role out
+    # of band with the right attributes, so a non-superuser migration skips
+    # the ALTER instead of failing the whole cutover.
+    if connection.execute(sa.text("SELECT current_setting('is_superuser')")).scalar() == "on":
+        connection.execute(
+            sa.text(f"ALTER ROLE {RUNTIME_ROLE} NOSUPERUSER NOBYPASSRLS NOCREATEDB")
+        )
+        connection.execute(sa.text(f"ALTER ROLE {RUNTIME_ROLE} INHERIT"))
 
     # The privileges the application uses. Without these the runtime role
     # cannot read anything at all - the isolation would be "safe" only
