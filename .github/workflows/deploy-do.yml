@@ -122,10 +122,11 @@ jobs:
               PG_URL=$(echo "$DATABASE_URL" | sed 's/+asyncpg//' | sed 's/host.docker.internal/localhost/g')
               if [ -n "$PG_URL" ]; then
                 BACKUP_FILE="$BACKUP_DIR/pre_deploy_${TIMESTAMP}.sql.gz"
-                # FORCE RLS applies to the owner. A superuser bypasses RLS;
-                # PGOPTIONS custom GUCs are not honoured by pg_dump at startup.
+                # FORCE RLS applies to the owner. Connect over the local socket
+                # as the postgres OS user (peer auth), not with the app-role URL.
+                DB_NAME="${PG_URL##*/}"
                 runuser -u postgres -- pg_dump --clean --if-exists --no-owner \
-                  "$PG_URL" | gzip > "$BACKUP_FILE"
+                  -h /var/run/postgresql -d "$DB_NAME" | gzip > "$BACKUP_FILE"
                 gzip -t "$BACKUP_FILE"
                 chmod 600 "$BACKUP_FILE"
                 echo "Database backup verified: $BACKUP_FILE"
