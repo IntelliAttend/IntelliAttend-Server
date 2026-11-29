@@ -85,3 +85,16 @@ cross-tenant query as `app_rw` returns zero rows.
 - API tokens have no rotation or IP allowlist (`last_used_at` is recorded).
 - Frontend has no component/visual regression tests; it now has unit tests for
   the axis resolver.
+
+## Promotion status (2026-11-29)
+
+- Release PR #167 (`school-dev` -> `school-main`) merged; production CI green.
+- Hotfixes pushed to `school-main` and backported to `school-dev` via PR #169:
+  migration index-column fix, superuser-safe RLS role setup, and RLS-safe
+  pre-deploy backup through the peer-auth postgres socket.
+- Production DB role `intelliattend_app` created out of band with admin option
+  granted to `intelliattend`; migration chain is being applied manually after
+  deploy succeeds.
+- Deploy was moved into `ci.yml` as its final job (`needs:` on the heavy
+  gates). `deploy-do.yml` is manual-only now. This removes the `workflow_run`
+  trap where reruns reused a stale workflow definition from the original run.
