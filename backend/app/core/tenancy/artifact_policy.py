@@ -61,8 +61,13 @@ POLICIES: dict[str, KindPolicy] = {
     ),
     "report_export": KindPolicy(
         module="admin_console", max_bytes=25 * MB,
-        allowed_mime=frozenset({"application/pdf", "text/csv", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"}),
-        allowed_ext=frozenset({".pdf", ".csv", ".xlsx"}), ttl_days=30,
+        allowed_mime=frozenset({
+            "application/pdf", "text/csv",
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            "text/html", "application/json",
+        }),
+        allowed_ext=frozenset({".pdf", ".csv", ".xlsx", ".html", ".json"}),
+        ttl_days=30,
     ),
     "admission": KindPolicy(
         module="admissions", max_bytes=10 * MB, allowed_mime=_DOC | _IMAGE,
