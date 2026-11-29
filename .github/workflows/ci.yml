@@ -16,11 +16,14 @@
 #
 #   ALWAYS (cheap guards):
 #     integration-guard on school-dev pushes;
-#     backport on school-main pushes.
+#     school-main-guard + backport on school-main pushes.
 #
-# `deploy-do.yml` listens for a SUCCESSFUL CI run on school-main via
-# `workflow_run`, so the deploy cannot start on a red run. There is no
-# duplicate preflight: CI runs once as the final gate, then deploy starts.
+# Production deploy is the FINAL JOB IN THIS WORKFLOW, not a separate
+# workflow. `school-main-guard` and `production-deploy` use `needs:` on the
+# heavy jobs, so deploy cannot start unless every gate passed. This avoids
+# `workflow_run`, which reads the workflow file from the default branch and
+# reuses stale definitions on rerun. `deploy-do.yml` is now an emergency
+# manual-only path.
 #
 # All jobs (here and in the deploy/security/release workflows) run on the
 # repo-scoped self-hosted runner labelled `staging-runner`. GitHub-hosted
@@ -396,3 +399,297 @@ jobs:
             echo ""
             echo "[Create the reconciliation PR]($PR_URL)"
           } >> "$GITHUB_STEP_SUMMARY"
+
+  # L1 enforcement for production: school-main accepts only merge commits
+  # containing school-dev, or an explicit (#hotfix) commit. Runs in this
+  # workflow so the deploy job can depend on it directly.
+  school-main-guard:
+    name: Guard — school-main push discipline
+    if: github.event_name == 'push' && github.ref_name == 'school-main'
+    runs-on: [self-hosted, Linux, staging-runner]
+    permissions:
+      contents: read
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Verify school-main push discipline
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          SHA="${{ github.sha }}"
+          SUBJECT="$(git log -1 --pretty=%s "$SHA")"
+          PARENT_COUNT=$(git rev-list --parents -n 1 "$SHA" | wc -w | tr -d ' ')
+          PARENT_COUNT=$((PARENT_COUNT - 1))
+          git fetch --quiet origin school-dev || true
+          BASE="origin/school-dev"
+          if [ "$PARENT_COUNT" -ge 2 ] && git rev-parse --verify --quiet "$BASE" >/dev/null; then
+            if git merge-base --is-ancestor "$BASE" "$SHA"; then
+              echo "Push discipline OK: merge containing school-dev ($BASE)."
+              exit 0
+            fi
+            echo "::warning::Merge commit does not contain $BASE; checking hotfix rule."
+          fi
+          if [ "$PARENT_COUNT" -eq 1 ] && [[ "$SUBJECT" == *"(#hotfix)"* ]]; then
+            echo "::notice::Hotfix path used. Port it back to school-dev via PR."
+            exit 0
+          fi
+          echo "::error::Direct push to school-main rejected: $SUBJECT"
+          exit 1
+
+  production-deploy:
+    name: Deploy to Production (school-main gate)
+    if: github.event_name == 'push' && github.ref_name == 'school-main'
+    runs-on: [self-hosted, Linux, staging-runner]
+    environment: production
+    # Only jobs that actually RUN on a school-main push belong here: light
+    # jobs (lint, test, time-clocks, security) are skipped on this event and
+    # would make this job skip too. They already gated the promotion PR.
+    needs: [school-main-guard, tenant-isolation, rls-cutover, build, env-separation]
+    env:
+      DO_HOST: ${{ secrets.DO_HOST }}
+      DO_USER: root
+      APP_DIR: /opt/intelliattend
+      COMPOSE_FILE: docker-compose.prod.yml
+      COMPOSE_PROJECT_NAME: intelliattend-prod
+      SSH_OPTS: -o ServerAliveInterval=15 -o ServerAliveCountMax=3 -o TCPKeepAlive=yes -i ~/.ssh/deploy_key
+
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup SSH key
+        run: |
+          mkdir -p ~/.ssh
+          echo "${{ secrets.DO_SSH_KEY }}" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+          ssh-keyscan -H ${{ secrets.DO_HOST }} >> ~/.ssh/known_hosts 2>/dev/null
+
+      - name: Pre-deploy database backup
+        run: |
+          ssh $SSH_OPTS ${{ env.DO_USER }}@${{ env.DO_HOST }} << 'BACKUP_DB'
+            set -euo pipefail
+            # Store OUTSIDE /opt/intelliattend: the rsync --delete step below
+            # wipes any directory that is not in the repository.
+            BACKUP_DIR=/root/db-backups
+            mkdir -p "$BACKUP_DIR"
+            if command -v pg_dump >/dev/null 2>&1; then
+              TIMESTAMP=$(date +%Y%m%d_%H%M%S)
+              DATABASE_URL=$(grep -E '^DATABASE_URL=' /opt/intelliattend/backend/.env | sed 's/^DATABASE_URL=//' | tr -d '"' | tr -d "'")
+              # The DATABASE_URL uses container-only DNS; pg_dump runs on the host.
+              PG_URL=$(echo "$DATABASE_URL" | sed 's/+asyncpg//' | sed 's/host.docker.internal/localhost/g')
+              if [ -n "$PG_URL" ]; then
+                BACKUP_FILE="$BACKUP_DIR/pre_deploy_${TIMESTAMP}.sql.gz"
+                # FORCE RLS applies to the owner. Connect over the local socket
+                # as the postgres OS user (peer auth), not with the app-role URL.
+                DB_NAME="${PG_URL##*/}"
+                runuser -u postgres -- pg_dump --clean --if-exists --no-owner \
+                  -h /var/run/postgresql -d "$DB_NAME" | gzip > "$BACKUP_FILE"
+                gzip -t "$BACKUP_FILE"
+                chmod 600 "$BACKUP_FILE"
+                echo "Database backup verified: $BACKUP_FILE"
+              fi
+            fi
+          BACKUP_DB
+
+      - name: Tag current image for rollback
+        run: |
+          ssh $SSH_OPTS ${{ env.DO_USER }}@${{ env.DO_HOST }} << 'TAG'
+            ROLLBACK_TAG="rollback-$(date +%Y%m%d_%H%M%S)"
+            if docker image inspect intelliattend-api:prod > /dev/null 2>&1; then
+              docker tag intelliattend-api:prod "intelliattend-api:${ROLLBACK_TAG}"
+              echo "Tagged current image: intelliattend-api:${ROLLBACK_TAG}"
+            else
+              echo "No existing intelliattend-api:prod image to tag — first deploy"
+            fi
+          TAG
+
+      - name: Pull latest code
+        run: |
+          # rsync repo to server (avoids needing git auth on the server)
+          rsync -avz --delete \
+            -e "ssh $SSH_OPTS" \
+            --exclude '.git' \
+            --exclude '*.pyc' \
+            --exclude '__pycache__' \
+            --exclude '.env' \
+            --exclude 'node_modules' \
+            --exclude '.venv' \
+            ./ ${{ env.DO_USER }}@${{ env.DO_HOST }}:/opt/intelliattend/
+          echo "Code synced to server via rsync"
+
+      - name: Fix serviceAccountKey.json (must be a file, not directory)
+        run: |
+          ssh $SSH_OPTS ${{ env.DO_USER }}@${{ env.DO_HOST }} << 'FIXKEY'
+            KEY_PATH="/opt/intelliattend/backend/serviceAccountKey.json"
+            if [ -d "$KEY_PATH" ]; then
+              echo "WARNING: serviceAccountKey.json is a directory — removing"
+              rm -rf "$KEY_PATH"
+            fi
+            if [ ! -f "$KEY_PATH" ]; then
+              echo "serviceAccountKey.json missing — will be written from secret in next step"
+            else
+              echo "OK: serviceAccountKey.json is a file ($(wc -c < "$KEY_PATH") bytes)"
+            fi
+          FIXKEY
+
+      - name: Write service account key from secret
+        env:
+          SERVICE_ACCOUNT_KEY: ${{ secrets.SERVICE_ACCOUNT_KEY }}
+        run: |
+          # Remove directory if it exists, then write file atomically
+          ssh $SSH_OPTS ${{ env.DO_USER }}@${{ env.DO_HOST }} "rm -rf /opt/intelliattend/backend/serviceAccountKey.json"
+          echo "$SERVICE_ACCOUNT_KEY" | ssh $SSH_OPTS ${{ env.DO_USER }}@${{ env.DO_HOST }} "cat > /opt/intelliattend/backend/serviceAccountKey.json"
+          # Verify it's a file and restrict access (Firebase admin credential)
+          ssh $SSH_OPTS ${{ env.DO_USER }}@${{ env.DO_HOST }} "chown 1000:1000 /opt/intelliattend/backend/serviceAccountKey.json && chmod 600 /opt/intelliattend/backend/serviceAccountKey.json && ls -la /opt/intelliattend/backend/serviceAccountKey.json"
+
+      - name: Write environment variables
+        run: |
+          ssh $SSH_OPTS ${{ env.DO_USER }}@${{ env.DO_HOST }} << 'ENVUPDATE'
+            cd /opt/intelliattend
+            cat > backend/.env << 'ENVEOF'
+          ENVIRONMENT=production
+          DEBUG=False
+          HOST=0.0.0.0
+          PORT=8000
+          JWT_SECRET=${{ secrets.JWT_SECRET }}
+          JWT_ALGORITHM=HS256
+          JWT_EXPIRES_IN=7200
+          JWT_REFRESH_EXPIRES_IN=604800
+          RESET_TOKEN_SECRET=${{ secrets.RESET_TOKEN_SECRET }}
+          QR_SECRET_KEY=${{ secrets.QR_SECRET_KEY }}
+          FIREBASE_PROJECT_ID=intelliattend-3745-prod
+          GOOGLE_APPLICATION_CREDENTIALS=/app/serviceAccountKey.json
+          DEPLOY_KEY=${{ secrets.DEPLOY_KEY }}
+          SERVER_PUBLIC_URL=https://api.intelliattend.app
+          CORS_ORIGINS=["https://dashboard.intelliattend.app","https://intelliattend-admin.pages.dev","https://intelliattend.balaseetharamanjaneyulu.com","https://api.balaseetharamanjaneyulu.com"]
+          REDIS_ENABLED=True
+          REDIS_URL=redis://:${{ secrets.REDIS_PASSWORD }}@redis:6379/0
+          DATABASE_URL=${{ secrets.DATABASE_URL }}
+          REDIS_PASSWORD=${{ secrets.REDIS_PASSWORD }}
+          LOG_LEVEL=INFO
+          WS_BASE_URL=wss://api.intelliattend.app
+          METRICS_AUTH_TOKEN=${{ secrets.METRICS_AUTH_TOKEN }}
+          METRICS_ALLOWED_IPS=172.17.0.1
+          GLITCHTIP_DSN=
+          R2_ACCOUNT_ID=${{ secrets.R2_ACCOUNT_ID }}
+          R2_ACCESS_KEY_ID=${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY=${{ secrets.R2_SECRET_ACCESS_KEY }}
+          R2_BUCKET_NAME=intelliattend-assets
+          ADMIN_EMAIL=admin@mrcet.ac.in
+          ADMIN_PASSWORD=${{ secrets.ADMIN_PASSWORD }}
+          ADMIN_NOTIFICATION_EMAIL=admin@mrcet.ac.in
+          ENVEOF
+          ENVUPDATE
+
+      - name: Secure environment file
+        run: |
+          ssh $SSH_OPTS ${{ env.DO_USER }}@${{ env.DO_HOST }} "chmod 600 /opt/intelliattend/backend/.env"
+
+      - name: Fix DATABASE_URL for Docker networking
+        run: |
+          ssh $SSH_OPTS ${{ env.DO_USER }}@${{ env.DO_HOST }} "sed -i 's|@localhost:|@host.docker.internal:|g' /opt/intelliattend/backend/.env && echo 'DATABASE_URL fixed: localhost -> host.docker.internal'"
+
+      - name: Build new image
+        run: |
+          ssh $SSH_OPTS ${{ env.DO_USER }}@${{ env.DO_HOST }} << 'BUILD'
+            cd /opt/intelliattend
+            export COMPOSE_PROJECT_NAME=intelliattend-prod
+            export COMPOSE_FILE=docker-compose.prod.yml
+
+            docker compose build
+            echo "Image built: intelliattend-api:prod"
+          BUILD
+
+      - name: Deploy with health verification
+        run: |
+          ssh $SSH_OPTS ${{ env.DO_USER }}@${{ env.DO_HOST }} << 'DEPLOYAPI'
+            cd /opt/intelliattend
+            export COMPOSE_PROJECT_NAME=intelliattend-prod
+            export COMPOSE_FILE=docker-compose.prod.yml
+
+            # Force-stop old container by name (may have been started outside compose)
+            docker stop intelliattend-api-prod 2>/dev/null || true
+            docker rm intelliattend-api-prod 2>/dev/null || true
+
+            # docker compose up -d --wait:
+            #   - Starts a fresh container from the newly built image
+            #   - --wait blocks until the container passes its HEALTHCHECK
+            #   - --wait-timeout 180: give up after 180 seconds
+            #   - Exits 0 if healthy, non-zero if not
+            docker compose up -d --wait --wait-timeout 180
+
+            echo "Container healthy and serving traffic"
+          DEPLOYAPI
+
+      - name: Verify deployment
+        run: |
+          ssh $SSH_OPTS ${{ env.DO_USER }}@${{ env.DO_HOST }} << 'VERIFY'
+            echo "=== Container Status ==="
+            docker ps --filter "name=intelliattend" --format "table {{.Names}}\t{{.Status}}\t{{.Ports}}"
+            echo ""
+            echo "=== Recent Logs ==="
+            docker logs intelliattend-api-prod --tail 10 2>&1
+            echo ""
+            echo "=== Image Info ==="
+            docker images intelliattend-api --format "table {{.Repository}}\t{{.Tag}}\t{{.CreatedAt}}"
+          VERIFY
+
+      - name: Rollback on failure
+        if: failure()
+        run: |
+          echo "Deployment failed! Rolling back..."
+          ssh $SSH_OPTS ${{ env.DO_USER }}@${{ env.DO_HOST }} << 'ROLLBACK'
+            cd /opt/intelliattend
+            export COMPOSE_PROJECT_NAME=intelliattend-prod
+            export COMPOSE_FILE=docker-compose.prod.yml
+
+            ROLLBACK_TAG=$(docker images intelliattend-api --format '{{.Tag}}' | grep '^rollback-' | sort -r | head -1)
+
+            if [ -n "$ROLLBACK_TAG" ]; then
+              echo "Rolling back to: intelliattend-api:${ROLLBACK_TAG}"
+
+              # Stop any failed containers
+              docker compose down --remove-orphans 2>/dev/null || true
+
+              # Point the prod tag to the rollback image
+              docker tag "intelliattend-api:${ROLLBACK_TAG}" intelliattend-api:prod
+
+              # Start with compose — uses the rollback image, respects compose network/volumes
+              docker compose up -d --wait --wait-timeout 120
+
+              echo "Rollback complete: intelliattend-api:${ROLLBACK_TAG}"
+            else
+              echo "No rollback image found! Manual intervention required."
+              echo "Last resort: re-run 'docker compose up -d' from /opt/intelliattend"
+              exit 1
+            fi
+          ROLLBACK
+
+      - name: Cleanup old backups
+        if: success()
+        run: |
+          ssh $SSH_OPTS ${{ env.DO_USER }}@${{ env.DO_HOST }} << 'CLEANUP'
+            # Remove rollback images older than 7 days
+            docker image prune --force --filter "until=168h" --filter "reference=intelliattend-api:rollback-*" 2>/dev/null || true
+
+            # Remove database backups older than 7 days (stored outside the deploy tree)
+            find /root/db-backups -maxdepth 1 -name "pre_deploy_*.sql.gz" -mtime +7 -delete 2>/dev/null || true
+
+            echo "Old backups cleaned"
+          CLEANUP
+
+      - name: Notify deployment
+        if: success()
+        run: |
+          echo "Deployment successful!"
+          echo "API: https://api.intelliattend.app"
+          echo "Health: https://api.intelliattend.app/api/v1/health"
+          echo "Docs: https://api.intelliattend.app/docs"
+
+      - name: Cleanup SSH key
+        if: always()
+        run: rm -f ~/.ssh/deploy_key

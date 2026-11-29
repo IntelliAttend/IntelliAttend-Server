@@ -95,5 +95,6 @@ cross-tenant query as `app_rw` returns zero rows.
 - Production DB role `intelliattend_app` created out of band with admin option
   granted to `intelliattend`; migration chain is being applied manually after
   deploy succeeds.
-- A `workflow_run` rerun reuses the workflow definition from the original run;
-  a fresh `school-main` CI run is required to exercise the corrected deploy.
+- Deploy was moved into `ci.yml` as its final job (`needs:` on the heavy
+  gates). `deploy-do.yml` is manual-only now. This removes the `workflow_run`
+  trap where reruns reused a stale workflow definition from the original run.
