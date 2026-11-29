@@ -132,33 +132,32 @@ async def r2_storage_objects(
     )
 
 
-@router.get("/api/v1/platform/storage/r2/presigned")
-async def r2_storage_presigned(
-    key: str = Query(..., min_length=1, max_length=1024),
-    expires_in: int = Query(300, ge=60, le=3600),
+@router.get("/api/v1/platform/artifacts/usage")
+async def artifact_usage(
+    institution_id: str | None = None,
     ctx: AuthContext = Depends(authorize()),
 ):
-    """Short-lived read URL for one object. Audited like other platform grants."""
+    """Cross-tenant artifact consumption. Platform read audit is automatic."""
     service.require_super_admin(ctx)
-    from app.services.storage.r2_client import generate_presigned_url
+    from sqlalchemy import func
 
-    url = await generate_presigned_url(key, expires_in=expires_in)
-    if not url:
-        raise HTTPException(status_code=503, detail={"error_code": "R2_UNAVAILABLE"})
+    from app.models.artifact import Artifact
 
-    actor_id, actor_email = _actor(ctx)
+    stmt = select(
+        Artifact.institution_id, func.sum(Artifact.size_bytes), func.count(Artifact.id)
+    ).where(Artifact.is_active.is_(True))
+    if institution_id:
+        stmt = stmt.where(Artifact.institution_id == institution_id)
+    stmt = stmt.group_by(Artifact.institution_id).order_by(Artifact.institution_id)
     factory = get_session_factory()
     async with factory() as session:
-        await service.record_audit(
-            session,
-            actor_id=actor_id,
-            actor_email=actor_email,
-            institution_id=None,
-            action="R2_PRESIGNED_URL",
-            detail={"key": key, "expires_in": expires_in},
-        )
-        await session.commit()
-    return {"url": url, "expires_in": expires_in}
+        rows = (await session.execute(stmt)).all()
+    return {
+        "items": [
+            {"institution_id": row[0], "bytes": int(row[1] or 0), "objects": int(row[2] or 0)}
+            for row in rows
+        ]
+    }
 
 
 @router.get("/api/v1/platform/permissions")

@@ -12,8 +12,8 @@ from fastapi import HTTPException
 
 from app.modules.platform import service
 from app.modules.platform.router import (
+    artifact_usage,
     r2_storage_objects,
-    r2_storage_presigned,
     r2_storage_status,
 )
 
@@ -137,13 +137,11 @@ async def test_list_r2_objects_degrades_to_envelope():
 
 @pytest.mark.parametrize(
     "route",
-    (r2_storage_status, r2_storage_objects, r2_storage_presigned),
+    (r2_storage_status, r2_storage_objects, artifact_usage),
 )
 @pytest.mark.asyncio
 async def test_storage_routes_reject_non_platform_operators(route):
     kwargs = {"ctx": _Ctx()}
-    if route is r2_storage_presigned:
-        kwargs["key"] = "mrcet_001/promo/a.jpg"
     with patch.object(service, "require_super_admin", side_effect=HTTPException(status_code=403)):
         with pytest.raises(HTTPException) as exc:
             await route(**kwargs)
@@ -151,21 +149,18 @@ async def test_storage_routes_reject_non_platform_operators(route):
 
 
 @pytest.mark.asyncio
-async def test_presigned_route_audits_and_returns_short_lived_url():
+async def test_artifact_usage_route_aggregates_without_exposing_keys():
+    session = MagicMock()
+    session.execute = AsyncMock(
+        return_value=MagicMock(all=lambda: [("mrcet_001", 2048, 3)])
+    )
+    factory = MagicMock()
+    factory.return_value.__aenter__ = AsyncMock(return_value=session)
+    factory.return_value.__aexit__ = AsyncMock(return_value=False)
     with patch.object(service, "require_super_admin", return_value=None):
-        with patch(
-            "app.services.storage.r2_client.generate_presigned_url",
-            new=AsyncMock(return_value="https://example.test/signed"),
-        ) as signed:
-            with patch.object(service, "record_audit", new=AsyncMock()) as audit:
-                with patch("app.modules.platform.router.get_session_factory") as factory:
-                    factory.return_value.return_value.__aenter__ = AsyncMock()
-                    factory.return_value.return_value.__aexit__ = AsyncMock()
-                    result = await r2_storage_presigned(
-                        key="mrcet_001/promo/a.jpg", expires_in=300, ctx=_Ctx()
-                    )
+        with patch("app.modules.platform.router.get_session_factory", return_value=factory):
+            result = await artifact_usage(ctx=_Ctx())
 
-    signed.assert_awaited_once_with("mrcet_001/promo/a.jpg", expires_in=300)
-    assert result["url"] == "https://example.test/signed"
-    assert audit.await_args.kwargs["action"] == "R2_PRESIGNED_URL"
-    assert audit.await_args.kwargs["institution_id"] is None
+    assert result == {
+        "items": [{"institution_id": "mrcet_001", "bytes": 2048, "objects": 3}]
+    }

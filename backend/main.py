@@ -614,6 +614,7 @@ from app.modules.integrations.router import (
 from app.modules.leaves.admin_router import router as v2_admin_leaves_router
 from app.modules.leaves.faculty_router import router as faculty_leaves_router
 from app.modules.leaves.student_router import router as student_leaves_router
+from app.modules.artifacts.router import router as artifacts_router
 from app.modules.me.router import router as me_router
 from app.modules.media_push.router import router as v2_media_push_router
 from app.modules.messaging.router import router as messaging_router
@@ -1161,6 +1162,9 @@ app.include_router(
 app.include_router(
     planning_grids_router, tags=["Admin: Planning Grids"], dependencies=_G_ADMIN
 )
+
+# Artifact engine — module gating is per-kind inside ArtifactService, not here.
+app.include_router(artifacts_router, tags=["Artifacts"])
 
 # V1 Faculty Resources Router
 app.include_router(resource_router, tags=["Faculty: Resources"], dependencies=_G_RESOURCES)

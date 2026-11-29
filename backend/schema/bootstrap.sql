@@ -12696,6 +12696,67 @@ ALTER TABLE public.whatsapp_group_mappings ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.workflow_instances ENABLE ROW LEVEL SECURITY;
 
 --
+-- Name: artifacts; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.artifacts (
+    id character varying(36) NOT NULL,
+    institution_id character varying(20) NOT NULL,
+    owner_id character varying(128) NOT NULL,
+    entity_type character varying(48) NOT NULL,
+    entity_id character varying(36),
+    kind character varying(48) NOT NULL,
+    storage_path character varying(1024) NOT NULL,
+    sha256 character varying(64) NOT NULL,
+    mime character varying(128) NOT NULL,
+    size_bytes bigint NOT NULL,
+    security_status character varying(32) NOT NULL,
+    is_active boolean NOT NULL,
+    expires_at timestamp without time zone,
+    created_at timestamp without time zone NOT NULL
+);
+
+ALTER TABLE ONLY public.artifacts FORCE ROW LEVEL SECURITY;
+
+--
+-- Name: artifact_usage; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.artifact_usage (
+    institution_id character varying(20) NOT NULL,
+    user_id character varying(128) NOT NULL,
+    kind character varying(48) NOT NULL,
+    bytes bigint NOT NULL,
+    count integer NOT NULL
+);
+
+ALTER TABLE ONLY public.artifact_usage FORCE ROW LEVEL SECURITY;
+
+--
+-- Name: artifacts; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE public.artifacts ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: artifact_usage; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE public.artifact_usage ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: artifacts tenant_isolation; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY tenant_isolation ON public.artifacts USING (((current_setting('app.current_platform'::text, true) = 'true'::text) OR ((institution_id)::text = current_setting('app.current_institution_id'::text, true))));
+
+--
+-- Name: artifact_usage tenant_isolation; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY tenant_isolation ON public.artifact_usage USING (((current_setting('app.current_platform'::text, true) = 'true'::text) OR ((institution_id)::text = current_setting('app.current_institution_id'::text, true))));
+
+--
 -- PostgreSQL database dump complete
 --
 
