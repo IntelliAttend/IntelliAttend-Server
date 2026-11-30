@@ -86,4 +86,4 @@ python-dateutil>=2.8.2     # date arithmetic (modules/dashboard/service.py)
 # but this service (CI + Dockerfile) runs on Python 3.11. Pin 1.3.1: it supports
 # 3.11 and is compatible with the pinned wrapt 2.x (wrapt<3). Without this pin a
 # fresh `pip-compile` can silently reintroduce an uninstallable version.
-deprecated==1.3.1
+deprecated==3.0.1
