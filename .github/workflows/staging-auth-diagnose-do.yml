@@ -1,0 +1,63 @@
+name: Staging Auth Diagnose (DO host)
+
+# Same as staging-auth-diagnose but targets the deploy droplet (DO_HOST)
+# where deploy-staging.yml actually deploys the staging API.
+
+on:
+  workflow_dispatch:
+
+concurrency:
+  group: staging-auth-diagnose-do
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  SSH_OPTS: -o ServerAliveInterval=15 -o ServerAliveCountMax=3 -o StrictHostKeyChecking=accept-new -i ~/.ssh/do_key
+  APP_DIR: /opt/intelliattend-staging-work
+
+jobs:
+  diagnose:
+    name: Diagnose on DO host
+    runs-on: [self-hosted, Linux, staging-runner]
+    environment: test
+    steps:
+      - name: Configure SSH (DO host)
+        run: |
+          mkdir -p ~/.ssh
+          echo "${{ secrets.DO_SSH_KEY }}" > ~/.ssh/do_key
+          chmod 600 ~/.ssh/do_key
+          ssh-keyscan -H "${{ secrets.DO_HOST }}" >> ~/.ssh/known_hosts 2>/dev/null
+
+      - name: Discover
+        run: |
+          set -euo pipefail
+          ssh $SSH_OPTS "${{ secrets.DO_USER }}@${{ secrets.DO_HOST }}" \
+            "echo '=== dirs ==='; ls -la /opt 2>/dev/null || true; echo '=== compose files ==='; find / -name 'docker-compose.staging.yml' 2>/dev/null || true; echo '=== containers ==='; docker ps -a --format '{{.Names}}\t{{.Image}}\t{{.Status}}\t{{.Ports}}' 2>/dev/null || true; echo '=== listening ==='; (ss -tlnp 2>/dev/null || netstat -tlnp 2>/dev/null) | grep -E ':(8000|8001|8080|443)\b' || true"
+
+      - name: In-container auth probe
+        env:
+          PASSWORD: ${{ secrets.STAGING_ADMIN_PASSWORD }}
+        run: |
+          set -euo pipefail
+          cat > /tmp/incontainer.sh <<'SH'
+          set -e
+          KEY="AIzaSyCI7bNsb7gDg315QVQT3nDa6_BkYnV5XQE"
+          RESP=$(curl -sS -X POST "https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=$KEY" -H 'Content-Type: application/json' -d "{\"email\":\"superadmin@intelliattend.com\",\"password\":\"$PASSWORD\",\"returnSecureToken\":true}")
+          TOKEN=$(printf '%s' "$RESP" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("idToken",""))')
+          echo "in-container token minted: $([ -n "$TOKEN" ] && echo yes || echo no)"
+          echo "--- direct auth/status ---"
+          curl -sS -X POST http://127.0.0.1:8000/api/v1/auth/status -H 'Content-Type: application/json' -H "Authorization: Bearer $TOKEN" -d "{\"token\":\"$TOKEN\"}"; echo
+          echo "--- direct auth/permissions ---"
+          curl -sS -w "\nHTTP %{http_code}\n" http://127.0.0.1:8000/api/v1/auth/permissions -H "Authorization: Bearer $TOKEN"
+          echo "--- direct platform/dashboard ---"
+          curl -sS -w "\nHTTP %{http_code}\n" http://127.0.0.1:8000/api/v1/platform/dashboard -H "Authorization: Bearer $TOKEN"
+          SH
+          scp $SSH_OPTS /tmp/incontainer.sh "${{ secrets.DO_USER }}@${{ secrets.DO_HOST }}:incontainer.sh"
+          ssh $SSH_OPTS "${{ secrets.DO_USER }}@${{ secrets.DO_HOST }}" \
+            "cd /opt/intelliattend-staging-work && docker compose -f docker-compose.staging.yml --env-file backend/.env.staging cp ~/incontainer.sh api-staging:/tmp/incontainer.sh && docker compose -f docker-compose.staging.yml --env-file backend/.env.staging exec -T -e PASSWORD='$PASSWORD' api-staging bash /tmp/incontainer.sh"
+
+      - name: Cleanup
+        if: always()
+        run: rm -f ~/.ssh/do_key /tmp/incontainer.sh
