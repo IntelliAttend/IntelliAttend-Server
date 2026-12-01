@@ -31,10 +31,15 @@ class StudentService:
                     User.name,
                     User.email,
                     User.auth_status,
+                    User.phone,
                     StudentProfile.roll_number,
                     StudentProfile.section_id,
                     StudentProfile.department_id,
                     StudentProfile.year,
+                    StudentProfile.father_name,
+                    StudentProfile.photo_url,
+                    StudentProfile.village,
+                    StudentProfile.category,
                     Department.name.label("department_name"),
                     Section.name.label("section_name"),
                 )
@@ -63,6 +68,11 @@ class StudentService:
                     "section": row.section_name,
                     "year": row.year,
                     "status": row.auth_status or "pending",
+                    "phone": row.phone,
+                    "father_name": row.father_name,
+                    "photo_url": row.photo_url,
+                    "village": row.village,
+                    "category": row.category,
                 }
                 for row in rows
             ]
@@ -103,6 +113,9 @@ class StudentService:
                     StudentProfile.diploma_passout_year,
                     StudentProfile.btech_cgpa,
                     StudentProfile.backlogs_count,
+                    StudentProfile.photo_url,
+                    StudentProfile.village,
+                    StudentProfile.category,
                     Department.name.label("department_name"),
                     Section.name.label("section_name"),
                 )
@@ -167,6 +180,9 @@ class StudentService:
                 "diploma_passout_year": row.diploma_passout_year,
                 "btech_cgpa": row.btech_cgpa,
                 "backlogs_count": row.backlogs_count,
+                "photo_url": row.photo_url,
+                "village": row.village,
+                "category": row.category,
                 "enrollments": [
                     {
                         "course_code": e.course_code,
@@ -233,6 +249,9 @@ class StudentService:
                 diploma_passout_year=data.get("diploma_passout_year"),
                 btech_cgpa=data.get("btech_cgpa"),
                 backlogs_count=data.get("backlogs_count"),
+                photo_url=data.get("photo_url"),
+                village=data.get("village"),
+                category=data.get("category"),
             )
             stamp_if_context(sp)
             session.add(sp)
@@ -356,6 +375,9 @@ class StudentService:
                     "diploma_passout_year",
                     "btech_cgpa",
                     "backlogs_count",
+                    "photo_url",
+                    "village",
+                    "category",
                 ]:
                     if field in data:
                         setattr(sp, field, data[field])

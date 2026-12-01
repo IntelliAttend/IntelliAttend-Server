@@ -490,7 +490,10 @@ from app.modules.departments.router import router as v2_departments_router
 from app.modules.enrollments.router import router as v2_enrollments_router
 from app.modules.faculties.router import router as v2_faculties_router
 from app.modules.hod.router import router as hod_router
-from app.modules.id_cards.public_router import router as id_cards_public_router
+from app.modules.id_cards.public_router import (
+    router as id_cards_public_router,
+    short_router as id_cards_short_router,
+)
 from app.modules.id_cards.router import router as id_cards_router
 from app.modules.idcard_platform.router import router as idcard_platform_router
 from app.modules.idcard_access import platform_router as idcard_access_platform_router
@@ -823,6 +826,8 @@ app.include_router(id_cards_router, dependencies=_G_CARDS)
 app.include_router(idcard_access_tenant_router, dependencies=_G_CARDS)
 # Public QR verification: token-authenticated, no user session or tenant gate.
 app.include_router(id_cards_public_router)
+# Short /v/<token> alias for the flower_new_one QR (same public field set).
+app.include_router(id_cards_short_router)
 app.include_router(rfid_router, dependencies=_G_RFID)
 # Reader device routes authenticate with device credentials only (no user JWT).
 app.include_router(rfid_device_router)

@@ -25,7 +25,7 @@ from app.models.idcard_platform import IdcardQrConfiguration
 from app.models.institution import Institution
 from app.models.student_profile import StudentProfile
 from app.models.user import User
-from app.modules.id_cards.public_router import router as public_router
+from app.modules.id_cards.public_router import router as public_router, short_router
 from app.modules.idcard_platform import qr
 
 
@@ -74,6 +74,7 @@ async def verify_db():
 def _public_app(factory):
     app = FastAPI()
     app.include_router(public_router)
+    app.include_router(short_router)
 
     async def _session():
         async with factory() as session:
@@ -179,3 +180,70 @@ async def test_public_http_endpoint(verify_db):
         missing = await client.get("/api/v1/id-cards/public/verify")
         assert missing.status_code == 200
         assert missing.json()["reason"] == "MISSING_TOKEN"
+
+
+@pytest.mark.asyncio
+async def test_short_token_is_stable_short_and_scannable(verify_db, monkeypatch):
+    factory, card_id = verify_db
+    monkeypatch.setattr(settings, "ID_CARD_VERIFY_URL", "https://panel.example.com/verify")
+    async with factory() as session:
+        card = await session.get(IdCardDomain, card_id)
+        token = await qr.issue_short_token(session, card)
+        assert len(token) <= 12
+        again = await qr.issue_short_token(session, card)
+        assert again == token
+        assert await qr.verification_short_url(session, token) == (
+            f"https://panel.example.com/v/{token}"
+        )
+        await session.commit()
+
+
+@pytest.mark.asyncio
+async def test_short_token_resolves_with_the_same_safe_fields(verify_db):
+    factory, card_id = verify_db
+    async with factory() as session:
+        card = await session.get(IdCardDomain, card_id)
+        token = await qr.issue_short_token(session, card)
+        await session.commit()
+        result = await qr.resolve_short_token(session, token)
+
+    assert result["valid"] is True
+    assert result["name"] == "Student One"
+    assert result["roll_number"] == "21CSE001"
+    assert "email" not in result and "phone" not in result
+
+
+@pytest.mark.asyncio
+async def test_blocking_a_card_invalidates_its_short_token(verify_db):
+    factory, card_id = verify_db
+    async with factory() as session:
+        card = await session.get(IdCardDomain, card_id)
+        token = await qr.issue_short_token(session, card)
+        await session.commit()
+        card.status = "BLOCKED"
+        await session.commit()
+        with pytest.raises(HTTPException) as exc:
+            await qr.resolve_short_token(session, token)
+    assert exc.value.detail["error_code"] == "QR_REVOKED"
+
+
+@pytest.mark.asyncio
+async def test_short_http_endpoint(verify_db):
+    factory, card_id = verify_db
+    async with factory() as session:
+        card = await session.get(IdCardDomain, card_id)
+        token = await qr.issue_short_token(session, card)
+        await session.commit()
+
+    async with await _client(factory) as client:
+        ok = await client.get(f"/v/{token}")
+        assert ok.status_code == 200
+        body = ok.json()
+        assert body["valid"] is True
+        assert body["roll_number"] == "21CSE001"
+        assert "email" not in body
+
+        bad = await client.get("/v/unknown-token")
+        assert bad.status_code == 200
+        assert bad.json()["valid"] is False
+        assert bad.json()["reason"] == "QR_INVALID"

@@ -203,6 +203,13 @@ class IdcardInstitutionSettings(Base):
     qr_settings: Mapped[dict[str, Any]] = mapped_column(
         JSONB, nullable=False, default=dict, server_default=text("'{}'")
     )
+    # flower_new_one card branding. Nullable/empty for every other tenant, so
+    # existing cards and settings are unchanged.
+    card_address: Mapped[str | None] = mapped_column(String(300), nullable=True)
+    card_phone: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    card_mottos: Mapped[list[Any]] = mapped_column(
+        JSONB, nullable=False, default=list, server_default=text("'[]'")
+    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=lambda: datetime.now(UTC)
     )
@@ -364,6 +371,28 @@ class IdcardQrConfiguration(Base):
         nullable=False,
         default=lambda: datetime.now(UTC),
         onupdate=lambda: datetime.now(UTC),
+    )
+
+
+class IdcardShortToken(Base):
+    """Short /v/<token> alias for the flower_new_one QR.
+
+    Deliberately contains no personal data. Resolution re-checks the live
+    card's status fingerprint, so blocked or reissued cards stop resolving
+    immediately. One row per card; a new fingerprint replaces the old token.
+    """
+
+    __tablename__ = "idcard_short_tokens"
+    __table_args__ = (
+        UniqueConstraint("card_id", name="uq_idcard_short_token_card"),
+    )
+
+    token: Mapped[str] = mapped_column(String(24), primary_key=True)
+    card_id: Mapped[int] = mapped_column(BigIntegerPK, nullable=False, index=True)
+    tenant_id: Mapped[str] = mapped_column(String(20), nullable=False)
+    fingerprint: Mapped[str] = mapped_column(String(64), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=lambda: datetime.now(UTC)
     )
 
 

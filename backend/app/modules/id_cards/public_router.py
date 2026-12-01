@@ -40,4 +40,23 @@ async def verify_card(
         return {"valid": False, "reason": _reason(exc)}
 
 
-__all__ = ["router"]
+# Short verification route used only by the flower_new_one QR. It resolves to
+# the exact same filtered field set as the long /verify route above; the long
+# route is unchanged and keeps working for every other theme and old card.
+short_router = APIRouter(prefix="/v", tags=["Identity Card Verification"])
+
+
+@short_router.get("/{token}")
+async def verify_short_card(
+    token: str,
+    session: AsyncSession = Depends(get_session),
+):
+    if not token.strip():
+        return {"valid": False, "reason": "MISSING_TOKEN"}
+    try:
+        return await qr_service.resolve_short_token(session, token)
+    except HTTPException as exc:
+        return {"valid": False, "reason": _reason(exc)}
+
+
+__all__ = ["router", "short_router"]

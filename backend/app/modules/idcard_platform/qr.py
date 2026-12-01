@@ -20,10 +20,12 @@ from urllib.parse import parse_qs, quote, urlparse
 
 import jwt
 from fastapi import HTTPException
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
 from app.models.id_card import IdCardDomain
+from app.models.idcard_platform import IdcardShortToken
 from app.models.institution import Institution
 from app.modules.id_cards.errors import IdCardError
 from app.modules.id_cards.resolvers import resolve_subject
@@ -102,6 +104,93 @@ async def verification_url(session: AsyncSession, token: str) -> str:
     return f"{base}{separator}t={quote(token)}"
 
 
+def _short_verification_base(config: dict[str, Any]) -> str:
+    """Origin for /v/<shortToken>, derived from the existing verify URL.
+
+    A dedicated ``short_verification_url`` config value wins. Otherwise the
+    configured ``https://host/verify`` becomes ``https://host`` so the short
+    route lives on the same origin as the long one.
+    """
+    configured = str(config.get("short_verification_url") or "").strip()
+    if configured:
+        return configured.rstrip("/")
+    base = _verification_base_url(config)
+    for suffix in ("/verify", "/verification"):
+        if base.endswith(suffix):
+            return base[: -len(suffix)]
+    return base
+
+
+async def issue_short_token(session: AsyncSession, card: IdCardDomain) -> str:
+    """Return a stable short alias for a card, rotated when the card changes.
+
+    The alias is safe to print: it carries no identity data and is only a
+    pointer to the live card row. One row per card; a status/version change
+    produces a new alias so old printed short URLs stop working.
+    """
+    fingerprint = status_fingerprint(card)
+    row = (
+        await session.execute(
+            select(IdcardShortToken).where(IdcardShortToken.card_id == int(card.id))
+        )
+    ).scalar_one_or_none()
+    if row is not None and row.fingerprint == fingerprint:
+        return row.token
+    token = secrets.token_urlsafe(9)[:12]
+    if row is None:
+        session.add(
+            IdcardShortToken(
+                token=token,
+                card_id=int(card.id),
+                tenant_id=str(card.institution_id),
+                fingerprint=fingerprint,
+            )
+        )
+    else:
+        # Reissue: rotate the alias so a previously printed card cannot be
+        # reused after a block/replacement.
+        row.token = token
+        row.fingerprint = fingerprint
+        row.tenant_id = str(card.institution_id)
+    await session.flush()
+    return token
+
+
+async def verification_short_url(session: AsyncSession, token: str) -> str:
+    """Build the short QR URL (``<origin>/v/<token>``) for flower_new_one."""
+    try:
+        config = await _qr_config(session)
+    except HTTPException:
+        config = {}
+    base = _short_verification_base(config)
+    return f"{base}/v/{quote(token)}" if base else token
+
+
+async def resolve_short_token(session: AsyncSession, token: str) -> dict[str, Any]:
+    """Resolve a short /v/<token> alias using the same public field set."""
+    value = (token or "").strip()
+    row = (
+        await session.execute(
+            select(IdcardShortToken).where(IdcardShortToken.token == value)
+        )
+    ).scalar_one_or_none()
+    if row is None:
+        raise HTTPException(status_code=403, detail={"error_code": "QR_INVALID"})
+    try:
+        card = await session.get(IdCardDomain, int(row.card_id))
+    except (TypeError, ValueError) as exc:
+        raise HTTPException(status_code=403, detail={"error_code": "QR_INVALID"}) from exc
+    if card is None:
+        raise HTTPException(status_code=404, detail={"error_code": "CARD_NOT_FOUND"})
+    if str(card.institution_id) != str(row.tenant_id):
+        raise HTTPException(status_code=403, detail={"error_code": "QR_TENANT_MISMATCH"})
+    if status_fingerprint(card) != row.fingerprint:
+        raise HTTPException(status_code=403, detail={"error_code": "QR_REVOKED"})
+    if card.status not in ALLOWED_CARD_STATUSES:
+        raise HTTPException(status_code=403, detail={"error_code": "QR_CARD_INACTIVE"})
+    return await _public_fields(session, card)
+
+
 def _extract_token(value: str) -> str:
     """Accept either a raw token or a full verification URL."""
     text = (value or "").strip()
@@ -176,6 +265,17 @@ async def resolve_public(session: AsyncSession, value: str) -> dict[str, Any]:
         config = {}
     payload = _decode(value)
     card = await _load_card(session, payload)
+    return await _public_fields(session, card)
+
+
+async def _public_fields(
+    session: AsyncSession, card: IdCardDomain
+) -> dict[str, Any]:
+    """Build the filtered public response for an already-validated card."""
+    try:
+        config = await _qr_config(session)
+    except HTTPException:
+        config = {}
     institution = await session.get(Institution, card.institution_id)
 
     try:
@@ -204,9 +304,12 @@ async def resolve_public(session: AsyncSession, value: str) -> dict[str, Any]:
 
 
 __all__ = [
+    "issue_short_token",
     "issue_token",
     "resolve_public",
+    "resolve_short_token",
     "resolve_token",
     "status_fingerprint",
+    "verification_short_url",
     "verification_url",
 ]

@@ -172,7 +172,18 @@ async def card_qr_token(
     # still invalidates it when the card is blocked or reissued.
     token = await qr_service.issue_token(session, card, persistent=True)
     url = await qr_service.verification_url(session, token)
-    return {"token": token, "qr_value": url, "version": card.version, "status": card.status}
+    # flower_new_one prints a short /v/<token> URL; the long URL above is kept
+    # for every other theme and for previously issued cards.
+    short_token = await qr_service.issue_short_token(session, card)
+    short_url = await qr_service.verification_short_url(session, short_token)
+    await session.commit()
+    return {
+        "token": token,
+        "qr_value": url,
+        "short_url": short_url,
+        "version": card.version,
+        "status": card.status,
+    }
 
 
 @router.post("/qr/resolve")
