@@ -1,0 +1,66 @@
+name: Staging Auth Diagnose (read-only)
+
+# Read-only diagnosis of the platform-admin identity mismatch.
+# Password comes from Actions secret. Prints claims and DB row metadata,
+# never tokens or passwords.
+
+on:
+  workflow_dispatch:
+
+concurrency:
+  group: staging-auth-diagnose
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  diagnose:
+    name: Diagnose platform admin identity
+    runs-on: [self-hosted, Linux, staging-runner]
+    environment: test
+    steps:
+      - name: Mint token and inspect claims
+        id: mint
+        env:
+          PASSWORD: ${{ secrets.STAGING_ADMIN_PASSWORD }}
+          FIREBASE_KEY: ${{ secrets.VITE_FIREBASE_API_KEY_STAGING }}
+        run: |
+          set -euo pipefail
+          KEY="$FIREBASE_KEY"; if [ -z "$KEY" ]; then KEY="AIzaSyCI7bNsb7gDg315QVQT3nDa6_BkYnV5XQE"; fi
+          RESP=$(curl -sS -X POST \
+            "https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=$KEY" \
+            -H 'Content-Type: application/json' \
+            -d "{\"email\":\"superadmin@intelliattend.com\",\"password\":\"$PASSWORD\",\"returnSecureToken\":true}")
+          TOKEN=$(printf '%s' "$RESP" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("idToken",""))')
+          [ -n "$TOKEN" ] || { echo "TOKEN_MINT_FAILED"; exit 1; }
+          echo "--- token claims (no token value) ---"
+          printf '%s' "$TOKEN" | python3 -c '
+import json,sys,base64
+t=sys.stdin.read().strip().split(".")
+p=t[1]+"="*(-len(t[1])%4)
+d=json.loads(base64.urlsafe_b64decode(p))
+print({k:d.get(k) for k in ("uid","aud","iss","email","platform_admin","role","iat","auth_time")})'
+          echo "id_token=$TOKEN" >> "$GITHUB_OUTPUT"
+
+      - name: Configure staging SSH
+        run: |
+          mkdir -p ~/.ssh
+          echo "${{ secrets.STAGING_SSH_KEY }}" > ~/.ssh/staging_key
+          chmod 600 ~/.ssh/staging_key
+          ssh-keyscan -H "${{ secrets.STAGING_HOST }}" >> ~/.ssh/known_hosts 2>/dev/null
+
+      - name: Inspect staging platform_admins rows
+        run: |
+          set -euo pipefail
+          ssh -o StrictHostKeyChecking=accept-new -i ~/.ssh/staging_key \
+            "${{ secrets.STAGING_USER }}@${{ secrets.STAGING_HOST }}" \
+            'cd /opt/intelliattend-staging && docker compose -f docker-compose.staging.yml --env-file /opt/intelliattend-staging/backend/.env.staging run --rm api-staging python -c "
+from app.core.database import get_session_factory
+from sqlalchemy import text
+f=get_session_factory()
+with f() as s:
+    rows=s.execute(text(\"select id,email,firebase_uid,status from platform_admins\")).all()
+    print(\"rows\",len(rows))
+    for r in rows: print(r)
+"'
