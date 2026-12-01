@@ -33,8 +33,8 @@ jobs:
       - name: Discover
         run: |
           set -euo pipefail
-          ssh $SSH_OPTS "${{ secrets.DO_USER }}@${{ secrets.DO_HOST }}" \
-            "echo '=== dirs ==='; ls -la /opt 2>/dev/null || true; echo '=== compose files ==='; find / -name 'docker-compose.staging.yml' 2>/dev/null || true; echo '=== containers ==='; docker ps -a --format '{{.Names}}\t{{.Image}}\t{{.Status}}\t{{.Ports}}' 2>/dev/null || true; echo '=== listening ==='; (ss -tlnp 2>/dev/null || netstat -tlnp 2>/dev/null) | grep -E ':(8000|8001|8080|443)\b' || true"
+          ssh -v $SSH_OPTS "${{ secrets.DO_USER }}@${{ secrets.DO_HOST }}" \
+            "echo '=== whoami ==='; whoami; echo '=== hostname ==='; hostname; echo '=== /opt ==='; ls -la /opt 2>&1; echo '=== docker ==='; docker ps 2>&1 | head; echo '=== find compose ==='; find / -name 'docker-compose.staging.yml' 2>/dev/null" 2>&1 | grep -vE 'debug1:|Authenticated to|Entering interactive|pledge:|Transferred:|Bytes per second' | head -60
 
       - name: In-container auth probe
         env:
