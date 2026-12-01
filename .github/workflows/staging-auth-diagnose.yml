@@ -55,7 +55,7 @@ jobs:
         run: |
           set -euo pipefail
           ssh $SSH_OPTS "${{ secrets.STAGING_USER }}@${{ secrets.STAGING_HOST }}" \
-            "cd /opt/intelliattend-staging && ( echo '--- running container image/started ---'; docker inspect intelliattend-api-staging --format 'image={{.Image}} started={{.State.StartedAt}}'; echo '--- local image ---'; docker images intelliattend-api:staging --format '{{.ID}}\t{{.CreatedAt}}'; echo '--- running container env (DB/Firebase) ---'; docker exec intelliattend-api-staging env | grep -iE 'DATABASE_URL|FIREBASE|PROJECT_ID|ENVIRONMENT'; echo '--- fresh container env (DB/Firebase) ---'; docker compose --env-file backend/.env.staging run --rm -T api-staging env 2>/dev/null | grep -iE 'DATABASE_URL|FIREBASE|PROJECT_ID|ENVIRONMENT' ) || echo 'DISCOVERY_PARTIAL_FAILURE'"
+            "cd /opt/intelliattend-staging && ( echo '=== running container ==='; docker inspect intelliattend-api-staging --format 'image={{.Image}} started={{.State.StartedAt}} status={{.State.Status}}'; echo '=== all containers ==='; docker ps -a --format '{{.Names}}\t{{.Image}}\t{{.Status}}\t{{.Ports}}'; echo '=== listening ports ==='; (ss -tlnp 2>/dev/null || netstat -tlnp 2>/dev/null) | grep -E ':(8000|8001|8080|443)\b' ; echo '=== local health 8000 ==='; curl -sS -m 3 http://127.0.0.1:8000/api/v1/health 2>&1 | head -c 200; echo; echo '=== local health 8001 ==='; curl -sS -m 3 http://127.0.0.1:8001/api/v1/health 2>&1 | head -c 200; echo; echo '=== hostname/ip ==='; hostname; ip -4 addr show 2>/dev/null | grep inet | head; echo '=== api-stage resolve ==='; getent hosts api-stage.intelliattend.app 2>/dev/null || true ) || echo 'DISCOVERY_PARTIAL_FAILURE'"
 
       - name: Resolve token UID inside running API
         env:
