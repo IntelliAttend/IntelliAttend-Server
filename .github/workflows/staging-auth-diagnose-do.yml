@@ -1,8 +1,5 @@
 name: Staging Auth Diagnose (DO host)
 
-# Same as staging-auth-diagnose but targets the deploy droplet (DO_HOST)
-# where deploy-staging.yml actually deploys the staging API.
-
 on:
   workflow_dispatch:
 
@@ -30,34 +27,12 @@ jobs:
           chmod 600 ~/.ssh/do_key
           ssh-keyscan -H "${{ secrets.DO_HOST }}" >> ~/.ssh/known_hosts 2>/dev/null
 
-      - name: Discover
+      - name: DO host status
         run: |
           set -euo pipefail
-          ssh -v $SSH_OPTS "${{ secrets.DO_USER }}@${{ secrets.DO_HOST }}" \
-            "echo '=== whoami ==='; whoami; echo '=== hostname ==='; hostname; echo '=== /opt ==='; ls -la /opt 2>&1; echo '=== docker ==='; docker ps 2>&1 | head; echo '=== find compose ==='; find / -name 'docker-compose.staging.yml' 2>/dev/null" 2>&1 | grep -vE 'debug1:|Authenticated to|Entering interactive|pledge:|Transferred:|Bytes per second' | head -60
-
-      - name: In-container auth probe
-        env:
-          PASSWORD: ${{ secrets.STAGING_ADMIN_PASSWORD }}
-        run: |
-          set -euo pipefail
-          cat > /tmp/incontainer.sh <<'SH'
-          set -e
-          KEY="AIzaSyCI7bNsb7gDg315QVQT3nDa6_BkYnV5XQE"
-          RESP=$(curl -sS -X POST "https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=$KEY" -H 'Content-Type: application/json' -d "{\"email\":\"superadmin@intelliattend.com\",\"password\":\"$PASSWORD\",\"returnSecureToken\":true}")
-          TOKEN=$(printf '%s' "$RESP" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("idToken",""))')
-          echo "in-container token minted: $([ -n "$TOKEN" ] && echo yes || echo no)"
-          echo "--- direct auth/status ---"
-          curl -sS -X POST http://127.0.0.1:8000/api/v1/auth/status -H 'Content-Type: application/json' -H "Authorization: Bearer $TOKEN" -d "{\"token\":\"$TOKEN\"}"; echo
-          echo "--- direct auth/permissions ---"
-          curl -sS -w "\nHTTP %{http_code}\n" http://127.0.0.1:8000/api/v1/auth/permissions -H "Authorization: Bearer $TOKEN"
-          echo "--- direct platform/dashboard ---"
-          curl -sS -w "\nHTTP %{http_code}\n" http://127.0.0.1:8000/api/v1/platform/dashboard -H "Authorization: Bearer $TOKEN"
-          SH
-          scp $SSH_OPTS /tmp/incontainer.sh "${{ secrets.DO_USER }}@${{ secrets.DO_HOST }}:incontainer.sh"
           ssh $SSH_OPTS "${{ secrets.DO_USER }}@${{ secrets.DO_HOST }}" \
-            "cd /opt/intelliattend-staging-work && docker compose -f docker-compose.staging.yml --env-file backend/.env.staging cp ~/incontainer.sh api-staging:/tmp/incontainer.sh && docker compose -f docker-compose.staging.yml --env-file backend/.env.staging exec -T -e PASSWORD='$PASSWORD' api-staging bash /tmp/incontainer.sh"
+            "echo '=== containers ==='; docker ps -a --format '{{.Names}}\t{{.Image}}\t{{.Status}}\t{{.Ports}}' 2>&1; echo '=== compose dir ==='; ls -la /opt/intelliattend-staging-work 2>&1 | head; echo '=== public ip ==='; curl -sS https://api.ipify.org 2>&1; echo"
 
       - name: Cleanup
         if: always()
-        run: rm -f ~/.ssh/do_key /tmp/incontainer.sh
+        run: rm -f ~/.ssh/do_key
