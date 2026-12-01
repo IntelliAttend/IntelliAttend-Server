@@ -1,0 +1,50 @@
+name: Staging Logs (read-only)
+
+# Read-only tail of the staging API container logs through existing staging
+# secrets. No credentials are printed; no service is mutated.
+
+on:
+  workflow_dispatch:
+    inputs:
+      lines:
+        description: "Number of log lines to tail"
+        type: string
+        required: false
+        default: "200"
+
+concurrency:
+  group: staging-logs
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  SSH_OPTS: -o ServerAliveInterval=15 -o ServerAliveCountMax=3 -o TCPKeepAlive=yes -o StrictHostKeyChecking=accept-new -i ~/.ssh/staging_key
+  APP_DIR: /opt/intelliattend-staging
+
+jobs:
+  tail:
+    name: Tail staging API logs
+    runs-on: [self-hosted, Linux, staging-runner]
+    environment: test
+    steps:
+      - name: Configure staging SSH
+        run: |
+          mkdir -p ~/.ssh
+          echo "${{ secrets.STAGING_SSH_KEY }}" > ~/.ssh/staging_key
+          chmod 600 ~/.ssh/staging_key
+          ssh-keyscan -H "${{ secrets.STAGING_HOST }}" >> ~/.ssh/known_hosts 2>/dev/null
+
+      - name: Read logs
+        env:
+          LINES: ${{ inputs.lines }}
+        run: |
+          set -euo pipefail
+          echo "--- staging api logs (tail $LINES) ---"
+          ssh $SSH_OPTS "${{ secrets.STAGING_USER }}@${{ secrets.STAGING_HOST }}" \
+            "cd ${{ env.APP_DIR }} && docker compose -f docker-compose.staging.yml logs --tail=$LINES api-staging"
+
+      - name: Cleanup
+        if: always()
+        run: rm -f ~/.ssh/staging_key
