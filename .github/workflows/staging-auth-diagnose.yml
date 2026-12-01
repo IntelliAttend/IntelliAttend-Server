@@ -16,7 +16,7 @@ permissions:
 
 env:
   SSH_OPTS: -o ServerAliveInterval=15 -o ServerAliveCountMax=3 -o StrictHostKeyChecking=accept-new -i ~/.ssh/staging_key
-  APP_DIR: /opt/intelliattend-staging-work
+  APP_DIR: /opt/intelliattend-staging
 
 jobs:
   diagnose:
@@ -55,7 +55,7 @@ jobs:
         run: |
           set -euo pipefail
           ssh $SSH_OPTS "${{ secrets.STAGING_USER }}@${{ secrets.STAGING_HOST }}" \
-            "echo '--- /opt ---'; ls -la /opt 2>/dev/null || true; echo '--- compose files ---'; find / -name 'docker-compose.staging.yml' 2>/dev/null || true; echo '--- running containers ---'; docker ps --format '{{.Names}}\t{{.Image}}' 2>/dev/null || true"
+            "cd /opt/intelliattend-staging && ( echo '--- running container image/started ---'; docker inspect intelliattend-api-staging --format 'image={{.Image}} started={{.State.StartedAt}}'; echo '--- local image ---'; docker images intelliattend-api:staging --format '{{.ID}}\t{{.CreatedAt}}'; echo '--- running container env (DB/Firebase) ---'; docker exec intelliattend-api-staging env | grep -iE 'DATABASE_URL|FIREBASE|PROJECT_ID|ENVIRONMENT'; echo '--- fresh container env (DB/Firebase) ---'; docker compose --env-file backend/.env.staging run --rm -T api-staging env 2>/dev/null | grep -iE 'DATABASE_URL|FIREBASE|PROJECT_ID|ENVIRONMENT' ) || echo 'DISCOVERY_PARTIAL_FAILURE'"
 
       - name: Resolve token UID inside running API
         env:
