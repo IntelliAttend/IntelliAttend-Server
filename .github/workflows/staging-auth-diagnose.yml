@@ -54,7 +54,7 @@ jobs:
         run: |
           set -euo pipefail
           ssh $SSH_OPTS "${{ secrets.STAGING_USER }}@${{ secrets.STAGING_HOST }}" \
-            "cd ${{ env.APP_DIR }} && docker compose -f docker-compose.staging.yml --env-file ${{ env.APP_DIR }}/backend/.env.staging run --rm api-staging python -c 'from app.core.database import get_session_factory; from sqlalchemy import text; f=get_session_factory(); s=f(); rows=s.execute(text(\"select id,email,firebase_uid,status from platform_admins\")).all(); print(\"rows\",len(rows)); [print(r) for r in rows]; s.close()'"
+            "cd ${{ env.APP_DIR }} && docker compose -f docker-compose.staging.yml --env-file ${{ env.APP_DIR }}/backend/.env.staging run --rm api-staging python scripts/diagnose_platform_admin.py"
 
       - name: Cleanup
         if: always()
