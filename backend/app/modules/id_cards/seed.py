@@ -26,6 +26,24 @@ HERO_TEMPLATE = {
     "field_layout": ["name", "rollNumber", "className", "section", "photo", "qr"],
 }
 
+# Isolated pink floral theme. Additive: fresh databases and tests get this row,
+# while existing tenants receive it from migration 0069.
+FLOWER_NEW_ONE_TEMPLATE = {
+    "code": "flower_new_one",
+    "name": "Flower New One",
+    "audience": "student_floral",
+    "palette": {
+        "header": "#FFE0EB",
+        "body": "linear-gradient(160deg, #FFF1F6 0%, #FFE0EB 100%)",
+        "ink": "#1B2A4A",
+        "accent": "#EC5F93",
+    },
+    "field_layout": [
+        "name", "admissionNo", "className", "fatherName", "village",
+        "phone", "category", "photo", "qr",
+    ],
+}
+
 # code, name, zone_type, location, allowed roles, from, until
 ZONES: tuple[tuple[str, str, str, str, tuple[str, ...], str | None, str | None], ...] = (
     ("GATE", "Main Gate", "GATE", "Main entrance", ("student", "faculty"), None, None),
@@ -43,26 +61,27 @@ def _json(value: Any) -> str:
 
 def seed_reference_data(connection: sa.Connection, institution_id: str) -> None:
     """Insert missing reference rows for one tenant. Never updates existing rows."""
-    connection.execute(
-        sa.text(
-            """
-            INSERT INTO id_card_templates
-                (institution_id, code, name, audience, palette, field_layout,
-                 enabled, version, created_at, updated_at)
-            VALUES (:iid, :code, :name, :audience, :palette, :layout,
-                    true, 1, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
-            ON CONFLICT (institution_id, code, version) DO NOTHING
-            """
-        ),
-        {
-            "iid": institution_id,
-            "code": HERO_TEMPLATE["code"],
-            "name": HERO_TEMPLATE["name"],
-            "audience": HERO_TEMPLATE["audience"],
-            "palette": _json(HERO_TEMPLATE["palette"]),
-            "layout": _json(HERO_TEMPLATE["field_layout"]),
-        },
-    )
+    for template in (HERO_TEMPLATE, FLOWER_NEW_ONE_TEMPLATE):
+        connection.execute(
+            sa.text(
+                """
+                INSERT INTO id_card_templates
+                    (institution_id, code, name, audience, palette, field_layout,
+                     enabled, version, created_at, updated_at)
+                VALUES (:iid, :code, :name, :audience, :palette, :layout,
+                        true, 1, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+                ON CONFLICT (institution_id, code, version) DO NOTHING
+                """
+            ),
+            {
+                "iid": institution_id,
+                "code": template["code"],
+                "name": template["name"],
+                "audience": template["audience"],
+                "palette": _json(template["palette"]),
+                "layout": _json(template["field_layout"]),
+            },
+        )
 
     for code, name, zone_type, location, roles, allowed_from, allowed_until in ZONES:
         connection.execute(

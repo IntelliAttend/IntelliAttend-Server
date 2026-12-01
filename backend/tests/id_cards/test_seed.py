@@ -31,6 +31,12 @@ async def test_seed_is_idempotent_and_preserves_customisation(card_db):
             IdCardTemplate.institution_id == TENANT, IdCardTemplate.code == "HERO-01"
         )
     )) == 1
+    # The isolated flower_new_one theme is seeded too, exactly once.
+    assert (await card_db.scalar(
+        select(func.count()).select_from(IdCardTemplate).where(
+            IdCardTemplate.institution_id == TENANT, IdCardTemplate.code == "flower_new_one"
+        )
+    )) == 1
     assert (await card_db.scalar(
         select(func.count()).select_from(RfidZone).where(RfidZone.institution_id == TENANT)
     )) == 6
