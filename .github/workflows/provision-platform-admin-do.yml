@@ -1,0 +1,59 @@
+name: Provision Platform Admin (DO host)
+
+# Staging-only, manual. Targets the DO deploy host where deploy-staging.yml runs.
+# Creates/rotates a platform operator in the staging Firebase project.
+
+on:
+  workflow_dispatch:
+    inputs:
+      email:
+        description: "Platform admin email (staging Firebase)"
+        type: string
+        required: true
+        default: "superadmin@intelliattend.com"
+      name:
+        description: "Display name"
+        type: string
+        required: true
+        default: "Platform Owner"
+
+concurrency:
+  group: provision-platform-admin-do
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  SSH_OPTS: -o ServerAliveInterval=15 -o ServerAliveCountMax=3 -o TCPKeepAlive=yes -o StrictHostKeyChecking=accept-new -i ~/.ssh/do_key
+  APP_DIR: /opt/intelliattend-staging-work
+
+jobs:
+  provision:
+    name: Create platform admin on DO host
+    runs-on: [self-hosted, Linux, staging-runner]
+    environment: test
+    steps:
+      - name: Configure DO SSH
+        run: |
+          mkdir -p ~/.ssh
+          echo "${{ secrets.DO_SSH_KEY }}" > ~/.ssh/do_key
+          chmod 600 ~/.ssh/do_key
+          ssh-keyscan -H "${{ secrets.DO_HOST }}" >> ~/.ssh/known_hosts 2>/dev/null
+
+      - name: Generate initial password and provision
+        env:
+          ADMIN_EMAIL: ${{ inputs.email }}
+          ADMIN_NAME: ${{ inputs.name }}
+        run: |
+          set -euo pipefail
+          PASS="A$(python3 -c 'import secrets; print(secrets.token_urlsafe(24))')"
+          echo "--- Initial password (rotate at first sign-in) ---"
+          echo "$PASS"
+          echo "-----------------------------------------------"
+          ssh $SSH_OPTS "${{ secrets.DO_USER }}@${{ secrets.DO_HOST }}" \
+            "cd ${{ env.APP_DIR }} && docker compose -f docker-compose.staging.yml --env-file ${{ env.APP_DIR }}/backend/.env.staging run --rm api-staging python -m scripts.create_platform_admin --email=\"$ADMIN_EMAIL\" --name=\"$ADMIN_NAME\" --password=\"$PASS\""
+
+      - name: Cleanup
+        if: always()
+        run: rm -f ~/.ssh/do_key
