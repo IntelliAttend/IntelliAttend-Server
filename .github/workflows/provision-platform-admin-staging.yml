@@ -55,7 +55,7 @@ jobs:
           echo "$PASS"
           echo "-----------------------------------------------"
           ssh $SSH_OPTS "${{ secrets.STAGING_USER }}@${{ secrets.STAGING_HOST }}" \
-            "cd ${{ env.APP_DIR }} && docker compose --env-file ${{ env.APP_DIR }}/backend/.env.staging run --rm api-staging python -m scripts.create_platform_admin --email '$ADMIN_EMAIL' --name '$ADMIN_NAME' --password '$PASS'"
+            "cd ${{ env.APP_DIR }} && docker compose -f docker-compose.staging.yml --env-file ${{ env.APP_DIR }}/backend/.env.staging run --rm api-staging python -m scripts.create_platform_admin --email '$ADMIN_EMAIL' --name '$ADMIN_NAME' --password '$PASS'"
 
       - name: Cleanup
         if: always()
