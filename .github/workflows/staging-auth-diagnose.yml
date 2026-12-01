@@ -41,8 +41,8 @@ jobs:
           if [ -z "$TOKEN" ]; then echo "TOKEN_MINT_FAILED"; exit 1; fi
           echo "--- token claims (no token value) ---"
           printf '%s' "$TOKEN" | python3 -c 'import json,sys,base64; t=sys.stdin.read().strip().split("."); p=t[1]+"="*(-len(t[1])%4); d=json.loads(base64.urlsafe_b64decode(p)); print({k:d.get(k) for k in ("sub","aud","iss","email","platform_admin","role","iat","auth_time")})'
-          UID=$(printf '%s' "$TOKEN" | python3 -c 'import json,sys,base64; t=sys.stdin.read().strip().split("."); p=t[1]+"="*(-len(t[1])%4); print(json.loads(base64.urlsafe_b64decode(p)).get("sub",""))')
-          echo "token_uid=$UID" >> "$GITHUB_OUTPUT"
+          TOKEN_UID=$(printf '%s' "$TOKEN" | python3 -c 'import json,sys,base64; t=sys.stdin.read().strip().split("."); p=t[1]+"="*(-len(t[1])%4); print(json.loads(base64.urlsafe_b64decode(p)).get("sub",""))')
+          echo "token_uid=$TOKEN_UID" >> "$GITHUB_OUTPUT"
 
       - name: Configure staging SSH
         run: |
