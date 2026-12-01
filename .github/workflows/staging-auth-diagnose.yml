@@ -1,8 +1,8 @@
 name: Staging Auth Diagnose (read-only)
 
-# Read-only diagnosis of the platform-admin identity mismatch.
-# Password comes from the Actions secret. Prints claims and the result of the
-# exact resolver used by the API — never tokens or passwords.
+# Read-only diagnosis: mint a token, then hit the API BOTH through Cloudflare
+# (api-stage.intelliattend.app) and directly inside the running container
+# (127.0.0.1:8000), to determine where the 403 originates.
 
 on:
   workflow_dispatch:
@@ -39,61 +39,52 @@ jobs:
             -d '{"email":"superadmin@intelliattend.com","password":"'$PASSWORD'","returnSecureToken":true}')
           TOKEN=$(printf '%s' "$RESP" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("idToken",""))')
           if [ -z "$TOKEN" ]; then echo "TOKEN_MINT_FAILED"; exit 1; fi
-          echo "--- token claims (no token value) ---"
-          printf '%s' "$TOKEN" | python3 -c 'import json,sys,base64; t=sys.stdin.read().strip().split("."); p=t[1]+"="*(-len(t[1])%4); d=json.loads(base64.urlsafe_b64decode(p)); print({k:d.get(k) for k in ("sub","aud","iss","email","platform_admin","role","iat","auth_time")})'
-          TOKEN_UID=$(printf '%s' "$TOKEN" | python3 -c 'import json,sys,base64; t=sys.stdin.read().strip().split("."); p=t[1]+"="*(-len(t[1])%4); print(json.loads(base64.urlsafe_b64decode(p)).get("sub",""))')
-          echo "token_uid=$TOKEN_UID" >> "$GITHUB_OUTPUT"
+          echo "--- token claims ---"
+          printf '%s' "$TOKEN" | python3 -c 'import json,sys,base64; t=sys.stdin.read().strip().split("."); p=t[1]+"="*(-len(t[1])%4); d=json.loads(base64.urlsafe_b64decode(p)); print({k:d.get(k) for k in ("sub","aud","iss","email","platform_admin","role")})'
+          echo "token=$TOKEN" > /tmp/probe_token.txt
+          echo "TOKEN_MINTED"
 
       - name: Configure staging SSH
         run: |
           mkdir -p ~/.ssh
+          echo "${{ secrets.STAGING_ADMIN_PASSWORD }}" >/dev/null
           echo "${{ secrets.STAGING_SSH_KEY }}" > ~/.ssh/staging_key
           chmod 600 ~/.ssh/staging_key
           ssh-keyscan -H "${{ secrets.STAGING_HOST }}" >> ~/.ssh/known_hosts 2>/dev/null
 
-      - name: Discover staging directory
+      - name: Probe through Cloudflare
         run: |
           set -euo pipefail
-          ssh $SSH_OPTS "${{ secrets.STAGING_USER }}@${{ secrets.STAGING_HOST }}" \
-            "cd /opt/intelliattend-staging && ( echo '=== running container ==='; docker inspect intelliattend-api-staging --format 'image={{.Image}} started={{.State.StartedAt}} status={{.State.Status}}'; echo '=== all containers ==='; docker ps -a --format '{{.Names}}\t{{.Image}}\t{{.Status}}\t{{.Ports}}'; echo '=== listening ports ==='; (ss -tlnp 2>/dev/null || netstat -tlnp 2>/dev/null) | grep -E ':(8000|8001|8080|443)\b' ; echo '=== local health 8000 ==='; curl -sS -m 3 http://127.0.0.1:8000/api/v1/health 2>&1 | head -c 200; echo; echo '=== local health 8001 ==='; curl -sS -m 3 http://127.0.0.1:8001/api/v1/health 2>&1 | head -c 200; echo; echo '=== hostname/ip ==='; hostname; ip -4 addr show 2>/dev/null | grep inet | head; echo '=== api-stage resolve ==='; getent hosts api-stage.intelliattend.app 2>/dev/null || true ) || echo 'DISCOVERY_PARTIAL_FAILURE'"
+          TOKEN=$(sed -n 's/^token=//p' /tmp/probe_token.txt)
+          echo "--- cloudflare auth/status ---"
+          curl -sS -X POST https://api-stage.intelliattend.app/api/v1/auth/status -H 'Content-Type: application/json' -H "Authorization: Bearer $TOKEN" -d "{\"token\":\"$TOKEN\"}"; echo
+          echo "--- cloudflare auth/permissions ---"
+          curl -sS -o /dev/null -w "HTTP %{http_code}\n" https://api-stage.intelliattend.app/api/v1/auth/permissions -H "Authorization: Bearer $TOKEN"
+          echo "--- cloudflare platform/dashboard ---"
+          curl -sS -o /dev/null -w "HTTP %{http_code}\n" https://api-stage.intelliattend.app/api/v1/platform/dashboard -H "Authorization: Bearer $TOKEN"
 
-      - name: Resolve token UID inside running API
+      - name: Probe directly inside the container
         env:
-          TOKEN_UID: ${{ steps.mint.outputs.token_uid }}
+          PASSWORD: ${{ secrets.STAGING_ADMIN_PASSWORD }}
         run: |
           set -euo pipefail
-          if [ ! -d "${{ env.APP_DIR }}" ]; then echo "APP_DIR ${{ env.APP_DIR }} missing; skipping resolve"; exit 0; fi
-          cat > /tmp/resolve_check.py <<'PY'
-          import asyncio
-          import os
-          from sqlalchemy import text
-          from app.core.database import get_session_factory
-          from app.core.tenancy.platform_auth import resolve_platform_admin
-
-          async def main():
-              factory = get_session_factory()
-              async with factory() as session:
-                  rows = (await session.execute(text(
-                      "select id, email, firebase_uid, status from platform_admins"
-                  ))).all()
-                  print("ROWS", len(rows))
-                  for row in rows:
-                      print("ROW", row)
-              uid = os.environ["CHECK_UID"]
-              try:
-                  admin = await resolve_platform_admin(uid)
-                  if admin is None:
-                      print("RESOLVE", uid, "-> NONE")
-                  else:
-                      print("RESOLVE", uid, "->", admin.id, admin.status)
-              except Exception as exc:
-                  print("RESOLVE_ERROR", repr(exc))
-          asyncio.run(main())
-          PY
-          scp $SSH_OPTS /tmp/resolve_check.py "${{ secrets.STAGING_USER }}@${{ secrets.STAGING_HOST }}:resolve_check.py"
+          cat > /tmp/incontainer.sh <<'SH'
+          set -e
+          KEY="AIzaSyCI7bNsb7gDg315QVQT3nDa6_BkYnV5XQE"
+          RESP=$(curl -sS -X POST "https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=$KEY" -H 'Content-Type: application/json' -d "{\"email\":\"superadmin@intelliattend.com\",\"password\":\"$PASSWORD\",\"returnSecureToken\":true}")
+          TOKEN=$(printf '%s' "$RESP" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("idToken",""))')
+          echo "in-container token minted: $([ -n "$TOKEN" ] && echo yes || echo no)"
+          echo "--- direct auth/status ---"
+          curl -sS -X POST http://127.0.0.1:8000/api/v1/auth/status -H 'Content-Type: application/json' -H "Authorization: Bearer $TOKEN" -d "{\"token\":\"$TOKEN\"}"; echo
+          echo "--- direct auth/permissions ---"
+          curl -sS -w "\nHTTP %{http_code}\n" http://127.0.0.1:8000/api/v1/auth/permissions -H "Authorization: Bearer $TOKEN"
+          echo "--- direct platform/dashboard ---"
+          curl -sS -w "\nHTTP %{http_code}\n" http://127.0.0.1:8000/api/v1/platform/dashboard -H "Authorization: Bearer $TOKEN"
+          SH
+          scp $SSH_OPTS /tmp/incontainer.sh "${{ secrets.STAGING_USER }}@${{ secrets.STAGING_HOST }}:incontainer.sh"
           ssh $SSH_OPTS "${{ secrets.STAGING_USER }}@${{ secrets.STAGING_HOST }}" \
-            "cd ${{ env.APP_DIR }} && docker compose -f docker-compose.staging.yml --env-file ${{ env.APP_DIR }}/backend/.env.staging cp ~/resolve_check.py api-staging:/tmp/resolve_check.py && docker compose -f docker-compose.staging.yml --env-file ${{ env.APP_DIR }}/backend/.env.staging exec -T -e PYTHONPATH=/app -e CHECK_UID='$TOKEN_UID' api-staging python /tmp/resolve_check.py"
+            "cd /opt/intelliattend-staging && docker compose -f docker-compose.staging.yml --env-file backend/.env.staging cp ~/incontainer.sh api-staging:/tmp/incontainer.sh && docker compose -f docker-compose.staging.yml --env-file backend/.env.staging exec -T -e PASSWORD='$PASSWORD' api-staging bash /tmp/incontainer.sh"
 
       - name: Cleanup
         if: always()
-        run: rm -f ~/.ssh/staging_key /tmp/resolve_check.py
+        run: rm -f ~/.ssh/staging_key /tmp/probe_token.txt /tmp/incontainer.sh
