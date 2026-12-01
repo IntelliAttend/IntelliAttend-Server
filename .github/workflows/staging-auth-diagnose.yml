@@ -83,9 +83,9 @@ jobs:
                   print("RESOLVE_ERROR", repr(exc))
           asyncio.run(main())
           PY
-          scp $SSH_OPTS /tmp/resolve_check.py "${{ secrets.STAGING_USER }}@${{ secrets.STAGING_HOST }}:/tmp/resolve_check.py"
+          scp $SSH_OPTS /tmp/resolve_check.py "${{ secrets.STAGING_USER }}@${{ secrets.STAGING_HOST }}:resolve_check.py"
           ssh $SSH_OPTS "${{ secrets.STAGING_USER }}@${{ secrets.STAGING_HOST }}" \
-            "cd ${{ env.APP_DIR }} && docker compose -f docker-compose.staging.yml --env-file ${{ env.APP_DIR }}/backend/.env.staging cp /tmp/resolve_check.py api-staging:/tmp/resolve_check.py && CHECK_UID='$TOKEN_UID' docker compose -f docker-compose.staging.yml --env-file ${{ env.APP_DIR }}/backend/.env.staging exec -T -e CHECK_UID='$TOKEN_UID' api-staging python /tmp/resolve_check.py"
+            "cd ${{ env.APP_DIR }} && docker compose -f docker-compose.staging.yml --env-file ${{ env.APP_DIR }}/backend/.env.staging cp ~/resolve_check.py api-staging:/tmp/resolve_check.py && docker compose -f docker-compose.staging.yml --env-file ${{ env.APP_DIR }}/backend/.env.staging exec -T -e CHECK_UID='$TOKEN_UID' api-staging python /tmp/resolve_check.py"
 
       - name: Cleanup
         if: always()
