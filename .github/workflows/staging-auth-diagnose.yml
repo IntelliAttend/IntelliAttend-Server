@@ -1,8 +1,8 @@
 name: Staging Auth Diagnose (read-only)
 
 # Read-only diagnosis of the platform-admin identity mismatch.
-# Password comes from the Actions secret. Prints claims and DB row metadata,
-# never tokens or passwords.
+# Password comes from the Actions secret. Prints claims and the result of the
+# exact resolver used by the API — never tokens or passwords.
 
 on:
   workflow_dispatch:
@@ -41,7 +41,8 @@ jobs:
           if [ -z "$TOKEN" ]; then echo "TOKEN_MINT_FAILED"; exit 1; fi
           echo "--- token claims (no token value) ---"
           printf '%s' "$TOKEN" | python3 -c 'import json,sys,base64; t=sys.stdin.read().strip().split("."); p=t[1]+"="*(-len(t[1])%4); d=json.loads(base64.urlsafe_b64decode(p)); print({k:d.get(k) for k in ("sub","aud","iss","email","platform_admin","role","iat","auth_time")})'
-          echo "id_token=$TOKEN" >> "$GITHUB_OUTPUT"
+          UID=$(printf '%s' "$TOKEN" | python3 -c 'import json,sys,base64; t=sys.stdin.read().strip().split("."); p=t[1]+"="*(-len(t[1])%4); print(json.loads(base64.urlsafe_b64decode(p)).get("sub",""))')
+          echo "token_uid=$UID" >> "$GITHUB_OUTPUT"
 
       - name: Configure staging SSH
         run: |
@@ -50,12 +51,42 @@ jobs:
           chmod 600 ~/.ssh/staging_key
           ssh-keyscan -H "${{ secrets.STAGING_HOST }}" >> ~/.ssh/known_hosts 2>/dev/null
 
-      - name: Inspect staging platform_admins rows
+      - name: Resolve token UID inside running API
+        env:
+          TOKEN_UID: ${{ steps.mint.outputs.token_uid }}
         run: |
           set -euo pipefail
+          cat > /tmp/resolve_check.py <<'PY'
+          import asyncio
+          import os
+          from sqlalchemy import text
+          from app.core.database import get_session_factory
+          from app.core.tenancy.platform_auth import resolve_platform_admin
+
+          async def main():
+              factory = get_session_factory()
+              async with factory() as session:
+                  rows = (await session.execute(text(
+                      "select id, email, firebase_uid, status from platform_admins"
+                  ))).all()
+                  print("ROWS", len(rows))
+                  for row in rows:
+                      print("ROW", row)
+              uid = os.environ["CHECK_UID"]
+              try:
+                  admin = await resolve_platform_admin(uid)
+                  if admin is None:
+                      print("RESOLVE", uid, "-> NONE")
+                  else:
+                      print("RESOLVE", uid, "->", admin.id, admin.status)
+              except Exception as exc:
+                  print("RESOLVE_ERROR", repr(exc))
+          asyncio.run(main())
+          PY
+          scp $SSH_OPTS /tmp/resolve_check.py "${{ secrets.STAGING_USER }}@${{ secrets.STAGING_HOST }}:/tmp/resolve_check.py"
           ssh $SSH_OPTS "${{ secrets.STAGING_USER }}@${{ secrets.STAGING_HOST }}" \
-            "cd ${{ env.APP_DIR }} && docker compose -f docker-compose.staging.yml --env-file ${{ env.APP_DIR }}/backend/.env.staging run --rm api-staging python scripts/diagnose_platform_admin.py"
+            "cd ${{ env.APP_DIR }} && docker compose -f docker-compose.staging.yml --env-file ${{ env.APP_DIR }}/backend/.env.staging cp /tmp/resolve_check.py api-staging:/tmp/resolve_check.py && CHECK_UID='$TOKEN_UID' docker compose -f docker-compose.staging.yml --env-file ${{ env.APP_DIR }}/backend/.env.staging exec -T -e CHECK_UID='$TOKEN_UID' api-staging python /tmp/resolve_check.py"
 
       - name: Cleanup
         if: always()
-        run: rm -f ~/.ssh/staging_key
+        run: rm -f ~/.ssh/staging_key /tmp/resolve_check.py
