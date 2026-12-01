@@ -16,7 +16,7 @@ permissions:
 
 env:
   SSH_OPTS: -o ServerAliveInterval=15 -o ServerAliveCountMax=3 -o StrictHostKeyChecking=accept-new -i ~/.ssh/staging_key
-  APP_DIR: /opt/intelliattend-staging
+  APP_DIR: /opt/intelliattend-staging-work
 
 jobs:
   diagnose:
