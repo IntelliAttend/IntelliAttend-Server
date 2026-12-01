@@ -51,11 +51,18 @@ jobs:
           chmod 600 ~/.ssh/staging_key
           ssh-keyscan -H "${{ secrets.STAGING_HOST }}" >> ~/.ssh/known_hosts 2>/dev/null
 
+      - name: Discover staging directory
+        run: |
+          set -euo pipefail
+          ssh $SSH_OPTS "${{ secrets.STAGING_USER }}@${{ secrets.STAGING_HOST }}" \
+            "echo '--- /opt ---'; ls -la /opt 2>/dev/null || true; echo '--- compose files ---'; find / -name 'docker-compose.staging.yml' 2>/dev/null || true; echo '--- running containers ---'; docker ps --format '{{.Names}}\t{{.Image}}' 2>/dev/null || true"
+
       - name: Resolve token UID inside running API
         env:
           TOKEN_UID: ${{ steps.mint.outputs.token_uid }}
         run: |
           set -euo pipefail
+          if [ ! -d "${{ env.APP_DIR }}" ]; then echo "APP_DIR ${{ env.APP_DIR }} missing; skipping resolve"; exit 0; fi
           cat > /tmp/resolve_check.py <<'PY'
           import asyncio
           import os
