@@ -43,7 +43,7 @@ jobs:
           set -euo pipefail
           echo "--- staging api logs (tail $LINES) ---"
           ssh $SSH_OPTS "${{ secrets.STAGING_USER }}@${{ secrets.STAGING_HOST }}" \
-            "cd ${{ env.APP_DIR }} && docker compose -f docker-compose.staging.yml logs --tail=$LINES api-staging"
+            "cd ${{ env.APP_DIR }} && docker compose -f docker-compose.staging.yml --env-file ${{ env.APP_DIR }}/backend/.env.staging logs --tail=$LINES api-staging"
 
       - name: Cleanup
         if: always()
