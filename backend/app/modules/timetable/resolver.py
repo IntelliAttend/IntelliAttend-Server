@@ -6,8 +6,10 @@ from sqlalchemy import select
 
 from app.core.database import get_session_factory
 from app.core.timekernel.calendar import CalendarResolver
+from app.core.timekernel.patterns import TimePatternResolver
 from app.core.timekernel.scopes import ScopeRef
 from app.core.timekernel.terms import TermResolver
+from app.models.period_grid import Period
 from app.models.timetable_version import TimetableEntry, TimetableVersion
 
 
@@ -19,10 +21,18 @@ class TimetableResolver:
         cal = CalendarResolver(self.session)
         effective = await cal.effective_day(tenant_id, on_date, scopes=scopes)
         timetable_date = effective.timetable_date
+        pattern = await TimePatternResolver(self.session).pattern_for(tenant_id, on_date, scopes=scopes)
 
         # Resolve active term
         term = await TermResolver(self.session).current(tenant_id, on_date)
         term_id = term.id if term else None
+
+        if effective.kind == "exam":
+            allowed_kinds = {"exam", "duty"}
+        elif effective.kind == "event":
+            allowed_kinds = {"event", "duty"}
+        else:
+            allowed_kinds = {"class"}
 
         # Select published version with effective_from <= on_date
         version = None
@@ -42,6 +52,27 @@ class TimetableResolver:
             version = res.scalar_one_or_none()
 
         entries = []
+        # resolve grid id
+        grid_id = version.grid_id if version else pattern.grid_id
+        periods_by_id = {}
+        periods_by_number = {}
+        if grid_id:
+            p_res = await self.session.execute(
+                select(Period).where(Period.grid_id == grid_id)
+            )
+            for p in p_res.scalars().all():
+                periods_by_id[p.id] = p
+                periods_by_number[p.period_number] = p
+
+        def within_window(p: Period | None) -> bool:
+            if p is None:
+                return True
+            if effective.teaching_window_start is None or effective.teaching_window_end is None:
+                return True
+            start = p.start_time.hour * 60 + p.start_time.minute
+            end = p.end_time.hour * 60 + p.end_time.minute
+            return start >= effective.teaching_window_start and end <= effective.teaching_window_end
+
         if version:
             e_res = await self.session.execute(
                 select(TimetableEntry).where(
@@ -50,16 +81,24 @@ class TimetableResolver:
                 )
             )
             for e in e_res.scalars().all():
-                # half-day window filter
-                if effective.teaching_window_start is not None and e.period_number is not None:
-                    # period numbers are 1-based; map to minutes via entry? skip for now
-                    pass
+                if e.entry_kind not in allowed_kinds:
+                    continue
+                period = None
+                if e.period_id is not None:
+                    period = periods_by_id.get(e.period_id)
+                elif e.period_number is not None:
+                    period = periods_by_number.get(e.period_number)
+                if not within_window(period):
+                    continue
                 entries.append(
                     {
                         "entry_id": e.id,
                         "entry_kind": e.entry_kind,
                         "day_of_week": e.day_of_week,
+                        "period_id": e.period_id,
                         "period_number": e.period_number,
+                        "period_start": period.start_time.strftime("%H:%M") if period else None,
+                        "period_end": period.end_time.strftime("%H:%M") if period else None,
                         "course_code": e.course_code,
                         "faculty_id": e.faculty_id,
                         "room_id": e.room_id,
