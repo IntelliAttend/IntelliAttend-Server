@@ -220,15 +220,27 @@ async def _check_people(session: AsyncSession, institution_id: str) -> tuple[boo
 
 async def _check_timetable(session: AsyncSession, institution_id: str) -> tuple[bool, str]:
     from app.models.enrollment import TimetableSlot
+    from app.models.timetable_version import TimetableVersion
 
+    # Prefer published versions (new engine).
+    versions = await session.scalar(
+        select(func.count(TimetableVersion.id)).where(
+            TimetableVersion.institution_id == institution_id,
+            TimetableVersion.status == "published",
+        )
+    )
+    if versions:
+        return True, f"{versions} published timetable version(s)"
+
+    # Fall back to legacy slots.
     slots = await session.scalar(
         select(func.count(TimetableSlot.id)).where(
             TimetableSlot.institution_id == institution_id
         )
     )
     if not slots:
-        return False, "no timetable slots"
-    return True, f"{slots} timetable slot(s)"
+        return False, "no timetable slots or published versions"
+    return True, f"{slots} timetable slot(s) (legacy)"
 
 
 async def _check_smoke(session: AsyncSession, institution_id: str) -> tuple[bool, str]:
