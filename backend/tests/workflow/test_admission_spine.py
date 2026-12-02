@@ -91,14 +91,14 @@ async def _seed_flow(session: AsyncSession) -> None:
                 workflow_code="admission.approval",
                 from_state="registered",
                 action="agree_fee",
-                to_state="fee_agreed",
+                to_state="fee_selected",
                 label="Agree fee structure",
                 required_capability="admission:fee",
                 order=1,
             ),
             WorkflowTransition(
                 workflow_code="admission.approval",
-                from_state="fee_agreed",
+                from_state="fee_selected",
                 action="approve",
                 to_state="approved",
                 label="Approve admission",
@@ -162,7 +162,7 @@ async def test_a_student_walks_from_enquiry_to_enrolment(session):
         fee_structure_id="fee_structure_1",
         session=session,
     )
-    assert agreed["state"] == "fee_agreed"
+    assert agreed["state"] == "fee_selected"
     assert agreed["fee_structure_id"] == "fee_structure_1"
 
     # ── Stage 2: approval ───────────────────────────────────────────

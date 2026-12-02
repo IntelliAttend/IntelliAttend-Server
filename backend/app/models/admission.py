@@ -142,7 +142,7 @@ class Admission(Base):
     fee_structure_id: Mapped[str | None] = mapped_column(
         String(40), nullable=True, index=True, comment="Fee structure agreed at Stage 2."
     )
-    fee_agreed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    fee_selected_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
     # ── enrolment ────────────────────────────────────────────────────
     student_id: Mapped[str | None] = mapped_column(

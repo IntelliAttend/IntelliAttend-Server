@@ -269,7 +269,7 @@ class AdmissionService:
         out["campaign"] = row.campaign
         out["counsellor"] = row.counsellor
         out["enquiry_fee"] = row.enquiry_fee
-        out["fee_agreed_at"] = row.fee_agreed_at.isoformat() if row.fee_agreed_at else None
+        out["fee_selected_at"] = row.fee_selected_at.isoformat() if row.fee_selected_at else None
         out["approved_by"] = row.approved_by
         out["approved_at"] = row.approved_at.isoformat() if row.approved_at else None
         out["blood_group"] = row.blood_group
@@ -405,7 +405,7 @@ class AdmissionService:
         admission.state = result["state"]
         if action == "agree_fee":
             admission.fee_structure_id = fee_structure_id
-            admission.fee_agreed_at = datetime.now(UTC)
+            admission.fee_selected_at = datetime.now(UTC)
         if action == "approve":
             admission.approved_by = actor_id
             admission.approved_at = datetime.now(UTC)
