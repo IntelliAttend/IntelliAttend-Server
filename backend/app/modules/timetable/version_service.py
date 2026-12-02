@@ -129,7 +129,9 @@ class TimetableVersionService:
                         "day_of_week": e.day_of_week,
                         "period_id": e.period_id,
                         "period_number": e.period_number,
+                        "entry_kind": e.entry_kind,
                         "course_code": e.course_code,
+                        "exam_series_id": e.exam_series_id,
                         "faculty_id": e.faculty_id,
                         "room_id": e.room_id,
                         "slot_type": e.slot_type,
@@ -146,7 +148,9 @@ class TimetableVersionService:
         day_of_week: int,
         period_number: int | None = None,
         period_id: int | None = None,
+        entry_kind: str = "class",
         course_code: str | None = None,
+        exam_series_id: int | None = None,
         faculty_id: str | None = None,
         room_id: str | None = None,
         slot_type: str = "regular",
@@ -174,7 +178,9 @@ class TimetableVersionService:
                     await session.commit()
                 return
             if entry:
+                entry.entry_kind = entry_kind
                 entry.course_code = course_code
+                entry.exam_series_id = exam_series_id
                 entry.faculty_id = faculty_id
                 entry.room_id = room_id
                 entry.slot_type = slot_type
@@ -188,7 +194,9 @@ class TimetableVersionService:
                         day_of_week=day_of_week,
                         period_id=period_id,
                         period_number=period_number,
+                        entry_kind=entry_kind,
                         course_code=course_code,
+                        exam_series_id=exam_series_id,
                         faculty_id=faculty_id,
                         room_id=room_id,
                         slot_type=slot_type,

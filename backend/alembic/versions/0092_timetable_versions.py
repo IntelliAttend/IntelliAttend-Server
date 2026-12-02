@@ -56,7 +56,9 @@ def upgrade() -> None:
         sa.Column("day_of_week", sa.Integer(), nullable=False),
         sa.Column("period_id", sa.Integer(), sa.ForeignKey("periods.id", ondelete="SET NULL"), nullable=True),
         sa.Column("period_number", sa.Integer(), nullable=True),
-        sa.Column("course_code", sa.String(20), sa.ForeignKey("courses.code", ondelete="RESTRICT"), nullable=False),
+        sa.Column("entry_kind", sa.String(20), nullable=False, server_default="class"),
+        sa.Column("course_code", sa.String(20), sa.ForeignKey("courses.code", ondelete="RESTRICT"), nullable=True),
+        sa.Column("exam_series_id", sa.Integer(), sa.ForeignKey("exam_series.id", ondelete="SET NULL"), nullable=True),
         sa.Column("faculty_id", sa.String(128), sa.ForeignKey("users.id", ondelete="SET NULL"), nullable=True),
         sa.Column("room_id", sa.String(50), sa.ForeignKey("rooms.id", ondelete="SET NULL"), nullable=True),
         sa.Column("slot_type", sa.String(30), nullable=False, server_default="regular"),
@@ -74,6 +76,16 @@ def upgrade() -> None:
         "ck_timetable_entries_slot_type",
         "timetable_entries",
         "slot_type IN ('regular', 'lab', 'break')",
+    )
+    op.create_check_constraint(
+        "ck_timetable_entries_entry_kind",
+        "timetable_entries",
+        "entry_kind IN ('class', 'exam', 'event', 'duty')",
+    )
+    op.create_check_constraint(
+        "ck_timetable_entries_payload",
+        "timetable_entries",
+        "course_code IS NOT NULL OR exam_series_id IS NOT NULL",
     )
     op.create_index("ix_timetable_entries_version", "timetable_entries", ["version_id"])
     op.create_index("ix_timetable_entries_version_day", "timetable_entries", ["version_id", "day_of_week"])

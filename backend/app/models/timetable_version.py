@@ -89,8 +89,14 @@ class TimetableEntry(Base):
         Integer, ForeignKey("periods.id", ondelete="SET NULL"), nullable=True
     )
     period_number: Mapped[int | None] = mapped_column(Integer, nullable=True)
-    course_code: Mapped[str] = mapped_column(
-        String(20), ForeignKey("courses.code", ondelete="RESTRICT"), nullable=False
+    entry_kind: Mapped[str] = mapped_column(
+        String(20), nullable=False, default="class", server_default="class"
+    )
+    course_code: Mapped[str | None] = mapped_column(
+        String(20), ForeignKey("courses.code", ondelete="RESTRICT"), nullable=True
+    )
+    exam_series_id: Mapped[int | None] = mapped_column(
+        Integer, ForeignKey("exam_series.id", ondelete="SET NULL"), nullable=True
     )
     faculty_id: Mapped[str | None] = mapped_column(
         String(128), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
@@ -113,6 +119,14 @@ class TimetableEntry(Base):
         CheckConstraint(
             "slot_type IN ('regular', 'lab', 'break')",
             name="ck_timetable_entries_slot_type",
+        ),
+        CheckConstraint(
+            "entry_kind IN ('class', 'exam', 'event', 'duty')",
+            name="ck_timetable_entries_entry_kind",
+        ),
+        CheckConstraint(
+            "course_code IS NOT NULL OR exam_series_id IS NOT NULL",
+            name="ck_timetable_entries_payload",
         ),
         Index("ix_timetable_entries_version", "version_id"),
         Index("ix_timetable_entries_version_day", "version_id", "day_of_week"),
