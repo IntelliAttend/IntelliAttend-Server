@@ -121,6 +121,14 @@ class BoardContextService:
                 tenant_id, room_id, day, at_time
             )
 
+        timetable_context = None
+        if getattr(profile, "section_id", None):
+            from app.modules.timetable.day_schedule_resolver import DayScheduleResolver
+
+            timetable_context = await DayScheduleResolver(self.session).resolve(
+                tenant_id, profile.section_id, day
+            )
+
         term = await TermResolver(self.session).current(tenant_id, day)
         payload: dict[str, Any] = {
             "tenant_id": tenant_id,
@@ -132,6 +140,7 @@ class BoardContextService:
                 "local_time": local_now.isoformat(),
             },
             "active_exam": exam_sessions[0] if exam_sessions else None,
+            "timetable": timetable_context,
             "term_id": term.id if term else None,
             "schedule_version": day_profile.primary.version_no if day_profile.primary else 1,
             "server": server_time_payload(clock),
