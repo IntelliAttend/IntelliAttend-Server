@@ -21,7 +21,7 @@ Usage
 -----
     from app.core.settings import get_setting, set_setting
 
-    month = get_setting("fiscal_year_start_month")          # default 4
+    month = get_setting("fiscal_year_start_month")          # institution row or platform default 7
     month = get_setting("fiscal_year_start_month", scope_type="campus", scope_id="c1")
 
     set_setting("fiscal_year_start_month", 7, scope_type="campus",
@@ -42,6 +42,7 @@ from typing import Any, Callable
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.constants import DEFAULT_FISCAL_START_MONTH
 from app.core.database import get_session_factory
 from app.core.tenancy.capabilities import TEMPLATES
 from app.core.tenancy.repository import scope_select, stamp_instance
@@ -100,6 +101,10 @@ class SettingSpec:
     default: Any
     description: str
     validator: Callable[[Any], Any] | None = None
+    # When no institution_settings row exists, read the value from this column
+    # on the institutions row. Keeps one source of truth for facts that are
+    # both identity and policy (TODO A1).
+    institution_column: str | None = None
 
 
 # ── validators ────────────────────────────────────────────────────────
@@ -159,12 +164,14 @@ REGISTRY: dict[str, SettingSpec] = {
         SettingSpec(
             key="fiscal_year_start_month",
             value_type=SettingType.INTEGER,
-            default=4,
+            default=DEFAULT_FISCAL_START_MONTH,
             description=(
-                "Month the fiscal/academic year turns over. 4 means April, which "
-                "is the Indian school year; other countries set their own."
+                "Month the fiscal/academic year turns over. The platform "
+                "default is July. A tenant's institutions.fiscal_year_start_month "
+                "is authoritative when no scoped override row exists."
             ),
             validator=_validate_month,
+            institution_column="fiscal_year_start_month",
         ),
         SettingSpec(
             key="admission_number_prefix",
@@ -351,6 +358,17 @@ async def resolve_setting(
 
     rows = await _rows_for(session, institution_id, key)
     if not rows:
+        # No scoped override: fall back to the authoritative column on the
+        # institution row when the registry declares one. This keeps identity
+        # and policy in one place instead of two defaults that can drift (A1).
+        if spec.institution_column:
+            from app.models.institution import Institution
+
+            inst = await session.get(Institution, institution_id)
+            if inst is not None:
+                value = getattr(inst, spec.institution_column, None)
+                if value is not None:
+                    return _coerce(spec, value)
         return spec.default
 
     by_scope = {(r.scope_type, r.scope_id): r for r in rows}

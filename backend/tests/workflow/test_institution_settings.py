@@ -27,6 +27,7 @@ from app.core.settings import (
     spec_for,
 )
 from app.models.base import Base
+from app.models.institution import Institution
 
 TENANT_ID = "tenant_a"
 
@@ -83,12 +84,29 @@ async def test_a_validator_refuses_a_bad_value(session):
 
 @pytest.mark.asyncio
 async def test_an_unset_key_returns_its_registered_default(session):
-    assert await get_setting("fiscal_year_start_month", session=session) == 4
+    # The platform default is July. A tenant with an institutions row gets
+    # that row's value instead (see the next test).
+    assert await get_setting("fiscal_year_start_month", session=session) == 7
     assert await get_setting("admission_number_prefix", session=session) == "ADM"
 
 
 @pytest.mark.asyncio
 async def test_a_stored_value_is_returned(session):
+    await set_setting("fiscal_year_start_month", 7, session=session)
+    assert await get_setting("fiscal_year_start_month", session=session) == 7
+
+
+@pytest.mark.asyncio
+async def test_the_institution_row_is_the_fallback_when_no_override_exists(session, _institution):
+    """One source of truth: no setting row means read institutions directly."""
+    from sqlalchemy import select
+
+    inst = (await session.execute(select(Institution).where(Institution.id == TENANT_ID))).scalar_one()
+    inst.fiscal_year_start_month = 4
+    await session.flush()
+    assert await get_setting("fiscal_year_start_month", session=session) == 4
+
+    # An explicit override still wins over the institution row.
     await set_setting("fiscal_year_start_month", 7, session=session)
     assert await get_setting("fiscal_year_start_month", session=session) == 7
 
@@ -157,9 +175,17 @@ async def test_an_unknown_scope_type_is_refused(session):
 
 
 # ── the fiscal year ───────────────────────────────────────────────────
-def test_the_fiscal_year_turns_over_in_april_by_default():
+def test_the_fiscal_year_turns_over_in_the_given_month():
     assert fiscal_year(date(2026, 3, 31), start_month=4) == "2025-26"
     assert fiscal_year(date(2026, 4, 1), start_month=4) == "2026-27"
+
+
+def test_the_platform_default_fiscal_month_is_july():
+    from app.core.constants import DEFAULT_FISCAL_START_MONTH
+
+    assert DEFAULT_FISCAL_START_MONTH == 7
+    assert fiscal_year(date(2026, 6, 30)) == "2025-26"
+    assert fiscal_year(date(2026, 7, 1)) == "2026-27"
 
 
 def test_the_fiscal_year_follows_the_tenants_own_start_month():
@@ -175,7 +201,7 @@ def test_numbering_scope_is_per_campus_or_central():
 
 def test_the_registry_is_closed_and_described():
     keys = spec_for("fiscal_year_start_month")
-    assert keys.default == 4
+    assert keys.default == 7
     assert keys.description
     with pytest.raises(UnknownSettingError):
         spec_for("nope")
