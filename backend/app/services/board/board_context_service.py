@@ -27,6 +27,8 @@ def _serialize_day(profile: DayProfile) -> dict[str, Any]:
     return {
         "date": profile.date.isoformat(),
         "state": profile.teaching_state,
+        "day_state": profile.day_state,
+        "is_working_day": profile.is_working_day,
         "is_teaching_day": profile.is_teaching_day,
         "follows_weekday": profile.follows_weekday,
         "timetable_date": profile.timetable_date.isoformat(),

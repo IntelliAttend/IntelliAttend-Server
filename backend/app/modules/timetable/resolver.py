@@ -138,6 +138,8 @@ class TimetableResolver:
 
         return {
             "date": on_date.isoformat(),
+            "day_state": effective.day_state,
+            "is_working_day": effective.is_working_day,
             "is_teaching_day": effective.is_teaching_day,
             "kind": effective.kind,
             "follows_weekday": effective.follows_weekday,
