@@ -103,7 +103,7 @@ from app.models.resource import Resource
 from app.models.role_capability import RoleCapability
 from app.models.role_capability_override import RoleCapabilityOverride
 from app.models.slot_definition import SlotDefinition
-from app.models.timetable_version import TimetableEntry, TimetableVersion
+from app.models.timetable_version import TimetableEntry, TimetableEntryOverride, TimetableVersion
 from app.models.student_profile import StudentProfile
 from app.models.syllabus import (
     CourseOutcome,

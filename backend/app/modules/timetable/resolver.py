@@ -10,7 +10,7 @@ from app.core.timekernel.patterns import TimePatternResolver
 from app.core.timekernel.scopes import ScopeRef
 from app.core.timekernel.terms import TermResolver
 from app.models.period_grid import Period
-from app.models.timetable_version import TimetableEntry, TimetableVersion
+from app.models.timetable_version import TimetableEntry, TimetableEntryOverride, TimetableVersion
 
 
 class TimetableResolver:
@@ -135,6 +135,32 @@ class TimetableResolver:
                         "end_time": str(s.end_time),
                     }
                 )
+
+        # Apply date-specific overrides
+        entry_ids = [e["entry_id"] for e in entries if isinstance(e.get("entry_id"), int)]
+        override_map = {}
+        if entry_ids:
+            o_res = await self.session.execute(
+                select(TimetableEntryOverride).where(
+                    TimetableEntryOverride.entry_id.in_(entry_ids),
+                    TimetableEntryOverride.date == on_date,
+                )
+            )
+            for o in o_res.scalars().all():
+                override_map[o.entry_id] = o
+        for e in entries:
+            o = override_map.get(e["entry_id"])
+            if o:
+                if o.faculty_id:
+                    e["faculty_id"] = o.faculty_id
+                if o.room_id:
+                    e["room_id"] = o.room_id
+                e["override_reason"] = o.reason
+
+        # ETag
+        import hashlib, json
+        etag_payload = json.dumps({"v": tt.get("version_id"), "d": on_date.isoformat(), "n": len(entries)}, sort_keys=True)
+        etag = hashlib.sha256(etag_payload.encode()).hexdigest()[:16]
 
         return {
             "date": on_date.isoformat(),

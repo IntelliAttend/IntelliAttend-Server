@@ -131,3 +131,32 @@ class TimetableEntry(Base):
         Index("ix_timetable_entries_version", "version_id"),
         Index("ix_timetable_entries_version_day", "version_id", "day_of_week"),
     )
+
+
+class TimetableEntryOverride(Base):
+    """Date-specific override for a timetable entry (faculty/room change)."""
+
+    __tablename__ = "timetable_entry_overrides"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    entry_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("timetable_entries.id", ondelete="CASCADE"), nullable=False
+    )
+    date: Mapped[date] = mapped_column(Date, nullable=False)
+    faculty_id: Mapped[str | None] = mapped_column(
+        String(128), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    room_id: Mapped[str | None] = mapped_column(
+        String(50), ForeignKey("rooms.id", ondelete="SET NULL"), nullable=True
+    )
+    reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_by: Mapped[str | None] = mapped_column(
+        String(128), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=lambda: datetime.now(UTC)
+    )
+
+    __table_args__ = (
+        Index("ix_timetable_entry_overrides_entry_date", "entry_id", "date"),
+    )

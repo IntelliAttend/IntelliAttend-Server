@@ -77,5 +77,6 @@ class DayScheduleResolver:
             "entries": tt.get("entries", []),
             "teaching_window_start": effective.teaching_window_start,
             "teaching_window_end": effective.teaching_window_end,
+            "etag": tt.get("etag"),
             "reason": None if effective.is_working_day else "non_working_day",
         }
