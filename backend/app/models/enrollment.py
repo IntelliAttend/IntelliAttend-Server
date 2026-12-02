@@ -3,6 +3,7 @@ from datetime import UTC, datetime
 from sqlalchemy import (
     BigInteger,
     Date,
+    DateTime,
     ForeignKey,
     Index,
     Integer,
@@ -29,8 +30,8 @@ class Enrollment(Base):
     student_id: Mapped[str] = mapped_column(
         String(128), ForeignKey("users.id", ondelete="CASCADE"), nullable=False
     )
-    course_code: Mapped[str] = mapped_column(
-        String(20), ForeignKey("courses.code", ondelete="RESTRICT"), nullable=False
+    course_code: Mapped[str | None] = mapped_column(
+        String(20), ForeignKey("courses.code", ondelete="SET NULL"), nullable=True
     )
     section_id: Mapped[str] = mapped_column(
         String(50), ForeignKey("sections.id", ondelete="RESTRICT"), nullable=False
@@ -41,8 +42,8 @@ class Enrollment(Base):
         String(64), ForeignKey("academic_terms.id", ondelete="SET NULL"), nullable=True
     )
     status: Mapped[str] = mapped_column(String(20), nullable=False, default="active")
-    enrolled_at: Mapped[datetime] = mapped_column(nullable=False, default=lambda: datetime.now(UTC))
-    dropped_at: Mapped[datetime] = mapped_column(nullable=True)
+    enrolled_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=lambda: datetime.now(UTC))
+    dropped_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
     __table_args__ = (
         UniqueConstraint(

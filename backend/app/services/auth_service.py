@@ -270,6 +270,33 @@ class AuthService:
         finally:
             clear_tenant_context()
 
+        # Tenant lifecycle gate: a suspended / exiting / archived institution
+        # must not let its users in, even if their own account is active.
+        if user_data.institution_id:
+            try:
+                from app.core.database import get_session_factory
+                from app.models.institution import Institution
+                from sqlalchemy import select
+
+                factory = get_session_factory()
+                async with factory() as _sess:
+                    _inst = (
+                        await _sess.execute(
+                            select(Institution).where(Institution.id == user_data.institution_id)
+                        )
+                    ).scalar_one_or_none()
+                if _inst is not None and _inst.status not in ("active", "provisioning", "configuring", "validating"):
+                    return {
+                        "auth_status": "suspended",
+                        "name": user_data.name,
+                        "role": user_data.role,
+                        "section_id": section_id,
+                        "user_id": user_data.id,
+                        "error_code": "TENANT_SUSPENDED",
+                    }
+            except Exception:
+                logger.exception("tenant status check failed in check_auth_status")
+
         return {
             "auth_status": user_data.auth_status or "",
             "name": user_data.name,

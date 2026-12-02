@@ -99,7 +99,7 @@ def _fail(exc: Exception) -> HTTPException:
 
 
 @router.get("/api/v1/platform/lifecycle/machine")
-async def machine(ctx: AuthContext = Depends(authorize())):
+async def machine(ctx: AuthContext = Depends(authorize(platform_admin=True))):
     """The state machine as data."""
     service.require_super_admin(ctx)
     from app.services.tenant_lifecycle_service import machine as _machine
@@ -109,7 +109,7 @@ async def machine(ctx: AuthContext = Depends(authorize())):
 
 @router.get("/api/v1/platform/institutions/{institution_id}/lifecycle")
 async def lifecycle(
-    institution_id: str, ctx: AuthContext = Depends(authorize())
+    institution_id: str, ctx: AuthContext = Depends(authorize(platform_admin=True))
 ) -> dict[str, Any]:
     """One tenant's lifecycle: state, legal moves, readiness."""
     service.require_super_admin(ctx)
@@ -125,7 +125,7 @@ async def lifecycle(
 
 @router.get("/api/v1/platform/institutions/{institution_id}/lifecycle/readiness")
 async def readiness(
-    institution_id: str, ctx: AuthContext = Depends(authorize())
+    institution_id: str, ctx: AuthContext = Depends(authorize(platform_admin=True))
 ) -> dict[str, Any]:
     """The readiness gate on its own."""
     service.require_super_admin(ctx)
@@ -142,7 +142,7 @@ async def readiness(
 
 @router.get("/api/v1/platform/institutions/{institution_id}/lifecycle/exit-gate")
 async def exit_gate(
-    institution_id: str, ctx: AuthContext = Depends(authorize())
+    institution_id: str, ctx: AuthContext = Depends(authorize(platform_admin=True))
 ) -> dict[str, Any]:
     """Whether the tenant may be archived yet."""
     service.require_super_admin(ctx)
@@ -160,7 +160,7 @@ async def exit_gate(
 async def set_archetype(
     institution_id: str,
     body: ArchetypeRequest,
-    ctx: AuthContext = Depends(authorize()),
+    ctx: AuthContext = Depends(authorize(platform_admin=True)),
 ) -> dict[str, Any]:
     """Choose the tenant's archetype preset."""
     service.require_super_admin(ctx)
@@ -186,7 +186,7 @@ async def set_archetype(
 async def transition(
     institution_id: str,
     body: TransitionRequest,
-    ctx: AuthContext = Depends(authorize()),
+    ctx: AuthContext = Depends(authorize(platform_admin=True)),
 ) -> dict[str, Any]:
     """Make one legal move.
 
@@ -223,7 +223,7 @@ async def transition(
 @router.post("/api/v1/platform/institutions/{institution_id}/lifecycle/export")
 async def export(
     institution_id: str,
-    ctx: AuthContext = Depends(authorize()),
+    ctx: AuthContext = Depends(authorize(platform_admin=True)),
 ) -> dict[str, Any]:
     """Produce the exit manifest and record that it was produced."""
     service.require_super_admin(ctx)

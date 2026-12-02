@@ -267,6 +267,7 @@ async def _authorize_api_token(
 def authorize(
     permissions: list[Permission] | None = None,
     require_active: bool = True,
+    platform_admin: bool = False,
 ) -> Callable:
     """Unified authorization dependency.
 
@@ -327,8 +328,8 @@ def authorize(
         if decoded.get("platform_admin"):
             from app.core.tenancy.platform_auth import resolve_platform_admin
 
-            platform_admin = await resolve_platform_admin(uid)
-            if platform_admin is None:
+            resolved_platform_admin = await resolve_platform_admin(uid)
+            if resolved_platform_admin is None:
                 raise HTTPException(
                     status_code=status.HTTP_403_FORBIDDEN,
                     detail={"error_code": "PLATFORM_REQUIRED"},
@@ -336,13 +337,13 @@ def authorize(
             from app.core.config import settings
 
             if settings.PLATFORM_REQUIRE_MFA and not bool(
-                getattr(platform_admin, "mfa_enrolled", False)
+                getattr(resolved_platform_admin, "mfa_enrolled", False)
             ):
                 raise HTTPException(
                     status_code=status.HTTP_403_FORBIDDEN,
                     detail={"error_code": "MFA_REQUIRED"},
                 )
-            platform_ctx = await _build_platform_context(platform_admin, decoded)
+            platform_ctx = await _build_platform_context(resolved_platform_admin, decoded)
             request.state.user_id = platform_ctx.user_id
             request.state.user_role = platform_ctx.role
             request.state.user_institution_id = None
@@ -515,6 +516,17 @@ def authorize(
         request.state.user_role = ctx.role
         request.state.user_institution_id = ctx.institution_id
         request.state.user_department_id = ctx.department_id
+
+        # Platform-admin gate at the dependency level (defence in depth).
+        # A school user must never reach a platform route, even if a future
+        # handler forgets to call service.require_super_admin(ctx). When this
+        # dependency is requested with platform_admin=True, any non-platform
+        # identity is refused here, before the handler runs.
+        if platform_admin and (ctx.role != "super_admin" or ctx.institution_id is not None):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail={"error_code": "PLATFORM_REQUIRED"},
+            )
 
         # No RLS context is set here on purpose. The session hook
         # (`app/core/tenant_session.py`) reads the tenant context itself and

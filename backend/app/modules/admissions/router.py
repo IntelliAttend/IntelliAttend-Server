@@ -121,6 +121,7 @@ async def enrol_admission(
             academic_year=body.academic_year,
             semester=body.semester,
             actor_id=ctx.user_id,
+            actor_capabilities=ctx.permissions,
         )
     except AdmissionNotFoundError as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc

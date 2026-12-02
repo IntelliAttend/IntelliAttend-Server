@@ -84,7 +84,7 @@ class Settings(BaseSettings):
 
     # Production must set this to true. Super-admin access is god-mode; a
     # second factor is required before the platform console is available.
-    PLATFORM_REQUIRE_MFA: bool = False
+    PLATFORM_REQUIRE_MFA: bool = True
 
     # Hostnames accepted for slug-based tenant resolution. Empty means the
     # configured TENANT_BASE_DOMAIN only. Registered institution_domains rows

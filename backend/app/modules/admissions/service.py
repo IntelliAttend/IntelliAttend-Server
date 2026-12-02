@@ -427,6 +427,7 @@ class AdmissionService:
         academic_year: str,
         semester: str = "1",
         actor_id: str | None = None,
+        actor_capabilities: list[str] | None = None,
         session: AsyncSession | None = None,
     ) -> dict[str, Any]:
         """Turn an approved admission into a student.
@@ -444,6 +445,7 @@ class AdmissionService:
                 academic_year=academic_year,
                 semester=semester,
                 actor_id=actor_id,
+                actor_capabilities=actor_capabilities,
             )
 
         factory = get_session_factory()
@@ -455,6 +457,7 @@ class AdmissionService:
                 academic_year=academic_year,
                 semester=semester,
                 actor_id=actor_id,
+                actor_capabilities=actor_capabilities,
             )
             await own.commit()
             return result
@@ -468,6 +471,7 @@ class AdmissionService:
         academic_year: str,
         semester: str,
         actor_id: str | None,
+        actor_capabilities: list[str] | None,
     ) -> dict[str, Any]:
         admission = (
             await session.execute(
@@ -568,6 +572,20 @@ class AdmissionService:
         admission.student_id = user_id
         admission.enrolled_at = datetime.now(UTC)
 
+        # Move the workflow to its terminal "student" state. The workflow is
+        # the authority; the mirror (admission.state) follows.
+        try:
+            result = await WorkflowEngine.act(
+                instance_id=admission.workflow_instance_id,
+                action="enrol",
+                actor_id=actor_id,
+                actor_capabilities=actor_capabilities,
+                session=session,
+            )
+            admission.state = result["state"]
+        except Exception as exc:
+            logger.warning("workflow enrol transition failed: %s", exc)
+
         # Seat the student when a section is known.
         if admission.section_id:
             from app.models.department import Section
@@ -586,7 +604,6 @@ class AdmissionService:
 
             enrollment = Enrollment(
                 student_id=user_id,
-                course_code=admission.programme_id or "",
                 section_id=admission.section_id,
                 academic_year=academic_year,
                 semester=semester,

@@ -432,7 +432,7 @@ def gated_capability(capability: str, write_capability: str | None = None):
         if code in denies:
             raise HTTPException(
                 status_code=403,
-                detail={"error_code": "CAPABILITY_DISABLED", "capability": code},
+                detail={"error_code": "CAPABILITY_DISABLED", "message": "This capability is disabled for your role."},
             )
         return ctx
 
