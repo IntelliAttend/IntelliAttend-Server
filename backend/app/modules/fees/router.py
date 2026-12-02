@@ -143,6 +143,7 @@ async def collect(
             received_from=body.received_from,
             received_by=ctx.user_id,
             period_label=body.period_label,
+            academic_year=body.academic_year,
             remarks=body.remarks,
             campus_id=body.campus_id,
         )
@@ -162,6 +163,7 @@ async def adjust(
             kind=body.kind,
             head_id=body.head_id,
             agreement_id=body.agreement_id,
+            academic_year=body.academic_year,
             reason=body.reason,
             created_by=ctx.user_id,
         )
@@ -192,11 +194,12 @@ async def request_refund(
 @router.get("/ledger/{student_id}")
 async def ledger(
     student_id: str,
+    academic_year: str | None = Query(None, description="YYYY-YY; defaults to current"),
     ctx: AuthContext = Depends(authorize(permissions=[Permission.FEE_VIEW])),
 ):
     factory = get_session_factory()
     async with factory() as session:
-        return await FeeService.ledger(session, student_id)
+        return await FeeService.ledger(session, student_id, academic_year=academic_year)
 
 
 @router.get("/dues")

@@ -278,11 +278,23 @@ class FeeReceipt(Base):
     period_label: Mapped[str | None] = mapped_column(
         String(40), nullable=True, index=True, comment="e.g. '2026-27 Term 1'."
     )
+    # C1/C2/C6: a receipt belongs to one academic year and one campus.
+    academic_year: Mapped[str | None] = mapped_column(String(7), nullable=True, index=True)
+    campus_id: Mapped[str | None] = mapped_column(String(50), nullable=True, index=True)
     remarks: Mapped[str | None] = mapped_column(Text, nullable=True)
     cancelled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     cancelled_by: Mapped[str | None] = mapped_column(String(128), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=lambda: datetime.now(UTC)
+    )
+
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["institution_id", "campus_id"],
+            ["campuses.institution_id", "campuses.id"],
+            name="fk_fee_receipts_campus",
+            ondelete="RESTRICT",
+        ),
     )
 
 
@@ -308,6 +320,7 @@ class FeeAdjustment(Base):
     )
     kind: Mapped[str] = mapped_column(String(20), nullable=False, default="credit")
     amount: Mapped[float] = mapped_column(Float, nullable=False, default=0)
+    academic_year: Mapped[str | None] = mapped_column(String(7), nullable=True, index=True)
     reason: Mapped[str | None] = mapped_column(Text, nullable=True)
     approved_by: Mapped[str | None] = mapped_column(String(128), nullable=True)
     approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

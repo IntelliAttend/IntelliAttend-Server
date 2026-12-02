@@ -440,12 +440,14 @@ class FeeService:
         except AcademicYearError as exc:
             raise FeeError(str(exc)) from exc
 
-        # One active agreement per student per academic year.
+        # C1: one ACTIVE agreement per student PER ACADEMIC YEAR. A student
+        # may have Year 1 = 50,000 and Year 2 = 55,000 at the same time.
         existing = (
             await session.execute(
                 scope_select(
                     select(FeeAgreement).where(
                         FeeAgreement.student_id == student_id,
+                        FeeAgreement.academic_year == academic_year,
                         FeeAgreement.status == "active",
                     ),
                     FeeAgreement,
@@ -455,7 +457,7 @@ class FeeService:
         if existing is not None:
             raise FeeStateError(
                 f"Student {student_id!r} already has an active fee agreement "
-                f"({existing.id}); supersede it before applying another."
+                f"for {academic_year} ({existing.id}); supersede it before applying another."
             )
 
         template_lines = list(
@@ -536,6 +538,7 @@ class FeeService:
         received_by: str | None = None,
         period_label: str | None = None,
         remarks: str | None = None,
+        academic_year: str | None = None,
         campus_id: str | None = None,
         session: AsyncSession | None = None,
     ) -> dict[str, Any]:
@@ -558,6 +561,7 @@ class FeeService:
                 received_by=received_by,
                 period_label=period_label,
                 remarks=remarks,
+                academic_year=academic_year,
                 campus_id=campus_id,
             )
         factory = get_session_factory()
@@ -574,6 +578,7 @@ class FeeService:
                 received_by=received_by,
                 period_label=period_label,
                 remarks=remarks,
+                academic_year=academic_year,
                 campus_id=campus_id,
             )
             await own.commit()
@@ -593,25 +598,42 @@ class FeeService:
         received_by: str | None,
         period_label: str | None,
         remarks: str | None,
+        academic_year: str | None,
         campus_id: str | None,
     ) -> dict[str, Any]:
         if amount <= 0:
             raise FeeError("A receipt amount must be positive")
 
         if agreement_id is None:
+            stmt = select(FeeAgreement).where(
+                FeeAgreement.student_id == student_id,
+                FeeAgreement.status == "active",
+            )
+            if academic_year:
+                stmt = stmt.where(FeeAgreement.academic_year == academic_year)
             active = (
-                await session.execute(
-                    scope_select(
-                        select(FeeAgreement).where(
-                            FeeAgreement.student_id == student_id,
-                            FeeAgreement.status == "active",
-                        ),
-                        FeeAgreement,
-                    )
-                )
+                await session.execute(scope_select(stmt, FeeAgreement))
             ).scalars().first()
             if active is not None:
                 agreement_id = active.id
+
+        # C1/C2: a receipt belongs to exactly one academic year. Derive it
+        # from the agreement when the caller did not supply it.
+        if academic_year is None and agreement_id is not None:
+            agreement = await session.get(FeeAgreement, agreement_id)
+            if agreement is not None:
+                academic_year = agreement.academic_year
+        if academic_year is None:
+            from app.core.academic import current_academic_year
+
+            academic_year = await current_academic_year(
+                session, FeeService._tenant_id(session)
+            )
+        from app.core.academic import validate_academic_year
+
+        academic_year = await validate_academic_year(
+            session, FeeService._tenant_id(session), academic_year
+        )
 
         from app.core.scope import numbering_scope
         from app.core.settings import get_setting
@@ -645,6 +667,8 @@ class FeeService:
             received_by=received_by,
             received_at=datetime.now(UTC),
             period_label=period_label,
+            academic_year=academic_year,
+            campus_id=campus_id,
             remarks=remarks,
         )
         stamp_instance(receipt)
@@ -689,6 +713,7 @@ class FeeService:
         kind: str = "credit",
         head_id: str | None = None,
         agreement_id: str | None = None,
+        academic_year: str | None = None,
         reason: str | None = None,
         created_by: str | None = None,
         session: AsyncSession | None = None,
@@ -704,6 +729,7 @@ class FeeService:
                 kind=kind,
                 head_id=head_id,
                 agreement_id=agreement_id,
+                academic_year=academic_year,
                 reason=reason,
                 created_by=created_by,
             )
@@ -716,6 +742,7 @@ class FeeService:
                 kind=kind,
                 head_id=head_id,
                 agreement_id=agreement_id,
+                academic_year=academic_year,
                 reason=reason,
                 created_by=created_by,
             )
@@ -731,13 +758,30 @@ class FeeService:
         kind: str,
         head_id: str | None,
         agreement_id: str | None,
+        academic_year: str | None,
         reason: str | None,
         created_by: str | None,
     ) -> dict[str, Any]:
+        if academic_year is None and agreement_id is not None:
+            agreement = await session.get(FeeAgreement, agreement_id)
+            if agreement is not None:
+                academic_year = agreement.academic_year
+        if academic_year is None:
+            from app.core.academic import current_academic_year
+
+            academic_year = await current_academic_year(
+                session, FeeService._tenant_id(session)
+            )
+        from app.core.academic import validate_academic_year
+
+        academic_year = await validate_academic_year(
+            session, FeeService._tenant_id(session), academic_year
+        )
         adjustment = FeeAdjustment(
             student_id=student_id,
             agreement_id=agreement_id,
             head_id=head_id,
+            academic_year=academic_year,
             kind=kind,
             amount=_round(amount),
             reason=reason,
@@ -858,17 +902,36 @@ class FeeService:
     # the ledger
     # ------------------------------------------------------------------
     @staticmethod
-    async def ledger(session: AsyncSession, student_id: str) -> dict[str, Any]:
-        """What the student owes, always recomputed.
+    def _tenant_id(session: AsyncSession) -> str:
+        """The tenant of the current request; never a guessed default."""
+        from app.core.tenancy.context import get_required_tenant
 
-        agreed - paid - adjusted = due
+        ctx = get_required_tenant()
+        return ctx.tenant_id
+
+    @staticmethod
+    async def ledger(
+        session: AsyncSession, student_id: str, *, academic_year: str | None = None
+    ) -> dict[str, Any]:
+        """What the student owes THIS YEAR, always recomputed.
+
+        agreed - paid - adjusted = due. A year must be supplied when the
+        student has agreements in more than one year; otherwise the sums
+        would silently combine sessions. When omitted, the current academic
+        year is resolved from the tenant's own fiscal setting.
         """
+        if academic_year is None:
+            from app.core.academic import current_academic_year
+
+            academic_year = await current_academic_year(session, FeeService._tenant_id(session))
+
         agreements = list(
             (
                 await session.execute(
                     scope_select(
                         select(FeeAgreement).where(
                             FeeAgreement.student_id == student_id,
+                            FeeAgreement.academic_year == academic_year,
                             FeeAgreement.status == "active",
                         ),
                         FeeAgreement,
@@ -906,6 +969,7 @@ class FeeService:
                         select(FeeReceipt)
                         .where(
                             FeeReceipt.student_id == student_id,
+                            FeeReceipt.academic_year == academic_year,
                             FeeReceipt.cancelled_at.is_(None),
                         )
                         .order_by(FeeReceipt.received_at, FeeReceipt.id),
@@ -921,7 +985,10 @@ class FeeService:
             (
                 await session.execute(
                     scope_select(
-                        select(FeeAdjustment).where(FeeAdjustment.student_id == student_id),
+                        select(FeeAdjustment).where(
+                            FeeAdjustment.student_id == student_id,
+                            FeeAdjustment.academic_year == academic_year,
+                        ),
                         FeeAdjustment,
                     )
                 )

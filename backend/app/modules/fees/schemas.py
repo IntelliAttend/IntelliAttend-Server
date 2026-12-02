@@ -47,6 +47,8 @@ class FeeCollectRequest(BaseModel):
     reference: str | None = Field(None, max_length=80)
     received_from: str | None = Field(None, max_length=150)
     period_label: str | None = Field(None, max_length=40)
+    academic_year: str | None = Field(None, max_length=7, description="YYYY-YY")
+    campus_id: str | None = Field(None, max_length=50)
     remarks: str | None = None
 
 
@@ -56,6 +58,7 @@ class FeeAdjustRequest(BaseModel):
     kind: str = Field("credit", description="credit | debit")
     head_id: str | None = Field(None, max_length=40)
     agreement_id: str | None = Field(None, max_length=40)
+    academic_year: str | None = Field(None, max_length=7, description="YYYY-YY")
     reason: str | None = None
 
 

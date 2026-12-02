@@ -90,6 +90,47 @@ async def test_the_catalogue_lists_firms_with_their_heads(session):
 
 
 @pytest.mark.asyncio
+async def test_fees_can_increase_in_the_next_academic_year(session):
+    """C1/C2: a student has one ACTIVE agreement per year, and the ledger
+    answers for one year at a time. Year 2 may cost more than Year 1."""
+    from app.models.academic_term import AcademicTerm
+
+    await _catalogue(session)
+    session.add(
+        AcademicTerm(
+            id="term-2027-28", institution_id=TENANT_ID, code="2027-28-I",
+            name="2027-28 I-Sem", academic_year="2027-28", semester="I-Sem",
+            term_scheme="semester", term_no=1, source="confirmed",
+        )
+    )
+    await session.flush()
+    await FeeService.create_structure(
+        code="2027-28-standard", name="Standard 2027-28",
+        lines=[{"head_code": "term1", "amount": 30000.0},
+               {"head_code": "term2", "amount": 30000.0}],
+        academic_year="2027-28", session=session,
+    )
+
+    y1 = await FeeService.apply_structure(
+        student_id="26-001@tenant_a", structure_code="2026-27-standard",
+        academic_year="2026-27", session=session,
+    )
+    y2 = await FeeService.apply_structure(
+        student_id="26-001@tenant_a", structure_code="2027-28-standard",
+        academic_year="2027-28", session=session,
+    )
+    assert y1["agreed_total"] == 50000.0
+    assert y2["agreed_total"] == 60000.0
+
+    l1 = await FeeService.ledger(session, "26-001@tenant_a", academic_year="2026-27")
+    l2 = await FeeService.ledger(session, "26-001@tenant_a", academic_year="2027-28")
+    assert l1["totals"]["agreed"] == 50000.0
+    assert l2["totals"]["agreed"] == 60000.0
+    assert l1["totals"]["due"] == 50000.0
+    assert l2["totals"]["due"] == 60000.0
+
+
+@pytest.mark.asyncio
 async def test_duplicate_firm_and_structure_codes_are_refused(session):
     await _catalogue(session)
     with pytest.raises(FeeStateError):
