@@ -1780,6 +1780,50 @@ async def set_domain(
 
 
 @platform_level
+async def verify_domain(
+    session: Any,
+    *,
+    institution_id: str,
+    domain: str,
+    actor_id: str,
+    actor_email: str | None,
+) -> dict[str, Any]:
+    import dns.resolver
+
+    row = (
+        await session.execute(
+            select(InstitutionDomain).where(
+                InstitutionDomain.institution_id == institution_id,
+                InstitutionDomain.domain == domain.lower(),
+            )
+        )
+    ).scalar_one_or_none()
+    if row is None:
+        raise HTTPException(status_code=404, detail="DOMAIN_NOT_FOUND")
+
+    # Verification TXT record: _intelliattend-verification.<domain> TXT <institution_id>
+    txt_name = f"_intelliattend-verification.{domain.lower()}"
+    try:
+        answers = dns.resolver.resolve(txt_name, "TXT", lifetime=5)
+        verified = any(
+            institution_id in str(rdata) for rdata in answers
+        )
+    except Exception:
+        verified = False
+
+    if verified:
+        row.verified_at = datetime.now(UTC)
+        row.tls_status = "issued"
+        await record_audit(
+            session, actor_id=actor_id, actor_email=actor_email,
+            institution_id=institution_id, action="DOMAIN_VERIFIED",
+            detail={"domain": domain},
+        )
+        await session.commit()
+    return {"domain": domain, "verified": verified, "tls_status": row.tls_status}
+
+
+@platform_level
 async def fleet(session: Any) -> list[dict[str, Any]]:
     """Board fleet with last heartbeat and an explicit online calculation."""
     boards = (await session.execute(select(BoardProfile).order_by(BoardProfile.device_name))).scalars().all()

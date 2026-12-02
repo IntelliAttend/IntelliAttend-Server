@@ -780,6 +780,18 @@ async def set_domain(institution_id: str, body: SetDomainRequest, ctx: AuthConte
         )
 
 
+@router.post("/api/v1/platform/institutions/{institution_id}/domains/{domain}/verify")
+async def verify_domain(institution_id: str, domain: str, ctx: AuthContext = Depends(authorize())):
+    service.require_super_admin(ctx)
+    actor_id, actor_email = _actor(ctx)
+    factory = get_session_factory()
+    async with factory() as session:
+        return await service.verify_domain(
+            session, institution_id=institution_id, domain=domain,
+            actor_id=actor_id, actor_email=actor_email,
+        )
+
+
 @router.post("/api/v1/platform/institutions/{institution_id}/functions")
 async def set_function(institution_id: str, body: SetFunctionRequest, ctx: AuthContext = Depends(authorize())):
     service.require_super_admin(ctx)
