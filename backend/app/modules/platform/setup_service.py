@@ -412,6 +412,24 @@ async def publish(
             if not (await session.get(Section, sid)):
                 session.add(Section(id=sid, institution_id=institution_id, program_id=prog_id, name=f"DEFAULT_{letter}", academic_year="2026-27", semester="I-Sem", term_id=term_id))
 
+        # 5d. Auto-create admin user (idempotent).
+        from app.models.user import User
+        admin_email = (config.get("identity") or {}).get("contact_email") or f"admin@{inst.slug}.intelliattend.com"
+        existing_admin = (await session.execute(
+            select(User).where(User.institution_id == institution_id, User.role == "admin").limit(1)
+        )).scalar_one_or_none()
+        if existing_admin is None:
+            session.add(User(
+                id=admin_email,
+                institution_id=institution_id,
+                email=admin_email,
+                role="admin",
+                name="Institution Admin",
+                is_active=True,
+                auth_status="active",
+                department_id="dept_default",
+            ))
+
     # 6. Readiness and activation for a brand-new tenant.
     readiness = None
     if draft.mode == "new" and inst.status in {"provisioning", "configuring", "validating"}:
