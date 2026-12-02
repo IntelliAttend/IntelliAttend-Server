@@ -132,6 +132,7 @@ class TimetableVersionService:
                         "entry_kind": e.entry_kind,
                         "course_code": e.course_code,
                         "exam_series_id": e.exam_series_id,
+                        "syllabus_unit_id": e.syllabus_unit_id,
                         "faculty_id": e.faculty_id,
                         "room_id": e.room_id,
                         "slot_type": e.slot_type,
@@ -151,6 +152,7 @@ class TimetableVersionService:
         entry_kind: str = "class",
         course_code: str | None = None,
         exam_series_id: int | None = None,
+        syllabus_unit_id: int | None = None,
         faculty_id: str | None = None,
         room_id: str | None = None,
         slot_type: str = "regular",
@@ -181,6 +183,7 @@ class TimetableVersionService:
                 entry.entry_kind = entry_kind
                 entry.course_code = course_code
                 entry.exam_series_id = exam_series_id
+                entry.syllabus_unit_id = syllabus_unit_id
                 entry.faculty_id = faculty_id
                 entry.room_id = room_id
                 entry.slot_type = slot_type
@@ -197,6 +200,7 @@ class TimetableVersionService:
                         entry_kind=entry_kind,
                         course_code=course_code,
                         exam_series_id=exam_series_id,
+                        syllabus_unit_id=syllabus_unit_id,
                         faculty_id=faculty_id,
                         room_id=room_id,
                         slot_type=slot_type,

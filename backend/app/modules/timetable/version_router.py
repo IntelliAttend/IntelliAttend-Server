@@ -69,6 +69,7 @@ async def upsert_entry(version_id: str, body: dict, ctx: AuthContext = Depends(a
         entry_kind=body.get("entry_kind", "class"),
         course_code=body.get("course_code"),
         exam_series_id=body.get("exam_series_id"),
+        syllabus_unit_id=body.get("syllabus_unit_id"),
         faculty_id=body.get("faculty_id"),
         room_id=body.get("room_id"),
         slot_type=body.get("slot_type", "regular"),

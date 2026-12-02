@@ -95,6 +95,9 @@ class TimetableEntry(Base):
     course_code: Mapped[str | None] = mapped_column(
         String(20), ForeignKey("courses.code", ondelete="RESTRICT"), nullable=True
     )
+    syllabus_unit_id: Mapped[int | None] = mapped_column(
+        Integer, ForeignKey("syllabus_units.id", ondelete="SET NULL"), nullable=True
+    )
     exam_series_id: Mapped[int | None] = mapped_column(
         Integer, ForeignKey("exam_series.id", ondelete="SET NULL"), nullable=True
     )

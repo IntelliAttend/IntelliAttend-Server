@@ -58,6 +58,7 @@ def upgrade() -> None:
         sa.Column("period_number", sa.Integer(), nullable=True),
         sa.Column("entry_kind", sa.String(20), nullable=False, server_default="class"),
         sa.Column("course_code", sa.String(20), sa.ForeignKey("courses.code", ondelete="RESTRICT"), nullable=True),
+        sa.Column("syllabus_unit_id", sa.Integer(), sa.ForeignKey("syllabus_units.id", ondelete="SET NULL"), nullable=True),
         sa.Column("exam_series_id", sa.Integer(), sa.ForeignKey("exam_series.id", ondelete="SET NULL"), nullable=True),
         sa.Column("faculty_id", sa.String(128), sa.ForeignKey("users.id", ondelete="SET NULL"), nullable=True),
         sa.Column("room_id", sa.String(50), sa.ForeignKey("rooms.id", ondelete="SET NULL"), nullable=True),
