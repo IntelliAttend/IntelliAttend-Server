@@ -28,7 +28,7 @@ The agreement is a snapshot on purpose. If a school changes a fee structure
 mid-term, the students already admitted keep the amounts they were shown.
 """
 
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from typing import Any
 from uuid import uuid4
 
@@ -139,6 +139,12 @@ class FeeStructure(Base):
     academic_year: Mapped[str | None] = mapped_column(
         String(7), nullable=True, index=True, comment="e.g. 2026-27"
     )
+    # C4: a revision closes the old version and opens a new one. Agreements
+    # keep their snapshot, so historical amounts never change.
+    version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    effective_from: Mapped[date | None] = mapped_column(Date, nullable=True)
+    effective_to: Mapped[date | None] = mapped_column(Date, nullable=True)
+    superseded_by_id: Mapped[str | None] = mapped_column(String(40), nullable=True)
     is_active: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=True, server_default=text("true")
     )

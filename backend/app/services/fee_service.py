@@ -20,7 +20,7 @@ and the refund path that runs alongside it.
 from __future__ import annotations
 
 import logging
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from typing import Any
 
 from sqlalchemy import func, select
@@ -269,6 +269,89 @@ class FeeService:
     # ------------------------------------------------------------------
     # structures
     # ------------------------------------------------------------------
+    @staticmethod
+    async def revise_structure(
+        *,
+        structure_id: str,
+        lines: list[dict[str, Any]],
+        name: str | None = None,
+        effective_from: date | None = None,
+        session: AsyncSession | None = None,
+    ) -> dict[str, Any]:
+        """Close the old structure and open a new version (C4).
+
+        Students who already agreed keep their old snapshot. The new version
+        is used only by future agreements.
+        """
+        if session is not None:
+            return await FeeService._revise_in(
+                session, structure_id=structure_id, lines=lines,
+                name=name, effective_from=effective_from,
+            )
+        factory = get_session_factory()
+        async with factory() as own:
+            out = await FeeService._revise_in(
+                own, structure_id=structure_id, lines=lines,
+                name=name, effective_from=effective_from,
+            )
+            await own.commit()
+            return out
+
+    @staticmethod
+    async def _revise_in(
+        session: AsyncSession,
+        *,
+        structure_id: str,
+        lines: list[dict[str, Any]],
+        name: str | None,
+        effective_from: date | None,
+    ) -> dict[str, Any]:
+        old = (
+            await session.execute(
+                scope_select(select(FeeStructure).where(FeeStructure.id == structure_id), FeeStructure)
+            )
+        ).scalar_one_or_none()
+        if old is None:
+            raise FeeNotFoundError(f"No fee structure {structure_id!r}")
+        if not lines:
+            raise FeeError("A fee structure needs at least one line")
+
+        new = FeeStructure(
+            code=old.code,
+            name=name or old.name,
+            programme_id=old.programme_id,
+            campus_id=old.campus_id,
+            academic_year=old.academic_year,
+            version=old.version + 1,
+            effective_from=effective_from,
+            is_active=True,
+        )
+        stamp_instance(new)
+        session.add(new)
+        await session.flush()
+
+        for spec in lines:
+            head_code = str(spec.get("head_code") or spec.get("head_id"))
+            head = (
+                await session.execute(
+                    scope_select(select(FeeHead).where(FeeHead.code == head_code), FeeHead)
+                )
+            ).scalar_one_or_none()
+            if head is None:
+                raise FeeNotFoundError(f"No fee head {head_code!r}")
+            session.add(FeeStructureLine(structure_id=new.id, head_id=head.id, amount=float(spec.get("amount") or 0)))
+        await session.flush()
+
+        old.is_active = False
+        old.effective_to = effective_from or date.today()
+        old.superseded_by_id = new.id
+        await session.flush()
+        logger.info("fee structure revised: %s v%s -> v%s", old.code, old.version, new.version)
+        return {
+            "id": new.id, "code": new.code, "version": new.version,
+            "supersedes": old.id, "total": sum(float(s.get("amount") or 0) for s in lines),
+        }
+
     @staticmethod
     async def create_structure(
         *,

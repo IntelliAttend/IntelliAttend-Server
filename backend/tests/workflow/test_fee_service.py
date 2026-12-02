@@ -90,6 +90,26 @@ async def test_the_catalogue_lists_firms_with_their_heads(session):
 
 
 @pytest.mark.asyncio
+async def test_revising_a_structure_keeps_existing_agreements_unchanged(session):
+    """C4: a fee revision opens a new version; old snapshots never change."""
+    structure = await _catalogue(session)
+    agreed = await FeeService.apply_structure(
+        student_id="26-001@tenant_a", structure_code=structure["code"],
+        academic_year="2026-27", session=session,
+    )
+    revised = await FeeService.revise_structure(
+        structure_id=structure["id"],
+        lines=[{"head_code": "term1", "amount": 30000.0},
+               {"head_code": "term2", "amount": 30000.0}],
+        session=session,
+    )
+    assert revised["version"] == 2
+    assert revised["supersedes"] == structure["id"]
+    ledger = await FeeService.ledger(session, "26-001@tenant_a", academic_year="2026-27")
+    assert ledger["totals"]["agreed"] == agreed["agreed_total"] == 50000.0
+
+
+@pytest.mark.asyncio
 async def test_fees_can_increase_in_the_next_academic_year(session):
     """C1/C2: a student has one ACTIVE agreement per year, and the ledger
     answers for one year at a time. Year 2 may cost more than Year 1."""

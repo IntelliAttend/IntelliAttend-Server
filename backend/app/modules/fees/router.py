@@ -29,6 +29,7 @@ from app.modules.fees.schemas import (
     FeeHeadCreate,
     FeeRefundRequest,
     FeeStructureCreate,
+    FeeStructureReviseRequest,
 )
 from app.services.fee_service import FeeError, FeeNotFoundError, FeeService, FeeStateError
 
@@ -105,6 +106,24 @@ async def create_structure(
             programme_id=body.programme_id,
             campus_id=body.campus_id,
             academic_year=body.academic_year,
+        )
+    except FeeError as exc:
+        raise _fail(exc) from exc
+
+
+@router.post("/structures/{structure_id}/revise")
+async def revise_structure(
+    structure_id: str,
+    body: FeeStructureReviseRequest,
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.FEE_MANAGE])),
+):
+    """Close the current version and open a new one (C4)."""
+    try:
+        return await FeeService.revise_structure(
+            structure_id=structure_id,
+            lines=[ln.model_dump() for ln in body.lines],
+            name=body.name,
+            effective_from=body.effective_from,
         )
     except FeeError as exc:
         raise _fail(exc) from exc

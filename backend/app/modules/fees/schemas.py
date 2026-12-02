@@ -1,5 +1,7 @@
 """Fees API schemas."""
 
+from datetime import date
+
 from pydantic import BaseModel, Field
 
 
@@ -29,6 +31,12 @@ class FeeStructureCreate(BaseModel):
     programme_id: str | None = Field(None, max_length=20)
     campus_id: str | None = Field(None, max_length=20)
     academic_year: str | None = Field(None, max_length=9)
+
+
+class FeeStructureReviseRequest(BaseModel):
+    lines: list[FeeStructureLine] = Field(..., min_length=1)
+    name: str | None = Field(None, max_length=120)
+    effective_from: date | None = None
 
 
 class FeeApplyRequest(BaseModel):
