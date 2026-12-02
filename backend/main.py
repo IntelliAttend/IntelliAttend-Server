@@ -634,6 +634,7 @@ from app.modules.students.router import router as v2_students_router
 from app.modules.subjects.router import router as v2_subjects_router
 from app.modules.syllabus.router import router as v2_syllabus_router
 from app.modules.timetable.router import router as v2_timetable_router
+from app.modules.period_grid.router import router as v2_period_grids_router
 from app.modules.timetable.version_router import router as v2_timetable_versions_router
 from app.modules.timetable.me_router import router as me_timetable_router
 from app.modules.user_notifications.router import router as v2_user_notifications_router
@@ -1081,6 +1082,12 @@ app.include_router(
     v2_timetable_router,
     prefix="/api",
     tags=["V2 Admin: Timetable"],
+    dependencies=[*_G_ADMIN, *_G_TIMETABLE_CAPABILITY],
+)
+app.include_router(
+    v2_period_grids_router,
+    prefix="/api",
+    tags=["V2 Admin: Period Grids"],
     dependencies=[*_G_ADMIN, *_G_TIMETABLE_CAPABILITY],
 )
 app.include_router(
