@@ -10,6 +10,96 @@ It tracks the metadata gaps found in the 2026-11-08 audit of the production-copy
 
 ---
 
+## P0 — Core Foundation: Academic / Admission / Fee (added 2026-12-02)
+
+**The only three areas in scope until they are production-ready.** Everything else waits.
+We fix roots, not symptoms. For every item the order is:
+**model + migration → service → API → UI → test**. An item is not done until all five pass.
+
+GitHub check 2026-12-02: no open feature issues in `IntelliAttend-Server` (only Dependabot
+PRs), so direction comes from the code audit recorded here, not from stale docs.
+
+### A — Academic core (the base for school AND college)
+
+- [ ] **A1 — One answer for the fiscal year.** `core/settings.py` registry defaults
+  `fiscal_year_start_month=4`, `models/institution.py` defaults `7`. Two sources of truth.
+  Fix: the institution row is authoritative; settings reads from it.
+  Done when: changing the institution's start month changes numbering and fee year everywhere.
+- [ ] **A2 — Section is a stable cohort, not a one-year record.** `models/department.py`
+  Section still has free-text `academic_year` + `semester` while docs say the term lives on
+  the offering/timetable version. Fix: use `batch_id` + `term_id` links; remove the
+  free-text where it does not belong. Done when: a section moves to a new year without
+  rewriting its identity.
+- [ ] **A3 — Remove the dead `is_current` flag.** `academic_terms.is_current` was set once
+  by migration 0048 and never refreshed; `core/timekernel/terms.py` deliberately ignores it.
+  Fix: delete it or maintain it. No dead state. Done when: current term comes only from
+  `starts_on`/`ends_on`.
+- [ ] **A4 — Normalize `academic_year` columns.** Several are `String(9)` but the real value
+  is 7 chars (`2026-27`). Fix: model, migration, and validation agree on one shape.
+- [ ] **A5 — Never accept a made-up academic year.** Admission and fee take `academic_year`
+  as a free string with no check. Fix: validate against `academic_terms` for the institution;
+  fail closed. Done when: an unknown year returns a clear error, not silent bad data.
+- [ ] **A6 — Term management is missing completely.** No service, no route; terms were seeded
+  once by a migration with `source='convention'`. Fix: service + API + UI to create a term
+  and confirm real dates (`source='confirmed'`). Done when: a school sets its own terms in product.
+- [ ] **A7 — Make admission batches real.** `models/admission_batch.py` exists (migration
+  0090) but has no service, no route, no seed. Fix: service + API + seed; link sections to
+  batches. Done when: a batch can be created, listed, and chosen at admission.
+- [ ] **A8 — Decide on the offering/elective engine.** `course_offerings`, `student_groups`,
+  `enrollment_policy` are documented but absent in code. **Decision required from product.**
+  Recommendation: defer (K‑12 does not need electives yet). Write the decision down; never
+  leave half-built tables.
+
+### B — Admission (must be correct before fee)
+
+- [ ] **B1 — Put year and batch on the admission.** `Admission` has only `batch_year: int`;
+  `AdmissionCreate` has no academic year. Add `academic_year` + `batch_id` to model and schema.
+  Done when: an enquiry already knows its year and intake cohort.
+- [ ] **B2 — Stop taking the year from the caller at enrolment.** `AdmissionService._enrol_in`
+  accepts `academic_year` as a free string from the API caller. Resolve it from the admission
+  record / term resolver. Done when: enrolment uses the institution's real current term.
+- [ ] **B3 — Validate the section belongs to that year.** Nothing checks that the chosen
+  section is in the same academic year as the enrolment. Reject mismatch before creating the
+  student and enrolment.
+- [ ] **B4 — Make `fee_agreed` honest.** The workflow state says fee agreed, but the
+  `FeeAgreement` row is created later at enrolment by the `admission.committed` subscriber.
+  Either create the agreement at that step or rename the state. Done when: state matches reality.
+- [ ] **B5 — Choose the batch at enquiry.** Batch is never linked at admission, so the intake
+  cohort is lost. Add batch selection to `AdmissionCreate`, store it, use it at enrolment.
+
+### C — Fee (after admission)
+
+- [ ] **C1 — One active agreement per student PER YEAR (critical).** `FeeService.apply_structure`
+  comment says "per academic year" but the query has no `academic_year` filter, so a student
+  can never get a Year 2 fee. Fix: filter by year; supersede within a year.
+  Done when: Year 1 = ₹50,000 and Year 2 = ₹55,000 both exist and are correct.
+  **NOTE: C1 and C2 are one atomic fix — they are the same bug from two sides.**
+- [ ] **C2 — Make the ledger year-aware.** `FeeService.ledger()` sums ALL active agreements
+  across ALL years with no year parameter. After C1 this would wrongly add Year 1 + Year 2.
+  Fix: year-scoped ledger (default: current term). Done when: "what does this student owe
+  THIS year?" has one correct answer.
+- [ ] **C3 — Add uniqueness constraints.** No unique on `fee_structures`
+  `(institution, code, academic_year, programme)` or on active `fee_agreements`
+  `(student, academic_year)`. The database must refuse duplicates.
+- [ ] **C4 — Allow editing a fee structure.** Only create exists; a school cannot revise a
+  fee. Add PATCH with effective-date rules; old agreements keep their snapshot.
+- [ ] **C5 — Decide on instalments.** `fee_heads.recurrence` (`once`/`term`/`month`/`year`)
+  is stored but never used. No instalments or due dates. Decision required: build now or
+  declare flat annual only. No dead field.
+- [ ] **C6 — Store `campus_id` on `FeeReceipt`.** It is used for numbering but never saved,
+  so campus-wise fee collection cannot be reported.
+- [ ] **C7 — Year rollover as a flow.** Every student is re-applied by hand. Add a
+  "roll fees to next year" workflow + event reusing the same apply path, audited.
+- [ ] **C8 — Link fee year to `academic_terms`.** Fee `academic_year` is a free string like
+  the rest; validate it via A5. Done when: a fee cannot attach to a non-existent year.
+
+### Work order
+
+1. A1–A5 (academic year trustworthy) → 2. A6–A8 (terms/batches + A8 decision)
+→ 3. B1–B5 (admission) → 4. C1+C2 together (atomic) → 5. C3–C8 (constraints, editing, decisions).
+
+---
+
 ## Done on this branch
 
 - [x] Tenant boundary contract: isolation model, enforcement, failure semantics (`7e6b41ca`)
