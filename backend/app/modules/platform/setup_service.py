@@ -344,6 +344,25 @@ async def publish(
             except ValueError as exc:
                 raise HTTPException(status_code=400, detail={"error_code": "UNKNOWN_PRESET", "message": str(exc)}) from exc
 
+        # 5b. Academic structure seed (idempotent).
+        from app.models.department import Department, Program, Section
+        from app.models.academic_term import AcademicTerm
+        from datetime import date
+
+        dept_id = "dept_default"
+        if not (await session.get(Department, dept_id)):
+            session.add(Department(id=dept_id, institution_id=institution_id, name="Default Department", code="DEF"))
+        prog_id = "prog_default"
+        if not (await session.get(Program, prog_id)):
+            session.add(Program(id=prog_id, institution_id=institution_id, department_id=dept_id, name="Default Program", code="DEF", duration_years=4))
+        term_id = f"term_{institution_id}_2026-27_i-sem"
+        if not (await session.get(AcademicTerm, term_id)):
+            session.add(AcademicTerm(id=term_id, institution_id=institution_id, code="2026-27-I-Sem", name="I-Sem", academic_year="2026-27", semester="I-Sem", starts_on=date(2026,7,1), ends_on=date(2026,12,31), source="convention", is_current=True))
+        for letter in ["A","B","C","D","E"]:
+            sid = f"{institution_id.upper()}-DEFAULT-{letter}_2029"
+            if not (await session.get(Section, sid)):
+                session.add(Section(id=sid, institution_id=institution_id, program_id=prog_id, name=f"DEFAULT_{letter}", academic_year="2026-27", semester="I-Sem", term_id=term_id))
+
     # 6. Readiness and activation for a brand-new tenant.
     readiness = None
     if draft.mode == "new" and inst.status in {"provisioning", "configuring", "validating"}:
