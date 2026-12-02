@@ -375,8 +375,26 @@ async def publish(
                     status="published",
                 ))
 
+        # 5c. Default courses + rooms seed (idempotent).
+
+        default_courses = [
+            ("GEN101", "General Studies", 3, "theory"),
+            ("MATH101", "Mathematics", 4, "theory"),
+            ("ENG101", "English", 3, "theory"),
+        ]
+        existing_course = (await session.execute(select(Course).where(Course.institution_id == institution_id).limit(1))).scalar_one_or_none()
+        if existing_course is None:
+            for code, name, credits, ctype in default_courses:
+                session.add(Course(code=code, institution_id=institution_id, name=name, department_id="dept_default", credits=credits, short_name=code[:4], type=ctype))
+
+        
+        existing_room = (await session.execute(select(Room).where(Room.institution_id == institution_id).limit(1))).scalar_one_or_none()
+        if existing_room is None:
+            for i in range(1, 4):
+                session.add(Room(id=f"room_{i:03d}", institution_id=institution_id, room_number=f"R{i:03d}", capacity=60, status="active", room_type="class", geofence_radius=50))
+
         # 5b. Academic structure seed (idempotent).
-        from app.models.department import Department, Program, Section
+        from app.models.department import Course, Department, Program, Room, Section
         from app.models.academic_term import AcademicTerm
         from datetime import date
 
