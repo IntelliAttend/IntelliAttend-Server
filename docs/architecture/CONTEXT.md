@@ -124,6 +124,27 @@ payload carries `tenant_id`, `term_id` and `timetable_version` so stale data can
 | **Module** | A purchasable product surface (`attendance_core`, `smartboard`, `transport`) |
 | **Capability** | A fine-grained permission exposed in context (`attendance.mark`) |
 
+### 4.1 Strict vocabulary (approved 2026-12-02)
+
+One word per concept. Never use a word from SKOOL4U's vocabulary for one of
+ours. The tenant remains **Institution** — this name is settled and must not
+be renamed.
+
+| Term | Means | Never |
+|---|---|---|
+| **Institution** | The tenant/customer: the legal school or college. `institutions.id`, `institution_id` everywhere, RLS discriminator. | Call it organization, org, or tenant_id in code |
+| **Campus** | A physical site owned by an institution. A real `campuses` row; every `campus_id` is a FK. | Store it as a bare string |
+| **Department** | An academic unit within an institution (CSE, Commerce). | Model it twice as a generic tree node |
+| **Program** | A degree or grade (B.Tech CSE, Class 8). | Encode it in a role title string |
+| **Batch** | An intake cohort (`admission_batches`). | Assume the year in a roll number decides the semester |
+| **Section** | A stable division within a batch (A/B/C). | Treat it as a one-year record (`academic_year` on a section is legacy) |
+| **ScopeNode** | An internal authority binding point linking to a real campus/department/program/section via typed FK. Never a school-facing entity. | Call it OrgUnit, or give it an untyped `resource_type`/`resource_id` pair |
+| **Organization / Org** | Only when describing SKOOL4U artifacts (`OrgId`, `orgnization_IPAddress`). | Use it in our tables, classes, columns or docs for our own concepts |
+
+The authority tree was renamed `OrgUnit` → `ScopeNode` and `OrgAssignment` →
+`ScopeAssignment` (migration `0094_scope_nodes`) precisely because "Org" meant
+tenant on their side and node on ours. Do not reintroduce it.
+
 ---
 
 ## 5. Contracts

@@ -476,7 +476,7 @@ def gated_scoped_capability(capability: str):
                 detail={
                     "error_code": "SCOPED_CAPABILITY_DENIED",
                     "capability": capability,
-                    "org_unit_id": unit_id,
+                    "scope_node_id": unit_id,
                 },
             )
         return ctx

@@ -5,7 +5,7 @@ member's effective access is the union of their policies. We map that onto:
 
     institution_roles + institution_role_permissions  → permission group
     user_roles(scope_type, scope_id)                  → scoped policy
-    org_units / role_bundles                          → resource scope
+    scope_nodes / role_bundles                          → resource scope
 
 Only the platform operator can define or assign these. Every change is audited
 in platform_audit_events. Custom roles can opt out of the static permission

@@ -6,15 +6,15 @@ from app.core.database import get_session_factory
 from app.modules.platform import service
 from app.modules.platform.lifecycle import router as lifecycle_router
 from app.modules.platform.schemas import (
-    ApplyOrgPresetRequest,
-    AssignOrgBundleRequest,
+    ApplyScopePresetRequest,
+    AssignScopeBundleRequest,
     AssignRoleRequest,
     CloseSupportRequest,
     CreateInstitutionRequest,
     CreateTokenRequest,
     GroupMemberRequest,
     GroupRoleRequest,
-    LinkOrgUnitResourceRequest,
+    LinkScopeNodeResourceRequest,
     OpenSupportRequest,
     OperatorActionRequest,
     PreviewSetupRequest,
@@ -316,9 +316,9 @@ async def set_template(institution_id: str, body: SetCapabilityTemplateRequest, 
 
 
 @router.get("/api/v1/platform/org-presets")
-async def org_presets(ctx: AuthContext = Depends(authorize())):
+async def scope_presets(ctx: AuthContext = Depends(authorize())):
     service.require_super_admin(ctx)
-    from app.services.org_preset_service import list_presets
+    from app.services.scope_preset_service import list_presets
 
     return {"presets": list_presets()}
 
@@ -332,12 +332,12 @@ async def get_org_structure(institution_id: str, ctx: AuthContext = Depends(auth
 
 
 @router.post("/api/v1/platform/institutions/{institution_id}/org-structure/preset")
-async def apply_org_preset(institution_id: str, body: ApplyOrgPresetRequest, ctx: AuthContext = Depends(authorize())):
+async def apply_scope_preset(institution_id: str, body: ApplyScopePresetRequest, ctx: AuthContext = Depends(authorize())):
     service.require_super_admin(ctx)
     actor_id, actor_email = _actor(ctx)
     factory = get_session_factory()
     async with factory() as session:
-        return await service.apply_org_preset(
+        return await service.apply_scope_preset(
             session, institution_id=institution_id, preset=body.preset,
             root_admin_user_id=body.root_admin_user_id,
             actor_id=actor_id, actor_email=actor_email,
@@ -345,14 +345,14 @@ async def apply_org_preset(institution_id: str, body: ApplyOrgPresetRequest, ctx
 
 
 @router.post("/api/v1/platform/institutions/{institution_id}/org-structure/assignments")
-async def assign_org_bundle(institution_id: str, body: AssignOrgBundleRequest, ctx: AuthContext = Depends(authorize())):
+async def assign_org_bundle(institution_id: str, body: AssignScopeBundleRequest, ctx: AuthContext = Depends(authorize())):
     service.require_super_admin(ctx)
     actor_id, actor_email = _actor(ctx)
     factory = get_session_factory()
     async with factory() as session:
         return await service.assign_org_bundle(
             session, institution_id=institution_id, user_id=body.user_id,
-            org_unit_id=body.org_unit_id, bundle_id=body.bundle_id,
+            scope_node_id=body.scope_node_id, bundle_id=body.bundle_id,
             inherit=body.inherit, actor_id=actor_id, actor_email=actor_email,
         )
 
@@ -693,12 +693,12 @@ async def transfer_org_bundle(institution_id: str, body: TransferAssignmentReque
 
 
 @router.post("/api/v1/platform/institutions/{institution_id}/org-structure/units/{unit_id}/resource")
-async def link_org_resource(institution_id: str, unit_id: str, body: LinkOrgUnitResourceRequest, ctx: AuthContext = Depends(authorize())):
+async def link_org_resource(institution_id: str, unit_id: str, body: LinkScopeNodeResourceRequest, ctx: AuthContext = Depends(authorize())):
     service.require_super_admin(ctx)
     actor_id, actor_email = _actor(ctx)
     factory = get_session_factory()
     async with factory() as session:
-        return await service.link_org_unit_resource(
+        return await service.link_scope_node_resource(
             session, institution_id=institution_id, unit_id=unit_id,
             resource_type=body.resource_type, resource_id=body.resource_id,
             actor_id=actor_id, actor_email=actor_email,
@@ -706,12 +706,12 @@ async def link_org_resource(institution_id: str, unit_id: str, body: LinkOrgUnit
 
 
 @router.delete("/api/v1/platform/institutions/{institution_id}/org-structure/units/{unit_id}")
-async def delete_org_unit(institution_id: str, unit_id: str, ctx: AuthContext = Depends(authorize())):
+async def delete_scope_node(institution_id: str, unit_id: str, ctx: AuthContext = Depends(authorize())):
     service.require_super_admin(ctx)
     actor_id, actor_email = _actor(ctx)
     factory = get_session_factory()
     async with factory() as session:
-        return await service.delete_org_unit(
+        return await service.delete_scope_node(
             session, institution_id=institution_id, unit_id=unit_id,
             actor_id=actor_id, actor_email=actor_email,
         )

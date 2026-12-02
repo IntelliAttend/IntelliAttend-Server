@@ -333,24 +333,24 @@ async def my_context(ctx: AuthContext = Depends(authorize())):
 
 
 @router.get("/api/v1/me/org-units")
-async def my_org_units(ctx: AuthContext = Depends(authorize())):
+async def my_scope_nodes(ctx: AuthContext = Depends(authorize())):
     """Tree nodes this person can operate in. Empty when no tree is configured."""
     from app.core.database import get_session_factory
-    from app.models.org_structure import OrgAssignment, OrgUnit
+    from app.models.org_structure import ScopeAssignment, ScopeNode
 
     factory = get_session_factory()
     async with factory() as session:
         units = (
             await session.execute(
-                select(OrgUnit).where(OrgUnit.institution_id == ctx.institution_id)
+                select(ScopeNode).where(ScopeNode.institution_id == ctx.institution_id)
             )
         ).scalars().all()
         bound = set(
             (
                 await session.execute(
-                    select(OrgAssignment.org_unit_id).where(
-                        OrgAssignment.institution_id == ctx.institution_id,
-                        OrgAssignment.user_id == ctx.user_id,
+                    select(ScopeAssignment.scope_node_id).where(
+                        ScopeAssignment.institution_id == ctx.institution_id,
+                        ScopeAssignment.user_id == ctx.user_id,
                     )
                 )
             ).scalars().all()
@@ -368,7 +368,7 @@ async def my_org_units(ctx: AuthContext = Depends(authorize())):
 
 
 @router.get("/api/v1/me/scoped-context")
-async def my_scoped_context(org_unit: str, ctx: AuthContext = Depends(authorize())):
+async def my_scoped_context(scope_node: str, ctx: AuthContext = Depends(authorize())):
     """Effective authority and data scope at one organizational node.
 
     The node is verified to belong to the actor's institution before any
@@ -380,20 +380,20 @@ async def my_scoped_context(org_unit: str, ctx: AuthContext = Depends(authorize(
 
     factory = get_session_factory()
     async with factory() as session:
-        chain = await unit_chain(session, ctx.institution_id, org_unit)
+        chain = await unit_chain(session, ctx.institution_id, scope_node)
         if not chain:
-            raise HTTPException(status_code=403, detail={"error_code": "UNKNOWN_ORG_UNIT"})
+            raise HTTPException(status_code=403, detail={"error_code": "UNKNOWN_SCOPE_NODE"})
         caps = await effective_capabilities(
             session,
             institution_id=ctx.institution_id,
             user_id=ctx.user_id,
-            unit_id=org_unit,
+            unit_id=scope_node,
             role=ctx.role,
         )
-        scope = await subtree(session, ctx.institution_id, org_unit)
+        scope = await subtree(session, ctx.institution_id, scope_node)
     return {
         "institution_id": ctx.institution_id,
-        "org_unit_id": org_unit,
+        "scope_node_id": scope_node,
         "ancestor_chain": chain,
         "data_scope_unit_ids": scope,
         "capabilities": sorted(c.value for c in caps),

@@ -199,7 +199,7 @@ async def publish(
     from app.models.role_capability import RoleCapability
     from app.models.tenant_setup_draft import TenantSetupDraft
     from app.modules.platform.service import CLIENT_SURFACES
-    from app.services.org_preset_service import apply_preset
+    from app.services.scope_preset_service import apply_preset
 
     draft = await session.get(TenantSetupDraft, draft_id)
     if draft is None or draft.status == "published":
@@ -334,11 +334,11 @@ async def publish(
                 row.present = bool(present)
 
         # 5. Org preset (idempotent, never overwrites edits).
-        if config.get("org_preset"):
+        if config.get("scope_preset"):
             try:
                 await apply_preset(
                     session, institution_id=institution_id,
-                    preset=config["org_preset"],
+                    preset=config["scope_preset"],
                     root_admin_user_id=config.get("root_admin_user_id", ""),
                 )
             except ValueError as exc:

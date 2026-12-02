@@ -84,7 +84,7 @@ from app.models.notification_delivery import NotificationDelivery
 from app.models.notification_master import NotificationMaster
 from app.models.notification_metric import NotificationMetric
 from app.models.notification_preference import NotificationPreference
-from app.models.org_structure import OrgAssignment, OrgUnit, RoleBundle
+from app.models.org_structure import RoleBundle, ScopeAssignment, ScopeNode
 from app.models.period_grid import Period, PeriodGrid, TimePattern
 from app.models.plan_definition import PlanDefinition
 from app.models.platform_admin import PlatformAdmin
@@ -195,11 +195,11 @@ __all__ = [
     "PlatformAdmin",
     "PlatformAuditEvent",
     "InstitutionPersona",
-    "OrgAssignment",
+    "ScopeAssignment",
     "ModuleSeat",
     "TenantAuditEvent",
     "TenantSetupDraft",
-    "OrgUnit",
+    "ScopeNode",
     "PlanDefinition",
     "RoleBundle",
     "RoleCapability",

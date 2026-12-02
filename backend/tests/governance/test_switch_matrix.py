@@ -34,7 +34,7 @@ from app.models.institution_function_override import InstitutionFunctionOverride
 from app.models.institution_module import InstitutionModule  # noqa: E402
 from app.models.institution_setting import InstitutionSetting  # noqa: E402
 from app.models.module_seat import ModuleSeat  # noqa: E402
-from app.models.org_structure import OrgAssignment  # noqa: E402
+from app.models.org_structure import ScopeAssignment  # noqa: E402
 from app.models.role_capability import RoleCapability  # noqa: E402
 from app.models.user import User  # noqa: E402
 
@@ -98,11 +98,11 @@ async def _user(session, institution_id: str) -> str:
 
 
 async def _unit(session, institution_id: str, code: str, parent_id: str | None = None) -> str:
-    from app.models.org_structure import OrgUnit
+    from app.models.org_structure import ScopeNode
 
     uid = _id("ou")
     session.add(
-        OrgUnit(
+        ScopeNode(
             id=uid, institution_id=institution_id, parent_id=parent_id,
             code=code, name=code, kind="unit",
         )
@@ -130,9 +130,9 @@ async def _bundle(session, institution_id: str, caps: list[str]) -> str:
 async def _assign(session, institution_id: str, user_id: str, unit_id: str, bundle_id: str) -> None:
 
     session.add(
-        OrgAssignment(
+        ScopeAssignment(
             id=_id("oa"), institution_id=institution_id, user_id=user_id,
-            org_unit_id=unit_id, bundle_id=bundle_id, inherit=True,
+            scope_node_id=unit_id, bundle_id=bundle_id, inherit=True,
         )
     )
     await session.flush()
@@ -580,9 +580,9 @@ async def test_transfer_invalidates_the_old_binding(db_session, monkeypatch):
     ec = await _unit(db_session, inst, "ec", root)
     user = await _user(db_session, inst)
 
-    old = OrgAssignment(
+    old = ScopeAssignment(
         id="oa-old", institution_id=inst, user_id=user,
-        org_unit_id=cs, bundle_id="rb-x", inherit=True,
+        scope_node_id=cs, bundle_id="rb-x", inherit=True,
     )
     db_session.add(RoleBundle(
         id="rb-x", institution_id=inst, code="hod", name="HOD",
@@ -597,7 +597,7 @@ async def test_transfer_invalidates_the_old_binding(db_session, monkeypatch):
         reason="mid-term transfer", actor_id="operator", actor_email=None,
     )
     assert out["to_unit_id"] == ec
-    assert await db_session.get(OrgAssignment, "oa-old") is None
+    assert await db_session.get(ScopeAssignment, "oa-old") is None
     assert (await db_session.get(User, user)).permission_revoked_at is not None
 
 
@@ -690,11 +690,17 @@ def test_foundation_headers_and_rls_migration():
     main_py = (base / "main.py").read_text(encoding="utf-8")
     assert '"X-Org-Unit"' in main_py
     assert '"X-Impersonation-Session"' in main_py
-    migration = (
+    # 0078 established RLS for role_bundles/module_seats/institution_settings;
+    # 0094 renamed org_units -> scope_nodes and re-established its policy.
+    migration_0078 = (
         base / "alembic" / "versions" / "0078_rls_customization_tables.py"
     ).read_text(encoding="utf-8")
-    for table in ("org_units", "role_bundles", "module_seats", "institution_settings"):
-        assert f'"{table}"' in migration
+    for table in ("role_bundles", "module_seats", "institution_settings"):
+        assert f'"{table}"' in migration_0078
+    migration_0094 = (
+        base / "alembic" / "versions" / "0094_scope_nodes.py"
+    ).read_text(encoding="utf-8")
+    assert '"scope_nodes"' in migration_0094
 
 
 async def test_setup_draft_save_and_preview(db_session):
