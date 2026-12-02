@@ -29,6 +29,9 @@ class SlotDefinition(Base):
     institution_id: Mapped[str] = mapped_column(
         String(20), ForeignKey("institutions.id", ondelete="CASCADE"), nullable=False
     )
+    grid_id: Mapped[str | None] = mapped_column(
+        String(64), ForeignKey("slot_grids.id", ondelete="SET NULL"), nullable=True
+    )
     scope_type: Mapped[str] = mapped_column(String(20), nullable=False, default="institution", server_default="institution")
     scope_id: Mapped[str | None] = mapped_column(String(50), nullable=True)
     is_default: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="false")
