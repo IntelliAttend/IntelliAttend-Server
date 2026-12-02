@@ -21,22 +21,22 @@ PRs), so direction comes from the code audit recorded here, not from stale docs.
 
 ### A — Academic core (the base for school AND college)
 
-- [ ] **A1 — One answer for the fiscal year.** `core/settings.py` registry defaults
+- [x] **A1 — One answer for the fiscal year.** `core/settings.py` registry defaults
   `fiscal_year_start_month=4`, `models/institution.py` defaults `7`. Two sources of truth.
   Fix: the institution row is authoritative; settings reads from it.
   Done when: changing the institution's start month changes numbering and fee year everywhere.
-- [ ] **A2 — Section is a stable cohort, not a one-year record.** `models/department.py`
+- [x] **A2 — Section is a stable cohort, not a one-year record.** `models/department.py`
   Section still has free-text `academic_year` + `semester` while docs say the term lives on
   the offering/timetable version. Fix: use `batch_id` + `term_id` links; remove the
   free-text where it does not belong. Done when: a section moves to a new year without
   rewriting its identity.
-- [ ] **A3 — Remove the dead `is_current` flag.** `academic_terms.is_current` was set once
+- [x] **A3 — Remove the dead `is_current` flag.** `academic_terms.is_current` was set once
   by migration 0048 and never refreshed; `core/timekernel/terms.py` deliberately ignores it.
   Fix: delete it or maintain it. No dead state. Done when: current term comes only from
   `starts_on`/`ends_on`.
-- [ ] **A4 — Normalize `academic_year` columns.** Several are `String(9)` but the real value
+- [x] **A4 — Normalize `academic_year` columns.** Several are `String(9)` but the real value
   is 7 chars (`2026-27`). Fix: model, migration, and validation agree on one shape.
-- [ ] **A5 — Never accept a made-up academic year.** Admission and fee take `academic_year`
+- [x] **A5 — Never accept a made-up academic year.** Admission and fee take `academic_year`
   as a free string with no check. Fix: validate against `academic_terms` for the institution;
   fail closed. Done when: an unknown year returns a clear error, not silent bad data.
 - [ ] **A6 — Term management is missing completely.** No service, no route; terms were seeded
@@ -49,13 +49,13 @@ PRs), so direction comes from the code audit recorded here, not from stale docs.
   `enrollment_policy` are documented but absent in code. **Decision required from product.**
   Recommendation: defer (K‑12 does not need electives yet). Write the decision down; never
   leave half-built tables.
-- [ ] **A9 — Campus must be a real entity (naming + structure root fix).** Four tables store
+- [x] **A9 — Campus must be a real entity (naming + structure root fix).** Four tables store
   `campus_id` as a bare string with two inconsistent widths (`String(20)` and `String(50)`),
   and there is no `campuses` table. Create `campuses(id, institution_id, code, name, ...)`;
   convert every bare `campus_id` into a real FK with one consistent type; backfill one row
   per distinct `(institution, campus)` already in data. This removes the "bare string" noise.
   Done when: no tenant table has a campus value that does not resolve to a campus row.
-- [ ] **A10 — Remove the duplicate hierarchy and the "org" name (approved 2026-12-02).**
+- [x] **A10 — Remove the duplicate hierarchy and the "org" name (approved 2026-12-02).**
   `models/org_structure.py` shadows campus/department/section with `OrgUnit(kind=...,
   resource_type, resource_id)` — a second, untyped tree that the authority engine reads
   instead of the real tables. "Org" is also SKOOL4U's word for tenant (`OrgId`), so the
@@ -64,7 +64,7 @@ PRs), so direction comes from the code audit recorded here, not from stale docs.
   `resource_type`/`resource_id` with typed FKs (`campus_id`, `department_id`, `program_id`,
   `section_id`). Update `core/tenancy/scoped.py` queries. Keep the top-down authority
   inheritance — it is good engineering and already tested. Do this now (early stage).
-- [ ] **A11 — Write the strict vocabulary and enforce it.** In `docs/architecture/CONTEXT.md`:
+- [x] **A11 — Write the strict vocabulary and enforce it.** In `docs/architecture/CONTEXT.md`:
   Institution = tenant/customer/legal school-or-college (KEEP — never rename);
   Campus = physical site under an institution; Department = academic unit;
   Program = degree or grade; Batch = intake cohort; Section = stable division in a batch;
