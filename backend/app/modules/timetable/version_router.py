@@ -1,7 +1,11 @@
-from fastapi import APIRouter, Depends, HTTPException
+from datetime import date
+from fastapi import APIRouter, Depends, HTTPException, Query
+
+from app.core.database import get_session_factory
 
 from app.core.authorization import AuthContext, authorize
 from app.modules.timetable.version_service import TimetableVersionService
+from app.modules.timetable.resolver import TimetableResolver
 
 router = APIRouter(prefix="/v2/admin/timetable-versions", tags=["V2 Admin: Timetable Versions"])
 
@@ -22,6 +26,17 @@ async def create_draft(body: dict, ctx: AuthContext = Depends(authorize())):
         notes=body.get("notes"),
     )
     return {"id": vid}
+
+
+@router.get("/resolve")
+async def resolve(section_id: str, on_date: str = Query(...), ctx: AuthContext = Depends(authorize())):
+    from app.core.database import get_session_factory
+
+    factory = get_session_factory()
+    async with factory() as session:
+        tenant_id = ctx.institution_id
+        d = date.fromisoformat(on_date)
+        return await TimetableResolver(session).resolve(tenant_id, section_id, d)
 
 
 @router.get("/{version_id}")
