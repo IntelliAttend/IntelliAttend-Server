@@ -71,7 +71,7 @@ class SlotDefinitionService:
     """
 
     @staticmethod
-    async def get_definitions(institution_id: str | None = None) -> dict[str, Any] | None:
+    async def get_definitions(institution_id: str | None = None, scope_type: str = 'institution', scope_id: str | None = None) -> dict[str, Any] | None:
         """Fetch slot definitions, preferring Redis cache.
 
         Returns:
@@ -81,7 +81,7 @@ class SlotDefinitionService:
         from app.core.redis import redis_client
 
         inst = _resolve_institution(institution_id)
-        cache_key = REDIS_SLOT_DEF_KEY.format(institution_id=inst)
+        cache_key = REDIS_SLOT_DEF_KEY.format(institution_id=inst) + f":{scope_type}:{scope_id or 'inst'}"
 
         # Try Redis first
         if redis_client:
@@ -102,14 +102,33 @@ class SlotDefinitionService:
 
             factory = get_session_factory()
             async with factory() as session:
-                stmt = (
-                    scope_select(select(SlotDefinition), SlotDefinition)
-                    .where(SlotDefinition.institution_id == inst)
-                    .order_by(SlotDefinition.sort_order)
-                )
-                result = await session.execute(stmt)
-                rows = list(result.scalars().all())
-
+                # Scope resolution: try most specific scope first, fall back to institution
+                scopes_to_try = [(scope_type, scope_id)] if scope_id else []
+                scopes_to_try.append(("institution", None))
+                rows = []
+                for st, sid in scopes_to_try:
+                    q = select(SlotDefinition).where(
+                        SlotDefinition.institution_id == inst,
+                        SlotDefinition.scope_type == st,
+                    )
+                    if sid is not None:
+                        q = q.where(SlotDefinition.scope_id == sid)
+                    else:
+                        q = q.where(SlotDefinition.scope_id.is_(None))
+                    q = q.where(SlotDefinition.status == "published")
+                    q = q.order_by(SlotDefinition.sort_order)
+                    res = await session.execute(q)
+                    rows = list(res.scalars().all())
+                    if rows:
+                        break
+                if not rows:
+                    # last resort: any published rows for institution
+                    res = await session.execute(
+                        select(SlotDefinition)
+                        .where(SlotDefinition.institution_id == inst, SlotDefinition.status == "published")
+                        .order_by(SlotDefinition.sort_order)
+                    )
+                    rows = list(res.scalars().all())
             if not rows:
                 logger.warning("No slot definitions found in PG for %s", inst)
                 return None
