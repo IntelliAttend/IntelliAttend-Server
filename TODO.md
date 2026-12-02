@@ -75,45 +75,45 @@ PRs), so direction comes from the code audit recorded here, not from stale docs.
 
 ### B — Admission (must be correct before fee)
 
-- [ ] **B1 — Put year and batch on the admission.** `Admission` has only `batch_year: int`;
+- [x] **B1 — Put year and batch on the admission.** `Admission` has only `batch_year: int`;
   `AdmissionCreate` has no academic year. Add `academic_year` + `batch_id` to model and schema.
   Done when: an enquiry already knows its year and intake cohort.
-- [ ] **B2 — Stop taking the year from the caller at enrolment.** `AdmissionService._enrol_in`
+- [x] **B2 — Stop taking the year from the caller at enrolment.** `AdmissionService._enrol_in`
   accepts `academic_year` as a free string from the API caller. Resolve it from the admission
   record / term resolver. Done when: enrolment uses the institution's real current term.
-- [ ] **B3 — Validate the section belongs to that year.** Nothing checks that the chosen
+- [x] **B3 — Validate the section belongs to that year.** Nothing checks that the chosen
   section is in the same academic year as the enrolment. Reject mismatch before creating the
   student and enrolment.
-- [ ] **B4 — Make `fee_agreed` honest.** The workflow state says fee agreed, but the
+- [x] **B4 — Make `fee_agreed` honest.** The workflow state says fee agreed, but the
   `FeeAgreement` row is created later at enrolment by the `admission.committed` subscriber.
   Either create the agreement at that step or rename the state. Done when: state matches reality.
-- [ ] **B5 — Choose the batch at enquiry.** Batch is never linked at admission, so the intake
+- [x] **B5 — Choose the batch at enquiry.** Batch is never linked at admission, so the intake
   cohort is lost. Add batch selection to `AdmissionCreate`, store it, use it at enrolment.
 
 ### C — Fee (after admission)
 
-- [ ] **C1 — One active agreement per student PER YEAR (critical).** `FeeService.apply_structure`
+- [x] **C1 — One active agreement per student PER YEAR (critical).** `FeeService.apply_structure`
   comment says "per academic year" but the query has no `academic_year` filter, so a student
   can never get a Year 2 fee. Fix: filter by year; supersede within a year.
   Done when: Year 1 = ₹50,000 and Year 2 = ₹55,000 both exist and are correct.
   **NOTE: C1 and C2 are one atomic fix — they are the same bug from two sides.**
-- [ ] **C2 — Make the ledger year-aware.** `FeeService.ledger()` sums ALL active agreements
+- [x] **C2 — Make the ledger year-aware.** `FeeService.ledger()` sums ALL active agreements
   across ALL years with no year parameter. After C1 this would wrongly add Year 1 + Year 2.
   Fix: year-scoped ledger (default: current term). Done when: "what does this student owe
   THIS year?" has one correct answer.
-- [ ] **C3 — Add uniqueness constraints.** No unique on `fee_structures`
+- [x] **C3 — Add uniqueness constraints.** No unique on `fee_structures`
   `(institution, code, academic_year, programme)` or on active `fee_agreements`
   `(student, academic_year)`. The database must refuse duplicates.
-- [ ] **C4 — Allow editing a fee structure.** Only create exists; a school cannot revise a
+- [x] **C4 — Allow editing a fee structure.** Only create exists; a school cannot revise a
   fee. Add PATCH with effective-date rules; old agreements keep their snapshot.
-- [ ] **C5 — Decide on instalments.** `fee_heads.recurrence` (`once`/`term`/`month`/`year`)
+- [x] **C5 — Decide on instalments.** `fee_heads.recurrence` (`once`/`term`/`month`/`year`)
   is stored but never used. No instalments or due dates. Decision required: build now or
   declare flat annual only. No dead field.
-- [ ] **C6 — Store `campus_id` on `FeeReceipt`.** It is used for numbering but never saved,
+- [x] **C6 — Store `campus_id` on `FeeReceipt`.** It is used for numbering but never saved,
   so campus-wise fee collection cannot be reported.
-- [ ] **C7 — Year rollover as a flow.** Every student is re-applied by hand. Add a
+- [x] **C7 — Year rollover as a flow.** Every student is re-applied by hand. Add a
   "roll fees to next year" workflow + event reusing the same apply path, audited.
-- [ ] **C8 — Link fee year to `academic_terms`.** Fee `academic_year` is a free string like
+- [x] **C8 — Link fee year to `academic_terms`.** Fee `academic_year` is a free string like
   the rest; validate it via A5. Done when: a fee cannot attach to a non-existent year.
 
 ### Work order
