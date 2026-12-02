@@ -49,6 +49,28 @@ PRs), so direction comes from the code audit recorded here, not from stale docs.
   `enrollment_policy` are documented but absent in code. **Decision required from product.**
   Recommendation: defer (K‑12 does not need electives yet). Write the decision down; never
   leave half-built tables.
+- [ ] **A9 — Campus must be a real entity (naming + structure root fix).** Four tables store
+  `campus_id` as a bare string with two inconsistent widths (`String(20)` and `String(50)`),
+  and there is no `campuses` table. Create `campuses(id, institution_id, code, name, ...)`;
+  convert every bare `campus_id` into a real FK with one consistent type; backfill one row
+  per distinct `(institution, campus)` already in data. This removes the "bare string" noise.
+  Done when: no tenant table has a campus value that does not resolve to a campus row.
+- [ ] **A10 — Remove the duplicate hierarchy and the "org" name (approved 2026-12-02).**
+  `models/org_structure.py` shadows campus/department/section with `OrgUnit(kind=...,
+  resource_type, resource_id)` — a second, untyped tree that the authority engine reads
+  instead of the real tables. "Org" is also SKOOL4U's word for tenant (`OrgId`), so the
+  same word means two different levels. Rename `OrgUnit`→`ScopeNode`,
+  `OrgAssignment`→`ScopeAssignment`, `org_preset_service`→`scope_preset_service`; replace
+  `resource_type`/`resource_id` with typed FKs (`campus_id`, `department_id`, `program_id`,
+  `section_id`). Update `core/tenancy/scoped.py` queries. Keep the top-down authority
+  inheritance — it is good engineering and already tested. Do this now (early stage).
+- [ ] **A11 — Write the strict vocabulary and enforce it.** In `docs/architecture/CONTEXT.md`:
+  Institution = tenant/customer/legal school-or-college (KEEP — never rename);
+  Campus = physical site under an institution; Department = academic unit;
+  Program = degree or grade; Batch = intake cohort; Section = stable division in a batch;
+  ScopeNode = internal authority binding point, never school-facing;
+  Organization = **only** when describing SKOOL4U artifacts, never in our code.
+  Done when: no `org_` identifiers remain in our code, and docs use one word per concept.
 
 ### B — Admission (must be correct before fee)
 
@@ -95,8 +117,12 @@ PRs), so direction comes from the code audit recorded here, not from stale docs.
 
 ### Work order
 
-1. A1–A5 (academic year trustworthy) → 2. A6–A8 (terms/batches + A8 decision)
-→ 3. B1–B5 (admission) → 4. C1+C2 together (atomic) → 5. C3–C8 (constraints, editing, decisions).
+1. A1 (DONE) → 2. A9–A11 (campus table + scope-node naming + vocabulary — do before B,
+because admission stores a bare campus_id) → 3. A2–A8 (academic year/terms/batches + A8 decision)
+→ 4. B1–B5 (admission) → 5. C1+C2 together (atomic) → 6. C3–C8 (constraints, editing, decisions).
+
+**Naming decision 2026-12-02 (user approved):** keep "Institution" as the tenant name.
+No rename. `Org*` → `Scope*` is a separate, deliberate correction of the authority tree.
 
 ---
 
