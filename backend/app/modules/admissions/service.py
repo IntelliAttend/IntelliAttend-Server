@@ -211,6 +211,8 @@ class AdmissionService:
             campus_id=campus_id,
             section_id=data.get("section_id"),
             batch_year=data.get("batch_year"),
+            academic_year=data.get("academic_year"),
+            batch_id=data.get("batch_id"),
             admission_type=data.get("admission_type"),
             created_by=created_by,
         )
@@ -568,7 +570,19 @@ class AdmissionService:
 
         # Seat the student when a section is known.
         if admission.section_id:
+            from app.models.department import Section
             from app.models.enrollment import Enrollment
+
+            # B3: a section belongs to one academic year. Never enrol a Year 1
+            # student into a Year 2 section because an id was passed by hand.
+            section = await session.get(Section, admission.section_id)
+            if section is None or section.institution_id != tenant_id:
+                raise AdmissionError("The selected section does not belong to this institution")
+            if section.academic_year != academic_year:
+                raise AdmissionError(
+                    f"Section {section.id!r} belongs to {section.academic_year}, "
+                    f"not {academic_year}"
+                )
 
             enrollment = Enrollment(
                 student_id=user_id,

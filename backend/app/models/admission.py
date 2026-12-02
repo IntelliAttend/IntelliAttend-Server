@@ -130,6 +130,12 @@ class Admission(Base):
     )
     roll_number: Mapped[str | None] = mapped_column(String(30), nullable=True, index=True)
     batch_year: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    # B1/B5: an enquiry already knows the academic year it belongs to and
+    # the intake cohort it will join. Both are real links, not bare values.
+    academic_year: Mapped[str | None] = mapped_column(String(7), nullable=True, index=True)
+    batch_id: Mapped[int | None] = mapped_column(
+        Integer, ForeignKey("admission_batches.id", ondelete="SET NULL"), nullable=True, index=True
+    )
     admission_type: Mapped[str | None] = mapped_column(String(30), nullable=True)
 
     # ── fee ──────────────────────────────────────────────────────────

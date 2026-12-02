@@ -51,6 +51,8 @@ class AdmissionCreate(BaseModel):
     campus_id: str | None = Field(None, max_length=20)
     section_id: str | None = Field(None, max_length=50)
     batch_year: int | None = None
+    academic_year: str | None = Field(None, max_length=7, description="YYYY-YY")
+    batch_id: int | None = Field(None, description="admission_batches.id")
     admission_type: str | None = Field(None, max_length=30)
 
 
