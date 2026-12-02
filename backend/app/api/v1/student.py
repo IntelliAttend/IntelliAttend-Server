@@ -230,31 +230,24 @@ async def hydrate_student_device(
 
         timetable_data = []
         if section_id:
-            today = time_mod.today()
-            day_of_week = today.isoweekday()
-            slots_stmt = (
-                scope_select(select(TimetableSlot, Course.name), TimetableSlot)
-                .outerjoin(Course, TimetableSlot.course_code == Course.code)
-                .where(
-                    TimetableSlot.section_id == section_id,
-                    TimetableSlot.day_of_week == day_of_week,
-                )
-                .order_by(TimetableSlot.start_time)
+            from app.modules.timetable.day_schedule_resolver import DayScheduleResolver
+
+            resolved = await DayScheduleResolver(session).resolve(
+                ctx.institution_id, section_id, time_mod.today()
             )
-            result = await session.execute(slots_stmt)
-            rows = result.all()
-            for s, course_name in rows:
+            for e in resolved.get("entries", []):
                 timetable_data.append(
                     {
-                        "slot_id": str(s.id),
-                        "course_code": s.course_code,
-                        "subject_name": course_name or s.course_code,
-                        "faculty_id": s.faculty_id,
-                        "room_id": s.room_id or "",
-                        "start_time": s.start_time.isoformat() if s.start_time else "",
-                        "end_time": s.end_time.isoformat() if s.end_time else "",
-                        "slot_type": s.slot_type,
-                        "day_of_week": s.day_of_week,
+                        "slot_id": str(e.get("entry_id")),
+                        "course_code": e.get("course_code"),
+                        "subject_name": e.get("course_code"),
+                        "faculty_id": e.get("faculty_id"),
+                        "room_id": e.get("room_id") or "",
+                        "start_time": e.get("period_start") or "",
+                        "end_time": e.get("period_end") or "",
+                        "slot_type": e.get("slot_type"),
+                        "day_of_week": e.get("day_of_week"),
+                        "entry_kind": e.get("entry_kind"),
                     }
                 )
 
