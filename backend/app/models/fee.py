@@ -137,7 +137,7 @@ class FeeStructure(Base):
     )
     campus_id: Mapped[str | None] = mapped_column(String(50), nullable=True, index=True)
     academic_year: Mapped[str | None] = mapped_column(
-        String(9), nullable=True, index=True, comment="e.g. 2026-27"
+        String(7), nullable=True, index=True, comment="e.g. 2026-27"
     )
     is_active: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=True, server_default=text("true")
@@ -199,7 +199,7 @@ class FeeAgreement(Base):
     admission_id: Mapped[str | None] = mapped_column(
         String(40), nullable=True, index=True, comment="The admission that produced this agreement."
     )
-    academic_year: Mapped[str | None] = mapped_column(String(9), nullable=True, index=True)
+    academic_year: Mapped[str | None] = mapped_column(String(7), nullable=True, index=True)
     status: Mapped[str] = mapped_column(
         String(20), nullable=False, default="active", index=True, comment="active | superseded"
     )

@@ -478,11 +478,28 @@ class AdmissionService:
             raise AdmissionStateError(
                 f"Only an approved admission can be enrolled (state={admission.state!r})"
             )
+        # B2/A5: the year is not caller-controlled truth. It must be a real
+        # academic term belonging to this institution.
+        from app.core.academic import AcademicYearError, validate_academic_year
+
+        tenant_id = getattr(admission, "institution_id", None)
+        if not tenant_id:
+            raise AdmissionError("Admission has no institution")
+        try:
+            academic_year = await validate_academic_year(session, tenant_id, academic_year)
+        except AcademicYearError as exc:
+            raise AdmissionError(str(exc)) from exc
         if admission.student_id:
             raise AdmissionStateError("Admission is already enrolled")
 
         ctx = get_tenant_context()
-        tenant_id = ctx.tenant_id if ctx else None
+        # The tenant comes from the admission row, never from ambient context
+        # guessing. Both must agree when a context exists.
+        if ctx and ctx.tenant_id and ctx.tenant_id != admission.institution_id:
+            raise AdmissionError("Admission belongs to a different institution")
+        tenant_id = admission.institution_id or (ctx.tenant_id if ctx else None)
+        if not tenant_id:
+            raise AdmissionError("Admission has no institution")
 
         roll = roll_number.strip().upper()
         scope = await AdmissionService._series_scope(session, admission.campus_id)

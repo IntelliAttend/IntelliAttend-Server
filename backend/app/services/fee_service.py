@@ -427,6 +427,19 @@ class FeeService:
         if structure is None:
             raise FeeNotFoundError(f"No fee structure {structure_code!r}")
 
+        # A5: the fee year must be a real term of this institution.
+        from app.core.academic import AcademicYearError, validate_academic_year
+
+        tenant_id = structure.institution_id
+        if not tenant_id:
+            raise FeeError("Fee structure has no institution")
+        try:
+            academic_year = await validate_academic_year(
+                session, tenant_id, academic_year or structure.academic_year
+            )
+        except AcademicYearError as exc:
+            raise FeeError(str(exc)) from exc
+
         # One active agreement per student per academic year.
         existing = (
             await session.execute(

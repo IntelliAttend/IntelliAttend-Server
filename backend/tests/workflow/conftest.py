@@ -77,3 +77,39 @@ async def _institution(session, _tenant_context):
         )
         await session.commit()
     return existing
+
+
+@pytest.fixture(autouse=True)
+async def _academic_year(session, _institution):
+    """A configured academic year, because a year is not a free string (A5).
+
+    Production always has academic_terms rows; tests must too or enrolment
+    would only pass through a fallback that does not exist in production.
+    """
+    from sqlalchemy import select
+
+    from app.models.academic_term import AcademicTerm
+
+    row = (
+        await session.execute(
+            select(AcademicTerm).where(
+                AcademicTerm.institution_id == TENANT_ID,
+                AcademicTerm.academic_year == "2026-27",
+            )
+        )
+    ).scalar_one_or_none()
+    if row is None:
+        session.add(
+            AcademicTerm(
+                id="term-2026-27",
+                institution_id=TENANT_ID,
+                code="2026-27-I",
+                name="2026-27 I-Sem",
+                academic_year="2026-27",
+                semester="I-Sem",
+                term_scheme="semester",
+                term_no=1,
+                source="confirmed",
+            )
+        )
+        await session.commit()

@@ -41,7 +41,7 @@ class AttendanceSession(Base):
     )
     slot_id: Mapped[int] = mapped_column(nullable=True)
     session_type: Mapped[str] = mapped_column(String(20), nullable=False, default="regular")
-    academic_year: Mapped[str] = mapped_column(String(9), nullable=True)
+    academic_year: Mapped[str] = mapped_column(String(7), nullable=True)
     semester: Mapped[str] = mapped_column(String(20), nullable=True)
     term_id: Mapped[str | None] = mapped_column(
         String(64), ForeignKey("academic_terms.id", ondelete="SET NULL"), nullable=True
@@ -129,7 +129,7 @@ class AttendanceSummary(Base):
     total_sessions: Mapped[int] = mapped_column(nullable=False, default=0)
     attended_sessions: Mapped[int] = mapped_column(nullable=False, default=0)
     attendance_percentage: Mapped[float] = mapped_column(nullable=False, default=0.0)
-    academic_year: Mapped[str] = mapped_column(String(9), nullable=False)
+    academic_year: Mapped[str] = mapped_column(String(7), nullable=False)
     semester: Mapped[str] = mapped_column(String(20), nullable=False)
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=lambda: datetime.now(UTC)
