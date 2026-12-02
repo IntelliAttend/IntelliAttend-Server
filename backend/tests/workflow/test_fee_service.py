@@ -90,6 +90,43 @@ async def test_the_catalogue_lists_firms_with_their_heads(session):
 
 
 @pytest.mark.asyncio
+async def test_rollover_is_idempotent(session):
+    """C7: a second run does not create a second agreement for the year."""
+    from app.models.academic_term import AcademicTerm
+
+    await _catalogue(session)
+    session.add(
+        AcademicTerm(
+            id="term-2027-28", institution_id=TENANT_ID, code="2027-28-I",
+            name="2027-28 I-Sem", academic_year="2027-28", semester="I-Sem",
+            term_scheme="semester", term_no=1, source="confirmed",
+        )
+    )
+    await session.flush()
+    await FeeService.create_structure(
+        code="2027-28-standard", name="Standard 2027-28",
+        lines=[{"head_code": "term1", "amount": 30000.0},
+               {"head_code": "term2", "amount": 30000.0}],
+        academic_year="2027-28", session=session,
+    )
+    await FeeService.apply_structure(
+        student_id="26-001@tenant_a", structure_code="2026-27-standard",
+        academic_year="2026-27", session=session,
+    )
+    first = await FeeService.roll_over_year(
+        session, from_year="2026-27", to_year="2027-28",
+        structure_code="2027-28-standard", actor_id="u-1",
+    )
+    second = await FeeService.roll_over_year(
+        session, from_year="2026-27", to_year="2027-28",
+        structure_code="2027-28-standard", actor_id="u-1",
+    )
+    assert first["applied"] == 1
+    assert second["applied"] == 0
+    assert second["skipped"] == 1
+
+
+@pytest.mark.asyncio
 async def test_revising_a_structure_keeps_existing_agreements_unchanged(session):
     """C4: a fee revision opens a new version; old snapshots never change."""
     structure = await _catalogue(session)

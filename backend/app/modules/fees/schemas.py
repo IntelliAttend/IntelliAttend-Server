@@ -70,6 +70,13 @@ class FeeAdjustRequest(BaseModel):
     reason: str | None = None
 
 
+class FeeRolloverRequest(BaseModel):
+    from_year: str = Field(..., max_length=7, description="YYYY-YY")
+    to_year: str = Field(..., max_length=7, description="YYYY-YY")
+    structure_code: str = Field(..., min_length=1, max_length=60)
+    student_ids: list[str] | None = None
+
+
 class FeeRefundRequest(BaseModel):
     student_id: str = Field(..., min_length=1, max_length=128)
     amount: float = Field(..., gt=0)

@@ -29,6 +29,7 @@ from app.modules.fees.schemas import (
     FeeHeadCreate,
     FeeRefundRequest,
     FeeStructureCreate,
+    FeeRolloverRequest,
     FeeStructureReviseRequest,
 )
 from app.services.fee_service import FeeError, FeeNotFoundError, FeeService, FeeStateError
@@ -208,6 +209,27 @@ async def request_refund(
         )
     except FeeError as exc:
         raise _fail(exc) from exc
+
+
+@router.post("/rollover")
+async def roll_over_fees(
+    body: FeeRolloverRequest,
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.FEE_MANAGE])),
+):
+    """Move a cohort onto the next academic year's fee, audited."""
+    factory = get_session_factory()
+    async with factory() as session:
+        try:
+            return await FeeService.roll_over_year(
+                session,
+                from_year=body.from_year,
+                to_year=body.to_year,
+                structure_code=body.structure_code,
+                student_ids=body.student_ids,
+                actor_id=ctx.user_id,
+            )
+        except Exception as exc:
+            raise _fail(exc) from exc
 
 
 @router.get("/ledger/{student_id}")

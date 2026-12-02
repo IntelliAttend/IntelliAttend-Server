@@ -1230,6 +1230,78 @@ class FeeService:
                 break
         return out
 
+    @staticmethod
+    async def roll_over_year(
+        session: AsyncSession,
+        *,
+        from_year: str,
+        to_year: str,
+        structure_code: str,
+        student_ids: list[str] | None = None,
+        actor_id: str | None = None,
+    ) -> dict[str, Any]:
+        """Apply the next year's fee to a cohort (C7).
+
+        Idempotent by construction: a student who already has an active
+        agreement for ``to_year`` is skipped. The same apply path is used as
+        for a single admission, so there is one implementation to audit.
+        """
+        from app.core.academic import validate_academic_year
+
+        tenant_id = FeeService._tenant_id(session)
+        from_year = await validate_academic_year(session, tenant_id, from_year)
+        to_year = await validate_academic_year(session, tenant_id, to_year)
+
+        stmt = select(FeeAgreement.student_id).where(
+            FeeAgreement.academic_year == from_year,
+            FeeAgreement.status == "active",
+        )
+        if student_ids is not None:
+            stmt = stmt.where(FeeAgreement.student_id.in_(student_ids))
+        students = list((await session.execute(scope_select(stmt, FeeAgreement))).scalars().all())
+
+        applied = 0
+        skipped = 0
+        failed: list[dict[str, str]] = []
+        for student_id in students:
+            active = (
+                await session.execute(
+                    scope_select(
+                        select(FeeAgreement.id).where(
+                            FeeAgreement.student_id == student_id,
+                            FeeAgreement.academic_year == to_year,
+                            FeeAgreement.status == "active",
+                        ),
+                        FeeAgreement,
+                    )
+                )
+            ).scalars().first()
+            if active is not None:
+                skipped += 1
+                continue
+            try:
+                await FeeService._apply_structure_in(
+                    session,
+                    student_id=student_id,
+                    structure_code=structure_code,
+                    academic_year=to_year,
+                    admission_id=None,
+                    agreed_by=actor_id,
+                )
+                applied += 1
+            except FeeError as exc:
+                failed.append({"student_id": student_id, "error": str(exc)})
+        await session.flush()
+        logger.info(
+            "fee rollover %s -> %s: applied=%s skipped=%s failed=%s",
+            from_year, to_year, applied, skipped, len(failed),
+        )
+        return {
+            "from_year": from_year, "to_year": to_year,
+            "scanned": len(students), "applied": applied,
+            "skipped": skipped, "failed": failed,
+        }
+
     # ------------------------------------------------------------------
     # refunds - payout
     # ------------------------------------------------------------------
