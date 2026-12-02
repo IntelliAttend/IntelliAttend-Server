@@ -597,6 +597,7 @@ from app.modules.admin_reports.router import router as admin_reports_router
 from app.modules.admissions.router import router as admissions_router
 from app.modules.allocation.router import router as v2_allocation_router
 from app.modules.dashboard.router import router as v2_dashboard_router
+from app.modules.campuses.router import router as campuses_router
 from app.modules.departments.router import router as v2_departments_router
 from app.modules.discipline.router import router as discipline_router
 from app.modules.enrollments.router import router as v2_enrollments_router
@@ -1116,6 +1117,9 @@ app.include_router(
 )
 app.include_router(
     v2_departments_router, prefix="/api", tags=["V2 Admin: Departments"], dependencies=_G_ADMIN
+)
+app.include_router(
+    campuses_router, dependencies=_G_ADMIN
 )
 app.include_router(
     v2_syllabus_router, prefix="/api", tags=["Syllabus & Curriculum"], dependencies=_G_SYLLABUS

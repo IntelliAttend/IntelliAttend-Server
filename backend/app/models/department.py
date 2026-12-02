@@ -1,6 +1,6 @@
 from datetime import UTC, datetime, timezone
 
-from sqlalchemy import JSON, DateTime, ForeignKey, Index, Integer, String
+from sqlalchemy import JSON, DateTime, ForeignKey, ForeignKeyConstraint, Index, Integer, String
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.models.base import Base
@@ -115,6 +115,15 @@ class Room(Base):
 
     institution = relationship("Institution", back_populates="rooms")
     boards = relationship("BoardProfile", back_populates="room")
+
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["institution_id", "campus_id"],
+            ["campuses.institution_id", "campuses.id"],
+            name="fk_rooms_campus",
+            ondelete="RESTRICT",
+        ),
+    )
 
 
 class Device(Base):

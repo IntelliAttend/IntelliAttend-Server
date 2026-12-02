@@ -39,6 +39,7 @@ from sqlalchemy import (
     DateTime,
     Float,
     ForeignKey,
+    ForeignKeyConstraint,
     Index,
     Integer,
     String,
@@ -134,7 +135,7 @@ class FeeStructure(Base):
     programme_id: Mapped[str | None] = mapped_column(
         String(20), ForeignKey("programs.id", ondelete="RESTRICT"), nullable=True, index=True
     )
-    campus_id: Mapped[str | None] = mapped_column(String(20), nullable=True, index=True)
+    campus_id: Mapped[str | None] = mapped_column(String(50), nullable=True, index=True)
     academic_year: Mapped[str | None] = mapped_column(
         String(9), nullable=True, index=True, comment="e.g. 2026-27"
     )
@@ -149,6 +150,15 @@ class FeeStructure(Base):
         nullable=False,
         default=lambda: datetime.now(UTC),
         onupdate=lambda: datetime.now(UTC),
+    )
+
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["institution_id", "campus_id"],
+            ["campuses.institution_id", "campuses.id"],
+            name="fk_fee_structures_campus",
+            ondelete="RESTRICT",
+        ),
     )
 
 

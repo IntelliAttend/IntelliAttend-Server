@@ -10,7 +10,7 @@ See: 00_MULTITENANT_CORRECTIONS_AND_ADOPTIONS.md A-03.
 from datetime import UTC, datetime
 from uuid import uuid4
 
-from sqlalchemy import Boolean, DateTime, ForeignKey, String, UniqueConstraint
+from sqlalchemy import Boolean, DateTime, ForeignKey, ForeignKeyConstraint, String, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.models.base import Base
@@ -43,4 +43,10 @@ class UserCampus(Base):
 
     __table_args__ = (
         UniqueConstraint("user_id", "campus_id", name="uq_user_campuses_user_campus"),
+        ForeignKeyConstraint(
+            ["institution_id", "campus_id"],
+            ["campuses.institution_id", "campuses.id"],
+            name="fk_user_campuses_campus",
+            ondelete="RESTRICT",
+        ),
     )

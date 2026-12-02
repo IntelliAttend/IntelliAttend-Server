@@ -32,6 +32,7 @@ from sqlalchemy import (
     DateTime,
     Float,
     ForeignKey,
+    ForeignKeyConstraint,
     Index,
     Integer,
     String,
@@ -123,7 +124,7 @@ class Admission(Base):
     programme_id: Mapped[str | None] = mapped_column(
         String(20), ForeignKey("programs.id", ondelete="RESTRICT"), nullable=True, index=True
     )
-    campus_id: Mapped[str | None] = mapped_column(String(20), nullable=True, index=True)
+    campus_id: Mapped[str | None] = mapped_column(String(50), nullable=True, index=True)
     section_id: Mapped[str | None] = mapped_column(
         String(50), ForeignKey("sections.id", ondelete="RESTRICT"), nullable=True, index=True
     )
@@ -164,4 +165,12 @@ class Admission(Base):
 
     __table_args__ = (
         Index("uq_admissions_application_no", "institution_id", "application_no", unique=True),
+        # A campus belongs to the same tenant as the admission. The pair is
+        # the FK target so no row can point at another institution's campus.
+        ForeignKeyConstraint(
+            ["institution_id", "campus_id"],
+            ["campuses.institution_id", "campuses.id"],
+            name="fk_admissions_campus",
+            ondelete="RESTRICT",
+        ),
     )

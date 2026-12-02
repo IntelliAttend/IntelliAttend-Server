@@ -14,6 +14,7 @@ from app.models.board_heartbeat import BoardHeartbeat
 from app.models.board_profile import BoardProfile
 from app.models.board_update_log import BoardUpdateLog
 from app.models.calendar_day import CalendarDay
+from app.models.campus import Campus
 from app.models.checklist import (
     ChecklistInstance,
     ChecklistItem,
@@ -179,6 +180,7 @@ __all__ = [
     "AuthorityDocument",
     "ExamSeries",
     "CalendarDay",
+    "Campus",
     "Institution",
     "InstitutionClient",
     "InstitutionDomain",
