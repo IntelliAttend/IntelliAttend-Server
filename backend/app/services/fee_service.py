@@ -36,6 +36,7 @@ from app.models.fee import (
     FeeAgreementLine,
     FeeFirm,
     FeeHead,
+    FeeInstalment,
     FeeReceipt,
     FeeRefund,
     FeeStructure,
@@ -269,6 +270,50 @@ class FeeService:
     # ------------------------------------------------------------------
     # structures
     # ------------------------------------------------------------------
+    @staticmethod
+    async def _generate_instalments(
+        session: AsyncSession,
+        agreement: FeeAgreement,
+        template_lines: list[FeeStructureLine],
+    ) -> list[FeeInstalment]:
+        """One instalment per period of each head's recurrence.
+
+        ``once`` produces one instalment with no due date; ``term`` two;
+        ``month`` three; ``year`` one dated at the fiscal year end. Amounts
+        are split evenly and rounded so the sum equals the agreed amount.
+        """
+        counts = {"once": 1, "term": 2, "month": 3, "year": 1}
+        created: list[FeeInstalment] = []
+        year_start = int(str(agreement.academic_year)[:4])
+        for line in template_lines:
+            head = await session.get(FeeHead, line.head_id)
+            recurrence = getattr(head, "recurrence", "once") if head else "once"
+            n = counts.get(recurrence, 1)
+            base = _round(line.amount / n)
+            for seq in range(1, n + 1):
+                due = None
+                if recurrence == "term":
+                    due = date(year_start, 7 if seq == 1 else 1, 1)
+                elif recurrence == "month":
+                    due = date(year_start, 7 + (seq - 1) * 3, 1)
+                    if due.month > 12:
+                        due = date(year_start + 1, due.month - 12, 1)
+                elif recurrence == "year":
+                    due = date(year_start + 1, 6, 30)
+                amount = base
+                if seq == n:  # last instalment absorbs rounding residue
+                    amount = _round(line.amount - base * (n - 1))
+                row = FeeInstalment(
+                    institution_id=agreement.institution_id,
+                    agreement_id=agreement.id, head_id=line.head_id,
+                    sequence=seq, due_date=due, amount=amount,
+                )
+                stamp_instance(row)
+                session.add(row)
+                created.append(row)
+        await session.flush()
+        return created
+
     @staticmethod
     async def revise_structure(
         *,
@@ -581,6 +626,9 @@ class FeeService:
             total += tl.amount
         agreement.agreed_total = _round(total)
         await session.flush()
+
+        # C5: turn each head's recurrence into a dated instalment schedule.
+        await FeeService._generate_instalments(session, agreement, template_lines)
 
         await Outbox.publish(
             session,

@@ -44,6 +44,7 @@ from sqlalchemy import (
     Integer,
     String,
     Text,
+    UniqueConstraint,
     text,
 )
 from sqlalchemy.dialects.postgresql import JSONB
@@ -333,6 +334,38 @@ class FeeAdjustment(Base):
     created_by: Mapped[str | None] = mapped_column(String(128), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=lambda: datetime.now(UTC), index=True
+    )
+
+
+class FeeInstalment(Base):
+    """A dated instalment of an agreed fee.
+
+    recurrence on fee_heads drives how many instalments a head produces.
+    The amount is a timeline view of the agreement, not a second source of
+    truth - dues are still computed from agreement/receipt/adjustment.
+    """
+
+    __tablename__ = "fee_instalments"
+
+    id: Mapped[str] = mapped_column(String(40), primary_key=True, default=_uuid)
+    institution_id: Mapped[str | None] = mapped_column(
+        String(20), ForeignKey("institutions.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    agreement_id: Mapped[str] = mapped_column(
+        String(40), ForeignKey("fee_agreements.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    head_id: Mapped[str | None] = mapped_column(
+        String(40), ForeignKey("fee_heads.id", ondelete="RESTRICT"), nullable=True
+    )
+    sequence: Mapped[int] = mapped_column(Integer, nullable=False)
+    due_date: Mapped[date | None] = mapped_column(Date, nullable=True, index=True)
+    amount: Mapped[float] = mapped_column(Float, nullable=False, default=0)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=lambda: datetime.now(UTC)
+    )
+
+    __table_args__ = (
+        UniqueConstraint("agreement_id", "head_id", "sequence", name="uq_fee_instalments"),
     )
 
 

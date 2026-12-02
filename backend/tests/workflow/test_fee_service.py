@@ -90,6 +90,23 @@ async def test_the_catalogue_lists_firms_with_their_heads(session):
 
 
 @pytest.mark.asyncio
+async def test_recurrence_generates_an_instalment_schedule(session):
+    """C5: fee_heads.recurrence is no longer a dead field."""
+    from sqlalchemy import select
+
+    from app.models.fee import FeeInstalment
+
+    await _catalogue(session)  # heads have recurrence='once'
+    await FeeService.apply_structure(
+        student_id="26-001@tenant_a", structure_code="2026-27-standard",
+        academic_year="2026-27", session=session,
+    )
+    rows = (await session.execute(select(FeeInstalment))).scalars().all()
+    assert len(rows) == 2  # one per head
+    assert sum(r.amount for r in rows) == 50000.0
+
+
+@pytest.mark.asyncio
 async def test_rollover_is_idempotent(session):
     """C7: a second run does not create a second agreement for the year."""
     from app.models.academic_term import AcademicTerm
