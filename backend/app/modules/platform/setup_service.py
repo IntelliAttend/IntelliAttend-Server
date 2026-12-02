@@ -344,6 +344,37 @@ async def publish(
             except ValueError as exc:
                 raise HTTPException(status_code=400, detail={"error_code": "UNKNOWN_PRESET", "message": str(exc)}) from exc
 
+        # 5b. Default period grid (slot definitions) seed (idempotent).
+        from app.models.slot_definition import SlotDefinition
+        from datetime import time as _time
+
+        default_slots = [
+            (1, "Period 1", _time(9, 30), _time(10, 20), False, "regular", 1),
+            (2, "Period 2", _time(10, 20), _time(11, 10), False, "regular", 2),
+            (3, "Period 3", _time(11, 20), _time(12, 10), False, "regular", 3),
+            (4, "Period 4", _time(12, 50), _time(13, 50), False, "regular", 4),
+            (5, "Period 5", _time(13, 50), _time(14, 50), False, "regular", 5),
+            (6, "Period 6", _time(14, 50), _time(15, 50), False, "regular", 6),
+        ]
+        existing_slot = (await session.execute(
+            select(SlotDefinition).where(SlotDefinition.institution_id == institution_id).limit(1)
+        )).scalar_one_or_none()
+        if existing_slot is None:
+            for pn, pname, st, et, is_break, stype, so in default_slots:
+                session.add(SlotDefinition(
+                    institution_id=institution_id,
+                    period_number=pn,
+                    period_name=pname,
+                    start_time=st,
+                    end_time=et,
+                    is_break=is_break,
+                    slot_type=stype,
+                    sort_order=so,
+                    scope_type="institution",
+                    scope_id=None,
+                    status="published",
+                ))
+
         # 5b. Academic structure seed (idempotent).
         from app.models.department import Department, Program, Section
         from app.models.academic_term import AcademicTerm
