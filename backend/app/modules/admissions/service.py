@@ -575,7 +575,7 @@ class AdmissionService:
 
             # B3: a section belongs to one academic year. Never enrol a Year 1
             # student into a Year 2 section because an id was passed by hand.
-            section = await session.get(Section, admission.section_id)
+            section = guard_fetch_or_none(await session.get(Section, admission.section_id))
             if section is None or section.institution_id != tenant_id:
                 raise AdmissionError("The selected section does not belong to this institution")
             if section.academic_year != academic_year:

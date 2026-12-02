@@ -28,7 +28,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_session_factory
 from app.core.outbox import Outbox
-from app.core.tenancy.repository import scope_select, stamp_instance
+from app.core.tenancy.repository import guard_fetch_or_none, scope_select, stamp_instance
 from app.core.workflow import WorkflowEngine
 from app.models.fee import (
     FeeAdjustment,
@@ -286,7 +286,7 @@ class FeeService:
         created: list[FeeInstalment] = []
         year_start = int(str(agreement.academic_year)[:4])
         for line in template_lines:
-            head = await session.get(FeeHead, line.head_id)
+            head = guard_fetch_or_none(await session.get(FeeHead, line.head_id))
             recurrence = getattr(head, "recurrence", "once") if head else "once"
             n = counts.get(recurrence, 1)
             base = _round(line.amount / n)
@@ -751,7 +751,7 @@ class FeeService:
         # C1/C2: a receipt belongs to exactly one academic year. Derive it
         # from the agreement when the caller did not supply it.
         if academic_year is None and agreement_id is not None:
-            agreement = await session.get(FeeAgreement, agreement_id)
+            agreement = guard_fetch_or_none(await session.get(FeeAgreement, agreement_id))
             if agreement is not None:
                 academic_year = agreement.academic_year
         if academic_year is None:
@@ -894,7 +894,7 @@ class FeeService:
         created_by: str | None,
     ) -> dict[str, Any]:
         if academic_year is None and agreement_id is not None:
-            agreement = await session.get(FeeAgreement, agreement_id)
+            agreement = guard_fetch_or_none(await session.get(FeeAgreement, agreement_id))
             if agreement is not None:
                 academic_year = agreement.academic_year
         if academic_year is None:
@@ -1300,13 +1300,16 @@ class FeeService:
         from_year = await validate_academic_year(session, tenant_id, from_year)
         to_year = await validate_academic_year(session, tenant_id, to_year)
 
-        stmt = select(FeeAgreement.student_id).where(
-            FeeAgreement.academic_year == from_year,
-            FeeAgreement.status == "active",
+        stmt = scope_select(
+            select(FeeAgreement.student_id).where(
+                FeeAgreement.academic_year == from_year,
+                FeeAgreement.status == "active",
+            ),
+            FeeAgreement,
         )
         if student_ids is not None:
             stmt = stmt.where(FeeAgreement.student_id.in_(student_ids))
-        students = list((await session.execute(scope_select(stmt, FeeAgreement))).scalars().all())
+        students = list((await session.execute(stmt)).scalars().all())
 
         applied = 0
         skipped = 0
