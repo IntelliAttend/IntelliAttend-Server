@@ -39,16 +39,17 @@ PRs), so direction comes from the code audit recorded here, not from stale docs.
 - [x] **A5 — Never accept a made-up academic year.** Admission and fee take `academic_year`
   as a free string with no check. Fix: validate against `academic_terms` for the institution;
   fail closed. Done when: an unknown year returns a clear error, not silent bad data.
-- [ ] **A6 — Term management is missing completely.** No service, no route; terms were seeded
+- [x] **A6 — Term management is missing completely.** No service, no route; terms were seeded
   once by a migration with `source='convention'`. Fix: service + API + UI to create a term
   and confirm real dates (`source='confirmed'`). Done when: a school sets its own terms in product.
-- [ ] **A7 — Make admission batches real.** `models/admission_batch.py` exists (migration
+- [x] **A7 — Make admission batches real.** `models/admission_batch.py` exists (migration
   0090) but has no service, no route, no seed. Fix: service + API + seed; link sections to
   batches. Done when: a batch can be created, listed, and chosen at admission.
-- [ ] **A8 — Decide on the offering/elective engine.** `course_offerings`, `student_groups`,
-  `enrollment_policy` are documented but absent in code. **Decision required from product.**
-  Recommendation: defer (K‑12 does not need electives yet). Write the decision down; never
-  leave half-built tables.
+- [x] **A8 — DECIDED: defer the offering/elective engine.** `course_offerings`, `student_groups`,
+  2026-12-02 decision: defer - K-12 does not need electives yet;
+  no half-built tables. Revisit when a higher-ed tenant actually needs
+  student_choice enrollment. Section academic_year/semester remain the
+  documented legacy source until then (A2).
 - [x] **A9 — Campus must be a real entity (naming + structure root fix).** Four tables store
   `campus_id` as a bare string with two inconsistent widths (`String(20)` and `String(50)`),
   and there is no `campuses` table. Create `campuses(id, institution_id, code, name, ...)`;
