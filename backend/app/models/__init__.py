@@ -118,6 +118,7 @@ from app.models.tenant_audit import TenantAuditEvent
 from app.models.tenant_setup_draft import TenantSetupDraft
 from app.models.transport import BusBoarding, BusDevice, BusPosition, BusTrip
 from app.models.user import User
+from app.models.user_campus import UserCampus
 from app.models.withdrawal import StudentWithdrawal
 from app.models.workflow import (
     WorkflowDefinition,
@@ -204,6 +205,7 @@ __all__ = [
     "UserCapabilityOverride",
     "UserRole",
     "User",
+    "UserCampus",
     "StudentProfile",
     "FacultyProfile",
     "BoardProfile",
