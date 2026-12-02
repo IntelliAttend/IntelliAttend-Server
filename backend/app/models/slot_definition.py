@@ -4,11 +4,12 @@ Each row defines one period or break in the daily schedule.
 The combination of (institution_id, period_number) uniquely identifies a slot.
 """
 
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 
 from sqlalchemy import (
     Boolean,
     CheckConstraint,
+    Date,
     ForeignKey,
     Index,
     Integer,
@@ -28,6 +29,13 @@ class SlotDefinition(Base):
     institution_id: Mapped[str] = mapped_column(
         String(20), ForeignKey("institutions.id", ondelete="CASCADE"), nullable=False
     )
+    scope_type: Mapped[str] = mapped_column(String(20), nullable=False, default="institution", server_default="institution")
+    scope_id: Mapped[str | None] = mapped_column(String(50), nullable=True)
+    is_default: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="false")
+    status: Mapped[str] = mapped_column(String(20), nullable=False, default="published", server_default="published")
+    version_no: Mapped[int] = mapped_column(Integer, nullable=False, default=1, server_default="1")
+    effective_from: Mapped[date | None] = mapped_column(Date, nullable=True)
+    source: Mapped[str] = mapped_column(String(20), nullable=False, default="configured", server_default="configured")
     period_number: Mapped[int] = mapped_column(Integer, nullable=False)
     period_name: Mapped[str] = mapped_column(String(100), nullable=False)
     start_time: Mapped[str] = mapped_column(Time, nullable=False)
@@ -41,14 +49,30 @@ class SlotDefinition(Base):
     __table_args__ = (
         UniqueConstraint(
             "institution_id",
+            "scope_type",
+            "scope_id",
             "period_number",
-            name="uq_slot_definitions_inst_period",
+            name="uq_slot_definitions_scope_period",
         ),
         UniqueConstraint(
             "institution_id",
+            "scope_type",
+            "scope_id",
             "start_time",
             "end_time",
-            name="uq_slot_definitions_inst_time",
+            name="uq_slot_definitions_scope_time",
+        ),
+        CheckConstraint(
+            "scope_type IN ('institution', 'campus', 'department', 'program', 'section')",
+            name="ck_slot_definitions_scope_type",
+        ),
+        CheckConstraint(
+            "status IN ('draft', 'published', 'retired')",
+            name="ck_slot_definitions_status",
+        ),
+        CheckConstraint(
+            "source IN ('backfill', 'configured', 'imported')",
+            name="ck_slot_definitions_source",
         ),
         CheckConstraint(
             "slot_type IN ('regular', 'break', 'lab')",
