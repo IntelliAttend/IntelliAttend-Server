@@ -122,7 +122,7 @@ class PinService:
         salt = secrets.token_hex(16)  # 128-bit random salt
         pin_hash = _hash_pin(pin, salt)
         lookup = _lookup_hash(pin)
-        now = datetime.now(UTC).replace(tzinfo=None)
+        now = datetime.now(UTC)
 
         factory = get_session_factory()
         async with factory() as db:

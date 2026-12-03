@@ -7,7 +7,7 @@ on the SmartBoard, without needing real-time internet on their phone.
 
 from datetime import UTC, datetime
 
-from sqlalchemy import ForeignKey, String
+from sqlalchemy import DateTime, ForeignKey, String
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.models.base import Base
@@ -27,9 +27,12 @@ class FacultyPin(Base):
     pin_salt: Mapped[str] = mapped_column(String(64), nullable=False)
     pin_lookup_hash: Mapped[str] = mapped_column(String(64), nullable=True, index=True)
     # expires_at kept nullable for migration compatibility; PINs do not expire until faculty changes them.
-    expires_at: Mapped[datetime | None] = mapped_column(nullable=True)
-    created_at: Mapped[datetime] = mapped_column(nullable=False, default=lambda: datetime.now(UTC))
+    expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=lambda: datetime.now(UTC)
+    )
     updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
         nullable=False,
         default=lambda: datetime.now(UTC),
         onupdate=lambda: datetime.now(UTC),
