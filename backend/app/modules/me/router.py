@@ -117,6 +117,130 @@ DASHBOARDS = (
 )
 
 
+
+
+# Navigation registry: the single source of truth for the admin panel sidebar.
+# The frontend builds its sidebar from this data (filtered by enabled modules,
+# surfaces, capabilities, and permissions). No hardcoded menu on the client.
+NAVIGATION = (
+    # group, label, route, icon, module, allowed_axes, required_permissions
+    # --- Infrastructure (Super Admins) ---
+    {"group": "Platform", "label": "Dashboard", "route": "/dashboard/infrastructure", "icon": "layout-dashboard", "module": "admin_console", "capability": "user.manage", "axes": ["infra"], "perms": []},
+    {"group": "Platform", "label": "Access & Modules", "route": "/dashboard/infrastructure/access", "icon": "key-round", "module": "admin_console", "capability": "settings.edit", "axes": ["infra"], "perms": []},
+    {"group": "Platform", "label": "Platform Console", "route": "/dashboard/infrastructure/platform", "icon": "database", "module": "admin_console", "capability": "user.manage", "axes": ["infra"], "perms": ["tenant:view"]},
+    {"group": "Platform", "label": "Setup & Customize", "route": "/dashboard/infrastructure/platform/setup", "icon": "sparkles", "module": "admin_console", "capability": "user.manage", "axes": ["infra"], "perms": ["tenant:view"]},
+    {"group": "Platform", "label": "Platform (legacy)", "route": "/dashboard/infrastructure/platform/legacy", "icon": "layout-dashboard", "module": "admin_console", "capability": "user.manage", "axes": ["infra"], "perms": []},
+    {"group": "Platform", "label": "Institutions", "route": "/dashboard/infrastructure/platform/legacy/institutions", "icon": "building-2", "module": "admin_console", "capability": "user.manage", "axes": ["infra"], "perms": []},
+    {"group": "Platform", "label": "Onboard", "route": "/dashboard/infrastructure/platform/legacy/onboard", "icon": "building-2", "module": "admin_console", "capability": "user.manage", "axes": ["infra"], "perms": []},
+    {"group": "Platform", "label": "Catalog", "route": "/dashboard/infrastructure/platform/legacy/catalog", "icon": "layers", "module": "admin_console", "capability": "user.manage", "axes": ["infra"], "perms": []},
+    {"group": "Platform", "label": "Audit ledger", "route": "/dashboard/infrastructure/platform/legacy/audit", "icon": "fingerprint", "module": "admin_console", "capability": "user.manage", "axes": ["infra"], "perms": []},
+    {"group": "Infrastructure", "label": "Infrastructure", "route": "/dashboard/infrastructure/rooms", "icon": "building-2", "module": "admin_console", "capability": "user.manage", "axes": ["infra"], "perms": ["room:view"]},
+    {"group": "Infrastructure", "label": "Board Assignment", "route": "/dashboard/infrastructure/boards", "icon": "layers", "module": "admin_console", "capability": "board.display", "axes": ["infra"], "perms": ["smartboard:view"]},
+    {"group": "Infrastructure", "label": "Security", "route": "/dashboard/infrastructure/security", "icon": "fingerprint", "module": "admin_console", "capability": "user.manage", "axes": ["infra"], "perms": ["audit:view"]},
+    {"group": "Infrastructure", "label": "SmartBoards", "route": "/dashboard/infrastructure/smartboards", "icon": "monitor", "module": "smartboard", "capability": "board.display", "axes": ["infra"], "perms": ["smartboard:view"]},
+    {"group": "Infrastructure", "label": "Updates", "route": "/dashboard/infrastructure/updates", "icon": "upload", "module": "admin_console", "capability": "board.update", "axes": ["infra"], "perms": ["smartboard:manage"]},
+    {"group": "Infrastructure", "label": "Push Notifications", "route": "/dashboard/infrastructure/notifications", "icon": "bell", "module": "admin_console", "capability": "notify.send", "axes": ["infra"], "perms": ["notification:send"]},
+    {"group": "Infrastructure", "label": "Timetable", "route": "/dashboard/infrastructure/timetable", "icon": "calendar", "module": "admin_console", "capability": "timetable.view", "axes": ["infra"], "perms": []},
+    {"group": "Infrastructure", "label": "Calendar", "route": "/dashboard/infrastructure/calendar", "icon": "calendar-days", "module": "admin_console", "capability": "report.view", "axes": ["infra"], "perms": []},
+    {"group": "Infrastructure", "label": "Exam Sessions", "route": "/dashboard/infrastructure/exam-sessions", "icon": "calendar-clock", "module": "admin_console", "capability": "exams.view", "axes": ["infra"], "perms": []},
+    {"group": "Infrastructure", "label": "Exam Series", "route": "/dashboard/infrastructure/exam-series", "icon": "calendar-clock", "module": "admin_console", "capability": "exams.view", "axes": ["infra"], "perms": []},
+    {"group": "Infrastructure", "label": "Authority Docs", "route": "/dashboard/infrastructure/authority-documents", "icon": "calendar-clock", "module": "admin_console", "capability": "report.view", "axes": ["infra"], "perms": []},
+    {"group": "Infrastructure", "label": "Schedules", "route": "/dashboard/infrastructure/scheduled-actions", "icon": "clock", "module": "admin_console", "capability": "report.view", "axes": ["infra"], "perms": []},
+    {"group": "Infrastructure", "label": "Planning Grids", "route": "/dashboard/infrastructure/planning-grids", "icon": "layers", "module": "admin_console", "capability": "report.view", "axes": ["infra"], "perms": []},
+    {"group": "Infrastructure", "label": "Slots", "route": "/dashboard/infrastructure/slot-definitions", "icon": "clock", "module": "admin_console", "capability": "report.view", "axes": ["infra"], "perms": []},
+    {"group": "Infrastructure", "label": "Resources", "route": "/dashboard/infrastructure/resources", "icon": "file-up", "module": "admin_console", "capability": "report.view", "axes": ["infra"], "perms": []},
+    {"group": "Infrastructure", "label": "Storage", "route": "/dashboard/infrastructure/storage", "icon": "database", "module": "admin_console", "capability": "report.view", "axes": ["infra"], "perms": []},
+    # --- Academic (Admins) ---
+    {"group": "Academics", "label": "Dashboard", "route": "/dashboard/academic", "icon": "layout-dashboard", "module": "admin_console", "capability": "report.view", "axes": ["academic"], "perms": []},
+    {"group": "Academics", "label": "Access & Modules", "route": "/dashboard/academic/access", "icon": "key-round", "module": "admin_console", "capability": "settings.edit", "axes": ["academic"], "perms": []},
+    {"group": "Academics", "label": "SmartBoards", "route": "/dashboard/academic/smartboards", "icon": "monitor", "module": "smartboard", "capability": "board.display", "axes": ["academic"], "perms": ["smartboard:view"]},
+    {"group": "Academics", "label": "Classes", "route": "/dashboard/academic/classes", "icon": "book-open", "module": "attendance_core", "capability": "student.view", "axes": ["academic"], "perms": []},
+    {"group": "Academics", "label": "Students", "route": "/dashboard/academic/students", "icon": "users", "module": "attendance_core", "capability": "student.view", "axes": ["academic"], "perms": ["student:view"]},
+    {"group": "Academics", "label": "Structure", "route": "/dashboard/academic/structure", "icon": "layers", "module": "admin_console", "capability": "user.manage", "axes": ["academic"], "perms": ["academic:view"]},
+    {"group": "Academics", "label": "Admissions", "route": "/dashboard/academic/admissions", "icon": "file-plus-2", "module": "admissions", "capability": "admissions.verify", "axes": ["academic"], "perms": ["admission:submit"]},
+    {"group": "Academics", "label": "Workflow", "route": "/dashboard/academic/workflow", "icon": "git-branch", "module": "admin_console", "capability": "office.workflow", "axes": ["academic"], "perms": ["workflow:view"]},
+    {"group": "Academics", "label": "Documents", "route": "/dashboard/academic/documents", "icon": "file-text", "module": "admin_console", "capability": "office.workflow", "axes": ["academic"], "perms": ["workflow:view"]},
+    {"group": "Academics", "label": "Fees", "route": "/dashboard/academic/fees", "icon": "wallet", "module": "fees", "capability": "fees.view", "axes": ["academic"], "perms": ["fee:view"]},
+    {"group": "Academics", "label": "Report Catalog", "route": "/dashboard/academic/report-catalog", "icon": "table-2", "module": "admin_console", "capability": "report.view", "axes": ["academic"], "perms": ["report:view"]},
+    {"group": "Academics", "label": "Exams", "route": "/dashboard/academic/exams", "icon": "clipboard-check", "module": "examinations", "capability": "exams.view", "axes": ["academic"], "perms": ["exam:view"]},
+    {"group": "Academics", "label": "Exit / TC", "route": "/dashboard/academic/transfers", "icon": "file-badge", "module": "admin_console", "capability": "report.view", "axes": ["academic"], "perms": ["tc:submit"]},
+    {"group": "Academics", "label": "Withdrawal", "route": "/dashboard/academic/withdrawal", "icon": "user-x", "module": "admin_console", "capability": "report.view", "axes": ["academic"], "perms": ["withdrawal:view"]},
+    {"group": "Academics", "label": "Progression", "route": "/dashboard/academic/progression", "icon": "graduation-cap", "module": "admin_console", "capability": "report.view", "axes": ["academic"], "perms": ["promotion:approve"]},
+    {"group": "Academics", "label": "Academics", "route": "/dashboard/academic/academics", "icon": "award", "module": "admin_console", "capability": "report.view", "axes": ["academic"], "perms": ["academic:view"]},
+    {"group": "Academics", "label": "Discipline", "route": "/dashboard/academic/discipline", "icon": "shield-alert", "module": "admin_console", "capability": "report.view", "axes": ["academic"], "perms": ["discipline:view"]},
+    {"group": "Academics", "label": "Messaging", "route": "/dashboard/academic/messaging", "icon": "message-square", "module": "notifications", "capability": "notify.send", "axes": ["academic"], "perms": ["notification:view"]},
+    {"group": "Academics", "label": "Transport", "route": "/dashboard/academic/transport", "icon": "bus", "module": "transport", "capability": "report.view", "axes": ["academic"], "perms": []},
+    {"group": "Academics", "label": "Integrations", "route": "/dashboard/academic/integrations", "icon": "key-round", "module": "admin_console", "capability": "report.view", "axes": ["academic"], "perms": ["integration:view"]},
+    {"group": "Academics", "label": "Faculty", "route": "/dashboard/academic/faculty", "icon": "user-square-2", "module": "attendance_core", "capability": "faculty.view", "axes": ["academic"], "perms": ["faculty:view"]},
+    {"group": "Academics", "label": "Curriculum", "route": "/dashboard/academic/curriculum", "icon": "book-open", "module": "syllabus", "capability": "curriculum.view", "axes": ["academic"], "perms": ["curriculum:view"]},
+    {"group": "Academics", "label": "Timetable", "route": "/dashboard/academic/timetable", "icon": "calendar", "module": "attendance_core", "capability": "timetable.view", "axes": ["academic"], "perms": []},
+    {"group": "Academics", "label": "Calendar", "route": "/dashboard/academic/calendar", "icon": "calendar-days", "module": "attendance_core", "capability": "report.view", "axes": ["academic"], "perms": []},
+    {"group": "Academics", "label": "Exam Sessions", "route": "/dashboard/academic/exam-sessions", "icon": "calendar-clock", "module": "examinations", "capability": "exams.view", "axes": ["academic"], "perms": []},
+    {"group": "Academics", "label": "Exam Series", "route": "/dashboard/academic/exam-series", "icon": "calendar-clock", "module": "examinations", "capability": "exams.view", "axes": ["academic"], "perms": []},
+    {"group": "Academics", "label": "Authority Docs", "route": "/dashboard/academic/authority-documents", "icon": "calendar-clock", "module": "admin_console", "capability": "report.view", "axes": ["academic"], "perms": []},
+    {"group": "Academics", "label": "Schedules", "route": "/dashboard/academic/scheduled-actions", "icon": "clock", "module": "admin_console", "capability": "report.view", "axes": ["academic"], "perms": []},
+    {"group": "Academics", "label": "Planning Grids", "route": "/dashboard/academic/planning-grids", "icon": "layers", "module": "admin_console", "capability": "report.view", "axes": ["academic"], "perms": []},
+    {"group": "Academics", "label": "Slots", "route": "/dashboard/academic/slot-definitions", "icon": "clock", "module": "attendance_core", "capability": "report.view", "axes": ["academic"], "perms": []},
+    {"group": "Academics", "label": "Sessions", "route": "/dashboard/academic/sessions", "icon": "history", "module": "attendance_core", "capability": "session.create", "axes": ["academic"], "perms": ["session:view"]},
+    {"group": "Academics", "label": "Attendance", "route": "/dashboard/academic/attendance", "icon": "bar-chart-3", "module": "attendance_core", "capability": "attendance.view", "axes": ["academic"], "perms": ["attendance:view"]},
+    {"group": "Academics", "label": "Leave Approvals", "route": "/dashboard/academic/leave", "icon": "calendar-clock", "module": "leaves", "capability": "leave.approve", "axes": ["academic"], "perms": ["leave:approve"]},
+    {"group": "Academics", "label": "Reports", "route": "/dashboard/academic/reports", "icon": "file-spreadsheet", "module": "admin_console", "capability": "report.view", "axes": ["academic"], "perms": ["report:view"]},
+    # --- Faculty Self-Service ---
+    {"group": "Faculty", "label": "Dashboard", "route": "/dashboard/faculty", "icon": "layout-dashboard", "module": "attendance_core", "capability": "faculty.view", "axes": ["faculty"], "perms": []},
+    {"group": "Faculty", "label": "Access & Modules", "route": "/dashboard/faculty/access", "icon": "key-round", "module": "attendance_core", "capability": "settings.edit", "axes": ["faculty"], "perms": []},
+    {"group": "Faculty", "label": "My Students", "route": "/dashboard/faculty/students", "icon": "users", "module": "attendance_core", "capability": "student.view", "axes": ["faculty"], "perms": []},
+    {"group": "Faculty", "label": "Absentees", "route": "/dashboard/faculty/absentees", "icon": "user-x", "module": "attendance_core", "capability": "attendance.view", "axes": ["faculty"], "perms": []},
+    {"group": "Faculty", "label": "Timetable", "route": "/dashboard/faculty/timetable", "icon": "calendar", "module": "attendance_core", "capability": "timetable.view", "axes": ["faculty"], "perms": []},
+    {"group": "Faculty", "label": "Sessions", "route": "/dashboard/faculty/sessions", "icon": "history", "module": "attendance_core", "capability": "session.create", "axes": ["faculty"], "perms": []},
+    {"group": "Faculty", "label": "Attendance", "route": "/dashboard/faculty/attendance", "icon": "bar-chart-3", "module": "attendance_core", "capability": "attendance.mark", "axes": ["faculty"], "perms": []},
+    {"group": "Faculty", "label": "Curriculum", "route": "/dashboard/faculty/curriculum", "icon": "book-open", "module": "attendance_core", "capability": "curriculum.view", "axes": ["faculty"], "perms": []},
+    {"group": "Faculty", "label": "My Resources", "route": "/dashboard/faculty/resources", "icon": "file-up", "module": "attendance_core", "capability": "report.view", "axes": ["faculty"], "perms": []},
+    {"group": "Faculty", "label": "Reports", "route": "/dashboard/faculty/reports", "icon": "bar-chart-3", "module": "attendance_core", "capability": "report.view", "axes": ["faculty"], "perms": []},
+    {"group": "Faculty", "label": "Apply Leave", "route": "/dashboard/faculty/leave", "icon": "calendar-clock", "module": "attendance_core", "capability": "leave.approve", "axes": ["faculty"], "perms": []},
+    {"group": "Faculty", "label": "Support", "route": "/dashboard/faculty/support", "icon": "help-circle", "module": "attendance_core", "capability": "report.view", "axes": ["faculty"], "perms": []},
+    # --- Student Self-Service ---
+    {"group": "Student", "label": "Dashboard", "route": "/dashboard/student", "icon": "layout-dashboard", "module": "student_app", "capability": "student.view", "axes": ["student"], "perms": []},
+    {"group": "Student", "label": "Access & Modules", "route": "/dashboard/student/access", "icon": "key-round", "module": "student_app", "capability": "settings.edit", "axes": ["student"], "perms": []},
+    {"group": "Student", "label": "Curriculum", "route": "/dashboard/student/curriculum", "icon": "book-open", "module": "student_app", "capability": "curriculum.view", "axes": ["student"], "perms": []},
+    {"group": "Student", "label": "Resources", "route": "/dashboard/student/resources", "icon": "file-up", "module": "student_app", "capability": "report.view", "axes": ["student"], "perms": []},
+    {"group": "Student", "label": "Timetable", "route": "/dashboard/student/timetable", "icon": "calendar", "module": "student_app", "capability": "timetable.view", "axes": ["student"], "perms": []},
+    {"group": "Student", "label": "Attendance", "route": "/dashboard/student/attendance", "icon": "bar-chart-3", "module": "student_app", "capability": "attendance.view", "axes": ["student"], "perms": []},
+    {"group": "Student", "label": "Apply Leave", "route": "/dashboard/student/leave", "icon": "calendar-clock", "module": "student_app", "capability": "leave.approve", "axes": ["student"], "perms": []},
+    {"group": "Student", "label": "Notifications", "route": "/dashboard/student/notifications", "icon": "bell", "module": "student_app", "capability": "notify.send", "axes": ["student"], "perms": []},
+    {"group": "Student", "label": "Progress", "route": "/dashboard/student/progress", "icon": "bar-chart-3", "module": "student_app", "capability": "report.view", "axes": ["student"], "perms": []},
+    # --- HOD ---
+    {"group": "HOD", "label": "Dashboard", "route": "/dashboard/hod", "icon": "layout-dashboard", "module": "attendance_core", "capability": "faculty.view", "axes": ["hod"], "perms": []},
+    {"group": "HOD", "label": "Access & Modules", "route": "/dashboard/hod/access", "icon": "key-round", "module": "attendance_core", "capability": "settings.edit", "axes": ["hod"], "perms": []},
+    {"group": "HOD", "label": "Department Students", "route": "/dashboard/hod/students", "icon": "users", "module": "attendance_core", "capability": "student.view", "axes": ["hod"], "perms": ["student:view"]},
+    {"group": "HOD", "label": "Department Faculty", "route": "/dashboard/hod/faculty", "icon": "user-square-2", "module": "attendance_core", "capability": "faculty.view", "axes": ["hod"], "perms": ["faculty:view"]},
+    {"group": "HOD", "label": "Leave Approvals", "route": "/dashboard/hod/leave", "icon": "calendar-clock", "module": "attendance_core", "capability": "leave.approve", "axes": ["hod"], "perms": ["leave:approve"]},
+    {"group": "HOD", "label": "Allocation", "route": "/dashboard/hod/allocation", "icon": "clipboard-list", "module": "attendance_core", "capability": "report.view", "axes": ["hod"], "perms": []},
+    {"group": "HOD", "label": "Sessions", "route": "/dashboard/hod/sessions", "icon": "history", "module": "attendance_core", "capability": "session.create", "axes": ["hod"], "perms": ["session:view"]},
+    {"group": "HOD", "label": "Reports", "route": "/dashboard/hod/reports", "icon": "bar-chart-3", "module": "attendance_core", "capability": "report.view", "axes": ["hod"], "perms": ["report:view"]},
+    {"group": "HOD", "label": "Curriculum", "route": "/dashboard/hod/curriculum", "icon": "book-open", "module": "attendance_core", "capability": "curriculum.view", "axes": ["hod"], "perms": ["curriculum:view"]},
+    {"group": "HOD", "label": "Timetable", "route": "/dashboard/hod/timetable", "icon": "calendar", "module": "attendance_core", "capability": "timetable.view", "axes": ["hod"], "perms": []},
+    {"group": "HOD", "label": "Calendar", "route": "/dashboard/hod/calendar", "icon": "calendar-days", "module": "attendance_core", "capability": "report.view", "axes": ["hod"], "perms": []},
+    {"group": "HOD", "label": "Push Notifications", "route": "/dashboard/hod/notifications", "icon": "bell", "module": "attendance_core", "capability": "notify.send", "axes": ["hod"], "perms": ["notification:send"]},
+    {"group": "HOD", "label": "SmartBoards", "route": "/dashboard/hod/smartboards", "icon": "monitor", "module": "attendance_core", "capability": "board.display", "axes": ["hod"], "perms": ["smartboard:view"]},
+    # --- Principal / Oversight ---
+    {"group": "Oversight", "label": "Dashboard", "route": "/dashboard/oversight", "icon": "layout-dashboard", "module": "admin_console", "capability": "report.view", "axes": ["oversight"], "perms": []},
+    {"group": "Oversight", "label": "Access & Modules", "route": "/dashboard/oversight/access", "icon": "key-round", "module": "admin_console", "capability": "settings.edit", "axes": ["oversight"], "perms": []},
+    {"group": "Oversight", "label": "All Departments", "route": "/dashboard/oversight/departments", "icon": "building-2", "module": "admin_console", "capability": "user.manage", "axes": ["oversight"], "perms": ["department:view"]},
+    {"group": "Oversight", "label": "All Faculty", "route": "/dashboard/oversight/faculty", "icon": "user-square-2", "module": "admin_console", "capability": "faculty.view", "axes": ["oversight"], "perms": ["faculty:view"]},
+    {"group": "Oversight", "label": "Leave Approvals", "route": "/dashboard/oversight/leave", "icon": "calendar-clock", "module": "admin_console", "capability": "leave.approve", "axes": ["oversight"], "perms": ["leave:approve"]},
+    {"group": "Oversight", "label": "All Students", "route": "/dashboard/oversight/students", "icon": "users", "module": "admin_console", "capability": "student.view", "axes": ["oversight"], "perms": ["student:view"]},
+    {"group": "Oversight", "label": "Sessions", "route": "/dashboard/oversight/sessions", "icon": "history", "module": "admin_console", "capability": "session.create", "axes": ["oversight"], "perms": ["session:view"]},
+    {"group": "Oversight", "label": "Reports", "route": "/dashboard/oversight/reports", "icon": "bar-chart-3", "module": "admin_console", "capability": "report.view", "axes": ["oversight"], "perms": ["report:view"]},
+    {"group": "Oversight", "label": "Classes", "route": "/dashboard/oversight/classes", "icon": "layers", "module": "admin_console", "capability": "report.view", "axes": ["oversight"], "perms": []},
+    {"group": "Oversight", "label": "Calendar", "route": "/dashboard/oversight/calendar", "icon": "calendar-days", "module": "admin_console", "capability": "report.view", "axes": ["oversight"], "perms": []},
+    {"group": "Oversight", "label": "Curriculum", "route": "/dashboard/oversight/curriculum", "icon": "book-open", "module": "admin_console", "capability": "curriculum.view", "axes": ["oversight"], "perms": ["curriculum:view"]},
+    {"group": "Oversight", "label": "Allocation", "route": "/dashboard/oversight/allocation", "icon": "clipboard-list", "module": "admin_console", "capability": "report.view", "axes": ["oversight"], "perms": []},
+    {"group": "Oversight", "label": "SmartBoards", "route": "/dashboard/oversight/smartboards", "icon": "monitor", "module": "admin_console", "capability": "board.display", "axes": ["oversight"], "perms": ["smartboard:view"]},
+    {"group": "Oversight", "label": "Security Events", "route": "/dashboard/oversight/security", "icon": "shield-alert", "module": "admin_console", "capability": "user.manage", "axes": ["oversight"], "perms": []},
+    {"group": "Oversight", "label": "Push Notifications", "route": "/dashboard/oversight/notifications", "icon": "bell", "module": "admin_console", "capability": "notify.send", "axes": ["oversight"], "perms": ["notification:send"]},
+    {"group": "Oversight", "label": "Settings", "route": "/dashboard/oversight/settings", "icon": "settings", "module": "admin_console", "capability": "settings.edit", "axes": ["oversight"], "perms": []},
+)
+
 def _infer_plan(modules: frozenset) -> str:
     """Backwards-compatible alias; the shared resolver lives in entitlements."""
     from app.core.tenancy.entitlements import infer_plan
@@ -144,6 +268,7 @@ async def my_context(ctx: AuthContext = Depends(authorize())):
             "role_definition": None,
             "role_axis": None,
             "dashboards": [],
+            "navigation": list(NAVIGATION),
         }
     if not ctx.institution_id:
         raise HTTPException(status_code=403, detail={"error_code": "TENANT_MISMATCH"})
@@ -329,6 +454,7 @@ async def my_context(ctx: AuthContext = Depends(authorize())):
         "permissions": sorted(ctx.permissions),
         "template": "departmental",
         "dashboards": [d for d in DASHBOARDS if d["module"] in module_codes],
+        "navigation": [n for n in NAVIGATION if (n["module"] is None or n["module"] in module_codes) and (n.get("capability") is None or n["capability"] not in capability_denied)],
     }
 
 
