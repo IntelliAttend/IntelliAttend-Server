@@ -60,7 +60,7 @@
 | `JWT_SECRET` | Configured ✓ |
 | `JWT_ALGORITHM` | `HS256` |
 | `JWT_EXPIRES_IN` | `86400` |
-| `FIREBASE_PROJECT_ID` | `intelliattend-a2564` |
+| `FIREBASE_PROJECT_ID` | `intelliattend-3745-prod` |
 | `GOOGLE_APPLICATION_CREDENTIALS` | `/app/serviceAccountKey.json` |
 | `CORS_ORIGINS` | Configured ✓ |
 | `LOG_LEVEL` | `INFO` |
@@ -72,26 +72,20 @@
 
 ## 4. Data Storage
 
-### ⚠️ CRITICAL: Backend uses Cloud Firestore
+### Data storage (current)
 
-The backend log confirms:
-```
-Database: Cloud Firestore (Project: intelliattend-a2564)
-```
+The backend uses **PostgreSQL and Redis**, not Firestore. This section was
+historically incorrect and has been corrected.
 
-**The backend does NOT use PostgreSQL or Redis.** All data is stored in Google Cloud Firestore.
-
-### PostgreSQL (on host, UNUSED)
 | Property | Value |
 |----------|-------|
-| Status | Running (systemd) |
-| Version | 16.14 |
-| Database | `intelliattend` |
-| Tables | **0 (EMPTY)** |
-| User | `intelliattend` |
-| Size | 7.3 MB |
+| Database | `intelliattend_school` on the droplet |
+| Alembic head | `0053_institution_clients` |
+| Cache | Redis (`intelliattend-redis-prod`) |
+| Firebase | Auth + FCM only, project `intelliattend-3745-prod` |
+| Backups | `/root/db-backups` on the droplet (outside the deploy tree) |
 
-**Note**: PostgreSQL is installed but NOT used by the backend.
+The old project `intelliattend-a2564` is now development-only.
 
 ### Redis (NOT installed)
 | Property | Value |

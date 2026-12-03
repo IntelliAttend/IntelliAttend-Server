@@ -437,6 +437,31 @@ curl -s http://localhost:8000/health | jq .status
 
 ---
 
+## Scheduled Security Review (quarterly)
+
+Run at the start of each quarter and record the date/owner here. See
+`docs/architecture/ENVIRONMENT_SEPARATION.md` for the environment matrix.
+
+- [ ] Rotate the **production** Firebase admin key: create new key → update
+      GitHub secret `FIREBASE_CREDENTIALS_PROD` → deploy → verify auth/FCM →
+      revoke the old key.
+- [ ] Rotate dev and staging Firebase keys the same way.
+- [ ] Rotate R2 credentials (`R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`,
+      `R2_SECRET_ACCESS_KEY`) and update the GitHub secrets.
+- [ ] Review GitHub org members, teams, and repo collaborators — confirm
+      mobile-app access is limited to the `mobile-apps` team and that no one
+      has unintended write/admin access.
+- [ ] Verify key files on the droplet are mode `0600`
+      (`ls -l /opt/intelliattend/backend/serviceAccountKey.json` and the
+      staging equivalent).
+- [ ] Run `python3 scripts/audit_environment_separation.py` (also runs in CI).
+- [ ] Confirm dev/staging databases contain **synthetic data only** — no
+      production dump or real student/faculty rows.
+- [ ] Confirm production backups exist in `/root/db-backups` and old ones are
+      removed after 7 days.
+
+---
+
 ## Emergency Contacts
 
 | Role | Contact | When to Call |

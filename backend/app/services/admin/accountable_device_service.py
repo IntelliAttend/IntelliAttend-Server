@@ -1,11 +1,13 @@
 import logging
-from datetime import datetime, timedelta
+from datetime import timedelta
 
 from fastapi import HTTPException, status
 from sqlalchemy import select
 
+from app.core import time as time_mod
 from app.core.database import get_session_factory
 from app.core.security import create_access_token, decode_token
+from app.core.tenancy.repository import guard_fetch_or_none, scope_select
 from app.models.board_profile import BoardProfile
 from app.models.user import User
 from app.schemas.device_schema import (
@@ -26,7 +28,7 @@ class AccountableDeviceService:
         has_hardware = False
 
         async with get_session_factory()() as session:
-            user_stmt = select(User).where(User.id == board_id).limit(1)
+            user_stmt = scope_select(select(User), User, allow_no_campus=True).where(User.id == board_id).limit(1)
             user_result = await session.execute(user_stmt)
             user = user_result.scalar_one_or_none()
             if user and (
@@ -40,7 +42,7 @@ class AccountableDeviceService:
                     },
                 )
 
-            stmt = select(BoardProfile).where(BoardProfile.user_id == board_id).limit(1)
+            stmt = scope_select(select(BoardProfile), BoardProfile, allow_no_campus=True).where(BoardProfile.user_id == board_id).limit(1)
             result = await session.execute(stmt)
             bp = result.scalar_one_or_none()
             if bp and bp.status == "active":
@@ -123,7 +125,7 @@ class AccountableDeviceService:
             raise HTTPException(status_code=401, detail="Verification token expired or invalid")
 
         async with get_session_factory()() as session:
-            user_stmt = select(User).where(User.id == board_id).limit(1)
+            user_stmt = scope_select(select(User), User, allow_no_campus=True).where(User.id == board_id).limit(1)
             user_result = await session.execute(user_stmt)
             user = user_result.scalar_one_or_none()
             if not user:
@@ -134,7 +136,7 @@ class AccountableDeviceService:
                     detail="Board disabled or deleted — cannot re-register.",
                 )
 
-            bp_stmt = select(BoardProfile).where(BoardProfile.user_id == board_id).limit(1)
+            bp_stmt = scope_select(select(BoardProfile), BoardProfile, allow_no_campus=True).where(BoardProfile.user_id == board_id).limit(1)
             bp_result = await session.execute(bp_stmt)
             bp = bp_result.scalar_one_or_none()
 
@@ -154,7 +156,7 @@ class AccountableDeviceService:
                 )
                 if metadata:
                     bp.hardware_details = metadata
-                bp.updated_at = datetime.utcnow()
+                bp.updated_at = time_mod.utc_now()
             else:
                 bp = BoardProfile(
                     user_id=board_id,
@@ -164,13 +166,13 @@ class AccountableDeviceService:
                     if metadata
                     else f"SmartBoard-{board_id}",
                     hardware_details=metadata,
-                    created_at=datetime.utcnow(),
-                    updated_at=datetime.utcnow(),
+                    created_at=time_mod.utc_now(),
+                    updated_at=time_mod.utc_now(),
                 )
                 session.add(bp)
 
             user.auth_status = "active"
-            user.updated_at = datetime.utcnow()
+            user.updated_at = time_mod.utc_now()
 
             if firebase_uid and not user.firebase_uid:
                 user.firebase_uid = firebase_uid
@@ -209,11 +211,11 @@ class AccountableDeviceService:
             if bp.room_id:
                 from app.models.department import Department, Room
 
-                room = await session.get(Room, bp.room_id)
+                room = guard_fetch_or_none(await session.get(Room, bp.room_id))
                 if room:
                     building = room.building
                     if room.department_id:
-                        dept = await session.get(Department, room.department_id)
+                        dept = guard_fetch_or_none(await session.get(Department, room.department_id))
                         department = dept.name if dept else None
             await session.commit()
 
@@ -285,12 +287,12 @@ class AccountableDeviceService:
         # valid, so ANY cache mismatch falls through to the authoritative DB path.
         if hardware_id_expected and hardware_id_expected == heartbeat.hardware_id:
             async with get_session_factory()() as session:
-                stmt = select(BoardProfile).where(BoardProfile.user_id == board_id).limit(1)
+                stmt = scope_select(select(BoardProfile), BoardProfile, allow_no_campus=True).where(BoardProfile.user_id == board_id).limit(1)
                 result = await session.execute(stmt)
                 bp = result.scalar_one_or_none()
                 if bp:
-                    bp.last_heartbeat_at = datetime.utcnow()
-                    bp.last_telemetry_at = datetime.utcnow()
+                    bp.last_heartbeat_at = time_mod.utc_now()
+                    bp.last_telemetry_at = time_mod.utc_now()
                     bp.app_version = heartbeat.app_version
                     bp.screen_state = heartbeat.screen_state
                     if heartbeat.system_metrics:
@@ -299,10 +301,10 @@ class AccountableDeviceService:
                         bp.network_latency_ms = heartbeat.system_metrics.network_latency_ms
                     await session.commit()
 
-            return {"status": "ok", "server_time": datetime.utcnow()}
+            return {"status": "ok", "server_time": time_mod.utc_now()}
 
         async with get_session_factory()() as session:
-            stmt = select(BoardProfile).where(BoardProfile.user_id == board_id).limit(1)
+            stmt = scope_select(select(BoardProfile), BoardProfile, allow_no_campus=True).where(BoardProfile.user_id == board_id).limit(1)
             result = await session.execute(stmt)
             bp = result.scalar_one_or_none()
             if not bp:
@@ -314,8 +316,8 @@ class AccountableDeviceService:
             if not binding_valid:
                 raise HTTPException(status_code=401, detail="Hardware security binding violation.")
 
-            bp.last_heartbeat_at = datetime.utcnow()
-            bp.last_telemetry_at = datetime.utcnow()
+            bp.last_heartbeat_at = time_mod.utc_now()
+            bp.last_telemetry_at = time_mod.utc_now()
             bp.app_version = heartbeat.app_version
             bp.screen_state = heartbeat.screen_state
             if heartbeat.system_metrics:
@@ -330,4 +332,4 @@ class AccountableDeviceService:
                 except Exception as e:
                     logger.debug("Failed to cache hardware_id for %s: %s", board_id, e)
 
-        return {"status": "ok", "server_time": datetime.utcnow()}
+        return {"status": "ok", "server_time": time_mod.utc_now()}

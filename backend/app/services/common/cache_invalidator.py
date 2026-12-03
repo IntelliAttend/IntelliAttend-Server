@@ -8,6 +8,7 @@ import logging
 from sqlalchemy import select
 
 from app.core.database import get_session_factory
+from app.core.tenancy.repository import scope_select
 from app.models.enrollment import Enrollment, TimetableSlot
 from app.models.user import User
 from app.services.board.board_hydration_service import BoardHydrationService
@@ -21,7 +22,7 @@ async def invalidate_timetable_slot(slot_id: int) -> None:
     """Invalidate caches for all users affected by a timetable slot change."""
     factory = get_session_factory()
     async with factory() as session:
-        stmt = select(TimetableSlot).where(TimetableSlot.id == slot_id)
+        stmt = scope_select(select(TimetableSlot), TimetableSlot).where(TimetableSlot.id == slot_id)
         result = await session.execute(stmt)
         slot = result.scalar_one_or_none()
         if not slot:
@@ -65,7 +66,7 @@ async def _invalidate_for_section_course(
     if faculty_id:
         affected_users.add(faculty_id)
 
-    stmt = select(Enrollment.student_id).where(
+    stmt = scope_select(select(Enrollment.student_id), Enrollment).where(
         Enrollment.section_id == section_id,
         Enrollment.course_code == course_code,
         Enrollment.status == "active",
@@ -74,7 +75,7 @@ async def _invalidate_for_section_course(
     for row in result.all():
         affected_users.add(row.student_id)
 
-    fac_stmt = select(TimetableSlot.faculty_id).where(
+    fac_stmt = scope_select(select(TimetableSlot.faculty_id), TimetableSlot).where(
         TimetableSlot.section_id == section_id,
         TimetableSlot.course_code == course_code,
     )
@@ -87,7 +88,7 @@ async def _invalidate_for_section_course(
         await invalidate_hydration_cache(role, uid)
 
     room_stmt = (
-        select(TimetableSlot.room_id)
+        scope_select(select(TimetableSlot.room_id), TimetableSlot)
         .where(
             TimetableSlot.section_id == section_id,
             TimetableSlot.course_code == course_code,
@@ -127,7 +128,7 @@ async def invalidate_attendance_students(course_code: str, section_id: str) -> N
 
     factory = get_session_factory()
     async with factory() as session:
-        stmt = select(Enrollment.student_id).where(
+        stmt = scope_select(select(Enrollment.student_id), Enrollment).where(
             Enrollment.course_code == course_code,
             Enrollment.section_id == section_id,
             Enrollment.status == "active",

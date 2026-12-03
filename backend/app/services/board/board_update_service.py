@@ -10,6 +10,7 @@ from sqlalchemy import select
 
 from app.core import redis as redis_core
 from app.core.database import get_session_factory
+from app.core.tenancy.repository import scope_select
 from app.models.board_config import BoardConfig
 
 logger = logging.getLogger(__name__)
@@ -43,7 +44,7 @@ class BoardUpdateService:
             factory = get_session_factory()
             async with factory() as session:
                 stmt = (
-                    select(BoardConfig)
+                    scope_select(select(BoardConfig), BoardConfig)
                     .where(
                         BoardConfig.board_id.is_(None),
                         BoardConfig.institution_id.is_(None),
@@ -115,7 +116,8 @@ class BoardUpdateService:
             logger.warning("Failed to copy installer to static dir: %s", e)
 
         now = datetime.now(UTC)
-        base_url = os.environ.get("SERVER_PUBLIC_URL", "https://api.intelliattend.app")
+        # Default to local, never silently to production.
+        base_url = os.environ.get("SERVER_PUBLIC_URL", "http://localhost:8000")
         download_url = f"{base_url}/api/v1/board/download/latest"
 
         minimum_version = BoardUpdateService._to_flutter_version(version, flutter_version)

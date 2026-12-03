@@ -7,6 +7,7 @@ from typing import Any, cast
 
 from sqlalchemy import or_, select
 
+from app.core.tenancy.repository import guard_fetch_or_none, scope_select
 from app.models.department import Section
 from app.models.student_profile import StudentProfile
 from app.models.user import User
@@ -29,7 +30,7 @@ class UserRepository(BaseRepository[User]):
         async with self.session_factory() as session:
             from sqlalchemy import func
 
-            stmt = select(User).where(func.lower(User.email) == email.strip().lower()).limit(1)
+            stmt = scope_select(select(User), User).where(func.lower(User.email) == email.strip().lower()).limit(1)
             result = await session.execute(stmt)
             return cast(User | None, result.scalar_one_or_none())
 
@@ -39,7 +40,7 @@ class UserRepository(BaseRepository[User]):
             from sqlalchemy import func
 
             stmt = (
-                select(User)
+                scope_select(select(User), User)
                 .join(StudentProfile, User.id == StudentProfile.user_id)
                 .where(func.upper(StudentProfile.roll_number) == roll_number.strip().upper())
                 .limit(1)
@@ -50,7 +51,7 @@ class UserRepository(BaseRepository[User]):
     async def get_user_with_profile(self, user_id: str) -> dict[str, Any] | None:
         """Fetch a user + their role-specific profile as a flat dict."""
         async with self.session_factory() as session:
-            user = await session.get(User, user_id)
+            user = guard_fetch_or_none(await session.get(User, user_id))
             if not user:
                 return None
             data = {
@@ -85,7 +86,7 @@ class UserRepository(BaseRepository[User]):
     async def backfill_firebase_uid(self, user_id: str, firebase_uid: str) -> None:
         """Set firebase_uid for a user who was created before Firebase linking."""
         async with self.session_factory() as session:
-            user = await session.get(User, user_id)
+            user = guard_fetch_or_none(await session.get(User, user_id))
             if user and not user.firebase_uid:
                 user.firebase_uid = firebase_uid
                 await session.commit()
@@ -107,7 +108,7 @@ class UserRepository(BaseRepository[User]):
     async def update_user(self, user_id: str, updates: dict[str, Any]) -> None:
         """Update user fields. Only whitelisted fields are accepted."""
         async with self.session_factory() as session:
-            user = await session.get(User, user_id)
+            user = guard_fetch_or_none(await session.get(User, user_id))
             if user:
                 for key, value in updates.items():
                     if key not in self.ALLOWED_UPDATE_FIELDS:
@@ -131,7 +132,7 @@ class StudentRepository(BaseRepository[StudentProfile]):
         async with self.session_factory() as session:
             from sqlalchemy import select
 
-            stmt = select(StudentProfile).where(
+            stmt = scope_select(select(StudentProfile), StudentProfile).where(
                 StudentProfile.roll_number == roll_number.strip().upper()
             )
             result = await session.execute(stmt)

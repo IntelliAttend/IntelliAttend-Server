@@ -3,6 +3,7 @@ import logging
 from sqlalchemy import select
 
 from app.core.database import get_session_factory
+from app.core.tenancy.repository import guard_fetch_or_none, scope_select
 from app.models.department import Department
 
 logger = logging.getLogger(__name__)
@@ -13,7 +14,7 @@ class DepartmentService:
     async def list_departments() -> list[dict]:
         factory = get_session_factory()
         async with factory() as session:
-            stmt = select(Department).order_by(Department.id)
+            stmt = scope_select(select(Department), Department).order_by(Department.id)
             result = await session.execute(stmt)
             rows = result.scalars().all()
             return [
@@ -31,7 +32,7 @@ class DepartmentService:
         factory = get_session_factory()
         async with factory() as session:
             # Check if exists
-            stmt = select(Department).where(Department.id == data["id"])
+            stmt = scope_select(select(Department), Department).where(Department.id == data["id"])
             existing = (await session.execute(stmt)).scalar_one_or_none()
             if existing:
                 raise ValueError("DEPARTMENT_EXISTS")
@@ -56,7 +57,7 @@ class DepartmentService:
     async def update_department(dept_id: str, data: dict) -> None:
         factory = get_session_factory()
         async with factory() as session:
-            dept = await session.get(Department, dept_id)
+            dept = guard_fetch_or_none(await session.get(Department, dept_id))
             if not dept:
                 raise ValueError("DEPARTMENT_NOT_FOUND")
 
@@ -72,14 +73,14 @@ class DepartmentService:
     async def delete_department(dept_id: str) -> None:
         factory = get_session_factory()
         async with factory() as session:
-            dept = await session.get(Department, dept_id)
+            dept = guard_fetch_or_none(await session.get(Department, dept_id))
             if not dept:
                 raise ValueError("DEPARTMENT_NOT_FOUND")
 
             # Check if there are active programs referencing this department
             from app.models.department import Program
 
-            prog_stmt = select(Program).where(Program.department_id == dept_id)
+            prog_stmt = scope_select(select(Program), Program).where(Program.department_id == dept_id)
             program = (await session.execute(prog_stmt)).scalar_one_or_none()
             if program:
                 raise ValueError("DEPARTMENT_HAS_PROGRAMS")

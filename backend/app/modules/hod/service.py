@@ -5,6 +5,7 @@ from datetime import UTC, datetime, timedelta
 from sqlalchemy import case, func, select
 
 from app.core.authorization import AuthContext
+from app.core.tenancy.repository import guard_fetch_or_none, scope_select
 from app.models.attendance_session import AttendanceRecord, AttendanceSession
 from app.models.department import Department
 from app.models.faculty_allocation import FacultyAllocation
@@ -22,7 +23,7 @@ class HodService:
             fp = await _get_faculty_profile(session, ctx.user_id)
             dept_name = ""
             if fp and fp.department_id:
-                d = await session.get(Department, fp.department_id)
+                d = guard_fetch_or_none(await session.get(Department, fp.department_id))
                 dept_name = d.name if d else ""
             return {
                 "id": ctx.user_id,
@@ -59,7 +60,7 @@ class HodService:
 
             # Sections in department
             sections = await session.execute(
-                select(FacultyAllocation.section_id)
+                scope_select(select(FacultyAllocation.section_id), FacultyAllocation)
                 .where(FacultyAllocation.is_active == True)  # noqa: E712
                 .distinct()
             )
@@ -127,7 +128,7 @@ class HodService:
 
             # Get sessions in department since cutoff
             session_ids_q = (
-                select(AttendanceSession.id).where(
+                scope_select(select(AttendanceSession.id), AttendanceSession).where(
                     AttendanceSession.faculty_id.in_(fids),
                     AttendanceSession.created_at >= cutoff,
                 )
@@ -157,7 +158,7 @@ class HodService:
         factory = _factory()
         async with factory() as session:
             result = await session.execute(
-                select(StudentProfile, User)
+                scope_select(select(StudentProfile, User), StudentProfile)
                 .join(User, User.id == StudentProfile.user_id)
                 .where(StudentProfile.department_id == (ctx.department_id or ""))
                 .order_by(User.name)
@@ -184,7 +185,7 @@ class HodService:
         factory = _factory()
         async with factory() as session:
             result = await session.execute(
-                select(FacultyProfile, User)
+                scope_select(select(FacultyProfile, User), FacultyProfile)
                 .join(User, User.id == FacultyProfile.user_id)
                 .where(FacultyProfile.department_id == (ctx.department_id or ""))
                 .order_by(User.name)
@@ -214,7 +215,7 @@ class HodService:
                 return []
 
             result = await session.execute(
-                select(FacultyAllocation)
+                scope_select(select(FacultyAllocation), FacultyAllocation)
                 .where(
                     FacultyAllocation.faculty_id.in_(fids),
                     FacultyAllocation.is_active == True,  # noqa: E712
@@ -245,7 +246,7 @@ class HodService:
                 return []
 
             result = await session.execute(
-                select(AttendanceSession)
+                scope_select(select(AttendanceSession), AttendanceSession)
                 .where(AttendanceSession.faculty_id.in_(fids))
                 .order_by(AttendanceSession.created_at.desc())
                 .limit(limit)
@@ -262,7 +263,7 @@ class HodService:
                 return []
 
             result = await session.execute(
-                select(AttendanceSession)
+                scope_select(select(AttendanceSession), AttendanceSession)
                 .where(
                     AttendanceSession.faculty_id.in_(fids),
                     AttendanceSession.status.in_(["active", "igniting"]),
@@ -283,7 +284,7 @@ class HodService:
                 return []
 
             result = await session.execute(
-                select(TimetableSlot)
+                scope_select(select(TimetableSlot), TimetableSlot)
                 .where(TimetableSlot.faculty_id.in_(fids))
                 .order_by(TimetableSlot.day_of_week, TimetableSlot.start_time)
             )
@@ -322,7 +323,7 @@ async def _get_faculty_profile(session, user_id: str):
 
 async def _dept_faculty_ids(session, dept_id: str) -> list[str]:
     result = await session.execute(
-        select(FacultyProfile.user_id).where(FacultyProfile.department_id == dept_id)
+        scope_select(select(FacultyProfile.user_id), FacultyProfile).where(FacultyProfile.department_id == dept_id)
     )
     return [r[0] for r in result.all()]
 
@@ -358,7 +359,7 @@ async def _dept_defaulters_count(session, dept_id: str) -> int:
 
     # Students with <75% attendance in department sessions
     subq = (
-        select(
+        scope_select(select(
             AttendanceRecord.student_id,
             func.avg(
                 case(
@@ -366,7 +367,7 @@ async def _dept_defaulters_count(session, dept_id: str) -> int:
                     else_=0.0,
                 )
             ).label("pct"),
-        )
+        ), AttendanceRecord)
         .join(AttendanceSession, AttendanceSession.id == AttendanceRecord.session_id)
         .where(AttendanceSession.faculty_id.in_(fids))
         .group_by(AttendanceRecord.student_id)

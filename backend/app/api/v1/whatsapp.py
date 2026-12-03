@@ -11,6 +11,7 @@ from sqlalchemy import select
 from app.core.authorization import AuthContext, authorize
 from app.core.config import settings
 from app.core.database import get_session_factory
+from app.core.tenancy.repository import scope_select
 from app.models.whatsapp_group_mapping import WhatsAppGroupMapping
 
 logger = logging.getLogger(__name__)
@@ -136,7 +137,7 @@ async def list_group_mappings(
     factory = get_session_factory()
     async with factory() as db:
         result = await db.execute(
-            select(WhatsAppGroupMapping).order_by(
+            scope_select(select(WhatsAppGroupMapping), WhatsAppGroupMapping).order_by(
                 WhatsAppGroupMapping.course_code, WhatsAppGroupMapping.section_id
             )
         )
@@ -153,7 +154,7 @@ async def create_group_mapping(
     async with factory() as db:
         # Check for duplicate
         existing = await db.execute(
-            select(WhatsAppGroupMapping).where(
+            scope_select(select(WhatsAppGroupMapping), WhatsAppGroupMapping).where(
                 WhatsAppGroupMapping.course_code == body.course_code,
                 WhatsAppGroupMapping.section_id == body.section_id,
             )
@@ -187,7 +188,7 @@ async def update_group_mapping(
     factory = get_session_factory()
     async with factory() as db:
         result = await db.execute(
-            select(WhatsAppGroupMapping).where(WhatsAppGroupMapping.id == mapping_id)
+            scope_select(select(WhatsAppGroupMapping), WhatsAppGroupMapping).where(WhatsAppGroupMapping.id == mapping_id)
         )
         mapping = result.scalar_one_or_none()
         if not mapping:
@@ -217,7 +218,7 @@ async def delete_group_mapping(
     factory = get_session_factory()
     async with factory() as db:
         result = await db.execute(
-            select(WhatsAppGroupMapping).where(WhatsAppGroupMapping.id == mapping_id)
+            scope_select(select(WhatsAppGroupMapping), WhatsAppGroupMapping).where(WhatsAppGroupMapping.id == mapping_id)
         )
         mapping = result.scalar_one_or_none()
         if not mapping:
@@ -238,7 +239,7 @@ async def send_attendance_report(
     factory = get_session_factory()
     async with factory() as db:
         result = await db.execute(
-            select(WhatsAppGroupMapping).where(
+            scope_select(select(WhatsAppGroupMapping), WhatsAppGroupMapping).where(
                 WhatsAppGroupMapping.course_code == body.course_code,
                 WhatsAppGroupMapping.section_id == body.section_id,
                 WhatsAppGroupMapping.enabled == True,
@@ -257,7 +258,7 @@ async def send_attendance_report(
         from app.models.department import Course
 
         async with factory() as db:
-            course_result = await db.execute(select(Course).where(Course.code == body.course_code))
+            course_result = await db.execute(scope_select(select(Course), Course).where(Course.code == body.course_code))
             course = course_result.scalar_one_or_none()
             if course:
                 course_name = course.name

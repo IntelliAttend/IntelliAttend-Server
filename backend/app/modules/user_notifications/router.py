@@ -1,8 +1,10 @@
 import logging
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 
 from app.core.authorization import AuthContext, authorize
+from app.core.database import get_session_factory
+from app.core.tenancy.scoped import request_scope, scoped_user_ids
 from app.modules.user_notifications.schemas import (
     SendUserNotificationRequest,
     SendUserNotificationResponse,
@@ -12,6 +14,25 @@ from app.modules.user_notifications.service import UserNotificationService
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/v2/admin/notifications", tags=["Admin: User Notifications"])
+
+
+@router.get("")
+async def list_notifications(
+    request: Request,
+    limit: int = Query(100, ge=1, le=500),
+    ctx: AuthContext = Depends(authorize()),
+):
+    """Admin notification list; X-Org-Unit narrows it to the node's people."""
+    from app.core.tenancy.context import get_required_tenant
+
+    user_ids = None
+    tctx = get_required_tenant()
+    if tctx is not None and tctx.tenant_id:
+        factory = get_session_factory()
+        async with factory() as session:
+            resource_ids = await request_scope(session, request, ctx)
+            user_ids = await scoped_user_ids(session, tctx.tenant_id, resource_ids)
+    return {"items": await UserNotificationService.list_for_scope(user_ids, limit)}
 
 
 @router.post(

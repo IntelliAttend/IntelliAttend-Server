@@ -12,6 +12,7 @@ from firebase_admin.exceptions import FirebaseError
 
 from app.core import redis as redis_core
 from app.core.database import get_session_factory
+from app.core.tenancy.repository import scope_select
 from app.models.device_token import DeviceToken
 from app.services.common.hydration_base import invalidate_hydration_cache
 
@@ -42,7 +43,7 @@ class NotificationService:
             async with factory() as session:
                 from sqlalchemy import select
 
-                stmt = select(DeviceToken).where(
+                stmt = scope_select(select(DeviceToken), DeviceToken).where(
                     DeviceToken.user_id == user_id,
                     DeviceToken.active == True,
                 )

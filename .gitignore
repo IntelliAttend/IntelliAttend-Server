@@ -118,3 +118,6 @@ __pycache__/
 *.pyc
 ._*
 .DS_Store
+
+# Local development stack logs (scripts/dev_stack.py)
+.devlogs/

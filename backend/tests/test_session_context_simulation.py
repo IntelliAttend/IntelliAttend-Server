@@ -14,7 +14,8 @@ on validating the business logic of time-window validation.
 import asyncio
 import os
 import sys
-from datetime import UTC, datetime, timedelta, time as dt_time
+from datetime import UTC, datetime, timedelta
+from datetime import time as dt_time
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -239,14 +240,18 @@ class TestIsSlotCurrent:
             assert await _is_slot_current(999) is False
 
     @pytest.mark.asyncio
-    async def test_slot_validation_error_fail_open(self):
-        """Exception during validation → fail-open (allow session)."""
+    async def test_slot_validation_error_fails_closed(self):
+        """Exception during validation → fail closed (deny session).
+
+        The old fail-open path allowed a stale session on any DB hiccup;
+        time correctness requires proof that the class is live.
+        """
         with patch(
             "app.core.database.get_session_factory",
             side_effect=Exception("DB connection lost"),
         ):
             from app.api.v1.session import _is_slot_current
-            assert await _is_slot_current(101) is True
+            assert await _is_slot_current(101) is False
 
 
 # ═══════════════════════════════════════════════════════════════════

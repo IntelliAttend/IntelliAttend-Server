@@ -8,6 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.authorization import AuthContext, authorize
 from app.core.database import get_db
+from app.core.tenancy.repository import scope_select
 from app.models.notification import StoredNotification
 from app.models.notification_delivery import NotificationDelivery
 from app.models.notification_master import NotificationMaster
@@ -40,7 +41,7 @@ async def _update_delivery_tracking(
 ):
     now = datetime.now(UTC)
 
-    stmt = select(NotificationDelivery).where(
+    stmt = scope_select(select(NotificationDelivery), NotificationDelivery).where(
         NotificationDelivery.notification_id == notification_id,
         NotificationDelivery.user_id == user_id,
     )
@@ -58,7 +59,7 @@ async def _update_delivery_tracking(
             delivery.dismissed = True
             delivery.dismissed_at = now
 
-    metric_stmt = select(NotificationMetric).where(
+    metric_stmt = scope_select(select(NotificationMetric), NotificationMetric).where(
         NotificationMetric.notification_id == notification_id,
     )
     metric_result = await db_session.execute(metric_stmt)
@@ -75,7 +76,7 @@ async def _update_delivery_tracking(
 
 
 async def _get_institution_id(user_id: str, db_session: AsyncSession) -> str:
-    result = await db_session.execute(select(User.institution_id).where(User.id == user_id))
+    result = await db_session.execute(scope_select(select(User.institution_id), User).where(User.id == user_id))
     inst_id = result.scalar_one_or_none()
     return inst_id or "unknown"
 
@@ -122,7 +123,7 @@ async def list_notifications(
 ) -> NotificationListResponse:
     institution_id = await _get_institution_id(ctx.user_id, db_session)
 
-    stmt = select(NotificationMaster).where(NotificationMaster.institution_id == institution_id)
+    stmt = scope_select(select(NotificationMaster), NotificationMaster).where(NotificationMaster.institution_id == institution_id)
 
     if status_filter:
         stmt = stmt.where(NotificationMaster.status == status_filter)
@@ -159,7 +160,7 @@ async def get_notification(
 ) -> NotificationAdminDetailResponse:
     institution_id = await _get_institution_id(ctx.user_id, db_session)
 
-    stmt = select(NotificationMaster).where(
+    stmt = scope_select(select(NotificationMaster), NotificationMaster).where(
         NotificationMaster.id == notification_id,
         NotificationMaster.institution_id == institution_id,
     )
@@ -215,7 +216,7 @@ async def update_notification_status(
     if new_status not in valid_statuses:
         raise HTTPException(status_code=400, detail=f"Invalid status: {new_status}")
 
-    stmt = select(NotificationMaster).where(NotificationMaster.id == notification_id)
+    stmt = scope_select(select(NotificationMaster), NotificationMaster).where(NotificationMaster.id == notification_id)
     result = await db_session.execute(stmt)
     notif = result.scalar_one_or_none()
     if not notif:
@@ -258,7 +259,7 @@ async def user_inbox(
     db_session: AsyncSession = Depends(get_db),
     ctx: AuthContext = Depends(authorize()),
 ) -> NotificationInboxResponse:
-    stmt = select(StoredNotification).where(
+    stmt = scope_select(select(StoredNotification), StoredNotification).where(
         StoredNotification.user_id == ctx.user_id,
     )
 
@@ -299,7 +300,7 @@ async def mark_read(
     ctx: AuthContext = Depends(authorize()),
 ) -> dict[str, str]:
     now = datetime.now(UTC)
-    stmt = select(StoredNotification).where(
+    stmt = scope_select(select(StoredNotification), StoredNotification).where(
         StoredNotification.id == notification_id,
         StoredNotification.user_id == ctx.user_id,
     )
@@ -327,7 +328,7 @@ async def acknowledge_notification(
     ctx: AuthContext = Depends(authorize()),
 ) -> dict[str, str]:
     now = datetime.now(UTC)
-    stmt = select(StoredNotification).where(
+    stmt = scope_select(select(StoredNotification), StoredNotification).where(
         StoredNotification.id == notification_id,
         StoredNotification.user_id == ctx.user_id,
     )
@@ -355,7 +356,7 @@ async def dismiss_notification(
     ctx: AuthContext = Depends(authorize()),
 ) -> dict[str, str]:
     now = datetime.now(UTC)
-    stmt = select(StoredNotification).where(
+    stmt = scope_select(select(StoredNotification), StoredNotification).where(
         StoredNotification.id == notification_id,
         StoredNotification.user_id == ctx.user_id,
     )
@@ -381,7 +382,7 @@ async def get_preferences(
     db_session: AsyncSession = Depends(get_db),
     ctx: AuthContext = Depends(authorize()),
 ) -> list[NotificationPreferenceResponse]:
-    stmt = select(NotificationPreference).where(
+    stmt = scope_select(select(NotificationPreference), NotificationPreference).where(
         NotificationPreference.user_id == ctx.user_id,
     )
     result = await db_session.execute(stmt)
@@ -426,7 +427,7 @@ async def update_preferences(
     db_session: AsyncSession = Depends(get_db),
     ctx: AuthContext = Depends(authorize()),
 ) -> NotificationPreferenceResponse:
-    stmt = select(NotificationPreference).where(
+    stmt = scope_select(select(NotificationPreference), NotificationPreference).where(
         NotificationPreference.user_id == ctx.user_id,
         NotificationPreference.channel == request.channel,
     )
@@ -461,7 +462,7 @@ async def get_metrics(
     db_session: AsyncSession = Depends(get_db),
     ctx: AuthContext = Depends(authorize()),
 ) -> NotificationMetricResponse:
-    stmt = select(NotificationMetric).where(NotificationMetric.notification_id == notification_id)
+    stmt = scope_select(select(NotificationMetric), NotificationMetric).where(NotificationMetric.notification_id == notification_id)
     result = await db_session.execute(stmt)
     metric = result.scalar_one_or_none()
 

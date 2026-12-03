@@ -12,8 +12,11 @@ Cache strategy:
 
 import json
 import logging
-from datetime import datetime, time
+from datetime import time
 from typing import Any
+
+from app.core import time as time_mod
+from app.core.tenancy.repository import scope_select
 
 logger = logging.getLogger(__name__)
 
@@ -100,7 +103,7 @@ class SlotDefinitionService:
             factory = get_session_factory()
             async with factory() as session:
                 stmt = (
-                    select(SlotDefinition)
+                    scope_select(select(SlotDefinition), SlotDefinition)
                     .where(SlotDefinition.institution_id == inst)
                     .order_by(SlotDefinition.sort_order)
                 )
@@ -193,14 +196,14 @@ class SlotDefinitionService:
         async with factory() as session:
             # Fetch existing definitions
             stmt = (
-                select(SlotDefinition)
+                scope_select(select(SlotDefinition), SlotDefinition)
                 .where(SlotDefinition.institution_id == institution_id)
                 .order_by(SlotDefinition.sort_order)
             )
             result = await session.execute(stmt)
             existing = {sd.period_number: sd for sd in result.scalars().all()}
 
-            now = datetime.now()
+            now = time_mod.utc_now()
 
             for slot_data in new_slots:
                 period_number = slot_data.get("period_number")
@@ -347,14 +350,12 @@ class SlotDefinitionService:
 
     @staticmethod
     def _now_minutes() -> int:
-        """Current local time in minutes since midnight."""
-        now = datetime.now()
-        return now.hour * 60 + now.minute
+        """Current tenant-local time in minutes since midnight."""
+        return time_mod.minutes_since_midnight()
 
     @staticmethod
     def _get_today_day() -> str:
-        days = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
-        return days[datetime.now().weekday()]
+        return time_mod.today().strftime("%A")
 
     @staticmethod
     def format_time(minutes: int) -> str:

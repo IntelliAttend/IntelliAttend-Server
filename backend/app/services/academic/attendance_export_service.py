@@ -21,6 +21,7 @@ from openpyxl.utils import get_column_letter
 from sqlalchemy import func, or_, select
 
 from app.core.database import get_session_factory
+from app.core.tenancy.repository import guard_fetch_or_none, scope_select
 from app.models.attendance_session import AttendanceRecord, AttendanceSession
 from app.models.calendar_day import CalendarDay
 from app.models.department import Section
@@ -60,6 +61,38 @@ def get_working_days(start: date, end: date, holidays: set[date] | None = None) 
     return days
 
 
+async def get_resolved_working_days(
+    session,
+    institution_id: str | None,
+    start: date,
+    end: date,
+    scopes: tuple = (),
+) -> list[date]:
+    """Working days from the calendar kernel, not a hardcoded Mon–Sat rule.
+
+    Weekly off-days come from ``time_patterns.working_days``; ``calendar_days``
+    can turn a weekly off into a teaching day, or a weekday into a holiday,
+    at any scope. ``follows_day`` substitution is honoured.
+    """
+    from app.core.time import date_range
+    from app.core.timekernel import CalendarResolver, TimePatternResolver
+
+    if not institution_id:
+        return get_working_days(start, end)
+
+    patterns = TimePatternResolver(session)
+    calendar = CalendarResolver(session)
+    result: list[date] = []
+    for day in date_range(start, end):
+        pattern = await patterns.pattern_for(institution_id, day, scopes)
+        effective = await calendar.effective_day(
+            institution_id, day, scopes, pattern.working_days
+        )
+        if effective.is_teaching_day:
+            result.append(day)
+    return result
+
+
 async def get_holidays_for_range(
     session, institution_id: str | None, start: date, end: date
 ) -> set[date]:
@@ -67,7 +100,7 @@ async def get_holidays_for_range(
     if not institution_id:
         return set()
     try:
-        stmt = select(CalendarDay.date).where(
+        stmt = scope_select(select(CalendarDay.date), CalendarDay).where(
             CalendarDay.institution_id == institution_id,
             CalendarDay.kind == "holiday",
             CalendarDay.scope_type == "institution",
@@ -109,7 +142,7 @@ async def _get_section_students(
         else (["dropped"] if student_filter == "detained" else ["active", "dropped"])
     )
     stmt = (
-        select(User, StudentProfile)
+        scope_select(select(User, StudentProfile), User)
         .join(StudentProfile, User.id == StudentProfile.user_id)
         .join(Enrollment, Enrollment.student_id == User.id)
         .where(
@@ -141,7 +174,7 @@ async def _get_attendance_map(
     session, section_id: str, start_dt: datetime, end_dt: datetime
 ) -> dict[str, dict[str, str]]:
     # Accept any session where attendance was submitted or formally closed
-    session_stmt = select(AttendanceSession).where(
+    session_stmt = scope_select(select(AttendanceSession), AttendanceSession).where(
         AttendanceSession.section_id == section_id,
         AttendanceSession.started_at >= start_dt,
         AttendanceSession.started_at < end_dt,
@@ -159,7 +192,7 @@ async def _get_attendance_map(
     if not all_session_ids:
         return attendance_map
 
-    record_stmt = select(AttendanceRecord).where(AttendanceRecord.session_id.in_(all_session_ids))
+    record_stmt = scope_select(select(AttendanceRecord), AttendanceRecord).where(AttendanceRecord.session_id.in_(all_session_ids))
     records_result = await session.execute(record_stmt)
     all_records = records_result.scalars().all()
 
@@ -306,9 +339,11 @@ async def generate_attendance_excel(
     """
     factory = get_session_factory()
     async with factory() as session:
-        # Fetch holidays from DB for this institution
-        holidays = await get_holidays_for_range(session, institution_id, start_date, end_date)
-        working_days = get_working_days(start_date, end_date, holidays)
+        # Resolve teaching days through the calendar kernel: weekly off-days,
+        # scoped holidays, working overrides and follows_day all apply.
+        working_days = await get_resolved_working_days(
+            session, institution_id, start_date, end_date
+        )
         if not working_days:
             raise ValueError("No working days in the selected date range")
 
@@ -320,7 +355,7 @@ async def generate_attendance_excel(
         first = True
 
         for section_id in section_ids:
-            section = await session.get(Section, section_id)
+            section = guard_fetch_or_none(await session.get(Section, section_id))
             if not section:
                 logger.warning("Section %s not found, skipping", section_id)
                 continue
@@ -352,13 +387,16 @@ async def generate_attendance_excel(
 
 async def list_sections_for_export(
     year: str | None = None,
+    section_ids: set[str] | None = None,
 ) -> list[dict]:
     """List sections available for export, optionally filtered by year."""
     factory = get_session_factory()
     async with factory() as session:
-        stmt = select(Section).order_by(Section.name)
+        stmt = scope_select(select(Section), Section).order_by(Section.name)
         if year:
             stmt = stmt.where(Section.academic_year == year)
+        if section_ids:
+            stmt = stmt.where(Section.id.in_(section_ids))
         result = await session.execute(stmt)
         sections = result.scalars().all()
 

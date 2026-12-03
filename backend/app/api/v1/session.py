@@ -4,8 +4,9 @@ Session API routes
 
 import json
 import logging
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from datetime import time as dt_time
+from typing import Any
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, status
 from pydantic import BaseModel
@@ -14,6 +15,7 @@ from app.core import time as time_mod
 from app.core.authorization import AuthContext, authorize
 from app.core.constants import SessionStatus
 from app.core.limiter import limiter
+from app.core.timekernel.clock import server_time_payload
 from app.services.runtime_state_store import runtime_state_store
 
 # New architecture engines
@@ -82,22 +84,31 @@ async def _is_slot_current(slot_id, grace_minutes: int = _SLOT_END_GRACE_MINUTES
     Uses PostgreSQL timetable_slots as the source of truth (not Firestore)
     to avoid day_of_week mismatches between the two data stores.
 
-    Falls back to True on errors (fail-open for slot validation — the
-    day-of-week / created-at checks are the harder gates).
+    Fails closed on errors: if we cannot prove the class is live, the session
+    must not be treated as current. The old fail-open path allowed a stale
+    session whenever the DB hiccuped.
     """
     try:
         from sqlalchemy import text
 
         from app.core.database import get_session_factory
+        from app.core.tenancy.context import get_tenant_context
+
+        # `timetable_slots.id` comes from one shared sequence, so the id
+        # is unique across every campus. The campus filter is still added
+        # when a campus is on the stack - but it is not required, because
+        # this check runs on paths (websocket, session creation) that have
+        # no campus yet, and it fails open by design.
+        ctx = get_tenant_context()
+        sql = "SELECT day_of_week, start_time, end_time FROM timetable_slots WHERE id = :id"
+        params: dict[str, Any] = {"id": int(slot_id)}
+        if ctx is not None and ctx.tenant_id:
+            sql += " AND institution_id = :campus"
+            params["campus"] = ctx.tenant_id
 
         factory = get_session_factory()
         async with factory() as session:
-            result = await session.execute(
-                text(
-                    "SELECT day_of_week, start_time, end_time FROM timetable_slots WHERE id = :id"
-                ),
-                {"id": int(slot_id)},
-            )
+            result = await session.execute(text(sql), params)
             row = result.fetchone()
 
         if not row:
@@ -145,8 +156,8 @@ async def _is_slot_current(slot_id, grace_minutes: int = _SLOT_END_GRACE_MINUTES
         return is_current
 
     except Exception as e:
-        logger.warning("Slot validation failed for %s: %s — allowing", slot_id, e)
-        return True  # Fail-open: if we can't validate, allow the session
+        logger.warning("Slot validation failed for %s: %s — denying", slot_id, e)
+        return False  # Fail closed: no proof of a live class means no session
 
 
 async def _validate_session_freshness(session, repo) -> object:
@@ -161,21 +172,22 @@ async def _validate_session_freshness(session, repo) -> object:
     """
     now = datetime.now(UTC)
 
-    # Check 1: Session must be from today (institution timezone)
+    # Check 1: Session must be from today (institution timezone).
+    # Use the tenant's IANA zone, never a fixed +05:30 offset: a second
+    # tenant in another timezone would otherwise be judged by India time.
     created_at = getattr(session, "created_at", None)
     if created_at:
-        # Normalize: if created_at is naive, treat as UTC
-        created_utc = created_at if created_at.tzinfo else created_at.replace(tzinfo=UTC)
-        # Compare both as institution-local dates
-        created_ist_date = (created_utc + timedelta(hours=5, minutes=30)).date()
+        from app.core.timekernel import context_clock
+
+        created_date = context_clock().local_date(created_at)
         today_local_date = _now_date()
-        if created_ist_date < today_local_date:
+        if created_date < today_local_date:
             status_val_early = SessionStatus.normalize(getattr(session, "status", None))
             if status_val_early in (SessionStatus.ACTIVE, SessionStatus.IGNITING):
                 logger.info(
                     "CURRENT_STATE: auto-closing stale session %s from %s (today local=%s)",
                     session.id,
-                    created_ist_date,
+                    created_date,
                     today_local_date,
                 )
                 try:
@@ -209,7 +221,10 @@ async def _validate_session_freshness(session, repo) -> object:
                 slot_id,
             )
             try:
-                await session_engine.end_session(session.id)
+                # Force is required: a stale session may have no submitted
+                # roster yet, and end_session() refuses otherwise, which
+                # silently left stale ACTIVE sessions alive.
+                await session_engine.end_session(session.id, force=True)
             except Exception as e:
                 logger.warning("Failed to auto-close stale session %s: %s", session.id, e)
             return None
@@ -254,14 +269,7 @@ async def get_server_time():
     """
     Get high-precision server time for TOTP synchronization
     """
-    from datetime import UTC, datetime
-
-    now = datetime.now(UTC)
-    return {
-        "status": "success",
-        "server_time": now.isoformat(),
-        "epoch_ms": int(now.timestamp() * 1000),
-    }
+    return {"status": "success", **server_time_payload()}
 
 
 @router.get("/active")

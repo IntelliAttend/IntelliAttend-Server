@@ -8,7 +8,7 @@ This document provides the official technical specifications for the mobile app 
 
 | Environment | Base URL | Protocol |
 |---|---|---|
-| **Development** | `https://api-dev.balaseetharamanjaneyulu.com` | HTTPS (TLS 1.3) |
+| **Development** | `https://api-stage.intelliattend.app` | HTTPS (TLS 1.3) |
 | **Production** | `https://intelliattend.balaseetharamanjaneyulu.com` | HTTPS |
 
 ---
@@ -116,7 +116,7 @@ For live attendance status updates, connect via WebSocket:
 
 ```
 wss://intelliattend.balaseetharamanjaneyulu.com/api/v1/websocket/session/{session_id}
-wss://api-dev.balaseetharamanjaneyulu.com/api/v1/websocket/session/{session_id}
+wss://api-stage.intelliattend.app/api/v1/websocket/session/{session_id}
 ```
 
 Use REST API polling or WebSocket for:

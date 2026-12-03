@@ -4,8 +4,10 @@ from datetime import date, timedelta
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import select
 
+from app.core import time as time_mod
 from app.core.authorization import AuthContext, authorize
 from app.core.database import get_session_factory
+from app.core.tenancy.repository import scope_select
 
 logger = logging.getLogger(__name__)
 
@@ -33,7 +35,7 @@ async def student_timetable(
         except ValueError:
             raise HTTPException(status_code=400, detail="Invalid date format, use YYYY-MM-DD")
     else:
-        today = date.today()
+        today = time_mod.today()
         start = today - timedelta(days=today.weekday())
 
     end = start + timedelta(days=6)
@@ -46,7 +48,7 @@ async def student_timetable(
     factory = get_session_factory()
     async with factory() as session:
         enrollments = await session.execute(
-            select(Enrollment.section_id).where(
+            scope_select(select(Enrollment.section_id), Enrollment).where(
                 Enrollment.student_id == ctx.user_id,
                 Enrollment.status == "active",
             )
@@ -56,7 +58,7 @@ async def student_timetable(
             return []
 
         stmt = (
-            select(TimetableSlot, Course.name)
+            scope_select(select(TimetableSlot, Course.name), TimetableSlot)
             .outerjoin(Course, TimetableSlot.course_code == Course.code)
             .where(
                 TimetableSlot.section_id.in_(section_ids),
@@ -94,7 +96,7 @@ async def student_attendance(
     factory = get_session_factory()
     async with factory() as session:
         stmt = (
-            select(AttendanceSummary)
+            scope_select(select(AttendanceSummary), AttendanceSummary)
             .where(
                 AttendanceSummary.student_id == ctx.user_id,
             )
@@ -129,13 +131,13 @@ async def student_attendance_detail(
     async with factory() as session:
         conditions = [AttendanceRecord.student_id == ctx.user_id]
         if course_code:
-            session_subq = select(AttendanceSession.id).where(
+            session_subq = scope_select(select(AttendanceSession.id), AttendanceSession).where(
                 AttendanceSession.course_code == course_code,
             )
             conditions.append(AttendanceRecord.session_id.in_(session_subq))
 
         stmt = (
-            select(AttendanceRecord, AttendanceSession.course_code, AttendanceSession.section_id)
+            scope_select(select(AttendanceRecord, AttendanceSession.course_code, AttendanceSession.section_id), AttendanceRecord)
             .join(AttendanceSession, AttendanceRecord.session_id == AttendanceSession.id)
             .where(*conditions)
             .order_by(AttendanceRecord.scanned_at.desc())
@@ -167,7 +169,7 @@ async def student_profile(
     factory = get_session_factory()
     async with factory() as session:
         enrollments = await session.execute(
-            select(Enrollment).where(
+            scope_select(select(Enrollment), Enrollment).where(
                 Enrollment.student_id == ctx.user_id,
                 Enrollment.status == "active",
             )
@@ -205,7 +207,7 @@ async def hydrate_student_device(
     factory = get_session_factory()
 
     async with factory() as session:
-        profile_stmt = select(StudentProfile).where(
+        profile_stmt = scope_select(select(StudentProfile), StudentProfile).where(
             StudentProfile.user_id == ctx.user_id,
         )
         profile_result = await session.execute(profile_stmt)
@@ -220,7 +222,7 @@ async def hydrate_student_device(
             from app.models.department import Department
 
             dept_result = await session.execute(
-                select(Department).where(Department.id == department_id)
+                scope_select(select(Department), Department).where(Department.id == department_id)
             )
             dept = dept_result.scalar_one_or_none()
             if dept:
@@ -228,10 +230,10 @@ async def hydrate_student_device(
 
         timetable_data = []
         if section_id:
-            today = date.today()
+            today = time_mod.today()
             day_of_week = today.isoweekday()
             slots_stmt = (
-                select(TimetableSlot, Course.name)
+                scope_select(select(TimetableSlot, Course.name), TimetableSlot)
                 .outerjoin(Course, TimetableSlot.course_code == Course.code)
                 .where(
                     TimetableSlot.section_id == section_id,
@@ -258,7 +260,7 @@ async def hydrate_student_device(
 
         from app.models.attendance_session import AttendanceSummary
 
-        metrics_stmt = select(AttendanceSummary).where(
+        metrics_stmt = scope_select(select(AttendanceSummary), AttendanceSummary).where(
             AttendanceSummary.student_id == ctx.user_id,
         )
         metrics_result = await session.execute(metrics_stmt)

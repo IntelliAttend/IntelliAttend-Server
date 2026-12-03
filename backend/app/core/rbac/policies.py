@@ -98,7 +98,53 @@ ROLE_PERMISSIONS: dict[str, list[Permission]] = {
         Permission.NOTIFICATION_VIEW,
         Permission.SMARTBOARD_VIEW,
         Permission.SMARTBOARD_MANAGE,
+        Permission.SMARTBOARD_DISPATCH,
         Permission.LEAVE_VIEW,
+        Permission.LEAVE_APPROVE,
+        Permission.GATEPASS_ISSUE,
+        # ── the student operating spine ──
+        # The administrator runs the campus, so the spine is theirs to
+        # operate: admissions, fees, exams, the exit clearance gate,
+        # progression, discipline and the workflows that carry them.
+        # Without these the console's own screens return
+        # INSUFFICIENT_PERMISSIONS for the person who is supposed to use
+        # them.
+        Permission.WORKFLOW_VIEW,
+        Permission.WORKFLOW_ACT,
+        Permission.WORKFLOW_ADMIN,
+        Permission.ADMISSION_SUBMIT,
+        Permission.ADMISSION_FEE,
+        Permission.ADMISSION_APPROVE,
+        Permission.ADMISSION_ENROL,
+        Permission.PROMOTION_APPROVE,
+        Permission.TC_SUBMIT,
+        Permission.TC_CLEAR,
+        Permission.TC_APPROVE,
+        Permission.TC_ISSUE,
+        Permission.FEE_VIEW,
+        Permission.FEE_MANAGE,
+        Permission.FEE_COLLECT,
+        Permission.REFUND_SUBMIT,
+        Permission.REFUND_APPROVE,
+        Permission.REFUND_PAY,
+        Permission.EXAM_VIEW,
+        Permission.EXAM_MANAGE,
+        Permission.EXAM_SCHEDULE,
+        Permission.EXAM_APPROVE,
+        Permission.EXAM_CONDUCT,
+        Permission.EXAM_EVALUATE,
+        Permission.EXAM_PUBLISH,
+        Permission.REPORT_MANAGE,
+        Permission.REPORT_EXPORT,
+        Permission.REPORT_INSTITUTION,
+        Permission.DISCIPLINE_VIEW,
+        Permission.DISCIPLINE_MANAGE,
+        Permission.WITHDRAWAL_VIEW,
+        Permission.WITHDRAWAL_APPROVE,
+        Permission.INTEGRATION_VIEW,
+        Permission.INTEGRATION_MANAGE,
+        Permission.ACADEMIC_VIEW,
+        Permission.ACADEMIC_MANAGE,
     ],
     # ── HOD: department-scoped management ──────────────────────────
     UserRole.HOD: [
@@ -156,8 +202,8 @@ ROLE_PERMISSIONS: dict[str, list[Permission]] = {
         Permission.PERIMETER_MANUAL_EXIT,
         Permission.USER_VIEW,
     ],
-    # ── Infrastructure Admin: physical infrastructure ──────────────
-    UserRole.INFRASTRUCTURE_ADMIN: [
+    # ── Institution Admin: physical infrastructure ──────────────
+    UserRole.INSTITUTION_ADMIN: [
         Permission.ROOM_PROVISION,
         Permission.ROOM_LOCK,
         Permission.ROOM_VIEW,

@@ -34,7 +34,10 @@ import argparse
 import os
 import sys
 
-import psycopg
+try:
+    import psycopg
+except ImportError:  # older hosts only have psycopg2
+    import psycopg2 as psycopg
 
 SAFE_DATABASES = {"intelliattend_dev", "intelliattend_test"}
 DEFAULT_DSN = os.environ.get("METADATA_DSN") or os.environ.get("DATABASE_URL")

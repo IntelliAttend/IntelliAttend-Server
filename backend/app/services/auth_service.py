@@ -14,6 +14,13 @@ from fastapi import HTTPException, Request, status
 from firebase_admin import auth
 
 from app.core.config import settings
+from app.core.tenancy.context import (
+    TenantContext,
+    clear_tenant_context,
+    set_tenant_context,
+    system_context,
+)
+from app.core.tenancy.repository import scope_select
 from app.repositories.user_repository import UserRepository
 from app.schemas.auth_schema import VerifySessionRequest
 from app.services.audit_service import AuditService
@@ -62,13 +69,15 @@ class AuthService:
         uid = decoded_token.get("uid")
         email = decoded_token.get("email")
 
-        # Lookup chain: firebase_uid → email → roll_number (same as deps.py)
+        # Lookup chain: firebase_uid → email only.
+        #
+        # The roll-number fallback that used to sit here was removed: a
+        # token whose email local-part equals some student's roll number
+        # could bind to that student's account, which crosses tenants
+        # whenever two schools use the same roll-number scheme.
         user_data = await user_repo.get_user_by_firebase_uid(uid)
         if not user_data and email:
             user_data = await user_repo.get_user_by_email(email)
-        if not user_data and email and "@" in email.lower():
-            roll = email.split("@")[0].upper()
-            user_data = await user_repo.get_user_by_roll_number(roll)
 
         if not user_data:
             return {"status": "registration_required", "auth_status": "not_found"}
@@ -214,9 +223,14 @@ class AuthService:
 
         user_repo = UserRepository()
 
-        user_data = await user_repo.get_user_by_firebase_uid(uid)
-        if not user_data:
-            user_data = await user_repo.get_user_by_email(email)
+        # /auth/status receives the token in the request body, so the HTTP
+        # tenant middleware cannot set a tenant context. Resolve the identity
+        # under the platform exemption first, then scope the rest of the
+        # lookup to that user's institution.
+        with system_context("auth-status"):
+            user_data = await user_repo.get_user_by_firebase_uid(uid)
+            if not user_data:
+                user_data = await user_repo.get_user_by_email(email)
 
         if not user_data:
             return {
@@ -228,20 +242,33 @@ class AuthService:
             }
 
         section_id = None
-        if user_data.role == "student":
-            from sqlalchemy import select
-
-            from app.core.database import get_session_factory
-            from app.models.student_profile import StudentProfile
-
-            factory = get_session_factory()
-            async with factory() as session:
-                result = await session.execute(
-                    select(StudentProfile).where(StudentProfile.user_id == user_data.id)
+        if user_data.institution_id:
+            set_tenant_context(
+                TenantContext(
+                    tenant_id=user_data.institution_id,
+                    user_id=user_data.id,
+                    role=user_data.role,
                 )
-                sp = result.scalar_one_or_none()
-                if sp and sp.section_id:
-                    section_id = sp.section_id
+            )
+        try:
+            if user_data.role == "student":
+                from sqlalchemy import select
+
+                from app.core.database import get_session_factory
+                from app.models.student_profile import StudentProfile
+
+                factory = get_session_factory()
+                async with factory() as session:
+                    result = await session.execute(
+                        scope_select(select(StudentProfile), StudentProfile).where(
+                            StudentProfile.user_id == user_data.id
+                        )
+                    )
+                    sp = result.scalar_one_or_none()
+                    if sp and sp.section_id:
+                        section_id = sp.section_id
+        finally:
+            clear_tenant_context()
 
         return {
             "auth_status": user_data.auth_status or "",

@@ -5,6 +5,7 @@ from datetime import UTC, datetime, timezone
 from sqlalchemy import func, select
 
 from app.core.database import get_session_factory
+from app.core.tenancy.repository import scope_select
 from app.models.department import Room
 
 logger = logging.getLogger(__name__)
@@ -18,10 +19,10 @@ def _generate_room_id(building: str, room_number: str) -> str:
 
 class RoomService:
     @staticmethod
-    async def list_rooms(include_archived: bool = False) -> list[dict]:
+    async def list_rooms(include_archived: bool = False, resource_ids: set[str] | None = None) -> list[dict]:
         factory = get_session_factory()
         async with factory() as session:
-            stmt = select(
+            stmt = scope_select(select(
                 Room.id,
                 Room.room_number,
                 Room.building,
@@ -30,7 +31,10 @@ class RoomService:
                 Room.latitude,
                 Room.longitude,
                 Room.geofence_radius,
-            )
+                Room.department_id,
+            ), Room)
+            if resource_ids:
+                stmt = stmt.where(Room.department_id.in_(resource_ids))
             if not include_archived:
                 stmt = stmt.where(Room.status == "active")
             stmt = stmt.order_by(Room.building, Room.floor, Room.room_number)
@@ -58,7 +62,7 @@ class RoomService:
         factory = get_session_factory()
         async with factory() as session:
             existing = await session.execute(
-                select(Room).where(
+                scope_select(select(Room), Room).where(
                     Room.room_number == data["room_number"],
                     Room.building == data["building"],
                 )
@@ -99,7 +103,7 @@ class RoomService:
     async def update_room(room_id: str, data: dict) -> None:
         factory = get_session_factory()
         async with factory() as session:
-            stmt = select(Room).where(Room.id == room_id)
+            stmt = scope_select(select(Room), Room).where(Room.id == room_id)
             result = await session.execute(stmt)
             room = result.scalar_one_or_none()
             if not room:
@@ -118,7 +122,7 @@ class RoomService:
 
         factory = get_session_factory()
         async with factory() as session:
-            stmt = select(Room).where(Room.id == room_id)
+            stmt = scope_select(select(Room), Room).where(Room.id == room_id)
             result = await session.execute(stmt)
             room = result.scalar_one_or_none()
             if not room:
@@ -146,7 +150,7 @@ class RoomService:
 
         factory = get_session_factory()
         async with factory() as session:
-            stmt = select(Room).where(Room.id == room_id)
+            stmt = scope_select(select(Room), Room).where(Room.id == room_id)
             result = await session.execute(stmt)
             room = result.scalar_one_or_none()
             if not room:
@@ -187,7 +191,7 @@ class RoomService:
     async def update_gps(room_id: str, lat: float, lng: float, radius: int) -> None:
         factory = get_session_factory()
         async with factory() as session:
-            stmt = select(Room).where(Room.id == room_id)
+            stmt = scope_select(select(Room), Room).where(Room.id == room_id)
             result = await session.execute(stmt)
             room = result.scalar_one_or_none()
             if not room:

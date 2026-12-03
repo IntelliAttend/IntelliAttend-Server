@@ -2,23 +2,28 @@
 Authentication API routes — 100% Firebase-only user auth.
 
 Endpoint matrix:
-  Level 1 (get_authenticated_user): /register/send-otp, /register/verify-otp, /register/complete, /auth/status
-  Level 2 (get_current_user):        /auth/verify-session, /logout
+  Level 1 (authorize(require_active=False)): /register/send-otp, /register/verify-otp,
+                                           /register/complete, /auth/status
+  Level 2 (authorize()):                   /auth/verify-session, /logout
+
+There is one authentication path now. The old `app/api/deps.py` chain —
+`get_authenticated_user` and `get_current_user` — is gone; `authorize()`
+covers both, with `require_active` distinguishing the onboarding paths
+from the application ones.
 """
 
 import logging
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 
-from app.api.deps import get_authenticated_user
-from app.core.limiter import get_auth_key, limiter
-from app.core.security import get_current_user
+from app.core.authorization import AuthContext, authorize
+from app.core.limiter import auth_limiter, get_auth_key, get_ip_key, limiter
+from app.core.tenancy.repository import scope_select
 from app.schemas.auth_schema import (
     AuthStatusRequest,
     AuthStatusResponse,
     OTPVerifyRequest,
     RegisterCompleteRequest,
-    UserProfile,
     VerifySessionRequest,
     VerifySessionResponse,
 )
@@ -60,13 +65,13 @@ async def auth_verify_session(request: Request, body: VerifySessionRequest):
 @limiter.limit("5/minute", key_func=get_auth_key)
 async def register_send_otp(
     request: Request,
-    current_user: UserProfile = Depends(get_authenticated_user),
+    ctx: AuthContext = Depends(authorize(require_active=False)),
 ):
     """Generate and send OTP to the authenticated user's institutional email."""
     from app.services.registration_pipeline_service import RegistrationPipelineService
 
     service = RegistrationPipelineService()
-    return await service.send_otp(current_user)
+    return await service.send_otp(ctx)
 
 
 @router.post("/register/verify-otp")
@@ -74,13 +79,13 @@ async def register_send_otp(
 async def register_verify_otp(
     request: Request,
     body: OTPVerifyRequest,
-    current_user: UserProfile = Depends(get_authenticated_user),
+    ctx: AuthContext = Depends(authorize(require_active=False)),
 ):
     """Pre-check OTP validity before password entry. Does NOT consume the OTP."""
     from app.repositories.otp_repository import OTPVerification
 
     otp_repo = OTPVerification()
-    valid = await otp_repo.verify(current_user.id, body.otp, consume=False)
+    valid = await otp_repo.verify(ctx.user_id, body.otp, consume=False)
     if not valid:
         raise HTTPException(
             status_code=400,
@@ -94,7 +99,7 @@ async def register_verify_otp(
 async def register_complete(
     request: Request,
     body: RegisterCompleteRequest,
-    current_user: UserProfile = Depends(get_authenticated_user),
+    ctx: AuthContext = Depends(authorize(require_active=False)),
 ):
     """
     Complete registration in one call.
@@ -105,7 +110,7 @@ async def register_complete(
 
     pipeline = RegistrationPipelineService()
     result = await pipeline.complete_registration(
-        current_user=current_user,
+        current_user=ctx,
         otp=body.otp,
         password=body.password,
         device_data=body.device_info.model_dump(),
@@ -114,16 +119,16 @@ async def register_complete(
 
 
 @router.post("/logout")
-async def logout(current_user: UserProfile = Depends(get_current_user)):
+async def logout(ctx: AuthContext = Depends(authorize())):
     """
     Logout is handled by Firebase SDK on the client.
     This endpoint logs the event server-side.
     """
     await AuditService.log_action(
-        actor_id=current_user.id,
+        actor_id=ctx.user_id,
         action_type="LOGOUT",
         resource="AUTH",
-        resource_id=current_user.id,
+        resource_id=ctx.user_id,
         details={"message": "User initiated logout"},
     )
     return {"success": True, "message": "Successfully logged out"}
@@ -137,22 +142,40 @@ class CheckAccountRequest(BaseModel):
 
 
 @router.post("/check-account")
-@limiter.limit("30/minute", key_func=get_auth_key)
+@auth_limiter.limit("30/minute", key_func=get_auth_key)
+@limiter.limit("10/minute", key_func=get_ip_key)
 async def check_account(request: Request, body: CheckAccountRequest):
-    """Lightweight registration check — returns whether the email has an active account."""
+    """Lightweight registration check - whether the email has an active account.
+
+    Scoped to the tenant the request's hostname belongs to. Without that
+    scope this endpoint is an enumeration oracle: an unauthenticated caller
+    could confirm whether any user of any tenant is registered, and school
+    email addresses are guessable from the school domain plus a roll number.
+    """
     from sqlalchemy import select
 
     from app.core.database import get_session_factory
+    from app.core.tenancy.host import tenant_from_request
     from app.models.user import User
 
     email = body.email.strip().lower()
+
+    # The tenant this request is for. No hostname, no tenant, no answer.
+    institution_id = await tenant_from_request(request)
+    if not institution_id:
+        return {"registered": False, "email": email, "scoped": False}
+
     factory = get_session_factory()
     async with factory() as session:
-        stmt = select(User).where(User.email == email, User.is_active.is_(True))
+        stmt = scope_select(select(User), User).where(
+            User.email == email,
+            User.is_active.is_(True),
+            User.institution_id == institution_id,
+        )
         result = await session.execute(stmt)
         user = result.scalar_one_or_none()
 
-    return {"registered": user is not None, "email": email}
+    return {"registered": user is not None, "email": email, "scoped": True}
 
 
 # ── Stubs (not yet migrated) ────────────────────────────────────────────
@@ -160,7 +183,7 @@ async def check_account(request: Request, body: CheckAccountRequest):
 
 @router.get("/sessions")
 async def list_active_sessions(
-    current_user: UserProfile = Depends(get_current_user),
+    ctx: AuthContext = Depends(authorize()),
 ):
     raise HTTPException(status_code=501, detail="Session listing not yet migrated to PostgreSQL")
 
@@ -168,6 +191,6 @@ async def list_active_sessions(
 @router.delete("/sessions/{session_jti}")
 async def revoke_session(
     session_jti: str,
-    current_user: UserProfile = Depends(get_current_user),
+    ctx: AuthContext = Depends(authorize()),
 ):
     raise HTTPException(status_code=501, detail="Session revocation not yet migrated to PostgreSQL")

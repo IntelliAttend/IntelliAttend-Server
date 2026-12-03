@@ -1,0 +1,344 @@
+"""FeeService contract tests.
+
+The rule the module exists to keep: **dues are always recomputed**, never
+stored. These tests pin:
+
+  * the catalogue (firm -> head) and structures (head, amount templates);
+  * applying a structure snapshots the agreed amounts onto the student;
+  * a receipt reduces what is owed and gets a gapless receipt number;
+  * an adjustment (waiver) reduces what is owed;
+  * due = agreed - paid - adjusted, per head and in total;
+  * a refund opens the fee.refund workflow and cannot be paid before approval.
+"""
+
+import pytest
+from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
+from sqlalchemy.pool import StaticPool
+
+from app.models.base import Base
+from app.services.fee_service import FeeError, FeeService, FeeStateError
+
+TENANT_ID = "tenant_a"
+
+
+@pytest.fixture(autouse=True)
+def _tenant_context():
+    from app.core.tenancy.context import TenantContext, clear_tenant_context, set_tenant_context
+
+    set_tenant_context(TenantContext(tenant_id=TENANT_ID, user_id="u-1", role="admin"))
+    yield
+    clear_tenant_context()
+
+
+@pytest.fixture(autouse=True)
+def _clean_registry():
+    from app.core import outbox as outbox_module
+
+    outbox_module._HANDLERS.clear()
+    yield
+    outbox_module._HANDLERS.clear()
+
+
+@pytest.fixture
+async def session():
+    engine = create_async_engine(
+        "sqlite+aiosqlite:///:memory:",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
+    async with engine.begin() as conn:
+        await session_conn_run_sync(conn)
+    async with AsyncSession(engine, expire_on_commit=False) as s:
+        yield s
+    await engine.dispose()
+
+
+async def session_conn_run_sync(conn):
+    await conn.run_sync(Base.metadata.create_all)
+
+
+async def _catalogue(session: AsyncSession) -> dict:
+    """A tuition firm with two heads, and a structure over them."""
+    await FeeService.create_firm(code="TUI", name="Tuition", session=session)
+    await FeeService.create_head(
+        firm_code="TUI", code="term1", name="Term 1 tuition", session=session
+    )
+    await FeeService.create_head(
+        firm_code="TUI", code="term2", name="Term 2 tuition", session=session
+    )
+    structure = await FeeService.create_structure(
+        code="2026-27-standard",
+        name="Standard 2026-27",
+        lines=[
+            {"head_code": "term1", "amount": 25000.0},
+            {"head_code": "term2", "amount": 25000.0},
+        ],
+        academic_year="2026-27",
+        session=session,
+    )
+    return structure
+
+
+@pytest.mark.asyncio
+async def test_the_catalogue_lists_firms_with_their_heads(session):
+    await _catalogue(session)
+    catalogue = await FeeService.list_catalogue(session)
+    assert len(catalogue["firms"]) == 1
+    firm = catalogue["firms"][0]
+    assert firm["code"] == "TUI"
+    assert {h["code"] for h in firm["heads"]} == {"term1", "term2"}
+
+
+@pytest.mark.asyncio
+async def test_duplicate_firm_and_structure_codes_are_refused(session):
+    await _catalogue(session)
+    with pytest.raises(FeeStateError):
+        await FeeService.create_firm(code="TUI", name="Again", session=session)
+    with pytest.raises(FeeStateError):
+        await FeeService.create_structure(
+            code="2026-27-standard", name="Dup", lines=[{"head_code": "term1", "amount": 1}], session=session
+        )
+
+
+@pytest.mark.asyncio
+async def test_applying_a_structure_snapshots_the_agreed_amounts(session):
+    structure = await _catalogue(session)
+    result = await FeeService.apply_structure(
+        student_id="26-001@tenant_a",
+        structure_code=structure["code"],
+        academic_year="2026-27",
+        session=session,
+    )
+    assert result["agreed_total"] == 50000.0
+
+    ledger = await FeeService.ledger(session, "26-001@tenant_a")
+    assert ledger["totals"]["agreed"] == 50000.0
+    assert ledger["totals"]["paid"] == 0.0
+    assert ledger["totals"]["due"] == 50000.0
+    assert len(ledger["lines"]) == 2
+
+
+@pytest.mark.asyncio
+async def test_a_student_cannot_have_two_active_agreements(session):
+    structure = await _catalogue(session)
+    await FeeService.apply_structure(
+        student_id="26-001@tenant_a", structure_code=structure["code"], session=session
+    )
+    with pytest.raises(FeeStateError):
+        await FeeService.apply_structure(
+            student_id="26-001@tenant_a", structure_code=structure["code"], session=session
+        )
+
+
+@pytest.mark.asyncio
+async def test_a_receipt_reduces_the_due_and_gets_a_number(session):
+    structure = await _catalogue(session)
+    await FeeService.apply_structure(
+        student_id="26-001@tenant_a", structure_code=structure["code"], session=session
+    )
+    receipt = await FeeService.collect(
+        student_id="26-001@tenant_a", amount=20000.0, mode="cash", session=session
+    )
+    assert receipt["number"].startswith("RCPT")
+    assert receipt["number"].endswith("000001")
+
+    ledger = await FeeService.ledger(session, "26-001@tenant_a")
+    assert ledger["totals"]["paid"] == 20000.0
+    assert ledger["totals"]["due"] == 30000.0
+
+
+@pytest.mark.asyncio
+async def test_receipt_numbers_are_gapless(session):
+    """Three receipts in a row take three consecutive numbers.
+
+    The series is shared across the tenant, so the test asserts
+    consecutiveness rather than a fixed start - a school's series runs
+    across the whole year.
+    """
+    before = await FeeService.collect(
+        student_id="26-001@tenant_a", amount=100.0, mode="cash", session=session
+    )
+    second = await FeeService.collect(
+        student_id="26-001@tenant_a", amount=100.0, mode="cash", session=session
+    )
+    third = await FeeService.collect(
+        student_id="26-001@tenant_a", amount=100.0, mode="cash", session=session
+    )
+    values = [int(r["number"].removeprefix("RCPT")) for r in (before, second, third)]
+    assert values[1] == values[0] + 1
+    assert values[2] == values[1] + 1
+
+
+@pytest.mark.asyncio
+async def test_a_waiver_reduces_the_due(session):
+    structure = await _catalogue(session)
+    await FeeService.apply_structure(
+        student_id="26-001@tenant_a", structure_code=structure["code"], session=session
+    )
+    await FeeService.adjust(
+        student_id="26-001@tenant_a",
+        amount=5000.0,
+        kind="credit",
+        reason="scholarship",
+        session=session,
+    )
+    ledger = await FeeService.ledger(session, "26-001@tenant_a")
+    assert ledger["totals"]["agreed"] == 50000.0
+    assert ledger["totals"]["paid"] == 0.0
+    assert ledger["totals"]["adjusted"] == 5000.0
+    assert ledger["totals"]["due"] == 45000.0
+
+
+@pytest.mark.asyncio
+async def test_a_head_allocated_receipt_reduces_only_that_head(session):
+    structure = await _catalogue(session)
+    await FeeService.apply_structure(
+        student_id="26-001@tenant_a", structure_code=structure["code"], session=session
+    )
+    catalogue = await FeeService.list_catalogue(session)
+    head_id = catalogue["firms"][0]["heads"][0]["id"]
+
+    await FeeService.collect(
+        student_id="26-001@tenant_a",
+        amount=10000.0,
+        mode="cash",
+        head_id=head_id,
+        session=session,
+    )
+    ledger = await FeeService.ledger(session, "26-001@tenant_a")
+    by_code = {ln["head_code"]: ln for ln in ledger["lines"]}
+    assert by_code["term1"]["paid"] == 10000.0
+    assert by_code["term1"]["due"] == 15000.0
+    assert by_code["term2"]["paid"] == 0.0
+    assert by_code["term2"]["due"] == 25000.0
+    assert ledger["totals"]["due"] == 40000.0
+
+
+@pytest.mark.asyncio
+async def test_due_students_lists_only_those_who_owe(session):
+    structure = await _catalogue(session)
+    await FeeService.apply_structure(
+        student_id="26-001@tenant_a", structure_code=structure["code"], session=session
+    )
+    await FeeService.apply_structure(
+        student_id="26-002@tenant_a", structure_code=structure["code"], session=session
+    )
+    await FeeService.collect(
+        student_id="26-001@tenant_a", amount=50000.0, mode="cash", session=session
+    )
+    owing = await FeeService.due_students(session)
+    assert [o["student_id"] for o in owing] == ["26-002@tenant_a"]
+    assert owing[0]["due"] == 50000.0
+
+
+@pytest.mark.asyncio
+async def test_a_refund_opens_the_workflow_and_cannot_be_paid_before_approval(session):
+    from app.models.workflow import WorkflowDefinition, WorkflowTransition
+
+    session.add(
+        WorkflowDefinition(
+            id="fee.refund",
+            module_code="fees",
+            entity="fee_refund",
+            name="Fee refund approval",
+            initial_state="requested",
+            version=1,
+            is_active=True,
+        )
+    )
+    session.add_all(
+        [
+            WorkflowTransition(
+                workflow_code="fee.refund",
+                from_state="requested",
+                action="approve",
+                to_state="approved",
+                label="Approve refund",
+                required_capability="refund:approve",
+                order=0,
+            ),
+            WorkflowTransition(
+                workflow_code="fee.refund",
+                from_state="approved",
+                action="pay",
+                to_state="paid",
+                label="Mark paid",
+                required_capability="refund:pay",
+                is_terminal=True,
+                order=1,
+            ),
+        ]
+    )
+    await session.commit()
+
+    refund = await FeeService.request_refund(
+        student_id="26-001@tenant_a", amount=500.0, reason="overpaid", session=session
+    )
+    assert refund["status"] == "requested"
+    assert refund["workflow_instance_id"]
+
+    with pytest.raises(FeeStateError):
+        await FeeService.mark_refund_paid(refund["id"], session=session)
+
+
+@pytest.mark.asyncio
+async def test_a_refund_moves_through_the_workflow_to_paid(session):
+    from app.core.workflow import WorkflowEngine
+    from app.models.workflow import WorkflowDefinition, WorkflowTransition
+
+    session.add(
+        WorkflowDefinition(
+            id="fee.refund",
+            module_code="fees",
+            entity="fee_refund",
+            name="Fee refund approval",
+            initial_state="requested",
+            version=1,
+            is_active=True,
+        )
+    )
+    session.add_all(
+        [
+            WorkflowTransition(
+                workflow_code="fee.refund",
+                from_state="requested",
+                action="approve",
+                to_state="approved",
+                label="Approve refund",
+                required_capability="refund:approve",
+                order=0,
+            ),
+            WorkflowTransition(
+                workflow_code="fee.refund",
+                from_state="approved",
+                action="pay",
+                to_state="paid",
+                label="Mark paid",
+                required_capability="refund:pay",
+                is_terminal=True,
+                order=1,
+            ),
+        ]
+    )
+    await session.commit()
+
+    refund = await FeeService.request_refund(
+        student_id="26-001@tenant_a", amount=500.0, session=session
+    )
+    await WorkflowEngine.act(
+        instance_id=refund["workflow_instance_id"],
+        action="approve",
+        actor_id="u-2",
+        actor_capabilities=["refund:approve"],
+        session=session,
+    )
+    paid = await FeeService.mark_refund_paid(refund["id"], actor_id="u-2", session=session)
+    assert paid["status"] == "paid"
+
+
+@pytest.mark.asyncio
+async def test_a_non_positive_receipt_is_refused(session):
+    with pytest.raises(FeeError):
+        await FeeService.collect(
+            student_id="26-001@tenant_a", amount=0, mode="cash", session=session
+        )

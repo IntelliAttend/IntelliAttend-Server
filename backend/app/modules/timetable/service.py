@@ -4,6 +4,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import aliased
 
 from app.core.database import get_session_factory
+from app.core.tenancy.repository import scope_select
 from app.models.department import Course, Department, Program, Room, Section
 from app.models.enrollment import TimetableSlot
 from app.models.user import User
@@ -17,7 +18,7 @@ DAY_NAMES = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday",
 
 class TimetableService:
     @staticmethod
-    async def list_slots() -> list[dict]:
+    async def list_slots(section_ids: set[str] | None = None) -> list[dict]:
         from app.core import time as time_mod
         from app.models.enrollment import TimetableOverride
         from app.services.common.timetable_override_cache import (
@@ -35,13 +36,13 @@ class TimetableService:
                 factory = get_session_factory()
                 async with factory() as session:
                     override_stmt = (
-                        select(
+                        scope_select(select(
                             TimetableOverride.slot_id,
                             TimetableOverride.faculty_id,
                             User.name.label("faculty_name"),
                             Room.room_number,
                             TimetableOverride.room_id,
-                        )
+                        ), TimetableOverride)
                         .join(User, TimetableOverride.faculty_id == User.id)
                         .outerjoin(Room, TimetableOverride.room_id == Room.id)
                         .where(TimetableOverride.date == today)
@@ -71,7 +72,7 @@ class TimetableService:
             CourseDept = aliased(Department)
 
             stmt = (
-                select(
+                scope_select(select(
                     TimetableSlot.id,
                     TimetableSlot.course_code,
                     TimetableSlot.section_id,
@@ -90,7 +91,7 @@ class TimetableService:
                     CourseDept.code.label("course_department_code"),
                     User.name.label("faculty_name"),
                     Room.room_number,
-                )
+                ), TimetableSlot)
                 .join(Course, TimetableSlot.course_code == Course.code)
                 .join(Section, TimetableSlot.section_id == Section.id)
                 .outerjoin(SectionProgram, Section.program_id == SectionProgram.id)
@@ -100,6 +101,8 @@ class TimetableService:
                 .outerjoin(Room, TimetableSlot.room_id == Room.id)
                 .order_by(TimetableSlot.day_of_week, TimetableSlot.start_time)
             )
+            if section_ids:
+                stmt = stmt.where(TimetableSlot.section_id.in_(section_ids))
             result = await session.execute(stmt)
             rows = result.all()
 
@@ -164,7 +167,7 @@ class TimetableService:
         factory = get_session_factory()
         async with factory() as session:
             stmt = (
-                select(
+                scope_select(select(
                     TimetableSlot.id,
                     TimetableSlot.course_code,
                     TimetableSlot.section_id,
@@ -177,7 +180,7 @@ class TimetableService:
                     Course.short_name.label("course_short_name"),
                     User.name.label("faculty_name"),
                     Room.room_number,
-                )
+                ), TimetableSlot)
                 .join(Course, TimetableSlot.course_code == Course.code)
                 .join(User, TimetableSlot.faculty_id == User.id)
                 .outerjoin(Room, TimetableSlot.room_id == Room.id)
@@ -220,10 +223,14 @@ class TimetableService:
             if redis:
                 import json
 
+                from app.core.redis import tenant_key
                 from app.services.common.timetable_cache_service import SECTION_KEY
 
+                # Must match the namespaced key the read path uses.
                 await redis.set(
-                    SECTION_KEY.format(section_id=section_id), json.dumps(slots), ex=300
+                    tenant_key(SECTION_KEY.format(section_id=section_id)),
+                    json.dumps(slots),
+                    ex=300,
                 )
 
             return slots
@@ -242,7 +249,7 @@ class TimetableService:
             async with factory() as session:
                 pattern = f"{department}-{section_name}"
                 stmt = (
-                    select(Section.id)
+                    scope_select(select(Section.id), Section)
                     .where((Section.id == pattern) | (Section.id.like(f"{pattern}_%")))
                     .limit(1)
                 )
@@ -289,7 +296,7 @@ class TimetableService:
             async with factory() as session:
                 pattern = f"{department}-{section_name}"
                 stmt = (
-                    select(Section.id)
+                    scope_select(select(Section.id), Section)
                     .where((Section.id == pattern) | (Section.id.like(f"{pattern}_%")))
                     .limit(1)
                 )
@@ -346,12 +353,12 @@ class TimetableService:
         factory = get_session_factory()
         async with factory() as session:
             # Look up the slot's original faculty
-            slot_stmt = select(TimetableSlot.faculty_id).where(TimetableSlot.id == int(slot_id))
+            slot_stmt = scope_select(select(TimetableSlot.faculty_id), TimetableSlot).where(TimetableSlot.id == int(slot_id))
             slot_res = await session.execute(slot_stmt)
             slot_original_faculty = slot_res.scalar_one_or_none()
 
             # Check if override already exists
-            stmt = select(TimetableOverride).where(
+            stmt = scope_select(select(TimetableOverride), TimetableOverride).where(
                 TimetableOverride.slot_id == int(slot_id), TimetableOverride.date == parsed_date
             )
             res = await session.execute(stmt)

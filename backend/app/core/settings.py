@@ -1,0 +1,500 @@
+"""Typed, scoped, validated institution settings.
+
+Every tenant-specific value lives here. Nothing is a hardcoded constant in a
+module.
+
+A setting has four things:
+
+  key         the stable name, e.g. "fiscal_year_start_month"
+  value_type  the type it holds - anything else is refused
+  default     what a tenant gets if it never sets one
+  validator   an optional function that refuses bad values
+
+Resolution walks the scope chain from most specific to least specific:
+
+    section -> program -> department -> campus -> institution -> default
+
+so a campus can run six periods while another runs eight, and a section can
+override that further, without a code branch anywhere.
+
+Usage
+-----
+    from app.core.settings import get_setting, set_setting
+
+    month = get_setting("fiscal_year_start_month")          # default 4
+    month = get_setting("fiscal_year_start_month", scope_type="campus", scope_id="c1")
+
+    set_setting("fiscal_year_start_month", 7, scope_type="campus",
+                scope_id="c1", actor_id="u-1")
+
+Writing a key that is not registered raises. Writing a value that fails its
+validator raises. There is no free-form escape hatch - that is the point.
+"""
+
+from __future__ import annotations
+
+import logging
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from enum import StrEnum
+from typing import Any, Callable
+
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.database import get_session_factory
+from app.core.tenancy.capabilities import TEMPLATES
+from app.core.tenancy.repository import scope_select, stamp_instance
+from app.core.tenant_lifecycle import ARCHETYPES
+from app.models.institution_setting import InstitutionSetting
+
+logger = logging.getLogger(__name__)
+
+
+class SettingType(StrEnum):
+    STRING = "string"
+    INTEGER = "integer"
+    FLOAT = "float"
+    BOOLEAN = "boolean"
+    STRING_LIST = "string_list"
+
+
+class SettingError(Exception):
+    """Base class for setting failures."""
+
+
+class UnknownSettingError(SettingError):
+    """The key is not in the registry."""
+
+
+class InvalidSettingValueError(SettingError):
+    """The value does not match the declared type or failed its validator."""
+
+
+class SettingScope(StrEnum):
+    """The scope chain, most specific first."""
+
+    SECTION = "section"
+    PROGRAM = "program"
+    DEPARTMENT = "department"
+    CAMPUS = "campus"
+    INSTITUTION = "institution"
+
+
+# The chain the resolver walks, most specific first.
+SCOPE_ORDER: tuple[SettingScope, ...] = (
+    SettingScope.SECTION,
+    SettingScope.PROGRAM,
+    SettingScope.DEPARTMENT,
+    SettingScope.CAMPUS,
+    SettingScope.INSTITUTION,
+)
+
+
+@dataclass(frozen=True)
+class SettingSpec:
+    """One registered setting."""
+
+    key: str
+    value_type: SettingType
+    default: Any
+    description: str
+    validator: Callable[[Any], Any] | None = None
+
+
+# ── validators ────────────────────────────────────────────────────────
+def _validate_month(value: Any) -> int:
+    if not isinstance(value, int) or isinstance(value, bool):
+        raise InvalidSettingValueError("fiscal_year_start_month must be an integer month")
+    if not 1 <= value <= 12:
+        raise InvalidSettingValueError("fiscal_year_start_month must be between 1 and 12")
+    return value
+
+
+def _validate_non_empty(value: Any) -> str:
+    if not isinstance(value, str) or not value.strip():
+        raise InvalidSettingValueError("value must be a non-empty string")
+    return value.strip()
+
+
+def _validate_prefix(value: Any) -> str:
+    if not isinstance(value, str):
+        raise InvalidSettingValueError("value must be a string")
+    cleaned = value.strip().upper()
+    if not cleaned:
+        raise InvalidSettingValueError("prefix must not be empty")
+    if len(cleaned) > 20:
+        raise InvalidSettingValueError("prefix must be 20 characters or fewer")
+    if not cleaned.isalnum():
+        raise InvalidSettingValueError("prefix may contain only letters and digits")
+    return cleaned
+
+
+def _validate_domain(value: Any) -> str:
+    if not isinstance(value, str) or "@" in value:
+        raise InvalidSettingValueError("domain must be a bare hostname, e.g. school.edu")
+    cleaned = value.strip().lower().lstrip("@")
+    if not cleaned:
+        raise InvalidSettingValueError("domain must not be empty")
+    if "." not in cleaned:
+        raise InvalidSettingValueError("domain must contain a dot, e.g. school.edu")
+    return cleaned
+
+
+def _validate_retention_days(value: Any) -> int:
+    if not isinstance(value, int) or isinstance(value, bool):
+        raise InvalidSettingValueError("tenant_exit_retention_days must be an integer")
+    if not 0 <= value <= 3650:
+        raise InvalidSettingValueError(
+            "tenant_exit_retention_days must be between 0 and 3650 days"
+        )
+    return value
+
+
+# ── the registry ──────────────────────────────────────────────────────
+# Every key the platform knows. A key not listed here cannot be stored.
+REGISTRY: dict[str, SettingSpec] = {
+    spec.key: spec
+    for spec in (
+        SettingSpec(
+            key="fiscal_year_start_month",
+            value_type=SettingType.INTEGER,
+            default=4,
+            description=(
+                "Month the fiscal/academic year turns over. 4 means April, which "
+                "is the Indian school year; other countries set their own."
+            ),
+            validator=_validate_month,
+        ),
+        SettingSpec(
+            key="admission_number_prefix",
+            value_type=SettingType.STRING,
+            default="ADM",
+            description="Prefix on admission numbers.",
+            validator=_validate_prefix,
+        ),
+        SettingSpec(
+            key="application_number_prefix",
+            value_type=SettingType.STRING,
+            default="APP",
+            description="Prefix on enquiry/application numbers.",
+            validator=_validate_prefix,
+        ),
+        SettingSpec(
+            key="receipt_number_prefix",
+            value_type=SettingType.STRING,
+            default="RCPT",
+            description="Prefix on fee receipt numbers.",
+            validator=_validate_prefix,
+        ),
+        SettingSpec(
+            key="certificate_number_prefix",
+            value_type=SettingType.STRING,
+            default="CERT",
+            description="Prefix on certificate numbers, including transfer certificates.",
+            validator=_validate_prefix,
+        ),
+        SettingSpec(
+            key="student_email_domain",
+            value_type=SettingType.STRING,
+            default="",
+            description=(
+                "Domain for generated student login addresses. Empty means "
+                "derive it from the institution's own domain."
+            ),
+            validator=_validate_domain,
+        ),
+        SettingSpec(
+            key="academic_year_label",
+            value_type=SettingType.STRING,
+            default="",
+            description=(
+                "Label of the current academic year, e.g. 2026-27. Empty "
+                "means compute it from the fiscal year start month."
+            ),
+            validator=_validate_non_empty,
+        ),
+        SettingSpec(
+            key="numbering_scope",
+            value_type=SettingType.STRING,
+            default="campus",
+            description=(
+                "What a document series is scoped by: 'institution' or "
+                "'campus'. A campus running its own receipt series sets "
+                "'campus'."
+            ),
+            validator=lambda v: v if v in ("institution", "campus") else _validate_non_empty(v),
+        ),
+        SettingSpec(
+            key="tenant_archetype",
+            value_type=SettingType.STRING,
+            default="",
+            description=(
+                "The archetype preset this tenant runs: 'k12_school', "
+                "'engineering_college', 'university' or 'coaching_center'. "
+                "Empty means not chosen yet, and the readiness gate will not "
+                "let the tenant go live until it is. An archetype is a seed "
+                "preset - default hierarchy, grids, policies - never a code "
+                "path (INSTITUTION_MODEL.md §10)."
+            ),
+            validator=lambda v: v if v in ("", *ARCHETYPES) else _validate_non_empty(v),
+        ),
+        SettingSpec(
+            key="capability_template",
+            value_type=SettingType.STRING,
+            default="departmental",
+            description=(
+                "Authority preset for this tenant: 'solo_operator', "
+                "'departmental' or 'committee'. Seed preset only — explicit "
+                "role_capabilities rows still win over it."
+            ),
+            validator=lambda v: v if v in TEMPLATES else _validate_non_empty(v),
+        ),
+        SettingSpec(
+            key="tenant_exit_retention_days",
+            value_type=SettingType.INTEGER,
+            default=90,
+            description=(
+                "How many days a tenant's data is retained after the tenant "
+                "is archived. The retention period is a promise to the "
+                "school, so it is a setting and not a constant. Zero means "
+                "the data may be purged as soon as the exit is approved."
+            ),
+            validator=_validate_retention_days,
+        ),
+    )
+}
+
+
+def spec_for(key: str) -> SettingSpec:
+    try:
+        return REGISTRY[key]
+    except KeyError as exc:
+        raise UnknownSettingError(f"Unknown setting {key!r}") from exc
+
+
+def _coerce(spec: SettingSpec, value: Any) -> Any:
+    """Type-check then validate. Never silently repairs."""
+    if spec.value_type is SettingType.STRING:
+        if not isinstance(value, str):
+            raise InvalidSettingValueError(f"{spec.key} must be a string")
+        coerced: Any = value
+    elif spec.value_type is SettingType.INTEGER:
+        if isinstance(value, bool) or not isinstance(value, int):
+            raise InvalidSettingValueError(f"{spec.key} must be an integer")
+        coerced = value
+    elif spec.value_type is SettingType.FLOAT:
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            raise InvalidSettingValueError(f"{spec.key} must be a number")
+        coerced = float(value)
+    elif spec.value_type is SettingType.BOOLEAN:
+        if not isinstance(value, bool):
+            raise InvalidSettingValueError(f"{spec.key} must be a boolean")
+        coerced = value
+    elif spec.value_type is SettingType.STRING_LIST:
+        if not isinstance(value, (list, tuple)) or not all(
+            isinstance(v, str) for v in value
+        ):
+            raise InvalidSettingValueError(f"{spec.key} must be a list of strings")
+        coerced = list(value)
+    else:  # pragma: no cover - registry is closed
+        raise InvalidSettingValueError(f"{spec.key} has an unsupported type")
+
+    if spec.validator is not None:
+        coerced = spec.validator(coerced)
+    return coerced
+
+
+# ── resolution ────────────────────────────────────────────────────────
+async def _rows_for(
+    session: AsyncSession, institution_id: str, key: str
+) -> list[InstitutionSetting]:
+    stmt = scope_select(
+        select(InstitutionSetting).where(
+            InstitutionSetting.institution_id == institution_id,
+            InstitutionSetting.key == key,
+        ),
+        InstitutionSetting,
+    )
+    return list((await session.execute(stmt)).scalars().all())
+
+
+def _rank(scope_type: str) -> int:
+    """0 = most specific. Unknown scopes sort last."""
+    try:
+        return SCOPE_ORDER.index(SettingScope(scope_type))
+    except ValueError:
+        return len(SCOPE_ORDER)
+
+
+async def resolve_setting(
+    session: AsyncSession,
+    key: str,
+    *,
+    scope_chain: list[tuple[str, str | None]] | None = None,
+    institution_id: str | None = None,
+) -> Any:
+    """Resolve a setting, most specific scope first, then the default.
+
+    ``scope_chain`` is an ordered list of ``(scope_type, scope_id)`` pairs,
+    most specific first. Callers build it with :func:`app.core.scope.scope_chain`.
+    """
+    spec = spec_for(key)
+
+    if institution_id is None:
+        from app.core.tenancy.context import get_tenant_context
+
+        ctx = get_tenant_context()
+        if ctx is None:
+            return spec.default
+        institution_id = ctx.tenant_id
+
+    rows = await _rows_for(session, institution_id, key)
+    if not rows:
+        return spec.default
+
+    by_scope = {(r.scope_type, r.scope_id): r for r in rows}
+
+    # Walk the caller's chain, most specific first.
+    for scope_type, scope_id in scope_chain or []:
+        row = by_scope.get((scope_type, scope_id))
+        if row is not None:
+            return row.value
+
+    # Then any row the caller did not name, still most-specific first.
+    for row in sorted(rows, key=lambda r: _rank(r.scope_type)):
+        return row.value
+
+    return spec.default
+
+
+async def get_setting(
+    key: str,
+    *,
+    scope_chain: list[tuple[str, str | None]] | None = None,
+    session: AsyncSession | None = None,
+) -> Any:
+    """Read a setting. Convenience wrapper over :func:`resolve_setting`."""
+    if session is not None:
+        return await resolve_setting(session, key, scope_chain=scope_chain)
+
+    factory = get_session_factory()
+    async with factory() as own:
+        return await resolve_setting(own, key, scope_chain=scope_chain)
+
+
+async def set_setting(
+    key: str,
+    value: Any,
+    *,
+    scope_type: str = "institution",
+    scope_id: str | None = None,
+    actor_id: str | None = None,
+    session: AsyncSession | None = None,
+) -> dict[str, Any]:
+    """Store a tenant's override of a registered key."""
+    spec = spec_for(key)
+    coerced = _coerce(spec, value)
+
+    if session is not None:
+        return await _set_in(
+            session,
+            spec,
+            coerced,
+            scope_type=scope_type,
+            scope_id=scope_id,
+            actor_id=actor_id,
+        )
+
+    factory = get_session_factory()
+    async with factory() as own:
+        out = await _set_in(
+            own,
+            spec,
+            coerced,
+            scope_type=scope_type,
+            scope_id=scope_id,
+            actor_id=actor_id,
+        )
+        await own.commit()
+        return out
+
+
+async def _set_in(
+    session: AsyncSession,
+    spec: SettingSpec,
+    value: Any,
+    *,
+    scope_type: str,
+    scope_id: str | None,
+    actor_id: str | None,
+) -> dict[str, Any]:
+    try:
+        SettingScope(scope_type)
+    except ValueError as exc:
+        raise InvalidSettingValueError(f"Unknown scope type {scope_type!r}") from exc
+
+    stmt = scope_select(
+        select(InstitutionSetting).where(
+            InstitutionSetting.key == spec.key,
+            InstitutionSetting.scope_type == scope_type,
+        ),
+        InstitutionSetting,
+    )
+    if scope_id is not None:
+        stmt = stmt.where(InstitutionSetting.scope_id == scope_id)
+    else:
+        stmt = stmt.where(InstitutionSetting.scope_id.is_(None))
+
+    row = (await session.execute(stmt)).scalar_one_or_none()
+    if row is None:
+        row = InstitutionSetting(
+            key=spec.key,
+            scope_type=scope_type,
+            scope_id=scope_id,
+            value=value,
+            updated_by=actor_id,
+        )
+        stamp_instance(row)
+        session.add(row)
+    else:
+        row.value = value
+        row.updated_by = actor_id
+        row.updated_at = datetime.now(UTC)
+    await session.flush()
+    return {
+        "key": spec.key,
+        "value": value,
+        "scope_type": scope_type,
+        "scope_id": scope_id,
+    }
+
+
+def registered_keys() -> list[dict[str, Any]]:
+    """The registry, for an admin screen or an API listing."""
+    return [
+        {
+            "key": s.key,
+            "type": s.value_type.value,
+            "default": s.default,
+            "description": s.description,
+        }
+        for s in sorted(REGISTRY.values(), key=lambda s: s.key)
+    ]
+
+
+__all__ = [
+    "REGISTRY",
+    "SCOPE_ORDER",
+    "InvalidSettingValueError",
+    "SettingError",
+    "SettingScope",
+    "SettingSpec",
+    "SettingType",
+    "UnknownSettingError",
+    "get_setting",
+    "registered_keys",
+    "resolve_setting",
+    "set_setting",
+    "spec_for",
+]

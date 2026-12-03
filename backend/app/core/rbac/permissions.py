@@ -45,6 +45,8 @@ class Permission(str, Enum):
     COURSE_VIEW = "course:view"
     CURRICULUM_VIEW = "curriculum:view"
     CURRICULUM_UPDATE = "curriculum:update"
+    TIMETABLE_VIEW = "timetable:view"
+    TIMETABLE_PUBLISH = "timetable:publish"
 
     # ── Attendance (Phase 5) ───────────────────────────────────────
     SESSION_CREATE = "session:create"
@@ -77,9 +79,161 @@ class Permission(str, Enum):
     LEAVE_APPROVE = "leave:approve"
     LEAVE_VIEW = "leave:view"
 
+    # ── Workflow ───────────────────────────────────────────────────
+    # The generic approval engine. Workflow-specific gates (admission.approve,
+    # refund:approve, tc:issue, ...) are seeded per flow and checked
+    # against the actor's capability list, not against a role name.
+    WORKFLOW_VIEW = "workflow:view"
+    WORKFLOW_ACT = "workflow:act"
+    WORKFLOW_ADMIN = "workflow:admin"
+
+    # ── Student Lifecycle ──────────────────────────────────────────
+    ADMISSION_SUBMIT = "admission:submit"
+    ADMISSION_FEE = "admission:fee"
+    ADMISSION_APPROVE = "admission:approve"
+    ADMISSION_ENROL = "admission:enrol"
+    PROMOTION_APPROVE = "promotion:approve"
+    TC_SUBMIT = "tc:submit"
+    TC_CLEAR = "tc:clear"
+    TC_APPROVE = "tc:approve"
+    TC_ISSUE = "tc:issue"
+    FEE_VIEW = "fee:view"
+    FEE_MANAGE = "fee:manage"
+    FEE_COLLECT = "fee:collect"
+    REFUND_SUBMIT = "refund:submit"
+    REFUND_APPROVE = "refund:approve"
+    REFUND_PAY = "refund:pay"
+    EXAM_VIEW = "exam:view"
+    EXAM_MANAGE = "exam:manage"
+    EXAM_SCHEDULE = "exam:schedule"
+    EXAM_APPROVE = "exam:approve"
+    EXAM_CONDUCT = "exam:conduct"
+    EXAM_EVALUATE = "exam:evaluate"
+    EXAM_PUBLISH = "exam:publish"
+    REPORT_MANAGE = "report:manage"
+    REPORT_EXPORT = "report:export"
+    DISCIPLINE_VIEW = "discipline:view"
+    DISCIPLINE_MANAGE = "discipline:manage"
+    WITHDRAWAL_VIEW = "withdrawal:view"
+    WITHDRAWAL_APPROVE = "withdrawal:approve"
+    INTEGRATION_VIEW = "integration:view"
+    INTEGRATION_MANAGE = "integration:manage"
+    ACADEMIC_VIEW = "academic:view"
+    ACADEMIC_MANAGE = "academic:manage"
+
 
 class UserMode(str, Enum):
     PLATFORM = "platform"  # Default for Super Admin
     INFRASTRUCTURE = "infra"  # For physical mapping
     ACADEMIC = "academic"  # Default for College Admin
     OPERATIONAL = "operational"  # Default for Faculty/Student
+
+
+# ── Which module owns which permission ────────────────────────────────────
+#
+# A permission is only grantable inside a campus that bought the module
+# that owns it. This is the ceiling: the institution's module set decides
+# what may be granted at all, and an institution's own role configuration
+# decides who holds it.
+#
+# The mapping is code, not data, for the same reason the permission list
+# is code: a permission that no route enforces is a promise the system
+# cannot keep. What an institution may *grant* is data (see
+# `institution_role_permissions`).
+#
+# Every entry of `Permission` must appear here. The test
+# `test_every_permission_belongs_to_a_module` holds that line.
+PERMISSION_MODULE: dict[Permission, str] = {
+    # ── administration (the operator surface) ──
+    Permission.TENANT_CREATE: "admin_console",
+    Permission.TENANT_UPDATE: "admin_console",
+    Permission.TENANT_VIEW: "admin_console",
+    Permission.CONFIG_VIEW: "admin_console",
+    Permission.CONFIG_UPDATE: "admin_console",
+    Permission.AUDIT_VIEW: "admin_console",
+    Permission.DEPARTMENT_VIEW: "admin_console",
+    Permission.DEPARTMENT_CREATE: "admin_console",
+    Permission.DEPARTMENT_UPDATE: "admin_console",
+    Permission.USER_VIEW: "admin_console",
+    Permission.USER_CREATE: "admin_console",
+    Permission.USER_UPDATE: "admin_console",
+    Permission.USER_DELETE: "admin_console",
+    Permission.ROOM_PROVISION: "admin_console",
+    Permission.ROOM_LOCK: "admin_console",
+    Permission.ROOM_VIEW: "admin_console",
+    Permission.REPORT_VIEW: "admin_console",
+    Permission.REPORT_DEPARTMENT: "admin_console",
+    Permission.REPORT_INSTITUTION: "admin_console",
+    Permission.REPORT_MANAGE: "admin_console",
+    Permission.REPORT_EXPORT: "admin_console",
+    Permission.WORKFLOW_VIEW: "admin_console",
+    Permission.WORKFLOW_ACT: "admin_console",
+    Permission.WORKFLOW_ADMIN: "admin_console",
+    Permission.PROMOTION_APPROVE: "admin_console",
+    Permission.TC_SUBMIT: "admin_console",
+    Permission.TC_CLEAR: "admin_console",
+    Permission.TC_APPROVE: "admin_console",
+    Permission.TC_ISSUE: "admin_console",
+    Permission.DISCIPLINE_VIEW: "admin_console",
+    Permission.DISCIPLINE_MANAGE: "admin_console",
+    Permission.WITHDRAWAL_VIEW: "admin_console",
+    Permission.WITHDRAWAL_APPROVE: "admin_console",
+    Permission.INTEGRATION_VIEW: "admin_console",
+    Permission.INTEGRATION_MANAGE: "admin_console",
+    Permission.ACADEMIC_VIEW: "admin_console",
+    Permission.ACADEMIC_MANAGE: "admin_console",
+    Permission.GATEPASS_ISSUE: "admin_console",
+    # ── the academic graph ──
+    Permission.STUDENT_VIEW: "attendance_core",
+    Permission.STUDENT_CREATE: "attendance_core",
+    Permission.STUDENT_UPDATE: "attendance_core",
+    Permission.FACULTY_VIEW: "attendance_core",
+    Permission.FACULTY_CREATE: "attendance_core",
+    Permission.FACULTY_UPDATE: "attendance_core",
+    Permission.COURSE_CREATE: "attendance_core",
+    Permission.COURSE_VIEW: "attendance_core",
+    Permission.SESSION_CREATE: "attendance_core",
+    Permission.SESSION_VIEW: "attendance_core",
+    Permission.ATTENDANCE_OVERRIDE: "attendance_core",
+    Permission.ATTENDANCE_VIEW: "attendance_core",
+    Permission.TIMETABLE_VIEW: "attendance_core",
+    Permission.TIMETABLE_PUBLISH: "attendance_core",
+    # ── curriculum ──
+    Permission.CURRICULUM_VIEW: "syllabus",
+    Permission.CURRICULUM_UPDATE: "syllabus",
+    # ── the student lifecycle ──
+    Permission.ADMISSION_SUBMIT: "admissions",
+    Permission.ADMISSION_FEE: "admissions",
+    Permission.ADMISSION_APPROVE: "admissions",
+    Permission.ADMISSION_ENROL: "admissions",
+    # ── money ──
+    Permission.FEE_VIEW: "fees",
+    Permission.FEE_MANAGE: "fees",
+    Permission.FEE_COLLECT: "fees",
+    Permission.REFUND_SUBMIT: "fees",
+    Permission.REFUND_APPROVE: "fees",
+    Permission.REFUND_PAY: "fees",
+    # ── examinations ──
+    Permission.EXAM_VIEW: "examinations",
+    Permission.EXAM_MANAGE: "examinations",
+    Permission.EXAM_SCHEDULE: "examinations",
+    Permission.EXAM_APPROVE: "examinations",
+    Permission.EXAM_CONDUCT: "examinations",
+    Permission.EXAM_EVALUATE: "examinations",
+    Permission.EXAM_PUBLISH: "examinations",
+    # ── notifications ──
+    Permission.NOTIFICATION_SEND: "notifications",
+    Permission.NOTIFICATION_VIEW: "notifications",
+    # ── leaves ──
+    Permission.LEAVE_APPROVE: "leaves",
+    Permission.LEAVE_VIEW: "leaves",
+    # ── the classroom board ──
+    Permission.SMARTBOARD_VIEW: "smartboard",
+    Permission.SMARTBOARD_MANAGE: "smartboard",
+    Permission.SMARTBOARD_DISPATCH: "smartboard",
+    # ── the perimeter ──
+    Permission.PERIMETER_SCAN: "campus_perimeter",
+    Permission.PERIMETER_SYNC: "campus_perimeter",
+    Permission.PERIMETER_LOOKUP: "campus_perimeter",
+    Permission.PERIMETER_MANUAL_EXIT: "campus_perimeter",
+}

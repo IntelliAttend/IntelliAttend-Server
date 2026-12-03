@@ -29,7 +29,13 @@ import pytest
 
 import app.repositories.base_repository as _base_repo
 from app.core.constants import SessionStatus
+from app.core.timekernel import Clock
 from app.models.attendance_session import AttendanceSession
+
+# The sweeper used a fixed +05:30 offset, which made "is this session from
+# today?" depend on the wall-clock hour at which the test ran. Freeze the
+# tenant clock for this class and derive fixture timestamps from it.
+FROZEN_NOW = "2026-11-25T06:00:00+00:00"  # 11:30 IST — comfortably mid-day
 
 # session_engine.py instantiates a module-level singleton (SessionEngine())
 # whose constructor builds a SessionRepository → creates an async DB engine.
@@ -157,6 +163,15 @@ class TestTransitionWritesTimezoneAwareTimestamps:
 class TestExpireStaleSessions:
     """Sweeper hardening: no limit truncation + absolute max-age fallback."""
 
+    @pytest.fixture(autouse=True)
+    def frozen_clock(self):
+        clock = Clock(
+            "Asia/Kolkata",
+            _utc_now=lambda: datetime.fromisoformat(FROZEN_NOW),
+        )
+        with patch("app.core.timekernel.context_clock", return_value=clock):
+            yield
+
     def _session_with(
         self,
         sid: str,
@@ -164,7 +179,7 @@ class TestExpireStaleSessions:
         slot_id: int | None,
         age_hours: float,
     ) -> AttendanceSession:
-        started = datetime.now(UTC) - timedelta(hours=age_hours)
+        started = datetime.fromisoformat(FROZEN_NOW) - timedelta(hours=age_hours)
         session = AttendanceSession(
             id=sid,
             course_code="CS101",

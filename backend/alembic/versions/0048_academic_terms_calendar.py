@@ -92,17 +92,36 @@ def _link(table: str, semester_expr: str, updated_at_expr: str | None) -> None:
 
 
 def _verify(table: str) -> None:
-    """Abort the migration (transactional DDL) on an unlinked term row."""
+    """Abort on an unlinked row, but only when a term existed to link it to.
+
+    The original check demanded ``term_id`` on every row with an academic
+    year. Legacy rows carry junk years/semesters (``2026``/``Fall``/empty)
+    for which no convention term is seeded; those rows are legitimately
+    unlinked. The check is also tenant-aware: a term from another institution
+    must never satisfy it.
+    """
     op.execute(
         f"""
         DO $$
         DECLARE n integer;
         BEGIN
             SELECT count(*) INTO n
-            FROM {table}
-            WHERE academic_year IS NOT NULL
-              AND btrim(academic_year) <> ''
-              AND term_id IS NULL;
+            FROM {table} tgt
+            WHERE tgt.academic_year IS NOT NULL
+              AND btrim(tgt.academic_year) <> ''
+              AND tgt.term_id IS NULL
+              AND EXISTS (
+                  SELECT 1 FROM academic_terms t
+                  WHERE t.institution_id = tgt.institution_id
+                    AND t.academic_year = tgt.academic_year
+                    AND t.semester = CASE
+                        WHEN btrim(tgt.semester::text) = '' THEN NULL
+                        WHEN tgt.semester::text ~ '^[0-9]+$'
+                            THEN CASE WHEN tgt.semester::text::int % 2 = 1
+                                      THEN 'I-Sem' ELSE 'II-Sem' END
+                        ELSE btrim(tgt.semester::text)
+                    END
+              );
             IF n > 0 THEN
                 RAISE EXCEPTION
                     'academic_terms backfill left {table} rows unlinked: %', n;

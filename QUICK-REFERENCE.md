@@ -148,7 +148,7 @@ docker exec intelliattend-postgres-local pg_isready -U intelliattend -d intellia
 
 ## 📞 Emergency Contacts
 
-- **Firebase Project**: intelliattend-a2564
+- **Firebase Project**: intelliattend-3745-prod (production); intelliattend-a2564 is dev-only
 - **Database**: intelliattend_school
 - **API Health**: http://localhost:8000/api/v1/health
 

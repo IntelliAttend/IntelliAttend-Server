@@ -59,6 +59,36 @@ def _room_type(room_id: str) -> str:
     return "unknown"
 
 
+def _room_key(room_id: str) -> str:
+    """The room a socket actually sits in, and the channel a broadcast uses.
+
+    A section code ("CSE-3A") is only unique inside a campus, so a room
+    named after a section would put two campuses' students in the same
+    room - and a timetable or session broadcast to one would reach the
+    other. Section rooms are therefore qualified by the campus.
+
+    Every other room is named after an id that is unique across campuses
+    (a board id, a session id, a user id), so those are left alone.
+    """
+    if not room_id.startswith(ROOM_PREFIX_SECTION):
+        return room_id
+
+    from app.core.tenancy.context import get_tenant_context
+
+    ctx = get_tenant_context()
+    tenant_id = ctx.tenant_id if ctx and ctx.tenant_id else ""
+    if not tenant_id:
+        # No campus on the stack. Broadcasting into the shared bucket would
+        # reach another campus's sockets, so the message goes nowhere
+        # instead - and says so.
+        logger.warning(
+            "WS room %s has no campus on the stack; the broadcast will not be delivered",
+            room_id,
+        )
+        return f"{room_id}|no-tenant"
+    return f"{room_id}|{tenant_id}"
+
+
 class ConnectionManager:
     """
     Manages WebSocket connections with 5 room types + global channel.
@@ -81,18 +111,20 @@ class ConnectionManager:
 
     def join_room(self, websocket: WebSocket, room_id: str):
         """Subscribe a socket to a room."""
-        if room_id not in self.rooms:
-            self.rooms[room_id] = set()
-        self.rooms[room_id].add(websocket)
-        logger.info("WS JOINED ROOM: %s", room_id)
+        key = _room_key(room_id)
+        if key not in self.rooms:
+            self.rooms[key] = set()
+        self.rooms[key].add(websocket)
+        logger.info("WS JOINED ROOM: %s", key)
 
     def leave_room(self, websocket: WebSocket, room_id: str):
         """Unsubscribe a socket from a room."""
-        if room_id in self.rooms and websocket in self.rooms[room_id]:
-            self.rooms[room_id].remove(websocket)
-            if not self.rooms[room_id]:
-                del self.rooms[room_id]
-            logger.debug("Socket left room: %s", room_id)
+        key = _room_key(room_id)
+        if key in self.rooms and websocket in self.rooms[key]:
+            self.rooms[key].remove(websocket)
+            if not self.rooms[key]:
+                del self.rooms[key]
+            logger.debug("Socket left room: %s", key)
 
     def join_global(self, websocket: WebSocket, channel: str):
         """Subscribe a socket to a global channel."""
@@ -126,6 +158,7 @@ class ConnectionManager:
         (which only runs in the main server process).
         """
         payload = message if isinstance(message, str) else json.dumps(message)
+        key = _room_key(room_id)
 
         try:
             from app.core.redis import redis_client
@@ -133,13 +166,13 @@ class ConnectionManager:
             if redis_client:
                 envelope = json.dumps({"_origin": WS_INSTANCE_ID, "data": payload})
                 await redis_client.publish(
-                    f"{ROOM_PUBSUB_PREFIX}{room_id}",
+                    f"{ROOM_PUBSUB_PREFIX}{key}",
                     envelope,
                 )
         except Exception:
             logger.debug("Redis backplane unavailable, falling back to local broadcast")
 
-        await self._local_broadcast_to_room(room_id, payload)
+        await self._local_broadcast_to_room(key, payload)
 
     async def broadcast_to_global(self, channel: str, message: Any):
         """Publish to a global channel via Redis backplane AND local broadcast."""
@@ -214,6 +247,7 @@ class ConnectionManager:
             message = {**message, "event_seq": event_seq}
 
         payload = message if isinstance(message, str) else json.dumps(message)
+        key = _room_key(room_id)
 
         # Always publish to Redis backplane so other instances can deliver
         try:
@@ -221,13 +255,13 @@ class ConnectionManager:
 
             if redis_client:
                 envelope = json.dumps({"_origin": WS_INSTANCE_ID, "data": payload})
-                await redis_client.publish(f"{ROOM_PUBSUB_PREFIX}{room_id}", envelope)
+                await redis_client.publish(f"{ROOM_PUBSUB_PREFIX}{key}", envelope)
         except Exception:
             logger.debug("Redis backplane unavailable, falling back to local broadcast")
 
         # Also deliver locally if we have subscribers on this instance
         if subscriber_count > 0:
-            await self._local_broadcast_to_room(room_id, payload)
+            await self._local_broadcast_to_room(key, payload)
 
         method = "redis_backplane" if subscriber_count > 0 else "no_subscribers"
         return {"subscriber_count": subscriber_count, "method": method}

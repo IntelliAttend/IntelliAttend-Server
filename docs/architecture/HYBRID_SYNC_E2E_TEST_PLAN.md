@@ -1,7 +1,7 @@
 # Hybrid Sync Architecture — End-to-End Test Plan
 
 **Domain under test:** `https://intelliattend.balaseetharamanjaneyulu.com`  
-**Alternative domain:** `https://api-dev.balaseetharamanjaneyulu.com` (development)
+**Alternative domain:** `https://api-stage.intelliattend.app` (development)
 
 ---
 

@@ -4,6 +4,7 @@ from datetime import UTC, datetime, timezone
 from sqlalchemy import delete, func, select, update
 
 from app.core.database import get_session_factory
+from app.core.tenancy.repository import scope_select
 from app.models.department import Course, Section
 from app.models.enrollment import Enrollment
 from app.models.faculty_allocation import FacultyAllocation
@@ -27,7 +28,7 @@ class SyllabusService:
     async def list_regulations() -> list[dict]:
         factory = get_session_factory()
         async with factory() as session:
-            stmt = select(Regulation).order_by(Regulation.effective_year.desc())
+            stmt = scope_select(select(Regulation), Regulation).order_by(Regulation.effective_year.desc())
             result = await session.execute(stmt)
             regs = result.scalars().all()
             return [
@@ -54,21 +55,21 @@ class SyllabusService:
         factory = get_session_factory()
         async with factory() as session:
             # Get regulation
-            reg_stmt = select(Regulation).where(Regulation.code == regulation_code)
+            reg_stmt = scope_select(select(Regulation), Regulation).where(Regulation.code == regulation_code)
             reg_res = await session.execute(reg_stmt)
             reg = reg_res.scalar_one_or_none()
             if not reg:
                 return None
 
             # Get base course
-            course_stmt = select(Course).where(Course.code == course_code)
+            course_stmt = scope_select(select(Course), Course).where(Course.code == course_code)
             course_res = await session.execute(course_stmt)
             course = course_res.scalar_one_or_none()
             if not course:
                 return None
 
             # Get extended syllabus metadata
-            syll_stmt = select(SubjectSyllabus).where(
+            syll_stmt = scope_select(select(SubjectSyllabus), SubjectSyllabus).where(
                 SubjectSyllabus.course_code == course_code, SubjectSyllabus.regulation_id == reg.id
             )
             syll_res = await session.execute(syll_stmt)
@@ -76,7 +77,7 @@ class SyllabusService:
 
             # Get units
             units_stmt = (
-                select(SyllabusUnit)
+                scope_select(select(SyllabusUnit), SyllabusUnit)
                 .where(
                     SyllabusUnit.course_code == course_code, SyllabusUnit.regulation_id == reg.id
                 )
@@ -87,7 +88,7 @@ class SyllabusService:
 
             # Get lab experiments
             labs_stmt = (
-                select(LabExperiment)
+                scope_select(select(LabExperiment), LabExperiment)
                 .where(
                     LabExperiment.course_code == course_code, LabExperiment.regulation_id == reg.id
                 )
@@ -98,7 +99,7 @@ class SyllabusService:
 
             # Get textbooks
             books_stmt = (
-                select(SubjectTextbook)
+                scope_select(select(SubjectTextbook), SubjectTextbook)
                 .where(
                     SubjectTextbook.course_code == course_code,
                     SubjectTextbook.regulation_id == reg.id,
@@ -110,7 +111,7 @@ class SyllabusService:
 
             # Get course outcomes
             cos_stmt = (
-                select(CourseOutcome)
+                scope_select(select(CourseOutcome), CourseOutcome)
                 .where(
                     CourseOutcome.course_code == course_code, CourseOutcome.regulation_id == reg.id
                 )
@@ -196,14 +197,14 @@ class SyllabusService:
     ) -> list[dict]:
         factory = get_session_factory()
         async with factory() as session:
-            reg_stmt = select(Regulation).where(Regulation.code == regulation_code)
+            reg_stmt = scope_select(select(Regulation), Regulation).where(Regulation.code == regulation_code)
             reg_res = await session.execute(reg_stmt)
             reg = reg_res.scalar_one_or_none()
             if not reg:
                 return []
 
             stmt = (
-                select(Course, SubjectSyllabus)
+                scope_select(select(Course, SubjectSyllabus), Course)
                 .join(SubjectSyllabus, Course.code == SubjectSyllabus.course_code)
                 .where(
                     SubjectSyllabus.regulation_id == reg.id,
@@ -237,7 +238,7 @@ class SyllabusService:
     async def get_topic_completions(section_id: str, course_code: str) -> list[dict]:
         factory = get_session_factory()
         async with factory() as session:
-            stmt = select(TopicCompletion).where(
+            stmt = scope_select(select(TopicCompletion), TopicCompletion).where(
                 TopicCompletion.section_id == section_id,
                 TopicCompletion.course_code == course_code,
                 TopicCompletion.is_completed.is_(True),
@@ -271,7 +272,7 @@ class SyllabusService:
         factory = get_session_factory()
         async with factory() as session:
             # Check if record exists
-            stmt = select(TopicCompletion).where(
+            stmt = scope_select(select(TopicCompletion), TopicCompletion).where(
                 TopicCompletion.syllabus_unit_id == syllabus_unit_id,
                 TopicCompletion.topic_index == topic_index,
                 TopicCompletion.section_id == section_id,
@@ -314,7 +315,7 @@ class SyllabusService:
         factory = get_session_factory()
         async with factory() as session:
             # Get total topics
-            units_stmt = select(SyllabusUnit).where(SyllabusUnit.course_code == course_code)
+            units_stmt = scope_select(select(SyllabusUnit), SyllabusUnit).where(SyllabusUnit.course_code == course_code)
             units_res = await session.execute(units_stmt)
             units = units_res.scalars().all()
 
@@ -326,7 +327,7 @@ class SyllabusService:
                 unit_topics_count[u.id] = topics_len
 
             # Get completed topics
-            comp_stmt = select(TopicCompletion).where(
+            comp_stmt = scope_select(select(TopicCompletion), TopicCompletion).where(
                 TopicCompletion.section_id == section_id,
                 TopicCompletion.course_code == course_code,
                 TopicCompletion.is_completed.is_(True),
@@ -378,7 +379,7 @@ class SyllabusService:
         factory = get_session_factory()
         async with factory() as session:
             # 1. Get student profile to find section_id
-            profile_stmt = select(StudentProfile).where(StudentProfile.user_id == student_id)
+            profile_stmt = scope_select(select(StudentProfile), StudentProfile).where(StudentProfile.user_id == student_id)
             profile_res = await session.execute(profile_stmt)
             profile = profile_res.scalar_one_or_none()
             if not profile or not profile.section_id:
@@ -387,7 +388,7 @@ class SyllabusService:
             section_id = profile.section_id
 
             # 2. Get enrollments for this student + semester
-            enroll_stmt = select(Enrollment).where(
+            enroll_stmt = scope_select(select(Enrollment), Enrollment).where(
                 Enrollment.student_id == student_id,
                 Enrollment.semester == str(semester),
                 Enrollment.status == "active",
@@ -404,7 +405,7 @@ class SyllabusService:
             # Resolve courses
             course_map = {}
             if course_codes:
-                c_res = await session.execute(select(Course).where(Course.code.in_(course_codes)))
+                c_res = await session.execute(scope_select(select(Course), Course).where(Course.code.in_(course_codes)))
                 for c in c_res.scalars().all():
                     course_map[c.code] = c
 
@@ -412,7 +413,7 @@ class SyllabusService:
             syllabi_map = {}
             if course_codes:
                 s_res = await session.execute(
-                    select(SubjectSyllabus).where(SubjectSyllabus.course_code.in_(course_codes))
+                    scope_select(select(SubjectSyllabus), SubjectSyllabus).where(SubjectSyllabus.course_code.in_(course_codes))
                 )
                 for s in s_res.scalars().all():
                     syllabi_map[s.course_code] = s
@@ -421,7 +422,7 @@ class SyllabusService:
             alloc_map: dict[str, list] = {}
             if course_codes:
                 a_res = await session.execute(
-                    select(FacultyAllocation).where(
+                    scope_select(select(FacultyAllocation), FacultyAllocation).where(
                         FacultyAllocation.section_id == section_id,
                         FacultyAllocation.course_code.in_(course_codes),
                         FacultyAllocation.semester == semester,
@@ -442,7 +443,7 @@ class SyllabusService:
 
             faculty_map = {}
             if all_faculty_ids:
-                f_res = await session.execute(select(User).where(User.id.in_(all_faculty_ids)))
+                f_res = await session.execute(scope_select(select(User), User).where(User.id.in_(all_faculty_ids)))
                 for u in f_res.scalars().all():
                     faculty_map[u.id] = u
 
@@ -450,7 +451,7 @@ class SyllabusService:
             completions_map: dict[str, list] = {}
             if course_codes:
                 comp_res = await session.execute(
-                    select(TopicCompletion).where(
+                    scope_select(select(TopicCompletion), TopicCompletion).where(
                         TopicCompletion.section_id == section_id,
                         TopicCompletion.course_code.in_(course_codes),
                         TopicCompletion.is_completed.is_(True),
@@ -465,7 +466,7 @@ class SyllabusService:
             units_map: dict[str, list] = {}
             if course_codes:
                 u_res = await session.execute(
-                    select(SyllabusUnit).where(SyllabusUnit.course_code.in_(course_codes))
+                    scope_select(select(SyllabusUnit), SyllabusUnit).where(SyllabusUnit.course_code.in_(course_codes))
                 )
                 for u in u_res.scalars().all():
                     if u.course_code not in units_map:

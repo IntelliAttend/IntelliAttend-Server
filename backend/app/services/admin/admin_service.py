@@ -7,6 +7,7 @@ import logging
 from datetime import UTC, datetime
 from typing import Any
 
+from app.core.tenancy.repository import scope_select
 from app.schemas.admin_schema import (
     BlockCreate,
     DepartmentCreate,
@@ -91,7 +92,7 @@ class AdminService:
 
         # 0. Integrity Check
         async with factory() as session:
-            dept_stmt = select(Department).where(Department.id == data.department_id)
+            dept_stmt = scope_select(select(Department), Department).where(Department.id == data.department_id)
             dept = await session.execute(dept_stmt)
             if not dept.scalar_one_or_none():
                 raise ValueError(f"Department {data.department_id} does not exist.")
@@ -193,7 +194,7 @@ class AdminService:
 
         factory = get_session_factory()
         async with factory() as session:
-            stmt = select(TimetableSlot).where(TimetableSlot.id == int(slot_id))
+            stmt = scope_select(select(TimetableSlot), TimetableSlot).where(TimetableSlot.id == int(slot_id))
             result = await session.execute(stmt)
             slot = result.scalar_one_or_none()
             if not slot:
@@ -239,7 +240,7 @@ class AdminService:
 
         factory = get_session_factory()
         async with factory() as session:
-            stmt = select(TimetableSlot).where(TimetableSlot.id == int(slot_id))
+            stmt = scope_select(select(TimetableSlot), TimetableSlot).where(TimetableSlot.id == int(slot_id))
             result = await session.execute(stmt)
             slot = result.scalar_one_or_none()
             if not slot:
@@ -339,7 +340,7 @@ class AdminService:
         factory = get_session_factory()
         async with factory() as session:
             stmt = (
-                select(
+                scope_select(select(
                     TimetableSlot,
                     Course.name.label("course_name"),
                     Course.short_name.label("course_short_name"),
@@ -347,7 +348,7 @@ class AdminService:
                     Section.academic_year,
                     Section.semester,
                     User.name.label("faculty_name"),
-                )
+                ), TimetableSlot)
                 .join(Course, TimetableSlot.course_code == Course.code)
                 .join(Section, TimetableSlot.section_id == Section.id)
                 .join(User, TimetableSlot.faculty_id == User.id)

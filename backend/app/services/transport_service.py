@@ -23,6 +23,7 @@ from sqlalchemy import select
 
 from app.core.database import get_session_factory
 from app.core.security import create_access_token, decode_token
+from app.core.tenancy.repository import guard_fetch_or_none, scope_select
 from app.models.transport import (
     BusBoarding,
     BusDevice,
@@ -42,10 +43,9 @@ from app.schemas.transport_schema import (
 logger = logging.getLogger(__name__)
 
 EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
-AUTO_PROVISION = os.getenv("TRANSPORT_AUTO_PROVISION", "true").lower() == "true"
+AUTO_PROVISION = os.getenv("TRANSPORT_AUTO_PROVISION", "false").lower() == "true"
 TOKEN_TTL_HOURS = 1
 BEARER_PREFIX = "Bearer "
-
 
 def _epoch_to_utc(seconds: int | None) -> datetime | None:
     """Device epoch -> aware UTC datetime. 0/None means unsynced -> NULL.
@@ -60,7 +60,6 @@ def _epoch_to_utc(seconds: int | None) -> datetime | None:
         return EPOCH + timedelta(seconds=seconds)
     except OverflowError:
         return None
-
 
 def _tap_event(
     device_id: int,
@@ -83,7 +82,6 @@ def _tap_event(
         detected_at_utc=detected,
     )
 
-
 class TransportService:
     # ------------------------------------------------------------ auth
     @staticmethod
@@ -97,7 +95,7 @@ class TransportService:
 
         async with get_session_factory()() as session:
             result = await session.execute(
-                select(BusDevice).where(BusDevice.device_uid == device_uid).limit(1)
+                scope_select(select(BusDevice), BusDevice).where(BusDevice.device_uid == device_uid).limit(1)
             )
             device = result.scalar_one_or_none()
             if device is None:
@@ -161,7 +159,7 @@ class TransportService:
         device_uid = str(payload.get("sub", ""))
         async with get_session_factory()() as session:
             result = await session.execute(
-                select(BusDevice).where(BusDevice.device_uid == device_uid).limit(1)
+                scope_select(select(BusDevice), BusDevice).where(BusDevice.device_uid == device_uid).limit(1)
             )
             device = result.scalar_one_or_none()
         if device is None:
@@ -180,7 +178,7 @@ class TransportService:
             if trip_id:
                 trip_ok = (
                     await session.execute(
-                        select(BusTrip.id)
+                        scope_select(select(BusTrip.id), BusTrip)
                         .where(BusTrip.id == trip_id, BusTrip.status == "ACTIVE")
                         .limit(1)
                     )
@@ -195,12 +193,18 @@ class TransportService:
                 session.add(trip)
                 await session.flush()
                 trip_id = trip.id
-                async_session_device = await session.get(BusDevice, device.id)
+                async_session_device = guard_fetch_or_none(
+                    await session.get(BusDevice, device.id)
+                )
+                if async_session_device is None:
+                    raise HTTPException(
+                        status_code=404, detail="DEVICE_NOT_FOUND"
+                    )
                 async_session_device.active_trip_id = trip_id
 
             existing = (
                 await session.execute(
-                    select(BusBoarding).where(
+                    scope_select(select(BusBoarding), BusBoarding).where(
                         BusBoarding.trip_id == trip_id,
                         BusBoarding.card_uid == req.card_uid,
                     )
@@ -267,7 +271,7 @@ class TransportService:
         the device's active trip."""
         trip = trip_id or device.active_trip_id
         async with get_session_factory()() as session:
-            stmt = select(BusTapEvent).where(BusTapEvent.device_id == device.id)
+            stmt = scope_select(select(BusTapEvent), BusTapEvent).where(BusTapEvent.device_id == device.id)
             if trip:
                 stmt = stmt.where(BusTapEvent.trip_id == trip)
             rows = (
@@ -300,7 +304,7 @@ class TransportService:
         """Phone-GPS route polyline points, oldest first."""
         trip = trip_id or device.active_trip_id
         async with get_session_factory()() as session:
-            stmt = select(BusPosition).where(BusPosition.device_id == device.id)
+            stmt = scope_select(select(BusPosition), BusPosition).where(BusPosition.device_id == device.id)
             if trip:
                 stmt = stmt.where(BusPosition.trip_id == trip)
             rows = (

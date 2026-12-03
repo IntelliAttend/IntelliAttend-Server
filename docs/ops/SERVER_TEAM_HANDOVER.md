@@ -71,7 +71,7 @@ The following changes are already in the repo — they take effect after rebuild
 |---|---|---|
 | **Workers** | `backend/Dockerfile` | `--workers 4` added to uvicorn for CPU parallelism |
 | **Redis URL** | `docker-compose.prod.yml` | `REDIS_URL=redis://redis-cache:6379/0` (service name, not bridge IP) |
-| **CORS** | `backend/.env` | Both `intelliattend.balaseetharamanjaneyulu.com` and `api-dev.balaseetharamanjaneyulu.com` allowed |
+| **CORS** | `backend/.env` | Both `intelliattend.balaseetharamanjaneyulu.com` and `api-stage.intelliattend.app` allowed |
 | **Redis AOF** | `docker-compose.prod.yml` | `--appendonly yes` — if HDD causes fsync stalls, change to `--appendonly no` |
 
 ---
@@ -79,7 +79,7 @@ The following changes are already in the repo — they take effect after rebuild
 ## 4. Verification Checklist
 
 - [ ] `intelliattend.balaseetharamanjaneyulu.com/health` returns `200 OK`
-- [ ] `api-dev.balaseetharamanjaneyulu.com/health` returns `200 OK`
+- [ ] `api-stage.intelliattend.app/health` returns `200 OK`
 - [ ] `cloudflared tunnel info intelliattend` shows active connectors
 - [ ] Backend logs show no Redis connection errors
 
@@ -89,6 +89,6 @@ The following changes are already in the repo — they take effect after rebuild
 |---|---|---|---|
 | `intelliattend.balaseetharamanjaneyulu.com` | `intelliattend` (ID `51d3f514…`) | Linux | Production API (mobile apps use this) |
 | `api.balaseetharamanjaneyulu.com` | `intelliattend` (ID `51d3f514…`) | Linux | Secondary API domain (same tunnel) |
-| `api-dev.balaseetharamanjaneyulu.com` | `intelliattend-dev` (ID `6c2143de…`) | Mac (localhost:8000) | Development API — separate tunnel, not on this server |
+| `api-stage.intelliattend.app` | `intelliattend-dev` (ID `6c2143de…`) | Mac (localhost:8000) | Development API — separate tunnel, not on this server |
 
 > ⚠️ The `api-dev` domain is handled by a **separate tunnel on the Mac** for development. Do not add it to this server's config.

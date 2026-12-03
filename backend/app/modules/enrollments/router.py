@@ -1,6 +1,8 @@
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 
 from app.core.authorization import AuthContext, authorize
+from app.core.database import get_session_factory
+from app.core.tenancy.scoped import request_scope, scoped_section_ids
 from app.modules.enrollments.service import EnrollmentService
 
 router = APIRouter(prefix="/v2/admin/enrollments", tags=["Admin: Enrollments"])
@@ -8,6 +10,7 @@ router = APIRouter(prefix="/v2/admin/enrollments", tags=["Admin: Enrollments"])
 
 @router.get("")
 async def list_enrollments(
+    request: Request,
     limit: int = Query(100, ge=1, le=500),
     offset: int = Query(0, ge=0),
     student_id: str | None = Query(None),
@@ -17,6 +20,10 @@ async def list_enrollments(
     semester: str | None = Query(None),
     ctx: AuthContext = Depends(authorize()),
 ):
+    factory = get_session_factory()
+    async with factory() as session:
+        resource_ids = await request_scope(session, request, ctx)
+        section_ids = await scoped_section_ids(session, ctx.institution_id, resource_ids)
     return await EnrollmentService.list_enrollments(
         limit=limit,
         offset=offset,
@@ -25,6 +32,7 @@ async def list_enrollments(
         section_id=section_id,
         academic_year=academic_year,
         semester=semester,
+        section_ids=section_ids,
     )
 
 

@@ -8,6 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.authorization import AuthContext, authorize
 from app.core.database import get_db
+from app.core.tenancy.repository import scope_select
 from app.models.device_token import DeviceToken
 from app.models.user import User
 from app.schemas.notification_schema import TokenRegisterRequest, TokenRegisterResponse
@@ -27,7 +28,7 @@ async def register_device_token(
 ):
     now = datetime.now(UTC)
 
-    result = await db.execute(select(DeviceToken).where(DeviceToken.token == req.token))
+    result = await db.execute(scope_select(select(DeviceToken), DeviceToken).where(DeviceToken.token == req.token))
     existing = result.scalar_one_or_none()
 
     if existing:
@@ -43,7 +44,7 @@ async def register_device_token(
         )
 
     user_id = ctx.user_id
-    result = await db.execute(select(User.institution_id).where(User.id == user_id))
+    result = await db.execute(scope_select(select(User.institution_id), User).where(User.id == user_id))
     inst_id = result.scalar_one_or_none()
     institution_id: str = inst_id if inst_id else ""
 
@@ -51,7 +52,7 @@ async def register_device_token(
         stale = (
             (
                 await db.execute(
-                    select(DeviceToken).where(
+                    scope_select(select(DeviceToken), DeviceToken).where(
                         DeviceToken.user_id == user_id,
                         DeviceToken.platform == req.platform,
                         DeviceToken.active,

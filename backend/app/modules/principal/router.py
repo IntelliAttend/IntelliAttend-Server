@@ -1,8 +1,9 @@
 """Principal routes — institution-wide."""
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
 
 from app.core.authorization import AuthContext, authorize
+from app.modules.dashboard.service import DashboardService
 from app.modules.principal.service import PrincipalService
 
 router = APIRouter(prefix="/v1/principal", tags=["Principal"])
@@ -24,6 +25,17 @@ async def get_attendance_trends(
     ctx: AuthContext = Depends(authorize()),
 ):
     return await PrincipalService.get_attendance_trends(ctx, days)
+
+
+@router.get("/dashboard/day-view")
+async def get_day_view(
+    date: str = Query(..., pattern=r"^\d{4}-\d{2}-\d{2}$"),
+    ctx: AuthContext = Depends(authorize()),
+):
+    try:
+        return await DashboardService.get_day_view(date, ctx)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
 @router.get("/departments")

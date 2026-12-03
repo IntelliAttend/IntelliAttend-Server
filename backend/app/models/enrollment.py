@@ -1,6 +1,15 @@
 from datetime import UTC, datetime
 
-from sqlalchemy import BigInteger, Date, ForeignKey, Index, String, Time, UniqueConstraint
+from sqlalchemy import (
+    BigInteger,
+    Date,
+    ForeignKey,
+    Index,
+    Integer,
+    String,
+    Time,
+    UniqueConstraint,
+)
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.models.base import Base
@@ -9,7 +18,11 @@ from app.models.base import Base
 class Enrollment(Base):
     __tablename__ = "enrollments"
 
-    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    # SQLite only auto-increments an INTEGER PRIMARY KEY, so the bigint
+    # key gets a sqlite variant. PostgreSQL behaviour is unchanged.
+    id: Mapped[int] = mapped_column(
+        BigInteger().with_variant(Integer, "sqlite"), primary_key=True, autoincrement=True
+    )
     institution_id: Mapped[str] = mapped_column(
         String(20), ForeignKey("institutions.id", ondelete="CASCADE"), nullable=True
     )
