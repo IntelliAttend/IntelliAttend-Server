@@ -53,13 +53,29 @@ async def create_exit(
     ctx: AuthContext = Depends(authorize(permissions=[Permission.TC_SUBMIT])),
 ):
     try:
-        return await ExitService.request_exit(
+        result = await ExitService.request_exit(
             student_id=body.student_id,
             reason=body.reason,
             destination=body.destination,
             last_day=body.last_day,
             requested_by=ctx.user_id,
         )
+        from app.services.storage.artifact_binding import bind_attachments
+        from app.services.storage.artifact_service import ArtifactServiceError
+
+        try:
+            await bind_attachments(
+                entity_type="exit_document",
+                entity_id=result["id"],
+                artifact_ids=body.attachment_ids,
+                actor_id=ctx.user_id,
+            )
+        except ArtifactServiceError as exc:
+            raise HTTPException(
+                status_code=exc.status_code,
+                detail={"error_code": exc.code, "message": exc.message},
+            ) from exc
+        return result
     except ExitError as exc:
         raise _fail(exc) from exc
 

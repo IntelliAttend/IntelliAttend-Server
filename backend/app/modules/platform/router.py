@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import select
 
 from app.core.authorization import AuthContext, authorize
@@ -100,6 +100,63 @@ async def capabilities(ctx: AuthContext = Depends(authorize())):
     return {
         "capabilities": sorted(c.value for c in ALL_CAPABILITIES),
         "capability_module": {c.value: mod for c, mod in CAPABILITY_MODULE.items()},
+    }
+
+
+# ── Server infrastructure: Cloudflare R2 (platform operator only) ───────────
+# R2 is shared across tenants, so it belongs to the platform console, not to
+# a tenant's admin config. All three endpoints are super-admin gated; the
+# frontend never receives R2 credentials, only a short-lived presigned URL.
+
+
+@router.get("/api/v1/platform/storage/r2/status")
+async def r2_storage_status(ctx: AuthContext = Depends(authorize())):
+    service.require_super_admin(ctx)
+    from app.services.storage.r2_client import r2_status
+
+    return await r2_status()
+
+
+@router.get("/api/v1/platform/storage/r2/objects")
+async def r2_storage_objects(
+    prefix: str = "",
+    max_keys: int = Query(100, ge=1, le=1000),
+    continuation_token: str | None = None,
+    ctx: AuthContext = Depends(authorize()),
+):
+    service.require_super_admin(ctx)
+    from app.services.storage.r2_client import list_r2_objects
+
+    return await list_r2_objects(
+        prefix=prefix, max_keys=max_keys, continuation_token=continuation_token
+    )
+
+
+@router.get("/api/v1/platform/artifacts/usage")
+async def artifact_usage(
+    institution_id: str | None = None,
+    ctx: AuthContext = Depends(authorize()),
+):
+    """Cross-tenant artifact consumption. Platform read audit is automatic."""
+    service.require_super_admin(ctx)
+    from sqlalchemy import func
+
+    from app.models.artifact import Artifact
+
+    stmt = select(
+        Artifact.institution_id, func.sum(Artifact.size_bytes), func.count(Artifact.id)
+    ).where(Artifact.is_active.is_(True))
+    if institution_id:
+        stmt = stmt.where(Artifact.institution_id == institution_id)
+    stmt = stmt.group_by(Artifact.institution_id).order_by(Artifact.institution_id)
+    factory = get_session_factory()
+    async with factory() as session:
+        rows = (await session.execute(stmt)).all()
+    return {
+        "items": [
+            {"institution_id": row[0], "bytes": int(row[1] or 0), "objects": int(row[2] or 0)}
+            for row in rows
+        ]
     }
 
 

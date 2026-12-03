@@ -47,6 +47,9 @@ def _env(**overrides) -> dict[str, object]:
         "DATABASE_URL": "postgresql+asyncpg://u:p@localhost:5432/db",
         "WS_BASE_URL": "wss://localhost:8000",
         "CORS_ORIGINS": ["https://school.example"],
+        "R2_ACCOUNT_ID": "test-account",
+        "R2_ACCESS_KEY_ID": "test-access-key",  # noqa: S105 - test value
+        "R2_SECRET_ACCESS_KEY": "test-secret-key",  # noqa: S105 - test value
     }
     base.update(overrides)
     return base
@@ -135,3 +138,40 @@ class TestProductionGuards:
         settings = _build(ENVIRONMENT="production")
         assert settings.ENVIRONMENT == "production"
         assert settings.DEBUG is False
+
+    def test_missing_r2_credentials_in_production_are_rejected(self):
+        with pytest.raises(ValidationError) as exc:
+            _build(
+                ENVIRONMENT="production",
+                R2_ACCOUNT_ID="",
+                R2_ACCESS_KEY_ID="",
+                R2_SECRET_ACCESS_KEY="",
+            )
+        assert "R2" in str(exc.value)
+
+
+class TestR2Configuration:
+    """Partial R2 config looks configured and fails on every upload."""
+
+    @pytest.mark.parametrize(
+        "overrides",
+        [
+            {"R2_ACCESS_KEY_ID": ""},
+            {"R2_SECRET_ACCESS_KEY": ""},
+            {"R2_ACCOUNT_ID": ""},
+        ],
+    )
+    def test_partial_credentials_are_rejected(self, overrides):
+        with pytest.raises(ValidationError) as exc:
+            _build(**overrides)
+        assert "all be set together" in str(exc.value)
+
+    def test_all_empty_is_valid_for_local_degradation(self):
+        settings = _build(
+            R2_ACCOUNT_ID="", R2_ACCESS_KEY_ID="", R2_SECRET_ACCESS_KEY=""
+        )
+        assert settings.R2_ACCOUNT_ID == ""
+
+    def test_empty_bucket_name_is_rejected(self):
+        with pytest.raises(ValidationError):
+            _build(R2_BUCKET_NAME="  ")

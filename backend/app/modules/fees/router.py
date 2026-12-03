@@ -175,7 +175,7 @@ async def request_refund(
     ctx: AuthContext = Depends(authorize(permissions=[Permission.REFUND_SUBMIT])),
 ):
     try:
-        return await FeeService.request_refund(
+        result = await FeeService.request_refund(
             student_id=body.student_id,
             amount=body.amount,
             reason=body.reason,
@@ -185,6 +185,22 @@ async def request_refund(
             requested_by=ctx.user_id,
             actor_capabilities=ctx.permissions,
         )
+        from app.services.storage.artifact_binding import bind_attachments
+        from app.services.storage.artifact_service import ArtifactServiceError
+
+        try:
+            await bind_attachments(
+                entity_type="fee_refund",
+                entity_id=result["id"],
+                artifact_ids=body.attachment_ids,
+                actor_id=ctx.user_id,
+            )
+        except ArtifactServiceError as exc:
+            raise HTTPException(
+                status_code=exc.status_code,
+                detail={"error_code": exc.code, "message": exc.message},
+            ) from exc
+        return result
     except FeeError as exc:
         raise _fail(exc) from exc
 

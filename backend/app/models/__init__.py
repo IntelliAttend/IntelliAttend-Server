@@ -1,6 +1,7 @@
 from app.models.academic_term import AcademicTerm
 from app.models.admission import Admission
 from app.models.admission_batch import AdmissionBatch
+from app.models.artifact import Artifact, ArtifactUsage
 from app.models.attendance_session import (
     AttendanceRecord,
     AttendanceSession,
@@ -127,6 +128,8 @@ from app.models.workflow import (
 
 __all__ = [
     "Base",
+    "Artifact",
+    "ArtifactUsage",
     "AlumniRecord",
     "ApiKey",
     "DisciplineCategory",

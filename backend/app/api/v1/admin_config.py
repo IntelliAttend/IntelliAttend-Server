@@ -14,11 +14,7 @@ from app.schemas.board_config_schema import (
     BoardVersionInfo,
 )
 from app.services.board.board_config_service import BoardConfigService
-from app.services.storage.r2_client import (
-    delete_from_r2,
-    generate_presigned_url,
-    upload_to_r2,
-)
+from app.services.storage.r2_client import generate_presigned_url
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -29,9 +25,9 @@ PROMO_FLAG_START = "promo_poster_start_date"
 PROMO_FLAG_END = "promo_poster_end_date"
 PROMO_FLAG_STORAGE = "promo_poster_storage_path"
 PROMO_FLAG_KEYS = {PROMO_FLAG_URL, PROMO_FLAG_START, PROMO_FLAG_END, PROMO_FLAG_STORAGE}
-PROMO_ALLOWED_EXTENSIONS = {".jpg", ".jpeg", ".png", ".webp"}
-PROMO_ALLOWED_MEDIA_TYPES = {"image/jpeg", "image/png", "image/webp"}
-PROMO_MAX_BYTES = 10 * 1024 * 1024
+# Upload type/size rules now come from the single kind policy
+# (app/core/tenancy/artifact_policy.py, kind="promo"). The flag keys below
+# remain the SmartBoard contract and are unchanged.
 
 
 async def _resolve_institution_id(ctx: AuthContext) -> str:
@@ -61,6 +57,35 @@ async def _resolve_institution_id(ctx: AuthContext) -> str:
             },
         )
     return inst
+
+
+async def _validate_board_ids(institution_id: str, board_ids: list[str]) -> None:
+    """Reject board IDs that do not belong to the caller's institution.
+
+    A caller-supplied board ID is untrusted input. Without this check a tenant
+    admin could write promo flags into a board owned by another tenant.
+    """
+    from sqlalchemy import select
+
+    from app.core.database import get_session_factory
+    from app.models.user import User
+
+    factory = get_session_factory()
+    async with factory() as session:
+        stmt = scope_select(select(User.id), User).where(
+            User.institution_id == institution_id,
+            User.role == "board",
+            User.id.in_(board_ids),
+        )
+        owned = set((await session.execute(stmt)).scalars().all())
+    if any(board_id not in owned for board_id in board_ids):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail={
+                "error_code": "TENANT_MISMATCH",
+                "message": "One or more board IDs do not belong to your institution.",
+            },
+        )
 
 
 def _promo_public_url(request: Request, institution_id: str, storage_path: str) -> str:
@@ -181,7 +206,6 @@ async def set_promo_poster(
     start_date: str | None = Form(None),
     end_date: str | None = Form(None),
     board_ids: str | None = Form(None),
-    institution_id: str | None = Form(None),
     ctx: AuthContext = Depends(authorize(permissions=[Permission.CONFIG_UPDATE])),
 ):
     """Upload a promo poster, store on R2, and publish to boards via config flags.
@@ -190,7 +214,9 @@ async def set_promo_poster(
     next heartbeat — no restart). Dates are optional ISO-8601 strings; boards show
     the poster only while `now` is within [start_date, end_date].
     """
-    inst = institution_id or await _resolve_institution_id(ctx)
+    # Never trust a tenant supplied by the request body. The caller's auth
+    # context is the only source of the institution being written to.
+    inst = await _resolve_institution_id(ctx)
 
     for label, value in (("start_date", start_date), ("end_date", end_date)):
         if value:
@@ -201,35 +227,33 @@ async def set_promo_poster(
 
     if not file.filename:
         raise HTTPException(status_code=400, detail="No file provided")
-    ext = "." + file.filename.rsplit(".", 1)[-1].lower() if "." in file.filename else ""
-    if ext not in PROMO_ALLOWED_EXTENSIONS:
-        raise HTTPException(
-            status_code=400,
-            detail=f"Unsupported image type {ext or '(none)'}. Use JPG, PNG or WebP.",
-        )
-    if file.content_type and file.content_type not in PROMO_ALLOWED_MEDIA_TYPES:
-        raise HTTPException(
-            status_code=400,
-            detail=f"Content type {file.content_type} not supported",
-        )
 
     data = await file.read()
-    if not data:
-        raise HTTPException(status_code=400, detail="Empty file")
-    if len(data) > PROMO_MAX_BYTES:
-        raise HTTPException(status_code=413, detail="Image exceeds 10 MB limit")
 
-    storage_path = await upload_to_r2(
-        data=data,
-        institution_id=inst,
-        scope="promo",
-        file_name=file.filename,
-    )
-    if not storage_path:
-        raise HTTPException(
-            status_code=500, detail="Failed to upload promotional poster to storage"
-        )
+    from app.core.database import get_session_factory
+    from app.services.storage.artifact_service import ArtifactService, ArtifactServiceError
 
+    factory = get_session_factory()
+    async with factory() as session:
+        try:
+            artifact = await ArtifactService.upload(
+                session,
+                data=data,
+                file_name=file.filename,
+                mime_type=file.content_type or "",
+                kind="promo",
+                entity_type="promo",
+                owner_id=ctx.user_id,
+                actor_id=ctx.user_id,
+            )
+            await session.commit()
+        except ArtifactServiceError as exc:
+            raise HTTPException(
+                status_code=exc.status_code,
+                detail={"error_code": exc.code, "message": exc.message},
+            ) from exc
+
+    storage_path = artifact.storage_path
     public_url = _promo_public_url(request, inst, storage_path)
 
     promo_patch: dict = {
@@ -255,6 +279,7 @@ async def set_promo_poster(
             )
 
     if target_boards:
+        await _validate_board_ids(inst, target_boards)
         for bid in target_boards:
             # Board-level override carries only the promo keys so institution-wide
             # flags keep flowing through the normal merge order.
@@ -291,7 +316,26 @@ async def clear_promo_poster(
     new_flags = {k: v for k, v in current.items() if k not in PROMO_FLAG_KEYS}
     await BoardConfigService.set_flags(institution_id=institution_id, flags=new_flags)
     if storage_path:
-        await delete_from_r2(storage_path)
+        from sqlalchemy import select
+
+        from app.core.database import get_session_factory
+        from app.models.artifact import Artifact
+        from app.services.storage.artifact_service import ArtifactService
+
+        factory = get_session_factory()
+        async with factory() as session:
+            artifact = (
+                await session.execute(
+                    scope_select(select(Artifact), Artifact).where(
+                        Artifact.storage_path == storage_path
+                    )
+                )
+            ).scalar_one_or_none()
+            if artifact is not None:
+                await ArtifactService.soft_delete(
+                    session, artifact_id=artifact.id, actor_id=ctx.user_id
+                )
+                await session.commit()
     return {"status": "ok", "promo_poster_url": None, "applied_to": f"institution:{institution_id}"}
 
 

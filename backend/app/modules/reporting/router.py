@@ -232,3 +232,56 @@ async def export_report(
         media_type=content_type,
         headers={"Content-Disposition": f'attachment; filename="{filename}"'},
     )
+
+
+@router.post("/{code}/export-artifact")
+async def export_report_artifact(
+    code: str,
+    fmt: str = Query("csv", description="csv | xlsx | html | json"),
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.REPORT_EXPORT])),
+):
+    """Render a report and store it as a TTL-bound, shareable artifact.
+
+    The direct download endpoint stays for existing clients; this endpoint is
+    the foundation for shareable exports with an ACL and an expiry date.
+    """
+    from app.services.storage.artifact_service import ArtifactService, ArtifactServiceError
+
+    try:
+        content, content_type = await ReportEngine.render(code, fmt=fmt, user_id=ctx.user_id)
+    except ReportError as exc:
+        raise _fail(exc) from exc
+
+    extension = {"csv": "csv", "xlsx": "xlsx", "html": "html", "json": "json"}.get(fmt, "csv")
+    filename = f"{code.replace('.', '_')}.{extension}"
+
+    factory = get_session_factory()
+    async with factory() as session:
+        try:
+            artifact = await ArtifactService.upload(
+                session,
+                data=content,
+                file_name=filename,
+                mime_type=content_type,
+                kind="report_export",
+                entity_type="report_export",
+                owner_id=ctx.user_id,
+                actor_id=ctx.user_id,
+            )
+            issued = await ArtifactService.get_url(
+                session, artifact_id=artifact.id, actor_id=ctx.user_id, role=ctx.role
+            )
+            await session.commit()
+        except ArtifactServiceError as exc:
+            raise HTTPException(
+                status_code=exc.status_code,
+                detail={"error_code": exc.code, "message": exc.message},
+            ) from exc
+
+    return {
+        "artifact_id": artifact.id,
+        "url": issued["url"],
+        "expires_in": issued["expires_in"],
+        "filename": filename,
+        "size_bytes": len(content),
+    }

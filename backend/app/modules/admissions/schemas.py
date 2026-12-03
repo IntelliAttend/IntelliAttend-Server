@@ -52,6 +52,7 @@ class AdmissionCreate(BaseModel):
     section_id: str | None = Field(None, max_length=50)
     batch_year: int | None = None
     admission_type: str | None = Field(None, max_length=30)
+    attachment_ids: list[str] = Field(default_factory=list)
 
 
 class AdmissionAct(BaseModel):

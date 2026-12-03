@@ -43,6 +43,30 @@ class LeaveService:
             ).all()
             names = dict(rows)
 
+        # One batched read for every attachment on this page of leave rows.
+        from app.models.artifact import Artifact
+
+        attachments: dict[str, list[dict]] = {r.id: [] for r in requests}
+        artifact_rows = (
+            await session.execute(
+                scope_select(select(Artifact), Artifact).where(
+                    Artifact.entity_type == "leave_request",
+                    Artifact.entity_id.in_(list(attachments)),
+                    Artifact.is_active.is_(True),
+                )
+            )
+        ).scalars().all()
+        for artifact in artifact_rows:
+            attachments.setdefault(artifact.entity_id, []).append(
+                {
+                    "artifact_id": artifact.id,
+                    "file_name": artifact.storage_path.rsplit("/", 1)[-1],
+                    "mime": artifact.mime,
+                    "size_bytes": artifact.size_bytes,
+                    "security_status": artifact.security_status,
+                }
+            )
+
         out = []
         for r in requests:
             reviewer = names.get(r.reviewed_by) if r.reviewed_by else None
@@ -67,6 +91,7 @@ class LeaveService:
                     "reviewer_name": reviewer,
                     "review_comment": r.review_comment,
                     "created_at": created.isoformat() + "Z" if created else None,
+                    "attachments": attachments.get(r.id, []),
                 }
             )
         return out
@@ -81,6 +106,7 @@ class LeaveService:
         to_date: date,
         reason: str,
         substitute_faculty_id: str | None = None,
+        attachment_ids: list[str] | None = None,
     ) -> dict[str, Any]:
         if to_date < from_date:
             raise ValueError("to_date must be on or after from_date")
@@ -101,6 +127,23 @@ class LeaveService:
                 status="pending",
             )
             session.add(request)
+            await session.flush()
+            if attachment_ids:
+                from app.services.storage.artifact_service import (
+                    ArtifactService,
+                    ArtifactServiceError,
+                )
+
+                try:
+                    await ArtifactService.bind(
+                        session,
+                        artifact_ids=attachment_ids,
+                        entity_type="leave_request",
+                        entity_id=request.id,
+                        actor_id=faculty_id,
+                    )
+                except ArtifactServiceError as exc:
+                    raise ValueError(exc.message) from exc
             await session.commit()
             await session.refresh(request)
             return {"id": request.id, "days": days, "status": request.status}
@@ -149,6 +192,7 @@ class LeaveService:
         from_date: date,
         to_date: date,
         reason: str,
+        attachment_ids: list[str] | None = None,
     ) -> dict[str, Any]:
         if to_date < from_date:
             raise ValueError("to_date must be on or after from_date")
@@ -169,6 +213,23 @@ class LeaveService:
                 status="pending",
             )
             session.add(request)
+            await session.flush()
+            if attachment_ids:
+                from app.services.storage.artifact_service import (
+                    ArtifactService,
+                    ArtifactServiceError,
+                )
+
+                try:
+                    await ArtifactService.bind(
+                        session,
+                        artifact_ids=attachment_ids,
+                        entity_type="leave_request",
+                        entity_id=request.id,
+                        actor_id=user_id,
+                    )
+                except ArtifactServiceError as exc:
+                    raise ValueError(exc.message) from exc
             await session.commit()
             await session.refresh(request)
             return {"id": request.id, "days": days, "status": request.status}
