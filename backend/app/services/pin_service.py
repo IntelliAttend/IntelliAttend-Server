@@ -21,6 +21,7 @@ from sqlalchemy import delete, select
 
 from app.core import redis as redis_core
 from app.core.database import get_session_factory
+from app.core.tenancy.context import get_tenant_context
 from app.core.tenancy.repository import scope_select
 from app.models.faculty_pin import FacultyPin
 
@@ -132,16 +133,22 @@ class PinService:
                 )
             ).scalar_one_or_none()
 
+            tenant = get_tenant_context()
+            institution_id = tenant.tenant_id if tenant else None
+
             if existing:
                 existing.pin_hash = pin_hash
                 existing.pin_salt = salt
                 existing.pin_lookup_hash = lookup
                 existing.expires_at = None
                 existing.updated_at = now
+                if institution_id and not existing.institution_id:
+                    existing.institution_id = institution_id
             else:
                 db.add(
                     FacultyPin(
                         faculty_id=faculty_id,
+                        institution_id=institution_id,
                         pin_hash=pin_hash,
                         pin_salt=salt,
                         pin_lookup_hash=lookup,
