@@ -109,6 +109,35 @@ CAPABILITY_PERMISSION: dict[Capability, Permission] = {
     Capability.LEAVE_APPROVE: Permission.LEAVE_APPROVE,
     Capability.SETTINGS_EDIT: Permission.CONFIG_UPDATE,
     Capability.USER_MANAGE: Permission.USER_UPDATE,
+    Capability.ACCESS_ASSIGN: Permission.ACCESS_ASSIGN,
+    Capability.KITCHEN_VIEW: Permission.KITCHEN_VIEW,
+    Capability.KITCHEN_MEMBER_MANAGE: Permission.KITCHEN_MEMBER_MANAGE,
+    Capability.KITCHEN_MENU_MANAGE: Permission.KITCHEN_MENU_MANAGE,
+    Capability.KITCHEN_RECIPE_MANAGE: Permission.KITCHEN_RECIPE_MANAGE,
+    Capability.KITCHEN_INGREDIENT_MANAGE: Permission.KITCHEN_INGREDIENT_MANAGE,
+    Capability.KITCHEN_STOCK_VIEW: Permission.KITCHEN_STOCK_VIEW,
+    Capability.KITCHEN_STOCK_POST: Permission.KITCHEN_STOCK_POST,
+    Capability.KITCHEN_PLAN_MANAGE: Permission.KITCHEN_PLAN_MANAGE,
+    Capability.KITCHEN_PLAN_APPROVE: Permission.KITCHEN_PLAN_APPROVE,
+    Capability.KITCHEN_PURCHASE_MANAGE: Permission.KITCHEN_PURCHASE_MANAGE,
+    Capability.KITCHEN_PURCHASE_APPROVE: Permission.KITCHEN_PURCHASE_APPROVE,
+    Capability.KITCHEN_ISSUE_POST: Permission.KITCHEN_ISSUE_POST,
+    Capability.KITCHEN_CONSUMPTION_POST: Permission.KITCHEN_CONSUMPTION_POST,
+    Capability.KITCHEN_WASTAGE_POST: Permission.KITCHEN_WASTAGE_POST,
+    Capability.KITCHEN_REPORT_VIEW: Permission.KITCHEN_REPORT_VIEW,
+    Capability.KITCHEN_REPORT_EXPORT: Permission.KITCHEN_REPORT_EXPORT,
+    Capability.KITCHEN_AUDIT_VIEW: Permission.KITCHEN_AUDIT_VIEW,
+    Capability.HOSTEL_VIEW: Permission.HOSTEL_VIEW,
+    Capability.HOSTEL_SEAT_MANAGE: Permission.HOSTEL_SEAT_MANAGE,
+    Capability.HOSTEL_ALLOCATE: Permission.HOSTEL_ALLOCATE,
+    Capability.HOSTEL_REPORT_VIEW: Permission.HOSTEL_REPORT_VIEW,
+    Capability.HOSTEL_PLAN_VIEW: Permission.HOSTEL_PLAN_VIEW,
+    Capability.HOSTEL_PLAN_MANAGE: Permission.HOSTEL_PLAN_MANAGE,
+    Capability.HOSTEL_PLAN_PURCHASE: Permission.HOSTEL_PLAN_PURCHASE,
+    Capability.HOSTEL_PLAN_REPORT_VIEW: Permission.HOSTEL_PLAN_REPORT_VIEW,
+    Capability.HOSTEL_GUEST_MANAGE: Permission.HOSTEL_GUEST_MANAGE,
+    Capability.HOSTEL_BED_AVAILABILITY_VIEW: Permission.HOSTEL_BED_AVAILABILITY_VIEW,
+    Capability.HOSTEL_BED_AVAILABILITY_APPROVE: Permission.HOSTEL_BED_AVAILABILITY_APPROVE,
 }
 
 
@@ -121,42 +150,6 @@ CAPABILITY_MODULE: dict[Capability, str] = {
     capability: PERMISSION_MODULE[permission]
     for capability, permission in CAPABILITY_PERMISSION.items()
 }
-
-# Kitchen and Hostel capabilities are intentionally not aliases of the older
-# RBAC Permission enum. They are module-owned capabilities introduced by the
-# Hostel/Store work and must remain grantable when their modules are enabled.
-CAPABILITY_MODULE.update(
-    {
-        Capability.KITCHEN_VIEW: "kitchen_inventory",
-        Capability.KITCHEN_MEMBER_MANAGE: "kitchen_inventory",
-        Capability.KITCHEN_MENU_MANAGE: "kitchen_inventory",
-        Capability.KITCHEN_RECIPE_MANAGE: "kitchen_inventory",
-        Capability.KITCHEN_INGREDIENT_MANAGE: "kitchen_inventory",
-        Capability.KITCHEN_STOCK_VIEW: "kitchen_inventory",
-        Capability.KITCHEN_STOCK_POST: "kitchen_inventory",
-        Capability.KITCHEN_PLAN_MANAGE: "kitchen_inventory",
-        Capability.KITCHEN_PLAN_APPROVE: "kitchen_inventory",
-        Capability.KITCHEN_PURCHASE_MANAGE: "kitchen_inventory",
-        Capability.KITCHEN_PURCHASE_APPROVE: "kitchen_inventory",
-        Capability.KITCHEN_ISSUE_POST: "kitchen_inventory",
-        Capability.KITCHEN_CONSUMPTION_POST: "kitchen_inventory",
-        Capability.KITCHEN_WASTAGE_POST: "kitchen_inventory",
-        Capability.KITCHEN_REPORT_VIEW: "kitchen_inventory",
-        Capability.KITCHEN_REPORT_EXPORT: "kitchen_inventory",
-        Capability.KITCHEN_AUDIT_VIEW: "kitchen_inventory",
-        Capability.HOSTEL_VIEW: "hostel_seats",
-        Capability.HOSTEL_SEAT_MANAGE: "hostel_seats",
-        Capability.HOSTEL_ALLOCATE: "hostel_seats",
-        Capability.HOSTEL_REPORT_VIEW: "hostel_seats",
-        Capability.HOSTEL_PLAN_VIEW: "hostel_seats",
-        Capability.HOSTEL_PLAN_MANAGE: "hostel_seats",
-        Capability.HOSTEL_PLAN_PURCHASE: "hostel_seats",
-        Capability.HOSTEL_PLAN_REPORT_VIEW: "hostel_seats",
-        Capability.HOSTEL_GUEST_MANAGE: "hostel_seats",
-        Capability.HOSTEL_BED_AVAILABILITY_VIEW: "hostel_seats",
-        Capability.HOSTEL_BED_AVAILABILITY_APPROVE: "hostel_seats",
-    }
-)
 
 
 _KITCHEN_MANAGER_CAPABILITIES = frozenset(

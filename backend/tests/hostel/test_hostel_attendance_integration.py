@@ -2,11 +2,11 @@
 
 from dataclasses import dataclass
 from datetime import date
-from types import SimpleNamespace
 
 import pytest
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
+from app.core.tenancy.context import TenantContext, clear_tenant_context, set_tenant_context
 from app.models import (
     AttendanceAudit,
     AttendanceRecord,
@@ -20,9 +20,13 @@ from app.models import (
     HostelRoom,
     HostelSeat,
     Institution,
+    InstitutionRole,
+    InstitutionRolePermission,
     RoomCategory,
     Section,
     User,
+    UserCapabilityOverride,
+    UserRole,
 )
 from app.modules.hostel.attendance_integration_service import HostelAttendanceIntegration
 
@@ -44,6 +48,8 @@ async def integration_db(monkeypatch):
     engine = create_async_engine("sqlite+aiosqlite:///:memory:")
     tables = [
         Institution.__table__, User.__table__, Course.__table__, Section.__table__,
+        InstitutionRole.__table__, InstitutionRolePermission.__table__,
+        UserCapabilityOverride.__table__, UserRole.__table__,
         AttendanceSession.__table__, AttendanceRecord.__table__, AttendanceAudit.__table__,
         Hostel.__table__, HostelBlock.__table__, HostelFloor.__table__,
         RoomCategory.__table__, HostelRoom.__table__, HostelSeat.__table__,
@@ -57,6 +63,7 @@ async def integration_db(monkeypatch):
         "app.modules.hostel.attendance_integration_service.get_session_factory", lambda: factory
     )
     monkeypatch.setattr("app.modules.sessions.service.get_session_factory", lambda: factory)
+    set_tenant_context(TenantContext(tenant_id=_TENANT, slug="mrcet"))
 
     async with factory() as session:
         session.add_all(
@@ -81,6 +88,7 @@ async def integration_db(monkeypatch):
         await session.commit()
 
     yield factory
+    clear_tenant_context()
     await engine.dispose()
 
 

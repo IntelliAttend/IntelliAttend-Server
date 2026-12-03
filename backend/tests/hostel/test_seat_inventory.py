@@ -27,8 +27,12 @@ from app.models import (
     HostelSeat,
     HostelSeatBlock,
     Institution,
+    InstitutionRole,
+    InstitutionRolePermission,
     RoomCategory,
     User,
+    UserCapabilityOverride,
+    UserRole,
 )
 from app.modules.hostel.service import HostelService
 
@@ -43,6 +47,10 @@ async def hostel_db(monkeypatch):
     tables = [
         Institution.__table__,
         User.__table__,
+        InstitutionRole.__table__,
+        InstitutionRolePermission.__table__,
+        UserCapabilityOverride.__table__,
+        UserRole.__table__,
         Hostel.__table__,
         HostelBlock.__table__,
         HostelFloor.__table__,

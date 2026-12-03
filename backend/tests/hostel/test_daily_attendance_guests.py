@@ -18,9 +18,13 @@ from app.models import (
     HostelRoom,
     HostelSeat,
     Institution,
+    InstitutionRole,
+    InstitutionRolePermission,
     LeaveRequest,
     RoomCategory,
     User,
+    UserCapabilityOverride,
+    UserRole,
 )
 from app.modules.hostel.operations_service import HostelOperationsService
 
@@ -34,6 +38,8 @@ async def operations_db(monkeypatch):
     engine = create_async_engine("sqlite+aiosqlite:///:memory:")
     tables = [
         Institution.__table__, User.__table__, LeaveRequest.__table__, Hostel.__table__,
+        InstitutionRole.__table__, InstitutionRolePermission.__table__,
+        UserCapabilityOverride.__table__, UserRole.__table__,
         HostelBlock.__table__, HostelFloor.__table__, RoomCategory.__table__,
         HostelRoom.__table__, HostelSeat.__table__, HostelAllocation.__table__,
         HostelGuestRecord.__table__, HostelBedTemporaryAvailability.__table__,

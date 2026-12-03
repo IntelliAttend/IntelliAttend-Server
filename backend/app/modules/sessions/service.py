@@ -304,6 +304,7 @@ class SessionService:
         actor_id: str,
         device_prefix: str,
         *,
+        institution_id: str | None = None,
         allowed_student_ids: set[str] | None = None,
         actor_persona: str | None = None,
         allowed_statuses: set[str] | None = None,
@@ -360,6 +361,7 @@ class SessionService:
                 db.add(
                     AttendanceRecord(
                         id=next_sqlite_id,
+                        institution_id=institution_id,
                         session_id=session_id,
                         student_id=student_id,
                         status=status,
@@ -374,6 +376,7 @@ class SessionService:
             stmt = (
                 pg_insert(AttendanceRecord)
                 .values(
+                    institution_id=institution_id,
                     session_id=session_id,
                     student_id=student_id,
                     status=status,
@@ -495,6 +498,7 @@ class SessionService:
                 attendance,
                 ctx.user_id,
                 "ADMIN_EDIT",
+                institution_id=session.institution_id,
                 actor_persona=ctx.role,
             )
 
@@ -567,6 +571,7 @@ class SessionService:
                 attendance,
                 access.user_id,
                 "HOSTEL_MARK",
+                institution_id=session.institution_id,
                 allowed_student_ids=allowed_student_ids,
                 actor_persona=access.persona,
                 allowed_statuses={"present", "absent", "on_leave"},

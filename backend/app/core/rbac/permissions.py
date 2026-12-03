@@ -120,6 +120,39 @@ class Permission(str, Enum):
     INTEGRATION_MANAGE = "integration:manage"
     ACADEMIC_VIEW = "academic:view"
     ACADEMIC_MANAGE = "academic:manage"
+    ACCESS_ASSIGN = "access:assign"
+
+    # ── Hostel Management ───────────────────────────────────────────
+    HOSTEL_VIEW = "hostel:view"
+    HOSTEL_SEAT_MANAGE = "hostel:seat:manage"
+    HOSTEL_ALLOCATE = "hostel:allocate"
+    HOSTEL_REPORT_VIEW = "hostel:report:view"
+    HOSTEL_PLAN_VIEW = "hostel:plan:view"
+    HOSTEL_PLAN_MANAGE = "hostel:plan:manage"
+    HOSTEL_PLAN_PURCHASE = "hostel:plan:purchase"
+    HOSTEL_PLAN_REPORT_VIEW = "hostel:plan:report:view"
+    HOSTEL_GUEST_MANAGE = "hostel:guest:manage"
+    HOSTEL_BED_AVAILABILITY_VIEW = "hostel:bed:view"
+    HOSTEL_BED_AVAILABILITY_APPROVE = "hostel:bed:approve"
+
+    # ── Hostel Kitchen / Food Inventory ─────────────────────────────
+    KITCHEN_VIEW = "kitchen:view"
+    KITCHEN_MEMBER_MANAGE = "kitchen:member:manage"
+    KITCHEN_MENU_MANAGE = "kitchen:menu:manage"
+    KITCHEN_RECIPE_MANAGE = "kitchen:recipe:manage"
+    KITCHEN_INGREDIENT_MANAGE = "kitchen:ingredient:manage"
+    KITCHEN_STOCK_VIEW = "kitchen:stock:view"
+    KITCHEN_STOCK_POST = "kitchen:stock:post"
+    KITCHEN_PLAN_MANAGE = "kitchen:plan:manage"
+    KITCHEN_PLAN_APPROVE = "kitchen:plan:approve"
+    KITCHEN_PURCHASE_MANAGE = "kitchen:purchase:manage"
+    KITCHEN_PURCHASE_APPROVE = "kitchen:purchase:approve"
+    KITCHEN_ISSUE_POST = "kitchen:issue:post"
+    KITCHEN_CONSUMPTION_POST = "kitchen:consumption:post"
+    KITCHEN_WASTAGE_POST = "kitchen:wastage:post"
+    KITCHEN_REPORT_VIEW = "kitchen:report:view"
+    KITCHEN_REPORT_EXPORT = "kitchen:report:export"
+    KITCHEN_AUDIT_VIEW = "kitchen:audit:view"
 
 
 class UserMode(str, Enum):
@@ -236,4 +269,36 @@ PERMISSION_MODULE: dict[Permission, str] = {
     Permission.PERIMETER_SYNC: "campus_perimeter",
     Permission.PERIMETER_LOOKUP: "campus_perimeter",
     Permission.PERIMETER_MANUAL_EXIT: "campus_perimeter",
+    # ── administration alias ──
+    Permission.ACCESS_ASSIGN: "admin_console",
+    # ── hostel management ──
+    Permission.HOSTEL_VIEW: "hostel_seats",
+    Permission.HOSTEL_SEAT_MANAGE: "hostel_seats",
+    Permission.HOSTEL_ALLOCATE: "hostel_seats",
+    Permission.HOSTEL_REPORT_VIEW: "hostel_seats",
+    Permission.HOSTEL_PLAN_VIEW: "hostel_seats",
+    Permission.HOSTEL_PLAN_MANAGE: "hostel_seats",
+    Permission.HOSTEL_PLAN_PURCHASE: "hostel_seats",
+    Permission.HOSTEL_PLAN_REPORT_VIEW: "hostel_seats",
+    Permission.HOSTEL_GUEST_MANAGE: "hostel_seats",
+    Permission.HOSTEL_BED_AVAILABILITY_VIEW: "hostel_seats",
+    Permission.HOSTEL_BED_AVAILABILITY_APPROVE: "hostel_seats",
+    # ── hostel kitchen ──
+    Permission.KITCHEN_VIEW: "kitchen_inventory",
+    Permission.KITCHEN_MEMBER_MANAGE: "kitchen_inventory",
+    Permission.KITCHEN_MENU_MANAGE: "kitchen_inventory",
+    Permission.KITCHEN_RECIPE_MANAGE: "kitchen_inventory",
+    Permission.KITCHEN_INGREDIENT_MANAGE: "kitchen_inventory",
+    Permission.KITCHEN_STOCK_VIEW: "kitchen_inventory",
+    Permission.KITCHEN_STOCK_POST: "kitchen_inventory",
+    Permission.KITCHEN_PLAN_MANAGE: "kitchen_inventory",
+    Permission.KITCHEN_PLAN_APPROVE: "kitchen_inventory",
+    Permission.KITCHEN_PURCHASE_MANAGE: "kitchen_inventory",
+    Permission.KITCHEN_PURCHASE_APPROVE: "kitchen_inventory",
+    Permission.KITCHEN_ISSUE_POST: "kitchen_inventory",
+    Permission.KITCHEN_CONSUMPTION_POST: "kitchen_inventory",
+    Permission.KITCHEN_WASTAGE_POST: "kitchen_inventory",
+    Permission.KITCHEN_REPORT_VIEW: "kitchen_inventory",
+    Permission.KITCHEN_REPORT_EXPORT: "kitchen_inventory",
+    Permission.KITCHEN_AUDIT_VIEW: "kitchen_inventory",
 }
