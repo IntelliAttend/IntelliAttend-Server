@@ -80,6 +80,9 @@ class Admission(Base):
 
     # ── applicant ────────────────────────────────────────────────────
     student_name: Mapped[str] = mapped_column(String(150), nullable=False, index=True)
+    surname: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    full_name: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    house_name: Mapped[str | None] = mapped_column(String(80), nullable=True)
     dob: Mapped[date | None] = mapped_column(Date, nullable=True)
     gender: Mapped[str | None] = mapped_column(String(10), nullable=True)
     blood_group: Mapped[str | None] = mapped_column(String(10), nullable=True)

@@ -10,6 +10,11 @@ class AdmissionCreate(BaseModel):
 
     student_name: str = Field(..., min_length=1, max_length=150)
 
+    # applicant name components
+    surname: str | None = Field(None, max_length=80)
+    full_name: str | None = Field(None, max_length=200)
+    house_name: str | None = Field(None, max_length=80)
+
     # applicant
     dob: date | None = None
     gender: str | None = Field(None, max_length=10)

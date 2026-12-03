@@ -100,6 +100,9 @@ class AdmissionService:
             "admission_no": row.admission_no,
             "state": row.state,
             "student_name": row.student_name,
+            "surname": row.surname,
+            "full_name": row.full_name,
+            "house_name": row.house_name,
             "dob": row.dob.isoformat() if row.dob else None,
             "gender": row.gender,
             "guardian_name": row.guardian_name,
@@ -180,6 +183,9 @@ class AdmissionService:
             state="draft",
             workflow_code=WORKFLOW_CODE,
             student_name=name,
+            surname=data.get("surname"),
+            full_name=data.get("full_name"),
+            house_name=data.get("house_name"),
             dob=AdmissionService._coerce_date(data.get("dob")),
             gender=data.get("gender"),
             blood_group=data.get("blood_group"),
@@ -288,6 +294,9 @@ class AdmissionService:
             raise AdmissionError("student_name is required")
 
         admission.student_name = name
+        admission.surname = data.get("surname")
+        admission.full_name = data.get("full_name")
+        admission.house_name = data.get("house_name")
         admission.dob = AdmissionService._coerce_date(data.get("dob"))
         admission.gender = data.get("gender")
         admission.blood_group = data.get("blood_group")
