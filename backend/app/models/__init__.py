@@ -1,6 +1,7 @@
 from app.models.academic_term import AcademicTerm
 from app.models.admission import Admission
 from app.models.admission_batch import AdmissionBatch
+from app.models.admission_info import AdmissionContact, StudentAddress, StudentGuardian
 from app.models.attendance_session import (
     AttendanceRecord,
     AttendanceSession,
@@ -169,6 +170,9 @@ __all__ = [
     "FeeStructure",
     "FeeStructureLine",
     "Admission",
+    "AdmissionContact",
+    "StudentAddress",
+    "StudentGuardian",
     "ChecklistInstance",
     "ChecklistItem",
     "ChecklistTemplate",

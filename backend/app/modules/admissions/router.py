@@ -21,7 +21,7 @@ from app.modules.admissions.schemas import (
     AdmissionCreate,
     AdmissionEnrol,
 )
-from app.modules.admissions.service import (
+from app.services.admission_service import (
     AdmissionError,
     AdmissionNotFoundError,
     AdmissionService,
@@ -54,7 +54,7 @@ async def list_admissions(
     search: str | None = Query(None, max_length=150),
     limit: int = Query(100, ge=1, le=500),
     offset: int = Query(0, ge=0),
-    ctx: AuthContext = Depends(authorize(permissions=[Permission.ADMISSION_SUBMIT])),
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.ADMISSION_VIEW])),
 ):
     factory = get_session_factory()
     async with factory() as session:
@@ -91,7 +91,7 @@ async def update_admission(
 @router.get("/{admission_id}")
 async def get_admission(
     admission_id: str,
-    ctx: AuthContext = Depends(authorize(permissions=[Permission.ADMISSION_SUBMIT])),
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.ADMISSION_VIEW])),
 ):
     factory = get_session_factory()
     async with factory() as session:
@@ -107,7 +107,7 @@ async def get_admission(
 async def act_on_admission(
     admission_id: str,
     body: AdmissionAct,
-    ctx: AuthContext = Depends(authorize(permissions=[Permission.ADMISSION_APPROVE])),
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.ADMISSION_SUBMIT])),
 ):
     try:
         return await AdmissionService.act(

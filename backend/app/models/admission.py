@@ -80,9 +80,20 @@ class Admission(Base):
 
     # ── applicant ────────────────────────────────────────────────────
     student_name: Mapped[str] = mapped_column(String(150), nullable=False, index=True)
+    first_name: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    middle_name: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    last_name: Mapped[str | None] = mapped_column(String(80), nullable=True)
     surname: Mapped[str | None] = mapped_column(String(80), nullable=True)
     full_name: Mapped[str | None] = mapped_column(String(200), nullable=True)
     house_name: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    # ── admission identity / placement ───────────────────────────────
+    admission_date: Mapped[date | None] = mapped_column(Date, nullable=True, index=True)
+    branch: Mapped[str | None] = mapped_column(String(80), nullable=True)  # education board, e.g. "CBSE"
+    category: Mapped[str | None] = mapped_column(String(20), nullable=True)  # DayScholar/Residential/Transport
+    study_session: Mapped[str | None] = mapped_column(String(10), nullable=True)  # e.g. "2026-27"
+    date_of_joining: Mapped[date | None] = mapped_column(Date, nullable=True)
+    student_mobile: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    student_email: Mapped[str | None] = mapped_column(String(255), nullable=True)
     dob: Mapped[date | None] = mapped_column(Date, nullable=True)
     gender: Mapped[str | None] = mapped_column(String(10), nullable=True)
     blood_group: Mapped[str | None] = mapped_column(String(10), nullable=True)
@@ -111,6 +122,11 @@ class Admission(Base):
     chronic_conditions: Mapped[str | None] = mapped_column(Text, nullable=True)
     medication: Mapped[str | None] = mapped_column(Text, nullable=True)
     medical_notes: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+    # ── contacts (performance / emergency) ───────────────────────────
+    performance_contact: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    emergency_contact: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    contact_emails: Mapped[str | None] = mapped_column(Text, nullable=True)
 
     # ── office use ───────────────────────────────────────────────────
     source: Mapped[str | None] = mapped_column(
