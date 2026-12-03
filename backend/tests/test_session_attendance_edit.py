@@ -83,6 +83,7 @@ def _ctx(role: str, user_id: str = "faculty-x@mrcet.intelliattend.com"):
 def _session(faculty_id: str, course: str = "CS101", section: str = "SEC-A"):
     return SimpleNamespace(
         id="sess-1",
+        institution_id="campus_a",
         faculty_id=faculty_id,
         course_code=course,
         section_id=section,

@@ -3,18 +3,69 @@
   "owner": "IntelliAttend-Server",
   "purpose": "UI gate contract: every catalog module with a visible surface and every capability alias must have an owning AdminPanel route. AdminPanel must mirror this file in src/hooks/useMeContext.ts when that file exists (tracked under INT-73).",
   "module_paths": {
-    "attendance_core": ["/attendance", "/timetable", "/students", "/faculty", "/sessions"],
-    "admissions": ["/admissions"],
-    "admin_console": ["/admin", "/settings", "/users", "/reports"],
-    "examinations": ["/examinations"],
-    "smartboard": ["/smartboard"],
-    "media_push": ["/media-push"],
-    "notifications": ["/notifications"],
-    "student_app": ["/student-app"],
-    "syllabus": ["/syllabus"],
-    "leaves": ["/leaves"],
-    "resources": ["/resources"],
-    "fees": ["/fees"]
+    "attendance_core": [
+      "/attendance",
+      "/timetable",
+      "/students",
+      "/faculty",
+      "/sessions"
+    ],
+    "admissions": [
+      "/admissions"
+    ],
+    "admin_console": [
+      "/admin",
+      "/settings",
+      "/users",
+      "/reports"
+    ],
+    "examinations": [
+      "/examinations"
+    ],
+    "smartboard": [
+      "/smartboard"
+    ],
+    "media_push": [
+      "/media-push"
+    ],
+    "notifications": [
+      "/notifications"
+    ],
+    "student_app": [
+      "/student-app"
+    ],
+    "syllabus": [
+      "/syllabus"
+    ],
+    "leaves": [
+      "/leaves"
+    ],
+    "resources": [
+      "/resources"
+    ],
+    "fees": [
+      "/fees"
+    ],
+    "hostel_seats": [
+      "/hostel",
+      "/hostel/masters",
+      "/hostel/allocations",
+      "/hostel/attendance",
+      "/hostel/guests",
+      "/hostel/plans"
+    ],
+    "kitchen_inventory": [
+      "/kitchen",
+      "/kitchen/masters",
+      "/kitchen/members",
+      "/kitchen/menus",
+      "/kitchen/recipes",
+      "/kitchen/planning",
+      "/kitchen/purchases",
+      "/kitchen/stock",
+      "/kitchen/operations",
+      "/kitchen/reports"
+    ]
   },
   "path_capabilities": {
     "/attendance": "attendance.view",
@@ -37,6 +88,35 @@
     "/notifications": "notify.send",
     "/leaves": "leave.approve",
     "/settings": "settings.edit",
-    "/users": "user.manage"
+    "/users": "user.manage",
+    "/admin/access/assign": "access.assign",
+    "/hostel": "hostel.view",
+    "/hostel/masters": "hostel.seat.manage",
+    "/hostel/allocations": "hostel.allocate",
+    "/hostel/reports": "hostel.report.view",
+    "/hostel/plans": "hostel.plan.view",
+    "/hostel/plans/manage": "hostel.plan.manage",
+    "/hostel/plans/purchase": "hostel.plan.purchase",
+    "/hostel/plans/reports": "hostel.plan.report.view",
+    "/hostel/guests": "hostel.guest.manage",
+    "/hostel/temporary-beds": "hostel.bed.view",
+    "/hostel/temporary-beds/approve": "hostel.bed.approve",
+    "/kitchen": "kitchen.view",
+    "/kitchen/members": "kitchen.member.manage",
+    "/kitchen/menus": "kitchen.menu.manage",
+    "/kitchen/recipes": "kitchen.recipe.manage",
+    "/kitchen/masters/ingredients": "kitchen.ingredient.manage",
+    "/kitchen/stock": "kitchen.stock.view",
+    "/kitchen/stock/post": "kitchen.stock.post",
+    "/kitchen/planning": "kitchen.plan.manage",
+    "/kitchen/planning/approve": "kitchen.plan.approve",
+    "/kitchen/purchases": "kitchen.purchase.manage",
+    "/kitchen/purchases/approve": "kitchen.purchase.approve",
+    "/kitchen/operations/issues": "kitchen.issue.post",
+    "/kitchen/operations/consumption": "kitchen.consumption.post",
+    "/kitchen/operations/wastage": "kitchen.wastage.post",
+    "/kitchen/reports": "kitchen.report.view",
+    "/kitchen/reports/export": "kitchen.report.export",
+    "/kitchen/audit": "kitchen.audit.view"
   }
 }

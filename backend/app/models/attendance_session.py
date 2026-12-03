@@ -159,7 +159,9 @@ class AttendanceAudit(Base):
 
     __tablename__ = "attendance_audit"
 
-    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    id: Mapped[int] = mapped_column(
+        BigInteger().with_variant(Integer, "sqlite"), primary_key=True, autoincrement=True
+    )
     attendance_record_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
     event_type: Mapped[str] = mapped_column(String(30), nullable=False)
     trust_score: Mapped[float | None] = mapped_column(nullable=True)
