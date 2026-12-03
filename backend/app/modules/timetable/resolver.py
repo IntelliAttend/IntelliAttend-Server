@@ -159,7 +159,7 @@ class TimetableResolver:
 
         # ETag
         import hashlib, json
-        etag_payload = json.dumps({"v": tt.get("version_id"), "d": on_date.isoformat(), "n": len(entries)}, sort_keys=True)
+        etag_payload = json.dumps({"v": version.id if version else None, "d": on_date.isoformat(), "n": len(entries)}, sort_keys=True)
         etag = hashlib.sha256(etag_payload.encode()).hexdigest()[:16]
 
         return {
