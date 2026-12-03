@@ -97,7 +97,6 @@ class Settings(BaseSettings):
 
     # Faculty PIN
     FACULTY_PIN_LENGTH: int = 6
-    FACULTY_PIN_TTL_HOURS: int = 72
 
     # Attendance & QR (Handshake Engine)
     QR_SECRET_KEY: str = ""
