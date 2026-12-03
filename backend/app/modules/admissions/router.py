@@ -70,6 +70,24 @@ async def list_admissions(
     return {"items": items, "total": total, "limit": limit, "offset": offset}
 
 
+@router.put("/{admission_id}")
+async def update_admission(
+    admission_id: str,
+    body: AdmissionCreate,
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.ADMISSION_SUBMIT])),
+):
+    try:
+        return await AdmissionService.update_enquiry(
+            admission_id, body.model_dump(), actor_id=ctx.user_id
+        )
+    except AdmissionNotFoundError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except AdmissionStateError as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
+    except AdmissionError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+
+
 @router.get("/{admission_id}")
 async def get_admission(
     admission_id: str,

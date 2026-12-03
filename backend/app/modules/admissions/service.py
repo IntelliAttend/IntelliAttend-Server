@@ -240,6 +240,93 @@ class AdmissionService:
         return AdmissionService._serialize(admission)
 
     # ------------------------------------------------------------------
+    # Update (draft edit)
+    # ------------------------------------------------------------------
+    @staticmethod
+    async def update_enquiry(
+        admission_id: str,
+        data: dict[str, Any],
+        *,
+        actor_id: str | None = None,
+        session: AsyncSession | None = None,
+    ) -> dict[str, Any]:
+        if session is not None:
+            return await AdmissionService._update_enquiry_in(
+                session, admission_id, data, actor_id=actor_id
+            )
+
+        factory = get_session_factory()
+        async with factory() as own:
+            result = await AdmissionService._update_enquiry_in(
+                own, admission_id, data, actor_id=actor_id
+            )
+            await own.commit()
+            return result
+
+    @staticmethod
+    async def _update_enquiry_in(
+        session: AsyncSession,
+        admission_id: str,
+        data: dict[str, Any],
+        *,
+        actor_id: str | None,
+    ) -> dict[str, Any]:
+        admission = (
+            await session.execute(
+                scope_select(select(Admission).where(Admission.id == admission_id), Admission)
+            )
+        ).scalar_one_or_none()
+        if admission is None:
+            raise AdmissionNotFoundError(f"No admission {admission_id!r}")
+        if admission.state not in ("draft", "registered"):
+            raise AdmissionStateError(
+                f"Cannot edit an admission in state {admission.state!r}"
+            )
+
+        name = (data.get("student_name") or "").strip()
+        if not name:
+            raise AdmissionError("student_name is required")
+
+        admission.student_name = name
+        admission.dob = AdmissionService._coerce_date(data.get("dob"))
+        admission.gender = data.get("gender")
+        admission.blood_group = data.get("blood_group")
+        admission.address = data.get("address")
+        admission.city = data.get("city")
+        admission.state_name = data.get("state_name")
+        admission.pincode = data.get("pincode")
+        admission.guardian_name = data.get("guardian_name")
+        admission.guardian_relation = data.get("guardian_relation")
+        admission.guardian_phone = data.get("guardian_phone")
+        admission.guardian_email = data.get("guardian_email")
+        admission.guardian_occupation = data.get("guardian_occupation")
+        admission.previous_school = data.get("previous_school")
+        admission.previous_class = data.get("previous_class")
+        admission.previous_board = data.get("previous_board")
+        admission.previous_percentage = data.get("previous_percentage")
+        admission.previous_year = data.get("previous_year")
+        admission.allergies = data.get("allergies")
+        admission.chronic_conditions = data.get("chronic_conditions")
+        admission.medication = data.get("medication")
+        admission.medical_notes = data.get("medical_notes")
+        admission.source = data.get("source")
+        admission.campaign = data.get("campaign")
+        admission.counsellor = data.get("counsellor")
+        admission.enquiry_fee = data.get("enquiry_fee")
+        admission.remarks = data.get("remarks")
+        admission.programme_id = data.get("programme_id")
+        admission.campus_id = data.get("campus_id")
+        admission.section_id = data.get("section_id")
+        admission.batch_year = data.get("batch_year")
+        admission.academic_year = data.get("academic_year")
+        admission.batch_id = data.get("batch_id")
+        admission.admission_type = data.get("admission_type")
+
+        await session.flush()
+        logger.info("admission enquiry updated: %s (%s)", admission.application_no, admission.id)
+        return AdmissionService._serialize(admission)
+
+    # ------------------------------------------------------------------
     # reads
     # ------------------------------------------------------------------
     @staticmethod
