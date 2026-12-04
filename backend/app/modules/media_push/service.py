@@ -490,6 +490,14 @@ class MediaPushService:
                 )
                 result = await session.execute(stmt)
                 due_sessions = result.scalars().all()
+                from app.core.tenancy.lifecycle_gate import live_tenant_ids
+
+                live_ids = await live_tenant_ids(session)
+                due_sessions = [
+                    row
+                    for row in due_sessions
+                    if getattr(row, "institution_id", None) in live_ids
+                ]
 
         for media_session in due_sessions:
             try:

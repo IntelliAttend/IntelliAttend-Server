@@ -135,6 +135,20 @@ class TransportService:
             elif device.status != "active":
                 raise HTTPException(status_code=403, detail="Device disabled")
 
+            # A bus device belongs to a campus; a suspended campus must not
+            # be able to mint a fresh JWT for it.
+            if device.institution_id:
+                from app.core.tenancy.errors import TenantSuspendedError
+                from app.core.tenancy.lifecycle_gate import assert_tenant_live
+
+                try:
+                    await assert_tenant_live(device.institution_id, session=session)
+                except TenantSuspendedError as exc:
+                    raise HTTPException(
+                        status_code=403,
+                        detail={"error_code": "TENANT_SUSPENDED", "message": str(exc)},
+                    ) from exc
+
             if device.active_trip_id is None:
                 trip = BusTrip(device_id=device.id, institution_id=device.institution_id)
                 session.add(trip)
@@ -181,6 +195,17 @@ class TransportService:
                 scope_select(select(BusDevice), BusDevice).where(BusDevice.device_uid == device_uid).limit(1)
             )
             device = result.scalar_one_or_none()
+            if device is not None and device.institution_id:
+                from app.core.tenancy.errors import TenantSuspendedError
+                from app.core.tenancy.lifecycle_gate import assert_tenant_live
+
+                try:
+                    await assert_tenant_live(device.institution_id, session=session)
+                except TenantSuspendedError as exc:
+                    raise HTTPException(
+                        status_code=403,
+                        detail={"error_code": "TENANT_SUSPENDED", "message": str(exc)},
+                    ) from exc
         if device is None:
             raise HTTPException(status_code=401, detail="Unknown device")
         return device, device.id

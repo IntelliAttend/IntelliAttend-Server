@@ -153,7 +153,12 @@ class BoardRuntime:
                 rows = (await session.execute(q)).scalars().all()
 
             now = datetime.now(UTC)
+            from app.core.tenancy.lifecycle_gate import live_tenant_ids
+
+            live_ids = await live_tenant_ids()
             for hb in rows:
+                if getattr(hb, "institution_id", None) not in live_ids:
+                    continue
                 age = (now - hb.last_heartbeat_at).total_seconds()
                 if age > STALE_THRESHOLD_SECONDS:
                     stale_ids.append(hb.board_id)

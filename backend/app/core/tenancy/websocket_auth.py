@@ -202,13 +202,17 @@ async def bind_tenant_context(
         return None
 
     from app.core.tenancy.context import TenantContext, set_tenant_context
+    from app.core.tenancy.lifecycle_gate import assert_tenant_live
 
+    # Every socket (including ticket redemption) binds through here. An
+    # off-service campus must not keep streaming or marking attendance.
+    status = await assert_tenant_live(tenant_id, session=session)
     set_tenant_context(
         TenantContext(
             tenant_id=tenant_id,
             user_id=user_id,
             role=role,
-            status="active",
+            status=status,
         )
     )
     return tenant_id

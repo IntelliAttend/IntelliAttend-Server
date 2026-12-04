@@ -230,11 +230,23 @@ async def _authorize_api_token(
     """Authenticate a scoped platform-issued API token."""
     from app.core.database import get_session_factory
     from app.core.tenancy.context import TenantContext, set_tenant_context
+    from app.core.tenancy.errors import TenantSuspendedError
+    from app.core.tenancy.lifecycle_gate import assert_tenant_live
     from app.modules.platform.tokens_service import resolve_token_access
 
     factory = get_session_factory()
     async with factory() as session:
         info = await resolve_token_access(session, plaintext)
+        if info is not None:
+            # An ita_ token is an actor for one campus. It must obey that
+            # campus's lifecycle just like a Firebase user does.
+            try:
+                await assert_tenant_live(info["institution_id"], session=session)
+            except TenantSuspendedError as exc:
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail={"error_code": "TENANT_SUSPENDED", "message": str(exc)},
+                ) from exc
     if info is None:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
