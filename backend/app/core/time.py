@@ -88,6 +88,37 @@ def utc_now() -> datetime:
     return datetime.now(UTC)
 
 
+def to_tenant_date(value: datetime, tz: str | None = None) -> date:
+    """Resolve a UTC instant to the calendar date of a tenant's timezone.
+
+    A naive datetime is interpreted as UTC rather than server-local time.
+    """
+    zone = ZoneInfo(tz or current_timezone())
+    if value.tzinfo is None:
+        value = value.replace(tzinfo=UTC)
+    return value.astimezone(zone).date()
+
+
+def tenant_today(tz: str | None = None) -> date:
+    """Current tenant-local date, explicit timezone optional."""
+    return to_tenant_date(utc_now(), tz)
+
+
+def is_past_cutoff(
+    cutoff: date,
+    *,
+    instant: datetime | None = None,
+    tz: str | None = None,
+) -> bool:
+    """Cutoff evaluation for late fees and similar date gates.
+
+    Uses the tenant-local date of ``instant`` (default: now), never the
+    server's local date.
+    """
+    resolved = to_tenant_date(instant or utc_now(), tz)
+    return resolved > cutoff
+
+
 def date_range(start: date, end: date) -> list[date]:
     """Inclusive list of dates — used by holiday/calendar walks."""
     out: list[date] = []

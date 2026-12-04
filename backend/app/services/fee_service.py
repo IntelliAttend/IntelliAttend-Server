@@ -402,7 +402,9 @@ class FeeService:
         await session.flush()
 
         old.is_active = False
-        old.effective_to = effective_from or date.today()
+        from app.core.time import tenant_today
+
+        old.effective_to = effective_from or tenant_today()
         old.superseded_by_id = new.id
         await session.flush()
         logger.info("fee structure revised: %s v%s -> v%s", old.code, old.version, new.version)
