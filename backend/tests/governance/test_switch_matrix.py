@@ -155,6 +155,7 @@ async def test_module_switch_off_removes_it_from_ceiling(db_session):
         )
     ).scalar_one()
     row.enabled = False
+    row.access_mode = "disabled"
     await db_session.flush()
 
     with tenant_scope(inst, role="faculty"):

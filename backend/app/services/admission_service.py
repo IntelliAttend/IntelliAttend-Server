@@ -1008,6 +1008,20 @@ class AdmissionService:
             academic_year = await validate_academic_year(session, tenant_id, academic_year)
         except AcademicYearError as exc:
             raise AdmissionError(str(exc)) from exc
+        # A configured year is not enough: new enrolments require an ACTIVE term.
+        # `closing`/`archived` terms remain readable for historical records and
+        # fee settlement, but cannot admit new students.
+        from app.models.academic_term import AcademicTerm
+
+        active_term = await session.scalar(
+            select(AcademicTerm.id).where(
+                AcademicTerm.institution_id == tenant_id,
+                AcademicTerm.academic_year == academic_year,
+                AcademicTerm.status == "active",
+            )
+        )
+        if active_term is None:
+            raise AdmissionError(f"Academic year {academic_year!r} is not active for admissions")
         if admission.student_id:
             raise AdmissionStateError("Admission is already enrolled")
 

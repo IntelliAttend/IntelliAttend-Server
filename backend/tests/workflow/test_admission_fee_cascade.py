@@ -327,7 +327,7 @@ async def test_subscriber_allows_same_student_new_year_agreement(session):
     admission_subscribers.register()
     fee_subscribers.register()
     await _seed(session)
-    session.add(AcademicTerm(id="term-2027-28", institution_id=TENANT_ID, code="2027-28-I", name="2027-28 I-Sem", academic_year="2027-28", semester="I-Sem", term_scheme="semester", term_no=1, source="confirmed"))
+    session.add(AcademicTerm(status="active", id="term-2027-28", institution_id=TENANT_ID, code="2027-28-I", name="2027-28 I-Sem", academic_year="2027-28", semester="I-Sem", term_scheme="semester", term_no=1, source="confirmed"))
     await FeeService.create_structure(code="2027-28-standard", name="Standard 2027-28", lines=[{"head_code": "term1", "amount": 35000.0}], academic_year="2027-28", session=session)
     await session.commit()
 

@@ -85,6 +85,11 @@ class SessionWindowResolver:
             if term is None:
                 return WindowDecision(False, "no_term", day_date, 0, minutes)
 
+        # Lifecycle gate: only an active term may accept new attendance windows.
+        # `closing`/`archived` still allow historical reads and fee settlement.
+        if term is not None and term.status != "active":
+            return WindowDecision(False, "term_closed", day_date, 0, minutes, term)
+
         pattern = await self.patterns.pattern_for(tenant_id, day_date, scopes)
         eff_day = await self.calendar.effective_day(
             tenant_id, day_date, scopes, pattern.working_days

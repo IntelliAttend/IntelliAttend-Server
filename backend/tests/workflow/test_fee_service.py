@@ -113,7 +113,7 @@ async def test_rollover_is_idempotent(session):
 
     await _catalogue(session)
     session.add(
-        AcademicTerm(
+        AcademicTerm(status="active", 
             id="term-2027-28", institution_id=TENANT_ID, code="2027-28-I",
             name="2027-28 I-Sem", academic_year="2027-28", semester="I-Sem",
             term_scheme="semester", term_no=1, source="confirmed",
@@ -171,7 +171,7 @@ async def test_fees_can_increase_in_the_next_academic_year(session):
 
     await _catalogue(session)
     session.add(
-        AcademicTerm(
+        AcademicTerm(status="active", 
             id="term-2027-28", institution_id=TENANT_ID, code="2027-28-I",
             name="2027-28 I-Sem", academic_year="2027-28", semester="I-Sem",
             term_scheme="semester", term_no=1, source="confirmed",

@@ -48,6 +48,10 @@ class AcademicTerm(Base):
     starts_on: Mapped[date | None] = mapped_column(Date, nullable=True)
     ends_on: Mapped[date | None] = mapped_column(Date, nullable=True)
     source: Mapped[str] = mapped_column(String(20), nullable=False, default="convention")
+    status: Mapped[str] = mapped_column(
+        String(20), nullable=False, default="draft", server_default="draft",
+        comment="draft | active | closing | archived",
+    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=lambda: datetime.now(UTC)
     )
@@ -97,6 +101,10 @@ class AcademicTerm(Base):
         CheckConstraint(
             "source IN ('observed', 'convention', 'confirmed')",
             name="ck_academic_terms_source",
+        ),
+        CheckConstraint(
+            "status IN ('draft', 'active', 'closing', 'archived')",
+            name="ck_academic_terms_status",
         ),
         Index("ix_academic_terms_inst_dates", "institution_id", "starts_on", "ends_on"),
     )

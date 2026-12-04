@@ -56,7 +56,7 @@ async def db():
             )
         )
         session.add(
-            AcademicTerm(
+            AcademicTerm(status="active", 
                 id="term_2026_1",
                 institution_id="mrcet",
                 code="2026-27-I",
@@ -119,7 +119,7 @@ async def test_current_term_uses_dates_and_source_not_is_current_flag(db):
     await db.delete(await db.get(AcademicTerm, "term_2026_1"))
     await db.flush()
     db.add(
-        AcademicTerm(
+        AcademicTerm(status="active", 
             id="term_old",
             institution_id="mrcet",
             code="OLD",
@@ -132,7 +132,7 @@ async def test_current_term_uses_dates_and_source_not_is_current_flag(db):
         )
     )
     db.add(
-        AcademicTerm(
+        AcademicTerm(status="active", 
             id="term_new",
             institution_id="mrcet",
             code="NEW",
@@ -151,7 +151,7 @@ async def test_current_term_uses_dates_and_source_not_is_current_flag(db):
 
 async def test_unbounded_term_is_not_current(db):
     db.add(
-        AcademicTerm(
+        AcademicTerm(status="active", 
             id="term_unbounded",
             institution_id="mrcet",
             code="UB",
@@ -167,7 +167,7 @@ async def test_unbounded_term_is_not_current(db):
 
 async def test_term_rollover_at_local_midnight(db):
     db.add(
-        AcademicTerm(
+        AcademicTerm(status="active", 
             id="term_2027_1",
             institution_id="mrcet",
             code="2027-28-I",

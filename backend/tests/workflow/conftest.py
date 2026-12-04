@@ -100,7 +100,7 @@ async def _academic_year(session, _institution):
     ).scalar_one_or_none()
     if row is None:
         session.add(
-            AcademicTerm(
+            AcademicTerm(status="active", 
                 id="term-2026-27",
                 institution_id=TENANT_ID,
                 code="2026-27-I",

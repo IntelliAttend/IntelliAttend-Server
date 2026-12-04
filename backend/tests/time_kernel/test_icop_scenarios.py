@@ -121,7 +121,7 @@ async def icop_db():
             )
         )
         session.add(
-            AcademicTerm(
+            AcademicTerm(status="active", 
                 id="term_mrcet_1",
                 institution_id="mrcet",
                 code="2026-27-I",
@@ -135,7 +135,7 @@ async def icop_db():
             )
         )
         session.add(
-            AcademicTerm(
+            AcademicTerm(status="active", 
                 id="term_west_1",
                 institution_id="west",
                 code="2026-27-I",
