@@ -1,4 +1,4 @@
-"""Fees API - what a student owes, pays, and gets back.
+﻿"""Fees API - what a student owes, pays, and gets back.
 
   POST /api/v1/fees/firms                  create a billing family
   POST /api/v1/fees/heads                  create a fee head
@@ -16,11 +16,17 @@ from __future__ import annotations
 
 import logging
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, status
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
 from app.core.authorization import AuthContext, authorize
 from app.core.database import get_session_factory
+from app.core.idempotency import (
+    IdempotencyConflictError,
+    begin_idempotency,
+    complete_idempotency,
+)
 from app.core.rbac.permissions import Permission
 from app.modules.fees.schemas import (
     FeeAdjustRequest,
@@ -165,23 +171,54 @@ async def apply_structure(
 @router.post("/receipts")
 async def collect(
     body: FeeCollectRequest,
+    idempotency_key: str = Header(..., alias="Idempotency-Key"),
     ctx: AuthContext = Depends(authorize(permissions=[Permission.FEE_COLLECT])),
 ):
+    if not ctx.institution_id:
+        raise HTTPException(status_code=403, detail={"error_code": "TENANT_MISMATCH"})
+    factory = get_session_factory()
     try:
-        return await FeeService.collect(
-            student_id=body.student_id,
-            amount=body.amount,
-            mode=body.mode,
-            head_id=body.head_id,
-            agreement_id=body.agreement_id,
-            reference=body.reference,
-            received_from=body.received_from,
-            received_by=ctx.user_id,
-            period_label=body.period_label,
-            academic_year=body.academic_year,
-            remarks=body.remarks,
-            campus_id=body.campus_id,
-        )
+        async with factory() as session:
+            try:
+                record, replay = await begin_idempotency(
+                    session,
+                    institution_id=ctx.institution_id,
+                    key=idempotency_key,
+                    endpoint="POST /api/v1/fees/receipts",
+                    body=body,
+                )
+                if replay is not None:
+                    return JSONResponse(
+                        status_code=replay["status_code"], content=replay["body"]
+                    )
+                result = await FeeService.collect(
+                    session=session,
+                    student_id=body.student_id,
+                    amount=body.amount,
+                    mode=body.mode,
+                    head_id=body.head_id,
+                    agreement_id=body.agreement_id,
+                    reference=body.reference,
+                    received_from=body.received_from,
+                    received_by=ctx.user_id,
+                    period_label=body.period_label,
+                    academic_year=body.academic_year,
+                    remarks=body.remarks,
+                    campus_id=body.campus_id,
+                )
+                await complete_idempotency(
+                    session, record, status_code=200, response_body=result
+                )
+                await session.commit()
+                return result
+            except Exception:
+                await session.rollback()
+                raise
+    except IdempotencyConflictError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail={"error_code": exc.code, "message": str(exc)},
+        ) from exc
     except FeeError as exc:
         raise _fail(exc) from exc
 
@@ -250,19 +287,50 @@ async def reject_adjustment(
 @router.post("/refunds")
 async def request_refund(
     body: FeeRefundRequest,
+    idempotency_key: str = Header(..., alias="Idempotency-Key"),
     ctx: AuthContext = Depends(authorize(permissions=[Permission.REFUND_SUBMIT])),
 ):
+    if not ctx.institution_id:
+        raise HTTPException(status_code=403, detail={"error_code": "TENANT_MISMATCH"})
+    factory = get_session_factory()
     try:
-        return await FeeService.request_refund(
-            student_id=body.student_id,
-            amount=body.amount,
-            reason=body.reason,
-            receipt_id=body.receipt_id,
-            head_id=body.head_id,
-            agreement_id=body.agreement_id,
-            requested_by=ctx.user_id,
-            actor_capabilities=ctx.permissions,
-        )
+        async with factory() as session:
+            try:
+                record, replay = await begin_idempotency(
+                    session,
+                    institution_id=ctx.institution_id,
+                    key=idempotency_key,
+                    endpoint="POST /api/v1/fees/refunds",
+                    body=body,
+                )
+                if replay is not None:
+                    return JSONResponse(
+                        status_code=replay["status_code"], content=replay["body"]
+                    )
+                result = await FeeService.request_refund(
+                    session=session,
+                    student_id=body.student_id,
+                    amount=body.amount,
+                    reason=body.reason,
+                    receipt_id=body.receipt_id,
+                    head_id=body.head_id,
+                    agreement_id=body.agreement_id,
+                    requested_by=ctx.user_id,
+                    actor_capabilities=ctx.permissions,
+                )
+                await complete_idempotency(
+                    session, record, status_code=200, response_body=result
+                )
+                await session.commit()
+                return result
+            except Exception:
+                await session.rollback()
+                raise
+    except IdempotencyConflictError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail={"error_code": exc.code, "message": str(exc)},
+        ) from exc
     except FeeError as exc:
         raise _fail(exc) from exc
 
@@ -692,3 +760,4 @@ async def dues(
             session, limit=limit, offset=offset, only_with_due=not include_clear, academic_year=academic_year
         )
         return {"students": res["items"], "items": res["items"], "total": res["total"], "limit": res["limit"], "offset": res["offset"]}
+

@@ -1,4 +1,4 @@
-"""Admissions API - the head of the student spine.
+﻿"""Admissions API - the head of the student spine.
 
   POST /api/v1/admissions                    record an enquiry (Stage 0)
   GET  /api/v1/admissions                    list, filter by state/campus
@@ -13,10 +13,16 @@ import logging
 import uuid
 from pathlib import Path
 
-from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile, status
+from fastapi import APIRouter, Depends, File, Header, HTTPException, Query, UploadFile, status
+from fastapi.responses import JSONResponse
 
 from app.core.authorization import AuthContext, authorize
 from app.core.database import get_session_factory
+from app.core.idempotency import (
+    IdempotencyConflictError,
+    begin_idempotency,
+    complete_idempotency,
+)
 from app.core.rbac.permissions import Permission
 from app.modules.admissions.schemas import (
     AdmissionAct,
@@ -172,17 +178,48 @@ async def act_on_admission(
 async def enrol_admission(
     admission_id: str,
     body: AdmissionEnrol,
+    idempotency_key: str = Header(..., alias="Idempotency-Key"),
     ctx: AuthContext = Depends(authorize(permissions=[Permission.ADMISSION_APPROVE])),
 ):
+    if not ctx.institution_id:
+        raise HTTPException(status_code=403, detail={"error_code": "TENANT_MISMATCH"})
+    factory = get_session_factory()
     try:
-        return await AdmissionService.enrol(
-            admission_id,
-            roll_number=body.roll_number,
-            academic_year=body.academic_year,
-            semester=body.semester,
-            actor_id=ctx.user_id,
-            actor_capabilities=ctx.permissions,
-        )
+        async with factory() as session:
+            try:
+                record, replay = await begin_idempotency(
+                    session,
+                    institution_id=ctx.institution_id,
+                    key=idempotency_key,
+                    endpoint="POST /api/v1/admissions/{id}/enrol",
+                    body=body,
+                )
+                if replay is not None:
+                    return JSONResponse(
+                        status_code=replay["status_code"], content=replay["body"]
+                    )
+                result = await AdmissionService.enrol(
+                    admission_id,
+                    session=session,
+                    roll_number=body.roll_number,
+                    academic_year=body.academic_year,
+                    semester=body.semester,
+                    actor_id=ctx.user_id,
+                    actor_capabilities=ctx.permissions,
+                )
+                await complete_idempotency(
+                    session, record, status_code=200, response_body=result
+                )
+                await session.commit()
+                return result
+            except Exception:
+                await session.rollback()
+                raise
+    except IdempotencyConflictError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail={"error_code": exc.code, "message": str(exc)},
+        ) from exc
     except AdmissionNotFoundError as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
     except AdmissionStateError as exc:
@@ -296,3 +333,4 @@ async def upload_admission_family_photo(
         logger.exception("R2 upload failed")
         raise HTTPException(status_code=502, detail="Upload failed") from exc
     return {"attachment_key": key, "attachment_name": file.filename, "size_bytes": len(data), "sha256": sha, "content_type": content_type}
+
