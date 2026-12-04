@@ -36,6 +36,7 @@ import logging
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
 from app.core.authorization import AuthContext, authorize
@@ -224,24 +225,60 @@ async def transition(
 async def export(
     institution_id: str,
     ctx: AuthContext = Depends(authorize(platform_admin=True)),
-) -> dict[str, Any]:
-    """Produce the exit manifest and record that it was produced."""
+) -> StreamingResponse:
+    """Stream the full, RLS-scoped tenant export as a ZIP archive.
+
+    Reads happen inside a tenant-scoped session with the platform bypass
+    explicitly off. The ``TENANT_EXPORTED`` audit is written afterwards, still
+    in the platform context and in the same transaction, so Edge Case #2's
+    commit guard is satisfied without weakening the RLS read.
+    """
     service.require_super_admin(ctx)
-    from app.services.tenant_lifecycle_service import record_export
+    from app.core.tenancy.context import tenant_scope
+    from app.modules.platform.service import record_audit
+    from app.services.tenant_export_service import (
+        TenantExportError,
+        build_export_bundle,
+    )
 
     factory = get_session_factory()
-    async with factory() as session:
-        try:
-            out = await record_export(
+    try:
+        # A fresh read session inside tenant_scope: after_begin sets the
+        # tenant variable through the one authorized hook, and the export
+        # explicitly clears the platform bypass before reading any row.
+        with tenant_scope(institution_id, role="super_admin", status="active"):
+            async with factory() as read_session:
+                bundle = await build_export_bundle(read_session, institution_id)
+
+        # Audit in the platform context, in its own transaction. The read
+        # transaction is over, so current_platform='false' cannot affect it.
+        async with factory() as session:
+            await record_audit(
                 session,
-                institution_id=institution_id,
                 actor_id=ctx.user_id,
                 actor_email=getattr(ctx, "email", None),
+                institution_id=institution_id,
+                action="TENANT_EXPORTED",
+                detail={
+                    "total_rows": bundle.manifest["total_rows"],
+                    "tables": len(bundle.manifest["tables"]),
+                    "generated_at": bundle.manifest["generated_at"],
+                    "manifest_sha256": bundle.manifest_sha256,
+                },
             )
             await session.commit()
-        except TenantNotFoundError as exc:
-            raise _fail(exc) from exc
-    return out
+    except (TenantNotFoundError, TenantExportError) as exc:
+        raise _fail(exc) from exc
+
+    return StreamingResponse(
+        bundle.stream(),
+        media_type="application/zip",
+        headers={
+            "Content-Disposition": (
+                f'attachment; filename="tenant-{institution_id}-export.zip"'
+            )
+        },
+    )
 
 
 __all__ = ["router"]
