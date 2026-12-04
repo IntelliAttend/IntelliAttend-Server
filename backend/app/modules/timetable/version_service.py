@@ -261,7 +261,22 @@ class TimetableVersionService:
                 from datetime import date
 
                 ver.effective_from = date.fromisoformat(effective_from)
+
+            # Collect affected rooms before commit
+            e_res = await session.execute(
+                select(TimetableEntry.room_id).where(TimetableEntry.version_id == version_id)
+            )
+            room_ids = {r[0] for r in e_res.all() if r[0]}
             await session.commit()
+
+            # Invalidate SmartBoard hydration cache (best-effort, outside transaction)
+            from app.services.board.board_hydration_service import BoardHydrationService
+
+            for rid in room_ids:
+                try:
+                    await BoardHydrationService.invalidate(rid)
+                except Exception as exc:
+                    logger.warning("Hydration invalidation failed for room %s: %s", rid, exc)
 
     @staticmethod
     async def retire(version_id: str) -> None:
