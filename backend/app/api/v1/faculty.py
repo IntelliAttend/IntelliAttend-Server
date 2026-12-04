@@ -563,6 +563,217 @@ async def regenerate_faculty_pin(
     }
 
 
+# ---------------------------------------------------------------------------
+# Faculty SmartBoard — allowed boards + restricted notifications
+# ---------------------------------------------------------------------------
+
+ALLOWED_FACULTY_NOTIFY_PRIORITIES = {"P1", "P2", "P3"}
+PRIORITY_DISPLAY_MODE = {"P1": "overlay", "P2": "reminder", "P3": "default"}
+PRIORITY_TYPE = {"P1": "alert", "P2": "warning", "P3": "info"}
+
+
+async def _faculty_allowed_board_ids(db, faculty_id: str) -> list[str]:
+    from sqlalchemy import select
+
+    from app.models.board_profile import BoardProfile
+    from app.models.enrollment import TimetableSlot
+
+    slot_rows = await db.execute(
+        scope_select(select(TimetableSlot.room_id).distinct(), TimetableSlot).where(
+            TimetableSlot.faculty_id == faculty_id,
+            TimetableSlot.room_id.is_not(None),
+        )
+    )
+    room_ids = [r for r in slot_rows.scalars().all() if r]
+    if not room_ids:
+        return []
+
+    board_rows = await db.execute(
+        scope_select(select(BoardProfile.user_id), BoardProfile).where(
+            BoardProfile.room_id.in_(room_ids),
+            BoardProfile.status == "active",
+        )
+    )
+    return [b for b in board_rows.scalars().all() if b]
+
+
+@router.get("/smartboards")
+async def get_faculty_smartboards(
+    ctx: AuthContext = Depends(authorize()),
+):
+    """List SmartBoards in rooms where the faculty is assigned (via timetable slots)."""
+    from sqlalchemy import select
+
+    from app.core.database import get_session_factory
+    from app.models.board_profile import BoardProfile
+    from app.models.department import Room
+    from app.models.enrollment import TimetableSlot
+
+    faculty_id = ctx.user_id
+    factory = get_session_factory()
+    async with factory() as db:
+        slot_rows = await db.execute(
+            scope_select(
+                select(
+                    TimetableSlot.room_id,
+                    TimetableSlot.section_id,
+                    TimetableSlot.course_code,
+                ).distinct(),
+                TimetableSlot,
+            ).where(
+                TimetableSlot.faculty_id == faculty_id,
+                TimetableSlot.room_id.is_not(None),
+            )
+        )
+        slots = slot_rows.all()
+        room_ids = sorted({r.room_id for r in slots if r.room_id})
+        if not room_ids:
+            return {"boards": [], "count": 0}
+
+        room_meta: dict[str, dict] = {}
+        for r in slots:
+            if not r.room_id:
+                continue
+            meta = room_meta.setdefault(r.room_id, {"section_ids": set(), "course_codes": set()})
+            if r.section_id:
+                meta["section_ids"].add(r.section_id)
+            if r.course_code:
+                meta["course_codes"].add(r.course_code)
+
+        board_rows = await db.execute(
+            scope_select(
+                select(BoardProfile, Room).outerjoin(Room, BoardProfile.room_id == Room.id),
+                BoardProfile,
+            ).where(
+                BoardProfile.room_id.in_(room_ids),
+                BoardProfile.status == "active",
+            )
+        )
+        boards = []
+        for bp, room in board_rows.all():
+            meta = room_meta.get(bp.room_id, {"section_ids": set(), "course_codes": set()})
+            boards.append(
+                {
+                    "board_id": bp.user_id,
+                    "device_name": bp.device_name,
+                    "room_id": bp.room_id,
+                    "room_number": room.room_number if room else None,
+                    "building": room.building if room else None,
+                    "floor": room.floor if room else None,
+                    "status": bp.status,
+                    "section_ids": sorted(meta["section_ids"]),
+                    "course_codes": sorted(meta["course_codes"]),
+                }
+            )
+
+        boards.sort(key=lambda b: ((b.get("building") or ""), (b.get("room_number") or ""), (b.get("device_name") or "")))
+        return {"boards": boards, "count": len(boards)}
+
+
+@router.post("/smartboards/notify")
+async def notify_faculty_smartboards(
+    request: Request,
+    ctx: AuthContext = Depends(authorize()),
+):
+    """Send a P1-P3 notification to faculty-assigned SmartBoards only. P0/emergency is forbidden."""
+    from pydantic import BaseModel, Field
+    from sqlalchemy import select
+
+    from app.core.database import get_session_factory
+    from app.schemas.board_notification_schema import BoardNotificationCreate
+    from app.services.board.board_notification_service import BoardNotificationService
+
+    class FacultyNotifyRequest(BaseModel):
+        title: str = Field(..., min_length=1, max_length=200)
+        body: str = Field(..., min_length=1, max_length=2000)
+        priority: str = Field(default="P3")
+        target_board_ids: list[str] = Field(..., min_length=1)
+        duration_seconds: int | None = Field(default=None, ge=5, le=300)
+
+    try:
+        payload = FacultyNotifyRequest.model_validate(await request.json())
+    except Exception as e:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(e)) from e
+
+    priority = (payload.priority or "").upper().strip()
+    if priority not in ALLOWED_FACULTY_NOTIFY_PRIORITIES:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Faculty can send only P1, P2, or P3 notifications.",
+        )
+
+    faculty_id = ctx.user_id
+    factory = get_session_factory()
+    async with factory() as db:
+        allowed = set(await _faculty_allowed_board_ids(db, faculty_id))
+
+    requested = [b for b in payload.target_board_ids if b]
+    disallowed = [b for b in requested if b not in allowed]
+    if disallowed:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="One or more target SmartBoards are not assigned to your classes.",
+        )
+
+    target_ids = list(dict.fromkeys(requested))
+    if not target_ids:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="No target SmartBoards selected.")
+
+    try:
+        from app.core.redis import redis_client
+
+        if redis_client:
+            rl_key = f"faculty_notify_rate:{faculty_id}"
+            count = await redis_client.incr(rl_key)
+            if count == 1:
+                await redis_client.expire(rl_key, 60)
+            if count > 10:
+                raise HTTPException(
+                    status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                    detail="Too many notifications. Please wait a minute before sending again.",
+                )
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.warning("Faculty notify rate-limit check failed: %s", e)
+
+    results = []
+    ws_delivered_count = 0
+    for bid in target_ids:
+        notif = BoardNotificationCreate(
+            smart_board_id=bid,
+            title=payload.title.strip(),
+            body=payload.body.strip(),
+            type=PRIORITY_TYPE[priority],
+            priority=priority,
+            display_mode=PRIORITY_DISPLAY_MODE[priority],
+            duration_seconds=payload.duration_seconds,
+            requires_acknowledgement=False,
+        )
+        result = await BoardNotificationService.send_notification(notif)
+        results.append(result)
+        if result.get("ws_delivered"):
+            ws_delivered_count += 1
+
+    logger.info(
+        "Faculty smartboard notify: faculty=%s priority=%s targets=%s sent=%s ws=%s",
+        faculty_id,
+        priority,
+        len(target_ids),
+        len(results),
+        ws_delivered_count,
+    )
+
+    return {
+        "success": True,
+        "targeted_count": len(target_ids),
+        "sent_count": len(results),
+        "ws_delivered_count": ws_delivered_count,
+        "rest_fallback_count": len(results) - ws_delivered_count,
+        "results": results,
+    }
+
+
 @router.get("/live_status/{session_id}", response_model=LiveStatusResponse)
 async def get_live_status(
     session_id: str,
