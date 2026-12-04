@@ -22,6 +22,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.outbox import Outbox
+from app.core.tenancy.repository import scope_select
 from app.models.domain_event import DomainEventRecord
 from app.models.fee import FeeAgreement
 from app.services.fee_service import FeeError, FeeService
@@ -35,6 +36,7 @@ async def apply_fee_structure(session: AsyncSession, event: DomainEventRecord) -
     student_id = payload.get("student_id")
     structure_code = payload.get("fee_structure_id")
     admission_id = payload.get("admission_id")
+    institution_id = payload.get("institution_id")
 
     if not student_id or not structure_code:
         logger.debug("admission %s has no fee structure to apply; skipping", admission_id)
@@ -51,17 +53,28 @@ async def apply_fee_structure(session: AsyncSession, event: DomainEventRecord) -
     previous_ctx = get_tenant_context()
     adm = None
     try:
+        if not institution_id:
+            logger.warning(
+                "admission.committed %s has no institution_id; skipping fee cascade",
+                admission_id,
+            )
+            return
+        # The event carries the tenant. Set it BEFORE any tenant-scoped read;
+        # no cross-tenant claim is needed to discover the admission.
+        set_tenant_context(
+            TenantContext(tenant_id=institution_id, user_id="system", role="admin")
+        )
         if admission_id:
             adm = (
-                await session.execute(select(Admission).where(Admission.id == admission_id))
-            ).scalar_one_or_none()
-            if adm is not None and adm.institution_id:
-                set_tenant_context(
-                    TenantContext(tenant_id=adm.institution_id, user_id="system", role="admin")
+                await session.execute(
+                    scope_select(
+                        select(Admission).where(Admission.id == admission_id), Admission
+                    )
                 )
+            ).scalar_one_or_none()
 
         # Idempotent: replayed event must not create a second agreement for the same admission/year.
-        existing_stmt = select(FeeAgreement.id).where(
+        existing_stmt = scope_select(select(FeeAgreement.id), FeeAgreement).where(
             FeeAgreement.student_id == student_id,
             FeeAgreement.status == "active",
         )

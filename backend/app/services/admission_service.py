@@ -1,4 +1,4 @@
-"""AdmissionService - the spine from enquiry to enrolment.
+﻿"""AdmissionService - the spine from enquiry to enrolment.
 
 Stage 0  create_enquiry   allocate an application number, open the flow
 Stage 1  agree_fee       agree the fee structure
@@ -455,9 +455,7 @@ class AdmissionService:
     async def get(session: AsyncSession, admission_id: str) -> dict[str, Any] | None:
         row = (
             await session.execute(
-                scope_select(
-                    select(Admission).where(Admission.id == admission_id), Admission
-                )
+                scope_select(select(Admission).where(Admission.id == admission_id), Admission)
             )
         ).scalar_one_or_none()
         if row is None:
@@ -487,11 +485,10 @@ class AdmissionService:
         out["photo_url"] = row.photo_url
         out["medical_notes"] = row.medical_notes
 
-        # Additional info (E4) — 1:1 extension
-        from sqlalchemy import select as _select
+        # Additional info (E4) â€” 1:1 extension
         addl = (
             await session.execute(
-                _select(StudentAdditionalInfo).where(StudentAdditionalInfo.admission_id == admission_id)
+                scope_select(select(StudentAdditionalInfo), StudentAdditionalInfo).where(StudentAdditionalInfo.admission_id == admission_id)
             )
         ).scalar_one_or_none()
         if addl is not None:
@@ -532,7 +529,7 @@ class AdmissionService:
 
         guardians = (
             await session.execute(
-                select(StudentGuardian).where(
+                scope_select(select(StudentGuardian), StudentGuardian).where(
                     StudentGuardian.admission_id == admission_id,
                     StudentGuardian.deleted_at.is_(None),
                 )
@@ -557,7 +554,7 @@ class AdmissionService:
 
         addresses = (
             await session.execute(
-                select(StudentAddress).where(
+                scope_select(select(StudentAddress), StudentAddress).where(
                     StudentAddress.admission_id == admission_id,
                     StudentAddress.deleted_at.is_(None),
                 )
@@ -579,7 +576,7 @@ class AdmissionService:
 
         contacts = (
             await session.execute(
-                select(AdmissionContact).where(AdmissionContact.admission_id == admission_id)
+                scope_select(select(AdmissionContact), AdmissionContact).where(AdmissionContact.admission_id == admission_id)
             )
         ).scalars().all()
         out["contacts"] = [
@@ -589,7 +586,7 @@ class AdmissionService:
 
         siblings = (
             await session.execute(
-                select(StudentSibling).where(
+                scope_select(select(StudentSibling), StudentSibling).where(
                     StudentSibling.admission_id == admission_id,
                     StudentSibling.deleted_at.is_(None),
                 ).order_by(StudentSibling.created_at.asc())
@@ -608,7 +605,7 @@ class AdmissionService:
 
         notes = (
             await session.execute(
-                select(StudentNote).where(
+                scope_select(select(StudentNote), StudentNote).where(
                     StudentNote.admission_id == admission_id,
                     StudentNote.deleted_at.is_(None),
                 ).order_by(StudentNote.created_at.asc())
@@ -626,7 +623,7 @@ class AdmissionService:
 
         med_note = (
             await session.execute(
-                select(StudentMedicalNote).where(
+                scope_select(select(StudentMedicalNote), StudentMedicalNote).where(
                     StudentMedicalNote.admission_id == admission_id,
                     StudentMedicalNote.deleted_at.is_(None),
                 )
@@ -636,7 +633,7 @@ class AdmissionService:
 
         med_obs = (
             await session.execute(
-                select(StudentMedicalObservation).where(
+                scope_select(select(StudentMedicalObservation), StudentMedicalObservation).where(
                     StudentMedicalObservation.admission_id == admission_id,
                     StudentMedicalObservation.deleted_at.is_(None),
                 ).order_by(StudentMedicalObservation.created_at.asc())
@@ -654,7 +651,7 @@ class AdmissionService:
 
         illness = (
             await session.execute(
-                select(StudentIllnessRecord).where(
+                scope_select(select(StudentIllnessRecord), StudentIllnessRecord).where(
                     StudentIllnessRecord.admission_id == admission_id,
                     StudentIllnessRecord.deleted_at.is_(None),
                 ).order_by(StudentIllnessRecord.created_at.asc())
@@ -676,7 +673,7 @@ class AdmissionService:
 
         office = (
             await session.execute(
-                select(StudentOfficeUse).where(
+                scope_select(select(StudentOfficeUse), StudentOfficeUse).where(
                     StudentOfficeUse.admission_id == admission_id,
                     StudentOfficeUse.deleted_at.is_(None),
                 )
@@ -685,7 +682,7 @@ class AdmissionService:
         if office is not None:
             flags = (
                 await session.execute(
-                    select(StudentOfficeFlag).where(
+                    scope_select(select(StudentOfficeFlag), StudentOfficeFlag).where(
                         StudentOfficeFlag.admission_id == admission_id,
                         StudentOfficeFlag.deleted_at.is_(None),
                     ).order_by(StudentOfficeFlag.created_at.asc())
@@ -724,7 +721,7 @@ class AdmissionService:
 
         docs = (
             await session.execute(
-                select(StudentDocument).where(
+                scope_select(select(StudentDocument), StudentDocument).where(
                     StudentDocument.admission_id == admission_id,
                     StudentDocument.deleted_at.is_(None),
                 ).order_by(StudentDocument.created_at.asc())
@@ -764,7 +761,7 @@ class AdmissionService:
 
         photos = (
             await session.execute(
-                select(StudentFamilyPhoto).where(
+                scope_select(select(StudentFamilyPhoto), StudentFamilyPhoto).where(
                     StudentFamilyPhoto.admission_id == admission_id,
                     StudentFamilyPhoto.deleted_at.is_(None),
                 ).order_by(StudentFamilyPhoto.created_at.desc())
@@ -1152,6 +1149,7 @@ class AdmissionService:
                 "programme_id": admission.programme_id,
                 "campus_id": admission.campus_id,
                 "fee_structure_id": admission.fee_structure_id,
+                "institution_id": admission.institution_id,
                 "guardian_phone": admission.guardian_phone,
                 "guardian_email": admission.guardian_email,
             },
@@ -1179,7 +1177,7 @@ class AdmissionService:
         # soft-delete existing, then re-insert (idempotent re-sync)
         existing = (
             await session.execute(
-                select(StudentGuardian).where(
+                scope_select(select(StudentGuardian), StudentGuardian).where(
                     StudentGuardian.admission_id == admission_id,
                     StudentGuardian.deleted_at.is_(None),
                 )
@@ -1216,7 +1214,7 @@ class AdmissionService:
             return
         existing = (
             await session.execute(
-                select(StudentAddress).where(
+                scope_select(select(StudentAddress), StudentAddress).where(
                     StudentAddress.admission_id == admission_id,
                     StudentAddress.deleted_at.is_(None),
                 )
@@ -1250,7 +1248,7 @@ class AdmissionService:
             return
         existing = (
             await session.execute(
-                select(AdmissionContact).where(AdmissionContact.admission_id == admission_id)
+                scope_select(select(AdmissionContact), AdmissionContact).where(AdmissionContact.admission_id == admission_id)
             )
         ).scalars().all()
         for row in existing:
@@ -1282,7 +1280,7 @@ class AdmissionService:
         if note_payload is not None:
             existing_note = (
                 await session.execute(
-                    select(StudentMedicalNote).where(
+                    scope_select(select(StudentMedicalNote), StudentMedicalNote).where(
                         StudentMedicalNote.admission_id == admission_id,
                         StudentMedicalNote.deleted_at.is_(None),
                     )
@@ -1305,7 +1303,7 @@ class AdmissionService:
         if obs_payload is not None:
             existing_obs = (
                 await session.execute(
-                    select(StudentMedicalObservation).where(
+                    scope_select(select(StudentMedicalObservation), StudentMedicalObservation).where(
                         StudentMedicalObservation.admission_id == admission_id,
                         StudentMedicalObservation.deleted_at.is_(None),
                     )
@@ -1332,7 +1330,7 @@ class AdmissionService:
         if illness_payload is not None:
             existing_ill = (
                 await session.execute(
-                    select(StudentIllnessRecord).where(
+                    scope_select(select(StudentIllnessRecord), StudentIllnessRecord).where(
                         StudentIllnessRecord.admission_id == admission_id,
                         StudentIllnessRecord.deleted_at.is_(None),
                     )
@@ -1378,7 +1376,7 @@ class AdmissionService:
         admission_id = admission.id
         existing = (
             await session.execute(
-                select(StudentOfficeUse).where(
+                scope_select(select(StudentOfficeUse), StudentOfficeUse).where(
                     StudentOfficeUse.admission_id == admission_id,
                     StudentOfficeUse.deleted_at.is_(None),
                 )
@@ -1410,7 +1408,7 @@ class AdmissionService:
         if flags_payload is not None:
             old_flags = (
                 await session.execute(
-                    select(StudentOfficeFlag).where(
+                    scope_select(select(StudentOfficeFlag), StudentOfficeFlag).where(
                         StudentOfficeFlag.admission_id == admission_id,
                         StudentOfficeFlag.deleted_at.is_(None),
                     )
@@ -1446,7 +1444,7 @@ class AdmissionService:
             return
         existing = (
             await session.execute(
-                select(StudentDocument).where(
+                scope_select(select(StudentDocument), StudentDocument).where(
                     StudentDocument.admission_id == admission_id,
                     StudentDocument.deleted_at.is_(None),
                 )
@@ -1492,7 +1490,7 @@ class AdmissionService:
             return
         existing = (
             await session.execute(
-                select(StudentFamilyPhoto).where(
+                scope_select(select(StudentFamilyPhoto), StudentFamilyPhoto).where(
                     StudentFamilyPhoto.admission_id == admission_id,
                     StudentFamilyPhoto.deleted_at.is_(None),
                 )
@@ -1526,7 +1524,7 @@ class AdmissionService:
             return
         existing = (
             await session.execute(
-                select(StudentSibling).where(
+                scope_select(select(StudentSibling), StudentSibling).where(
                     StudentSibling.admission_id == admission_id,
                     StudentSibling.deleted_at.is_(None),
                 )
@@ -1579,7 +1577,7 @@ class AdmissionService:
             return
         existing = (
             await session.execute(
-                select(StudentAdditionalInfo).where(StudentAdditionalInfo.admission_id == admission_id)
+                scope_select(select(StudentAdditionalInfo), StudentAdditionalInfo).where(StudentAdditionalInfo.admission_id == admission_id)
             )
         ).scalar_one_or_none()
         if existing is not None:
@@ -1633,3 +1631,4 @@ __all__ = [
     "AdmissionService",
     "AdmissionStateError",
 ]
+

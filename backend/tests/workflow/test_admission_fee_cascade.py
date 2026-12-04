@@ -319,10 +319,10 @@ async def test_the_student_account_is_tenant_scoped(session):
 
 @pytest.mark.asyncio
 async def test_subscriber_allows_same_student_new_year_agreement(session):
+    from app.models.academic_term import AcademicTerm
     from app.modules.admissions import subscribers as admission_subscribers
     from app.modules.fees import subscribers as fee_subscribers
     from app.services.fee_service import FeeService
-    from app.models.academic_term import AcademicTerm
 
     admission_subscribers.register()
     fee_subscribers.register()
@@ -344,6 +344,7 @@ async def test_subscriber_allows_same_student_new_year_agreement(session):
             "student_id": "26-001@test-school.edu",
             "student_name": "Asha Rao",
             "fee_structure_id": "2027-28-standard",
+            "institution_id": TENANT_ID,
         },
         dedupe_key="admission.committed:admission-next-year",
     )
