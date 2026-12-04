@@ -31,6 +31,7 @@ from slowapi.errors import RateLimitExceeded
 if sys.platform == "win32":
     asyncio.set_event_loop_policy(asyncio.WindowsSelectorEventLoopPolicy())
 
+from app.core.authorization import AuthContext, authorize
 from app.core.config import settings
 from app.core.database import close_db, init_db
 from app.core.firebase import initialize_firebase
@@ -675,8 +676,13 @@ async def health_check_db():
 
 
 @app.get("/api/v1/health/diag", tags=["Health"])
-async def health_diag():
-    """Diagnostic: test user lookup by firebase_uid and email."""
+async def health_diag(
+    ctx: AuthContext = Depends(authorize(platform_admin=True)),
+):
+    """Platform-only diagnostic. Exposes user rows and schema metadata."""
+    from app.modules.platform import service as platform_service
+
+    platform_service.require_super_admin(ctx)
     from sqlalchemy import text
 
     from app.core.database import get_session_factory
@@ -757,7 +763,6 @@ async def get_server_time():
 
 from pydantic import BaseModel
 
-from app.core.authorization import AuthContext, authorize
 from app.core.rbac.permissions import Permission
 
 

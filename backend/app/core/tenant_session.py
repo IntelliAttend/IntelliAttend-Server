@@ -78,7 +78,10 @@ def _is_platform() -> bool:
     ctx = get_tenant_context()
     if ctx is None:
         return False
-    return ctx.status == "platform" or ctx.role == "super_admin"
+    # Only an explicit platform context grants cross-tenant RLS exemption.
+    # A super_admin who also owns a home institution must stay inside that
+    # tenant unless a platform session was opened deliberately.
+    return ctx.status == "platform"
 
 
 def set_tenant_on_begin(session, transaction, connection) -> None:

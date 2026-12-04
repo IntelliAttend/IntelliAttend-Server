@@ -23,6 +23,7 @@ from sqlalchemy import select
 
 from app.core.database import get_session_factory
 from app.core.security import create_access_token, decode_token
+from app.core.tenancy.context import get_required_tenant
 from app.core.tenancy.repository import guard_fetch_or_none, scope_select
 from app.models.transport import (
     BusBoarding,
@@ -68,11 +69,13 @@ def _tap_event(
     *,
     direction: str,
     detected: datetime | None,
+    institution_id: str | None,
 ) -> BusTapEvent:
     """Geotagged tap-event row. lat/lng only when the phone supplied
     both — half a fix is worse than no fix on a map."""
     has_fix = req.lat is not None and req.lng is not None
     return BusTapEvent(
+        institution_id=institution_id,
         trip_id=trip_id,
         device_id=device_id,
         card_uid=req.card_uid,
@@ -104,6 +107,7 @@ class TransportService:
                 logger.info("Transport: auto-provisioning %s (dev flag)", device_uid)
                 device = BusDevice(
                     device_uid=device_uid,
+                    institution_id=get_required_tenant().tenant_id,
                     pairing_secret_hash=secret_hash,
                     label=f"auto-provisioned {device_uid}",
                 )
@@ -213,6 +217,7 @@ class TransportService:
 
             if existing is None:
                 row = BusBoarding(
+                    institution_id=device.institution_id,
                     trip_id=trip_id,
                     card_uid=req.card_uid,
                     direction="IN",
@@ -221,7 +226,7 @@ class TransportService:
                 )
                 session.add(row)
                 session.add(
-                    _tap_event(device.id, trip_id, req, direction="IN", detected=detected)
+                    _tap_event(device.id, trip_id, req, direction="IN", detected=detected, institution_id=device.institution_id)
                 )
                 await session.commit()
                 return TapResponse(
@@ -239,7 +244,7 @@ class TransportService:
                     req.device_generated_at_ms or existing.device_generated_at_ms
                 )
                 session.add(
-                    _tap_event(device.id, trip_id, req, direction="OUT", detected=detected)
+                    _tap_event(device.id, trip_id, req, direction="OUT", detected=detected, institution_id=device.institution_id)
                 )
                 await session.commit()
                 return TapResponse(
@@ -334,6 +339,7 @@ class TransportService:
         """Append-only position row; returns the trip it attached to."""
         async with get_session_factory()() as session:
             row = BusPosition(
+                institution_id=device.institution_id,
                 device_id=device.id,
                 trip_id=device.active_trip_id,
                 source="phone",
