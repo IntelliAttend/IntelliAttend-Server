@@ -6,9 +6,16 @@ from datetime import UTC, datetime
 from sqlalchemy import select
 
 from app.core.database import get_session_factory
+from app.core.tenancy.context import get_required_tenant
+from app.core.tenancy.repository import guard_fetch_or_none, scope_select
 from app.models.timetable_version import TimetableEntry, TimetableVersion
 
 logger = logging.getLogger(__name__)
+
+
+def _tenant_id() -> str:
+    """The campus behind the request; never a hardcoded tenant."""
+    return get_required_tenant().tenant_id
 
 
 class TimetableVersionService:
@@ -17,7 +24,7 @@ class TimetableVersionService:
         factory = get_session_factory()
         async with factory() as session:
             res = await session.execute(
-                select(TimetableVersion)
+                scope_select(select(TimetableVersion), TimetableVersion)
                 .where(TimetableVersion.section_id == section_id)
                 .order_by(TimetableVersion.version_no.desc())
             )
@@ -53,7 +60,7 @@ class TimetableVersionService:
         async with factory() as session:
             # next version number
             res = await session.execute(
-                select(TimetableVersion.version_no)
+                scope_select(select(TimetableVersion.version_no), TimetableVersion)
                 .where(TimetableVersion.section_id == section_id)
                 .order_by(TimetableVersion.version_no.desc())
                 .limit(1)
@@ -64,7 +71,7 @@ class TimetableVersionService:
             vid = f"ttv_{uuid.uuid4().hex[:12]}"
             ver = TimetableVersion(
                 id=vid,
-                institution_id="mrcet",
+                institution_id=_tenant_id(),
                 section_id=section_id,
                 term_id=term_id,
                 grid_id=grid_id,
@@ -77,7 +84,9 @@ class TimetableVersionService:
             session.add(ver)
             # clone entries if source provided
             if source_version_id:
-                src = await session.get(TimetableVersion, source_version_id)
+                src = guard_fetch_or_none(
+                    await session.get(TimetableVersion, source_version_id)
+                )
                 if src:
                     e_res = await session.execute(
                         select(TimetableEntry).where(TimetableEntry.version_id == source_version_id)
@@ -104,7 +113,7 @@ class TimetableVersionService:
     async def get_version(version_id: str) -> dict | None:
         factory = get_session_factory()
         async with factory() as session:
-            ver = await session.get(TimetableVersion, version_id)
+            ver = guard_fetch_or_none(await session.get(TimetableVersion, version_id))
             if not ver:
                 return None
             e_res = await session.execute(
@@ -159,7 +168,7 @@ class TimetableVersionService:
     ) -> None:
         factory = get_session_factory()
         async with factory() as session:
-            ver = await session.get(TimetableVersion, version_id)
+            ver = guard_fetch_or_none(await session.get(TimetableVersion, version_id))
             if not ver or ver.status != "draft":
                 raise ValueError("Version not editable (not draft)")
             # find existing entry for this day+period
@@ -210,7 +219,7 @@ class TimetableVersionService:
     async def validate(version_id: str) -> dict:
         factory = get_session_factory()
         async with factory() as session:
-            ver = await session.get(TimetableVersion, version_id)
+            ver = guard_fetch_or_none(await session.get(TimetableVersion, version_id))
             if not ver:
                 raise ValueError("Version not found")
             e_res = await session.execute(
@@ -238,7 +247,7 @@ class TimetableVersionService:
     async def publish(version_id: str, effective_from: str | None = None, published_by: str | None = None) -> None:
         factory = get_session_factory()
         async with factory() as session:
-            ver = await session.get(TimetableVersion, version_id)
+            ver = guard_fetch_or_none(await session.get(TimetableVersion, version_id))
             if not ver or ver.status != "draft":
                 raise ValueError("Only draft versions can be published")
             v = await TimetableVersionService.validate(version_id)
@@ -246,7 +255,7 @@ class TimetableVersionService:
                 raise ValueError(f"Cannot publish: {v['conflicts']}")
             # retire previous published for same section/term
             res = await session.execute(
-                select(TimetableVersion).where(
+                scope_select(select(TimetableVersion), TimetableVersion).where(
                     TimetableVersion.section_id == ver.section_id,
                     TimetableVersion.term_id == ver.term_id,
                     TimetableVersion.status == "published",
@@ -282,7 +291,7 @@ class TimetableVersionService:
     async def retire(version_id: str) -> None:
         factory = get_session_factory()
         async with factory() as session:
-            ver = await session.get(TimetableVersion, version_id)
+            ver = guard_fetch_or_none(await session.get(TimetableVersion, version_id))
             if not ver:
                 raise ValueError("Version not found")
             ver.status = "retired"

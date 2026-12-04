@@ -31,6 +31,7 @@ from slowapi.errors import RateLimitExceeded
 if sys.platform == "win32":
     asyncio.set_event_loop_policy(asyncio.WindowsSelectorEventLoopPolicy())
 
+from app.core.authorization import AuthContext, authorize
 from app.core.config import settings
 from app.core.database import close_db, init_db
 from app.core.firebase import initialize_firebase
@@ -295,6 +296,8 @@ async def http_exception_handler(request: Request, exc: HTTPException):
 # so the client knows to hide the surface; mismatch/suspension are 403.
 _TENANCY_STATUS = {
     "MODULE_NOT_ENABLED": 403,
+    "MODULE_READ_ONLY": 403,
+    "MODULE_DISABLED": 403,
     "TENANT_MISMATCH": 403,
     "TENANT_SUSPENDED": 403,
     "TENANT_CONTEXT_MISSING": 403,
@@ -597,6 +600,7 @@ from app.modules.admin_reports.router import router as admin_reports_router
 from app.modules.admissions.router import router as admissions_router
 from app.modules.allocation.router import router as v2_allocation_router
 from app.modules.artifacts.router import router as artifacts_router
+from app.modules.campuses.router import router as campuses_router
 from app.modules.dashboard.router import router as v2_dashboard_router
 from app.modules.departments.router import router as v2_departments_router
 from app.modules.discipline.router import router as discipline_router
@@ -677,8 +681,13 @@ async def health_check_db():
 
 
 @app.get("/api/v1/health/diag", tags=["Health"])
-async def health_diag():
-    """Diagnostic: test user lookup by firebase_uid and email."""
+async def health_diag(
+    ctx: AuthContext = Depends(authorize(platform_admin=True)),
+):
+    """Platform-only diagnostic. Exposes user rows and schema metadata."""
+    from app.modules.platform import service as platform_service
+
+    platform_service.require_super_admin(ctx)
     from sqlalchemy import text
 
     from app.core.database import get_session_factory
@@ -759,7 +768,6 @@ async def get_server_time():
 
 from pydantic import BaseModel
 
-from app.core.authorization import AuthContext, authorize
 from app.core.rbac.permissions import Permission
 
 
@@ -1098,9 +1106,15 @@ app.include_router(
 app.include_router(
     v2_admin_leaves_router, prefix="/api", tags=["V2 Admin: Leaves"], dependencies=_G_LEAVES
 )
-app.include_router(workflow_api.router, dependencies=_G_CORE)
 from app.core.tenancy.break_glass import gated_no_impersonation as _gated_no_impersonation  # noqa: E402
 
+# The generic workflow act route can mirror fee.refund and admission state
+# changes, so it must carry the same no-impersonation guard as the dedicated
+# fee/admission routers. Without it, a support session could mutate money via
+# the alternate path.
+app.include_router(
+    workflow_api.router, dependencies=[*_G_CORE, Depends(_gated_no_impersonation())]
+)
 app.include_router(
     admissions_router, dependencies=[*_G_ADMISSIONS, Depends(_gated_no_impersonation())]
 )
@@ -1130,6 +1144,9 @@ app.include_router(
 )
 app.include_router(
     v2_departments_router, prefix="/api", tags=["V2 Admin: Departments"], dependencies=_G_ADMIN
+)
+app.include_router(
+    campuses_router, dependencies=_G_ADMIN
 )
 app.include_router(
     v2_syllabus_router, prefix="/api", tags=["Syllabus & Curriculum"], dependencies=_G_SYLLABUS

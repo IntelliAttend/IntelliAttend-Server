@@ -51,6 +51,7 @@ class CreateInstitutionRequest(BaseModel):
 class SetModuleRequest(BaseModel):
     module_code: str
     enabled: bool
+    access_mode: str | None = None  # active | grace_read_only | disabled
     plan_code: str | None = None
     with_dependencies: bool = False
 
@@ -229,7 +230,7 @@ class TransferAssignmentRequest(BaseModel):
     reason: str
 
 
-class LinkOrgUnitResourceRequest(BaseModel):
+class LinkScopeNodeResourceRequest(BaseModel):
     resource_type: str
     resource_id: str
 
@@ -244,7 +245,7 @@ class SavePlanRequest(BaseModel):
     is_active: bool = True
 
 
-class ApplyOrgPresetRequest(BaseModel):
+class ApplyScopePresetRequest(BaseModel):
     preset: str
     root_admin_user_id: str
 
@@ -255,8 +256,8 @@ class SaveRoleBundleRequest(BaseModel):
     capabilities: list[str] = []
 
 
-class AssignOrgBundleRequest(BaseModel):
+class AssignScopeBundleRequest(BaseModel):
     user_id: str
-    org_unit_id: str
+    scope_node_id: str
     bundle_id: str
     inherit: bool = True

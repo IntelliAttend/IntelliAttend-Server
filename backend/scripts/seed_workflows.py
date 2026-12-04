@@ -91,11 +91,11 @@ DEFINITIONS: dict[str, tuple[str, str, str, str, str]] = {
 TRANSITIONS: dict[str, list[tuple[str, str, str, str, str | None, bool, int | None, bool]]] = {
     "admission.approval": [
         ("draft", "submit", "registered", "Submit enquiry", "admission:submit", False, None, False),
-        ("registered", "agree_fee", "fee_agreed", "Agree fee structure", "admission:fee", False, None, False),
-        ("fee_agreed", "approve", "approved", "Approve admission", "admission:approve", True, 48, False),
-        ("fee_agreed", "reject", "rejected", "Reject", "admission:approve", True, None, True),
+        ("registered", "agree_fee", "fee_selected", "Agree fee structure", "admission:fee", False, None, False),
+        ("fee_selected", "approve", "approved", "Approve admission", "admission:approve", True, 48, False),
+        ("fee_selected", "reject", "rejected", "Reject", "admission:approve", True, None, True),
         ("registered", "cancel", "cancelled", "Cancel", "admission:submit", True, None, False),
-        ("fee_agreed", "cancel", "cancelled", "Cancel", "admission:submit", True, None, False),
+        ("fee_selected", "cancel", "cancelled", "Cancel", "admission:submit", True, None, False),
         ("draft", "cancel", "cancelled", "Cancel", "admission:submit", True, None, False),
         ("approved", "enrol", "student", "Create student record", "admission:enrol", True, None, False),
     ],

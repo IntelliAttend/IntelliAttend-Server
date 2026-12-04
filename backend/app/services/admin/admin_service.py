@@ -233,13 +233,24 @@ class AdminService:
     @staticmethod
     async def delete_timetable_slot(slot_id: str) -> None:
         """Delete a timetable slot from PostgreSQL."""
-        from sqlalchemy import select
+        from sqlalchemy import func, select
 
         from app.core.database import get_session_factory
-        from app.models.enrollment import TimetableSlot
+        from app.models.enrollment import Enrollment, TimetableSlot
 
         factory = get_session_factory()
         async with factory() as session:
+            # ON DELETE CASCADE on enrollments.timetable_slot_id would wipe
+            # historical enrollment rows. Block deletion whenever ANY
+            # enrollment references this slot, not just active ones.
+            refs = await session.scalar(
+                select(func.count())
+                .select_from(Enrollment)
+                .where(Enrollment.timetable_slot_id == int(slot_id))
+            )
+            if refs:
+                raise ValueError("SLOT_HAS_ENROLLMENTS")
+
             stmt = scope_select(select(TimetableSlot), TimetableSlot).where(TimetableSlot.id == int(slot_id))
             result = await session.execute(stmt)
             slot = result.scalar_one_or_none()

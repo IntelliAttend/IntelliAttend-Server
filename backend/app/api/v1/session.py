@@ -14,22 +14,18 @@ from pydantic import BaseModel
 from app.core import time as time_mod
 from app.core.authorization import AuthContext, authorize
 from app.core.constants import SessionStatus
+from app.core.database import get_session_factory
 from app.core.limiter import limiter
-from app.core.timekernel.clock import server_time_payload
+from app.core.tenancy.context import get_tenant_context
+from app.core.timekernel.clock import context_clock, server_time_payload
+from app.core.timekernel.policy import session_time_policy
+from app.core.timekernel.sessions import SessionWindowResolver
 from app.services.runtime_state_store import runtime_state_store
 
 # New architecture engines
 from app.services.session_engine import session_engine
 
 logger = logging.getLogger(__name__)
-
-# Grace period (minutes) before a slot starts that the session is considered valid
-_SLOT_START_GRACE_MINUTES = 30
-# Grace period (minutes) after a slot ends that the session is still considered valid
-_SLOT_END_GRACE_MINUTES = 30
-# Minutes after a CLOSED session ended before it's considered stale
-_CLOSED_SESSION_STALE_MINUTES = 30
-
 
 def _parse_time_to_minutes(time_val) -> int:
     """Convert a time value (string 'HH:MM', datetime.time, or datetime) to minutes since midnight."""
@@ -70,91 +66,29 @@ def _now_date():
     return time_mod.today()
 
 
-async def _is_slot_current(slot_id, grace_minutes: int = _SLOT_END_GRACE_MINUTES) -> bool:
-    """Check if a timetable slot's time window is currently active.
+async def _is_slot_current(slot_id, grace_minutes: int | None = None) -> bool:
+    """Canonical live-window decision via :class:`SessionWindowResolver`.
 
-    Returns True if the current local time falls within:
-        [slot.start_time - START_GRACE, slot.end_time + grace_minutes]
-
-    Args:
-        slot_id: The timetable slot ID to check.
-        grace_minutes: Grace period after slot end (default=30 for freshness,
-            pass 0 for strict expiry/session-creation checks).
-
-    Uses PostgreSQL timetable_slots as the source of truth (not Firestore)
-    to avoid day_of_week mismatches between the two data stores.
-
-    Fails closed on errors: if we cannot prove the class is live, the session
-    must not be treated as current. The old fail-open path allowed a stale
-    session whenever the DB hiccuped.
+    There is no parallel time-window resolver here any more. The resolver
+    proves, fail-closed, that a tenant-scoped slot is inside a term, on a
+    teaching day, and inside its half-open window. ``grace_minutes`` only
+    widens the live submission window; it is never used to pick a period.
     """
     try:
-        from sqlalchemy import text
-
-        from app.core.database import get_session_factory
-        from app.core.tenancy.context import get_tenant_context
-
-        # `timetable_slots.id` comes from one shared sequence, so the id
-        # is unique across every campus. The campus filter is still added
-        # when a campus is on the stack - but it is not required, because
-        # this check runs on paths (websocket, session creation) that have
-        # no campus yet, and it fails open by design.
         ctx = get_tenant_context()
-        sql = "SELECT day_of_week, start_time, end_time FROM timetable_slots WHERE id = :id"
-        params: dict[str, Any] = {"id": int(slot_id)}
-        if ctx is not None and ctx.tenant_id:
-            sql += " AND institution_id = :campus"
-            params["campus"] = ctx.tenant_id
+        if ctx is None or not ctx.tenant_id:
+            logger.debug("No tenant context — denying slot %s as current", slot_id)
+            return False
 
+        policy = session_time_policy().for_submission(grace_minutes)
         factory = get_session_factory()
-        async with factory() as session:
-            result = await session.execute(text(sql), params)
-            row = result.fetchone()
-
-        if not row:
-            logger.debug("Slot %s not found in PG — treating as stale", slot_id)
-            return False
-
-        slot_day_int, start_time_raw, end_time_raw = row
-
-        # Validate day of week (PG stores 1=Monday..7=Sunday)
-        current_day = _now_day_of_week()
-        if slot_day_int is not None and int(slot_day_int) != current_day:
-            logger.debug("Slot %s day=%s but today=%s — stale", slot_id, slot_day_int, current_day)
-            return False
-
-        # Validate time window with grace periods
-        def _fmt_time(t) -> str:
-            if hasattr(t, "strftime"):
-                return t.strftime("%H:%M")  # type: ignore[no-any-return]
-            return str(t)[:5]
-
-        start_str = _fmt_time(start_time_raw) if start_time_raw else ""
-        end_str = _fmt_time(end_time_raw) if end_time_raw else ""
-        if not start_str or not end_str:
-            return True  # Can't validate — allow
-
-        start_minutes = _parse_time_to_minutes(start_str)
-        end_minutes = _parse_time_to_minutes(end_str)
-        current_minutes = _now_minutes()
-
-        window_start = start_minutes - _SLOT_START_GRACE_MINUTES
-        window_end = end_minutes + grace_minutes
-
-        is_current = window_start <= current_minutes <= window_end
-        if not is_current:
-            logger.info(
-                "Slot %s time window [%s-%s] does not include current time %d min "
-                "(window: %d-%d with grace)",
-                slot_id,
-                start_str,
-                end_str,
-                current_minutes,
-                window_start,
-                window_end,
-            )
-        return is_current
-
+        async with factory() as db:
+            decision = await SessionWindowResolver(
+                db, context_clock(), policy=policy
+            ).resolve_slot(ctx.tenant_id, slot_id)
+        if not decision.allowed:
+            logger.debug("Slot %s window denied: %s", slot_id, decision.reason)
+        return decision.allowed
     except Exception as e:
         logger.warning("Slot validation failed for %s: %s — denying", slot_id, e)
         return False  # Fail closed: no proof of a live class means no session
@@ -203,7 +137,7 @@ async def _validate_session_freshness(session, repo) -> object:
         if ended_at:
             ended_utc = ended_at if ended_at.tzinfo else ended_at.replace(tzinfo=UTC)
             minutes_since_end = (now - ended_utc).total_seconds() / 60
-            if minutes_since_end > _CLOSED_SESSION_STALE_MINUTES:
+            if minutes_since_end > session_time_policy().end_grace_minutes:
                 logger.info(
                     "CURRENT_STATE: stale CLOSED session %s (ended %.0f min ago)",
                     session.id,

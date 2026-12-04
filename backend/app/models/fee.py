@@ -28,7 +28,8 @@ The agreement is a snapshot on purpose. If a school changes a fee structure
 mid-term, the students already admitted keep the amounts they were shown.
 """
 
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
+from decimal import Decimal
 from typing import Any
 from uuid import uuid4
 
@@ -37,12 +38,14 @@ from sqlalchemy import (
     Boolean,
     Date,
     DateTime,
-    Float,
     ForeignKey,
+    ForeignKeyConstraint,
     Index,
     Integer,
+    Numeric,
     String,
     Text,
+    UniqueConstraint,
     text,
 )
 from sqlalchemy.dialects.postgresql import JSONB
@@ -134,10 +137,16 @@ class FeeStructure(Base):
     programme_id: Mapped[str | None] = mapped_column(
         String(20), ForeignKey("programs.id", ondelete="RESTRICT"), nullable=True, index=True
     )
-    campus_id: Mapped[str | None] = mapped_column(String(20), nullable=True, index=True)
+    campus_id: Mapped[str | None] = mapped_column(String(50), nullable=True, index=True)
     academic_year: Mapped[str | None] = mapped_column(
-        String(9), nullable=True, index=True, comment="e.g. 2026-27"
+        String(7), nullable=True, index=True, comment="e.g. 2026-27"
     )
+    # C4: a revision closes the old version and opens a new one. Agreements
+    # keep their snapshot, so historical amounts never change.
+    version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    effective_from: Mapped[date | None] = mapped_column(Date, nullable=True)
+    effective_to: Mapped[date | None] = mapped_column(Date, nullable=True)
+    superseded_by_id: Mapped[str | None] = mapped_column(String(40), nullable=True)
     is_active: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=True, server_default=text("true")
     )
@@ -149,6 +158,15 @@ class FeeStructure(Base):
         nullable=False,
         default=lambda: datetime.now(UTC),
         onupdate=lambda: datetime.now(UTC),
+    )
+
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["institution_id", "campus_id"],
+            ["campuses.institution_id", "campuses.id"],
+            name="fk_fee_structures_campus",
+            ondelete="RESTRICT",
+        ),
     )
 
 
@@ -167,7 +185,8 @@ class FeeStructureLine(Base):
     head_id: Mapped[str] = mapped_column(
         String(40), ForeignKey("fee_heads.id", ondelete="RESTRICT"), nullable=False, index=True
     )
-    amount: Mapped[float] = mapped_column(Float, nullable=False, default=0)
+    amount: Mapped[Decimal] = mapped_column(Numeric(14, 2), nullable=False, default=0)
+    currency_code: Mapped[str] = mapped_column(String(3), nullable=False, default="INR")
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=lambda: datetime.now(UTC)
     )
@@ -189,11 +208,12 @@ class FeeAgreement(Base):
     admission_id: Mapped[str | None] = mapped_column(
         String(40), nullable=True, index=True, comment="The admission that produced this agreement."
     )
-    academic_year: Mapped[str | None] = mapped_column(String(9), nullable=True, index=True)
+    academic_year: Mapped[str | None] = mapped_column(String(7), nullable=True, index=True)
     status: Mapped[str] = mapped_column(
         String(20), nullable=False, default="active", index=True, comment="active | superseded"
     )
-    agreed_total: Mapped[float] = mapped_column(Float, nullable=False, default=0)
+    agreed_total: Mapped[Decimal] = mapped_column(Numeric(14, 2), nullable=False, default=0)
+    currency_code: Mapped[str] = mapped_column(String(3), nullable=False, default="INR")
     agreed_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=lambda: datetime.now(UTC)
     )
@@ -224,7 +244,8 @@ class FeeAgreementLine(Base):
     head_id: Mapped[str] = mapped_column(
         String(40), ForeignKey("fee_heads.id", ondelete="RESTRICT"), nullable=False, index=True
     )
-    agreed_amount: Mapped[float] = mapped_column(Float, nullable=False, default=0)
+    agreed_amount: Mapped[Decimal] = mapped_column(Numeric(14, 2), nullable=False, default=0)
+    currency_code: Mapped[str] = mapped_column(String(3), nullable=False, default="INR")
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=lambda: datetime.now(UTC)
     )
@@ -253,7 +274,8 @@ class FeeReceipt(Base):
     number: Mapped[str] = mapped_column(
         String(40), nullable=False, index=True, comment="Receipt number from the document series."
     )
-    amount: Mapped[float] = mapped_column(Float, nullable=False)
+    amount: Mapped[Decimal] = mapped_column(Numeric(14, 2), nullable=False)
+    currency_code: Mapped[str] = mapped_column(String(3), nullable=False, default="INR")
     mode: Mapped[str] = mapped_column(
         String(20), nullable=False, default="cash", comment="cash | cheque | online | transfer"
     )
@@ -268,11 +290,24 @@ class FeeReceipt(Base):
     period_label: Mapped[str | None] = mapped_column(
         String(40), nullable=True, index=True, comment="e.g. '2026-27 Term 1'."
     )
+    # C1/C2/C6: a receipt belongs to one academic year and one campus.
+    academic_year: Mapped[str | None] = mapped_column(String(7), nullable=True, index=True)
+    campus_id: Mapped[str | None] = mapped_column(String(50), nullable=True, index=True)
     remarks: Mapped[str | None] = mapped_column(Text, nullable=True)
     cancelled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     cancelled_by: Mapped[str | None] = mapped_column(String(128), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=lambda: datetime.now(UTC)
+    )
+
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["institution_id", "campus_id"],
+            ["campuses.institution_id", "campuses.id"],
+            name="fk_fee_receipts_campus",
+            ondelete="RESTRICT",
+        ),
+        UniqueConstraint("institution_id", "number", name="uq_fee_receipts_institution_number"),
     )
 
 
@@ -297,13 +332,48 @@ class FeeAdjustment(Base):
         String(40), ForeignKey("fee_heads.id", ondelete="RESTRICT"), nullable=True, index=True
     )
     kind: Mapped[str] = mapped_column(String(20), nullable=False, default="credit")
-    amount: Mapped[float] = mapped_column(Float, nullable=False, default=0)
+    amount: Mapped[Decimal] = mapped_column(Numeric(14, 2), nullable=False, default=0)
+    currency_code: Mapped[str] = mapped_column(String(3), nullable=False, default="INR")
+    academic_year: Mapped[str | None] = mapped_column(String(7), nullable=True, index=True)
     reason: Mapped[str | None] = mapped_column(Text, nullable=True)
     approved_by: Mapped[str | None] = mapped_column(String(128), nullable=True)
     approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_by: Mapped[str | None] = mapped_column(String(128), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=lambda: datetime.now(UTC), index=True
+    )
+
+
+class FeeInstalment(Base):
+    """A dated instalment of an agreed fee.
+
+    recurrence on fee_heads drives how many instalments a head produces.
+    The amount is a timeline view of the agreement, not a second source of
+    truth - dues are still computed from agreement/receipt/adjustment.
+    """
+
+    __tablename__ = "fee_instalments"
+
+    id: Mapped[str] = mapped_column(String(40), primary_key=True, default=_uuid)
+    institution_id: Mapped[str | None] = mapped_column(
+        String(20), ForeignKey("institutions.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    agreement_id: Mapped[str] = mapped_column(
+        String(40), ForeignKey("fee_agreements.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    head_id: Mapped[str | None] = mapped_column(
+        String(40), ForeignKey("fee_heads.id", ondelete="RESTRICT"), nullable=True
+    )
+    sequence: Mapped[int] = mapped_column(Integer, nullable=False)
+    due_date: Mapped[date | None] = mapped_column(Date, nullable=True, index=True)
+    amount: Mapped[Decimal] = mapped_column(Numeric(14, 2), nullable=False, default=0)
+    currency_code: Mapped[str] = mapped_column(String(3), nullable=False, default="INR")
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=lambda: datetime.now(UTC)
+    )
+
+    __table_args__ = (
+        UniqueConstraint("agreement_id", "head_id", "sequence", name="uq_fee_instalments"),
     )
 
 
@@ -326,7 +396,8 @@ class FeeRefund(Base):
     head_id: Mapped[str | None] = mapped_column(
         String(40), ForeignKey("fee_heads.id", ondelete="RESTRICT"), nullable=True, index=True
     )
-    amount: Mapped[float] = mapped_column(Float, nullable=False)
+    amount: Mapped[Decimal] = mapped_column(Numeric(14, 2), nullable=False)
+    currency_code: Mapped[str] = mapped_column(String(3), nullable=False, default="INR")
     reason: Mapped[str | None] = mapped_column(Text, nullable=True)
     status: Mapped[str] = mapped_column(
         String(20), nullable=False, default="requested", index=True

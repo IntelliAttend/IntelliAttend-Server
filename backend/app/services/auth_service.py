@@ -82,6 +82,23 @@ class AuthService:
         if not user_data:
             return {"status": "registration_required", "auth_status": "not_found"}
 
+        # Lifecycle gate: an off-service campus cannot verify a session,
+        # even though its individual user account is active. Fail closed —
+        # a DB error is not permission to let them in.
+        if getattr(user_data, "institution_id", None):
+            from app.core.tenancy.errors import TenantSuspendedError
+            from app.core.tenancy.lifecycle_gate import assert_tenant_live
+
+            try:
+                await assert_tenant_live(user_data.institution_id)
+            except TenantSuspendedError as exc:
+                return {
+                    "status": "suspended",
+                    "auth_status": "suspended",
+                    "error_code": "TENANT_SUSPENDED",
+                    "message": str(exc),
+                }
+
         user_id = user_data.id
 
         auth_status = user_data.auth_status or ""
@@ -269,6 +286,27 @@ class AuthService:
                         section_id = sp.section_id
         finally:
             clear_tenant_context()
+
+        # Tenant lifecycle gate: a suspended / exiting / archived institution
+        # must not let its users in, even if their own account is active.
+        # No except-and-fall-through: a failed status lookup must not turn
+        # into a green light for an off-service campus.
+        if user_data.institution_id:
+            from app.core.tenancy.errors import TenantSuspendedError
+            from app.core.tenancy.lifecycle_gate import assert_tenant_live
+
+            try:
+                await assert_tenant_live(user_data.institution_id)
+            except TenantSuspendedError as exc:
+                return {
+                    "auth_status": "suspended",
+                    "name": user_data.name,
+                    "role": user_data.role,
+                    "section_id": section_id,
+                    "user_id": user_data.id,
+                    "error_code": "TENANT_SUSPENDED",
+                    "message": str(exc),
+                }
 
         return {
             "auth_status": user_data.auth_status or "",

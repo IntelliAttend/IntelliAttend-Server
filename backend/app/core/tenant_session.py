@@ -78,7 +78,10 @@ def _is_platform() -> bool:
     ctx = get_tenant_context()
     if ctx is None:
         return False
-    return ctx.status == "platform" or ctx.role == "super_admin"
+    # Only an explicit platform context grants cross-tenant RLS exemption.
+    # A super_admin who also owns a home institution must stay inside that
+    # tenant unless a platform session was opened deliberately.
+    return ctx.status == "platform"
 
 
 def set_tenant_on_begin(session, transaction, connection) -> None:
@@ -132,6 +135,29 @@ def set_tenant_on_begin(session, transaction, connection) -> None:
         raise
 
 
+def enforce_platform_audit(session) -> None:
+    """Block a platform-context commit without an audit row in the transaction.
+
+    Read-only platform queries are unaffected. Any pending insert/update/delete
+    requires a PlatformAuditEvent written by `record_audit()` in the same
+    transaction; a marker in `session.info` covers rows already flushed by
+    SQLAlchemy autoflush.
+    """
+    from app.core.tenancy.context import get_tenant_context
+    from app.models.platform_audit import PlatformAuditEvent
+
+    ctx = get_tenant_context()
+    if ctx is None or getattr(ctx, "status", "") != "platform":
+        return
+    mutated = bool(session.new or session.deleted or session.dirty)
+    if not mutated:
+        return
+    pending_audit = any(isinstance(obj, PlatformAuditEvent) for obj in session.new)
+    marked = bool(session.info.get("platform_audit_event_ids"))
+    if not pending_audit and not marked:
+        raise RuntimeError("PLATFORM_AUDIT_REQUIRED")
+
+
 def install_tenant_session_hooks() -> None:
     """Attach the hook to the async session class.
 
@@ -141,6 +167,7 @@ def install_tenant_session_hooks() -> None:
     if getattr(sync_class, "_ia_tenant_hook_installed", False):
         return
     event.listen(sync_class, "after_begin", set_tenant_on_begin)
+    event.listen(sync_class, "before_commit", enforce_platform_audit)
     sync_class._ia_tenant_hook_installed = True  # type: ignore[attr-defined]
     logger.info("tenant session hook installed")
 

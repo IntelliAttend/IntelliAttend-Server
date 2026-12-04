@@ -80,7 +80,7 @@ class BoardContextService:
                             Period.grid_id == pattern.grid_id,
                             PeriodGrid.institution_id == tenant_id,
                         )
-                        .order_by(Period.start_time)
+                        .order_by(Period.start_time, Period.id)
                     )
                 ).all()
             )
@@ -100,6 +100,9 @@ class BoardContextService:
                 view["remaining_seconds"] = max(0, (end - minutes) * 60)
             return view
 
+        # Strict half-open [start, end): at 10:00:00 the 09:00-10:00 period is
+        # already over and the 10:00-11:00 period is the only match. The query
+        # orders by (start_time, id), so ties resolve deterministically.
         current_period = next(
             (
                 p

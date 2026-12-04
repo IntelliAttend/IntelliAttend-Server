@@ -32,6 +32,7 @@ from sqlalchemy import (
     DateTime,
     Float,
     ForeignKey,
+    ForeignKeyConstraint,
     Index,
     Integer,
     String,
@@ -79,6 +80,20 @@ class Admission(Base):
 
     # ── applicant ────────────────────────────────────────────────────
     student_name: Mapped[str] = mapped_column(String(150), nullable=False, index=True)
+    first_name: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    middle_name: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    last_name: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    surname: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    full_name: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    house_name: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    # ── admission identity / placement ───────────────────────────────
+    admission_date: Mapped[date | None] = mapped_column(Date, nullable=True, index=True)
+    branch: Mapped[str | None] = mapped_column(String(80), nullable=True)  # education board, e.g. "CBSE"
+    category: Mapped[str | None] = mapped_column(String(20), nullable=True)  # DayScholar/Residential/Transport
+    study_session: Mapped[str | None] = mapped_column(String(10), nullable=True)  # e.g. "2026-27"
+    date_of_joining: Mapped[date | None] = mapped_column(Date, nullable=True)
+    student_mobile: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    student_email: Mapped[str | None] = mapped_column(String(255), nullable=True)
     dob: Mapped[date | None] = mapped_column(Date, nullable=True)
     gender: Mapped[str | None] = mapped_column(String(10), nullable=True)
     blood_group: Mapped[str | None] = mapped_column(String(10), nullable=True)
@@ -108,6 +123,11 @@ class Admission(Base):
     medication: Mapped[str | None] = mapped_column(Text, nullable=True)
     medical_notes: Mapped[str | None] = mapped_column(Text, nullable=True)
 
+    # ── contacts (performance / emergency) ───────────────────────────
+    performance_contact: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    emergency_contact: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    contact_emails: Mapped[str | None] = mapped_column(Text, nullable=True)
+
     # ── office use ───────────────────────────────────────────────────
     source: Mapped[str | None] = mapped_column(
         String(60), nullable=True, index=True, comment="How the enquiry arrived."
@@ -123,19 +143,25 @@ class Admission(Base):
     programme_id: Mapped[str | None] = mapped_column(
         String(20), ForeignKey("programs.id", ondelete="RESTRICT"), nullable=True, index=True
     )
-    campus_id: Mapped[str | None] = mapped_column(String(20), nullable=True, index=True)
+    campus_id: Mapped[str | None] = mapped_column(String(50), nullable=True, index=True)
     section_id: Mapped[str | None] = mapped_column(
         String(50), ForeignKey("sections.id", ondelete="RESTRICT"), nullable=True, index=True
     )
     roll_number: Mapped[str | None] = mapped_column(String(30), nullable=True, index=True)
     batch_year: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    # B1/B5: an enquiry already knows the academic year it belongs to and
+    # the intake cohort it will join. Both are real links, not bare values.
+    academic_year: Mapped[str | None] = mapped_column(String(7), nullable=True, index=True)
+    batch_id: Mapped[int | None] = mapped_column(
+        Integer, ForeignKey("admission_batches.id", ondelete="SET NULL"), nullable=True, index=True
+    )
     admission_type: Mapped[str | None] = mapped_column(String(30), nullable=True)
 
     # ── fee ──────────────────────────────────────────────────────────
     fee_structure_id: Mapped[str | None] = mapped_column(
         String(40), nullable=True, index=True, comment="Fee structure agreed at Stage 2."
     )
-    fee_agreed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    fee_selected_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
     # ── enrolment ────────────────────────────────────────────────────
     student_id: Mapped[str | None] = mapped_column(
@@ -164,4 +190,12 @@ class Admission(Base):
 
     __table_args__ = (
         Index("uq_admissions_application_no", "institution_id", "application_no", unique=True),
+        # A campus belongs to the same tenant as the admission. The pair is
+        # the FK target so no row can point at another institution's campus.
+        ForeignKeyConstraint(
+            ["institution_id", "campus_id"],
+            ["campuses.institution_id", "campuses.id"],
+            name="fk_admissions_campus",
+            ondelete="RESTRICT",
+        ),
     )

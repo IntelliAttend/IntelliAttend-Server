@@ -3,6 +3,7 @@ import logging
 from sqlalchemy import select
 
 from app.core.database import get_session_factory
+from app.core.tenancy.context import get_required_tenant
 from app.core.tenancy.repository import guard_fetch_or_none, scope_select
 from app.models.department import Department
 
@@ -37,9 +38,13 @@ class DepartmentService:
             if existing:
                 raise ValueError("DEPARTMENT_EXISTS")
 
+            tenant_id = get_required_tenant().tenant_id
+            requested_tenant = data.get("institution_id")
+            if requested_tenant and requested_tenant != tenant_id:
+                raise ValueError("TENANT_MISMATCH")
             dept = Department(
                 id=data["id"],
-                institution_id=data.get("institution_id", "mrcet"),
+                institution_id=tenant_id,
                 name=data["name"],
                 code=data["code"],
             )

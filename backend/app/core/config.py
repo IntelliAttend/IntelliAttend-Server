@@ -84,7 +84,7 @@ class Settings(BaseSettings):
 
     # Production must set this to true. Super-admin access is god-mode; a
     # second factor is required before the platform console is available.
-    PLATFORM_REQUIRE_MFA: bool = False
+    PLATFORM_REQUIRE_MFA: bool = True
 
     # Hostnames accepted for slug-based tenant resolution. Empty means the
     # configured TENANT_BASE_DOMAIN only. Registered institution_domains rows
@@ -105,6 +105,15 @@ class Settings(BaseSettings):
     QR_MAX_NETWORK_DELAY_SECONDS: int = 15
     QR_MAX_OFFLINE_DELAY_SECONDS: int = 3600
     PENDING_SCAN_TTL_HOURS: int = 24
+
+    # Client-supplied epochs: a device clock is metadata, never the authority.
+    # Reject epochs beyond either bound relative to server receipt.
+    TRANSPORT_EPOCH_FUTURE_SKEW_SECONDS: int = 300
+    TRANSPORT_EPOCH_MAX_AGE_SECONDS: int = 86400
+
+    # SmartBoard clock drift beyond this fails closed and demands a re-sync
+    # through POST /board/time.
+    BOARD_CLOCK_DRIFT_THRESHOLD_MS: int = 3000
 
     # Trust Engine
     TRUST_SCORE_ACCEPT: float = 70.0
@@ -133,6 +142,13 @@ class Settings(BaseSettings):
     # Timezone — used to convert user-selected dates to UTC for DB queries.
     # Must be a valid IANA timezone name (e.g. "Asia/Kolkata", "America/New_York").
     TIMEZONE: str = "Asia/Kolkata"
+
+    # TimeKernel session-time policy (minutes). One configurable policy replaces
+    # the old scattered 30 / 120 / 360 magic numbers. See core/timekernel/policy.py.
+    SESSION_START_GRACE_MINUTES: int = 30
+    SESSION_END_GRACE_MINUTES: int = 30
+    SESSION_CLOSED_GRACE_MINUTES: int = 120
+    SESSION_OFFLINE_SYNC_GRACE_MINUTES: int = 360
 
     # Administrative
     ADMIN_NOTIFICATION_EMAIL: str = ""

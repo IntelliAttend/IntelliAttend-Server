@@ -75,9 +75,14 @@ class TestAcademicTermModel:
         assert Section.__table__.c.term_id.nullable is True
         assert AttendanceSession.__table__.c.term_id.nullable is True
 
-    def test_current_term_is_unique_per_institution(self):
+    def test_current_term_is_derived_from_dates_not_a_flag(self):
+        # A3: the is_current flag was set once and never refreshed. The time
+        # kernel resolves the current term from starts_on/ends_on + source.
+        columns = [c.name for c in AcademicTerm.__table__.columns]
+        assert "is_current" not in columns
         names = [i.name for i in AcademicTerm.__table__.indexes]
-        assert "uq_academic_terms_current" in names
+        assert "uq_academic_terms_current" not in names
+        assert "ix_academic_terms_inst_dates" in names
 
     def test_source_is_a_closed_set(self):
         # The metadata naming convention wraps names as
