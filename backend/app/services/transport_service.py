@@ -25,6 +25,7 @@ from app.core.database import get_session_factory
 from app.core.security import create_access_token, decode_token
 from app.core.tenancy.context import get_required_tenant
 from app.core.tenancy.repository import guard_fetch_or_none, scope_select
+from app.core.time import ClientEpochOutOfBoundsError, validate_client_epoch
 from app.models.transport import (
     BusBoarding,
     BusDevice,
@@ -43,7 +44,6 @@ from app.schemas.transport_schema import (
 
 logger = logging.getLogger(__name__)
 
-EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 AUTO_PROVISION = os.getenv("TRANSPORT_AUTO_PROVISION", "false").lower() == "true"
 TOKEN_TTL_HOURS = 1
 BEARER_PREFIX = "Bearer "
@@ -53,14 +53,29 @@ def _epoch_to_utc(seconds: int | None) -> datetime | None:
 
     Timestamp discipline (AGENTS rule 3 + migrations 0040/0041): never
     invent wall-clock times; a 0 from the device is stored as NULL and
-    the server's received_at is the receipt truth.
+    the server's received_at is the receipt truth. Bounds are enforced by
+    :func:`app.core.time.validate_client_epoch` at the schema and service
+    boundaries, so this conversion no longer accepts an unbounded epoch.
     """
-    if not seconds or seconds <= 0:
-        return None
+    return validate_client_epoch(seconds)
+
+
+def _bounded_device_time(seconds: int | None) -> datetime | None:
+    """Apply the client-epoch bound at the service boundary too (defence in depth).
+
+    Pydantic validates normal requests; this also protects direct callers and
+    ``model_construct`` paths. The server's received_at stays authoritative.
+    """
     try:
-        return EPOCH + timedelta(seconds=seconds)
-    except OverflowError:
-        return None
+        return validate_client_epoch(seconds)
+    except ClientEpochOutOfBoundsError as exc:
+        raise HTTPException(
+            status_code=400,
+            detail={
+                "error_code": "CLIENT_EPOCH_OUT_OF_BOUNDS",
+                "message": str(exc),
+            },
+        ) from exc
 
 def _tap_event(
     device_id: int,
@@ -176,7 +191,7 @@ class TransportService:
         if device.status != "active":
             raise HTTPException(status_code=403, detail="Device disabled")
 
-        detected = _epoch_to_utc(req.detected_at_utc)
+        detected = _bounded_device_time(req.detected_at_utc)
         async with get_session_factory()() as session:
             trip_id = device.active_trip_id
             if trip_id:
@@ -348,7 +363,7 @@ class TransportService:
                 speed_kph=req.speed_kph,
                 hdop=req.hdop,
                 sats=req.sats,
-                recorded_at_utc=_epoch_to_utc(req.recorded_at_utc),
+                recorded_at_utc=_bounded_device_time(req.recorded_at_utc),
             )
             session.add(row)
             await session.commit()

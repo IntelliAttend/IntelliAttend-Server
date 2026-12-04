@@ -107,6 +107,15 @@ class Settings(BaseSettings):
     QR_MAX_OFFLINE_DELAY_SECONDS: int = 3600
     PENDING_SCAN_TTL_HOURS: int = 24
 
+    # Client-supplied epochs: a device clock is metadata, never the authority.
+    # Reject epochs beyond either bound relative to server receipt.
+    TRANSPORT_EPOCH_FUTURE_SKEW_SECONDS: int = 300
+    TRANSPORT_EPOCH_MAX_AGE_SECONDS: int = 86400
+
+    # SmartBoard clock drift beyond this fails closed and demands a re-sync
+    # through POST /board/time.
+    BOARD_CLOCK_DRIFT_THRESHOLD_MS: int = 3000
+
     # Trust Engine
     TRUST_SCORE_ACCEPT: float = 70.0
     TRUST_SCORE_FLAG: float = 40.0

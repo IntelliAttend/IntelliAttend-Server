@@ -25,6 +25,45 @@ from app.core.config import settings
 
 logger = logging.getLogger(__name__)
 
+EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
+
+
+class ClientEpochOutOfBoundsError(ValueError):
+    """A device-supplied epoch is too far from the server's receipt instant."""
+
+
+def validate_client_epoch(
+    seconds: int | None, *, now: datetime | None = None
+) -> datetime | None:
+    """Bound a client epoch and convert it to an aware UTC instant.
+
+    ``None``/0 means an unsynced device: there is no device instant to trust,
+    so the result is NULL and the server's received-at remains authoritative.
+    A bounded epoch is accepted only as *metadata* — decisions still use the
+    server instant. Values too far in the future or unrealistically stale are
+    rejected rather than silently stored.
+    """
+    if seconds is None or seconds == 0:
+        return None
+    if seconds < 0:
+        raise ClientEpochOutOfBoundsError("client epoch cannot be negative")
+    reference = now or datetime.now(UTC)
+    if reference.tzinfo is None:
+        reference = reference.replace(tzinfo=UTC)
+    delta = reference.timestamp() - seconds
+    if delta > settings.TRANSPORT_EPOCH_MAX_AGE_SECONDS:
+        raise ClientEpochOutOfBoundsError(
+            f"client epoch is older than {settings.TRANSPORT_EPOCH_MAX_AGE_SECONDS}s"
+        )
+    if -delta > settings.TRANSPORT_EPOCH_FUTURE_SKEW_SECONDS:
+        raise ClientEpochOutOfBoundsError(
+            f"client epoch is more than {settings.TRANSPORT_EPOCH_FUTURE_SKEW_SECONDS}s in the future"
+        )
+    try:
+        return EPOCH + timedelta(seconds=seconds)
+    except OverflowError as exc:  # pragma: no cover - schema bounds this already
+        raise ClientEpochOutOfBoundsError("client epoch is out of range") from exc
+
 
 def current_timezone() -> str:
     """IANA timezone for the current tenant, else the platform default."""
