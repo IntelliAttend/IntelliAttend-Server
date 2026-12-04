@@ -84,16 +84,18 @@ class Clock:
             instant = instant.replace(tzinfo=UTC)
         return instant.astimezone(self.zone)
 
-    def to_utc(self, local: datetime) -> datetime:
-        """Attach the tenant zone to a naive wall time and convert to UTC.
+    def to_utc(
+        self, local: datetime, *, fold: int = 0, strict: bool = False
+    ) -> datetime:
+        """Naive local wall time -> UTC in this tenant's zone, DST-safe.
 
-        Around a DST gap the attached offset is the one in effect *before*
-        the transition. This is deterministic and adequate for timetables;
-        for instants always use :meth:`now_utc` instead.
+        A spring-forward gap shifts to the first valid post-gap instant by
+        default, or raises when ``strict``. A fall-back overlap uses
+        ``fold=0`` (first occurrence) unless ``fold=1`` is requested.
+        Delegates to :func:`app.core.time.local_to_utc` — the only conversion
+        implementation. For instants use :meth:`now_utc` instead.
         """
-        if local.tzinfo is None:
-            local = local.replace(tzinfo=self.zone)
-        return local.astimezone(UTC)
+        return time_module.local_to_utc(local, self.zone, fold=fold, strict=strict)
 
 
 def clock_for_timezone(timezone_name: str | None = None) -> Clock:

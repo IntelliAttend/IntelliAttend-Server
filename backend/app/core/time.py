@@ -164,11 +164,45 @@ def day_of_week(dt: datetime | None = None) -> int:
     return dt.isoweekday()
 
 
+def local_to_utc(
+    local: datetime,
+    zone: ZoneInfo | str | None = None,
+    *,
+    fold: int = 0,
+    strict: bool = False,
+) -> datetime:
+    """Naive local wall time -> UTC, with deterministic DST handling.
+
+    * **Spring-forward gap** (e.g. 02:30 on 2026-03-08 in New York): the wall
+      time does not exist. A UTC round-trip detects it. By default the value
+      shifts forward to the first valid post-gap instant; ``strict=True``
+      raises ``ValueError`` instead of guessing.
+    * **Fall-back overlap** (e.g. 01:30 on 2026-11-01 in New York): ``fold=0``
+      (the default) is the first occurrence, ``fold=1`` the repeated one.
+    * An aware datetime is already an instant — its own offset is trusted.
+
+    Never use this for "now"; use :func:`utc_now` for instants.
+    """
+    if local.tzinfo is not None:
+        return local.astimezone(UTC)
+    if fold not in (0, 1):
+        raise ValueError("fold must be 0 or 1")
+    resolved = zone_for(zone) if isinstance(zone, str) else (zone or current_zone())
+    aware = local.replace(tzinfo=resolved, fold=fold)
+    utc = aware.astimezone(UTC)
+    round_trip = utc.astimezone(resolved).replace(tzinfo=None)
+    if round_trip != local.replace(tzinfo=None):
+        if strict:
+            raise ValueError(f"nonexistent local time {local.isoformat()} in {resolved}")
+        # fold=0 attaches the pre-gap offset, so this UTC instant lands at the
+        # first valid wall time after the gap. Deterministic for scheduling.
+        return utc
+    return utc
+
+
 def to_utc(dt: datetime) -> datetime:
     """Convert a tenant-local (or naive-as-tenant) datetime to UTC."""
-    if dt.tzinfo is None:
-        dt = dt.replace(tzinfo=current_zone())
-    return dt.astimezone(UTC)
+    return local_to_utc(dt)
 
 
 def utc_now() -> datetime:

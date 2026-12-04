@@ -22,7 +22,7 @@ logger = logging.getLogger(__name__)
 def _current_weekday_name() -> str:
     """The current weekday in the tenant's own timezone.
 
-    Cache-fill fallbacks used to hardcode a +05:30 offset, which silently
+    Cache-fill fallbacks used to hardcode a fixed India offset, which silently
     picked the wrong day for any other campus. Clock resolves the tenant
     zone (or the platform default when no request context is on the stack).
     """

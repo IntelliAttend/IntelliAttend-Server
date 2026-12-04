@@ -1,7 +1,6 @@
 import logging
 from datetime import UTC, date, datetime, timedelta
 from datetime import time as dt_time
-from zoneinfo import ZoneInfo
 
 from fastapi import HTTPException
 from sqlalchemy import func, select
@@ -12,7 +11,7 @@ from app.core.config import settings
 from app.core.constants import UserRole
 from app.core.database import get_session_factory
 from app.core.tenancy.repository import guard_fetch_or_none, scope_select
-from app.core.time import current_timezone
+from app.core.time import current_timezone, local_to_utc
 from app.models.attendance_session import AttendanceRecord, AttendanceSession
 from app.models.department import Course, Room, Section
 from app.models.enrollment import TimetableSlot
@@ -42,15 +41,15 @@ def _date_bounds(
     timezone_name: str | None = None,
 ) -> tuple[datetime | None, datetime | None]:
     """Tenant-local calendar day boundaries expressed as aware UTC instants."""
-    zone = ZoneInfo(timezone_name or current_timezone())
+    zone = timezone_name or current_timezone()
     start = None
     end = None
     if date_from:
         d0 = date.fromisoformat(date_from)
-        start = datetime.combine(d0, dt_time.min, tzinfo=zone).astimezone(UTC)
+        start = local_to_utc(datetime.combine(d0, dt_time.min), zone)
     if date_to:
         d1 = date.fromisoformat(date_to) + timedelta(days=1)
-        end = datetime.combine(d1, dt_time.min, tzinfo=zone).astimezone(UTC)
+        end = local_to_utc(datetime.combine(d1, dt_time.min), zone)
     return start, end
 
 

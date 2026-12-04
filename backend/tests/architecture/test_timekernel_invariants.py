@@ -1,8 +1,9 @@
-"""Item 2 architecture tests: half-open selection and one fail-closed clock gate.
+"""TimeKernel architecture invariants: half-open selection, one clock, DST safety.
 
 These pin the invariants that let back-to-back periods and exams share a
-boundary without double-matching, and prove that grace is only ever a property
-of a submission to a known session — never a way to guess the running period.
+boundary without double-matching, that grace is only ever a property of a
+submission to a known session, and that local-to-UTC conversion stays
+deterministic across DST transitions.
 """
 
 from __future__ import annotations
@@ -261,3 +262,59 @@ def test_slot_current_has_no_parallel_raw_sql_fail_open():
     assert "SessionWindowResolver" in src
     assert "SELECT day_of_week" not in src
     assert "Can't validate" not in src
+
+
+def test_no_hardcoded_ist_offset_in_operational_code():
+    offenders: list[str] = []
+    for path in (BACKEND / "app").rglob("*.py"):
+        for line_no, raw in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+            code = raw.split("#", 1)[0]  # documentation comments are allowed
+            if (
+                "+05:30" in code
+                or "timedelta(hours=5, minutes=30)" in code
+                or "timezone(timedelta(" in code
+            ):
+                offenders.append(f"{path.relative_to(BACKEND)}:{line_no}")
+    assert offenders == []
+
+
+def test_dst_spring_forward_gap_is_detected_and_deterministic():
+    from app.core.time import local_to_utc
+
+    naive = datetime(2026, 3, 8, 2, 30)  # noqa: DTZ001 - naive wall time on purpose
+    shifted = local_to_utc(naive, "America/New_York")
+    assert shifted == datetime(2026, 3, 8, 7, 30, tzinfo=UTC)
+    assert shifted.astimezone(ZoneInfo("America/New_York")).hour == 3
+    with pytest.raises(ValueError, match="nonexistent local time"):
+        local_to_utc(naive, "America/New_York", strict=True)
+
+    clock = Clock("America/New_York")
+    assert clock.to_utc(naive) == shifted
+    with pytest.raises(ValueError):
+        clock.to_utc(naive, strict=True)
+
+
+def test_dst_fall_back_overlap_respects_fold():
+    from app.core.time import local_to_utc
+
+    naive = datetime(2026, 11, 1, 1, 30)  # noqa: DTZ001 - naive wall time on purpose
+    first = local_to_utc(naive, "America/New_York", fold=0)
+    second = local_to_utc(naive, "America/New_York", fold=1)
+    assert first == datetime(2026, 11, 1, 5, 30, tzinfo=UTC)
+    assert second == datetime(2026, 11, 1, 6, 30, tzinfo=UTC)
+    assert first != second
+
+    clock = Clock("America/New_York")
+    assert clock.to_utc(naive) == first  # documented default
+    assert clock.to_utc(naive, fold=1) == second
+
+
+def test_clock_delegates_now_and_conversion_to_core_time(monkeypatch):
+    from app.core import time as time_module
+    from app.core.timekernel.clock import time_to_minutes
+
+    assert time_to_minutes is time_module.time_to_minutes
+    frozen = datetime(2026, 12, 4, 9, 0, tzinfo=UTC)
+    monkeypatch.setattr(time_module, "utc_now", lambda: frozen)
+    assert Clock("America/New_York").now_utc() == frozen
+    assert Clock("America/New_York").now_local().hour == 4  # 09:00 UTC -> 04:00 EST
