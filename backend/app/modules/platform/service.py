@@ -1789,7 +1789,12 @@ async def set_domain(
 ) -> dict[str, Any]:
     import re
 
-    if not re.fullmatch(r"[a-z0-9-]+(?:\.[a-z0-9-]+)+", domain.lower()):
+    # Validate label-by-label: a single regex with nested quantifiers over a
+    # user-supplied domain backtracks quadratically (CodeQL ReDoS alert).
+    labels = domain.lower().split(".")
+    if len(labels) < 2 or not all(
+        re.fullmatch(r"[a-z0-9-]+", label) for label in labels
+    ):
         raise HTTPException(status_code=400, detail="INVALID_DOMAIN")
     existing = (
         await session.execute(select(InstitutionDomain).where(InstitutionDomain.domain == domain.lower()))
