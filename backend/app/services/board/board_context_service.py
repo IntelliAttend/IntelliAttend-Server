@@ -122,11 +122,17 @@ class BoardContextService:
             )
 
         timetable_context = None
-        if getattr(profile, "section_id", None):
+        # Look up board profile for section_id
+        from app.models.board_profile import BoardProfile
+
+        bp = await self.session.scalar(
+            select(BoardProfile).where(BoardProfile.user_id == board_id, BoardProfile.institution_id == tenant_id)
+        )
+        if bp and getattr(bp, "section_id", None):
             from app.modules.timetable.day_schedule_resolver import DayScheduleResolver
 
             timetable_context = await DayScheduleResolver(self.session).resolve(
-                tenant_id, profile.section_id, day
+                tenant_id, bp.section_id, day
             )
 
         term = await TermResolver(self.session).current(tenant_id, day)

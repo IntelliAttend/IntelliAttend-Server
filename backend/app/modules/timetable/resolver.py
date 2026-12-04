@@ -158,7 +158,8 @@ class TimetableResolver:
                 e["override_reason"] = o.reason
 
         # ETag
-        import hashlib, json
+        import hashlib
+        import json
         etag_payload = json.dumps({"v": version.id if version else None, "d": on_date.isoformat(), "n": len(entries)}, sort_keys=True)
         etag = hashlib.sha256(etag_payload.encode()).hexdigest()[:16]
 
@@ -177,4 +178,5 @@ class TimetableResolver:
             "entries": entries,
             "teaching_window_start": effective.teaching_window_start,
             "teaching_window_end": effective.teaching_window_end,
+            "etag": etag,
         }
