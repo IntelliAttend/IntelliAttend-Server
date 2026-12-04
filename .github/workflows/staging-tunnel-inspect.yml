@@ -1,0 +1,46 @@
+name: Staging Tunnel Inspect (read-only)
+
+on:
+  workflow_dispatch:
+
+concurrency:
+  group: staging-tunnel-inspect
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  SSH_OPTS: -o ServerAliveInterval=15 -o ServerAliveCountMax=3 -o StrictHostKeyChecking=accept-new -i ~/.ssh/staging_key
+
+jobs:
+  inspect:
+    name: Inspect staging cloudflared tunnel
+    runs-on: [self-hosted, Linux, staging-runner]
+    environment: test
+    steps:
+      - name: Configure staging SSH
+        run: |
+          mkdir -p ~/.ssh
+          echo "${{ secrets.STAGING_SSH_KEY }}" > ~/.ssh/staging_key
+          chmod 600 ~/.ssh/staging_key
+          ssh-keyscan -H "${{ secrets.STAGING_HOST }}" >> ~/.ssh/known_hosts 2>/dev/null
+
+      - name: Inspect
+        run: |
+          ssh $SSH_OPTS "${{ secrets.STAGING_USER }}@${{ secrets.STAGING_HOST }}" bash -s <<'SH'
+            echo '=== cloudflared tunnels ==='
+            cloudflared tunnel list 2>&1
+            echo '=== /etc/cloudflared/config.yml ==='
+            cat /etc/cloudflared/config.yml 2>&1
+            echo '=== ~/.cloudflared/config.yml ==='
+            cat ~/.cloudflared/config.yml 2>&1
+            echo '=== staging containers ==='
+            docker ps --format '{{.Names}}\t{{.Ports}}' | grep -i staging
+            echo '=== local API routes ==='
+            docker exec $(docker ps -q -f name=api-staging) python -c "import json,urllib.request; d=json.load(urllib.request.urlopen('http://127.0.0.1:8000/openapi.json')); print([p for p in d['paths'] if 'faculty/pin' in p])" 2>&1
+          SH
+
+      - name: Cleanup
+        if: always()
+        run: rm -f ~/.ssh/staging_key
