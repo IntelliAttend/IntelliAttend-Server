@@ -27,6 +27,7 @@ from app.core.tenancy.errors import (
     UnknownPlanError,
     UnsatisfiedDependencyError,
 )
+from app.core.tenancy.expiry import is_expired
 
 
 class ModuleStatus(StrEnum):
@@ -289,7 +290,7 @@ def effective_modules(
         mode = row[3] if len(row) > 3 else ("active" if enabled else "disabled")
         if not enabled or mode == AccessMode.DISABLED.value:
             continue
-        if expires_at is not None and expires_at <= now:
+        if is_expired(expires_at, now=now):
             continue
         try:
             module = parse_module(code)
@@ -317,7 +318,7 @@ def effective_access_modes(rows: list[tuple], *, now: datetime) -> dict[str, str
         mode = row[3] if len(row) > 3 else ("active" if enabled else "disabled")
         if not enabled or mode == AccessMode.DISABLED.value:
             continue
-        if expires_at is not None and expires_at <= now:
+        if is_expired(expires_at, now=now):
             continue
         try:
             module = parse_module(code)
