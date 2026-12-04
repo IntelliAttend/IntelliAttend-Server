@@ -191,7 +191,7 @@ class BoardHydrationService:
 
     @staticmethod
     async def _get_profile(board_user_id: str, room_id: str) -> dict[str, Any]:
-        async with session_maker() as session:
+        async with session_maker()() as session:
             stmt = (
                 scope_select(select(User, BoardProfile, Room, Institution), User)
                 .outerjoin(BoardProfile, User.id == BoardProfile.user_id)
@@ -285,7 +285,7 @@ class BoardHydrationService:
         if slot_definitions:
             break_slots = [s for s in slot_definitions.get("slots", []) if s.get("is_break")]
 
-        async with session_maker() as session:
+        async with session_maker()() as session:
             stmt = (
                 scope_select(
                     select(
@@ -581,7 +581,7 @@ class BoardHydrationService:
         rosters: dict[str, list[dict[str, Any]]] = {}
         section_meta: dict[str, dict[str, Any]] = {}
 
-        async with session_maker() as session:
+        async with session_maker()() as session:
             # Auto-enroll: ensure every student in the section has enrollments
             # for all courses in the timetable. This handles students added to
             # a section after the initial enrollment import.
