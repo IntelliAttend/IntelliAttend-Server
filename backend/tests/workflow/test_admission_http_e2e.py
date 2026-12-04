@@ -13,6 +13,24 @@ TENANT_ID = "tenant_a"
 
 
 @pytest.fixture(autouse=True)
+async def _fresh_global_engine():
+    """Let the real app lifespan build a process engine for its own loop.
+
+    The module-level engine is normally reused, but pytest-asyncio gives each
+    test a fresh event loop. A pooled connection created in an earlier test
+    is bound to that closed loop, so disposing the pool here makes startup
+    open new connections in the TestClient's loop. No startup step is faked.
+    """
+    import app.core.database as db
+
+    if db._engine is not None:
+        db._engine.sync_engine.dispose()
+        db._engine = None
+    db._async_session_factory = None
+    yield
+
+
+@pytest.fixture(autouse=True)
 def _tenant_context():
     from app.core.tenancy.context import TenantContext, clear_tenant_context, set_tenant_context
     set_tenant_context(TenantContext(tenant_id=TENANT_ID, user_id="u-1", role="admin"))
@@ -92,17 +110,6 @@ def client(engine, session, monkeypatch):
 
     async def fake_backfill(*args, **kwargs):
         return None
-
-    # This test owns its own in-memory engine. The app lifespan would call
-    # init_db() on the process-wide engine, which other tests may have bound
-    # to a different event loop (pytest-asyncio uses function-scoped loops).
-    # Skipping that startup step keeps this test isolated without touching
-    # production code or weakening tenant/RLS checks elsewhere.
-    async def _no_init_db():
-        return None
-
-    monkeypatch.setattr("app.core.database.init_db", _no_init_db)
-    monkeypatch.setattr(app_module, "init_db", _no_init_db)
 
     monkeypatch.setattr("app.core.authorization._verify_firebase_token", fake_verify)
     monkeypatch.setattr("app.repositories.user_repository.UserRepository.get_user_by_firebase_uid", fake_get_user_by_firebase_uid)
