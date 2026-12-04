@@ -315,3 +315,41 @@ async def test_the_student_account_is_tenant_scoped(session):
     # is baked into the identity.
     assert student.id.endswith("@test-school.edu")
     assert "mrcet" not in student.id
+
+
+@pytest.mark.asyncio
+async def test_subscriber_allows_same_student_new_year_agreement(session):
+    from app.modules.admissions import subscribers as admission_subscribers
+    from app.modules.fees import subscribers as fee_subscribers
+    from app.services.fee_service import FeeService
+    from app.models.academic_term import AcademicTerm
+
+    admission_subscribers.register()
+    fee_subscribers.register()
+    await _seed(session)
+    session.add(AcademicTerm(id="term-2027-28", institution_id=TENANT_ID, code="2027-28-I", name="2027-28 I-Sem", academic_year="2027-28", semester="I-Sem", term_scheme="semester", term_no=1, source="confirmed"))
+    await FeeService.create_structure(code="2027-28-standard", name="Standard 2027-28", lines=[{"head_code": "term1", "amount": 35000.0}], academic_year="2027-28", session=session)
+    await session.commit()
+
+    await _admit_and_enrol(session, "Asha Rao", "26-001")
+    # simulate next-year admission committed event for same student id context
+    from app.core.outbox import Outbox
+    await Outbox.publish_and_dispatch(
+        session,
+        event_type="admission.committed",
+        aggregate_type="admission",
+        aggregate_id="admission-next-year",
+        payload={
+            "admission_id": "admission-next-year",
+            "student_id": "26-001@test-school.edu",
+            "student_name": "Asha Rao",
+            "fee_structure_id": "2027-28-standard",
+        },
+        dedupe_key="admission.committed:admission-next-year",
+    )
+    # publish_and_dispatch(limit=1) may drain an older pending event first; drain remaining.
+    await Outbox._dispatch_in(session, limit=20)
+    ledger_26 = await FeeService.ledger(session, "26-001@test-school.edu", academic_year="2026-27")
+    ledger_27 = await FeeService.ledger(session, "26-001@test-school.edu", academic_year="2027-28")
+    assert ledger_26["totals"]["agreed"] == 30000.0
+    assert ledger_27["totals"]["agreed"] == 35000.0

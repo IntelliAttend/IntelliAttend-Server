@@ -302,6 +302,7 @@ class FeeReceipt(Base):
             name="fk_fee_receipts_campus",
             ondelete="RESTRICT",
         ),
+        UniqueConstraint("institution_id", "number", name="uq_fee_receipts_institution_number"),
     )
 
 

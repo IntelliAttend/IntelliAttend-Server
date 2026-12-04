@@ -1,7 +1,14 @@
 from app.models.academic_term import AcademicTerm
+from app.models.additional_info import StudentAdditionalInfo
 from app.models.admission import Admission
 from app.models.admission_batch import AdmissionBatch
 from app.models.admission_info import AdmissionContact, StudentAddress, StudentGuardian
+from app.models.document import StudentDocument
+from app.models.family_photo import StudentFamilyPhoto
+from app.models.medical_record import StudentIllnessRecord, StudentMedicalNote, StudentMedicalObservation
+from app.models.office_use import StudentOfficeFlag, StudentOfficeUse
+from app.models.sibling import StudentSibling
+from app.models.student_note import StudentNote
 from app.models.attendance_session import (
     AttendanceRecord,
     AttendanceSession,
@@ -172,7 +179,17 @@ __all__ = [
     "Admission",
     "AdmissionContact",
     "StudentAddress",
+    "StudentAdditionalInfo",
+    "StudentDocument",
+    "StudentFamilyPhoto",
     "StudentGuardian",
+    "StudentIllnessRecord",
+    "StudentNote",
+    "StudentOfficeFlag",
+    "StudentOfficeUse",
+    "StudentSibling",
+    "StudentMedicalNote",
+    "StudentMedicalObservation",
     "ChecklistInstance",
     "ChecklistItem",
     "ChecklistTemplate",

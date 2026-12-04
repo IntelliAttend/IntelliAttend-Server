@@ -596,8 +596,8 @@ from app.modules.admin_reports.holidays_router import router as holidays_router
 from app.modules.admin_reports.router import router as admin_reports_router
 from app.modules.admissions.router import router as admissions_router
 from app.modules.allocation.router import router as v2_allocation_router
-from app.modules.dashboard.router import router as v2_dashboard_router
 from app.modules.campuses.router import router as campuses_router
+from app.modules.dashboard.router import router as v2_dashboard_router
 from app.modules.departments.router import router as v2_departments_router
 from app.modules.discipline.router import router as discipline_router
 from app.modules.enrollments.router import router as v2_enrollments_router
@@ -1085,9 +1085,15 @@ app.include_router(
 app.include_router(
     v2_admin_leaves_router, prefix="/api", tags=["V2 Admin: Leaves"], dependencies=_G_LEAVES
 )
-app.include_router(workflow_api.router, dependencies=_G_CORE)
 from app.core.tenancy.break_glass import gated_no_impersonation as _gated_no_impersonation  # noqa: E402
 
+# The generic workflow act route can mirror fee.refund and admission state
+# changes, so it must carry the same no-impersonation guard as the dedicated
+# fee/admission routers. Without it, a support session could mutate money via
+# the alternate path.
+app.include_router(
+    workflow_api.router, dependencies=[*_G_CORE, Depends(_gated_no_impersonation())]
+)
 app.include_router(
     admissions_router, dependencies=[*_G_ADMISSIONS, Depends(_gated_no_impersonation())]
 )

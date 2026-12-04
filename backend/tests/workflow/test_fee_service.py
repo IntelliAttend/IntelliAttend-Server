@@ -342,8 +342,9 @@ async def test_due_students_lists_only_those_who_owe(session):
         student_id="26-001@tenant_a", amount=50000.0, mode="cash", session=session
     )
     owing = await FeeService.due_students(session)
-    assert [o["student_id"] for o in owing] == ["26-002@tenant_a"]
-    assert owing[0]["due"] == 50000.0
+    items = owing["items"] if isinstance(owing, dict) else owing
+    assert [o["student_id"] for o in items] == ["26-002@tenant_a"]
+    assert items[0]["due"] == 50000.0
 
 
 @pytest.mark.asyncio
@@ -393,7 +394,7 @@ async def test_a_refund_opens_the_workflow_and_cannot_be_paid_before_approval(se
     assert refund["workflow_instance_id"]
 
     with pytest.raises(FeeStateError):
-        await FeeService.mark_refund_paid(refund["id"], session=session)
+        await FeeService.mark_refund_paid(refund["id"], actor_capabilities=["refund:pay"], session=session)
 
 
 @pytest.mark.asyncio
@@ -447,7 +448,7 @@ async def test_a_refund_moves_through_the_workflow_to_paid(session):
         actor_capabilities=["refund:approve"],
         session=session,
     )
-    paid = await FeeService.mark_refund_paid(refund["id"], actor_id="u-2", session=session)
+    paid = await FeeService.mark_refund_paid(refund["id"], actor_id="u-2", actor_capabilities=["refund:pay"], session=session)
     assert paid["status"] == "paid"
 
 
@@ -456,4 +457,266 @@ async def test_a_non_positive_receipt_is_refused(session):
     with pytest.raises(FeeError):
         await FeeService.collect(
             student_id="26-001@tenant_a", amount=0, mode="cash", session=session
+        )
+
+
+@pytest.mark.asyncio
+async def test_refund_cannot_exceed_receipt_balance(session):
+    from app.models.workflow import WorkflowDefinition, WorkflowTransition
+    session.add(WorkflowDefinition(id="fee.refund", module_code="fees", entity="fee_refund", name="Fee refund approval", initial_state="requested", version=1, is_active=True))
+    session.add(WorkflowTransition(workflow_code="fee.refund", from_state="requested", action="approve", to_state="approved", required_capability="refund:approve", order=0))
+    await session.commit()
+    await _catalogue(session)
+    await FeeService.apply_structure(student_id="26-001@tenant_a", structure_code="2026-27-standard", academic_year="2026-27", session=session)
+    receipt = await FeeService.collect(student_id="26-001@tenant_a", amount=1000.0, mode="cash", session=session)
+    await FeeService.request_refund(student_id="26-001@tenant_a", amount=700.0, receipt_id=receipt["id"], session=session)
+    with pytest.raises(FeeStateError):
+        await FeeService.request_refund(student_id="26-001@tenant_a", amount=400.0, receipt_id=receipt["id"], session=session)
+
+
+@pytest.mark.asyncio
+async def test_cancelled_receipt_is_excluded_from_ledger(session):
+    await _catalogue(session)
+    await FeeService.apply_structure(student_id="26-001@tenant_a", structure_code="2026-27-standard", academic_year="2026-27", session=session)
+    receipt = await FeeService.collect(student_id="26-001@tenant_a", amount=5000.0, mode="cash", session=session)
+    await FeeService.cancel_receipt(receipt["id"], actor_id="u-1", reason="mistake", session=session)
+    ledger = await FeeService.ledger(session, "26-001@tenant_a", academic_year="2026-27")
+    assert ledger["totals"]["paid"] == 0.0
+    assert ledger["totals"]["due"] == 50000.0
+
+
+@pytest.mark.asyncio
+async def test_duplicate_refund_request_is_idempotent(session):
+    from app.models.workflow import WorkflowDefinition, WorkflowTransition
+    session.add(WorkflowDefinition(id="fee.refund", module_code="fees", entity="fee_refund", name="Fee refund approval", initial_state="requested", version=1, is_active=True))
+    session.add(WorkflowTransition(workflow_code="fee.refund", from_state="requested", action="approve", to_state="approved", required_capability="refund:approve", order=0))
+    await session.commit()
+    await _catalogue(session)
+    await FeeService.apply_structure(student_id="26-001@tenant_a", structure_code="2026-27-standard", academic_year="2026-27", session=session)
+    receipt = await FeeService.collect(student_id="26-001@tenant_a", amount=1000.0, mode="cash", session=session)
+    r1 = await FeeService.request_refund(student_id="26-001@tenant_a", amount=500.0, receipt_id=receipt["id"], session=session)
+    r2 = await FeeService.request_refund(student_id="26-001@tenant_a", amount=500.0, receipt_id=receipt["id"], session=session)
+    assert r1["id"] == r2["id"]
+    assert r2.get("idempotent") is True
+
+
+@pytest.mark.asyncio
+async def test_adjustment_reject_marks_status(session):
+    await _catalogue(session)
+    await FeeService.apply_structure(student_id="26-001@tenant_a", structure_code="2026-27-standard", academic_year="2026-27", session=session)
+    adj = await FeeService.adjust(student_id="26-001@tenant_a", amount=1000.0, kind="credit", reason="waiver", session=session)
+    out = await FeeService.reject_adjustment(adj["id"], actor_id="u-1", reason="Not eligible", session=session)
+    assert out["status"] == "rejected"
+    items = await FeeService.list_adjustments(session, student_id="26-001@tenant_a")
+    assert any(i["id"] == adj["id"] and i["status"] == "rejected" for i in items)
+
+
+@pytest.mark.asyncio
+async def test_duplicate_no_receipt_refund_is_idempotent(session):
+    from app.models.workflow import WorkflowDefinition, WorkflowTransition
+    session.add(WorkflowDefinition(id="fee.refund", module_code="fees", entity="fee_refund", name="Fee refund approval", initial_state="requested", version=1, is_active=True))
+    session.add(WorkflowTransition(workflow_code="fee.refund", from_state="requested", action="approve", to_state="approved", required_capability="refund:approve", order=0))
+    await session.commit()
+    await _catalogue(session)
+    await FeeService.apply_structure(student_id="26-001@tenant_a", structure_code="2026-27-standard", academic_year="2026-27", session=session)
+    r1 = await FeeService.request_refund(student_id="26-001@tenant_a", amount=500.0, reason="dup", session=session)
+    r2 = await FeeService.request_refund(student_id="26-001@tenant_a", amount=500.0, reason="dup", session=session)
+    assert r1["id"] == r2["id"]
+    assert r2.get("idempotent") is True
+
+@pytest.mark.asyncio
+async def test_receipt_cancel_reactivate_emit_audit(session):
+    from sqlalchemy import select
+
+    from app.models.tenant_audit import TenantAuditEvent
+
+    await _catalogue(session)
+    await FeeService.apply_structure(student_id="26-001@tenant_a", structure_code="2026-27-standard", session=session)
+    rec = await FeeService.collect(student_id="26-001@tenant_a", amount=1000.0, mode="cash", session=session)
+    await FeeService.cancel_receipt(rec["id"], actor_id="u-1", reason="mistake", session=session)
+    await FeeService.reactivate_receipt(rec["id"], actor_id="u-1", session=session)
+
+    rows = list((await session.execute(select(TenantAuditEvent).where(TenantAuditEvent.target_id == rec["id"]).order_by(TenantAuditEvent.created_at))).scalars().all())
+    actions = [r.action for r in rows]
+    assert "fee.receipt.cancelled" in actions
+    assert "fee.receipt.reactivated" in actions
+    cancel = next(r for r in rows if r.action == "fee.receipt.cancelled")
+    assert cancel.actor_id == "u-1"
+    assert cancel.detail["reason"] == "mistake"
+    assert cancel.detail["receipt_number"] == rec["number"]
+
+
+@pytest.mark.asyncio
+async def test_adjustment_approve_reject_emit_audit(session):
+    from sqlalchemy import select
+
+    from app.models.tenant_audit import TenantAuditEvent
+
+    adj = await FeeService.adjust(student_id="26-001@tenant_a", amount=500.0, kind="credit", reason="waiver", created_by="u-1", session=session)
+    await FeeService.approve_adjustment(adj["id"], actor_id="u-2", session=session)
+    rows = list((await session.execute(select(TenantAuditEvent).where(TenantAuditEvent.target_id == adj["id"]))).scalars().all())
+    assert any(r.action == "fee.adjustment.approved" and r.actor_id == "u-2" for r in rows)
+
+    adj2 = await FeeService.adjust(student_id="26-001@tenant_a", amount=200.0, kind="credit", reason="other", created_by="u-1", session=session)
+    await FeeService.reject_adjustment(adj2["id"], actor_id="u-3", reason="nope", session=session)
+    rows2 = list((await session.execute(select(TenantAuditEvent).where(TenantAuditEvent.target_id == adj2["id"]))).scalars().all())
+    rej = next(r for r in rows2 if r.action == "fee.adjustment.rejected")
+    assert rej.actor_id == "u-3"
+    assert rej.detail["reason"] == "nope"
+
+
+@pytest.mark.asyncio
+async def test_refund_paid_emits_audit(session):
+    from sqlalchemy import select
+
+    from app.core.workflow import WorkflowEngine
+    from app.models.tenant_audit import TenantAuditEvent
+    from app.models.workflow import WorkflowDefinition, WorkflowTransition
+
+    session.add(WorkflowDefinition(id="fee.refund", module_code="fees", entity="fee_refund", name="Fee refund approval", initial_state="requested", version=1, is_active=True))
+    session.add_all([
+        WorkflowTransition(workflow_code="fee.refund", from_state="requested", action="approve", to_state="approved", label="Approve refund", required_capability="refund:approve", order=0),
+        WorkflowTransition(workflow_code="fee.refund", from_state="approved", action="pay", to_state="paid", label="Mark paid", required_capability="refund:pay", is_terminal=True, order=1),
+    ])
+    await session.commit()
+
+    refund = await FeeService.request_refund(student_id="26-001@tenant_a", amount=500.0, session=session)
+    await WorkflowEngine.act(instance_id=refund["workflow_instance_id"], action="approve", actor_id="u-2", actor_capabilities=["refund:approve"], session=session)
+    await FeeService.mark_refund_paid(refund["id"], actor_id="u-pay", actor_capabilities=["refund:pay"], session=session)
+
+    rows = list((await session.execute(select(TenantAuditEvent).where(TenantAuditEvent.target_id == refund["id"]))).scalars().all())
+    paid = next(r for r in rows if r.action == "fee.refund.paid")
+    assert paid.actor_id == "u-pay"
+    assert paid.detail["amount"] == 500.0
+
+async def _seed_refund_workflow(session: AsyncSession) -> None:
+    from app.core.workflow import WorkflowDefinition, WorkflowTransition
+
+    session.add(
+        WorkflowDefinition(
+            id="fee.refund",
+            module_code="fees",
+            entity="fee_refund",
+            name="Fee refund approval",
+            initial_state="requested",
+            version=1,
+            is_active=True,
+        )
+    )
+    session.add_all(
+        [
+            WorkflowTransition(
+                workflow_code="fee.refund",
+                from_state="requested",
+                action="approve",
+                to_state="approved",
+                label="Approve refund",
+                required_capability="refund:approve",
+                order=0,
+            ),
+            WorkflowTransition(
+                workflow_code="fee.refund",
+                from_state="approved",
+                action="pay",
+                to_state="paid",
+                label="Mark paid",
+                required_capability="refund:pay",
+                is_terminal=True,
+                order=1,
+            ),
+        ]
+    )
+    await session.commit()
+
+
+@pytest.mark.asyncio
+async def test_cancelled_receipt_cannot_be_refunded(session):
+    from app.services.fee_service import FeeStateError
+
+    await _catalogue(session)
+    await FeeService.apply_structure(
+        student_id="26-001@tenant_a",
+        structure_code="2026-27-standard",
+        academic_year="2026-27",
+        session=session,
+    )
+    receipt = await FeeService.collect(
+        student_id="26-001@tenant_a", amount=1000.0, mode="cash", session=session
+    )
+    await FeeService.cancel_receipt(
+        receipt["id"], actor_id="u-1", reason="void", session=session
+    )
+
+    with pytest.raises(FeeStateError):
+        await FeeService.request_refund(
+            student_id="26-001@tenant_a",
+            amount=500.0,
+            receipt_id=receipt["id"],
+            session=session,
+        )
+
+
+@pytest.mark.asyncio
+async def test_refund_request_is_idempotent_after_paid(session):
+    from app.core.workflow import WorkflowEngine
+
+    await _seed_refund_workflow(session)
+    receipt = await FeeService.collect(
+        student_id="26-001@tenant_a", amount=1000.0, mode="cash", session=session
+    )
+    first = await FeeService.request_refund(
+        student_id="26-001@tenant_a",
+        amount=500.0,
+        receipt_id=receipt["id"],
+        session=session,
+    )
+    await WorkflowEngine.act(
+        instance_id=first["workflow_instance_id"],
+        action="approve",
+        actor_id="u-2",
+        actor_capabilities=["refund:approve"],
+        session=session,
+    )
+    await FeeService.mark_refund_paid(
+        first["id"],
+        actor_id="u-pay",
+        actor_capabilities=["refund:pay"],
+        session=session,
+    )
+
+    replay = await FeeService.request_refund(
+        student_id="26-001@tenant_a",
+        amount=500.0,
+        receipt_id=receipt["id"],
+        session=session,
+    )
+    assert replay["idempotent"] is True
+    assert replay["id"] == first["id"]
+
+
+@pytest.mark.asyncio
+async def test_mark_refund_paid_requires_real_capability(session):
+    from app.core.workflow import CapabilityDeniedError, WorkflowEngine
+
+    await _seed_refund_workflow(session)
+    receipt = await FeeService.collect(
+        student_id="26-001@tenant_a", amount=1000.0, mode="cash", session=session
+    )
+    refund = await FeeService.request_refund(
+        student_id="26-001@tenant_a",
+        amount=500.0,
+        receipt_id=receipt["id"],
+        session=session,
+    )
+    await WorkflowEngine.act(
+        instance_id=refund["workflow_instance_id"],
+        action="approve",
+        actor_id="u-2",
+        actor_capabilities=["refund:approve"],
+        session=session,
+    )
+
+    with pytest.raises(CapabilityDeniedError):
+        await FeeService.mark_refund_paid(
+            refund["id"], actor_id="u-x", actor_capabilities=[], session=session
         )

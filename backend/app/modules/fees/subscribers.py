@@ -22,7 +22,6 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.outbox import Outbox
-from app.core.tenancy.repository import scope_select
 from app.models.domain_event import DomainEventRecord
 from app.models.fee import FeeAgreement
 from app.services.fee_service import FeeError, FeeService
@@ -38,46 +37,71 @@ async def apply_fee_structure(session: AsyncSession, event: DomainEventRecord) -
     admission_id = payload.get("admission_id")
 
     if not student_id or not structure_code:
-        logger.debug(
-            "admission %s has no fee structure to apply; skipping", admission_id
-        )
+        logger.debug("admission %s has no fee structure to apply; skipping", admission_id)
         return
 
-    # Idempotent: a replayed event must not create a second agreement.
-    existing = (
-        await session.execute(
-            scope_select(select(FeeAgreement.id), FeeAgreement).where(
-                FeeAgreement.student_id == student_id,
-                FeeAgreement.status == "active",
-            )
-        )
-    ).scalars().first()
-    if existing is not None:
-        logger.info(
-            "student %s already has fee agreement %s; nothing to do",
-            student_id,
-            existing,
-        )
-        return
-
-    try:
-        result = await FeeService.apply_structure(
-            student_id=student_id,
-            structure_code=structure_code,
-            admission_id=admission_id,
-            session=session,
-        )
-    except FeeError as exc:
-        # A duplicate or missing structure must not undo the admission.
-        logger.warning("fee agreement not created for %s: %s", student_id, exc)
-        return
-
-    logger.info(
-        "fee structure %s applied to student %s (agreed %s)",
-        structure_code,
-        student_id,
-        result["agreed_total"],
+    from app.core.tenancy.context import (
+        TenantContext,
+        clear_tenant_context,
+        get_tenant_context,
+        set_tenant_context,
     )
+    from app.models.admission import Admission
+
+    previous_ctx = get_tenant_context()
+    adm = None
+    try:
+        if admission_id:
+            adm = (
+                await session.execute(select(Admission).where(Admission.id == admission_id))
+            ).scalar_one_or_none()
+            if adm is not None and adm.institution_id:
+                set_tenant_context(
+                    TenantContext(tenant_id=adm.institution_id, user_id="system", role="admin")
+                )
+
+        # Idempotent: replayed event must not create a second agreement for the same admission/year.
+        existing_stmt = select(FeeAgreement.id).where(
+            FeeAgreement.student_id == student_id,
+            FeeAgreement.status == "active",
+        )
+        if admission_id:
+            existing_stmt = existing_stmt.where(FeeAgreement.admission_id == admission_id)
+        existing = (await session.execute(existing_stmt)).scalars().first()
+        if existing is not None:
+            logger.info(
+                "student %s already has fee agreement %s for admission %s; nothing to do",
+                student_id,
+                existing,
+                admission_id,
+            )
+            return
+
+        academic_year = getattr(adm, "academic_year", None) if adm is not None else None
+        try:
+            result = await FeeService.apply_structure(
+                student_id=student_id,
+                structure_code=structure_code,
+                admission_id=admission_id,
+                academic_year=academic_year,
+                session=session,
+            )
+        except FeeError as exc:
+            # Duplicate/missing structure must not undo the admission.
+            logger.warning("fee agreement not created for %s: %s", student_id, exc)
+            return
+
+        logger.info(
+            "fee structure %s applied to student %s (agreed %s)",
+            structure_code,
+            student_id,
+            result["agreed_total"],
+        )
+    finally:
+        if previous_ctx is None:
+            clear_tenant_context()
+        else:
+            set_tenant_context(previous_ctx)
 
 
 def register() -> None:

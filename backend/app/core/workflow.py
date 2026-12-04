@@ -355,6 +355,23 @@ class WorkflowEngine:
             )
 
         await session.flush()
+
+        # Keep fee refund mirror consistent when paid through generic workflow API.
+        if instance.workflow_code == "fee.refund" and instance.entity_type == "fee_refund":
+            from app.models.fee import FeeRefund
+
+            refund = (
+                await session.execute(
+                    scope_select(select(FeeRefund).where(FeeRefund.id == instance.entity_id), FeeRefund)
+                )
+            ).scalar_one_or_none()
+            if refund is not None:
+                refund.status = transition.to_state
+                if transition.to_state == "paid":
+                    refund.paid_at = stamp
+                    refund.paid_by = actor_id
+                await session.flush()
+
         logger.info(
             "workflow transition applied: code=%s instance=%s %s->%s actor=%s",
             instance.workflow_code,

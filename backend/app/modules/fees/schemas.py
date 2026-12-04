@@ -57,7 +57,7 @@ class FeeCollectRequest(BaseModel):
     period_label: str | None = Field(None, max_length=40)
     academic_year: str | None = Field(None, max_length=7, description="YYYY-YY")
     campus_id: str | None = Field(None, max_length=50)
-    remarks: str | None = None
+    remarks: str | None = Field(None, max_length=1000)
 
 
 class FeeAdjustRequest(BaseModel):
@@ -84,3 +84,11 @@ class FeeRefundRequest(BaseModel):
     receipt_id: str | None = Field(None, max_length=40)
     head_id: str | None = Field(None, max_length=40)
     agreement_id: str | None = Field(None, max_length=40)
+
+
+class FeeReceiptCancelRequest(BaseModel):
+    reason: str | None = Field(None, max_length=500)
+
+
+class FeeRefundPayRequest(BaseModel):
+    note: str | None = Field(None, max_length=500)
