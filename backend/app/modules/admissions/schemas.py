@@ -412,6 +412,7 @@ class AdmissionCreate(BaseModel):
     academic_year: str | None = Field(None, max_length=7, description="YYYY-YY")
     batch_id: int | None = Field(None, description="admission_batches.id")
     admission_type: str | None = Field(None, max_length=30)
+    attachment_ids: list[str] = Field(default_factory=list)
 
 
 class AdmissionAct(BaseModel):

@@ -97,7 +97,6 @@ class Settings(BaseSettings):
 
     # Faculty PIN
     FACULTY_PIN_LENGTH: int = 6
-    FACULTY_PIN_TTL_HOURS: int = 72
 
     # Attendance & QR (Handshake Engine)
     QR_SECRET_KEY: str = ""
@@ -168,6 +167,12 @@ class Settings(BaseSettings):
     SMTP_USER: str | None = None
     SMTP_PASSWORD: str | None = None
     SMTP_PORT: int = 587
+
+    # Object storage — provider selected by STORAGE_ADAPTER, never by code
+    STORAGE_ADAPTER: str = "r2"  # r2 | local
+    STORAGE_LOCAL_PATH: str = ""
+    ARTIFACT_TENANT_MAX_BYTES: int = 50 * 1024 * 1024 * 1024  # 50 GB per tenant
+    ARTIFACT_USER_MAX_BYTES: int = 5 * 1024 * 1024 * 1024  # 5 GB per user
 
     # R2 Cloud Object Storage
     R2_ACCOUNT_ID: str = ""
@@ -301,6 +306,36 @@ class Settings(BaseSettings):
         return v
 
     @model_validator(mode="after")
+    def validate_r2_configuration(self) -> "Settings":
+        """R2 credentials are all-or-nothing.
+
+        A half-configured R2 (account id set, keys empty) still builds a boto3
+        client, so the service looks configured and every upload fails at
+        request time. Leaving all three empty is valid: local and staging
+        degrade on purpose.
+        """
+        account, key, secret = (
+            self.R2_ACCOUNT_ID,
+            self.R2_ACCESS_KEY_ID,
+            self.R2_SECRET_ACCESS_KEY,
+        )
+        present = [bool(value and value.strip()) for value in (account, key, secret)]
+        if any(present) and not all(present):
+            raise ValueError(
+                "R2_ACCOUNT_ID, R2_ACCESS_KEY_ID and R2_SECRET_ACCESS_KEY must "
+                "all be set together. Leave all three empty to disable R2."
+            )
+        if self.STORAGE_ADAPTER.strip().lower() not in {"r2", "local"}:
+            raise ValueError("STORAGE_ADAPTER must be 'r2' or 'local'.")
+        if self.ARTIFACT_TENANT_MAX_BYTES <= 0 or self.ARTIFACT_USER_MAX_BYTES <= 0:
+            raise ValueError("Artifact byte limits must be positive.")
+        if self.ARTIFACT_USER_MAX_BYTES > self.ARTIFACT_TENANT_MAX_BYTES:
+            raise ValueError("A user limit cannot exceed the tenant limit.")
+        if not self.R2_BUCKET_NAME.strip():
+            raise ValueError("R2_BUCKET_NAME must not be empty.")
+        return self
+
+    @model_validator(mode="after")
     def reject_unsafe_production_settings(self) -> "Settings":
         """A production deployment must not be configured like a laptop.
 
@@ -327,6 +362,19 @@ class Settings(BaseSettings):
             raise ValueError(
                 "CORS_ORIGINS must not contain '*' in production. "
                 "List the origins that actually need the API."
+            )
+
+        if self.STORAGE_ADAPTER.strip().lower() == "r2" and not all(
+            value.strip()
+            for value in (
+                self.R2_ACCOUNT_ID,
+                self.R2_ACCESS_KEY_ID,
+                self.R2_SECRET_ACCESS_KEY,
+            )
+        ):
+            raise ValueError(
+                "R2 credentials must be set in production. Resources and "
+                "board media uploads cannot work without object storage."
             )
 
         return self

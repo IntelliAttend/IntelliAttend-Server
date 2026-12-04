@@ -52,21 +52,21 @@
 
 ```
 intelliattend-assets/
-├── {institution_id}/
-│   ├── faculty_vaults/
-│   │   ├── {faculty_id}/
-│   │   │   ├── {uuid}.pdf
-│   │   │   └── {uuid}.pptx
-│   │   └── ...
-│   └── shared_college_assets/
-│       ├── {uuid}.pdf
-│       └── {uuid}.pptx
+└── {institution_id}/
+    ├── promo/{uuid}.{ext}
+    ├── media/{uuid}.{ext}
+    └── resources/{subject_code}/
+        ├── faculty_private/{faculty_id}/{uuid}.{ext}
+        └── college_shared/{uuid}.{ext}
 ```
 
-- Files are renamed to UUID on upload — original file name is preserved only in metadata
+- Keys are built by `app/services/storage/r2_client.py::_build_storage_path`.
+  This section is authoritative only while it matches that function.
+- Files are renamed to UUID on upload — the original file name is kept in the DB ledger
 - No original file paths or user-controlled names appear in the bucket
-- `faculty_vaults/` = "My Resources" (private to one faculty)
-- `shared_college_assets/` = "College Resources" (shared across institution)
+- `faculty_private` = "My Resources"; `college_shared` = "College Resources";
+  `promo` = institution poster; `media` = tenant-scoped SmartBoard media.
+- An unknown scope no longer falls into `faculty_private` with a `None` segment.
 
 ---
 
@@ -296,7 +296,7 @@ CREATE INDEX ix_resources_scope ON resources(scope, institution_id);
 | `institution_id` | FK → institutions | Scopes resources to one school |
 | `faculty_id` | FK → users | Uploader / owner |
 | `file_name` | Original file name | Displayed in "My Resources" UI |
-| `storage_path` | R2 key path | `{inst}/faculty_vaults/{fac}/{uuid}.pdf` |
+| `storage_path` | R2 key path | `{inst}/resources/{subject}/faculty_private/{fac}/{uuid}.pdf` |
 | `file_size` | Bytes | Original file size |
 | `mime_type` | e.g. `application/pdf` | Used for Content-Type on download |
 | `sha256_hash` | 64-char hex | Dedup key (unique per institution) |
@@ -377,7 +377,6 @@ All new files created for this pipeline:
 | `backend/app/services/storage/resource_cache_service.py` | ~80 | Redis cache for today's resources |
 | `backend/app/services/resource_service.py` | ~200 | Upload orchestration + CRUD |
 | `backend/app/services/cron/__init__.py` | 0 | Package marker |
-| `backend/app/services/cron/resource_hydration.py` | ~100 | 8:30 AM hydration loop |
 | `backend/app/modules/resources/__init__.py` | 0 | Package marker |
 | `backend/app/modules/resources/schemas.py` | ~55 | Pydantic request/response models |
 | `backend/app/modules/resources/service.py` | ~50 | Module wrapper |
@@ -391,8 +390,8 @@ All new files created for this pipeline:
 | `backend/app/models/__init__.py` | Added `Resource` import + `__all__` entry |
 | `backend/app/core/config.py` | Added `R2_*` and `CLAMAV_*` settings |
 | `backend/.env.example` | Added env var stubs |
-| `backend/.env` | Added real R2 credentials |
-| `backend/main.py` | Imported resource router, started hydration loop in lifespan |
+| `backend/.env` | Local env stubs only — never commit real R2 credentials |
+| `backend/main.py` | Imported resource router |
 | `backend/app/services/system/broadcast_helper.py` | Added `build_resource_ready_payload()` |
 
 ---
@@ -406,7 +405,21 @@ All new files created for this pipeline:
 | Storage class | Standard |
 | CORS | Allowed origins `*`, methods `GET`/`HEAD`, max-age 3600s |
 | Pre-signed URL TTL | 60 minutes (3600 seconds) |
-| Upload limit | 50 MB before multipart (boto3 TransferConfig) |
+| Upload limit | Resources: ClamAV + dedup, no multipart (`put_object`); promo: 10 MB; board media: 50 MB |
+
+### Operator surface
+
+Platform super-admins can inspect R2 through the existing platform console API:
+
+| Endpoint | Purpose |
+|---|---|
+| `GET /api/v1/platform/storage/r2/status` | Configured/healthy status, bucket, sanitised error code |
+| `GET /api/v1/platform/storage/r2/objects` | Prefix-filtered, paginated object inventory |
+| `GET /api/v1/platform/storage/r2/presigned` | Short-lived (60–3600s) read URL for one key |
+
+All three require `authorize()` plus `require_super_admin()`. No credentials or
+endpoint/account IDs are returned to the browser. The AdminPanel page is at
+`/dashboard/infrastructure/platform/storage`.
 
 ### Wrangler CLI (for future bucket management)
 

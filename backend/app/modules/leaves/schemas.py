@@ -11,6 +11,7 @@ class LeaveApplyRequest(BaseModel):
     to_date: date
     reason: str = Field(..., min_length=3, max_length=2000)
     substitute_faculty_id: str | None = None
+    attachment_ids: list[str] = Field(default_factory=list)
 
     @field_validator("leave_type")
     @classmethod
@@ -37,6 +38,14 @@ class LeaveCancelRequest(BaseModel):
     comment: str | None = None
 
 
+class LeaveAttachmentOut(BaseModel):
+    artifact_id: str
+    file_name: str
+    mime: str
+    size_bytes: int
+    security_status: str
+
+
 class LeaveOut(BaseModel):
     id: str
     faculty_id: str
@@ -52,3 +61,4 @@ class LeaveOut(BaseModel):
     reviewer_name: str | None = None
     review_comment: str | None = None
     created_at: str | None = None
+    attachments: list[LeaveAttachmentOut] = Field(default_factory=list)

@@ -84,6 +84,7 @@ class FeeRefundRequest(BaseModel):
     receipt_id: str | None = Field(None, max_length=40)
     head_id: str | None = Field(None, max_length=40)
     agreement_id: str | None = Field(None, max_length=40)
+    attachment_ids: list[str] = Field(default_factory=list)
 
 
 class FeeReceiptCancelRequest(BaseModel):

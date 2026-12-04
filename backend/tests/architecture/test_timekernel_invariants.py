@@ -20,6 +20,7 @@ from app.core.timekernel.policy import SessionPolicy, session_time_policy
 from app.core.timekernel.sessions import SessionWindowResolver, SlotRef
 from app.models.academic_term import AcademicTerm
 from app.models.base import Base
+from app.models.board_profile import BoardProfile
 from app.models.calendar_declaration import CalendarDeclaration
 from app.models.enrollment import TimetableSlot
 from app.models.exam_session import ExamSession
@@ -39,6 +40,7 @@ async def kernel_db():
         Institution.__table__,
         AcademicTerm.__table__,
         CalendarDeclaration.__table__,
+        BoardProfile.__table__,
         PeriodGrid.__table__,
         Period.__table__,
         TimePattern.__table__,

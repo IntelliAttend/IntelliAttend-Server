@@ -318,6 +318,23 @@ async def request_refund(
                     requested_by=ctx.user_id,
                     actor_capabilities=ctx.permissions,
                 )
+                # school-dev: refunds may carry artifact attachments. Bind
+                # them inside the idempotent transaction before committing.
+                from app.services.storage.artifact_binding import bind_attachments
+                from app.services.storage.artifact_service import ArtifactServiceError
+
+                try:
+                    await bind_attachments(
+                        entity_type="fee_refund",
+                        entity_id=result["id"],
+                        artifact_ids=getattr(body, "attachment_ids", []),
+                        actor_id=ctx.user_id,
+                    )
+                except ArtifactServiceError as exc:
+                    raise HTTPException(
+                        status_code=exc.status_code,
+                        detail={"error_code": exc.code, "message": exc.message},
+                    ) from exc
                 await complete_idempotency(
                     session, record, status_code=200, response_body=result
                 )

@@ -3,6 +3,7 @@ from app.models.additional_info import StudentAdditionalInfo
 from app.models.admission import Admission
 from app.models.admission_batch import AdmissionBatch
 from app.models.admission_info import AdmissionContact, StudentAddress, StudentGuardian
+from app.models.artifact import Artifact, ArtifactUsage
 from app.models.attendance_session import (
     AttendanceRecord,
     AttendanceSession,
@@ -131,6 +132,7 @@ from app.models.syllabus import (
 from app.models.tenant_api_token import TenantApiToken
 from app.models.tenant_audit import TenantAuditEvent
 from app.models.tenant_setup_draft import TenantSetupDraft
+from app.models.timetable_version import TimetableEntry, TimetableEntryOverride, TimetableVersion
 from app.models.transport import BusBoarding, BusDevice, BusPosition, BusTrip
 from app.models.user import User
 from app.models.user_campus import UserCampus
@@ -144,6 +146,8 @@ from app.models.workflow import (
 __all__ = [
     "IdempotencyKey",
     "Base",
+    "Artifact",
+    "ArtifactUsage",
     "AlumniRecord",
     "ApiKey",
     "DisciplineCategory",

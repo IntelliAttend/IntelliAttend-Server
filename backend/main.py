@@ -599,6 +599,7 @@ from app.modules.admin_reports.holidays_router import router as holidays_router
 from app.modules.admin_reports.router import router as admin_reports_router
 from app.modules.admissions.router import router as admissions_router
 from app.modules.allocation.router import router as v2_allocation_router
+from app.modules.artifacts.router import router as artifacts_router
 from app.modules.campuses.router import router as campuses_router
 from app.modules.dashboard.router import router as v2_dashboard_router
 from app.modules.departments.router import router as v2_departments_router
@@ -637,7 +638,9 @@ from app.modules.student_resources.router import router as student_resource_rout
 from app.modules.students.router import router as v2_students_router
 from app.modules.subjects.router import router as v2_subjects_router
 from app.modules.syllabus.router import router as v2_syllabus_router
+from app.modules.timetable.me_router import router as me_timetable_router
 from app.modules.timetable.router import router as v2_timetable_router
+from app.modules.timetable.version_router import router as v2_timetable_versions_router
 from app.modules.user_notifications.router import router as v2_user_notifications_router
 from app.modules.withdrawal.router import router as withdrawal_router
 
@@ -1090,6 +1093,17 @@ app.include_router(
     dependencies=[*_G_ADMIN, *_G_TIMETABLE_CAPABILITY],
 )
 app.include_router(
+    v2_timetable_versions_router,
+    prefix="/api",
+    tags=["V2 Admin: Timetable Versions"],
+    dependencies=[*_G_ADMIN, *_G_TIMETABLE_CAPABILITY],
+)
+app.include_router(
+    me_timetable_router,
+    tags=["Me: Timetable"],
+    dependencies=_G_CORE,
+)
+app.include_router(
     v2_admin_leaves_router, prefix="/api", tags=["V2 Admin: Leaves"], dependencies=_G_LEAVES
 )
 from app.core.tenancy.break_glass import gated_no_impersonation as _gated_no_impersonation  # noqa: E402
@@ -1178,6 +1192,9 @@ app.include_router(
 app.include_router(
     planning_grids_router, tags=["Admin: Planning Grids"], dependencies=_G_ADMIN
 )
+
+# Artifact engine — module gating is per-kind inside ArtifactService, not here.
+app.include_router(artifacts_router, tags=["Artifacts"])
 
 # V1 Faculty Resources Router
 app.include_router(resource_router, tags=["Faculty: Resources"], dependencies=_G_RESOURCES)

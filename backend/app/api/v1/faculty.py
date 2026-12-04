@@ -457,59 +457,76 @@ async def refresh_otp(
 
 @router.get("/pin")
 async def get_faculty_pin(
-    background_tasks: BackgroundTasks,
     ctx: AuthContext = Depends(authorize()),
 ):
-    """Get the faculty's current PIN, generating one if none exists.
-
-    When a new PIN is generated it is delivered to the faculty's registered
-    WhatsApp number (fire-and-forget, after the response is sent) and also
-    returned once in the response so the mobile app can cache it in the OS
-    keychain (the app auto-refreshes when the 72-hour TTL runs low).
-
-    The plaintext PIN is never stored server-side (PBKDF2 hash), so an
-    existing active PIN cannot be re-sent — only status is returned.
-    """
+    """Get the faculty's PIN status. Plaintext PIN is never returned."""
     from app.services.pin_service import pin_service
-    from app.services.whatsapp_service import send_faculty_pin
 
     faculty_id = ctx.email
+    status_info = await pin_service.get_pin_status(faculty_id)
+    return {
+        "has_pin": status_info["has_pin"],
+        "pin": None,
+        "expires_at": status_info["expires_at"],
+        "ttl_hours": status_info["ttl_hours"],
+        "ttl_seconds": status_info["ttl_seconds"],
+        "is_expired": status_info["is_expired"],
+        "created_at": status_info["created_at"],
+        "updated_at": status_info["updated_at"],
+        "whatsapp_delivery": "not_generated",
+        "message": "PIN active." if status_info["has_pin"] else "No PIN set.",
+    }
 
-    # Check if PIN already exists and is not expired
-    pin_info = await pin_service.get_pin_info(faculty_id)
-    if pin_info and not pin_info["is_expired"]:
-        # PIN exists and valid — plaintext is hashed at rest, so we cannot
-        # return or re-send it. The app must use its cached PIN, or the
-        # faculty/admin can regenerate (which also re-sends via WhatsApp).
-        return {
-            "has_pin": True,
-            "pin": None,
-            "expires_at": pin_info["expires_at"],
-            "ttl_hours": pin_info["ttl_hours"],
-            "ttl_seconds": pin_info["ttl_seconds"],
-            "whatsapp_delivery": "not_generated",
-            "message": "PIN active. Use cached PIN or POST /pin/regenerate for a new one.",
-        }
 
-    # No PIN exists or expired — generate new one
-    result = await pin_service.generate_pin(faculty_id)
+@router.put("/pin")
+async def set_faculty_pin(
+    payload: dict,
+    ctx: AuthContext = Depends(authorize()),
+):
+    """Set or change the faculty's own PIN. Only the authenticated faculty can do this.
 
-    # Deliver via WhatsApp after the response is sent (never block on the
-    # gateway). Delivery failures are logged with a masked phone number.
-    whatsapp_delivery = "queued"
-    if not (settings.OPENWA_ENABLED and settings.PIN_WHATSAPP_ENABLED):
-        whatsapp_delivery = "disabled"
-    else:
-        background_tasks.add_task(send_faculty_pin, faculty_id, result["pin"], result["expires_at"])
+    The PIN is hashed at rest (PBKDF2-SHA256, per-faculty salt) and never stored in plaintext.
+    """
+    from app.services.pin_service import pin_service
 
+    faculty_id = ctx.email
+    pin = payload.get("pin")
+    confirm_pin = payload.get("confirm_pin")
+    if confirm_pin is not None and pin != confirm_pin:
+        raise HTTPException(
+            status_code=422,
+            detail={"error_code": "PIN_CONFIRM_MISMATCH", "message": "PIN confirmation does not match."},
+        )
+
+    await pin_service.set_pin(faculty_id, pin)
+    status_info = await pin_service.get_pin_status(faculty_id)
     return {
         "has_pin": True,
-        "pin": result["pin"],
-        "expires_at": result["expires_at"],
-        "ttl_hours": result["ttl_hours"],
-        "ttl_seconds": result["ttl_hours"] * 3600,
-        "whatsapp_delivery": whatsapp_delivery,
-        "message": "PIN generated.",
+        "pin": None,
+        "expires_at": status_info["expires_at"],
+        "ttl_hours": status_info["ttl_hours"],
+        "ttl_seconds": status_info["ttl_seconds"],
+        "is_expired": status_info["is_expired"],
+        "created_at": status_info["created_at"],
+        "updated_at": status_info["updated_at"],
+        "whatsapp_delivery": "not_applicable",
+        "message": "PIN saved. Only you know this PIN.",
+    }
+
+
+@router.delete("/pin")
+async def delete_faculty_pin(
+    ctx: AuthContext = Depends(authorize()),
+):
+    """Revoke the faculty's own PIN. Only the authenticated faculty can do this."""
+    from app.services.pin_service import pin_service
+
+    faculty_id = ctx.email
+    result = await pin_service.delete_pin(faculty_id)
+    return {
+        "has_pin": False,
+        "deleted": result["deleted"],
+        "message": "PIN revoked." if result["deleted"] else "No PIN to revoke.",
     }
 
 
@@ -518,13 +535,15 @@ async def regenerate_faculty_pin(
     background_tasks: BackgroundTasks,
     ctx: AuthContext = Depends(authorize()),
 ):
-    """Regenerate the faculty's PIN (old one invalidated instantly) and
-    deliver it to the faculty's registered WhatsApp number."""
+    """Generate a new random PIN (old one invalidated instantly).
+
+    The plaintext PIN is returned once so the client can display it. It is not stored.
+    """
     from app.services.pin_service import pin_service
     from app.services.whatsapp_service import send_faculty_pin
 
     faculty_id = ctx.email
-    await pin_service.check_regeneration_rate_limit(faculty_id)
+    await pin_service.check_change_rate_limit(faculty_id)
     result = await pin_service.generate_pin(faculty_id)
 
     whatsapp_delivery = "queued"
@@ -538,9 +557,220 @@ async def regenerate_faculty_pin(
         "pin": result["pin"],
         "expires_at": result["expires_at"],
         "ttl_hours": result["ttl_hours"],
-        "ttl_seconds": result["ttl_hours"] * 3600,
+        "ttl_seconds": result["ttl_seconds"],
         "whatsapp_delivery": whatsapp_delivery,
-        "message": "New PIN generated.",
+        "message": "New PIN generated. Save it now; it cannot be shown again.",
+    }
+
+
+# ---------------------------------------------------------------------------
+# Faculty SmartBoard — allowed boards + restricted notifications
+# ---------------------------------------------------------------------------
+
+ALLOWED_FACULTY_NOTIFY_PRIORITIES = {"P1", "P2", "P3"}
+PRIORITY_DISPLAY_MODE = {"P1": "overlay", "P2": "reminder", "P3": "default"}
+PRIORITY_TYPE = {"P1": "alert", "P2": "warning", "P3": "info"}
+
+
+async def _faculty_allowed_board_ids(db, faculty_id: str) -> list[str]:
+    from sqlalchemy import select
+
+    from app.models.board_profile import BoardProfile
+    from app.models.enrollment import TimetableSlot
+
+    slot_rows = await db.execute(
+        scope_select(select(TimetableSlot.room_id).distinct(), TimetableSlot).where(
+            TimetableSlot.faculty_id == faculty_id,
+            TimetableSlot.room_id.is_not(None),
+        )
+    )
+    room_ids = [r for r in slot_rows.scalars().all() if r]
+    if not room_ids:
+        return []
+
+    board_rows = await db.execute(
+        scope_select(select(BoardProfile.user_id), BoardProfile).where(
+            BoardProfile.room_id.in_(room_ids),
+            BoardProfile.status == "active",
+        )
+    )
+    return [b for b in board_rows.scalars().all() if b]
+
+
+@router.get("/smartboards")
+async def get_faculty_smartboards(
+    ctx: AuthContext = Depends(authorize()),
+):
+    """List SmartBoards in rooms where the faculty is assigned (via timetable slots)."""
+    from sqlalchemy import select
+
+    from app.core.database import get_session_factory
+    from app.models.board_profile import BoardProfile
+    from app.models.department import Room
+    from app.models.enrollment import TimetableSlot
+
+    faculty_id = ctx.user_id
+    factory = get_session_factory()
+    async with factory() as db:
+        slot_rows = await db.execute(
+            scope_select(
+                select(
+                    TimetableSlot.room_id,
+                    TimetableSlot.section_id,
+                    TimetableSlot.course_code,
+                ).distinct(),
+                TimetableSlot,
+            ).where(
+                TimetableSlot.faculty_id == faculty_id,
+                TimetableSlot.room_id.is_not(None),
+            )
+        )
+        slots = slot_rows.all()
+        room_ids = sorted({r.room_id for r in slots if r.room_id})
+        if not room_ids:
+            return {"boards": [], "count": 0}
+
+        room_meta: dict[str, dict] = {}
+        for r in slots:
+            if not r.room_id:
+                continue
+            meta = room_meta.setdefault(r.room_id, {"section_ids": set(), "course_codes": set()})
+            if r.section_id:
+                meta["section_ids"].add(r.section_id)
+            if r.course_code:
+                meta["course_codes"].add(r.course_code)
+
+        board_rows = await db.execute(
+            scope_select(
+                select(BoardProfile, Room).outerjoin(Room, BoardProfile.room_id == Room.id),
+                BoardProfile,
+            ).where(
+                BoardProfile.room_id.in_(room_ids),
+                BoardProfile.status == "active",
+            )
+        )
+        boards = []
+        for bp, room in board_rows.all():
+            meta = room_meta.get(bp.room_id, {"section_ids": set(), "course_codes": set()})
+            boards.append(
+                {
+                    "board_id": bp.user_id,
+                    "device_name": bp.device_name,
+                    "room_id": bp.room_id,
+                    "room_number": room.room_number if room else None,
+                    "building": room.building if room else None,
+                    "floor": room.floor if room else None,
+                    "status": bp.status,
+                    "section_ids": sorted(meta["section_ids"]),
+                    "course_codes": sorted(meta["course_codes"]),
+                }
+            )
+
+        boards.sort(key=lambda b: ((b.get("building") or ""), (b.get("room_number") or ""), (b.get("device_name") or "")))
+        return {"boards": boards, "count": len(boards)}
+
+
+@router.post("/smartboards/notify")
+async def notify_faculty_smartboards(
+    request: Request,
+    ctx: AuthContext = Depends(authorize()),
+):
+    """Send a P1-P3 notification to faculty-assigned SmartBoards only. P0/emergency is forbidden."""
+    from pydantic import BaseModel, Field
+    from sqlalchemy import select
+
+    from app.core.database import get_session_factory
+    from app.schemas.board_notification_schema import BoardNotificationCreate
+    from app.services.board.board_notification_service import BoardNotificationService
+
+    class FacultyNotifyRequest(BaseModel):
+        title: str = Field(..., min_length=1, max_length=200)
+        body: str = Field(..., min_length=1, max_length=2000)
+        priority: str = Field(default="P3")
+        target_board_ids: list[str] = Field(..., min_length=1)
+        duration_seconds: int | None = Field(default=None, ge=5, le=300)
+
+    try:
+        payload = FacultyNotifyRequest.model_validate(await request.json())
+    except Exception as e:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(e)) from e
+
+    priority = (payload.priority or "").upper().strip()
+    if priority not in ALLOWED_FACULTY_NOTIFY_PRIORITIES:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Faculty can send only P1, P2, or P3 notifications.",
+        )
+
+    faculty_id = ctx.user_id
+    factory = get_session_factory()
+    async with factory() as db:
+        allowed = set(await _faculty_allowed_board_ids(db, faculty_id))
+
+    requested = [b for b in payload.target_board_ids if b]
+    disallowed = [b for b in requested if b not in allowed]
+    if disallowed:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="One or more target SmartBoards are not assigned to your classes.",
+        )
+
+    target_ids = list(dict.fromkeys(requested))
+    if not target_ids:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="No target SmartBoards selected.")
+
+    try:
+        from app.core.redis import redis_client
+
+        if redis_client:
+            rl_key = f"faculty_notify_rate:{faculty_id}"
+            count = await redis_client.incr(rl_key)
+            if count == 1:
+                await redis_client.expire(rl_key, 60)
+            if count > 10:
+                raise HTTPException(
+                    status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                    detail="Too many notifications. Please wait a minute before sending again.",
+                )
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.warning("Faculty notify rate-limit check failed: %s", e)
+
+    results = []
+    ws_delivered_count = 0
+    for bid in target_ids:
+        notif = BoardNotificationCreate(
+            smart_board_id=bid,
+            title=payload.title.strip(),
+            body=payload.body.strip(),
+            type=PRIORITY_TYPE[priority],
+            priority=priority,
+            display_mode=PRIORITY_DISPLAY_MODE[priority],
+            duration_seconds=payload.duration_seconds,
+            requires_acknowledgement=False,
+        )
+        result = await BoardNotificationService.send_notification(notif)
+        results.append(result)
+        if result.get("ws_delivered"):
+            ws_delivered_count += 1
+
+    logger.info(
+        "Faculty smartboard notify: faculty=%s priority=%s targets=%s sent=%s ws=%s",
+        faculty_id,
+        priority,
+        len(target_ids),
+        len(results),
+        ws_delivered_count,
+    )
+
+    return {
+        "success": True,
+        "targeted_count": len(target_ids),
+        "sent_count": len(results),
+        "ws_delivered_count": ws_delivered_count,
+        "rest_fallback_count": len(results) - ws_delivered_count,
+        "results": results,
     }
 
 
