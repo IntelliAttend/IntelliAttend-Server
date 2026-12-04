@@ -93,6 +93,17 @@ def client(engine, session, monkeypatch):
     async def fake_backfill(*args, **kwargs):
         return None
 
+    # This test owns its own in-memory engine. The app lifespan would call
+    # init_db() on the process-wide engine, which other tests may have bound
+    # to a different event loop (pytest-asyncio uses function-scoped loops).
+    # Skipping that startup step keeps this test isolated without touching
+    # production code or weakening tenant/RLS checks elsewhere.
+    async def _no_init_db():
+        return None
+
+    monkeypatch.setattr("app.core.database.init_db", _no_init_db)
+    monkeypatch.setattr(app_module, "init_db", _no_init_db)
+
     monkeypatch.setattr("app.core.authorization._verify_firebase_token", fake_verify)
     monkeypatch.setattr("app.repositories.user_repository.UserRepository.get_user_by_firebase_uid", fake_get_user_by_firebase_uid)
     monkeypatch.setattr("app.repositories.user_repository.UserRepository.get_user_by_email", fake_get_user_by_email)
