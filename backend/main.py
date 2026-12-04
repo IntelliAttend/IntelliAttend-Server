@@ -635,6 +635,8 @@ from app.modules.students.router import router as v2_students_router
 from app.modules.subjects.router import router as v2_subjects_router
 from app.modules.syllabus.router import router as v2_syllabus_router
 from app.modules.timetable.router import router as v2_timetable_router
+from app.modules.timetable.version_router import router as v2_timetable_versions_router
+from app.modules.timetable.me_router import router as me_timetable_router
 from app.modules.user_notifications.router import router as v2_user_notifications_router
 from app.modules.withdrawal.router import router as withdrawal_router
 
@@ -1081,6 +1083,17 @@ app.include_router(
     prefix="/api",
     tags=["V2 Admin: Timetable"],
     dependencies=[*_G_ADMIN, *_G_TIMETABLE_CAPABILITY],
+)
+app.include_router(
+    v2_timetable_versions_router,
+    prefix="/api",
+    tags=["V2 Admin: Timetable Versions"],
+    dependencies=[*_G_ADMIN, *_G_TIMETABLE_CAPABILITY],
+)
+app.include_router(
+    me_timetable_router,
+    tags=["Me: Timetable"],
+    dependencies=_G_CORE,
 )
 app.include_router(
     v2_admin_leaves_router, prefix="/api", tags=["V2 Admin: Leaves"], dependencies=_G_LEAVES

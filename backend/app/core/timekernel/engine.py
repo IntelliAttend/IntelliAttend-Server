@@ -45,6 +45,8 @@ class DeclarationInfo:
 class DayProfile:
     date: date
     teaching_state: str  # regular | working | restricted | holiday | exam | event | plan
+    day_state: str  # working | teaching | exam | event | restricted | holiday
+    is_working_day: bool
     is_teaching_day: bool
     follows_weekday: int | None
     timetable_date: date
@@ -178,9 +180,12 @@ class CalendarEngine:
                 state = primary_info.category_code
                 teaching = False
 
+        is_working = state not in {"holiday"}
         return DayProfile(
             date=on_date,
             teaching_state=state,
+            day_state=state,
+            is_working_day=is_working,
             is_teaching_day=teaching,
             follows_weekday=follows,
             timetable_date=timetable_date,
