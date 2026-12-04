@@ -25,7 +25,13 @@ from typing import Any, Callable, TypeVar
 
 from fastapi import Depends, HTTPException, Request
 
-from app.core.tenancy.entitlements import Module, assert_module, effective_modules
+from app.core.tenancy.entitlements import (
+    Module,
+    assert_module,
+    assert_module_access,
+    effective_access_modes,
+    effective_modules,
+)
 from app.core.tenancy.errors import (
     TenantContextMissingError,
     TenantMismatchError,
@@ -50,6 +56,8 @@ class TenantContext:
     user_id: str = ""
     role: str = ""
     modules: frozenset[Module] = field(default_factory=frozenset)
+    module_access: dict[str, str] = field(default_factory=dict)
+    entitlement_version: int = 1
 
 
 _current_tenant: ContextVar[TenantContext | None] = ContextVar(
@@ -284,14 +292,31 @@ async def resolve_tenant_context(
                     InstitutionModule.module_code,
                     InstitutionModule.enabled,
                     InstitutionModule.expires_at,
+                    InstitutionModule.access_mode,
                 ).where(InstitutionModule.institution_id == institution_id)
             )
-            rows = [(code, bool(en), exp) for code, en, exp in mod_result.all()]
-        except Exception as exc:  # table not migrated yet (dev before 0046)
-            logger.warning("Institution modules lookup failed: %s", exc)
-            rows = []
+            rows = [
+                (code, bool(en), exp, mode)
+                for code, en, exp, mode in mod_result.all()
+            ]
+        except Exception as exc:  # pre-0114 schema (dev before access_mode)
+            logger.debug("Institution modules access_mode unavailable: %s", exc)
+            try:
+                mod_result = await session.execute(
+                    select(
+                        InstitutionModule.module_code,
+                        InstitutionModule.enabled,
+                        InstitutionModule.expires_at,
+                    ).where(InstitutionModule.institution_id == institution_id)
+                )
+                rows = [(code, bool(en), exp) for code, en, exp in mod_result.all()]
+            except Exception as exc2:
+                logger.warning("Institution modules lookup failed: %s", exc2)
+                rows = []
 
-    modules = effective_modules(rows, now=datetime.now(UTC))
+    now = datetime.now(UTC)
+    modules = effective_modules(rows, now=now)
+    access_modes = effective_access_modes(rows, now=now)
     return TenantContext(
         tenant_id=str(institution_id),
         slug=getattr(institution, "slug", "") or "",
@@ -301,6 +326,8 @@ async def resolve_tenant_context(
         user_id=getattr(user, "id", "") or "",
         role=getattr(user, "role", "") or "",
         modules=modules,
+        module_access=access_modes,
+        entitlement_version=int(getattr(institution, "entitlement_version", 1) or 1),
     )
 
 
@@ -318,6 +345,30 @@ def require_module(module: Module):
         ctx = get_required_tenant()
         assert_module(ctx.modules, module)
         return ctx
+
+    return _gate
+
+
+def require_module_read(module: Module):
+    """Read gate: `active` and `grace_read_only` pass; `disabled` fails."""
+    from app.core.authorization import AuthContext, authorize
+
+    async def _gate(ctx: AuthContext = Depends(authorize())) -> TenantContext:
+        tctx = get_required_tenant()
+        assert_module_access(tctx.module_access, module, write=False)
+        return tctx
+
+    return _gate
+
+
+def require_module_write(module: Module):
+    """Write gate: only `active` passes; grace and disabled fail closed."""
+    from app.core.authorization import AuthContext, authorize
+
+    async def _gate(ctx: AuthContext = Depends(authorize())) -> TenantContext:
+        tctx = get_required_tenant()
+        assert_module_access(tctx.module_access, module, write=True)
+        return tctx
 
     return _gate
 

@@ -7,8 +7,8 @@ from app.modules.platform import service
 from app.modules.platform.lifecycle import router as lifecycle_router
 from app.modules.platform.schemas import (
     ApplyScopePresetRequest,
-    AssignScopeBundleRequest,
     AssignRoleRequest,
+    AssignScopeBundleRequest,
     CloseSupportRequest,
     CreateInstitutionRequest,
     CreateTokenRequest,
@@ -157,7 +157,8 @@ async def set_module(institution_id: str, body: SetModuleRequest, ctx: AuthConte
     async with factory() as session:
         return await service.set_module(
             session, institution_id=institution_id, module_code=body.module_code,
-            enabled=body.enabled, plan_code=body.plan_code, with_dependencies=body.with_dependencies,
+            enabled=body.enabled, access_mode=body.access_mode,
+            plan_code=body.plan_code, with_dependencies=body.with_dependencies,
             actor_id=actor_id, actor_email=actor_email,
         )
 

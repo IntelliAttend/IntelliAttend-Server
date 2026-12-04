@@ -51,6 +51,7 @@ class CreateInstitutionRequest(BaseModel):
 class SetModuleRequest(BaseModel):
     module_code: str
     enabled: bool
+    access_mode: str | None = None  # active | grace_read_only | disabled
     plan_code: str | None = None
     with_dependencies: bool = False
 

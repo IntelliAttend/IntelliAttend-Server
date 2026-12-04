@@ -25,6 +25,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.rbac.permissions import Permission
 from app.core.rbac.scope_class import ScopeClass
 from app.core.tenancy.context import tenant_scope
+from app.core.tenancy.versioning import bump_entitlement_version
 from app.models.institution_role import (
     InstitutionRole,
     InstitutionRolePermission,
@@ -81,6 +82,7 @@ async def save_role_capabilities(
             institution_id=institution_id, action="ROLE_CAPABILITIES_SAVED",
             detail={"role_key": role_key, "switches": capabilities},
         )
+        await bump_entitlement_version(session, institution_id)
         await session.commit()
     return {"role_key": role_key, "saved": True}
 
@@ -213,6 +215,7 @@ async def save_role(
                 "grants": len(permissions),
             },
         )
+        await bump_entitlement_version(session, institution_id)
         await session.commit()
     return {"role_key": role_key, "saved": True}
 
@@ -243,6 +246,7 @@ async def delete_role(
             institution_id=institution_id, action="ROLE_DEFINITION_DELETED",
             detail={"role_key": role_key},
         )
+        await bump_entitlement_version(session, institution_id)
         await session.commit()
     return {"role_key": role_key, "deleted": True}
 
@@ -287,6 +291,7 @@ async def assign_role(
             detail={"user_id": user_id, "role_key": role_key,
                     "scope_type": scope_type, "scope_id": scope_id},
         )
+        await bump_entitlement_version(session, institution_id)
         await session.commit()
     return {"user_id": user_id, "role_key": role_key, "assigned": True}
 
@@ -317,6 +322,7 @@ async def unassign_role(
             institution_id=institution_id, action="ROLE_UNASSIGNED",
             detail={"user_id": user_id, "role_key": role_key},
         )
+        await bump_entitlement_version(session, institution_id)
         await session.commit()
     return {"user_id": user_id, "role_key": role_key, "revoked": True}
 

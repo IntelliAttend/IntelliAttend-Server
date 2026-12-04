@@ -296,6 +296,8 @@ async def http_exception_handler(request: Request, exc: HTTPException):
 # so the client knows to hide the surface; mismatch/suspension are 403.
 _TENANCY_STATUS = {
     "MODULE_NOT_ENABLED": 403,
+    "MODULE_READ_ONLY": 403,
+    "MODULE_DISABLED": 403,
     "TENANT_MISMATCH": 403,
     "TENANT_SUSPENDED": 403,
     "TENANT_CONTEXT_MISSING": 403,

@@ -19,6 +19,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_session_factory
 from app.core.tenancy.context import tenant_scope
+from app.core.tenancy.versioning import bump_entitlement_version
 from app.modules.platform.service import record_audit
 
 
@@ -373,6 +374,7 @@ async def publish(
     )
     draft.status = "published"
     draft.published_at = datetime.now(UTC)
+    await bump_entitlement_version(session, institution_id)
     await session.commit()
     return {
         "draft_id": draft_id, "institution_id": institution_id,

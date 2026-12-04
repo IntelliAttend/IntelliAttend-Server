@@ -54,6 +54,9 @@ class Institution(Base):
     progression_rule: Mapped[str] = mapped_column(
         String(20), nullable=False, default="annual_grade", server_default="annual_grade"
     )
+    entitlement_version: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=1, server_default="1"
+    )
 
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=lambda: datetime.now(UTC)

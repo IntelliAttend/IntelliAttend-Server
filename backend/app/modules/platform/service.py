@@ -472,19 +472,26 @@ async def create_institution(session: Any, *, name: str, slug: str, timezone: st
 
 
 @platform_level
-async def set_module(session: Any, *, institution_id: str, module_code: str, enabled: bool, plan_code: str | None = None, with_dependencies: bool = False, actor_id: str, actor_email: str | None) -> dict[str, Any]:
-    """Activate/deactivate. Enabling validates `requires`; disabling never deletes rows.
+async def set_module(session: Any, *, institution_id: str, module_code: str, enabled: bool, access_mode: str | None = None, plan_code: str | None = None, with_dependencies: bool = False, actor_id: str, actor_email: str | None) -> dict[str, Any]:
+    """Set module access mode. Enabling validates `requires`; disabling never deletes rows.
 
-    with_dependencies: when a module is enabled, also enable its full
-    `requires` chain in the same write (the "add all prerequisites" button).
+    `enabled` is retained for legacy callers and kept strictly in sync as
+    `enabled = (access_mode == 'active')`, so an unmigrated gate fails closed
+    on writes during `grace_read_only`.
     """
     from app.core.tenancy.errors import TenancyError
+    from app.core.tenancy.versioning import bump_entitlement_version
+
+    if access_mode is not None and access_mode not in ("active", "grace_read_only", "disabled"):
+        raise HTTPException(status_code=400, detail={"error_code": "INVALID_ACCESS_MODE"})
+    effective_mode = access_mode or ("active" if enabled else "disabled")
+    effective_enabled = effective_mode == "active"
 
     inst = await session.get(Institution, institution_id)
     if inst is None:
         raise HTTPException(status_code=404, detail={"error_code": "NOT_FOUND"})
     parse_module(module_code)
-    if enabled:
+    if effective_enabled:
         current = {
             m for (m,) in (await session.execute(select(InstitutionModule.module_code).where(InstitutionModule.institution_id == institution_id, InstitutionModule.enabled.is_(True)))).all()
             if m
@@ -522,36 +529,51 @@ async def set_module(session: Any, *, institution_id: str, module_code: str, ena
                 session.add(
                     InstitutionModule(
                         institution_id=institution_id, module_code=code, enabled=True,
-                        plan_code=plan_code, activated_at=now,
+                        access_mode="active", plan_code=plan_code, activated_at=now,
                     )
                 )
             else:
                 existing.enabled = True
+                existing.access_mode = "active"
                 existing.disabled_at = None
                 if plan_code:
                     existing.plan_code = plan_code
         await record_audit(
             session, actor_id=actor_id, actor_email=actor_email, institution_id=institution_id,
-            action="MODULE_ACTIVATED", detail={"module": module_code, "with_dependencies": chain},
+            action="MODULE_ACTIVATED", detail={"module": module_code, "with_dependencies": chain, "access_mode": effective_mode},
         )
+        version = await bump_entitlement_version(session, institution_id)
         await session.commit()
-        return {"institution_id": institution_id, "module_code": module_code, "enabled": True, "activated_chain": chain}
+        return {"institution_id": institution_id, "module_code": module_code, "enabled": True, "access_mode": effective_mode, "entitlement_version": version, "activated_chain": chain}
     row = await session.get(InstitutionModule, (institution_id, module_code))
     now = datetime.now(UTC)
     if row is None:
-        row = InstitutionModule(institution_id=institution_id, module_code=module_code, enabled=enabled, plan_code=plan_code, activated_at=now)
+        row = InstitutionModule(
+            institution_id=institution_id, module_code=module_code,
+            enabled=effective_enabled, access_mode=effective_mode,
+            plan_code=plan_code, activated_at=now,
+        )
         session.add(row)
     else:
-        row.enabled = enabled
-        row.disabled_at = None if enabled else now
+        row.enabled = effective_enabled
+        row.access_mode = effective_mode
+        row.disabled_at = None if effective_enabled else now
         if plan_code:
             row.plan_code = plan_code
     await record_audit(
         session, actor_id=actor_id, actor_email=actor_email, institution_id=institution_id,
-        action="MODULE_ACTIVATED" if enabled else "MODULE_DEACTIVATED", detail={"module": module_code},
+        action="MODULE_ACCESS_CHANGED",
+        detail={"module": module_code, "access_mode": effective_mode},
     )
+    version = await bump_entitlement_version(session, institution_id)
     await session.commit()
-    return {"institution_id": institution_id, "module_code": module_code, "enabled": enabled}
+    return {
+        "institution_id": institution_id,
+        "module_code": module_code,
+        "enabled": effective_enabled,
+        "access_mode": effective_mode,
+        "entitlement_version": version,
+    }
 
 
 @platform_level
@@ -1173,7 +1195,7 @@ async def get_org_structure(session: Any, *, institution_id: str) -> dict[str, A
     """The institution's tree, composable bundles and scoped assignments."""
     import json
 
-    from app.models.org_structure import ScopeAssignment, ScopeNode, RoleBundle
+    from app.models.org_structure import RoleBundle, ScopeAssignment, ScopeNode
 
     inst = await session.get(Institution, institution_id)
     if inst is None:
@@ -1253,7 +1275,7 @@ async def assign_org_bundle(
     """Bind a composable bundle to a person at one tree node."""
     import uuid
 
-    from app.models.org_structure import ScopeAssignment, ScopeNode, RoleBundle
+    from app.models.org_structure import RoleBundle, ScopeAssignment, ScopeNode
 
     for model, ident in (
         (ScopeNode, scope_node_id), (RoleBundle, bundle_id),
@@ -1390,7 +1412,7 @@ async def transfer_org_assignment(
     """
     import uuid
 
-    from app.models.org_structure import ScopeAssignment, ScopeNode, RoleBundle
+    from app.models.org_structure import RoleBundle, ScopeAssignment, ScopeNode
     from app.models.user import User
 
     for unit_id in (from_unit_id, to_unit_id):
@@ -1544,7 +1566,7 @@ async def revoke_org_assignment(
     lock the institution out of its own control plane. Only an operator with
     another root binding may transfer root ownership first.
     """
-    from app.models.org_structure import ScopeAssignment, ScopeNode, RoleBundle
+    from app.models.org_structure import RoleBundle, ScopeAssignment, ScopeNode
     from app.models.user import User
 
     assignment = await session.get(ScopeAssignment, assignment_id)

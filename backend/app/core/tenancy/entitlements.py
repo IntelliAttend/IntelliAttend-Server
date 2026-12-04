@@ -34,6 +34,12 @@ class ModuleStatus(StrEnum):
     RESERVED = "reserved"
 
 
+class AccessMode(StrEnum):
+    ACTIVE = "active"
+    GRACE_READ_ONLY = "grace_read_only"
+    DISABLED = "disabled"
+
+
 class Module(StrEnum):
     ATTENDANCE_CORE = "attendance_core"
     ADMISSIONS = "admissions"
@@ -266,19 +272,22 @@ def infer_plan(modules: frozenset | set) -> str:
 
 
 def effective_modules(
-    rows: list[tuple[str, bool, datetime | None]],
+    rows: list[tuple] ,
     *,
     now: datetime,
 ) -> frozenset[Module]:
-    """Modules a request may use.
+    """Modules a request may use (read or write).
 
-    `rows` are `(module_code, enabled, expires_at)` as stored. Unknown codes,
-    disabled rows, expired rows, and rows whose dependency is not effective
-    are omitted. The omission is fail-closed: a broken row never grants access.
+    `rows` are `(module_code, enabled, expires_at)` or the newer
+    `(module_code, enabled, expires_at, access_mode)`. Unknown codes, disabled
+    rows, expired rows, and rows whose dependency is not effective are omitted.
+    The omission is fail-closed: a broken row never grants access.
     """
     candidates: set[Module] = set()
-    for code, enabled, expires_at in rows:
-        if not enabled:
+    for row in rows:
+        code, enabled, expires_at = row[:3]
+        mode = row[3] if len(row) > 3 else ("active" if enabled else "disabled")
+        if not enabled or mode == AccessMode.DISABLED.value:
             continue
         if expires_at is not None and expires_at <= now:
             continue
@@ -298,6 +307,45 @@ def effective_modules(
                 candidates.remove(module)
                 changed = True
     return frozenset(candidates)
+
+
+def effective_access_modes(rows: list[tuple], *, now: datetime) -> dict[str, str]:
+    """Access mode per effective module code (active or grace_read_only)."""
+    modes: dict[str, str] = {}
+    for row in rows:
+        code, enabled, expires_at = row[:3]
+        mode = row[3] if len(row) > 3 else ("active" if enabled else "disabled")
+        if not enabled or mode == AccessMode.DISABLED.value:
+            continue
+        if expires_at is not None and expires_at <= now:
+            continue
+        try:
+            module = parse_module(code)
+        except UnknownModuleError:
+            continue
+        if spec(module).status is not ModuleStatus.SHIPPING:
+            continue
+        modes[str(module)] = mode
+    # A module whose dependency is not effective is pruned exactly as in
+    # effective_modules.
+    effective = effective_modules(rows, now=now)
+    return {code: mode for code, mode in modes.items() if code in {str(m) for m in effective}}
+
+
+def assert_module_access(
+    modes: dict[str, str] | None,
+    required: Module,
+    *,
+    write: bool = False,
+) -> None:
+    """Three-state gate. Raises ModuleError subclasses with explicit codes."""
+    from app.core.tenancy.errors import ModuleDisabledError, ModuleReadOnlyError
+
+    mode = (modes or {}).get(required.value, AccessMode.DISABLED.value)
+    if mode == AccessMode.DISABLED.value:
+        raise ModuleDisabledError(required.value)
+    if write and mode != AccessMode.ACTIVE.value:
+        raise ModuleReadOnlyError(required.value)
 
 
 def assert_module(granted: frozenset[Module] | None, required: Module) -> None:

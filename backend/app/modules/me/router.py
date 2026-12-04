@@ -42,7 +42,7 @@ async def my_capabilities(ctx: AuthContext = Depends(authorize())):
     if not ctx.institution_id:
         raise HTTPException(status_code=403, detail={"error_code": "TENANT_MISMATCH"})
 
-    from app.core.tenancy.entitlements import effective_modules
+    from app.core.tenancy.entitlements import effective_access_modes, effective_modules
     from app.models.institution_module import InstitutionModule
     from app.models.role_capability import RoleCapability
 
@@ -53,12 +53,16 @@ async def my_capabilities(ctx: AuthContext = Depends(authorize())):
         async with factory() as session:
             rows = (
             await session.execute(
-                scope_select(select(InstitutionModule.module_code, InstitutionModule.enabled, InstitutionModule.expires_at), InstitutionModule).where(
-                    InstitutionModule.institution_id == ctx.institution_id
-                )
+                scope_select(
+                    select(InstitutionModule.module_code, InstitutionModule.enabled,
+                           InstitutionModule.expires_at, InstitutionModule.access_mode),
+                    InstitutionModule,
+                ).where(InstitutionModule.institution_id == ctx.institution_id)
             )
         ).all()
-        modules = effective_modules([(c, bool(e), x) for c, e, x in rows], now=datetime.now(UTC))
+        now = datetime.now(UTC)
+        modules = effective_modules(rows, now=now)
+        access_modes = effective_access_modes(rows, now=now)
         persona = {"admin": "admin", "principal": "principal", "hod": "hod", "faculty": "faculty", "student": "student", "watchman": "watchman"}.get(ctx.role, ctx.role)
         overrides = {
             r.capability: bool(r.allowed)
@@ -88,6 +92,7 @@ async def my_capabilities(ctx: AuthContext = Depends(authorize())):
         "tenant_id": ctx.institution_id,
         "persona": persona,
         "modules": sorted(str(m) for m in modules),
+        "module_access": access_modes,
         "capabilities": sorted(str(c) for c in capabilities),
         "template": template,
     }
@@ -273,7 +278,7 @@ async def my_context(ctx: AuthContext = Depends(authorize())):
     if not ctx.institution_id:
         raise HTTPException(status_code=403, detail={"error_code": "TENANT_MISMATCH"})
 
-    from app.core.tenancy.entitlements import effective_modules
+    from app.core.tenancy.entitlements import effective_access_modes, effective_modules
     from app.models.institution import Institution
     from app.models.institution_module import InstitutionModule
     from app.models.role_capability import RoleCapability
@@ -319,6 +324,7 @@ async def my_context(ctx: AuthContext = Depends(authorize())):
                     },
                     "contact": {"email": inst.contact_email, "phone": inst.contact_phone},
                     "status": inst.status,
+                    "entitlement_version": int(inst.entitlement_version or 1),
                 }
             rows = (
                 await session.execute(
@@ -327,12 +333,15 @@ async def my_context(ctx: AuthContext = Depends(authorize())):
                             InstitutionModule.module_code,
                             InstitutionModule.enabled,
                             InstitutionModule.expires_at,
+                            InstitutionModule.access_mode,
                         ),
                         InstitutionModule,
                     ).where(InstitutionModule.institution_id == ctx.institution_id)
                 )
             ).all()
-            modules = effective_modules([(c, bool(e), x) for c, e, x in rows], now=datetime.now(UTC))
+            now = datetime.now(UTC)
+            modules = effective_modules(rows, now=now)
+            access_modes = effective_access_modes(rows, now=now)
             persona = persona_for_role(ctx.role)
             overrides = {
                 r.capability: bool(r.allowed)
@@ -427,6 +436,7 @@ async def my_context(ctx: AuthContext = Depends(authorize())):
         logger.exception("me/context entitlement resolution failed — returning empty context")
         # Pre-0052 schema (rollout window): never 500 the console.
         modules = frozenset()
+        access_modes = {}
         capabilities = frozenset()
         persona = None
         capability_denied = []
@@ -444,6 +454,8 @@ async def my_context(ctx: AuthContext = Depends(authorize())):
         "plan": _infer_plan(modules),
         "feature_flags": feature_flags,
         "modules": sorted(module_codes),
+        "module_access": access_modes,
+        "entitlement_version": int((institution or {}).get("entitlement_version", 1)),
         "surfaces": surfaces,
         "capabilities": sorted(str(c) for c in capabilities),
         "capability_denied": capability_denied,
