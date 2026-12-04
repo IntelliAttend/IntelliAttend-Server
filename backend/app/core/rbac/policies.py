@@ -52,6 +52,23 @@ ROLE_PERMISSIONS: dict[str, list[Permission]] = {
         Permission.SMARTBOARD_DISPATCH,
         Permission.LEAVE_APPROVE,
         Permission.LEAVE_VIEW,
+        # Accounts management
+        Permission.ACCOUNTS_VIEW,
+        Permission.ACCOUNTS_DASHBOARD_VIEW,
+        Permission.ACCOUNTS_VOUCHER_CREATE,
+        Permission.ACCOUNTS_VOUCHER_EDIT,
+        Permission.ACCOUNTS_VOUCHER_APPROVE,
+        Permission.ACCOUNTS_VOUCHER_CANCEL,
+        Permission.ACCOUNTS_LEDGER_MANAGE,
+        Permission.ACCOUNTS_VEHICLE_EXPENSE_MANAGE,
+        Permission.ACCOUNTS_VEHICLE_EXPENSE_APPROVE,
+        Permission.ACCOUNTS_FUEL_MANAGE,
+        Permission.ACCOUNTS_FUEL_APPROVE,
+        Permission.ACCOUNTS_CHEQUE_RECONCILE,
+        Permission.ACCOUNTS_REPORT_VIEW,
+        Permission.ACCOUNTS_REPORT_EXPORT,
+        Permission.ACCOUNTS_SETTINGS_MANAGE,
+        Permission.ACCOUNTS_AUDIT_VIEW,
     ],
     # ── Principal: institution-wide read, approve leaves ───────────
     UserRole.PRINCIPAL: [
@@ -71,6 +88,10 @@ ROLE_PERMISSIONS: dict[str, list[Permission]] = {
         Permission.SMARTBOARD_VIEW,
         Permission.LEAVE_APPROVE,
         Permission.LEAVE_VIEW,
+        Permission.ACCOUNTS_VIEW,
+        Permission.ACCOUNTS_DASHBOARD_VIEW,
+        Permission.ACCOUNTS_REPORT_VIEW,
+        Permission.ACCOUNTS_AUDIT_VIEW,
     ],
     # ── Admin (College Admin): manage academic operations ──────────
     UserRole.ADMIN: [
@@ -145,6 +166,23 @@ ROLE_PERMISSIONS: dict[str, list[Permission]] = {
         Permission.INTEGRATION_MANAGE,
         Permission.ACADEMIC_VIEW,
         Permission.ACADEMIC_MANAGE,
+        # Accounts management — the campus admin owns the finance console.
+        Permission.ACCOUNTS_VIEW,
+        Permission.ACCOUNTS_DASHBOARD_VIEW,
+        Permission.ACCOUNTS_VOUCHER_CREATE,
+        Permission.ACCOUNTS_VOUCHER_EDIT,
+        Permission.ACCOUNTS_VOUCHER_APPROVE,
+        Permission.ACCOUNTS_VOUCHER_CANCEL,
+        Permission.ACCOUNTS_LEDGER_MANAGE,
+        Permission.ACCOUNTS_VEHICLE_EXPENSE_MANAGE,
+        Permission.ACCOUNTS_VEHICLE_EXPENSE_APPROVE,
+        Permission.ACCOUNTS_FUEL_MANAGE,
+        Permission.ACCOUNTS_FUEL_APPROVE,
+        Permission.ACCOUNTS_CHEQUE_RECONCILE,
+        Permission.ACCOUNTS_REPORT_VIEW,
+        Permission.ACCOUNTS_REPORT_EXPORT,
+        Permission.ACCOUNTS_SETTINGS_MANAGE,
+        Permission.ACCOUNTS_AUDIT_VIEW,
     ],
     # ── HOD: department-scoped management ──────────────────────────
     UserRole.HOD: [
