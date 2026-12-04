@@ -372,9 +372,10 @@ class StudentService:
     async def allot_section(student_ids: list[str], section_id: str) -> int:
         factory = get_session_factory()
         async with factory() as session:
-            from app.models.student_profile import StudentProfile
-            from app.core.tenancy.repository import scope_select
             from sqlalchemy import select, update
+
+            from app.core.tenancy.repository import scope_select
+            from app.models.student_profile import StudentProfile
 
             stmt = update(StudentProfile).where(
                 StudentProfile.user_id.in_(student_ids)

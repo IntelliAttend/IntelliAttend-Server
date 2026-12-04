@@ -109,7 +109,7 @@ async def apply_preset(
     root_admin_user_id: str,
 ) -> dict[str, Any]:
     """Seed the tree, bundles and root binding. Idempotent."""
-    from app.models.org_structure import ScopeAssignment, ScopeNode, RoleBundle
+    from app.models.org_structure import RoleBundle, ScopeAssignment, ScopeNode
 
     spec = PRESETS.get(preset)
     if spec is None:

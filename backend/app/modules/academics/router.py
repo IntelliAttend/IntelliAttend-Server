@@ -15,7 +15,6 @@
 from __future__ import annotations
 
 import logging
-
 from datetime import date
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
@@ -24,6 +23,7 @@ from pydantic import BaseModel, Field
 from app.core.authorization import AuthContext, authorize
 from app.core.database import get_session_factory
 from app.core.rbac.permissions import Permission
+from app.services.academic.batch_service import BatchService
 from app.services.academics_service import (
     AcademicsError,
     GradeScaleService,
