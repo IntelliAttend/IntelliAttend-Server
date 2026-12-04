@@ -83,6 +83,22 @@ class Capability(StrEnum):
     HOSTEL_GUEST_MANAGE = "hostel.guest.manage"
     HOSTEL_BED_AVAILABILITY_VIEW = "hostel.bed.view"
     HOSTEL_BED_AVAILABILITY_APPROVE = "hostel.bed.approve"
+    ACCOUNTS_VIEW = "accounts.view"
+    ACCOUNTS_DASHBOARD_VIEW = "accounts.dashboard.view"
+    ACCOUNTS_VOUCHER_CREATE = "accounts.voucher.create"
+    ACCOUNTS_VOUCHER_EDIT = "accounts.voucher.edit"
+    ACCOUNTS_VOUCHER_APPROVE = "accounts.voucher.approve"
+    ACCOUNTS_VOUCHER_CANCEL = "accounts.voucher.cancel"
+    ACCOUNTS_LEDGER_MANAGE = "accounts.ledger.manage"
+    ACCOUNTS_VEHICLE_EXPENSE_MANAGE = "accounts.vehicle-expense.manage"
+    ACCOUNTS_VEHICLE_EXPENSE_APPROVE = "accounts.vehicle-expense.approve"
+    ACCOUNTS_FUEL_MANAGE = "accounts.fuel.manage"
+    ACCOUNTS_FUEL_APPROVE = "accounts.fuel.approve"
+    ACCOUNTS_CHEQUE_RECONCILE = "accounts.cheque.reconcile"
+    ACCOUNTS_REPORT_VIEW = "accounts.report.view"
+    ACCOUNTS_REPORT_EXPORT = "accounts.report.export"
+    ACCOUNTS_SETTINGS_MANAGE = "accounts.settings.manage"
+    ACCOUNTS_AUDIT_VIEW = "accounts.audit.view"
 
 
 #: Each coarse capability is the alias of exactly one enforcement
@@ -138,6 +154,22 @@ CAPABILITY_PERMISSION: dict[Capability, Permission] = {
     Capability.HOSTEL_GUEST_MANAGE: Permission.HOSTEL_GUEST_MANAGE,
     Capability.HOSTEL_BED_AVAILABILITY_VIEW: Permission.HOSTEL_BED_AVAILABILITY_VIEW,
     Capability.HOSTEL_BED_AVAILABILITY_APPROVE: Permission.HOSTEL_BED_AVAILABILITY_APPROVE,
+    Capability.ACCOUNTS_VIEW: Permission.ACCOUNTS_VIEW,
+    Capability.ACCOUNTS_DASHBOARD_VIEW: Permission.ACCOUNTS_DASHBOARD_VIEW,
+    Capability.ACCOUNTS_VOUCHER_CREATE: Permission.ACCOUNTS_VOUCHER_CREATE,
+    Capability.ACCOUNTS_VOUCHER_EDIT: Permission.ACCOUNTS_VOUCHER_EDIT,
+    Capability.ACCOUNTS_VOUCHER_APPROVE: Permission.ACCOUNTS_VOUCHER_APPROVE,
+    Capability.ACCOUNTS_VOUCHER_CANCEL: Permission.ACCOUNTS_VOUCHER_CANCEL,
+    Capability.ACCOUNTS_LEDGER_MANAGE: Permission.ACCOUNTS_LEDGER_MANAGE,
+    Capability.ACCOUNTS_VEHICLE_EXPENSE_MANAGE: Permission.ACCOUNTS_VEHICLE_EXPENSE_MANAGE,
+    Capability.ACCOUNTS_VEHICLE_EXPENSE_APPROVE: Permission.ACCOUNTS_VEHICLE_EXPENSE_APPROVE,
+    Capability.ACCOUNTS_FUEL_MANAGE: Permission.ACCOUNTS_FUEL_MANAGE,
+    Capability.ACCOUNTS_FUEL_APPROVE: Permission.ACCOUNTS_FUEL_APPROVE,
+    Capability.ACCOUNTS_CHEQUE_RECONCILE: Permission.ACCOUNTS_CHEQUE_RECONCILE,
+    Capability.ACCOUNTS_REPORT_VIEW: Permission.ACCOUNTS_REPORT_VIEW,
+    Capability.ACCOUNTS_REPORT_EXPORT: Permission.ACCOUNTS_REPORT_EXPORT,
+    Capability.ACCOUNTS_SETTINGS_MANAGE: Permission.ACCOUNTS_SETTINGS_MANAGE,
+    Capability.ACCOUNTS_AUDIT_VIEW: Permission.ACCOUNTS_AUDIT_VIEW,
 }
 
 
@@ -246,6 +278,41 @@ _WARDEN_CAPABILITIES = (
     _HOSTEL_CAPABILITIES | _HOSTEL_PLAN_CAPABILITIES | _HOSTEL_WARDEN_OPERATIONS
 )
 
+_ACCOUNTS_VIEWER_CAPABILITIES = frozenset(
+    {
+        Capability.ACCOUNTS_VIEW,
+        Capability.ACCOUNTS_DASHBOARD_VIEW,
+        Capability.ACCOUNTS_REPORT_VIEW,
+        Capability.ACCOUNTS_AUDIT_VIEW,
+    }
+)
+_ACCOUNTS_ACCOUNTANT_CAPABILITIES = _ACCOUNTS_VIEWER_CAPABILITIES | frozenset(
+    {
+        Capability.ACCOUNTS_VOUCHER_CREATE,
+        Capability.ACCOUNTS_VOUCHER_EDIT,
+        Capability.ACCOUNTS_LEDGER_MANAGE,
+        Capability.ACCOUNTS_VEHICLE_EXPENSE_MANAGE,
+        Capability.ACCOUNTS_FUEL_MANAGE,
+        Capability.ACCOUNTS_CHEQUE_RECONCILE,
+    }
+)
+_ACCOUNTS_MANAGER_CAPABILITIES = _ACCOUNTS_ACCOUNTANT_CAPABILITIES | frozenset(
+    {
+        Capability.ACCOUNTS_VOUCHER_APPROVE,
+        Capability.ACCOUNTS_VOUCHER_CANCEL,
+        Capability.ACCOUNTS_VEHICLE_EXPENSE_APPROVE,
+        Capability.ACCOUNTS_FUEL_APPROVE,
+        Capability.ACCOUNTS_REPORT_EXPORT,
+        Capability.ACCOUNTS_SETTINGS_MANAGE,
+    }
+)
+_ACCOUNTS_ADMIN_CAPABILITIES = _ACCOUNTS_MANAGER_CAPABILITIES | frozenset(
+    {Capability.ACCOUNTS_AUDIT_VIEW}
+)
+_ACCOUNTS_AUDITOR_CAPABILITIES = _ACCOUNTS_VIEWER_CAPABILITIES | frozenset(
+    {Capability.ACCOUNTS_REPORT_EXPORT}
+)
+
 
 def capabilities_for_modules(modules: frozenset) -> frozenset[Capability]:
     """All capabilities whose owning module is enabled — the ceiling."""
@@ -282,6 +349,11 @@ TEMPLATES: dict[str, dict[str, frozenset[Capability]]] = {
         "accountant": _KITCHEN_ACCOUNTANT_CAPABILITIES,
         "viewer": _KITCHEN_VIEWER_CAPABILITIES,
         "warden": _WARDEN_CAPABILITIES,
+        "accounts_admin": _ACCOUNTS_ADMIN_CAPABILITIES,
+        "accounts_accountant": _ACCOUNTS_ACCOUNTANT_CAPABILITIES,
+        "accounts_manager": _ACCOUNTS_MANAGER_CAPABILITIES,
+        "accounts_auditor": _ACCOUNTS_AUDITOR_CAPABILITIES,
+        "accounts_read_only": _ACCOUNTS_VIEWER_CAPABILITIES,
     },
     "departmental": {
         "principal": ALL_CAPABILITIES,
@@ -294,7 +366,7 @@ TEMPLATES: dict[str, dict[str, frozenset[Capability]]] = {
                 Capability.SETTINGS_EDIT,
                 Capability.REPORT_VIEW,
             }
-        ) | _HOSTEL_CAPABILITIES | _KITCHEN_MANAGER_CAPABILITIES,
+        ) | _HOSTEL_CAPABILITIES | _KITCHEN_MANAGER_CAPABILITIES | _ACCOUNTS_ADMIN_CAPABILITIES,
         "hod": frozenset(
             {
                 Capability.TIMETABLE_PUBLISH,
@@ -314,13 +386,19 @@ TEMPLATES: dict[str, dict[str, frozenset[Capability]]] = {
         "registrar": frozenset(
             {Capability.EXAMS_SCHEDULE, Capability.ADMISSIONS_VERIFY, Capability.OFFICE_WORKFLOW}
         ),
-        "accounts": frozenset({Capability.FEES_VIEW, Capability.FEES_RECONCILE}),
+        "accounts": frozenset({Capability.FEES_VIEW, Capability.FEES_RECONCILE})
+        | _ACCOUNTS_ACCOUNTANT_CAPABILITIES,
         "kitchen_manager": _KITCHEN_MANAGER_CAPABILITIES,
         "hostel_admin": _HOSTEL_ADMIN_CAPABILITIES,
         "store_keeper": _KITCHEN_STORE_CAPABILITIES,
         "accountant": _KITCHEN_ACCOUNTANT_CAPABILITIES,
         "viewer": _KITCHEN_VIEWER_CAPABILITIES,
         "warden": _WARDEN_CAPABILITIES,
+        "accounts_admin": _ACCOUNTS_ADMIN_CAPABILITIES,
+        "accounts_accountant": _ACCOUNTS_ACCOUNTANT_CAPABILITIES,
+        "accounts_manager": _ACCOUNTS_MANAGER_CAPABILITIES,
+        "accounts_auditor": _ACCOUNTS_AUDITOR_CAPABILITIES,
+        "accounts_read_only": _ACCOUNTS_VIEWER_CAPABILITIES,
     },
     "committee": {
         "principal": ALL_CAPABILITIES,
@@ -339,7 +417,7 @@ TEMPLATES["committee"] = {
             Capability.SETTINGS_EDIT,
             Capability.REPORT_VIEW,
         }
-    ) | _HOSTEL_CAPABILITIES | _KITCHEN_MANAGER_CAPABILITIES,
+    ) | _HOSTEL_CAPABILITIES | _KITCHEN_MANAGER_CAPABILITIES | _ACCOUNTS_ADMIN_CAPABILITIES,
     "registrar": frozenset({Capability.ADMISSIONS_VERIFY, Capability.OFFICE_WORKFLOW}),
     "exam_cell": frozenset({Capability.EXAMS_SCHEDULE, Capability.EXAMS_VIEW}),
     "accounts": frozenset({Capability.FEES_VIEW, Capability.FEES_RECONCILE}),
@@ -351,6 +429,11 @@ TEMPLATES["committee"] = {
     "accountant": _KITCHEN_ACCOUNTANT_CAPABILITIES,
     "viewer": _KITCHEN_VIEWER_CAPABILITIES,
     "warden": _WARDEN_CAPABILITIES,
+    "accounts_admin": _ACCOUNTS_ADMIN_CAPABILITIES,
+    "accounts_accountant": _ACCOUNTS_ACCOUNTANT_CAPABILITIES,
+    "accounts_manager": _ACCOUNTS_MANAGER_CAPABILITIES,
+    "accounts_auditor": _ACCOUNTS_AUDITOR_CAPABILITIES,
+    "accounts_read_only": _ACCOUNTS_VIEWER_CAPABILITIES,
 }
 
 
@@ -402,6 +485,11 @@ PERSONAS: frozenset[str] = frozenset(
         "accountant",
         "viewer",
         "warden",
+        "accounts_admin",
+        "accounts_accountant",
+        "accounts_manager",
+        "accounts_auditor",
+        "accounts_read_only",
     }
 )
 """Person-types a tenant operator can toggle — user.role values plus office personas."""

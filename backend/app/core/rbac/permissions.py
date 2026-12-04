@@ -154,6 +154,24 @@ class Permission(str, Enum):
     KITCHEN_REPORT_EXPORT = "kitchen:report:export"
     KITCHEN_AUDIT_VIEW = "kitchen:audit:view"
 
+    # ── Accounts Management ──────────────────────────────────────────
+    ACCOUNTS_VIEW = "accounts:view"
+    ACCOUNTS_DASHBOARD_VIEW = "accounts:dashboard:view"
+    ACCOUNTS_VOUCHER_CREATE = "accounts:voucher:create"
+    ACCOUNTS_VOUCHER_EDIT = "accounts:voucher:edit"
+    ACCOUNTS_VOUCHER_APPROVE = "accounts:voucher:approve"
+    ACCOUNTS_VOUCHER_CANCEL = "accounts:voucher:cancel"
+    ACCOUNTS_LEDGER_MANAGE = "accounts:ledger:manage"
+    ACCOUNTS_VEHICLE_EXPENSE_MANAGE = "accounts:vehicle-expense:manage"
+    ACCOUNTS_VEHICLE_EXPENSE_APPROVE = "accounts:vehicle-expense:approve"
+    ACCOUNTS_FUEL_MANAGE = "accounts:fuel:manage"
+    ACCOUNTS_FUEL_APPROVE = "accounts:fuel:approve"
+    ACCOUNTS_CHEQUE_RECONCILE = "accounts:cheque:reconcile"
+    ACCOUNTS_REPORT_VIEW = "accounts:report:view"
+    ACCOUNTS_REPORT_EXPORT = "accounts:report:export"
+    ACCOUNTS_SETTINGS_MANAGE = "accounts:settings:manage"
+    ACCOUNTS_AUDIT_VIEW = "accounts:audit:view"
+
 
 class UserMode(str, Enum):
     PLATFORM = "platform"  # Default for Super Admin
@@ -301,4 +319,21 @@ PERMISSION_MODULE: dict[Permission, str] = {
     Permission.KITCHEN_REPORT_VIEW: "kitchen_inventory",
     Permission.KITCHEN_REPORT_EXPORT: "kitchen_inventory",
     Permission.KITCHEN_AUDIT_VIEW: "kitchen_inventory",
+    # ── accounts management ──
+    Permission.ACCOUNTS_VIEW: "accounts",
+    Permission.ACCOUNTS_DASHBOARD_VIEW: "accounts",
+    Permission.ACCOUNTS_VOUCHER_CREATE: "accounts",
+    Permission.ACCOUNTS_VOUCHER_EDIT: "accounts",
+    Permission.ACCOUNTS_VOUCHER_APPROVE: "accounts",
+    Permission.ACCOUNTS_VOUCHER_CANCEL: "accounts",
+    Permission.ACCOUNTS_LEDGER_MANAGE: "accounts",
+    Permission.ACCOUNTS_VEHICLE_EXPENSE_MANAGE: "accounts",
+    Permission.ACCOUNTS_VEHICLE_EXPENSE_APPROVE: "accounts",
+    Permission.ACCOUNTS_FUEL_MANAGE: "accounts",
+    Permission.ACCOUNTS_FUEL_APPROVE: "accounts",
+    Permission.ACCOUNTS_CHEQUE_RECONCILE: "accounts",
+    Permission.ACCOUNTS_REPORT_VIEW: "accounts",
+    Permission.ACCOUNTS_REPORT_EXPORT: "accounts",
+    Permission.ACCOUNTS_SETTINGS_MANAGE: "accounts",
+    Permission.ACCOUNTS_AUDIT_VIEW: "accounts",
 }

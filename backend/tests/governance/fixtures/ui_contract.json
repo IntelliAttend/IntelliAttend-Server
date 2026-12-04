@@ -65,6 +65,26 @@
       "/kitchen/stock",
       "/kitchen/operations",
       "/kitchen/reports"
+    ],
+    "accounts": [
+      "/accounts",
+      "/accounts/dashboard",
+      "/accounts/chart",
+      "/accounts/vouchers",
+      "/accounts/vouchers/new",
+      "/accounts/vouchers/edit",
+      "/accounts/vouchers/approve",
+      "/accounts/vouchers/cancel",
+      "/accounts/ledger",
+      "/accounts/vehicles",
+      "/accounts/vehicle-expenses/approve",
+      "/accounts/fuel",
+      "/accounts/fuel/approve",
+      "/accounts/cheques",
+      "/accounts/reports",
+      "/accounts/reports/export",
+      "/accounts/settings",
+      "/accounts/audit"
     ]
   },
   "path_capabilities": {
@@ -117,6 +137,24 @@
     "/kitchen/operations/wastage": "kitchen.wastage.post",
     "/kitchen/reports": "kitchen.report.view",
     "/kitchen/reports/export": "kitchen.report.export",
-    "/kitchen/audit": "kitchen.audit.view"
+    "/kitchen/audit": "kitchen.audit.view",
+    "/accounts": "accounts.view",
+    "/accounts/dashboard": "accounts.dashboard.view",
+    "/accounts/chart": "accounts.ledger.manage",
+    "/accounts/vouchers": "accounts.voucher.create",
+    "/accounts/vouchers/new": "accounts.voucher.create",
+    "/accounts/vouchers/edit": "accounts.voucher.edit",
+    "/accounts/vouchers/approve": "accounts.voucher.approve",
+    "/accounts/vouchers/cancel": "accounts.voucher.cancel",
+    "/accounts/ledger": "accounts.ledger.manage",
+    "/accounts/vehicles": "accounts.vehicle-expense.manage",
+    "/accounts/vehicle-expenses/approve": "accounts.vehicle-expense.approve",
+    "/accounts/fuel": "accounts.fuel.manage",
+    "/accounts/fuel/approve": "accounts.fuel.approve",
+    "/accounts/cheques": "accounts.cheque.reconcile",
+    "/accounts/reports": "accounts.report.view",
+    "/accounts/reports/export": "accounts.report.export",
+    "/accounts/settings": "accounts.settings.manage",
+    "/accounts/audit": "accounts.audit.view"
   }
 }

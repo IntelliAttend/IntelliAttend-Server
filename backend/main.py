@@ -575,6 +575,7 @@ from app.api.v1.board_update import router as board_update_router
 from app.api.v1.permissions import router as permissions_router
 from app.modules.access.router import router as access_router
 from app.modules.academics.router import router as academics_router
+from app.modules.accounts.router import router as accounts_router
 from app.modules.admin_reports.authority_documents_router import (
     router as authority_documents_router,
 )
@@ -903,11 +904,13 @@ async def start_existing_session(
 
 # Event subscribers register themselves on import. Importing the module
 # is what wires the handlers into the EventBus.
+from app.modules.accounts import subscribers as _accounts_subscribers
 from app.modules.admissions import subscribers as _admission_subscribers
 from app.modules.fees import subscribers as _fee_subscribers
 from app.modules.integrations import subscribers as _integration_subscribers
 from app.modules.progression import subscribers as _progression_subscribers
 
+_accounts_subscribers.register()
 _admission_subscribers.register()
 _fee_subscribers.register()
 _integration_subscribers.register()
@@ -983,6 +986,7 @@ _G_EXAMS = [
 ]
 _G_HOSTEL = [Depends(_gated_route(_Module.HOSTEL_SEATS))]
 _G_KITCHEN = [Depends(_gated_route(_Module.KITCHEN_INVENTORY))]
+_G_ACCOUNTS = [Depends(_gated_route(_Module.ACCOUNTS))]
 
 # App-surface gates: a tenant can switch a whole app or one function off.
 _G_STUDENT_APP = [Depends(_gated_client("student_mobile"))]
@@ -1141,6 +1145,9 @@ app.include_router(hostel_router, tags=["Hostel: Seat Inventory"], dependencies=
 
 # Hostel kitchen — /api/v1/kitchen/* (module-gated)
 app.include_router(kitchen_router, tags=["Hostel: Kitchen"], dependencies=_G_KITCHEN)
+
+# Accounts management — /api/v1/accounts/* (module-gated)
+app.include_router(accounts_router, tags=["Accounts"], dependencies=_G_ACCOUNTS)
 
 # Me (tenant projections) — /api/v1/me/* (class: TENANT)
 app.include_router(me_router, tags=["Me"])

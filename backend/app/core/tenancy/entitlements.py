@@ -51,6 +51,7 @@ class Module(StrEnum):
     FEES = "fees"
     KITCHEN_INVENTORY = "kitchen_inventory"
     HOSTEL_SEATS = "hostel_seats"
+    ACCOUNTS = "accounts"
 
 
 class Plan(StrEnum):
@@ -187,6 +188,13 @@ CATALOG: dict[Module, ModuleSpec] = {
         ("Admin",),
         ModuleStatus.SHIPPING,
         "Hostel seat inventory: rooms, seats, occupancy, availability, transfers and reservations.",
+    ),
+    Module.ACCOUNTS: ModuleSpec(
+        Module.ACCOUNTS,
+        frozenset({Module.ADMIN_CONSOLE}),
+        ("Admin", "Accounts"),
+        ModuleStatus.SHIPPING,
+        "Accounts: chart of accounts, vouchers, double-entry ledger, cheques, fuel, vehicle expenses and financial reports.",
     ),
 }
 
