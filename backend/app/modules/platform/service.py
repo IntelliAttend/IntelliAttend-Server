@@ -121,6 +121,9 @@ async def record_audit(
         created_at=datetime.now(UTC),
     )
     session.add(row)
+    # The before_commit guard accepts either a pending row or this marker;
+    # the marker survives SQLAlchemy autoflush during the same transaction.
+    session.info.setdefault("platform_audit_event_ids", []).append(row.id)
     await session.flush()
     return row
 
