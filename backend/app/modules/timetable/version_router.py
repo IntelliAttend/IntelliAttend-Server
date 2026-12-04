@@ -1,12 +1,12 @@
 from datetime import date
+
 from fastapi import APIRouter, Depends, HTTPException, Query
 
-from app.core.database import get_session_factory
-
 from app.core.authorization import AuthContext, authorize
-from app.modules.timetable.version_service import TimetableVersionService
-from app.modules.timetable.resolver import TimetableResolver
+from app.core.database import get_session_factory
 from app.modules.timetable.day_schedule_resolver import DayScheduleResolver
+from app.modules.timetable.resolver import TimetableResolver
+from app.modules.timetable.version_service import TimetableVersionService
 
 router = APIRouter(prefix="/v2/admin/timetable-versions", tags=["V2 Admin: Timetable Versions"])
 
@@ -31,7 +31,6 @@ async def create_draft(body: dict, ctx: AuthContext = Depends(authorize())):
 
 @router.get("/resolve")
 async def resolve(section_id: str, on_date: str = Query(...), ctx: AuthContext = Depends(authorize())):
-    from app.core.database import get_session_factory
 
     factory = get_session_factory()
     async with factory() as session:
@@ -42,7 +41,6 @@ async def resolve(section_id: str, on_date: str = Query(...), ctx: AuthContext =
 
 @router.get("/day-schedule")
 async def day_schedule(section_id: str, on_date: str = Query(...), ctx: AuthContext = Depends(authorize())):
-    from app.core.database import get_session_factory
 
     factory = get_session_factory()
     async with factory() as session:

@@ -596,6 +596,7 @@ from app.modules.admin_reports.holidays_router import router as holidays_router
 from app.modules.admin_reports.router import router as admin_reports_router
 from app.modules.admissions.router import router as admissions_router
 from app.modules.allocation.router import router as v2_allocation_router
+from app.modules.artifacts.router import router as artifacts_router
 from app.modules.dashboard.router import router as v2_dashboard_router
 from app.modules.departments.router import router as v2_departments_router
 from app.modules.discipline.router import router as discipline_router
@@ -614,7 +615,6 @@ from app.modules.integrations.router import (
 from app.modules.leaves.admin_router import router as v2_admin_leaves_router
 from app.modules.leaves.faculty_router import router as faculty_leaves_router
 from app.modules.leaves.student_router import router as student_leaves_router
-from app.modules.artifacts.router import router as artifacts_router
 from app.modules.me.router import router as me_router
 from app.modules.media_push.router import router as v2_media_push_router
 from app.modules.messaging.router import router as messaging_router
@@ -634,9 +634,9 @@ from app.modules.student_resources.router import router as student_resource_rout
 from app.modules.students.router import router as v2_students_router
 from app.modules.subjects.router import router as v2_subjects_router
 from app.modules.syllabus.router import router as v2_syllabus_router
+from app.modules.timetable.me_router import router as me_timetable_router
 from app.modules.timetable.router import router as v2_timetable_router
 from app.modules.timetable.version_router import router as v2_timetable_versions_router
-from app.modules.timetable.me_router import router as me_timetable_router
 from app.modules.user_notifications.router import router as v2_user_notifications_router
 from app.modules.withdrawal.router import router as withdrawal_router
 

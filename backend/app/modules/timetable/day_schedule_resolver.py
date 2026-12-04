@@ -17,6 +17,7 @@ class DayScheduleResolver:
 
         # Determine linked timetable version from calendar declaration (if any)
         from sqlalchemy import select
+
         from app.models.calendar_declaration import CalendarDeclaration
 
         decl_stmt = select(CalendarDeclaration).where(
