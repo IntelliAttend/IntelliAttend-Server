@@ -1153,10 +1153,12 @@ async def tap_attendance(
     if not is_active and session.status in ("closed", "CLOSED") and session.ended_at:
         from datetime import timedelta as _td
 
+        from app.core.timekernel.policy import session_time_policy
+
         ended = session.ended_at
         if ended.tzinfo is None:
             ended = ended.replace(tzinfo=UTC)
-        grace_window = ended + _td(minutes=120)
+        grace_window = ended + _td(minutes=session_time_policy().closed_session_grace_minutes)
         if datetime.now(UTC) <= grace_window:
             is_recently_closed = True
 
@@ -1250,10 +1252,12 @@ async def offline_sync_attendance(
     if not is_active and session.status in ("closed", "CLOSED") and session.ended_at:
         from datetime import timedelta as _td
 
+        from app.core.timekernel.policy import session_time_policy
+
         ended = session.ended_at
         if ended.tzinfo is None:
             ended = ended.replace(tzinfo=UTC)
-        grace_window = ended + _td(minutes=120)
+        grace_window = ended + _td(minutes=session_time_policy().closed_session_grace_minutes)
         if datetime.now(UTC) <= grace_window:
             is_recently_closed = True
             logger.info(

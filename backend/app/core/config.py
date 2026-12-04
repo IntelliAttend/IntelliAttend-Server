@@ -135,6 +135,13 @@ class Settings(BaseSettings):
     # Must be a valid IANA timezone name (e.g. "Asia/Kolkata", "America/New_York").
     TIMEZONE: str = "Asia/Kolkata"
 
+    # TimeKernel session-time policy (minutes). One configurable policy replaces
+    # the old scattered 30 / 120 / 360 magic numbers. See core/timekernel/policy.py.
+    SESSION_START_GRACE_MINUTES: int = 30
+    SESSION_END_GRACE_MINUTES: int = 30
+    SESSION_CLOSED_GRACE_MINUTES: int = 120
+    SESSION_OFFLINE_SYNC_GRACE_MINUTES: int = 360
+
     # Administrative
     ADMIN_NOTIFICATION_EMAIL: str = ""
 

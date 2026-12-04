@@ -16,6 +16,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import date, datetime
 
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.timekernel.calendar import CalendarResolver, EffectiveDay
@@ -24,6 +25,7 @@ from app.core.timekernel.patterns import TimePatternResolver
 from app.core.timekernel.policy import SessionPolicy
 from app.core.timekernel.scopes import ScopeRef
 from app.core.timekernel.terms import TermInfo, TermResolver
+from app.models.enrollment import TimetableSlot
 
 
 @dataclass(frozen=True)
@@ -41,7 +43,7 @@ class SlotRef:
 class WindowDecision:
     allowed: bool
     reason: str  # ok | no_term | term_closed | not_teaching_day | wrong_day
-    #           | no_slot_times | outside_window | outside_half_day
+    #           | no_slot_times | outside_window | outside_half_day | no_slot
     local_date: date
     timetable_weekday: int
     local_minutes: int
@@ -116,14 +118,60 @@ class SessionWindowResolver:
         if start is None or end is None or start >= end:
             return WindowDecision(False, "no_slot_times", day_date, weekday, minutes, term, eff_day)
 
+        # Strict half-open selection: ``start <= t < end`` (grace widens only
+        # the submission window, never the "which period is running" answer).
         window_start = start - self.policy.start_grace_minutes
         window_end = end + self.policy.end_grace_minutes
-        if not (window_start <= minutes <= window_end):
+        if not (window_start <= minutes < window_end):
             return WindowDecision(
                 False, "outside_window", day_date, weekday, minutes, term, eff_day
             )
 
         return WindowDecision(True, "ok", day_date, weekday, minutes, term, eff_day)
+
+    async def resolve_slot(
+        self,
+        tenant_id: str,
+        slot_id: str | int,
+        at_utc: datetime | None = None,
+        scopes: tuple[ScopeRef, ...] = (),
+    ) -> WindowDecision:
+        """Resolve a stored slot for this tenant and evaluate its window.
+
+        A missing row, a malformed id or a slot owned by another tenant is a
+        denial. There is deliberately no path that guesses a slot's times.
+        """
+        now = self.clock.now_utc() if at_utc is None else at_utc
+        local = self.clock.to_local(now)
+        try:
+            sid = int(slot_id)
+        except (TypeError, ValueError):
+            sid = None
+        if sid is None:
+            return WindowDecision(
+                False, "no_slot", local.date(), 0, local.hour * 60 + local.minute
+            )
+        row = await self.session.scalar(
+            select(TimetableSlot).where(
+                TimetableSlot.id == sid,
+                TimetableSlot.institution_id == tenant_id,
+            )
+        )
+        if row is None:
+            return WindowDecision(
+                False, "no_slot", local.date(), 0, local.hour * 60 + local.minute
+            )
+        return await self.evaluate(
+            tenant_id,
+            SlotRef(
+                day_of_week=row.day_of_week,
+                start_time=row.start_time,
+                end_time=row.end_time,
+                slot_id=row.id,
+            ),
+            at_utc=now,
+            scopes=scopes,
+        )
 
     async def is_class_live(
         self,
@@ -133,3 +181,13 @@ class SessionWindowResolver:
         scopes: tuple[ScopeRef, ...] = (),
     ) -> bool:
         return (await self.evaluate(tenant_id, slot, at_utc, scopes)).allowed
+
+    async def is_slot_live(
+        self,
+        tenant_id: str,
+        slot_id: str | int,
+        at_utc: datetime | None = None,
+        scopes: tuple[ScopeRef, ...] = (),
+    ) -> bool:
+        """Boolean form of :meth:`resolve_slot` for attendance window checks."""
+        return (await self.resolve_slot(tenant_id, slot_id, at_utc, scopes)).allowed
