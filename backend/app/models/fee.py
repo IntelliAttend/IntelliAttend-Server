@@ -29,6 +29,7 @@ mid-term, the students already admitted keep the amounts they were shown.
 """
 
 from datetime import UTC, date, datetime
+from decimal import Decimal
 from typing import Any
 from uuid import uuid4
 
@@ -37,11 +38,11 @@ from sqlalchemy import (
     Boolean,
     Date,
     DateTime,
-    Float,
     ForeignKey,
     ForeignKeyConstraint,
     Index,
     Integer,
+    Numeric,
     String,
     Text,
     UniqueConstraint,
@@ -184,7 +185,8 @@ class FeeStructureLine(Base):
     head_id: Mapped[str] = mapped_column(
         String(40), ForeignKey("fee_heads.id", ondelete="RESTRICT"), nullable=False, index=True
     )
-    amount: Mapped[float] = mapped_column(Float, nullable=False, default=0)
+    amount: Mapped[Decimal] = mapped_column(Numeric(14, 2), nullable=False, default=0)
+    currency_code: Mapped[str] = mapped_column(String(3), nullable=False, default="INR")
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=lambda: datetime.now(UTC)
     )
@@ -210,7 +212,8 @@ class FeeAgreement(Base):
     status: Mapped[str] = mapped_column(
         String(20), nullable=False, default="active", index=True, comment="active | superseded"
     )
-    agreed_total: Mapped[float] = mapped_column(Float, nullable=False, default=0)
+    agreed_total: Mapped[Decimal] = mapped_column(Numeric(14, 2), nullable=False, default=0)
+    currency_code: Mapped[str] = mapped_column(String(3), nullable=False, default="INR")
     agreed_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=lambda: datetime.now(UTC)
     )
@@ -241,7 +244,8 @@ class FeeAgreementLine(Base):
     head_id: Mapped[str] = mapped_column(
         String(40), ForeignKey("fee_heads.id", ondelete="RESTRICT"), nullable=False, index=True
     )
-    agreed_amount: Mapped[float] = mapped_column(Float, nullable=False, default=0)
+    agreed_amount: Mapped[Decimal] = mapped_column(Numeric(14, 2), nullable=False, default=0)
+    currency_code: Mapped[str] = mapped_column(String(3), nullable=False, default="INR")
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=lambda: datetime.now(UTC)
     )
@@ -270,7 +274,8 @@ class FeeReceipt(Base):
     number: Mapped[str] = mapped_column(
         String(40), nullable=False, index=True, comment="Receipt number from the document series."
     )
-    amount: Mapped[float] = mapped_column(Float, nullable=False)
+    amount: Mapped[Decimal] = mapped_column(Numeric(14, 2), nullable=False)
+    currency_code: Mapped[str] = mapped_column(String(3), nullable=False, default="INR")
     mode: Mapped[str] = mapped_column(
         String(20), nullable=False, default="cash", comment="cash | cheque | online | transfer"
     )
@@ -327,7 +332,8 @@ class FeeAdjustment(Base):
         String(40), ForeignKey("fee_heads.id", ondelete="RESTRICT"), nullable=True, index=True
     )
     kind: Mapped[str] = mapped_column(String(20), nullable=False, default="credit")
-    amount: Mapped[float] = mapped_column(Float, nullable=False, default=0)
+    amount: Mapped[Decimal] = mapped_column(Numeric(14, 2), nullable=False, default=0)
+    currency_code: Mapped[str] = mapped_column(String(3), nullable=False, default="INR")
     academic_year: Mapped[str | None] = mapped_column(String(7), nullable=True, index=True)
     reason: Mapped[str | None] = mapped_column(Text, nullable=True)
     approved_by: Mapped[str | None] = mapped_column(String(128), nullable=True)
@@ -360,7 +366,8 @@ class FeeInstalment(Base):
     )
     sequence: Mapped[int] = mapped_column(Integer, nullable=False)
     due_date: Mapped[date | None] = mapped_column(Date, nullable=True, index=True)
-    amount: Mapped[float] = mapped_column(Float, nullable=False, default=0)
+    amount: Mapped[Decimal] = mapped_column(Numeric(14, 2), nullable=False, default=0)
+    currency_code: Mapped[str] = mapped_column(String(3), nullable=False, default="INR")
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=lambda: datetime.now(UTC)
     )
@@ -389,7 +396,8 @@ class FeeRefund(Base):
     head_id: Mapped[str | None] = mapped_column(
         String(40), ForeignKey("fee_heads.id", ondelete="RESTRICT"), nullable=True, index=True
     )
-    amount: Mapped[float] = mapped_column(Float, nullable=False)
+    amount: Mapped[Decimal] = mapped_column(Numeric(14, 2), nullable=False)
+    currency_code: Mapped[str] = mapped_column(String(3), nullable=False, default="INR")
     reason: Mapped[str | None] = mapped_column(Text, nullable=True)
     status: Mapped[str] = mapped_column(
         String(20), nullable=False, default="requested", index=True

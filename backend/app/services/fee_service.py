@@ -1,4 +1,4 @@
-"""FeeService - structures, agreements, collection, refunds, and the ledger.
+﻿"""FeeService - structures, agreements, collection, refunds, and the ledger.
 
 The rule that shapes this module: **there is no stored "due" column.**
 
@@ -310,7 +310,7 @@ class FeeService:
                     due = date(year_start + 1, 6, 30)
                 amount = base
                 if seq == n:  # last instalment absorbs rounding residue
-                    amount = _round(line.amount - base * (n - 1))
+                    amount = _round(float(line.amount or 0) - base * (n - 1))
                 row = FeeInstalment(
                     institution_id=agreement.institution_id,
                     agreement_id=agreement.id, head_id=line.head_id,
@@ -637,7 +637,7 @@ class FeeService:
             )
             stamp_instance(line)
             session.add(line)
-            total += tl.amount
+            total += float(tl.amount or 0)
         agreement.agreed_total = _round(total)
         await session.flush()
 
@@ -653,7 +653,7 @@ class FeeService:
                 "agreement_id": agreement.id,
                 "student_id": student_id,
                 "structure_code": structure.code,
-                "agreed_total": agreement.agreed_total,
+                "agreed_total": float(agreement.agreed_total or 0),
                 "admission_id": admission_id,
             },
             dedupe_key=f"fee.agreed:{agreement.id}",
@@ -837,7 +837,7 @@ class FeeService:
                 "receipt_id": receipt.id,
                 "number": number,
                 "student_id": student_id,
-                "amount": receipt.amount,
+                "amount": float(receipt.amount or 0),
                 "mode": mode,
                 "head_id": head_id,
             },
@@ -849,7 +849,7 @@ class FeeService:
             "id": receipt.id,
             "number": number,
             "student_id": student_id,
-            "amount": receipt.amount,
+            "amount": float(receipt.amount or 0),
             "mode": mode,
             "agreement_id": agreement_id,
             "received_at": receipt.received_at.isoformat(),
@@ -902,7 +902,7 @@ class FeeService:
             actor_id=actor_id or "system",
             action="fee.receipt.cancelled",
             target_id=receipt.id,
-            detail={"receipt_number": receipt.number, "student_id": receipt.student_id, "amount": receipt.amount, "reason": reason},
+            detail={"receipt_number": receipt.number, "student_id": receipt.student_id, "amount": float(receipt.amount or 0), "reason": reason},
         )
         return {"id": receipt.id, "number": receipt.number, "status": "cancelled", "cancelled_at": receipt.cancelled_at.isoformat()}
 
@@ -931,7 +931,7 @@ class FeeService:
             actor_id=actor_id or "system",
             action="fee.receipt.reactivated",
             target_id=receipt.id,
-            detail={"receipt_number": receipt.number, "student_id": receipt.student_id, "amount": receipt.amount},
+            detail={"receipt_number": receipt.number, "student_id": receipt.student_id, "amount": float(receipt.amount or 0)},
         )
         return {"id": receipt.id, "number": receipt.number, "status": "active"}
 
@@ -1068,7 +1068,7 @@ class FeeService:
                 actor_id=actor_id or "system",
                 action="fee.adjustment.approved",
                 target_id=adj.id,
-                detail={"student_id": adj.student_id, "amount": adj.amount, "kind": adj.kind},
+                detail={"student_id": adj.student_id, "amount": float(adj.amount or 0), "kind": adj.kind},
             )
         return {
             "id": adj.id,
@@ -1239,7 +1239,7 @@ class FeeService:
             entity_id=refund.id,
             payload={
                 "student_id": student_id,
-                "amount": refund.amount,
+                "amount": float(refund.amount or 0),
                 "reason": reason,
             },
             created_by=requested_by,
@@ -1251,7 +1251,7 @@ class FeeService:
         return {
             "id": refund.id,
             "student_id": student_id,
-            "amount": refund.amount,
+            "amount": float(refund.amount or 0),
             "status": refund.status,
             "workflow_instance_id": instance["id"],
         }
@@ -1394,7 +1394,7 @@ class FeeService:
         agreed_by_head: dict[str, float] = {}
         for line in agreed_lines:
             agreed_by_head[line.head_id] = _round(
-                agreed_by_head.get(line.head_id, 0) + line.agreed_amount
+                agreed_by_head.get(line.head_id, 0) + float(line.agreed_amount or 0)
             )
 
         # paid per head (allocated only); unallocated is reported separately
@@ -1402,9 +1402,11 @@ class FeeService:
         unallocated_paid = 0.0
         for r in receipts:
             if r.head_id:
-                paid_by_head[r.head_id] = _round(paid_by_head.get(r.head_id, 0) + r.amount)
+                paid_by_head[r.head_id] = _round(
+                    paid_by_head.get(r.head_id, 0) + float(r.amount or 0)
+                )
             else:
-                unallocated_paid = _round(unallocated_paid + r.amount)
+                unallocated_paid = _round(unallocated_paid + float(r.amount or 0))
 
         # adjustments per head
         credit_by_head: dict[str, float] = {}
@@ -1415,25 +1417,27 @@ class FeeService:
             if adj.kind == "credit":
                 if adj.head_id:
                     credit_by_head[adj.head_id] = _round(
-                        credit_by_head.get(adj.head_id, 0) + adj.amount
+                        credit_by_head.get(adj.head_id, 0) + float(adj.amount or 0)
                     )
                 else:
-                    unallocated_credit = _round(unallocated_credit + adj.amount)
+                    unallocated_credit = _round(unallocated_credit + float(adj.amount or 0))
             else:
                 if adj.head_id:
                     debit_by_head[adj.head_id] = _round(
-                        debit_by_head.get(adj.head_id, 0) + adj.amount
+                        debit_by_head.get(adj.head_id, 0) + float(adj.amount or 0)
                     )
                 else:
-                    unallocated_debit = _round(unallocated_debit + adj.amount)
+                    unallocated_debit = _round(unallocated_debit + float(adj.amount or 0))
 
         refund_by_head: dict[str, float] = {}
         unallocated_refund = 0.0
         for rf in paid_refunds:
             if rf.head_id:
-                refund_by_head[rf.head_id] = _round(refund_by_head.get(rf.head_id, 0) + rf.amount)
+                refund_by_head[rf.head_id] = _round(
+                    refund_by_head.get(rf.head_id, 0) + float(rf.amount or 0)
+                )
             else:
-                unallocated_refund = _round(unallocated_refund + rf.amount)
+                unallocated_refund = _round(unallocated_refund + float(rf.amount or 0))
 
         all_heads = sorted(
             set(agreed_by_head)
@@ -1466,10 +1470,10 @@ class FeeService:
             )
 
         total_agreed = _round(sum(agreed_by_head.values()))
-        total_paid = _round(sum(r.amount for r in receipts))
-        total_credit = _round(sum(a.amount for a in adjustments if a.kind == "credit"))
-        total_debit = _round(sum(a.amount for a in adjustments if a.kind == "debit"))
-        total_refunded = _round(sum(rf.amount for rf in paid_refunds))
+        total_paid = _round(sum(float(r.amount or 0) for r in receipts))
+        total_credit = _round(sum(float(a.amount or 0) for a in adjustments if a.kind == "credit"))
+        total_debit = _round(sum(float(a.amount or 0) for a in adjustments if a.kind == "debit"))
+        total_refunded = _round(sum(float(rf.amount or 0) for rf in paid_refunds))
         total_due = _round(total_agreed - total_paid - total_credit + total_debit + total_refunded)
 
         return {
@@ -1658,7 +1662,7 @@ class FeeService:
                 actor_id=actor_id or "system",
                 action="fee.adjustment.rejected",
                 target_id=adj.id,
-                detail={"student_id": adj.student_id, "amount": adj.amount, "kind": adj.kind, "reason": msg},
+                detail={"student_id": adj.student_id, "amount": float(adj.amount or 0), "kind": adj.kind, "reason": msg},
             )
         return {"id": adj.id, "status": "rejected", "reason": adj.reason}
 
@@ -2134,7 +2138,7 @@ class FeeService:
             actor_id=actor_id or "system",
             action="fee.refund.paid",
             target_id=refund.id,
-            detail={"student_id": refund.student_id, "amount": refund.amount, "receipt_id": refund.receipt_id, "workflow_instance_id": refund.workflow_instance_id},
+            detail={"student_id": refund.student_id, "amount": float(refund.amount or 0), "receipt_id": refund.receipt_id, "workflow_instance_id": refund.workflow_instance_id},
         )
         return {"id": refund.id, "status": refund.status, "amount": refund.amount}
 
@@ -2145,3 +2149,4 @@ __all__ = [
     "FeeService",
     "FeeStateError",
 ]
+
