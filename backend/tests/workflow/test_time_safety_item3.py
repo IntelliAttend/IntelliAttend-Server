@@ -152,7 +152,7 @@ def test_transport_epoch_rejects_future_and_stale(monkeypatch):
 def test_transport_schema_enforces_bounded_epochs():
     from app.schemas.transport_schema import PositionRequest, TapRequest
 
-    epoch = int(datetime(2026, 12, 4, 12, 0, tzinfo=UTC).timestamp())
+    epoch = int(datetime.now(UTC).timestamp())
     with pytest.raises(ValidationError):
         TapRequest(card_uid="ABCD", detected_at_utc=epoch + 10_000)
     with pytest.raises(ValidationError):
@@ -165,7 +165,7 @@ def test_transport_schema_enforces_bounded_epochs():
 async def test_transport_service_returns_structured_epoch_error():
     from app.services.transport_service import _bounded_device_time
 
-    epoch = int(datetime(2026, 12, 4, 12, 0, tzinfo=UTC).timestamp())
+    epoch = int(datetime.now(UTC).timestamp())
     with pytest.raises(HTTPException) as exc:
         _bounded_device_time(epoch + 10_000)
     assert exc.value.detail["error_code"] == "CLIENT_EPOCH_OUT_OF_BOUNDS"

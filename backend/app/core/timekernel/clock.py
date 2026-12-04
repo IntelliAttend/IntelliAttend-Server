@@ -16,47 +16,18 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime
-from datetime import time as dt_time
 from typing import Callable
-from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+from zoneinfo import ZoneInfo
 
+from app.core import time as time_module
 from app.core.config import settings
+from app.core.time import time_to_minutes  # one conversion implementation
 
 
 def validate_timezone(name: str) -> str:
     """Fail fast on a non-IANA timezone rather than silently using UTC."""
-    if not name or not isinstance(name, str):
-        raise ValueError(f"Invalid timezone: {name!r}")
-    try:
-        ZoneInfo(name)
-    except (ZoneInfoNotFoundError, ValueError) as exc:
-        raise ValueError(f"Invalid IANA timezone: {name!r}") from exc
+    time_module.zone_for(name)
     return name
-
-
-def time_to_minutes(value: dt_time | datetime | str | None) -> int | None:
-    """Convert a wall-clock time to minutes since local midnight.
-
-    Accepts ``datetime.time``, ``datetime`` and ``"HH:MM[:SS]"``. Returns
-    ``None`` for missing/unparseable input — callers must fail closed instead
-    of turning a bad value into 00:00 and silently allowing a session.
-    """
-    if value is None:
-        return None
-    if isinstance(value, datetime):
-        return value.hour * 60 + value.minute
-    if isinstance(value, dt_time):
-        return value.hour * 60 + value.minute
-    if isinstance(value, str):
-        parts = value.strip().split(":")
-        try:
-            hour, minute = int(parts[0]), int(parts[1])
-        except (ValueError, IndexError):
-            return None
-        if not (0 <= hour <= 23 and 0 <= minute <= 59):
-            return None
-        return hour * 60 + minute
-    return None
 
 
 @dataclass(frozen=True)
@@ -65,7 +36,7 @@ class Clock:
 
     timezone_name: str
     _utc_now: Callable[[], datetime] = field(
-        default=lambda: datetime.now(UTC), compare=False, repr=False
+        default=lambda: time_module.utc_now(), compare=False, repr=False
     )
 
     def __post_init__(self) -> None:
@@ -99,7 +70,8 @@ class Clock:
     def minutes_since_midnight(self, instant: datetime | None = None) -> int:
         """Minutes since local midnight, in the tenant's timezone."""
         local = self.now_local() if instant is None else self.to_local(instant)
-        return local.hour * 60 + local.minute
+        minutes = time_to_minutes(local)
+        return minutes if minutes is not None else 0
 
     def iso_weekday(self, instant: datetime | None = None) -> int:
         """ISO weekday: 1=Monday .. 7=Sunday, in the tenant's timezone."""

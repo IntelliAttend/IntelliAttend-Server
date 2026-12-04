@@ -21,17 +21,14 @@ from typing import Any
 
 
 class FrozenClock:
-    """A clock the test moves.
+    """A clock the test moves — across the whole stack.
 
-    `app.core.time` is the documented single place "now" comes from, so
-    freezing it there covers the product's own call sites - which is
-    most of them, because everything imports the module rather than the
-    function.
-
-    A call site that does `from app.core.time import now` binds the
-    function at import time and will not see the freeze. There are a
-    handful of those; they are listed in
-    `tests/architecture/test_time_is_the_single_source.py`.
+    `app.core.time.utc_now` is the single authoritative "now". Both
+    `app.core.time.now()` and every `Clock` (including `context_clock()`)
+    call through it, so patching it freezes the product, the kernel and
+    injected clocks alike. `context_clock` is patched as well so callers
+    that cached the function still get a clock at this instant while
+    keeping the current tenant's timezone.
     """
 
     def __init__(self, instant: datetime | None = None) -> None:
@@ -60,18 +57,29 @@ class FrozenClock:
         self._instant = instant
         return self._instant
 
-    def install(self, monkeypatch) -> "FrozenClock":
-        """Patch `app.core.time` to answer from this clock."""
+    def install(self, monkeypatch) -> FrozenClock:
+        """Freeze `app.core.time`, Clock and context_clock together."""
         from app.core import time as time_module
 
         monkeypatch.setattr(time_module, "now", self.now)
         monkeypatch.setattr(time_module, "today", self.today)
         monkeypatch.setattr(time_module, "utc_now", self.utc_now)
+
+        def frozen_context_clock():
+            from app.core.timekernel.clock import Clock
+
+            return Clock(time_module.current_timezone(), _utc_now=self.utc_now)
+
+        import app.core.timekernel as timekernel
+        from app.core.timekernel import clock as clock_module
+
+        monkeypatch.setattr(clock_module, "context_clock", frozen_context_clock)
+        monkeypatch.setattr(timekernel, "context_clock", frozen_context_clock)
         return self
 
     # `minutes_since_midnight` and `day_of_week` take an optional
     # argument and default to now(), so they follow the patched now().
-    def __enter__(self) -> "FrozenClock":
+    def __enter__(self) -> FrozenClock:
         return self
 
     def __exit__(self, *exc: object) -> None:
@@ -190,7 +198,7 @@ class FakePaymentGateway:
 GATEWAY_WEBHOOK_SECRET = "test-gateway-webhook-secret-not-for-production"
 
 
-class GatewayDeclined(Exception):
+class GatewayDeclined(Exception):  # noqa: N818 - public fake name used by tests
     """The fake gateway refused the charge."""
 
 
@@ -219,7 +227,9 @@ class WebhookReceiverDouble:
         secret: str,
         timestamp: int | None = None,
     ) -> dict[str, Any]:
-        stamp = timestamp if timestamp is not None else int(datetime.now(UTC).timestamp())
+        from app.core import time as time_module
+
+        stamp = timestamp if timestamp is not None else int(time_module.utc_now().timestamp())
         signature = hmac.new(
             secret.encode(), f"{stamp}.{body}".encode(), hashlib.sha256
         ).hexdigest()

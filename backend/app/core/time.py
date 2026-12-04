@@ -26,6 +26,54 @@ from app.core.config import settings
 logger = logging.getLogger(__name__)
 
 EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
+_WEEKDAY_NAMES = (
+    "Monday",
+    "Tuesday",
+    "Wednesday",
+    "Thursday",
+    "Friday",
+    "Saturday",
+    "Sunday",
+)
+
+
+def zone_for(name: str) -> ZoneInfo:
+    """Resolve an IANA zone name, failing fast on a bad value."""
+    if not name or not isinstance(name, str):
+        raise ValueError(f"Invalid timezone: {name!r}")
+    try:
+        return ZoneInfo(name)
+    except (ValueError, KeyError) as exc:
+        raise ValueError(f"Invalid IANA timezone: {name!r}") from exc
+
+
+def time_to_minutes(value: time | datetime | str | None) -> int | None:
+    """Canonical wall-clock -> minutes-since-midnight conversion.
+
+    Returns ``None`` for missing/unparseable input so callers fail closed
+    instead of turning a bad value into 00:00.
+    """
+    if value is None:
+        return None
+    if isinstance(value, datetime):
+        return value.hour * 60 + value.minute
+    if isinstance(value, time):
+        return value.hour * 60 + value.minute
+    if isinstance(value, str):
+        parts = value.strip().split(":")
+        try:
+            hour, minute = int(parts[0]), int(parts[1])
+        except (ValueError, IndexError):
+            return None
+        if not (0 <= hour <= 23 and 0 <= minute <= 59):
+            return None
+        return hour * 60 + minute
+    return None
+
+
+def weekday_name(dt: datetime) -> str:
+    """Locale-independent English weekday name for a local datetime."""
+    return _WEEKDAY_NAMES[dt.isoweekday() - 1]
 
 
 class ClientEpochOutOfBoundsError(ValueError):
@@ -47,7 +95,7 @@ def validate_client_epoch(
         return None
     if seconds < 0:
         raise ClientEpochOutOfBoundsError("client epoch cannot be negative")
-    reference = now or datetime.now(UTC)
+    reference = now or utc_now()
     if reference.tzinfo is None:
         reference = reference.replace(tzinfo=UTC)
     delta = reference.timestamp() - seconds
@@ -81,15 +129,15 @@ def current_timezone() -> str:
 def current_zone() -> ZoneInfo:
     tz = current_timezone()
     try:
-        return ZoneInfo(tz)
-    except Exception:
+        return zone_for(tz)
+    except ValueError:
         logger.warning("Invalid timezone %r; falling back to %s", tz, settings.TIMEZONE)
-        return ZoneInfo(settings.TIMEZONE)
+        return zone_for(settings.TIMEZONE)
 
 
 def now() -> datetime:
     """Current instant in the tenant's timezone (tz-aware)."""
-    return datetime.now(current_zone())
+    return utc_now().astimezone(current_zone())
 
 
 def today() -> date:
@@ -103,7 +151,8 @@ def minutes_since_midnight(dt: datetime | None = None) -> int:
         dt = now()
     elif dt.tzinfo is not None:
         dt = dt.astimezone(current_zone())
-    return dt.hour * 60 + dt.minute
+    minutes = time_to_minutes(dt)
+    return minutes if minutes is not None else 0
 
 
 def day_of_week(dt: datetime | None = None) -> int:
@@ -123,7 +172,11 @@ def to_utc(dt: datetime) -> datetime:
 
 
 def utc_now() -> datetime:
-    """Current instant in UTC — for storing timestamptz values."""
+    """The one authoritative 'now': an aware UTC instant.
+
+    Clock, tests and every conversion in this module route through here, so
+    freezing this function freezes the whole stack.
+    """
     return datetime.now(UTC)
 
 
@@ -132,7 +185,7 @@ def to_tenant_date(value: datetime, tz: str | None = None) -> date:
 
     A naive datetime is interpreted as UTC rather than server-local time.
     """
-    zone = ZoneInfo(tz or current_timezone())
+    zone = zone_for(tz or current_timezone())
     if value.tzinfo is None:
         value = value.replace(tzinfo=UTC)
     return value.astimezone(zone).date()

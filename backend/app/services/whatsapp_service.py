@@ -11,13 +11,16 @@ Set OPENWA_ENABLED=True and configure OPENWA_API_URL / OPENWA_API_KEY / OPENWA_S
 
 import logging
 import re
-from datetime import UTC, datetime, timedelta, timezone
+from datetime import UTC, datetime
 from typing import Any
+from zoneinfo import ZoneInfo
 
 import httpx
 
+from app.core import time as time_module
 from app.core.config import settings
 from app.core.tenancy.repository import scope_select
+from app.core.time import current_timezone
 
 logger = logging.getLogger(__name__)
 
@@ -143,7 +146,7 @@ async def send_attendance_report(
         date_str: Date string (defaults to today).
     """
     if date_str is None:
-        date_str = datetime.now(UTC).strftime("%d %b %Y")
+        date_str = time_module.now().strftime("%d %b %Y")
 
     pct = (present_count / total_students * 100) if total_students > 0 else 0.0
 
@@ -174,7 +177,6 @@ async def send_attendance_report(
 
 # ── Faculty PIN delivery (individual chats) ───────────────────────────
 
-_IST = timezone(timedelta(hours=5, minutes=30))  # India has no DST — fixed offset is safe
 
 
 def normalize_number(phone: str | None) -> str | None:
@@ -244,7 +246,8 @@ def _mask_phone(phone: str) -> str:
 def format_pin_message(faculty_name: str, pin: str, expires_at: datetime | str) -> str:
     """Build the WhatsApp body for a freshly generated faculty SmartBoard PIN.
 
-    expires_at is stored naive-UTC in the faculty_pins table; rendered in IST.
+    expires_at is stored naive-UTC in the faculty_pins table; rendered in the
+    tenant's own timezone.
     Keep the message lean — nothing beyond name, PIN and expiry, so an
     accidental forward leaks nothing else.
     """
@@ -252,7 +255,7 @@ def format_pin_message(faculty_name: str, pin: str, expires_at: datetime | str) 
         expires_at = datetime.fromisoformat(expires_at)
     if expires_at.tzinfo is None:
         expires_at = expires_at.replace(tzinfo=UTC)
-    local = expires_at.astimezone(_IST)
+    local = expires_at.astimezone(ZoneInfo(current_timezone()))
     pretty_pin = f"{pin[:3]} {pin[3:]}"
     return "\n".join(
         [
@@ -261,7 +264,7 @@ def format_pin_message(faculty_name: str, pin: str, expires_at: datetime | str) 
             f"Hello {faculty_name or 'Faculty'},",
             "",
             f"Your SmartBoard PIN: *{pretty_pin}*",
-            f"Valid until: *{local.strftime('%d %b %Y, %I:%M %p')} IST*",
+            f"Valid until: *{local.strftime('%d %b %Y, %I:%M %p')} {local.tzname()}*",
             "",
             "Enter this PIN on the classroom SmartBoard to start your session.",
             "",
