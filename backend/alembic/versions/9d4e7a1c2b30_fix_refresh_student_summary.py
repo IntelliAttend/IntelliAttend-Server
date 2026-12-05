@@ -62,6 +62,7 @@ $function$;
 
 def upgrade() -> None:
     import sqlalchemy as sa
+
     from alembic import op
 
     op.execute(sa.text(_FIXED))
