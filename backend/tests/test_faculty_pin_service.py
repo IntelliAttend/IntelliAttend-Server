@@ -10,6 +10,7 @@ from app.core.tenancy.context import TenantContext, set_tenant_context  # noqa: 
 from app.services import pin_service as pin_service_module  # noqa: E402
 from app.services.pin_service import (  # noqa: E402
     PIN_LENGTH,
+    PinService,
     _hash_pin,
     _lookup_hash,
     _verify_pin,
@@ -149,3 +150,34 @@ async def test_delete_pin(monkeypatch):
     assert result == {"has_pin": False, "deleted": True}
     assert session.committed is True
     assert session.deleted is record
+
+
+class _FakeRedis:
+    def __init__(self, values):
+        self.values = dict(values)
+
+    async def get(self, key):
+        value = self.values.get(key)
+        return str(value).encode() if value is not None else None
+
+    async def incr(self, key):
+        self.values[key] = int(self.values.get(key, 0)) + 1
+        return self.values[key]
+
+    async def expire(self, _key, _ttl):
+        return True
+
+    async def delete(self, key):
+        self.values.pop(key, None)
+        return True
+
+
+async def test_find_faculty_by_pin_is_rate_limited_before_lookup(monkeypatch):
+    fake_redis = _FakeRedis({"pin_attempt:board-1": "5"})
+    monkeypatch.setattr(pin_service_module.redis_core, "redis_client", fake_redis)
+
+    with pytest.raises(HTTPException) as exc:
+        await PinService().find_faculty_by_pin("123456", "board-1")
+
+    assert exc.value.status_code == 429
+    assert exc.value.detail["error_code"] == "PIN_RATE_LIMITED"

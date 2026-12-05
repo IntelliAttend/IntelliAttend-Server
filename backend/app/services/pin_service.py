@@ -261,8 +261,12 @@ class PinService:
     async def find_faculty_by_pin(self, pin: str, board_id: str) -> str:
         """Identify faculty from a 6-digit PIN. Fast O(1) lookup via pin_lookup_hash.
 
-        Returns faculty_id on success. Raises HTTPException on failure.
+        Rate limiting is keyed by board because the faculty id is unknown until
+        the lookup succeeds. The board cannot bypass this with local retries.
         """
+        # Board-level brute-force guard before any PIN lookup.
+        await self._check_attempt_rate_limit(board_id)
+
         lookup = _lookup_hash(pin)
 
         factory = get_session_factory()
@@ -274,6 +278,7 @@ class PinService:
             ).scalar_one_or_none()
 
             if not record:
+                await self._increment_attempt(board_id)
                 raise HTTPException(
                     status_code=status.HTTP_401_UNAUTHORIZED,
                     detail={
@@ -284,6 +289,7 @@ class PinService:
 
             # Verify with slow hash (defense in depth)
             if not _verify_pin(pin, record.pin_salt, record.pin_hash):
+                await self._increment_attempt(board_id)
                 raise HTTPException(
                     status_code=status.HTTP_401_UNAUTHORIZED,
                     detail={
@@ -292,6 +298,9 @@ class PinService:
                     },
                 )
 
+        # Success: clear both the board key and the faculty key.
+        await self._reset_attempts(board_id)
+        await self._reset_attempts(record.faculty_id)
         return record.faculty_id  # type: ignore[no-any-return]
 
     # ── View current PIN status (without revealing the PIN) ───────────
