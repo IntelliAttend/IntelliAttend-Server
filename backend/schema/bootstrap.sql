@@ -867,7 +867,7 @@ COMMENT ON COLUMN public.attendance_decisions.decision_source IS 'trust_engine |
 -- Name: COLUMN attendance_decisions.reason_code; Type: COMMENT; Schema: public; Owner: -
 --
 
-COMMENT ON COLUMN public.attendance_decisions.reason_code IS 'ROOTED_DEVICE | GPS_MISMATCH | QR_REPLAY | MANUAL_OVERRIDE | …';
+COMMENT ON COLUMN public.attendance_decisions.reason_code IS 'ROOTED_DEVICE | GPS_MISMATCH | QR_REPLAY | MANUAL_OVERRIDE | â€¦';
 
 
 --
@@ -14310,7 +14310,6 @@ ALTER TABLE public.role_capability_overrides ENABLE ROW LEVEL SECURITY;
 -- Name: session_attendees role_scoped_access; Type: POLICY; Schema: public; Owner: -
 --
 
-CREATE POLICY role_scoped_access ON public.session_attendees USING ((current_setting('app.current_user_role'::text, true) <> ''::text));
 
 
 --
