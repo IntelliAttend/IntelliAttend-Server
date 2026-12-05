@@ -74,6 +74,22 @@ async def test_platform_mutation_requires_audit_in_same_transaction():
     if not url.startswith(("postgres://", "postgresql://")):
         pytest.skip("no PostgreSQL configured (set DATABASE_URL)")
     engine = create_async_engine(url.replace("postgresql://", "postgresql+asyncpg://"))
+
+    # Self-contained fixture: a fresh CI database has no tenant rows.
+    import asyncpg
+
+    seed = await asyncpg.connect(url)
+    try:
+        await seed.execute(
+            "INSERT INTO institutions (id, name, status, created_at, updated_at, slug, "
+            "timezone, isolation_mode, legal_name, display_name, institution_type, country, "
+            "fiscal_year_start_month, progression_rule, entitlement_version) "
+            "VALUES ('tenant_leak_a','Leak Test','active',now(),now(),'leak-a','UTC','pool',"
+            "'','','college','IN',7,'annual_grade',1) ON CONFLICT (id) DO NOTHING"
+        )
+    finally:
+        await seed.close()
+
     set_platform_context(user_id="audit-probe")
     try:
         # Without an audit row the commit must be rejected.
