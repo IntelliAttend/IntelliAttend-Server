@@ -32,6 +32,8 @@ jobs:
 
       - name: Collect read-only evidence
         run: |
+          # pipefail so a failed ssh session is not masked by sed's exit code.
+          set -o pipefail
           ssh $SSH_OPTS "${{ secrets.STAGING_USER }}@${{ secrets.STAGING_HOST }}" bash -s <<'AUDIT' | sed -E 's/((password|passwd|pwd|token|secret|api[_-]?key|dsn)[=: ]+)[^ ,;"'"'"']+/\1***REDACTED***/Ig'
           set -u
           APP=/opt/intelliattend-staging
