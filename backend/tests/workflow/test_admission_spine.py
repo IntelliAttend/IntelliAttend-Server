@@ -91,14 +91,14 @@ async def _seed_flow(session: AsyncSession) -> None:
                 workflow_code="admission.approval",
                 from_state="registered",
                 action="agree_fee",
-                to_state="fee_agreed",
+                to_state="fee_selected",
                 label="Agree fee structure",
                 required_capability="admission:fee",
                 order=1,
             ),
             WorkflowTransition(
                 workflow_code="admission.approval",
-                from_state="fee_agreed",
+                from_state="fee_selected",
                 action="approve",
                 to_state="approved",
                 label="Approve admission",
@@ -162,7 +162,7 @@ async def test_a_student_walks_from_enquiry_to_enrolment(session):
         fee_structure_id="fee_structure_1",
         session=session,
     )
-    assert agreed["state"] == "fee_agreed"
+    assert agreed["state"] == "fee_selected"
     assert agreed["fee_structure_id"] == "fee_structure_1"
 
     # ── Stage 2: approval ───────────────────────────────────────────
@@ -278,6 +278,57 @@ async def test_agreeing_a_fee_needs_a_fee_structure(session):
             actor_id="u-1",
             actor_capabilities=CAPS,
             session=session,
+        )
+
+
+@pytest.mark.asyncio
+async def test_enrolment_refuses_an_unconfigured_academic_year(session):
+    """A5: academic_year is not caller-controlled truth.
+
+    The institution has only 2026-27 in its terms. A different year must be
+    refused before any student or enrolment row is created.
+    """
+    from app.modules.admissions.service import AdmissionError, AdmissionService
+
+    await _seed_flow(session)
+    enquiry = await AdmissionService.create_enquiry(
+        {"student_name": "Farah"}, created_by="u-1", session=session
+    )
+    for action in ("submit", "agree_fee", "approve"):
+        await AdmissionService.act(
+            enquiry["id"],
+            action,
+            actor_id="u-1",
+            actor_capabilities=CAPS,
+            fee_structure_id="fs1" if action == "agree_fee" else None,
+            session=session,
+        )
+    with pytest.raises(AdmissionError, match="not configured"):
+        await AdmissionService.enrol(
+            enquiry["id"], roll_number="26-004", academic_year="2030-31", session=session
+        )
+
+
+@pytest.mark.asyncio
+async def test_enrolment_refuses_a_malformed_academic_year(session):
+    from app.modules.admissions.service import AdmissionError, AdmissionService
+
+    await _seed_flow(session)
+    enquiry = await AdmissionService.create_enquiry(
+        {"student_name": "Gita"}, created_by="u-1", session=session
+    )
+    for action in ("submit", "agree_fee", "approve"):
+        await AdmissionService.act(
+            enquiry["id"],
+            action,
+            actor_id="u-1",
+            actor_capabilities=CAPS,
+            fee_structure_id="fs1" if action == "agree_fee" else None,
+            session=session,
+        )
+    with pytest.raises(AdmissionError, match="YYYY-YY"):
+        await AdmissionService.enrol(
+            enquiry["id"], roll_number="26-005", academic_year="2026", session=session
         )
 
 

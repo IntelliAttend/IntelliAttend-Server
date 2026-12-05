@@ -19,6 +19,7 @@ from starlette.responses import RedirectResponse
 
 from app.core import redis as _redis_module
 from app.core.authorization import AuthContext, authorize
+from app.core.config import settings
 from app.core.constants import SessionStatus
 from app.core.json_serializer import safe_json_dumps
 from app.core.tenancy.repository import guard_fetch_or_none, scope_select
@@ -40,6 +41,35 @@ def _background_task(coro):
     _pending_tasks.add(task)
     task.add_done_callback(_pending_tasks.discard)
     return task
+
+
+def _clock_drift_ms(server_received_at_ms: int, board_timestamp_ms: int | None) -> int | None:
+    """Server receipt minus the board's compensated clock; None if unsynced."""
+    if board_timestamp_ms is None:
+        return None
+    return server_received_at_ms - board_timestamp_ms
+
+
+def _reject_board_drift(drift_ms: int | None) -> None:
+    """Fail closed on a drifted board clock.
+
+    The board must be told *why* it was rejected and where to re-sync; an
+    opaque 400 leaves it replaying the same bad timestamps.
+    """
+    threshold = settings.BOARD_CLOCK_DRIFT_THRESHOLD_MS
+    if drift_ms is None or abs(drift_ms) <= threshold:
+        return
+    logger.warning("Clock drift rejected: drift=%dms threshold=%dms", drift_ms, threshold)
+    raise HTTPException(
+        status_code=400,
+        detail={
+            "error_code": "BOARD_CLOCK_DRIFT",
+            "message": "Board clock drift exceeds the allowed threshold. Re-sync via POST /board/time.",
+            "clock_drift_ms": drift_ms,
+            "threshold_ms": threshold,
+            "resync_endpoint": "/board/time",
+        },
+    )
 
 
 # =========================================================================
@@ -356,15 +386,15 @@ async def board_heartbeat(
 
     Clock drift monitoring:
       When board_timestamp_ms is provided (the board's compensated server time),
-      the server computes clock offset and logs warnings if drift exceeds 3s.
+      the server compares it with the authoritative receipt instant. Drift
+      beyond the configured threshold fails closed with ``BOARD_CLOCK_DRIFT``
+      and the board must re-sync through POST /board/time before retrying.
 
       Board firmware should:
         1. Call POST /board/time to compute clockOffset
         2. Include clockOffset compensated time as board_timestamp_ms in heartbeat
-        3. Monitor clock_drift_ms in the response; if > 3s, re-sync via /board/time
+        3. On error_code BOARD_CLOCK_DRIFT, call POST /board/time and retry
     """
-    DRIFT_WARN_THRESHOLD_MS = 3000
-
     board_id = ctx.user_id
     cache_key = f"board:heartbeat:{board_id}"
 
@@ -375,15 +405,9 @@ async def board_heartbeat(
         server_received_at_ms = (
             int(ingress_raw * 1000) if ingress_raw is not None else server_now_ms
         )
-        drift_ms = server_received_at_ms - body.board_timestamp_ms
-        if abs(drift_ms) > DRIFT_WARN_THRESHOLD_MS:
-            logger.warning(
-                "Clock drift board=%s drift=%dms threshold=%dms",
-                board_id,
-                drift_ms,
-                DRIFT_WARN_THRESHOLD_MS,
-            )
+        drift_ms = _clock_drift_ms(server_received_at_ms, body.board_timestamp_ms)
 
+        # Audit the reading even when we reject it, then fail closed.
         _background_task(
             _log_drift_to_db(
                 board_id=board_id,
@@ -394,9 +418,10 @@ async def board_heartbeat(
                 uptime_seconds=body.uptimeSeconds,
                 app_version=body.appVersion,
                 screen_state=body.screenState,
-                drift_detected=abs(drift_ms) > DRIFT_WARN_THRESHOLD_MS,
+                drift_detected=abs(drift_ms) > settings.BOARD_CLOCK_DRIFT_THRESHOLD_MS,
             )
         )
+        _reject_board_drift(drift_ms)
 
     _background_task(
         _log_heartbeat_to_db(
@@ -452,11 +477,8 @@ async def board_heartbeat(
         "session": session_context,
     }
     if drift_ms is not None:
+        # Any drift beyond the threshold was already rejected above.
         response["clock_drift_ms"] = drift_ms
-        if abs(drift_ms) > DRIFT_WARN_THRESHOLD_MS:
-            response["clock_drift_warning"] = (
-                "Board clock drift exceeds 3s. Call POST /board/time to re-sync."
-            )
 
     if config:
         response["config"] = config
@@ -1153,10 +1175,12 @@ async def tap_attendance(
     if not is_active and session.status in ("closed", "CLOSED") and session.ended_at:
         from datetime import timedelta as _td
 
+        from app.core.timekernel.policy import session_time_policy
+
         ended = session.ended_at
         if ended.tzinfo is None:
             ended = ended.replace(tzinfo=UTC)
-        grace_window = ended + _td(minutes=120)
+        grace_window = ended + _td(minutes=session_time_policy().closed_session_grace_minutes)
         if datetime.now(UTC) <= grace_window:
             is_recently_closed = True
 
@@ -1250,10 +1274,12 @@ async def offline_sync_attendance(
     if not is_active and session.status in ("closed", "CLOSED") and session.ended_at:
         from datetime import timedelta as _td
 
+        from app.core.timekernel.policy import session_time_policy
+
         ended = session.ended_at
         if ended.tzinfo is None:
             ended = ended.replace(tzinfo=UTC)
-        grace_window = ended + _td(minutes=120)
+        grace_window = ended + _td(minutes=session_time_policy().closed_session_grace_minutes)
         if datetime.now(UTC) <= grace_window:
             is_recently_closed = True
             logger.info(

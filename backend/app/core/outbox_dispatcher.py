@@ -80,7 +80,12 @@ async def dispatch_once(*, limit: int = 50) -> dict:
             if not events:
                 return {"scanned": 0, "delivered": 0, "failed": 0, "skipped": 0}
 
-            result = await Outbox._dispatch_in(session, limit=limit)
+            # Dispatch only the events that claim_pending actually selected.
+            # Re-selecting the oldest pending/failed rows here lets a parked,
+            # repeatedly failing event occupy every retry slot.
+            result = await Outbox._dispatch_in(
+                session, limit=limit, event_ids=[event.id for event in events]
+            )
         await session.commit()
         return result
 

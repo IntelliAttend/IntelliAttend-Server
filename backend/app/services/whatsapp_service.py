@@ -11,13 +11,16 @@ Set OPENWA_ENABLED=True and configure OPENWA_API_URL / OPENWA_API_KEY / OPENWA_S
 
 import logging
 import re
-from datetime import UTC, datetime, timedelta, timezone
+from datetime import UTC, datetime
 from typing import Any
+from zoneinfo import ZoneInfo
 
 import httpx
 
+from app.core import time as time_module
 from app.core.config import settings
 from app.core.tenancy.repository import scope_select
+from app.core.time import current_timezone
 
 logger = logging.getLogger(__name__)
 
@@ -143,7 +146,7 @@ async def send_attendance_report(
         date_str: Date string (defaults to today).
     """
     if date_str is None:
-        date_str = datetime.now(UTC).strftime("%d %b %Y")
+        date_str = time_module.now().strftime("%d %b %Y")
 
     pct = (present_count / total_students * 100) if total_students > 0 else 0.0
 
@@ -174,7 +177,6 @@ async def send_attendance_report(
 
 # ── Faculty PIN delivery (individual chats) ───────────────────────────
 
-_IST = timezone(timedelta(hours=5, minutes=30))  # India has no DST — fixed offset is safe
 
 
 def normalize_number(phone: str | None) -> str | None:
@@ -244,9 +246,9 @@ def _mask_phone(phone: str) -> str:
 def format_pin_message(faculty_name: str, pin: str, expires_at: datetime | str | None) -> str:
     """Build the WhatsApp body for a faculty SmartBoard PIN.
 
-    Keep the message lean — nothing beyond name and PIN, so an accidental
-    forward leaks nothing else. The PIN does not expire until the faculty
-    changes it.
+    Keep the message lean: nothing beyond name and PIN (and an expiry line
+    only when the PIN actually has one). An accidental forward leaks nothing
+    else. Expiry is rendered in the tenant timezone, never a fixed offset.
     """
     pretty_pin = f"{pin[:3]} {pin[3:]}"
     lines = [
@@ -261,8 +263,10 @@ def format_pin_message(faculty_name: str, pin: str, expires_at: datetime | str |
             expires_at = datetime.fromisoformat(expires_at)
         if expires_at.tzinfo is None:
             expires_at = expires_at.replace(tzinfo=UTC)
-        local = expires_at.astimezone(_IST)
-        lines.append(f"Valid until: *{local.strftime('%d %b %Y, %I:%M %p')} IST*")
+        local = expires_at.astimezone(ZoneInfo(current_timezone()))
+        lines.append(
+            f"Valid until: *{local.strftime('%d %b %Y, %I:%M %p')} {local.tzname()}*"
+        )
     lines.extend(
         [
             "",

@@ -1,4 +1,4 @@
-"""FeeService - structures, agreements, collection, refunds, and the ledger.
+﻿"""FeeService - structures, agreements, collection, refunds, and the ledger.
 
 The rule that shapes this module: **there is no stored "due" column.**
 
@@ -20,15 +20,16 @@ and the refund path that runs alongside it.
 from __future__ import annotations
 
 import logging
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from typing import Any
 
-from sqlalchemy import func, select
+from sqlalchemy import case, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_session_factory
 from app.core.outbox import Outbox
-from app.core.tenancy.repository import scope_select, stamp_instance
+from app.core.tenancy.audit import record_tenant_audit
+from app.core.tenancy.repository import guard_fetch_or_none, scope_select, stamp_instance
 from app.core.workflow import WorkflowEngine
 from app.models.fee import (
     FeeAdjustment,
@@ -36,6 +37,7 @@ from app.models.fee import (
     FeeAgreementLine,
     FeeFirm,
     FeeHead,
+    FeeInstalment,
     FeeReceipt,
     FeeRefund,
     FeeStructure,
@@ -158,6 +160,13 @@ class FeeService:
         ).scalar_one_or_none()
         if firm is None:
             raise FeeNotFoundError(f"No fee firm {firm_code!r}")
+        existing = (
+            await session.execute(
+                scope_select(select(FeeHead).where(FeeHead.code == code), FeeHead)
+            )
+        ).scalar_one_or_none()
+        if existing is not None:
+            raise FeeStateError(f"A fee head with code {code!r} already exists")
         head = FeeHead(
             firm_id=firm.id,
             code=code,
@@ -269,6 +278,141 @@ class FeeService:
     # ------------------------------------------------------------------
     # structures
     # ------------------------------------------------------------------
+    @staticmethod
+    async def _generate_instalments(
+        session: AsyncSession,
+        agreement: FeeAgreement,
+        template_lines: list[FeeStructureLine],
+    ) -> list[FeeInstalment]:
+        """One instalment per period of each head's recurrence.
+
+        ``once`` produces one instalment with no due date; ``term`` two;
+        ``month`` three; ``year`` one dated at the fiscal year end. Amounts
+        are split evenly and rounded so the sum equals the agreed amount.
+        """
+        counts = {"once": 1, "term": 2, "month": 3, "year": 1}
+        created: list[FeeInstalment] = []
+        year_start = int(str(agreement.academic_year)[:4])
+        for line in template_lines:
+            head = guard_fetch_or_none(await session.get(FeeHead, line.head_id))
+            recurrence = getattr(head, "recurrence", "once") if head else "once"
+            n = counts.get(recurrence, 1)
+            base = _round(line.amount / n)
+            for seq in range(1, n + 1):
+                due = None
+                if recurrence == "term":
+                    due = date(year_start, 7 if seq == 1 else 1, 1)
+                elif recurrence == "month":
+                    due = date(year_start, 7 + (seq - 1) * 3, 1)
+                    if due.month > 12:
+                        due = date(year_start + 1, due.month - 12, 1)
+                elif recurrence == "year":
+                    due = date(year_start + 1, 6, 30)
+                amount = base
+                if seq == n:  # last instalment absorbs rounding residue
+                    amount = _round(float(line.amount or 0) - base * (n - 1))
+                row = FeeInstalment(
+                    institution_id=agreement.institution_id,
+                    agreement_id=agreement.id, head_id=line.head_id,
+                    sequence=seq, due_date=due, amount=amount,
+                )
+                stamp_instance(row)
+                session.add(row)
+                created.append(row)
+        await session.flush()
+        return created
+
+    @staticmethod
+    async def revise_structure(
+        *,
+        structure_id: str,
+        lines: list[dict[str, Any]],
+        name: str | None = None,
+        effective_from: date | None = None,
+        session: AsyncSession | None = None,
+    ) -> dict[str, Any]:
+        """Close the old structure and open a new version (C4).
+
+        Students who already agreed keep their old snapshot. The new version
+        is used only by future agreements.
+        """
+        if session is not None:
+            return await FeeService._revise_in(
+                session, structure_id=structure_id, lines=lines,
+                name=name, effective_from=effective_from,
+            )
+        factory = get_session_factory()
+        async with factory() as own:
+            out = await FeeService._revise_in(
+                own, structure_id=structure_id, lines=lines,
+                name=name, effective_from=effective_from,
+            )
+            await own.commit()
+            return out
+
+    @staticmethod
+    async def _revise_in(
+        session: AsyncSession,
+        *,
+        structure_id: str,
+        lines: list[dict[str, Any]],
+        name: str | None,
+        effective_from: date | None,
+    ) -> dict[str, Any]:
+        old = (
+            await session.execute(
+                scope_select(select(FeeStructure).where(FeeStructure.id == structure_id), FeeStructure)
+            )
+        ).scalar_one_or_none()
+        if old is None:
+            raise FeeNotFoundError(f"No fee structure {structure_id!r}")
+        if not lines:
+            raise FeeError("A fee structure needs at least one line")
+
+        new = FeeStructure(
+            code=old.code,
+            name=name or old.name,
+            programme_id=old.programme_id,
+            campus_id=old.campus_id,
+            academic_year=old.academic_year,
+            version=old.version + 1,
+            effective_from=effective_from,
+            is_active=True,
+        )
+        stamp_instance(new)
+        session.add(new)
+        await session.flush()
+
+        for spec in lines:
+            head_code = str(spec.get("head_code") or spec.get("head_id"))
+            head = (
+                await session.execute(
+                    scope_select(select(FeeHead).where(FeeHead.code == head_code), FeeHead)
+                )
+            ).scalar_one_or_none()
+            if head is None:
+                raise FeeNotFoundError(f"No fee head {head_code!r}")
+            line = FeeStructureLine(
+                structure_id=new.id,
+                head_id=head.id,
+                amount=float(spec.get("amount") or 0),
+            )
+            stamp_instance(line)
+            session.add(line)
+        await session.flush()
+
+        old.is_active = False
+        from app.core.time import tenant_today
+
+        old.effective_to = effective_from or tenant_today()
+        old.superseded_by_id = new.id
+        await session.flush()
+        logger.info("fee structure revised: %s v%s -> v%s", old.code, old.version, new.version)
+        return {
+            "id": new.id, "code": new.code, "version": new.version,
+            "supersedes": old.id, "total": sum(float(s.get("amount") or 0) for s in lines),
+        }
+
     @staticmethod
     async def create_structure(
         *,
@@ -427,12 +571,27 @@ class FeeService:
         if structure is None:
             raise FeeNotFoundError(f"No fee structure {structure_code!r}")
 
-        # One active agreement per student per academic year.
+        # A5: the fee year must be a real term of this institution.
+        from app.core.academic import AcademicYearError, validate_academic_year
+
+        tenant_id = structure.institution_id
+        if not tenant_id:
+            raise FeeError("Fee structure has no institution")
+        try:
+            academic_year = await validate_academic_year(
+                session, tenant_id, academic_year or structure.academic_year
+            )
+        except AcademicYearError as exc:
+            raise FeeError(str(exc)) from exc
+
+        # C1: one ACTIVE agreement per student PER ACADEMIC YEAR. A student
+        # may have Year 1 = 50,000 and Year 2 = 55,000 at the same time.
         existing = (
             await session.execute(
                 scope_select(
                     select(FeeAgreement).where(
                         FeeAgreement.student_id == student_id,
+                        FeeAgreement.academic_year == academic_year,
                         FeeAgreement.status == "active",
                     ),
                     FeeAgreement,
@@ -442,7 +601,7 @@ class FeeService:
         if existing is not None:
             raise FeeStateError(
                 f"Student {student_id!r} already has an active fee agreement "
-                f"({existing.id}); supersede it before applying another."
+                f"for {academic_year} ({existing.id}); supersede it before applying another."
             )
 
         template_lines = list(
@@ -480,9 +639,12 @@ class FeeService:
             )
             stamp_instance(line)
             session.add(line)
-            total += tl.amount
+            total += float(tl.amount or 0)
         agreement.agreed_total = _round(total)
         await session.flush()
+
+        # C5: turn each head's recurrence into a dated instalment schedule.
+        await FeeService._generate_instalments(session, agreement, template_lines)
 
         await Outbox.publish(
             session,
@@ -493,7 +655,7 @@ class FeeService:
                 "agreement_id": agreement.id,
                 "student_id": student_id,
                 "structure_code": structure.code,
-                "agreed_total": agreement.agreed_total,
+                "agreed_total": float(agreement.agreed_total or 0),
                 "admission_id": admission_id,
             },
             dedupe_key=f"fee.agreed:{agreement.id}",
@@ -523,6 +685,7 @@ class FeeService:
         received_by: str | None = None,
         period_label: str | None = None,
         remarks: str | None = None,
+        academic_year: str | None = None,
         campus_id: str | None = None,
         session: AsyncSession | None = None,
     ) -> dict[str, Any]:
@@ -545,6 +708,7 @@ class FeeService:
                 received_by=received_by,
                 period_label=period_label,
                 remarks=remarks,
+                academic_year=academic_year,
                 campus_id=campus_id,
             )
         factory = get_session_factory()
@@ -561,6 +725,7 @@ class FeeService:
                 received_by=received_by,
                 period_label=period_label,
                 remarks=remarks,
+                academic_year=academic_year,
                 campus_id=campus_id,
             )
             await own.commit()
@@ -580,25 +745,50 @@ class FeeService:
         received_by: str | None,
         period_label: str | None,
         remarks: str | None,
+        academic_year: str | None,
         campus_id: str | None,
     ) -> dict[str, Any]:
         if amount <= 0:
             raise FeeError("A receipt amount must be positive")
+        allowed_modes = {"cash", "cheque", "online", "transfer", "dd", "upi", "card"}
+        if mode not in allowed_modes:
+            raise FeeError(f"Unsupported payment mode {mode!r}")
 
         if agreement_id is None:
+            stmt = select(FeeAgreement).where(
+                FeeAgreement.student_id == student_id,
+                FeeAgreement.status == "active",
+            )
+            if academic_year:
+                stmt = stmt.where(FeeAgreement.academic_year == academic_year)
             active = (
-                await session.execute(
-                    scope_select(
-                        select(FeeAgreement).where(
-                            FeeAgreement.student_id == student_id,
-                            FeeAgreement.status == "active",
-                        ),
-                        FeeAgreement,
-                    )
-                )
+                await session.execute(scope_select(stmt, FeeAgreement))
             ).scalars().first()
             if active is not None:
                 agreement_id = active.id
+
+        # C1/C2: a receipt belongs to exactly one academic year. Derive it
+        # from the agreement when the caller did not supply it. A caller-
+        # supplied agreement must belong to the student paying, not merely to
+        # the same tenant (the refund path already enforces this).
+        if agreement_id is not None:
+            agreement = guard_fetch_or_none(await session.get(FeeAgreement, agreement_id))
+            if agreement is not None:
+                if agreement.student_id != student_id:
+                    raise FeeStateError("Agreement does not belong to this student")
+                if academic_year is None:
+                    academic_year = agreement.academic_year
+        if academic_year is None:
+            from app.core.academic import current_academic_year
+
+            academic_year = await current_academic_year(
+                session, FeeService._tenant_id(session)
+            )
+        from app.core.academic import validate_academic_year
+
+        academic_year = await validate_academic_year(
+            session, FeeService._tenant_id(session), academic_year
+        )
 
         from app.core.scope import numbering_scope
         from app.core.settings import get_setting
@@ -632,6 +822,8 @@ class FeeService:
             received_by=received_by,
             received_at=datetime.now(UTC),
             period_label=period_label,
+            academic_year=academic_year,
+            campus_id=campus_id,
             remarks=remarks,
         )
         stamp_instance(receipt)
@@ -647,7 +839,7 @@ class FeeService:
                 "receipt_id": receipt.id,
                 "number": number,
                 "student_id": student_id,
-                "amount": receipt.amount,
+                "amount": float(receipt.amount or 0),
                 "mode": mode,
                 "head_id": head_id,
             },
@@ -659,11 +851,91 @@ class FeeService:
             "id": receipt.id,
             "number": number,
             "student_id": student_id,
-            "amount": receipt.amount,
+            "amount": float(receipt.amount or 0),
             "mode": mode,
             "agreement_id": agreement_id,
             "received_at": receipt.received_at.isoformat(),
         }
+
+    @staticmethod
+    async def cancel_receipt(
+        receipt_id: str,
+        *,
+        actor_id: str | None = None,
+        reason: str | None = None,
+        session: AsyncSession | None = None,
+    ) -> dict[str, Any]:
+        if session is not None:
+            return await FeeService._cancel_receipt_in(session, receipt_id, actor_id, reason)
+        factory = get_session_factory()
+        async with factory() as own:
+            out = await FeeService._cancel_receipt_in(own, receipt_id, actor_id, reason)
+            await own.commit()
+            return out
+
+    @staticmethod
+    async def _cancel_receipt_in(
+        session: AsyncSession, receipt_id: str, actor_id: str | None, reason: str | None
+    ) -> dict[str, Any]:
+        receipt = (
+            await session.execute(
+                scope_select(select(FeeReceipt).where(FeeReceipt.id == receipt_id), FeeReceipt)
+            )
+        ).scalar_one_or_none()
+        if receipt is None:
+            raise FeeNotFoundError(f"No receipt {receipt_id!r}")
+        if receipt.cancelled_at is not None:
+            return {"id": receipt.id, "number": receipt.number, "status": "cancelled", "cancelled_at": receipt.cancelled_at.isoformat()}
+        refund_exists = (
+            await session.execute(
+                scope_select(select(FeeRefund.id).where(FeeRefund.receipt_id == receipt_id, FeeRefund.status.in_(["requested","approved","paid"])), FeeRefund)
+            )
+        ).scalars().first()
+        if refund_exists is not None:
+            raise FeeStateError("Receipt has a refund and cannot be cancelled")
+        receipt.cancelled_at = datetime.now(UTC)
+        receipt.cancelled_by = actor_id
+        if reason:
+            receipt.remarks = ((receipt.remarks or "") + f"\n[cancelled] {reason}").strip()
+        await session.flush()
+        await record_tenant_audit(
+            session,
+            institution_id=receipt.institution_id,
+            actor_id=actor_id or "system",
+            action="fee.receipt.cancelled",
+            target_id=receipt.id,
+            detail={"receipt_number": receipt.number, "student_id": receipt.student_id, "amount": float(receipt.amount or 0), "reason": reason},
+        )
+        return {"id": receipt.id, "number": receipt.number, "status": "cancelled", "cancelled_at": receipt.cancelled_at.isoformat()}
+
+    @staticmethod
+    async def reactivate_receipt(receipt_id: str, *, actor_id: str | None = None, session: AsyncSession | None = None) -> dict[str, Any]:
+        if session is not None:
+            return await FeeService._reactivate_receipt_in(session, receipt_id, actor_id)
+        factory = get_session_factory()
+        async with factory() as own:
+            out = await FeeService._reactivate_receipt_in(own, receipt_id, actor_id)
+            await own.commit()
+            return out
+
+    @staticmethod
+    async def _reactivate_receipt_in(session: AsyncSession, receipt_id: str, actor_id: str | None) -> dict[str, Any]:
+        receipt = (await session.execute(scope_select(select(FeeReceipt).where(FeeReceipt.id == receipt_id), FeeReceipt))).scalar_one_or_none()
+        if receipt is None:
+            raise FeeNotFoundError(f"No receipt {receipt_id!r}")
+        receipt.cancelled_at = None
+        receipt.cancelled_by = None
+        receipt.remarks = ((receipt.remarks or "") + f"\n[reactivated] by {actor_id or 'system'}").strip()
+        await session.flush()
+        await record_tenant_audit(
+            session,
+            institution_id=receipt.institution_id,
+            actor_id=actor_id or "system",
+            action="fee.receipt.reactivated",
+            target_id=receipt.id,
+            detail={"receipt_number": receipt.number, "student_id": receipt.student_id, "amount": float(receipt.amount or 0)},
+        )
+        return {"id": receipt.id, "number": receipt.number, "status": "active"}
 
     # ------------------------------------------------------------------
     # adjustments
@@ -676,6 +948,7 @@ class FeeService:
         kind: str = "credit",
         head_id: str | None = None,
         agreement_id: str | None = None,
+        academic_year: str | None = None,
         reason: str | None = None,
         created_by: str | None = None,
         session: AsyncSession | None = None,
@@ -691,6 +964,7 @@ class FeeService:
                 kind=kind,
                 head_id=head_id,
                 agreement_id=agreement_id,
+                academic_year=academic_year,
                 reason=reason,
                 created_by=created_by,
             )
@@ -703,6 +977,7 @@ class FeeService:
                 kind=kind,
                 head_id=head_id,
                 agreement_id=agreement_id,
+                academic_year=academic_year,
                 reason=reason,
                 created_by=created_by,
             )
@@ -718,13 +993,30 @@ class FeeService:
         kind: str,
         head_id: str | None,
         agreement_id: str | None,
+        academic_year: str | None,
         reason: str | None,
         created_by: str | None,
     ) -> dict[str, Any]:
+        if academic_year is None and agreement_id is not None:
+            agreement = guard_fetch_or_none(await session.get(FeeAgreement, agreement_id))
+            if agreement is not None:
+                academic_year = agreement.academic_year
+        if academic_year is None:
+            from app.core.academic import current_academic_year
+
+            academic_year = await current_academic_year(
+                session, FeeService._tenant_id(session)
+            )
+        from app.core.academic import validate_academic_year
+
+        academic_year = await validate_academic_year(
+            session, FeeService._tenant_id(session), academic_year
+        )
         adjustment = FeeAdjustment(
             student_id=student_id,
             agreement_id=agreement_id,
             head_id=head_id,
+            academic_year=academic_year,
             kind=kind,
             amount=_round(amount),
             reason=reason,
@@ -739,6 +1031,52 @@ class FeeService:
             "kind": kind,
             "amount": adjustment.amount,
             "reason": reason,
+        }
+
+    @staticmethod
+    async def approve_adjustment(
+        adjustment_id: str,
+        *,
+        actor_id: str | None = None,
+        session: AsyncSession | None = None,
+    ) -> dict[str, Any]:
+        if session is not None:
+            return await FeeService._approve_adjustment_in(session, adjustment_id, actor_id)
+        factory = get_session_factory()
+        async with factory() as own:
+            out = await FeeService._approve_adjustment_in(own, adjustment_id, actor_id)
+            await own.commit()
+            return out
+
+    @staticmethod
+    async def _approve_adjustment_in(
+        session: AsyncSession, adjustment_id: str, actor_id: str | None
+    ) -> dict[str, Any]:
+        adj = (
+            await session.execute(
+                scope_select(select(FeeAdjustment).where(FeeAdjustment.id == adjustment_id), FeeAdjustment)
+            )
+        ).scalar_one_or_none()
+        if adj is None:
+            raise FeeNotFoundError(f"No adjustment {adjustment_id!r}")
+        changed = adj.approved_at is None
+        if changed:
+            adj.approved_by = actor_id
+            adj.approved_at = datetime.now(UTC)
+            await session.flush()
+            await record_tenant_audit(
+                session,
+                institution_id=adj.institution_id,
+                actor_id=actor_id or "system",
+                action="fee.adjustment.approved",
+                target_id=adj.id,
+                detail={"student_id": adj.student_id, "amount": float(adj.amount or 0), "kind": adj.kind},
+            )
+        return {
+            "id": adj.id,
+            "student_id": adj.student_id,
+            "approved_by": adj.approved_by,
+            "approved_at": adj.approved_at.isoformat() if adj.approved_at else None,
         }
 
     # ------------------------------------------------------------------
@@ -802,6 +1140,85 @@ class FeeService:
         if amount <= 0:
             raise FeeError("A refund amount must be positive")
 
+        if receipt_id is not None:
+            receipt = (
+                await session.execute(
+                    scope_select(select(FeeReceipt).where(FeeReceipt.id == receipt_id), FeeReceipt)
+                )
+            ).scalar_one_or_none()
+            if receipt is None:
+                raise FeeNotFoundError(f"No receipt {receipt_id!r}")
+            if receipt.student_id != student_id:
+                raise FeeStateError("Receipt does not belong to this student")
+            if receipt.cancelled_at is not None:
+                raise FeeStateError("A cancelled receipt cannot be refunded")
+            existing_refunds = (
+                await session.execute(
+                    scope_select(
+                        select(FeeRefund).where(
+                            FeeRefund.receipt_id == receipt_id,
+                            FeeRefund.status.in_(["requested", "approved", "paid"]),
+                        ),
+                        FeeRefund,
+                    )
+                )
+            ).scalars().all()
+            already = _round(sum(float(r.amount or 0) for r in existing_refunds))
+            if _round(already + amount) > _round(receipt.amount):
+                raise FeeStateError("Refund amount exceeds refundable receipt balance")
+
+        if agreement_id is not None:
+            agreement = (
+                await session.execute(
+                    scope_select(select(FeeAgreement).where(FeeAgreement.id == agreement_id), FeeAgreement)
+                )
+            ).scalar_one_or_none()
+            if agreement is None:
+                raise FeeNotFoundError(f"No agreement {agreement_id!r}")
+            if agreement.student_id != student_id:
+                raise FeeStateError("Agreement does not belong to this student")
+
+        # Idempotency guard: duplicate submit for same receipt+amount stays
+        # idempotent through completion.  A paid refund must not be replayed
+        # into a second workflow instance and a second payout.
+        if receipt_id is not None:
+            duplicate = next(
+                (r for r in existing_refunds if r.status in ("requested", "approved", "paid") and _round(r.amount) == _round(amount)),
+                None,
+            )
+            if duplicate is not None:
+                return {
+                    "id": duplicate.id,
+                    "student_id": student_id,
+                    "amount": duplicate.amount,
+                    "status": duplicate.status,
+                    "workflow_instance_id": duplicate.workflow_instance_id,
+                    "idempotent": True,
+                }
+        else:
+            dup_stmt = scope_select(select(FeeRefund).where(
+                FeeRefund.student_id == student_id,
+                FeeRefund.receipt_id.is_(None),
+                FeeRefund.amount == _round(amount),
+                FeeRefund.status.in_(["requested", "approved", "paid"]),
+            ), FeeRefund)
+            if agreement_id is not None:
+                dup_stmt = dup_stmt.where(FeeRefund.agreement_id == agreement_id)
+            if head_id is not None:
+                dup_stmt = dup_stmt.where(FeeRefund.head_id == head_id)
+            if reason is not None:
+                dup_stmt = dup_stmt.where(FeeRefund.reason == reason)
+            duplicate = (await session.execute(dup_stmt)).scalars().first()
+            if duplicate is not None:
+                return {
+                    "id": duplicate.id,
+                    "student_id": student_id,
+                    "amount": duplicate.amount,
+                    "status": duplicate.status,
+                    "workflow_instance_id": duplicate.workflow_instance_id,
+                    "idempotent": True,
+                }
+
         refund = FeeRefund(
             student_id=student_id,
             agreement_id=agreement_id,
@@ -824,7 +1241,7 @@ class FeeService:
             entity_id=refund.id,
             payload={
                 "student_id": student_id,
-                "amount": refund.amount,
+                "amount": float(refund.amount or 0),
                 "reason": reason,
             },
             created_by=requested_by,
@@ -836,7 +1253,7 @@ class FeeService:
         return {
             "id": refund.id,
             "student_id": student_id,
-            "amount": refund.amount,
+            "amount": float(refund.amount or 0),
             "status": refund.status,
             "workflow_instance_id": instance["id"],
         }
@@ -845,17 +1262,36 @@ class FeeService:
     # the ledger
     # ------------------------------------------------------------------
     @staticmethod
-    async def ledger(session: AsyncSession, student_id: str) -> dict[str, Any]:
-        """What the student owes, always recomputed.
+    def _tenant_id(session: AsyncSession) -> str:
+        """The tenant of the current request; never a guessed default."""
+        from app.core.tenancy.context import get_required_tenant
 
-        agreed - paid - adjusted = due
+        ctx = get_required_tenant()
+        return ctx.tenant_id
+
+    @staticmethod
+    async def ledger(
+        session: AsyncSession, student_id: str, *, academic_year: str | None = None
+    ) -> dict[str, Any]:
+        """What the student owes THIS YEAR, always recomputed.
+
+        agreed - paid - adjusted = due. A year must be supplied when the
+        student has agreements in more than one year; otherwise the sums
+        would silently combine sessions. When omitted, the current academic
+        year is resolved from the tenant's own fiscal setting.
         """
+        if academic_year is None:
+            from app.core.academic import current_academic_year
+
+            academic_year = await current_academic_year(session, FeeService._tenant_id(session))
+
         agreements = list(
             (
                 await session.execute(
                     scope_select(
                         select(FeeAgreement).where(
                             FeeAgreement.student_id == student_id,
+                            FeeAgreement.academic_year == academic_year,
                             FeeAgreement.status == "active",
                         ),
                         FeeAgreement,
@@ -893,6 +1329,7 @@ class FeeService:
                         select(FeeReceipt)
                         .where(
                             FeeReceipt.student_id == student_id,
+                            FeeReceipt.academic_year == academic_year,
                             FeeReceipt.cancelled_at.is_(None),
                         )
                         .order_by(FeeReceipt.received_at, FeeReceipt.id),
@@ -908,7 +1345,10 @@ class FeeService:
             (
                 await session.execute(
                     scope_select(
-                        select(FeeAdjustment).where(FeeAdjustment.student_id == student_id),
+                        select(FeeAdjustment).where(
+                            FeeAdjustment.student_id == student_id,
+                            FeeAdjustment.academic_year == academic_year,
+                        ),
                         FeeAdjustment,
                     )
                 )
@@ -917,9 +1357,32 @@ class FeeService:
             .all()
         )
 
+        refund_rows = list(
+            (
+                await session.execute(
+                    scope_select(
+                        select(FeeRefund).where(
+                            FeeRefund.student_id == student_id,
+                            FeeRefund.status == "paid",
+                        ),
+                        FeeRefund,
+                    )
+                )
+            )
+            .scalars()
+            .all()
+        )
+        receipt_ids = {r.id for r in receipts}
+        paid_refunds = [
+            rf
+            for rf in refund_rows
+            if (rf.agreement_id and rf.agreement_id in agreement_ids) or (rf.receipt_id in receipt_ids)
+        ]
+
         head_ids = {l.head_id for l in agreed_lines}
         head_ids |= {r.head_id for r in receipts if r.head_id}
         head_ids |= {a.head_id for a in adjustments if a.head_id}
+        head_ids |= {rf.head_id for rf in paid_refunds if rf.head_id}
         heads = {}
         if head_ids:
             rows = (
@@ -933,7 +1396,7 @@ class FeeService:
         agreed_by_head: dict[str, float] = {}
         for line in agreed_lines:
             agreed_by_head[line.head_id] = _round(
-                agreed_by_head.get(line.head_id, 0) + line.agreed_amount
+                agreed_by_head.get(line.head_id, 0) + float(line.agreed_amount or 0)
             )
 
         # paid per head (allocated only); unallocated is reported separately
@@ -941,9 +1404,11 @@ class FeeService:
         unallocated_paid = 0.0
         for r in receipts:
             if r.head_id:
-                paid_by_head[r.head_id] = _round(paid_by_head.get(r.head_id, 0) + r.amount)
+                paid_by_head[r.head_id] = _round(
+                    paid_by_head.get(r.head_id, 0) + float(r.amount or 0)
+                )
             else:
-                unallocated_paid = _round(unallocated_paid + r.amount)
+                unallocated_paid = _round(unallocated_paid + float(r.amount or 0))
 
         # adjustments per head
         credit_by_head: dict[str, float] = {}
@@ -954,19 +1419,35 @@ class FeeService:
             if adj.kind == "credit":
                 if adj.head_id:
                     credit_by_head[adj.head_id] = _round(
-                        credit_by_head.get(adj.head_id, 0) + adj.amount
+                        credit_by_head.get(adj.head_id, 0) + float(adj.amount or 0)
                     )
                 else:
-                    unallocated_credit = _round(unallocated_credit + adj.amount)
+                    unallocated_credit = _round(unallocated_credit + float(adj.amount or 0))
             else:
                 if adj.head_id:
                     debit_by_head[adj.head_id] = _round(
-                        debit_by_head.get(adj.head_id, 0) + adj.amount
+                        debit_by_head.get(adj.head_id, 0) + float(adj.amount or 0)
                     )
                 else:
-                    unallocated_debit = _round(unallocated_debit + adj.amount)
+                    unallocated_debit = _round(unallocated_debit + float(adj.amount or 0))
 
-        all_heads = sorted(set(agreed_by_head) | set(paid_by_head) | set(credit_by_head))
+        refund_by_head: dict[str, float] = {}
+        unallocated_refund = 0.0
+        for rf in paid_refunds:
+            if rf.head_id:
+                refund_by_head[rf.head_id] = _round(
+                    refund_by_head.get(rf.head_id, 0) + float(rf.amount or 0)
+                )
+            else:
+                unallocated_refund = _round(unallocated_refund + float(rf.amount or 0))
+
+        all_heads = sorted(
+            set(agreed_by_head)
+            | set(paid_by_head)
+            | set(credit_by_head)
+            | set(debit_by_head)
+            | set(refund_by_head)
+        )
         lines_out = []
         for head_id in all_heads:
             head = heads.get(head_id)
@@ -974,7 +1455,8 @@ class FeeService:
             paid = paid_by_head.get(head_id, 0.0)
             credit = credit_by_head.get(head_id, 0.0)
             debit = debit_by_head.get(head_id, 0.0)
-            due = _round(agreed - paid - credit + debit)
+            refunded = refund_by_head.get(head_id, 0.0)
+            due = _round(agreed - paid - credit + debit + refunded)
             lines_out.append(
                 {
                     "head_id": head_id,
@@ -984,15 +1466,17 @@ class FeeService:
                     "agreed": agreed,
                     "paid": paid,
                     "adjusted": _round(credit - debit),
+                    "refunded": refunded,
                     "due": due,
                 }
             )
 
         total_agreed = _round(sum(agreed_by_head.values()))
-        total_paid = _round(sum(r.amount for r in receipts))
-        total_credit = _round(sum(a.amount for a in adjustments if a.kind == "credit"))
-        total_debit = _round(sum(a.amount for a in adjustments if a.kind == "debit"))
-        total_due = _round(total_agreed - total_paid - total_credit + total_debit)
+        total_paid = _round(sum(float(r.amount or 0) for r in receipts))
+        total_credit = _round(sum(float(a.amount or 0) for a in adjustments if a.kind == "credit"))
+        total_debit = _round(sum(float(a.amount or 0) for a in adjustments if a.kind == "debit"))
+        total_refunded = _round(sum(float(rf.amount or 0) for rf in paid_refunds))
+        total_due = _round(total_agreed - total_paid - total_credit + total_debit + total_refunded)
 
         return {
             "student_id": student_id,
@@ -1011,9 +1495,12 @@ class FeeService:
                 "agreed": total_agreed,
                 "paid": total_paid,
                 "adjusted": _round(total_credit - total_debit),
+                "refunded": total_refunded,
                 "due": total_due,
                 "unallocated_paid": unallocated_paid,
                 "unallocated_credit": unallocated_credit,
+                "unallocated_debit": unallocated_debit,
+                "unallocated_refunded": unallocated_refund,
             },
             "receipts": [
                 {
@@ -1030,18 +1517,23 @@ class FeeService:
         }
 
     @staticmethod
-    async def due_students(
-        session: AsyncSession,
-        *,
-        limit: int = 200,
-        only_with_due: bool = True,
+    async def list_instalments(
+        session: AsyncSession, student_id: str, *, academic_year: str | None = None
     ) -> list[dict[str, Any]]:
-        """Students with dues. The daily dues list a school actually runs."""
+        if academic_year is None:
+            from app.core.academic import current_academic_year
+
+            academic_year = await current_academic_year(session, FeeService._tenant_id(session))
+
         agreements = list(
             (
                 await session.execute(
                     scope_select(
-                        select(FeeAgreement).where(FeeAgreement.status == "active"),
+                        select(FeeAgreement).where(
+                            FeeAgreement.student_id == student_id,
+                            FeeAgreement.academic_year == academic_year,
+                            FeeAgreement.status == "active",
+                        ),
                         FeeAgreement,
                     )
                 )
@@ -1049,23 +1541,521 @@ class FeeService:
             .scalars()
             .all()
         )
-        out = []
+        agreement_ids = [a.id for a in agreements]
+        if not agreement_ids:
+            return []
+
+        rows = list(
+            (
+                await session.execute(
+                    scope_select(
+                        select(FeeInstalment).where(FeeInstalment.agreement_id.in_(agreement_ids)),
+                        FeeInstalment,
+                    ).order_by(FeeInstalment.due_date, FeeInstalment.sequence)
+                )
+            )
+            .scalars()
+            .all()
+        )
+        head_ids = {r.head_id for r in rows if r.head_id}
+        heads = {}
+        if head_ids:
+            head_rows = (
+                await session.execute(
+                    scope_select(select(FeeHead).where(FeeHead.id.in_(head_ids)), FeeHead)
+                )
+            ).scalars().all()
+            heads = {h.id: h for h in head_rows}
+        return [
+            {
+                "id": r.id,
+                "agreement_id": r.agreement_id,
+                "head_id": r.head_id,
+                "head_code": heads[r.head_id].code if r.head_id in heads else None,
+                "head_name": heads[r.head_id].name if r.head_id in heads else None,
+                "sequence": r.sequence,
+                "due_date": r.due_date.isoformat() if r.due_date else None,
+                "amount": r.amount,
+            }
+            for r in rows
+        ]
+
+    @staticmethod
+    async def list_receipts(
+        session: AsyncSession, *, student_id: str | None = None, number: str | None = None, limit: int = 200, include_cancelled: bool = False
+    ) -> list[dict[str, Any]]:
+        stmt = scope_select(select(FeeReceipt), FeeReceipt)
+        if not include_cancelled:
+            stmt = stmt.where(FeeReceipt.cancelled_at.is_(None))
+        if student_id:
+            stmt = stmt.where(FeeReceipt.student_id == student_id)
+        if number:
+            stmt = stmt.where(FeeReceipt.number.ilike(f"%{number}%"))
+        stmt = stmt.order_by(FeeReceipt.received_at.desc()).limit(limit)
+        rows = list((await session.execute(stmt)).scalars().all())
+        return [{
+            "id": r.id, "number": r.number, "student_id": r.student_id, "amount": r.amount,
+            "mode": r.mode, "reference": r.reference, "received_at": r.received_at.isoformat() if r.received_at else None,
+            "period_label": r.period_label, "academic_year": r.academic_year, "remarks": r.remarks, "cancelled_at": r.cancelled_at.isoformat() if r.cancelled_at else None,
+        } for r in rows]
+
+    @staticmethod
+    async def list_refunds(session: AsyncSession, *, student_id: str | None = None, limit: int = 200) -> list[dict[str, Any]]:
+        stmt = scope_select(select(FeeRefund), FeeRefund)
+        if student_id:
+            stmt = stmt.where(FeeRefund.student_id == student_id)
+        stmt = stmt.order_by(FeeRefund.requested_at.desc()).limit(limit)
+        rows = list((await session.execute(stmt)).scalars().all())
+        return [{
+            "id": r.id, "student_id": r.student_id, "amount": r.amount, "status": r.status, "reason": r.reason,
+            "receipt_id": r.receipt_id, "workflow_instance_id": r.workflow_instance_id,
+            "requested_at": r.requested_at.isoformat() if r.requested_at else None,
+            "paid_at": r.paid_at.isoformat() if r.paid_at else None,
+        } for r in rows]
+
+    @staticmethod
+    def _adjustment_status(r) -> str:
+        if r.approved_at:
+            return "approved"
+        reason = (r.reason or "")
+        if reason.startswith("[rejected]"):
+            return "rejected"
+        return "pending"
+
+    @staticmethod
+    async def list_adjustments(session: AsyncSession, *, student_id: str | None = None, limit: int = 200) -> list[dict[str, Any]]:
+        stmt = scope_select(select(FeeAdjustment), FeeAdjustment)
+        if student_id:
+            stmt = stmt.where(FeeAdjustment.student_id == student_id)
+        stmt = stmt.order_by(FeeAdjustment.created_at.desc()).limit(limit)
+        rows = list((await session.execute(stmt)).scalars().all())
+        return [{
+            "id": r.id, "student_id": r.student_id, "amount": r.amount, "kind": r.kind, "reason": r.reason,
+            "status": FeeService._adjustment_status(r),
+            "approved_by": r.approved_by, "approved_at": r.approved_at.isoformat() if r.approved_at else None,
+            "created_at": r.created_at.isoformat() if r.created_at else None, "academic_year": r.academic_year,
+        } for r in rows]
+
+    @staticmethod
+    async def reject_adjustment(adjustment_id: str, *, actor_id: str | None = None, reason: str | None = None, session: AsyncSession | None = None) -> dict[str, Any]:
+        if session is not None:
+            return await FeeService._reject_adjustment_in(session, adjustment_id, actor_id, reason)
+        factory = get_session_factory()
+        async with factory() as own:
+            out = await FeeService._reject_adjustment_in(own, adjustment_id, actor_id, reason)
+            await own.commit()
+            return out
+
+    @staticmethod
+    async def _reject_adjustment_in(session: AsyncSession, adjustment_id: str, actor_id: str | None, reason: str | None) -> dict[str, Any]:
+        adj = (await session.execute(scope_select(select(FeeAdjustment).where(FeeAdjustment.id == adjustment_id), FeeAdjustment))).scalar_one_or_none()
+        if adj is None:
+            raise FeeNotFoundError(f"No adjustment {adjustment_id!r}")
+        if adj.approved_at is not None:
+            raise FeeStateError("Adjustment already approved")
+        msg = reason or "Rejected"
+        already_rejected = (adj.reason or "").startswith("[rejected]")
+        adj.reason = f"[rejected] {msg}" if not already_rejected else adj.reason
+        await session.flush()
+        if not already_rejected:
+            await record_tenant_audit(
+                session,
+                institution_id=adj.institution_id,
+                actor_id=actor_id or "system",
+                action="fee.adjustment.rejected",
+                target_id=adj.id,
+                detail={"student_id": adj.student_id, "amount": float(adj.amount or 0), "kind": adj.kind, "reason": msg},
+            )
+        return {"id": adj.id, "status": "rejected", "reason": adj.reason}
+
+    @staticmethod
+    async def get_receipt(session: AsyncSession, receipt_id: str) -> dict[str, Any]:
+        r = (await session.execute(scope_select(select(FeeReceipt).where(FeeReceipt.id == receipt_id), FeeReceipt))).scalar_one_or_none()
+        if r is None:
+            raise FeeNotFoundError(f"No receipt {receipt_id!r}")
+        return {
+            "id": r.id, "number": r.number, "student_id": r.student_id, "amount": r.amount, "mode": r.mode,
+            "reference": r.reference, "received_at": r.received_at.isoformat() if r.received_at else None,
+            "period_label": r.period_label, "academic_year": r.academic_year, "remarks": r.remarks,
+            "cancelled_at": r.cancelled_at.isoformat() if r.cancelled_at else None,
+            "head_id": r.head_id, "agreement_id": r.agreement_id, "received_from": r.received_from,
+            "print_url": f"/api/v1/fees/receipts/{r.id}/print",
+        }
+
+    @staticmethod
+    async def collection_summary(
+        session: AsyncSession, *, date_from: str | None = None, date_to: str | None = None, group_by: str = "day"
+    ) -> dict[str, Any]:
+        from datetime import datetime as _dt
+        stmt = scope_select(select(FeeReceipt), FeeReceipt).where(FeeReceipt.cancelled_at.is_(None))
+        if date_from:
+            stmt = stmt.where(FeeReceipt.received_at >= _dt.fromisoformat(date_from))
+        if date_to:
+            stmt = stmt.where(FeeReceipt.received_at <= _dt.fromisoformat(date_to))
+        rows = list((await session.execute(stmt)).scalars().all())
+        total = _round(sum(float(r.amount or 0) for r in rows))
+        by_mode: dict[str, float] = {}
+        buckets: dict[str, float] = {}
+        for r in rows:
+            by_mode[r.mode] = _round(by_mode.get(r.mode, 0.0) + float(r.amount or 0))
+            if group_by == "month":
+                key = r.received_at.strftime("%Y-%m") if r.received_at else "unknown"
+            elif group_by == "year":
+                key = r.academic_year or (r.received_at.strftime("%Y") if r.received_at else "unknown")
+            else:
+                key = r.received_at.date().isoformat() if r.received_at else "unknown"
+            buckets[key] = _round(buckets.get(key, 0.0) + float(r.amount or 0))
+        return {"total": total, "count": len(rows), "by_mode": by_mode, "by_group": buckets, "by_day": buckets}
+
+    @staticmethod
+    async def collection_rows(session: AsyncSession, *, date_from: str | None = None, date_to: str | None = None, limit: int = 500) -> list[dict[str, Any]]:
+        from datetime import datetime as _dt
+        stmt = scope_select(select(FeeReceipt), FeeReceipt).where(FeeReceipt.cancelled_at.is_(None))
+        if date_from:
+            stmt = stmt.where(FeeReceipt.received_at >= _dt.fromisoformat(date_from))
+        if date_to:
+            stmt = stmt.where(FeeReceipt.received_at <= _dt.fromisoformat(date_to))
+        stmt = stmt.order_by(FeeReceipt.received_at.desc()).limit(limit)
+        rows = list((await session.execute(stmt)).scalars().all())
+        return [{"id": r.id, "number": r.number, "student_id": r.student_id, "amount": r.amount, "mode": r.mode, "received_at": r.received_at.isoformat() if r.received_at else None, "academic_year": r.academic_year, "reference": r.reference} for r in rows]
+
+    @staticmethod
+    async def student_transactions(session: AsyncSession, student_id: str) -> dict[str, Any]:
+        ledger = await FeeService.ledger(session, student_id)
+        adjustments = await FeeService.list_adjustments(session, student_id=student_id, limit=500)
+        refunds = await FeeService.list_refunds(session, student_id=student_id, limit=500)
+        return {"student_id": student_id, "ledger": ledger, "adjustments": adjustments, "refunds": refunds}
+
+    @staticmethod
+    async def debt_analysis(session: AsyncSession, *, limit: int = 500) -> dict[str, Any]:
+        res = await FeeService.due_students(session, limit=limit, only_with_due=True)
+        rows = res["items"] if isinstance(res, dict) else res
+        buckets = {"0-5000": 0, "5001-20000": 0, "20001-50000": 0, "50001+": 0}
+        for r in rows:
+            due = float(r.get("due") or 0)
+            if due <= 5000: buckets["0-5000"] += 1
+            elif due <= 20000: buckets["5001-20000"] += 1
+            elif due <= 50000: buckets["20001-50000"] += 1
+            else: buckets["50001+"] += 1
+        return {"total_students_with_due": res.get("total", len(rows)) if isinstance(res, dict) else len(rows), "total_due": _round(sum(float(r.get("due") or 0) for r in rows)), "buckets": buckets, "rows": rows[:100]}
+
+    @staticmethod
+    async def dues_projection(session: AsyncSession) -> dict[str, Any]:
+        res = await FeeService.due_students(session, limit=5000, only_with_due=False)
+        rows = res["items"] if isinstance(res, dict) else res
+        projected = _round(sum(float(r.get("due") or 0) for r in rows))
+        collected = _round(sum(float(r.get("paid") or 0) for r in rows))
+        agreed = _round(sum(float(r.get("agreed") or 0) for r in rows))
+        return {"agreed": agreed, "collected": collected, "projected_outstanding": projected, "collection_rate": round((collected / agreed * 100), 2) if agreed else 0.0}
+
+    @staticmethod
+    async def branch_collection(session: AsyncSession, *, date_from: str | None = None, date_to: str | None = None) -> dict[str, Any]:
+        from datetime import datetime as _dt
+        stmt = scope_select(select(FeeReceipt), FeeReceipt).where(FeeReceipt.cancelled_at.is_(None))
+        if date_from:
+            stmt = stmt.where(FeeReceipt.received_at >= _dt.fromisoformat(date_from))
+        if date_to:
+            stmt = stmt.where(FeeReceipt.received_at <= _dt.fromisoformat(date_to))
+        rows = list((await session.execute(stmt)).scalars().all())
+        by_branch: dict[str, float] = {}
+        for r in rows:
+            key = r.campus_id or "unassigned"
+            by_branch[key] = _round(by_branch.get(key, 0.0) + float(r.amount or 0))
+        return {"total": _round(sum(float(r.amount or 0) for r in rows)), "by_branch": by_branch}
+
+    @staticmethod
+    async def student_fee_structure_report(session: AsyncSession, student_id: str) -> dict[str, Any]:
+        ledger = await FeeService.ledger(session, student_id)
+        return {"student_id": student_id, "agreements": ledger.get("agreements", []), "lines": ledger.get("lines", []), "totals": ledger.get("totals", {})}
+
+    @staticmethod
+    async def dues_summary(session: AsyncSession) -> dict[str, Any]:
+        res = await FeeService.due_students(session, limit=5000, only_with_due=False)
+        rows = res["items"] if isinstance(res, dict) else res
+        total_agreed = _round(sum(float(r.get("agreed") or 0) for r in rows))
+        total_paid = _round(sum(float(r.get("paid") or 0) for r in rows))
+        total_due = _round(sum(float(r.get("due") or 0) for r in rows))
+        return {"students": res.get("total", len(rows)) if isinstance(res, dict) else len(rows), "agreed": total_agreed, "paid": total_paid, "due": total_due}
+
+    @staticmethod
+    async def due_students(
+        session: AsyncSession,
+        *,
+        limit: int = 200,
+        offset: int = 0,
+        only_with_due: bool = True,
+        academic_year: str | None = None,
+    ) -> dict[str, Any]:
+        """Students with dues. The daily dues list a school actually runs.
+
+        Bulk-optimized: computes totals via grouped queries instead of per-student ledger calls.
+        Preserves the ledger formula: due = agreed - paid - credit + debit + refunded.
+        """
+        stmt = scope_select(
+            select(FeeAgreement).where(FeeAgreement.status == "active"),
+            FeeAgreement,
+        )
+        if academic_year:
+            stmt = stmt.where(FeeAgreement.academic_year == academic_year)
+        agreements = list((await session.execute(stmt)).scalars().all())
+        if not agreements:
+            return {"items": [], "total": 0, "limit": limit, "offset": offset}
+
+        keys: list[tuple[str, str]] = []
+        key_set: set[tuple[str, str]] = set()
+        agreement_ids_by_key: dict[tuple[str, str], set[str]] = {}
+        all_agreement_ids: set[str] = set()
+        student_ids: set[str] = set()
         for a in agreements:
-            led = await FeeService.ledger(session, a.student_id)
-            if only_with_due and led["totals"]["due"] <= 0:
+            k = (a.student_id, a.academic_year or "")
+            if k not in key_set:
+                key_set.add(k)
+                keys.append(k)
+            agreement_ids_by_key.setdefault(k, set()).add(a.id)
+            all_agreement_ids.add(a.id)
+            student_ids.add(a.student_id)
+
+        # agreed: sum of agreement lines per student-year
+        agreed_by_key: dict[tuple[str, str], float] = dict.fromkeys(keys, 0.0)
+        if all_agreement_ids:
+            agr_rows = (
+                await session.execute(
+                    scope_select(
+                        select(FeeAgreement.student_id, FeeAgreement.academic_year, func.coalesce(func.sum(FeeAgreementLine.agreed_amount), 0))
+                        .join(FeeAgreement, FeeAgreementLine.agreement_id == FeeAgreement.id)
+                        .where(FeeAgreement.id.in_(all_agreement_ids))
+                        .group_by(FeeAgreement.student_id, FeeAgreement.academic_year),
+                        FeeAgreementLine,
+                    )
+                )
+            ).all()
+            for sid, yr, amt in agr_rows:
+                k = (sid, yr or "")
+                if k in agreed_by_key:
+                    agreed_by_key[k] = _round(float(amt or 0))
+
+        # paid: SQL aggregate by student-year; lightweight id rows for refund attribution
+        paid_by_key: dict[tuple[str, str], float] = dict.fromkeys(keys, 0.0)
+        receipt_ids_by_key: dict[tuple[str, str], set[str]] = {k: set() for k in keys}
+        rec_agg = (
+            await session.execute(
+                scope_select(
+                    select(
+                        FeeReceipt.student_id,
+                        FeeReceipt.academic_year,
+                        func.coalesce(func.sum(FeeReceipt.amount), 0),
+                    )
+                    .where(FeeReceipt.student_id.in_(student_ids), FeeReceipt.cancelled_at.is_(None))
+                    .group_by(FeeReceipt.student_id, FeeReceipt.academic_year),
+                    FeeReceipt,
+                )
+            )
+        ).all()
+        for sid, yr, amt in rec_agg:
+            k = (sid, yr or "")
+            if k in paid_by_key:
+                paid_by_key[k] = _round(float(amt or 0))
+        rec_id_rows = (
+            await session.execute(
+                scope_select(
+                    select(FeeReceipt.id, FeeReceipt.student_id, FeeReceipt.academic_year).where(
+                        FeeReceipt.student_id.in_(student_ids), FeeReceipt.cancelled_at.is_(None)
+                    ),
+                    FeeReceipt,
+                )
+            )
+        ).all()
+        for rid, sid, yr in rec_id_rows:
+            k = (sid, yr or "")
+            if k in receipt_ids_by_key:
+                receipt_ids_by_key[k].add(rid)
+
+        # adjustments: SQL aggregate credit/debit by student-year
+        credit_by_key: dict[tuple[str, str], float] = dict.fromkeys(keys, 0.0)
+        debit_by_key: dict[tuple[str, str], float] = dict.fromkeys(keys, 0.0)
+        adj_agg = (
+            await session.execute(
+                scope_select(
+                    select(
+                        FeeAdjustment.student_id,
+                        FeeAdjustment.academic_year,
+                        func.coalesce(func.sum(case((FeeAdjustment.kind == "credit", FeeAdjustment.amount), else_=0)), 0),
+                        func.coalesce(func.sum(case((FeeAdjustment.kind == "debit", FeeAdjustment.amount), else_=0)), 0),
+                    )
+                    .where(FeeAdjustment.student_id.in_(student_ids))
+                    .group_by(FeeAdjustment.student_id, FeeAdjustment.academic_year),
+                    FeeAdjustment,
+                )
+            )
+        ).all()
+        for sid, yr, credit, debit in adj_agg:
+            k = (sid, yr or "")
+            if k in credit_by_key:
+                credit_by_key[k] = _round(float(credit or 0))
+                debit_by_key[k] = _round(float(debit or 0))
+
+        # paid refunds linked to this student-year (agreement or receipt)
+        refunded_by_key: dict[tuple[str, str], float] = dict.fromkeys(keys, 0.0)
+        ref_rows = (
+            await session.execute(
+                scope_select(
+                    select(FeeRefund.id, FeeRefund.student_id, FeeRefund.amount, FeeRefund.agreement_id, FeeRefund.receipt_id).where(
+                        FeeRefund.student_id.in_(student_ids), FeeRefund.status == "paid"
+                    ),
+                    FeeRefund,
+                )
+            )
+        ).all()
+        for _rid, sid, amt, agreement_id, receipt_id in ref_rows:
+            for k in keys:
+                if k[0] != sid:
+                    continue
+                if (agreement_id and agreement_id in agreement_ids_by_key.get(k, set())) or (
+                    receipt_id and receipt_id in receipt_ids_by_key.get(k, set())
+                ):
+                    refunded_by_key[k] = _round(refunded_by_key[k] + float(amt or 0))
+                    break
+
+        matched: list[dict[str, Any]] = []
+        for k in keys:
+            agreed = agreed_by_key.get(k, 0.0)
+            paid = paid_by_key.get(k, 0.0)
+            credit = credit_by_key.get(k, 0.0)
+            debit = debit_by_key.get(k, 0.0)
+            refunded = refunded_by_key.get(k, 0.0)
+            due = _round(agreed - paid - credit + debit + refunded)
+            if only_with_due and due <= 0:
                 continue
-            out.append(
+            matched.append(
                 {
-                    "student_id": a.student_id,
-                    "academic_year": a.academic_year,
-                    "agreed": led["totals"]["agreed"],
-                    "paid": led["totals"]["paid"],
-                    "due": led["totals"]["due"],
+                    "student_id": k[0],
+                    "academic_year": k[1],
+                    "agreed": agreed,
+                    "paid": paid,
+                    "due": due,
                 }
             )
-            if len(out) >= limit:
-                break
-        return out
+        total = len(matched)
+        items = matched[offset : offset + limit] if limit else matched[offset:]
+        return {"items": items, "total": total, "limit": limit, "offset": offset}
+
+    @staticmethod
+    async def apply_structure_to_group(
+        session: AsyncSession, *, structure_code: str, academic_year: str | None = None,
+        program_id: str | None = None, section_id: str | None = None, year: int | None = None, limit: int = 500,
+    ) -> dict[str, Any]:
+        from app.models.student_profile import StudentProfile
+        stmt = scope_select(select(StudentProfile.user_id), StudentProfile)
+        if program_id:
+            stmt = stmt.where(StudentProfile.program_id == program_id)
+        if section_id:
+            stmt = stmt.where(StudentProfile.section_id == section_id)
+        if year is not None:
+            stmt = stmt.where(StudentProfile.year == year)
+        stmt = stmt.limit(limit)
+        student_ids = [r for r in (await session.execute(stmt)).scalars().all() if r]
+        applied, skipped = [], []
+        for sid in student_ids:
+            try:
+                res = await FeeService.apply_structure(session, student_id=sid, structure_code=structure_code, academic_year=academic_year)
+                applied.append({"student_id": sid, "agreement_id": res.get("agreement_id")})
+            except Exception as e:
+                skipped.append({"student_id": sid, "error": str(e)})
+        return {"applied": len(applied), "skipped": len(skipped), "items": applied[:50], "errors": skipped[:50]}
+
+    @staticmethod
+    async def roll_over_year(
+        session: AsyncSession,
+        *,
+        from_year: str,
+        to_year: str,
+        structure_code: str,
+        student_ids: list[str] | None = None,
+        actor_id: str | None = None,
+    ) -> dict[str, Any]:
+        """Apply the next year's fee to a cohort (C7).
+
+        Idempotent by construction: a student who already has an active
+        agreement for ``to_year`` is skipped. The same apply path is used as
+        for a single admission, so there is one implementation to audit.
+        """
+        from app.core.academic import validate_academic_year
+
+        tenant_id = FeeService._tenant_id(session)
+        from_year = await validate_academic_year(session, tenant_id, from_year)
+        to_year = await validate_academic_year(session, tenant_id, to_year)
+
+        stmt = scope_select(
+            select(FeeAgreement.student_id).where(
+                FeeAgreement.academic_year == from_year,
+                FeeAgreement.status == "active",
+            ),
+            FeeAgreement,
+        )
+        if student_ids is not None:
+            stmt = stmt.where(FeeAgreement.student_id.in_(student_ids))
+        students = list((await session.execute(stmt)).scalars().all())
+
+        applied = 0
+        skipped = 0
+        failed: list[dict[str, str]] = []
+        for student_id in students:
+            active = (
+                await session.execute(
+                    scope_select(
+                        select(FeeAgreement.id).where(
+                            FeeAgreement.student_id == student_id,
+                            FeeAgreement.academic_year == to_year,
+                            FeeAgreement.status == "active",
+                        ),
+                        FeeAgreement,
+                    )
+                )
+            ).scalars().first()
+            if active is not None:
+                skipped += 1
+                continue
+            try:
+                await FeeService._apply_structure_in(
+                    session,
+                    student_id=student_id,
+                    structure_code=structure_code,
+                    academic_year=to_year,
+                    admission_id=None,
+                    agreed_by=actor_id,
+                )
+                applied += 1
+            except FeeError as exc:
+                failed.append({"student_id": student_id, "error": str(exc)})
+        await session.flush()
+        await Outbox.publish(
+            session,
+            event_type="fee.rollover.completed",
+            aggregate_type="fee_rollover",
+            aggregate_id=f"{from_year}->{to_year}:{structure_code}",
+            payload={
+                "from_year": from_year,
+                "to_year": to_year,
+                "structure_code": structure_code,
+                "scanned": len(students),
+                "applied": applied,
+                "skipped": skipped,
+                "failed_count": len(failed),
+                "actor_id": actor_id,
+            },
+        )
+        logger.info(
+            "fee rollover %s -> %s: applied=%s skipped=%s failed=%s actor=%s",
+            from_year, to_year, applied, skipped, len(failed), actor_id,
+        )
+        return {
+            "from_year": from_year,
+            "to_year": to_year,
+            "scanned": len(students),
+            "applied": applied,
+            "skipped": skipped,
+            "failed": failed,
+        }
 
     # ------------------------------------------------------------------
     # refunds - payout
@@ -1075,23 +2065,31 @@ class FeeService:
         refund_id: str,
         *,
         actor_id: str | None = None,
+        actor_capabilities: list[str] | None = None,
         session: AsyncSession | None = None,
     ) -> dict[str, Any]:
         """Mark an approved refund as paid out.
 
-        The workflow decides whether this is allowed; this only records it.
+        The workflow is the authority; this method transitions the workflow and mirrors status.
         """
         if session is not None:
-            return await FeeService._mark_refund_paid_in(session, refund_id, actor_id)
+            return await FeeService._mark_refund_paid_in(
+                session, refund_id, actor_id, actor_capabilities
+            )
         factory = get_session_factory()
         async with factory() as own:
-            out = await FeeService._mark_refund_paid_in(own, refund_id, actor_id)
+            out = await FeeService._mark_refund_paid_in(
+                own, refund_id, actor_id, actor_capabilities
+            )
             await own.commit()
             return out
 
     @staticmethod
     async def _mark_refund_paid_in(
-        session: AsyncSession, refund_id: str, actor_id: str | None
+        session: AsyncSession,
+        refund_id: str,
+        actor_id: str | None,
+        actor_capabilities: list[str] | None = None,
     ) -> dict[str, Any]:
         refund = (
             await session.execute(
@@ -1101,14 +2099,12 @@ class FeeService:
         if refund is None:
             raise FeeNotFoundError(f"No refund {refund_id!r}")
 
-        # The workflow decides whether this refund may be paid. The status
-        # column is a mirror and can lag, so ask the flow itself: is there a
-        # 'pay' move available from where it currently sits?
         if not refund.workflow_instance_id:
             raise FeeStateError("Refund has no workflow instance")
         instance = await WorkflowEngine.get_instance(session, refund.workflow_instance_id)
         if instance is None:
             raise FeeStateError("Refund workflow instance not found")
+
         pay_moves = [
             tr
             for tr in await WorkflowEngine.transitions_for(
@@ -1117,13 +2113,35 @@ class FeeService:
             if tr.action == "pay"
         ]
         if not pay_moves:
+            if refund.status == "paid":
+                return {"id": refund.id, "status": refund.status, "amount": refund.amount}
             raise FeeStateError(
                 f"Refund cannot be paid from workflow state {instance.state!r}"
             )
+
+        # Pass the caller's real permissions through.  Fabricating the seeded
+        # capability here would make the workflow engine's actor-capability
+        # check unable to reject an unauthorized service-level caller.
+        await WorkflowEngine.act(
+            instance_id=refund.workflow_instance_id,
+            action="pay",
+            actor_id=actor_id,
+            actor_capabilities=list(actor_capabilities or []),
+            session=session,
+        )
+
         refund.status = "paid"
         refund.paid_at = datetime.now(UTC)
         refund.paid_by = actor_id
         await session.flush()
+        await record_tenant_audit(
+            session,
+            institution_id=refund.institution_id,
+            actor_id=actor_id or "system",
+            action="fee.refund.paid",
+            target_id=refund.id,
+            detail={"student_id": refund.student_id, "amount": float(refund.amount or 0), "receipt_id": refund.receipt_id, "workflow_instance_id": refund.workflow_instance_id},
+        )
         return {"id": refund.id, "status": refund.status, "amount": refund.amount}
 
 
@@ -1133,3 +2151,4 @@ __all__ = [
     "FeeService",
     "FeeStateError",
 ]
+

@@ -5,6 +5,7 @@ from datetime import date, datetime
 from sqlalchemy import select
 
 from app.core.database import get_session_factory
+from app.core.tenancy.repository import scope_select
 from app.core.timekernel.calendar import CalendarResolver
 from app.core.timekernel.patterns import TimePatternResolver
 from app.core.timekernel.scopes import ScopeRef
@@ -38,7 +39,7 @@ class TimetableResolver:
         version = None
         if term_id:
             res = await self.session.execute(
-                select(TimetableVersion)
+                scope_select(select(TimetableVersion), TimetableVersion)
                 .where(
                     TimetableVersion.section_id == section_id,
                     TimetableVersion.term_id == term_id,
@@ -113,7 +114,7 @@ class TimetableResolver:
             from app.models.enrollment import TimetableSlot
 
             res = await self.session.execute(
-                select(TimetableSlot).where(
+                scope_select(select(TimetableSlot), TimetableSlot).where(
                     TimetableSlot.section_id == section_id,
                     TimetableSlot.day_of_week == timetable_date.isoweekday(),
                 )

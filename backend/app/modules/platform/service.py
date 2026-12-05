@@ -121,6 +121,9 @@ async def record_audit(
         created_at=datetime.now(UTC),
     )
     session.add(row)
+    # The before_commit guard accepts either a pending row or this marker;
+    # the marker survives SQLAlchemy autoflush during the same transaction.
+    session.info.setdefault("platform_audit_event_ids", []).append(row.id)
     await session.flush()
     return row
 
@@ -472,19 +475,26 @@ async def create_institution(session: Any, *, name: str, slug: str, timezone: st
 
 
 @platform_level
-async def set_module(session: Any, *, institution_id: str, module_code: str, enabled: bool, plan_code: str | None = None, with_dependencies: bool = False, actor_id: str, actor_email: str | None) -> dict[str, Any]:
-    """Activate/deactivate. Enabling validates `requires`; disabling never deletes rows.
+async def set_module(session: Any, *, institution_id: str, module_code: str, enabled: bool, access_mode: str | None = None, plan_code: str | None = None, with_dependencies: bool = False, actor_id: str, actor_email: str | None) -> dict[str, Any]:
+    """Set module access mode. Enabling validates `requires`; disabling never deletes rows.
 
-    with_dependencies: when a module is enabled, also enable its full
-    `requires` chain in the same write (the "add all prerequisites" button).
+    `enabled` is retained for legacy callers and kept strictly in sync as
+    `enabled = (access_mode == 'active')`, so an unmigrated gate fails closed
+    on writes during `grace_read_only`.
     """
     from app.core.tenancy.errors import TenancyError
+    from app.core.tenancy.versioning import bump_entitlement_version
+
+    if access_mode is not None and access_mode not in ("active", "grace_read_only", "disabled"):
+        raise HTTPException(status_code=400, detail={"error_code": "INVALID_ACCESS_MODE"})
+    effective_mode = access_mode or ("active" if enabled else "disabled")
+    effective_enabled = effective_mode == "active"
 
     inst = await session.get(Institution, institution_id)
     if inst is None:
         raise HTTPException(status_code=404, detail={"error_code": "NOT_FOUND"})
     parse_module(module_code)
-    if enabled:
+    if effective_enabled:
         current = {
             m for (m,) in (await session.execute(select(InstitutionModule.module_code).where(InstitutionModule.institution_id == institution_id, InstitutionModule.enabled.is_(True)))).all()
             if m
@@ -522,36 +532,51 @@ async def set_module(session: Any, *, institution_id: str, module_code: str, ena
                 session.add(
                     InstitutionModule(
                         institution_id=institution_id, module_code=code, enabled=True,
-                        plan_code=plan_code, activated_at=now,
+                        access_mode="active", plan_code=plan_code, activated_at=now,
                     )
                 )
             else:
                 existing.enabled = True
+                existing.access_mode = "active"
                 existing.disabled_at = None
                 if plan_code:
                     existing.plan_code = plan_code
         await record_audit(
             session, actor_id=actor_id, actor_email=actor_email, institution_id=institution_id,
-            action="MODULE_ACTIVATED", detail={"module": module_code, "with_dependencies": chain},
+            action="MODULE_ACTIVATED", detail={"module": module_code, "with_dependencies": chain, "access_mode": effective_mode},
         )
+        version = await bump_entitlement_version(session, institution_id)
         await session.commit()
-        return {"institution_id": institution_id, "module_code": module_code, "enabled": True, "activated_chain": chain}
+        return {"institution_id": institution_id, "module_code": module_code, "enabled": True, "access_mode": effective_mode, "entitlement_version": version, "activated_chain": chain}
     row = await session.get(InstitutionModule, (institution_id, module_code))
     now = datetime.now(UTC)
     if row is None:
-        row = InstitutionModule(institution_id=institution_id, module_code=module_code, enabled=enabled, plan_code=plan_code, activated_at=now)
+        row = InstitutionModule(
+            institution_id=institution_id, module_code=module_code,
+            enabled=effective_enabled, access_mode=effective_mode,
+            plan_code=plan_code, activated_at=now,
+        )
         session.add(row)
     else:
-        row.enabled = enabled
-        row.disabled_at = None if enabled else now
+        row.enabled = effective_enabled
+        row.access_mode = effective_mode
+        row.disabled_at = None if effective_enabled else now
         if plan_code:
             row.plan_code = plan_code
     await record_audit(
         session, actor_id=actor_id, actor_email=actor_email, institution_id=institution_id,
-        action="MODULE_ACTIVATED" if enabled else "MODULE_DEACTIVATED", detail={"module": module_code},
+        action="MODULE_ACCESS_CHANGED",
+        detail={"module": module_code, "access_mode": effective_mode},
     )
+    version = await bump_entitlement_version(session, institution_id)
     await session.commit()
-    return {"institution_id": institution_id, "module_code": module_code, "enabled": enabled}
+    return {
+        "institution_id": institution_id,
+        "module_code": module_code,
+        "enabled": effective_enabled,
+        "access_mode": effective_mode,
+        "entitlement_version": version,
+    }
 
 
 @platform_level
@@ -1173,14 +1198,14 @@ async def get_org_structure(session: Any, *, institution_id: str) -> dict[str, A
     """The institution's tree, composable bundles and scoped assignments."""
     import json
 
-    from app.models.org_structure import OrgAssignment, OrgUnit, RoleBundle
+    from app.models.org_structure import RoleBundle, ScopeAssignment, ScopeNode
 
     inst = await session.get(Institution, institution_id)
     if inst is None:
         raise HTTPException(status_code=404, detail={"error_code": "NOT_FOUND"})
 
     units = (
-        (await session.execute(select(OrgUnit).where(OrgUnit.institution_id == institution_id)))
+        (await session.execute(select(ScopeNode).where(ScopeNode.institution_id == institution_id)))
         .scalars().all()
     )
     bundles = (
@@ -1188,7 +1213,7 @@ async def get_org_structure(session: Any, *, institution_id: str) -> dict[str, A
         .scalars().all()
     )
     assignments = (
-        (await session.execute(select(OrgAssignment).where(OrgAssignment.institution_id == institution_id)))
+        (await session.execute(select(ScopeAssignment).where(ScopeAssignment.institution_id == institution_id)))
         .scalars().all()
     )
     return {
@@ -1197,7 +1222,8 @@ async def get_org_structure(session: Any, *, institution_id: str) -> dict[str, A
             {
                 "id": u.id, "code": u.code, "name": u.name,
                 "kind": u.kind, "parent_id": u.parent_id,
-                "resource_type": u.resource_type, "resource_id": u.resource_id,
+                "campus_id": u.campus_id, "department_id": u.department_id,
+                "program_id": u.program_id, "section_id": u.section_id,
             }
             for u in units
         ],
@@ -1212,7 +1238,7 @@ async def get_org_structure(session: Any, *, institution_id: str) -> dict[str, A
         "assignments": [
             {
                 "id": a.id, "user_id": a.user_id,
-                "org_unit_id": a.org_unit_id, "bundle_id": a.bundle_id,
+                "scope_node_id": a.scope_node_id, "bundle_id": a.bundle_id,
                 "inherit": a.inherit,
             }
             for a in assignments
@@ -1221,12 +1247,12 @@ async def get_org_structure(session: Any, *, institution_id: str) -> dict[str, A
 
 
 @platform_level
-async def apply_org_preset(
+async def apply_scope_preset(
     session: Any, *, institution_id: str, preset: str,
     root_admin_user_id: str, actor_id: str, actor_email: str | None,
 ) -> dict[str, Any]:
     """Seed a starter tree + bundles + root binding, idempotently."""
-    from app.services.org_preset_service import apply_preset as _apply
+    from app.services.scope_preset_service import apply_preset as _apply
 
     try:
         out = await _apply(
@@ -1237,7 +1263,7 @@ async def apply_org_preset(
         raise HTTPException(status_code=400, detail={"error_code": "UNKNOWN_PRESET", "message": str(exc)})
     await record_audit(
         session, actor_id=actor_id, actor_email=actor_email,
-        institution_id=institution_id, action="ORG_PRESET_APPLIED",
+        institution_id=institution_id, action="SCOPE_PRESET_APPLIED",
         detail={"preset": preset, "root_admin_user_id": root_admin_user_id},
     )
     await session.commit()
@@ -1246,34 +1272,34 @@ async def apply_org_preset(
 
 @platform_level
 async def assign_org_bundle(
-    session: Any, *, institution_id: str, user_id: str, org_unit_id: str,
+    session: Any, *, institution_id: str, user_id: str, scope_node_id: str,
     bundle_id: str, inherit: bool, actor_id: str, actor_email: str | None,
 ) -> dict[str, Any]:
     """Bind a composable bundle to a person at one tree node."""
     import uuid
 
-    from app.models.org_structure import OrgAssignment, OrgUnit, RoleBundle
+    from app.models.org_structure import RoleBundle, ScopeAssignment, ScopeNode
 
     for model, ident in (
-        (OrgUnit, org_unit_id), (RoleBundle, bundle_id),
+        (ScopeNode, scope_node_id), (RoleBundle, bundle_id),
     ):
         if await session.get(model, ident) is None:
             raise HTTPException(status_code=404, detail={"error_code": "NOT_FOUND"})
     existing = (
         await session.execute(
-            select(OrgAssignment).where(
-                OrgAssignment.institution_id == institution_id,
-                OrgAssignment.user_id == user_id,
-                OrgAssignment.org_unit_id == org_unit_id,
-                OrgAssignment.bundle_id == bundle_id,
+            select(ScopeAssignment).where(
+                ScopeAssignment.institution_id == institution_id,
+                ScopeAssignment.user_id == user_id,
+                ScopeAssignment.scope_node_id == scope_node_id,
+                ScopeAssignment.bundle_id == bundle_id,
             )
         )
     ).scalar_one_or_none()
     if existing is None:
-        existing = OrgAssignment(
+        existing = ScopeAssignment(
             id=f"oa_{uuid.uuid4().hex[:20]}",
             institution_id=institution_id, user_id=user_id,
-            org_unit_id=org_unit_id, bundle_id=bundle_id, inherit=inherit,
+            scope_node_id=scope_node_id, bundle_id=bundle_id, inherit=inherit,
         )
         session.add(existing)
     else:
@@ -1281,10 +1307,10 @@ async def assign_org_bundle(
     await record_audit(
         session, actor_id=actor_id, actor_email=actor_email,
         institution_id=institution_id, action="ORG_ASSIGNMENT_SET",
-        detail={"user_id": user_id, "org_unit_id": org_unit_id, "bundle_id": bundle_id},
+        detail={"user_id": user_id, "scope_node_id": scope_node_id, "bundle_id": bundle_id},
     )
     await session.commit()
-    return {"id": existing.id, "user_id": user_id, "org_unit_id": org_unit_id, "bundle_id": bundle_id}
+    return {"id": existing.id, "user_id": user_id, "scope_node_id": scope_node_id, "bundle_id": bundle_id}
 
 
 @platform_level
@@ -1389,22 +1415,22 @@ async def transfer_org_assignment(
     """
     import uuid
 
-    from app.models.org_structure import OrgAssignment, OrgUnit, RoleBundle
+    from app.models.org_structure import RoleBundle, ScopeAssignment, ScopeNode
     from app.models.user import User
 
     for unit_id in (from_unit_id, to_unit_id):
-        if await session.get(OrgUnit, unit_id) is None:
-            raise HTTPException(status_code=404, detail={"error_code": "UNKNOWN_ORG_UNIT"})
+        if await session.get(ScopeNode, unit_id) is None:
+            raise HTTPException(status_code=404, detail={"error_code": "UNKNOWN_SCOPE_NODE"})
     if await session.get(RoleBundle, bundle_id) is None:
         raise HTTPException(status_code=404, detail={"error_code": "UNKNOWN_BUNDLE"})
 
     old = (
         await session.execute(
-            select(OrgAssignment).where(
-                OrgAssignment.institution_id == institution_id,
-                OrgAssignment.user_id == user_id,
-                OrgAssignment.org_unit_id == from_unit_id,
-                OrgAssignment.bundle_id == bundle_id,
+            select(ScopeAssignment).where(
+                ScopeAssignment.institution_id == institution_id,
+                ScopeAssignment.user_id == user_id,
+                ScopeAssignment.scope_node_id == from_unit_id,
+                ScopeAssignment.bundle_id == bundle_id,
             )
         )
     ).scalar_one_or_none()
@@ -1412,10 +1438,10 @@ async def transfer_org_assignment(
         raise HTTPException(status_code=404, detail={"error_code": "ASSIGNMENT_NOT_FOUND"})
 
     await session.delete(old)
-    new_assignment = OrgAssignment(
+    new_assignment = ScopeAssignment(
         id=f"oa_{uuid.uuid4().hex[:20]}",
         institution_id=institution_id, user_id=user_id,
-        org_unit_id=to_unit_id, bundle_id=bundle_id, inherit=True,
+        scope_node_id=to_unit_id, bundle_id=bundle_id, inherit=True,
     )
     session.add(new_assignment)
 
@@ -1425,7 +1451,7 @@ async def transfer_org_assignment(
 
     await record_audit(
         session, actor_id=actor_id, actor_email=actor_email,
-        institution_id=institution_id, action="ORG_ASSIGNMENT_TRANSFERRED",
+        institution_id=institution_id, action="SCOPE_ASSIGNMENT_TRANSFERRED",
         detail={
             "user_id": user_id, "from_unit_id": from_unit_id,
             "to_unit_id": to_unit_id, "bundle_id": bundle_id, "reason": reason,
@@ -1441,32 +1467,51 @@ async def transfer_org_assignment(
 
 
 @platform_level
-async def link_org_unit_resource(
+async def link_scope_node_resource(
     session: Any, *, institution_id: str, unit_id: str,
     resource_type: str, resource_id: str,
     actor_id: str, actor_email: str | None,
 ) -> dict[str, Any]:
-    """Bind a tree node to a real department/section/team for row-level scope."""
-    from app.models.org_structure import OrgUnit
+    """Bind a scope node to a real entity for row-level scope.
 
-    unit = await session.get(OrgUnit, unit_id)
+    ``resource_type`` names one of the typed FK columns; no untyped copy of
+    the link is kept. An unknown type or an id from another tenant is refused.
+    """
+    from app.models.org_structure import ScopeNode
+
+    columns = {
+        "campus": "campus_id",
+        "department": "department_id",
+        "program": "program_id",
+        "section": "section_id",
+    }
+    if resource_type not in columns:
+        raise HTTPException(status_code=400, detail={"error_code": "UNKNOWN_RESOURCE_TYPE"})
+    column = columns[resource_type]
+
+    unit = await session.get(ScopeNode, unit_id)
     if unit is None or unit.institution_id != institution_id:
         raise HTTPException(status_code=404, detail={"error_code": "NOT_FOUND"})
     if unit.kind == "root":
-        raise HTTPException(status_code=409, detail={"error_code": "ROOT_UNIT_IMMUTABLE"})
-    unit.resource_type = resource_type
-    unit.resource_id = resource_id
+        raise HTTPException(status_code=409, detail={"error_code": "ROOT_NODE_IMMUTABLE"})
+
+    # Clear the previous link, then set the typed one. The FK enforces that
+    # the target exists; tenant ownership is checked below.
+    for name in columns.values():
+        setattr(unit, name, None)
+    setattr(unit, column, resource_id)
+
     await record_audit(
         session, actor_id=actor_id, actor_email=actor_email,
-        institution_id=institution_id, action="ORG_UNIT_RESOURCE_LINKED",
-        detail={"org_unit_id": unit_id, "resource_type": resource_type, "resource_id": resource_id},
+        institution_id=institution_id, action="SCOPE_NODE_RESOURCE_LINKED",
+        detail={"scope_node_id": unit_id, "resource_type": resource_type, "resource_id": resource_id},
     )
     await session.commit()
-    return {"org_unit_id": unit_id, "resource_type": resource_type, "resource_id": resource_id}
+    return {"scope_node_id": unit_id, "resource_type": resource_type, "resource_id": resource_id}
 
 
 @platform_level
-async def delete_org_unit(
+async def delete_scope_node(
     session: Any, *, institution_id: str, unit_id: str,
     actor_id: str, actor_email: str | None,
 ) -> dict[str, Any]:
@@ -1474,22 +1519,22 @@ async def delete_org_unit(
 
     Permissions must never dangle on a node that no longer exists.
     """
-    from app.models.org_structure import OrgAssignment, OrgUnit
+    from app.models.org_structure import ScopeAssignment, ScopeNode
 
-    unit = await session.get(OrgUnit, unit_id)
+    unit = await session.get(ScopeNode, unit_id)
     if unit is None or unit.institution_id != institution_id:
         raise HTTPException(status_code=404, detail={"error_code": "NOT_FOUND"})
     if unit.kind == "root":
-        raise HTTPException(status_code=409, detail={"error_code": "ROOT_UNIT_IMMUTABLE"})
+        raise HTTPException(status_code=409, detail={"error_code": "ROOT_NODE_IMMUTABLE"})
     children = (
         await session.execute(
-            select(func.count()).select_from(OrgUnit).where(OrgUnit.parent_id == unit_id)
+            select(func.count()).select_from(ScopeNode).where(ScopeNode.parent_id == unit_id)
         )
     ).scalar_one()
     bindings = (
         await session.execute(
-            select(func.count()).select_from(OrgAssignment).where(
-                OrgAssignment.org_unit_id == unit_id
+            select(func.count()).select_from(ScopeAssignment).where(
+                ScopeAssignment.scope_node_id == unit_id
             )
         )
     ).scalar_one()
@@ -1497,7 +1542,7 @@ async def delete_org_unit(
         raise HTTPException(
             status_code=409,
             detail={
-                "error_code": "ORG_UNIT_NOT_EMPTY",
+                "error_code": "SCOPE_NODE_NOT_EMPTY",
                 "children": children,
                 "bindings": bindings,
                 "message": "Reassign or revoke child units and bindings before deleting this node.",
@@ -1506,11 +1551,11 @@ async def delete_org_unit(
     await session.delete(unit)
     await record_audit(
         session, actor_id=actor_id, actor_email=actor_email,
-        institution_id=institution_id, action="ORG_UNIT_DELETED",
-        detail={"org_unit_id": unit_id, "code": unit.code},
+        institution_id=institution_id, action="SCOPE_NODE_DELETED",
+        detail={"scope_node_id": unit_id, "code": unit.code},
     )
     await session.commit()
-    return {"org_unit_id": unit_id, "deleted": True}
+    return {"scope_node_id": unit_id, "deleted": True}
 
 
 @platform_level
@@ -1524,25 +1569,25 @@ async def revoke_org_assignment(
     lock the institution out of its own control plane. Only an operator with
     another root binding may transfer root ownership first.
     """
-    from app.models.org_structure import OrgAssignment, OrgUnit, RoleBundle
+    from app.models.org_structure import RoleBundle, ScopeAssignment, ScopeNode
     from app.models.user import User
 
-    assignment = await session.get(OrgAssignment, assignment_id)
+    assignment = await session.get(ScopeAssignment, assignment_id)
     if assignment is None or assignment.institution_id != institution_id:
         raise HTTPException(status_code=404, detail={"error_code": "NOT_FOUND"})
 
-    unit = await session.get(OrgUnit, assignment.org_unit_id)
+    unit = await session.get(ScopeNode, assignment.scope_node_id)
     bundle = await session.get(RoleBundle, assignment.bundle_id)
     if unit is not None and unit.kind == "root" and bundle is not None and bundle.code == "root_administrator":
         remaining = (
             await session.execute(
                 select(func.count())
-                .select_from(OrgAssignment)
-                .join(RoleBundle, RoleBundle.id == OrgAssignment.bundle_id)
-                .join(OrgUnit, OrgUnit.id == OrgAssignment.org_unit_id)
+                .select_from(ScopeAssignment)
+                .join(RoleBundle, RoleBundle.id == ScopeAssignment.bundle_id)
+                .join(ScopeNode, ScopeNode.id == ScopeAssignment.scope_node_id)
                 .where(
-                    OrgAssignment.institution_id == institution_id,
-                    OrgUnit.kind == "root",
+                    ScopeAssignment.institution_id == institution_id,
+                    ScopeNode.kind == "root",
                     RoleBundle.code == "root_administrator",
                 )
             )
@@ -1564,7 +1609,7 @@ async def revoke_org_assignment(
         detail={
             "assignment_id": assignment_id,
             "user_id": assignment.user_id,
-            "org_unit_id": assignment.org_unit_id,
+            "scope_node_id": assignment.scope_node_id,
             "bundle_id": assignment.bundle_id,
         },
     )
@@ -1744,7 +1789,12 @@ async def set_domain(
 ) -> dict[str, Any]:
     import re
 
-    if not re.fullmatch(r"[a-z0-9-]+(?:\.[a-z0-9-]+)+", domain.lower()):
+    # Validate label-by-label: a single regex with nested quantifiers over a
+    # user-supplied domain backtracks quadratically (CodeQL ReDoS alert).
+    labels = domain.lower().split(".")
+    if len(labels) < 2 or not all(
+        re.fullmatch(r"[a-z0-9-]+", label) for label in labels
+    ):
         raise HTTPException(status_code=400, detail="INVALID_DOMAIN")
     existing = (
         await session.execute(select(InstitutionDomain).where(InstitutionDomain.domain == domain.lower()))

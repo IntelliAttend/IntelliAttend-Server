@@ -46,6 +46,10 @@ async def _optional_board_auth(
             user = await repo.get_user_by_email(email)
         if not user:
             return None
+        if getattr(user, "institution_id", None):
+            from app.core.tenancy.lifecycle_gate import assert_tenant_live
+
+            await assert_tenant_live(user.institution_id)
 
         return AuthContext(
             uid=uid,

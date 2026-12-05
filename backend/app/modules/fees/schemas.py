@@ -1,5 +1,7 @@
 """Fees API schemas."""
 
+from datetime import date
+
 from pydantic import BaseModel, Field
 
 
@@ -31,6 +33,12 @@ class FeeStructureCreate(BaseModel):
     academic_year: str | None = Field(None, max_length=9)
 
 
+class FeeStructureReviseRequest(BaseModel):
+    lines: list[FeeStructureLine] = Field(..., min_length=1)
+    name: str | None = Field(None, max_length=120)
+    effective_from: date | None = None
+
+
 class FeeApplyRequest(BaseModel):
     student_id: str = Field(..., min_length=1, max_length=128)
     structure_code: str = Field(..., min_length=1, max_length=60)
@@ -47,7 +55,9 @@ class FeeCollectRequest(BaseModel):
     reference: str | None = Field(None, max_length=80)
     received_from: str | None = Field(None, max_length=150)
     period_label: str | None = Field(None, max_length=40)
-    remarks: str | None = None
+    academic_year: str | None = Field(None, max_length=7, description="YYYY-YY")
+    campus_id: str | None = Field(None, max_length=50)
+    remarks: str | None = Field(None, max_length=1000)
 
 
 class FeeAdjustRequest(BaseModel):
@@ -56,7 +66,15 @@ class FeeAdjustRequest(BaseModel):
     kind: str = Field("credit", description="credit | debit")
     head_id: str | None = Field(None, max_length=40)
     agreement_id: str | None = Field(None, max_length=40)
+    academic_year: str | None = Field(None, max_length=7, description="YYYY-YY")
     reason: str | None = None
+
+
+class FeeRolloverRequest(BaseModel):
+    from_year: str = Field(..., max_length=7, description="YYYY-YY")
+    to_year: str = Field(..., max_length=7, description="YYYY-YY")
+    structure_code: str = Field(..., min_length=1, max_length=60)
+    student_ids: list[str] | None = None
 
 
 class FeeRefundRequest(BaseModel):
@@ -67,3 +85,11 @@ class FeeRefundRequest(BaseModel):
     head_id: str | None = Field(None, max_length=40)
     agreement_id: str | None = Field(None, max_length=40)
     attachment_ids: list[str] = Field(default_factory=list)
+
+
+class FeeReceiptCancelRequest(BaseModel):
+    reason: str | None = Field(None, max_length=500)
+
+
+class FeeRefundPayRequest(BaseModel):
+    note: str | None = Field(None, max_length=500)

@@ -88,12 +88,11 @@ def initialize_firebase():
                 cred = credentials.Certificate(creds_path)
                 firebase_admin.initialize_app(cred, {"projectId": project_id})
             else:
-                logger.warning("Service account file not found. Using Application Default.")
-                options = {"projectId": project_id}
-                service_account_id = os.getenv("FIREBASE_SERVICE_ACCOUNT")
-                if service_account_id:
-                    options["serviceAccountId"] = service_account_id
-                firebase_admin.initialize_app(options=options)
+                logger.info("No service account file found - using project-id-only credential for token verification.")
+                firebase_admin.initialize_app(
+                    _EmulatorCredential(project_id),
+                    {"projectId": project_id},
+                )
 
             logger.info("Firebase Admin SDK initialized successfully (Auth only — no Firestore)")
     except Exception as e:

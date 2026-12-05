@@ -19,6 +19,19 @@ from app.core.tenancy.repository import scope_select
 logger = logging.getLogger(__name__)
 
 
+def _current_weekday_name() -> str:
+    """The current weekday in the tenant's own timezone.
+
+    Cache-fill fallbacks used to hardcode a fixed India offset, which silently
+    picked the wrong day for any other campus. Clock resolves the tenant
+    zone (or the platform default when no request context is on the stack).
+    """
+    from app.core.time import weekday_name
+    from app.core.timekernel.clock import context_clock
+
+    return weekday_name(context_clock().now_local())
+
+
 class TimetableAssignmentService:
     COLLECTION = "timetable_assignments"
 
@@ -410,11 +423,8 @@ class TimetableAssignmentService:
             except Exception as e:
                 logger.warning("Failed to read distinct:faculty_ids from Redis: %s", e)
 
-        # Scoped fallback query (current day in IST to avoid full scan)
-        from datetime import datetime, timedelta, timezone
-
-        ist_now = datetime.now(timezone(timedelta(hours=5, minutes=30)))
-        current_day = ist_now.strftime("%A")
+        # Tenant-local current day keeps the fallback scoped without a full scan.
+        current_day = _current_weekday_name()
 
         seen = set()
         assignments = await TimetableAssignmentService.find(filters={"day_of_week": current_day})
@@ -440,11 +450,8 @@ class TimetableAssignmentService:
             except Exception as e:
                 logger.warning("Failed to read distinct:section_ids from Redis: %s", e)
 
-        # Scoped fallback query (current day in IST to avoid full scan)
-        from datetime import datetime, timedelta, timezone
-
-        ist_now = datetime.now(timezone(timedelta(hours=5, minutes=30)))
-        current_day = ist_now.strftime("%A")
+        # Tenant-local current day keeps the fallback scoped without a full scan.
+        current_day = _current_weekday_name()
 
         seen = set()
         assignments = await TimetableAssignmentService.find(filters={"day_of_week": current_day})
@@ -467,11 +474,8 @@ class TimetableAssignmentService:
             except Exception as e:
                 logger.warning("Failed to read distinct:classroom_ids from Redis: %s", e)
 
-        # Scoped fallback query (current day in IST to avoid full scan)
-        from datetime import datetime, timedelta, timezone
-
-        ist_now = datetime.now(timezone(timedelta(hours=5, minutes=30)))
-        current_day = ist_now.strftime("%A")
+        # Tenant-local current day keeps the fallback scoped without a full scan.
+        current_day = _current_weekday_name()
 
         seen = set()
         assignments = await TimetableAssignmentService.find(filters={"day_of_week": current_day})

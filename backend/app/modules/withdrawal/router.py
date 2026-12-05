@@ -1,5 +1,6 @@
 """Withdrawal API.
 
+  GET  /api/v1/withdrawal/requests      list withdrawal requests
   POST /api/v1/withdrawal/requests      raise a withdrawal
   POST /api/v1/withdrawal/{id}/act       approve | reject | apply | cancel
   GET  /api/v1/withdrawal/students/{id}  a student's withdrawals
@@ -9,7 +10,7 @@ from __future__ import annotations
 
 import logging
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
 from app.core.authorization import AuthContext, authorize
@@ -37,6 +38,19 @@ class WithdrawalCreate(BaseModel):
 class WithdrawalAct(BaseModel):
     action: str = Field(..., min_length=2, max_length=40)
     comment: str | None = Field(None, max_length=2000)
+
+
+@router.get("/requests")
+async def list_withdrawals(
+    status: str | None = None,
+    limit: int = 200,
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.WITHDRAWAL_VIEW])),
+):
+    factory = get_session_factory()
+    async with factory() as session:
+        return {
+            "items": await WithdrawalService.list_requests(session, status=status, limit=limit)
+        }
 
 
 @router.post("/requests")

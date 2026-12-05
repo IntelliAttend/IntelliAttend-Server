@@ -30,6 +30,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import date
 
+from app.core.constants import DEFAULT_FISCAL_START_MONTH
 from app.core.settings import SettingScope
 
 
@@ -83,12 +84,16 @@ def numbering_scope(campus_id: str | None) -> str:
     return f"campus:{campus_id}" if campus_id else "institution"
 
 
-def fiscal_year(today: date | None = None, start_month: int = 4) -> str:
+def fiscal_year(
+    today: date | None = None, start_month: int = DEFAULT_FISCAL_START_MONTH
+) -> str:
     """The fiscal year label a date falls in, as ``YYYY-YY``.
 
-    ``start_month`` is the tenant's own fiscal-year start month (April for
-    the Indian school year). The year turns over in that month, so a date in
-    March 2027 with an April start belongs to 2026-27.
+    ``start_month`` is the tenant's own fiscal-year start month. The platform
+    default comes from :data:`DEFAULT_FISCAL_START_MONTH`; callers that know the
+    tenant pass ``get_setting('fiscal_year_start_month')`` explicitly. The year
+    turns over in that month, so a date in June 2027 with a July start belongs
+    to 2026-27.
     """
     if today is None:
         from app.core.time import today as _today
@@ -104,7 +109,9 @@ def fiscal_year(today: date | None = None, start_month: int = 4) -> str:
     return f"{start_year}-{str(start_year + 1)[-2:]}"
 
 
-def academic_year_label(today: date | None = None, start_month: int = 4) -> str:
+def academic_year_label(
+    today: date | None = None, start_month: int = DEFAULT_FISCAL_START_MONTH
+) -> str:
     """Alias for :func:`fiscal_year`, named for the school context."""
     return fiscal_year(today=today, start_month=start_month)
 

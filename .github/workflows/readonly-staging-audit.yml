@@ -1,0 +1,101 @@
+name: Read-Only Staging Audit
+
+# TEMPORARY audit workflow. Strictly read-only: curl GETs, docker ps/inspect/logs,
+# alembic current, SELECT-only SQL, df/free. No restart, migration, file edits,
+# writes, or --bootstrap-dev-schema. Delete this branch after the audit.
+on:
+  workflow_dispatch:
+
+concurrency:
+  group: readonly-staging-audit
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  SSH_OPTS: -o ServerAliveInterval=15 -o ServerAliveCountMax=3 -o StrictHostKeyChecking=accept-new -o ConnectTimeout=15 -i ~/.ssh/staging_key
+  APP_DIR: /opt/intelliattend-staging
+
+jobs:
+  audit:
+    name: Read-only staging audit
+    runs-on: [self-hosted, Linux, staging-runner]
+    environment: test
+    steps:
+      - name: Configure staging SSH (read-only session)
+        run: |
+          mkdir -p ~/.ssh
+          echo "${{ secrets.STAGING_SSH_KEY }}" > ~/.ssh/staging_key
+          chmod 600 ~/.ssh/staging_key
+          ssh-keyscan -H "${{ secrets.STAGING_HOST }}" >> ~/.ssh/known_hosts 2>/dev/null || true
+
+      - name: Collect read-only evidence
+        run: |
+          ssh $SSH_OPTS "${{ secrets.STAGING_USER }}@${{ secrets.STAGING_HOST }}" bash -s <<'AUDIT' | sed -E 's/((password|passwd|pwd|token|secret|api[_-]?key|dsn)[=: ]+)[^ ,;"'"'"']+/\1***REDACTED***/Ig'
+          set -u
+          APP=/opt/intelliattend-staging
+          echo "===== 1. DEPLOYED VERSION & SERVICE HEALTH ====="
+          echo "--- deployed git commit ---"
+          git -C "$APP" rev-parse HEAD 2>&1
+          git -C "$APP" log -1 --format='%h %ci %s' 2>&1
+          echo "--- containers (name/status/ports/started/restarts) ---"
+          docker ps -a --format '{{.Names}}\t{{.Status}}\t{{.Ports}}' 2>&1
+          for c in intelliattend-api-staging intelliattend-redis-staging intelliattend-db-staging; do
+            echo "--- $c ---"
+            docker inspect -f 'started={{.State.StartedAt}} status={{.State.Status}} restarts={{.RestartCount}} health={{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}' "$c" 2>&1
+          done
+          echo "--- health endpoints (HTTP codes only) ---"
+          for p in /api/v1/health /api/v1/health/db /api/v1/health/ready /openapi.json; do
+            code=$(curl -s -o /dev/null -w '%{http_code}' -m 8 "http://127.0.0.1:8001$p" || echo ERR)
+            echo "$p -> $code"
+          done
+
+          echo "===== 2. DATABASE & MIGRATION STATE ====="
+          echo "--- alembic current ---"
+          docker exec intelliattend-api-staging alembic current 2>&1 | tail -5
+          echo "--- submitted_at column type ---"
+          set -a; . "$APP/backend/.env.staging"; set +a
+          PGPASSWORD="${POSTGRES_PASSWORD}" psql -h 127.0.0.1 -p 5433 -U "${POSTGRES_USER}" -d "${POSTGRES_DB}" -Atc "select data_type from information_schema.columns where table_name='attendance_sessions' and column_name='submitted_at'" 2>&1
+          echo "--- runtime role ---"
+          PGPASSWORD="${POSTGRES_PASSWORD}" psql -h 127.0.0.1 -p 5433 -U "${POSTGRES_USER}" -d "${POSTGRES_DB}" -Atc "select rolname,rolsuper,rolbypassrls from pg_roles where rolname='intelliattend_app'" 2>&1
+          echo "--- tables owned by runtime role ---"
+          PGPASSWORD="${POSTGRES_PASSWORD}" psql -h 127.0.0.1 -p 5433 -U "${POSTGRES_USER}" -d "${POSTGRES_DB}" -Atc "select count(*) from pg_class c join pg_roles r on r.oid=c.relowner where r.rolname='intelliattend_app' and c.relkind in ('r','p')" 2>&1
+          echo "--- FORCE RLS table count ---"
+          PGPASSWORD="${POSTGRES_PASSWORD}" psql -h 127.0.0.1 -p 5433 -U "${POSTGRES_USER}" -d "${POSTGRES_DB}" -Atc "select count(*) from pg_class where relkind in ('r','p') and relrowsecurity and relforcerowsecurity" 2>&1
+          echo "--- tenant tables missing FORCE RLS ---"
+          PGPASSWORD="${POSTGRES_PASSWORD}" psql -h 127.0.0.1 -p 5433 -U "${POSTGRES_USER}" -d "${POSTGRES_DB}" -Atc "select c.relname from pg_class c join pg_namespace n on n.oid=c.relnamespace where n.nspname='public' and c.relkind in ('r','p') and exists (select 1 from information_schema.columns x where x.table_schema='public' and x.table_name=c.relname and x.column_name='institution_id') and not (c.relrowsecurity and c.relforcerowsecurity) order by c.relname" 2>&1
+
+          echo "===== 3. LOGS & ERROR FORENSICS (SINCE API START) ====="
+          SINCE=$(docker inspect -f '{{.State.StartedAt}}' intelliattend-api-staging 2>/dev/null || echo '48h')
+          echo "since=$SINCE"
+          echo "--- API log pattern counts ---"
+          APILOG=$(docker logs --since "$SINCE" intelliattend-api-staging 2>&1)
+          for pat in ' 5[0-9][0-9] ' 'ERROR' 'Traceback' 'Exception' 'BOARD_CLOCK_DRIFT' 'TENANT_SUSPENDED' 'deadlock' 'lock timeout' 'event loop is closed' 'different loop'; do
+            n=$(printf '%s\n' "$APILOG" | grep -Ec "$pat" || true)
+            echo "$pat -> $n"
+          done
+          echo "--- API sample lines (first 12 matches, secrets never printed) ---"
+          printf '%s\n' "$APILOG" | grep -E ' 5[0-9][0-9] |ERROR|Traceback|BOARD_CLOCK_DRIFT|TENANT_SUSPENDED|deadlock|lock timeout|different loop' | head -12 || true
+          echo "--- DB log pattern counts ---"
+          DBLOG=$(docker logs --since "$SINCE" intelliattend-db-staging 2>&1)
+          for pat in 'ERROR' 'FATAL' 'deadlock' 'lock timeout' 'could not receive data'; do
+            n=$(printf '%s\n' "$DBLOG" | grep -Ec "$pat" || true)
+            echo "$pat -> $n"
+          done
+          echo "--- reverse-proxy containers (if any) ---"
+          docker ps -a --format '{{.Names}}\t{{.Image}}\t{{.Status}}' | grep -Ei 'nginx|caddy|traefik|proxy' || echo 'none found'
+
+          echo "===== 4. SYSTEM RESOURCES & /tmp HEADROOM ====="
+          echo "--- df -h / and /tmp ---"
+          df -h / /tmp 2>&1
+          echo "--- free -m ---"
+          free -m 2>&1
+          echo "--- container stats (no-stream) ---"
+          docker stats --no-stream --format '{{.Name}}\t{{.MemUsage}}\t{{.CPUPerc}}' 2>&1
+          echo "===== AUDIT COMPLETE (READ-ONLY) ====="
+          AUDIT
+
+      - name: Cleanup SSH key
+        if: always()
+        run: rm -f ~/.ssh/staging_key

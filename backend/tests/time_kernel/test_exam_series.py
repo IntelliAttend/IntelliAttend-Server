@@ -58,7 +58,7 @@ async def domain_db():
         session.add(Institution(id="mrcet", name="MRCET", slug="mrcet", timezone="Asia/Kolkata"))
         session.add(Institution(id="west", name="West", slug="west", timezone="America/New_York"))
         session.add(
-            AcademicTerm(
+            AcademicTerm(status="active", 
                 id="term_mrcet_1",
                 institution_id="mrcet",
                 code="2026-27-I",
@@ -72,7 +72,7 @@ async def domain_db():
             )
         )
         session.add(
-            AcademicTerm(
+            AcademicTerm(status="active", 
                 id="term_west_1",
                 institution_id="west",
                 code="2026-27-I",

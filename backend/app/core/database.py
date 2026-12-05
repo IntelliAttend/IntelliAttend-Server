@@ -4,11 +4,12 @@ PostgreSQL Database Engine — Async SQLAlchemy
 
 import logging
 from collections.abc import AsyncGenerator
+from urllib.parse import urlparse
 
 from sqlalchemy import MetaData
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
-from app.core.config import settings
+from app.core.config import PRODUCTION_ENVIRONMENTS, settings
 
 logger = logging.getLogger(__name__)
 
@@ -34,10 +35,30 @@ _engine = None
 _async_session_factory = None
 
 
+def assert_runtime_db_role() -> None:
+    """Fail closed in production if the app would connect as the table owner.
+
+    RLS is the backstop only when the application uses the non-owner,
+    NOBYPASSRLS role created by migration 0066. Local/dev and SQLite tests
+    are unaffected; production must be cut over explicitly.
+    """
+    if settings.ENVIRONMENT.strip().lower() not in PRODUCTION_ENVIRONMENTS:
+        return
+    if settings.DATABASE_URL.startswith("sqlite"):
+        return
+    user = urlparse(settings.DATABASE_URL).username
+    if user != "intelliattend_app":
+        raise RuntimeError(
+            "RLS_RUNTIME_ROLE_REQUIRED: production DATABASE_URL must use "
+            f"intelliattend_app (non-owner, NOBYPASSRLS), not {user!r}"
+        )
+
+
 def get_engine():
     """Lazy async engine initialization."""
     global _engine
     if _engine is None:
+        assert_runtime_db_role()
         # SQLite (local/test environments) rejects PostgreSQL pool kwargs —
         # its aiosqlite dialect uses a thread-local pool without tuning knobs.
         is_sqlite = settings.DATABASE_URL.startswith("sqlite")

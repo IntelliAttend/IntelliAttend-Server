@@ -23,7 +23,9 @@ from sqlalchemy import select
 
 from app.core.database import get_session_factory
 from app.core.security import create_access_token, decode_token
+from app.core.tenancy.context import get_required_tenant
 from app.core.tenancy.repository import guard_fetch_or_none, scope_select
+from app.core.time import ClientEpochOutOfBoundsError, validate_client_epoch
 from app.models.transport import (
     BusBoarding,
     BusDevice,
@@ -42,7 +44,6 @@ from app.schemas.transport_schema import (
 
 logger = logging.getLogger(__name__)
 
-EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 AUTO_PROVISION = os.getenv("TRANSPORT_AUTO_PROVISION", "false").lower() == "true"
 TOKEN_TTL_HOURS = 1
 BEARER_PREFIX = "Bearer "
@@ -52,14 +53,29 @@ def _epoch_to_utc(seconds: int | None) -> datetime | None:
 
     Timestamp discipline (AGENTS rule 3 + migrations 0040/0041): never
     invent wall-clock times; a 0 from the device is stored as NULL and
-    the server's received_at is the receipt truth.
+    the server's received_at is the receipt truth. Bounds are enforced by
+    :func:`app.core.time.validate_client_epoch` at the schema and service
+    boundaries, so this conversion no longer accepts an unbounded epoch.
     """
-    if not seconds or seconds <= 0:
-        return None
+    return validate_client_epoch(seconds)
+
+
+def _bounded_device_time(seconds: int | None) -> datetime | None:
+    """Apply the client-epoch bound at the service boundary too (defence in depth).
+
+    Pydantic validates normal requests; this also protects direct callers and
+    ``model_construct`` paths. The server's received_at stays authoritative.
+    """
     try:
-        return EPOCH + timedelta(seconds=seconds)
-    except OverflowError:
-        return None
+        return validate_client_epoch(seconds)
+    except ClientEpochOutOfBoundsError as exc:
+        raise HTTPException(
+            status_code=400,
+            detail={
+                "error_code": "CLIENT_EPOCH_OUT_OF_BOUNDS",
+                "message": str(exc),
+            },
+        ) from exc
 
 def _tap_event(
     device_id: int,
@@ -68,11 +84,13 @@ def _tap_event(
     *,
     direction: str,
     detected: datetime | None,
+    institution_id: str | None,
 ) -> BusTapEvent:
     """Geotagged tap-event row. lat/lng only when the phone supplied
     both — half a fix is worse than no fix on a map."""
     has_fix = req.lat is not None and req.lng is not None
     return BusTapEvent(
+        institution_id=institution_id,
         trip_id=trip_id,
         device_id=device_id,
         card_uid=req.card_uid,
@@ -104,6 +122,7 @@ class TransportService:
                 logger.info("Transport: auto-provisioning %s (dev flag)", device_uid)
                 device = BusDevice(
                     device_uid=device_uid,
+                    institution_id=get_required_tenant().tenant_id,
                     pairing_secret_hash=secret_hash,
                     label=f"auto-provisioned {device_uid}",
                 )
@@ -115,6 +134,20 @@ class TransportService:
                 raise HTTPException(status_code=401, detail="Bad pairing secret")
             elif device.status != "active":
                 raise HTTPException(status_code=403, detail="Device disabled")
+
+            # A bus device belongs to a campus; a suspended campus must not
+            # be able to mint a fresh JWT for it.
+            if device.institution_id:
+                from app.core.tenancy.errors import TenantSuspendedError
+                from app.core.tenancy.lifecycle_gate import assert_tenant_live
+
+                try:
+                    await assert_tenant_live(device.institution_id, session=session)
+                except TenantSuspendedError as exc:
+                    raise HTTPException(
+                        status_code=403,
+                        detail={"error_code": "TENANT_SUSPENDED", "message": str(exc)},
+                    ) from exc
 
             if device.active_trip_id is None:
                 trip = BusTrip(device_id=device.id, institution_id=device.institution_id)
@@ -162,6 +195,17 @@ class TransportService:
                 scope_select(select(BusDevice), BusDevice).where(BusDevice.device_uid == device_uid).limit(1)
             )
             device = result.scalar_one_or_none()
+            if device is not None and device.institution_id:
+                from app.core.tenancy.errors import TenantSuspendedError
+                from app.core.tenancy.lifecycle_gate import assert_tenant_live
+
+                try:
+                    await assert_tenant_live(device.institution_id, session=session)
+                except TenantSuspendedError as exc:
+                    raise HTTPException(
+                        status_code=403,
+                        detail={"error_code": "TENANT_SUSPENDED", "message": str(exc)},
+                    ) from exc
         if device is None:
             raise HTTPException(status_code=401, detail="Unknown device")
         return device, device.id
@@ -172,7 +216,7 @@ class TransportService:
         if device.status != "active":
             raise HTTPException(status_code=403, detail="Device disabled")
 
-        detected = _epoch_to_utc(req.detected_at_utc)
+        detected = _bounded_device_time(req.detected_at_utc)
         async with get_session_factory()() as session:
             trip_id = device.active_trip_id
             if trip_id:
@@ -213,6 +257,7 @@ class TransportService:
 
             if existing is None:
                 row = BusBoarding(
+                    institution_id=device.institution_id,
                     trip_id=trip_id,
                     card_uid=req.card_uid,
                     direction="IN",
@@ -221,7 +266,7 @@ class TransportService:
                 )
                 session.add(row)
                 session.add(
-                    _tap_event(device.id, trip_id, req, direction="IN", detected=detected)
+                    _tap_event(device.id, trip_id, req, direction="IN", detected=detected, institution_id=device.institution_id)
                 )
                 await session.commit()
                 return TapResponse(
@@ -239,7 +284,7 @@ class TransportService:
                     req.device_generated_at_ms or existing.device_generated_at_ms
                 )
                 session.add(
-                    _tap_event(device.id, trip_id, req, direction="OUT", detected=detected)
+                    _tap_event(device.id, trip_id, req, direction="OUT", detected=detected, institution_id=device.institution_id)
                 )
                 await session.commit()
                 return TapResponse(
@@ -334,6 +379,7 @@ class TransportService:
         """Append-only position row; returns the trip it attached to."""
         async with get_session_factory()() as session:
             row = BusPosition(
+                institution_id=device.institution_id,
                 device_id=device.id,
                 trip_id=device.active_trip_id,
                 source="phone",
@@ -342,7 +388,7 @@ class TransportService:
                 speed_kph=req.speed_kph,
                 hdop=req.hdop,
                 sats=req.sats,
-                recorded_at_utc=_epoch_to_utc(req.recorded_at_utc),
+                recorded_at_utc=_bounded_device_time(req.recorded_at_utc),
             )
             session.add(row)
             await session.commit()

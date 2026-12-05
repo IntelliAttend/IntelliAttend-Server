@@ -1,6 +1,8 @@
 from app.models.academic_term import AcademicTerm
+from app.models.additional_info import StudentAdditionalInfo
 from app.models.admission import Admission
 from app.models.admission_batch import AdmissionBatch
+from app.models.admission_info import AdmissionContact, StudentAddress, StudentGuardian
 from app.models.artifact import Artifact, ArtifactUsage
 from app.models.attendance_session import (
     AttendanceRecord,
@@ -15,6 +17,7 @@ from app.models.board_heartbeat import BoardHeartbeat
 from app.models.board_profile import BoardProfile
 from app.models.board_update_log import BoardUpdateLog
 from app.models.calendar_day import CalendarDay
+from app.models.campus import Campus
 from app.models.checklist import (
     ChecklistInstance,
     ChecklistItem,
@@ -27,6 +30,7 @@ from app.models.discipline import (
     DisciplineRecord,
     DisciplineType,
 )
+from app.models.document import StudentDocument
 from app.models.document_series import DocumentSeries
 from app.models.domain_event import DomainEventRecord
 from app.models.enrollment import Enrollment, TimetableSlot
@@ -45,17 +49,20 @@ from app.models.exit import ExitClearance, ExitDocument, ExitRequest
 from app.models.faculty_allocation import FacultyAllocation
 from app.models.faculty_period_alert import FacultyPeriodAlert
 from app.models.faculty_profile import FacultyProfile
+from app.models.family_photo import StudentFamilyPhoto
 from app.models.fee import (
     FeeAdjustment,
     FeeAgreement,
     FeeAgreementLine,
     FeeFirm,
     FeeHead,
+    FeeInstalment,
     FeeReceipt,
     FeeRefund,
     FeeStructure,
     FeeStructureLine,
 )
+from app.models.idempotency import IdempotencyKey
 from app.models.institution import Institution
 from app.models.institution_client import InstitutionClient
 from app.models.institution_domain import InstitutionDomain
@@ -76,6 +83,11 @@ from app.models.institution_user_group import (
 from app.models.integration import ApiKey, WebhookDelivery, WebhookEndpoint
 from app.models.leave_request import LeaveRequest
 from app.models.media_push import MediaPushSession
+from app.models.medical_record import (
+    StudentIllnessRecord,
+    StudentMedicalNote,
+    StudentMedicalObservation,
+)
 from app.models.messaging import DndEntry, NotificationChannel, SmsMessage
 from app.models.module_seat import ModuleSeat
 from app.models.notification import StoredNotification
@@ -84,7 +96,8 @@ from app.models.notification_delivery import NotificationDelivery
 from app.models.notification_master import NotificationMaster
 from app.models.notification_metric import NotificationMetric
 from app.models.notification_preference import NotificationPreference
-from app.models.org_structure import OrgAssignment, OrgUnit, RoleBundle
+from app.models.office_use import StudentOfficeFlag, StudentOfficeUse
+from app.models.org_structure import RoleBundle, ScopeAssignment, ScopeNode
 from app.models.period_grid import Period, PeriodGrid, TimePattern
 from app.models.plan_definition import PlanDefinition
 from app.models.platform_admin import PlatformAdmin
@@ -103,7 +116,9 @@ from app.models.report import (
 from app.models.resource import Resource
 from app.models.role_capability import RoleCapability
 from app.models.role_capability_override import RoleCapabilityOverride
+from app.models.sibling import StudentSibling
 from app.models.slot_definition import SlotDefinition
+from app.models.student_note import StudentNote
 from app.models.student_profile import StudentProfile
 from app.models.syllabus import (
     CourseOutcome,
@@ -120,6 +135,7 @@ from app.models.tenant_setup_draft import TenantSetupDraft
 from app.models.timetable_version import TimetableEntry, TimetableEntryOverride, TimetableVersion
 from app.models.transport import BusBoarding, BusDevice, BusPosition, BusTrip
 from app.models.user import User
+from app.models.user_campus import UserCampus
 from app.models.withdrawal import StudentWithdrawal
 from app.models.workflow import (
     WorkflowDefinition,
@@ -128,6 +144,7 @@ from app.models.workflow import (
 )
 
 __all__ = [
+    "IdempotencyKey",
     "Base",
     "Artifact",
     "ArtifactUsage",
@@ -164,11 +181,25 @@ __all__ = [
     "FeeAgreementLine",
     "FeeFirm",
     "FeeHead",
+    "FeeInstalment",
     "FeeReceipt",
     "FeeRefund",
     "FeeStructure",
     "FeeStructureLine",
     "Admission",
+    "AdmissionContact",
+    "StudentAddress",
+    "StudentAdditionalInfo",
+    "StudentDocument",
+    "StudentFamilyPhoto",
+    "StudentGuardian",
+    "StudentIllnessRecord",
+    "StudentNote",
+    "StudentOfficeFlag",
+    "StudentOfficeUse",
+    "StudentSibling",
+    "StudentMedicalNote",
+    "StudentMedicalObservation",
     "ChecklistInstance",
     "ChecklistItem",
     "ChecklistTemplate",
@@ -182,6 +213,7 @@ __all__ = [
     "AuthorityDocument",
     "ExamSeries",
     "CalendarDay",
+    "Campus",
     "Institution",
     "InstitutionClient",
     "InstitutionDomain",
@@ -196,11 +228,11 @@ __all__ = [
     "PlatformAdmin",
     "PlatformAuditEvent",
     "InstitutionPersona",
-    "OrgAssignment",
+    "ScopeAssignment",
     "ModuleSeat",
     "TenantAuditEvent",
     "TenantSetupDraft",
-    "OrgUnit",
+    "ScopeNode",
     "PlanDefinition",
     "RoleBundle",
     "RoleCapability",
@@ -208,6 +240,7 @@ __all__ = [
     "UserCapabilityOverride",
     "UserRole",
     "User",
+    "UserCampus",
     "StudentProfile",
     "FacultyProfile",
     "BoardProfile",

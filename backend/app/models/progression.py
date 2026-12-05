@@ -66,8 +66,8 @@ class StudentPromotion(Base):
     to_programme_id: Mapped[str | None] = mapped_column(
         String(20), ForeignKey("programs.id", ondelete="SET NULL"), nullable=True, index=True
     )
-    from_academic_year: Mapped[str | None] = mapped_column(String(9), nullable=True)
-    to_academic_year: Mapped[str | None] = mapped_column(String(9), nullable=True, index=True)
+    from_academic_year: Mapped[str | None] = mapped_column(String(7), nullable=True)
+    to_academic_year: Mapped[str | None] = mapped_column(String(7), nullable=True, index=True)
     new_roll_number: Mapped[str | None] = mapped_column(
         String(30), nullable=True, index=True, comment="The roll number in the new class."
     )
@@ -175,7 +175,7 @@ class AlumniRecord(Base):
     section_id: Mapped[str | None] = mapped_column(
         String(50), ForeignKey("sections.id", ondelete="SET NULL"), nullable=True, index=True
     )
-    academic_year: Mapped[str | None] = mapped_column(String(9), nullable=True, index=True)
+    academic_year: Mapped[str | None] = mapped_column(String(7), nullable=True, index=True)
     batch_year: Mapped[int | None] = mapped_column(Integer, nullable=True)
     left_on: Mapped[date | None] = mapped_column(Date, nullable=True, index=True)
     leaving_reason: Mapped[str | None] = mapped_column(Text, nullable=True)

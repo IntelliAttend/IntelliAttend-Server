@@ -1,6 +1,6 @@
 from datetime import UTC, datetime, timezone
 
-from sqlalchemy import JSON, DateTime, ForeignKey, Index, Integer, String
+from sqlalchemy import JSON, DateTime, ForeignKey, ForeignKeyConstraint, Index, Integer, String
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.models.base import Base
@@ -51,7 +51,11 @@ class Section(Base):
         String(20), ForeignKey("programs.id", ondelete="RESTRICT"), nullable=True
     )
     name: Mapped[str] = mapped_column(String(100), nullable=False)
-    academic_year: Mapped[str] = mapped_column(String(9), nullable=False)
+    # A2 (legacy): academic_year/semester are kept until the offering engine
+    # (A8) exists, because enrolment still reads them. They are NOT the
+    # authority for "which term is current" — term_id + academic_terms are.
+    # Do not add new writers that treat these as canonical.
+    academic_year: Mapped[str] = mapped_column(String(7), nullable=False)
     semester: Mapped[str] = mapped_column(String(20), nullable=False)
     # Links to the term row; nullable for expand/contract (migration 0048
     # backfills it). Once no writer leaves it NULL, make it NOT NULL (0049).
@@ -115,6 +119,15 @@ class Room(Base):
 
     institution = relationship("Institution", back_populates="rooms")
     boards = relationship("BoardProfile", back_populates="room")
+
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["institution_id", "campus_id"],
+            ["campuses.institution_id", "campuses.id"],
+            name="fk_rooms_campus",
+            ondelete="RESTRICT",
+        ),
+    )
 
 
 class Device(Base):
