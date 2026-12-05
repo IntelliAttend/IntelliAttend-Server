@@ -47,6 +47,8 @@ jobs:
           set -o pipefail
           ssh $SSH_OPTS "${{ secrets.STAGING_USER }}@${{ secrets.STAGING_HOST }}" bash -s <<'REMEDIATE' | sed -E 's/((password|passwd|pwd|token|secret|api[_-]?key|dsn)[=: ]+)[^ ,;"'"'"']+/\1***REDACTED***/Ig'
           set -euo pipefail
+          # The compose file and .env.staging are relative to the project dir.
+          cd /opt/intelliattend-staging
           DB=intelliattend_school_staging
           OWNER=intelliattend
 
@@ -58,8 +60,8 @@ jobs:
           [ "$DBUSER" = "$OWNER" ] || { echo "ABORT: unexpected DB user" >&2; exit 1; }
 
           echo "===== 1. PRE-STATE ====="
-          echo "--- alembic current before ---"
-          docker exec intelliattend-api-staging alembic current 2>&1 | tail -3
+          echo "--- alembic current before (API may already be stopped) ---"
+          docker exec intelliattend-api-staging alembic current 2>&1 | tail -3 || echo "(API stopped)"
 
           echo "===== 2. STOP API AND REBUILD DATABASE ====="
           docker stop intelliattend-api-staging
