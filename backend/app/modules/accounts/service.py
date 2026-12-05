@@ -37,6 +37,22 @@ MAX_AMOUNT = Decimal("9999999999999999.99")
 # account. RECEIPT/CREDIT_NOTE mirror the sides.
 DEBIT_BUSINESS_TYPES = ("PAYMENT", "DEBIT_NOTE", "JOURNAL")
 CREDIT_BUSINESS_TYPES = ("RECEIPT", "CREDIT_NOTE", "CONTRA")
+VOUCHER_TYPE_LABELS = {
+    "PAYMENT": "Payment",
+    "RECEIPT": "Receipt",
+    "CONTRA": "Contra",
+    "JOURNAL": "Journal",
+    "DEBIT_NOTE": "Debit Note",
+    "CREDIT_NOTE": "Credit Note",
+}
+STATUS_LABELS = {
+    "POSTED": "Active",
+    "PENDING_APPROVAL": "Pending",
+    "APPROVED": "Approved",
+    "CANCELLED": "Cancelled",
+    "DRAFT": "Draft",
+}
+CHEQUE_MODES = ("CHEQUE",)
 
 
 class AccountsError(ValueError):
@@ -535,6 +551,33 @@ class AccountsService:
             return [{"name": name, "last_used": used.isoformat() if used else None} for name, used in rows]
 
     @staticmethod
+    async def voucher_config(tenant_id: str) -> dict:
+        """Filter options sourced from the accounts configuration, not the UI."""
+        factory = get_session_factory()
+        async with factory() as session:
+            settings = await AccountsService._accounts_settings_row(session, tenant_id)
+            modes = (
+                list(settings.payment_modes)
+                if settings is not None and settings.payment_modes
+                else list(DEFAULT_PAYMENT_MODES)
+            )
+        return {
+            "voucher_types": [
+                {"value": value, "label": VOUCHER_TYPE_LABELS.get(value, value.title())}
+                for value in VOUCHER_TYPES
+            ],
+            "statuses": [
+                {"value": value, "label": STATUS_LABELS.get(value, value.title())}
+                for value in ("POSTED", "PENDING_APPROVAL", "APPROVED", "CANCELLED", "DRAFT")
+            ],
+            "payment_modes": modes,
+            "groupable_columns": [
+                "voucher_date", "voucher_type", "party_name", "debit_account_name",
+                "credit_account_name", "payment_mode", "bank_name", "status",
+            ],
+        }
+
+    @staticmethod
     async def create_voucher(tenant_id: str, actor_id: str, data: dict) -> dict:
         from app.models import Account, AccountHead, Voucher, VoucherLine
 
@@ -717,6 +760,85 @@ class AccountsService:
         return business, cash, head
 
     @staticmethod
+    async def _sync_voucher_cheque(
+        session: Any, tenant_id: str, actor_id: str, row: Any, data: dict, cash: Any
+    ) -> None:
+        """Keep the cheque register consistent with an editable voucher.
+
+        Only cheque-mode vouchers own a cheque row; switching the mode away
+        removes the row again (valid only while the voucher is still editable).
+        """
+        from app.models import Cheque
+
+        existing = (
+            (
+                await session.execute(
+                    select(Cheque)
+                    .where(
+                        Cheque.institution_id == tenant_id,
+                        Cheque.voucher_id == row.id,
+                    )
+                    .order_by(Cheque.created_at)
+                )
+            )
+            .scalars()
+            .all()
+        )
+        is_cheque = row.payment_mode == "CHEQUE" and row.voucher_type in (
+            "PAYMENT",
+            "RECEIPT",
+            "DEBIT_NOTE",
+            "CREDIT_NOTE",
+        )
+        if not is_cheque:
+            for cheque in existing:
+                await session.delete(cheque)
+            return
+
+        cheque_no = str(data.get("cheque_no") or row.reference_no or "").strip()
+        if not cheque_no:
+            raise AccountsError("CHEQUE_NO_REQUIRED")
+        if len(cheque_no) > 60:
+            raise AccountsError("INVALID_CHEQUE_NO")
+        bank_name = str(
+            data.get("bank_name") or (cash.bank_name if cash is not None else "") or ""
+        ).strip()
+        if len(bank_name) > 150:
+            raise AccountsError("INVALID_BANK_NAME")
+        cheque_date = _date(data.get("cheque_date") or row.voucher_date)
+        cheque = existing[0] if existing else None
+        if cheque is None:
+            cheque = Cheque(
+                id=_id(),
+                institution_id=tenant_id,
+                voucher_id=row.id,
+                cheque_no=cheque_no,
+                bank_name=bank_name or "—",
+                account_name=cash.name if cash is not None else None,
+                account_id=cash.id if cash is not None else None,
+                cheque_date=cheque_date,
+                amount=row.total_debit,
+                party_name=row.party_name,
+                status="TO_BE_CLEARED",
+                created_by=actor_id,
+            )
+            session.add(cheque)
+        else:
+            cheque.cheque_no = cheque_no
+            cheque.bank_name = bank_name or cheque.bank_name
+            cheque.account_name = cash.name if cash is not None else cheque.account_name
+            cheque.account_id = cash.id if cash is not None else cheque.account_id
+            cheque.cheque_date = cheque_date
+            cheque.amount = row.total_debit
+            cheque.party_name = row.party_name
+        for extra in existing[1:]:
+            await session.delete(extra)
+        try:
+            await session.flush()
+        except IntegrityError as exc:
+            raise AccountsError("DUPLICATE_CHEQUE") from exc
+
+    @staticmethod
     async def _post_lines(
         session: Any, tenant_id: str, actor_id: str, row: Any, lines: list[Any]
     ) -> None:
@@ -761,6 +883,7 @@ class AccountsService:
             Account,
             AccountHead,
             Artifact,
+            Cheque,
             User,
             Voucher,
             VoucherLine,
@@ -782,6 +905,7 @@ class AccountsService:
                     Account.name,
                     Account.code,
                     Account.account_type,
+                    Account.bank_name,
                     AccountHead.name,
                     AccountHead.code,
                 )
@@ -794,6 +918,24 @@ class AccountsService:
                 .order_by(VoucherLine.line_order)
             )
         ).all()
+        debit_line = next((entry for entry in lines if entry[0].debit > 0), None)
+        credit_line = next((entry for entry in lines if entry[0].credit > 0), None)
+        cash_line = next(
+            (entry for entry in lines if entry[3] in ("CASH", "BANK")),
+            None,
+        )
+        cheque = (
+            await session.execute(
+                select(Cheque)
+                .where(
+                    Cheque.institution_id == tenant_id,
+                    Cheque.voucher_id == row.id,
+                )
+                .order_by(Cheque.cheque_date.desc())
+                .limit(1)
+            )
+        ).scalar_one_or_none()
+        is_cheque = row.payment_mode in CHEQUE_MODES
         attachments = (
             await session.execute(
                 select(Artifact)
@@ -857,6 +999,23 @@ class AccountsService:
             "cancellation_reason": row.cancellation_reason,
             "idempotency_key": row.idempotency_key,
             "duplicate": False,
+            "debit_account_name": (
+                f"{debit_line[1]} ({debit_line[2]})" if debit_line else None
+            ),
+            "credit_account_name": (
+                f"{credit_line[1]} ({credit_line[2]})" if credit_line else None
+            ),
+            "head_name": debit_line[5] if debit_line else (cash_line[5] if cash_line else None),
+            "bank_account_name": cash_line[1] if cash_line else None,
+            "bank_name": (
+                cheque.bank_name
+                if cheque
+                else (cash_line[4] if cash_line else None)
+            ),
+            "cheque_no": (
+                cheque.cheque_no if cheque else (row.reference_no if is_cheque else None)
+            ),
+            "cheque_date": cheque.cheque_date.isoformat() if cheque else None,
             "lines": [
                 {
                     "id": line.id,
@@ -871,7 +1030,7 @@ class AccountsService:
                     "credit": _money(line.credit),
                     "narration": line.narration,
                 }
-                for line, account_name, account_code, account_type, head_name, head_code in lines
+                for line, account_name, account_code, account_type, _bank, head_name, head_code in lines
             ],
             "attachments": [
                 {
@@ -1024,6 +1183,9 @@ class AccountsService:
                 session.add(line)
             if posted:
                 await AccountsService._post_lines(session, tenant_id, actor_id, row, lines)
+            await AccountsService._sync_voucher_cheque(
+                session, tenant_id, actor_id, row, data, cash
+            )
 
             if attachment_ids:
                 from app.services.storage.artifact_service import (
@@ -1214,6 +1376,9 @@ class AccountsService:
                 session.add(line)
             if row.status == "POSTED":
                 await AccountsService._post_lines(session, tenant_id, actor_id, row, lines)
+            await AccountsService._sync_voucher_cheque(
+                session, tenant_id, actor_id, row, data, cash
+            )
             if attachment_ids:
                 from app.services.storage.artifact_service import (
                     ArtifactService,
@@ -1308,6 +1473,7 @@ class AccountsService:
             Account,
             AccountHead,
             Artifact,
+            Cheque,
             User,
             Voucher,
             VoucherLine,
@@ -1355,6 +1521,7 @@ class AccountsService:
                             Account.name,
                             Account.code,
                             Account.account_type,
+                            Account.bank_name,
                             AccountHead.name,
                         )
                         .join(Account, Account.id == VoucherLine.account_id)
@@ -1379,6 +1546,19 @@ class AccountsService:
                     )
                 ).all()
                 attachments = {entity_id: count for entity_id, count in attachment_rows}
+                cheque_rows = (
+                    await session.execute(
+                        select(Cheque)
+                        .where(
+                            Cheque.institution_id == tenant_id,
+                            Cheque.voucher_id.in_(ids),
+                        )
+                        .order_by(Cheque.cheque_date.desc())
+                    )
+                ).scalars().all()
+                cheques: dict[str, Any] = {}
+                for cheque in cheque_rows:
+                    cheques.setdefault(cheque.voucher_id, cheque)
                 actor_ids = {row.created_by for row in rows if row.created_by}
                 if actor_ids:
                     names = {
@@ -1394,9 +1574,9 @@ class AccountsService:
                     }
 
             by_voucher: dict[str, list[Any]] = {}
-            for line, account_name, account_code, account_type, head_name in line_rows:
+            for line, account_name, account_code, account_type, bank_name, head_name in line_rows:
                 by_voucher.setdefault(line.voucher_id, []).append(
-                    (line, account_name, account_code, account_type, head_name)
+                    (line, account_name, account_code, account_type, bank_name, head_name)
                 )
 
             items = []
@@ -1406,6 +1586,13 @@ class AccountsService:
                     (line for line in lines if line[3] not in ("CASH", "BANK")), None
                 )
                 business = business or (lines[0] if lines else None)
+                debit = next((line for line in lines if line[0].debit > 0), None)
+                credit = next((line for line in lines if line[0].credit > 0), None)
+                cash_line = next(
+                    (line for line in lines if line[3] in ("CASH", "BANK")), None
+                )
+                cheque = cheques.get(row.id)
+                is_cheque = row.payment_mode in CHEQUE_MODES
                 items.append(
                     {
                         "id": row.id,
@@ -1421,10 +1608,29 @@ class AccountsService:
                         "reference_no": row.reference_no,
                         "description": row.description,
                         "head_id": business[0].head_id if business else None,
-                        "head_name": business[4] if business else None,
+                        "head_name": business[5] if business else None,
                         "account_id": business[0].account_id if business else None,
                         "account_name": business[1] if business else None,
                         "account_code": business[2] if business else None,
+                        "debit_account_name": (
+                            f"{debit[1]} ({debit[2]})" if debit else None
+                        ),
+                        "credit_account_name": (
+                            f"{credit[1]} ({credit[2]})" if credit else None
+                        ),
+                        "bank_account_name": cash_line[1] if cash_line else None,
+                        "bank_name": (
+                            cheque.bank_name
+                            if cheque
+                            else (cash_line[4] if cash_line else None)
+                        ),
+                        "cheque_no": (
+                            cheque.cheque_no if cheque else (row.reference_no if is_cheque else None)
+                        ),
+                        "cheque_date": (
+                            cheque.cheque_date.isoformat() if cheque else None
+                        ),
+                        "remarks": row.description or row.remarks,
                         "created_by": row.created_by,
                         "created_by_name": names.get(row.created_by or ""),
                         "created_at": row.created_at.isoformat() if row.created_at else None,
@@ -1439,6 +1645,64 @@ class AccountsService:
                 "page_size": page_size,
                 "pages": pages,
             }
+
+    @staticmethod
+    async def list_vouchers_all(tenant_id: str, filters: dict | None = None) -> list[dict]:
+        """Collect every filtered voucher for exports and client-side grouping."""
+        filters = dict(filters or {})
+        filters.pop("page", None)
+        rows: list[dict] = []
+        for page in range(1, 201):
+            result = await AccountsService.list_vouchers_page(
+                tenant_id, {**filters, "page": page, "page_size": 100}
+            )
+            rows.extend(result["items"])
+            if page >= result["pages"]:
+                break
+        return rows
+
+    @staticmethod
+    async def _institution_row(tenant_id: str) -> Any:
+        from app.models import Institution
+
+        factory = get_session_factory()
+        async with factory() as session:
+            return (
+                await session.execute(
+                    select(Institution).where(Institution.id == tenant_id)
+                )
+            ).scalar_one_or_none()
+
+    @staticmethod
+    async def export_vouchers(
+        tenant_id: str, filters: dict | None, format: str
+    ) -> bytes:
+        from app.modules.accounts.exports import (
+            export_vouchers_excel,
+            export_vouchers_pdf,
+        )
+
+        clean_filters = {
+            key: value
+            for key, value in (filters or {}).items()
+            if value not in (None, "", 0) and key not in {"page", "page_size", "sort_by", "sort_dir"}
+        }
+        rows = await AccountsService.list_vouchers_all(tenant_id, filters)
+        institution = await AccountsService._institution_row(tenant_id)
+        if format == "excel":
+            return export_vouchers_excel(rows, institution, clean_filters)
+        if format == "pdf":
+            return export_vouchers_pdf(rows, institution, clean_filters)
+        raise AccountsError("INVALID_EXPORT_FORMAT")
+
+    @staticmethod
+    async def voucher_pdf(tenant_id: str, voucher_id: str) -> bytes:
+        from app.modules.accounts.exports import amount_in_words, voucher_pdf
+
+        detail = await AccountsService.get_voucher(tenant_id, voucher_id)
+        detail["amount_in_words"] = amount_in_words(detail["total_debit"])
+        institution = await AccountsService._institution_row(tenant_id)
+        return voucher_pdf(detail, institution)
 
     @staticmethod
     async def get_voucher(tenant_id: str, voucher_id: str) -> dict:
@@ -1534,7 +1798,7 @@ class AccountsService:
 
     @staticmethod
     async def cancel_voucher(tenant_id: str, actor_id: str, voucher_id: str, reason: str | None) -> dict:
-        from app.models import LedgerEntry, Voucher
+        from app.models import Cheque, LedgerEntry, Voucher
 
         factory = get_session_factory()
         async with factory() as session:
@@ -1583,6 +1847,31 @@ class AccountsService:
             row.cancelled_by = actor_id
             row.cancelled_at = _now()
             row.cancellation_reason = reason
+            cheques = (
+                (
+                    await session.execute(
+                        select(Cheque).where(
+                            Cheque.institution_id == tenant_id,
+                            Cheque.voucher_id == row.id,
+                        )
+                    )
+                )
+                .scalars()
+                .all()
+            )
+            for cheque in cheques:
+                if cheque.status != "CANCELLED":
+                    session.add(
+                        _cheque_event(
+                            tenant_id,
+                            cheque.id,
+                            cheque.status,
+                            "CANCELLED",
+                            actor_id,
+                            reason,
+                        )
+                    )
+                    cheque.status = "CANCELLED"
             await session.commit()
             _audit(session, tenant_id, "voucher", row.id, "cancelled", actor_id,
                    after={"status": "CANCELLED"}, reason=reason)

@@ -19,6 +19,9 @@ _ERROR_STATUS = {
     "INVALID_DATE": status.HTTP_422_UNPROCESSABLE_ENTITY,
     "DUPLICATE_FUEL_ENTRY": status.HTTP_409_CONFLICT,
     "DUPLICATE_CHEQUE": status.HTTP_409_CONFLICT,
+    "CHEQUE_NO_REQUIRED": status.HTTP_422_UNPROCESSABLE_ENTITY,
+    "INVALID_CHEQUE_NO": status.HTTP_422_UNPROCESSABLE_ENTITY,
+    "INVALID_BANK_NAME": status.HTTP_422_UNPROCESSABLE_ENTITY,
     "DUPLICATE_HEAD_CODE": status.HTTP_409_CONFLICT,
     "DUPLICATE_ACCOUNT_CODE": status.HTTP_409_CONFLICT,
     "DUPLICATE_VEHICLE": status.HTTP_409_CONFLICT,
@@ -50,6 +53,7 @@ _ERROR_STATUS = {
     "TOO_MANY_ATTACHMENTS": status.HTTP_422_UNPROCESSABLE_ENTITY,
     "INVALID_NUMBER_FORMAT": status.HTTP_422_UNPROCESSABLE_ENTITY,
     "PAYMENT_MODES_REQUIRED": status.HTTP_422_UNPROCESSABLE_ENTITY,
+    "INVALID_EXPORT_FORMAT": status.HTTP_400_BAD_REQUEST,
 }
 
 
@@ -64,6 +68,36 @@ def _tenant(ctx: AuthContext) -> str:
     if not ctx.institution_id:
         raise HTTPException(status_code=403, detail={"error_code": "TENANT_REQUIRED"})
     return ctx.institution_id
+
+
+def _voucher_filters(
+    voucher_type: str | None,
+    voucher_status: str | None,
+    date_from: str | None,
+    date_to: str | None,
+    search: str | None,
+    head_id: str | None,
+    payment_mode: str | None,
+    party: str | None,
+    sort_by: str | None,
+    sort_dir: str | None,
+    page: int = 1,
+    page_size: int = 20,
+) -> dict:
+    return {
+        "voucher_type": voucher_type,
+        "status": voucher_status,
+        "date_from": date_from,
+        "date_to": date_to,
+        "search": search,
+        "head_id": head_id,
+        "payment_mode": payment_mode,
+        "party": party,
+        "sort_by": sort_by,
+        "sort_dir": sort_dir,
+        "page": page,
+        "page_size": page_size,
+    }
 
 
 @router.get("/settings")
@@ -136,19 +170,57 @@ async def list_vouchers(
 ):
     return await AccountsService.list_vouchers_page(
         _tenant(ctx),
-        {
-            "voucher_type": voucher_type,
-            "status": voucher_status,
-            "date_from": date_from,
-            "date_to": date_to,
-            "search": search,
-            "head_id": head_id,
-            "payment_mode": payment_mode,
-            "party": party,
-            "sort_by": sort_by,
-            "sort_dir": sort_dir,
-            "page": page,
-            "page_size": page_size,
+        _voucher_filters(
+            voucher_type, voucher_status, date_from, date_to, search, head_id,
+            payment_mode, party, sort_by, sort_dir, page, page_size,
+        ),
+    )
+
+
+@router.get("/vouchers/config")
+async def voucher_config(
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.ACCOUNTS_VIEW])),
+):
+    return await AccountsService.voucher_config(_tenant(ctx))
+
+
+@router.get("/vouchers/export/{format}")
+async def export_vouchers(
+    format: str,
+    voucher_type: str | None = None,
+    voucher_status: str | None = None,
+    date_from: str | None = None,
+    date_to: str | None = None,
+    search: str | None = None,
+    head_id: str | None = None,
+    payment_mode: str | None = None,
+    party: str | None = None,
+    sort_by: str | None = None,
+    sort_dir: str | None = None,
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.ACCOUNTS_REPORT_EXPORT])),
+):
+    try:
+        data = await AccountsService.export_vouchers(
+            _tenant(ctx),
+            _voucher_filters(
+                voucher_type, voucher_status, date_from, date_to, search, head_id,
+                payment_mode, party, sort_by, sort_dir,
+            ),
+            format,
+        )
+    except AccountsError as exc:
+        _fail(exc)
+    media_type = (
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+        if format == "excel"
+        else "application/pdf"
+    )
+    extension = "xlsx" if format == "excel" else "pdf"
+    return Response(
+        content=data,
+        media_type=media_type,
+        headers={
+            "Content-Disposition": f'attachment; filename="Voucher_Register.{extension}"'
         },
     )
 
@@ -173,6 +245,24 @@ async def voucher_parties(
     ctx: AuthContext = Depends(authorize(permissions=[Permission.ACCOUNTS_VIEW])),
 ):
     return await AccountsService.voucher_parties(_tenant(ctx), search)
+
+
+@router.get("/vouchers/{voucher_id}/pdf")
+async def voucher_pdf(
+    voucher_id: str,
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.ACCOUNTS_VIEW])),
+):
+    try:
+        data = await AccountsService.voucher_pdf(_tenant(ctx), voucher_id)
+    except AccountsError as exc:
+        _fail(exc)
+    return Response(
+        content=data,
+        media_type="application/pdf",
+        headers={
+            "Content-Disposition": f'inline; filename="Voucher_{voucher_id[:8]}.pdf"'
+        },
+    )
 
 
 @router.post("/vouchers", status_code=201)

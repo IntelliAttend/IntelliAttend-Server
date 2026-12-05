@@ -16,6 +16,7 @@ from app.core.tenancy.context import tenant_scope
 from app.models import (
     Account,
     AccountsSettings,
+    Cheque,
     FinancialYear,
     Institution,
     LedgerEntry,
@@ -79,7 +80,13 @@ async def _setup(monkeypatch, *, allow_past=True, past_limit=365):
     bank = await AccountsService.create_account(
         TENANT,
         "actor",
-        {"code": "BANK", "name": "Main Bank", "head_id": asset["id"], "account_type": "BANK"},
+        {
+            "code": "BANK",
+            "name": "Main Bank",
+            "head_id": asset["id"],
+            "account_type": "BANK",
+            "bank_name": "Main Bank",
+        },
     )
     student = await AccountsService.create_account(
         TENANT,
@@ -314,3 +321,109 @@ async def test_cancel_reverses_ledger_without_deleting_history(monkeypatch):
             ).scalar_one()
             assert voucher.status == "CANCELLED"
             assert voucher.cancellation_reason == "Wrong head"
+
+
+@pytest.mark.asyncio
+async def test_manage_vouchers_contract_and_exports(monkeypatch):
+    factory, ids = await _setup(monkeypatch)
+    with tenant_scope(TENANT, role="admin"):
+        config = await AccountsService.voucher_config(TENANT)
+        labels = {item["value"]: item["label"] for item in config["statuses"]}
+        assert labels["POSTED"] == "Active"
+        assert labels["PENDING_APPROVAL"] == "Pending"
+        assert "CASH" in config["payment_modes"]
+        assert {item["value"] for item in config["voucher_types"]} >= {
+            "PAYMENT", "RECEIPT", "CONTRA", "JOURNAL"
+        }
+
+        result = await AccountsService.create_voucher_entry(
+            TENANT,
+            "actor",
+            _payload(
+                ids,
+                cash_account_id=ids["bank"]["id"],
+                payment_mode="CHEQUE",
+                reference_no="CHQ-7788",
+                cheque_no="CHQ-7788",
+                cheque_date=TODAY.isoformat(),
+                bank_name="Main Bank",
+            ),
+        )
+        page = await AccountsService.list_vouchers_page(TENANT, {"page": 1, "page_size": 10})
+        item = page["items"][0]
+        assert "Student Expenses" in item["debit_account_name"]
+        assert "Cash in Hand" in item["credit_account_name"] or "Bank" in item["credit_account_name"]
+        assert item["cheque_no"] == "CHQ-7788"
+        assert item["cheque_date"] == TODAY.isoformat()
+        assert item["bank_name"] == "Main Bank"
+        assert item["remarks"] == "Stationery purchase"
+
+        async with factory() as session:
+            cheque = (await session.execute(select(Cheque))).scalar_one()
+            assert cheque.voucher_id == result["id"]
+            assert cheque.status == "TO_BE_CLEARED"
+            assert cheque.amount == result["total_debit"]
+
+        detail = await AccountsService.get_voucher(TENANT, result["id"])
+        assert detail["debit_account_name"] == item["debit_account_name"]
+        assert detail["cheque_no"] == "CHQ-7788"
+
+        excel = await AccountsService.export_vouchers(TENANT, {}, "excel")
+        assert excel[:2] == b"PK"
+        register_pdf = await AccountsService.export_vouchers(TENANT, {}, "pdf")
+        assert register_pdf.startswith(b"%PDF")
+        single_pdf = await AccountsService.voucher_pdf(TENANT, result["id"])
+        assert single_pdf.startswith(b"%PDF")
+
+
+@pytest.mark.asyncio
+async def test_cheque_register_follows_edits_and_cancellation(monkeypatch):
+    factory, ids = await _setup(monkeypatch)
+    with tenant_scope(TENANT, role="admin"):
+        draft = await AccountsService.create_voucher_entry(
+            TENANT,
+            "actor",
+            _payload(
+                ids,
+                cash_account_id=ids["bank"]["id"],
+                payment_mode="CHEQUE",
+                save_as_draft=True,
+                cheque_no="CHQ-9001",
+                cheque_date=TODAY.isoformat(),
+                bank_name="Main Bank",
+            ),
+        )
+        assert draft["cheque_no"] == "CHQ-9001"
+
+        async with factory() as session:
+            assert (await session.execute(select(Cheque))).scalar_one().status == "TO_BE_CLEARED"
+
+        # Switching a draft back to cash removes the pending cheque row.
+        updated = await AccountsService.update_voucher_entry(
+            TENANT,
+            "actor",
+            draft["id"],
+            _payload(ids, cash_account_id=ids["cash"]["id"], payment_mode="CASH"),
+        )
+        assert updated["payment_mode"] == "CASH"
+        assert updated["cheque_no"] is None
+        async with factory() as session:
+            assert (await session.execute(select(Cheque))).scalars().all() == []
+
+        # Cancelling a posted cheque voucher keeps history and cancels the cheque.
+        posted = await AccountsService.create_voucher_entry(
+            TENANT,
+            "actor",
+            _payload(
+                ids,
+                cash_account_id=ids["bank"]["id"],
+                payment_mode="CHEQUE",
+                cheque_no="CHQ-9002",
+            ),
+        )
+        await AccountsService.cancel_voucher(TENANT, "canceller", posted["id"], "Duplicate payment")
+        async with factory() as session:
+            cheque = (
+                await session.execute(select(Cheque).where(Cheque.voucher_id == posted["id"]))
+            ).scalar_one()
+            assert cheque.status == "CANCELLED"
