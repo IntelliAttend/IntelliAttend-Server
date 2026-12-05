@@ -1,0 +1,91 @@
+name: Staging role split (app role, no DB rebuild)
+
+# Manual, staging-only. Runs on the self-hosted runner (allowed by the DO
+# firewall). Does NOT drop/recreate the database — the schema is already at
+# head. Creates a non-superuser app role, grants DML, retires ia_bootstrap,
+# repoints the API's runtime DSN, and starts the API.
+
+on:
+  workflow_dispatch:
+
+concurrency:
+  group: staging-role-split
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  SSH_OPTS: -o ServerAliveInterval=15 -o ServerAliveCountMax=3 -o StrictHostKeyChecking=accept-new -o ConnectTimeout=15 -i ~/.ssh/staging_key
+
+jobs:
+  split:
+    name: Create intelliattend_app and start API
+    runs-on: [self-hosted, Linux, staging-runner]
+    environment: test
+    steps:
+      - name: Configure staging SSH
+        run: |
+          mkdir -p ~/.ssh
+          echo "${{ secrets.STAGING_SSH_KEY }}" > ~/.ssh/staging_key
+          chmod 600 ~/.ssh/staging_key
+          ssh-keyscan -H "${{ secrets.STAGING_HOST }}" >> ~/.ssh/known_hosts 2>/dev/null || true
+
+      - name: Role split (no schema changes)
+        run: |
+          set -o pipefail
+          ssh $SSH_OPTS "${{ secrets.STAGING_USER }}@${{ secrets.STAGING_HOST }}" bash -s <<'ROLESPLIT' | sed -E 's/((password|passwd|pwd|token|secret|api[_-]?key|dsn)[=: ]+)[^ ,;"'"'"']+/\1***REDACTED***/Ig'
+          set -euo pipefail
+          cd /opt/intelliattend-staging
+          DB=intelliattend_school_staging
+          OWNER=intelliattend
+          APP=intelliattend_app
+
+          echo "===== 0. GUARDS ====="
+          DBNAME=$(echo "SELECT current_database();" | docker exec -i intelliattend-db-staging sh -c 'PGPASSWORD="$POSTGRES_PASSWORD" psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -At')
+          DBUSER=$(echo "SELECT current_user;" | docker exec -i intelliattend-db-staging sh -c 'PGPASSWORD="$POSTGRES_PASSWORD" psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -At')
+          VNUM=$(echo "SELECT version_num FROM alembic_version;" | docker exec -i intelliattend-db-staging sh -c 'PGPASSWORD="$POSTGRES_PASSWORD" psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -At')
+          echo "database=$DBNAME user=$DBUSER alembic=$VNUM"
+          [ "$DBNAME" = "$DB" ] || { echo "ABORT: wrong database" >&2; exit 1; }
+          [ "$DBUSER" = "$OWNER" ] || { echo "ABORT: wrong bootstrap user" >&2; exit 1; }
+          [ "$VNUM" = "3c722ea4859f" ] || { echo "ABORT: schema is not at expected head" >&2; exit 1; }
+
+          echo "===== 1. CREATE APP ROLE AND GRANT ====="
+          APP_PW=$(openssl rand -hex 24)
+          echo "DROP ROLE IF EXISTS $APP;" | docker exec -i intelliattend-db-staging sh -c 'PGPASSWORD="$POSTGRES_PASSWORD" psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -v ON_ERROR_STOP=1 -At'
+          printf "CREATE ROLE %s LOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE PASSWORD '%s';\n" "$APP" "$APP_PW" | docker exec -i intelliattend-db-staging sh -c 'PGPASSWORD="$POSTGRES_PASSWORD" psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -v ON_ERROR_STOP=1 -At'
+          printf 'GRANT CONNECT ON DATABASE %s TO %s;\nGRANT USAGE ON SCHEMA public TO %s;\nGRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO %s;\nGRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO %s;\nALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO %s;\nALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT USAGE, SELECT ON SEQUENCES TO %s;\n' "$DB" "$APP" "$APP" "$APP" "$APP" "$APP" "$APP" | docker exec -i intelliattend-db-staging sh -c 'PGPASSWORD="$POSTGRES_PASSWORD" psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -v ON_ERROR_STOP=1 -At' | tail -2
+
+          echo "===== 2. REMOVE LEFTOVER HELPER ====="
+          echo "DROP ROLE IF EXISTS ia_bootstrap;" | docker exec -i intelliattend-db-staging sh -c 'PGPASSWORD="$POSTGRES_PASSWORD" psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -v ON_ERROR_STOP=1 -At'
+
+          echo "===== 3. VERIFY ROLE ====="
+          echo "SELECT rolname,rolsuper,rolbypassrls,rolcanlogin FROM pg_roles WHERE rolname IN ('$APP','$OWNER','ia_bootstrap') ORDER BY rolname;" | docker exec -i intelliattend-db-staging sh -c 'PGPASSWORD="$POSTGRES_PASSWORD" psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -At'
+          FLAGS=$(echo "SELECT rolsuper::text || '|' || rolbypassrls::text FROM pg_roles WHERE rolname='$APP';" | docker exec -i intelliattend-db-staging sh -c 'PGPASSWORD="$POSTGRES_PASSWORD" psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -At')
+          [ "$FLAGS" = "f|f" ] || { echo "ABORT: app role flags wrong" >&2; exit 1; }
+          OWNED=$(echo "SELECT count(*) FROM pg_class c JOIN pg_roles r ON r.oid=c.relowner WHERE r.rolname='$APP' AND c.relkind IN ('r','p');" | docker exec -i intelliattend-db-staging sh -c 'PGPASSWORD="$POSTGRES_PASSWORD" psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -At')
+          echo "app-owned-tables=$OWNED"
+
+          echo "===== 4. REPOINT API DSN AND START API ====="
+          sed -i -E "s|^DATABASE_URL=.*|DATABASE_URL=postgresql+asyncpg://$APP:$APP_PW@db-staging:5432/$DB|" backend/.env.staging
+          grep -E '^DATABASE_URL=' backend/.env.staging | sed -E 's|://[^@]*@|://***REDACTED***@|'
+          export COMPOSE_PROJECT_NAME=intelliattend-staging STAGING_API_PORT=8001 STAGING_DB_PORT=5433
+          docker compose -f docker-compose.staging.yml --env-file ./backend/.env.staging up -d --force-recreate --no-deps api-staging
+
+          echo "===== 5. WAIT FOR HEALTH ====="
+          CODE=ERR
+          for i in $(seq 1 30); do
+            CODE=$(curl -s -o /dev/null -w '%{http_code}' -m 5 http://127.0.0.1:8001/api/v1/health || true)
+            [ "$CODE" = "200" ] && break
+            sleep 3
+          done
+          [ "$CODE" = "200" ] || { echo "ABORT: API unhealthy" >&2; exit 1; }
+          echo "health=$CODE (attempt $i)"
+          echo "--- alembic current via API container ---"
+          docker exec intelliattend-api-staging alembic current 2>&1 | tail -1
+          echo "===== ROLE SPLIT COMPLETE ====="
+          ROLESPLIT
+
+      - name: Cleanup SSH key
+        if: always()
+        run: rm -f ~/.ssh/staging_key
