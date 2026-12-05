@@ -22,7 +22,6 @@ jobs:
   split:
     name: Create intelliattend_app and start API
     runs-on: [self-hosted, Linux, staging-runner]
-    environment: test
     steps:
       - name: Configure staging SSH
         run: |
