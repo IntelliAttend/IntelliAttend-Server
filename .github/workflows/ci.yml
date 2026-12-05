@@ -165,7 +165,7 @@ jobs:
         run: |
           python scripts/rehearse_rls_cutover.py \
             --dsn postgresql://postgres@localhost:5432/intelliattend_dev \
-            --bootstrap-dev-schema
+            --bootstrap-dev-schema --skip-migrate
 
       - name: Full suite against PostgreSQL with the policy applied
         working-directory: backend
