@@ -106,31 +106,37 @@ BEGIN
         TRUNCATE attendance_summary;
         INSERT INTO attendance_summary
             (student_id, course_code, section_id, total_sessions, attended_sessions,
-             attendance_percentage, academic_year, semester)
+             attendance_percentage, academic_year, semester, institution_id)
         SELECT
             r.student_id, s.course_code, s.section_id,
             COUNT(*) AS total_sessions,
             COUNT(*) FILTER (WHERE r.status = 'present') AS attended_sessions,
             ROUND(100.0 * COUNT(*) FILTER (WHERE r.status = 'present') / NULLIF(COUNT(*), 0), 2),
-            '2025-2026', 'Fall'
+            COALESCE(s.academic_year, '2026-27'),
+            COALESCE(s.semester, 'I-Sem'),
+            s.institution_id
         FROM attendance_records r
         JOIN attendance_sessions s ON s.id = r.session_id
-        GROUP BY r.student_id, s.course_code, s.section_id;
+        GROUP BY r.student_id, s.course_code, s.section_id,
+                 s.academic_year, s.semester, s.institution_id;
     ELSE
         -- Single student refresh
         DELETE FROM attendance_summary WHERE student_id = p_student_id;
         INSERT INTO attendance_summary
             (student_id, course_code, section_id, total_sessions, attended_sessions,
-             attendance_percentage, academic_year, semester)
+             attendance_percentage, academic_year, semester, institution_id)
         SELECT
             r.student_id, s.course_code, s.section_id,
             COUNT(*), COUNT(*) FILTER (WHERE r.status = 'present'),
             ROUND(100.0 * COUNT(*) FILTER (WHERE r.status = 'present') / NULLIF(COUNT(*), 0), 2),
-            '2025-2026', 'Fall'
+            COALESCE(s.academic_year, '2026-27'),
+            COALESCE(s.semester, 'I-Sem'),
+            s.institution_id
         FROM attendance_records r
         JOIN attendance_sessions s ON s.id = r.session_id
         WHERE r.student_id = p_student_id
-        GROUP BY r.student_id, s.course_code, s.section_id;
+        GROUP BY r.student_id, s.course_code, s.section_id,
+                 s.academic_year, s.semester, s.institution_id;
     END IF;
 END;
 $$;
