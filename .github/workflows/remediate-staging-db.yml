@@ -72,11 +72,13 @@ jobs:
           docker compose -f docker-compose.staging.yml --env-file /opt/intelliattend-staging/backend/.env.staging run -T --rm api-staging python scripts/bootstrap_empty_db.py </dev/null
 
           echo "===== 3. HARDEN RUNTIME ROLE ====="
-          # A role cannot revoke its own SUPERUSER attribute. The official
-          # postgres image always has the `postgres` bootstrap superuser, and
-          # docker exec connects over the container socket (local trust).
-          echo "ALTER ROLE $OWNER NOSUPERUSER NOBYPASSRLS;" | docker exec -i intelliattend-db-staging sh -c 'psql -U postgres -d "$POSTGRES_DB" -v ON_ERROR_STOP=1 -At'
-          FLAGS=$(echo "SELECT rolsuper::text || '|' || rolbypassrls::text FROM pg_roles WHERE rolname='$OWNER';" | docker exec -i intelliattend-db-staging sh -c 'psql -U postgres -d "$POSTGRES_DB" -At')
+          # A role cannot revoke its own SUPERUSER attribute, and POSTGRES_USER
+          # replaces the image's `postgres` role. Create a temporary NOLOGIN
+          # superuser and switch to it with SET ROLE; NOLOGIN means it can
+          # never be used to connect, so it is safe to leave behind.
+          echo "CREATE ROLE ia_bootstrap SUPERUSER NOLOGIN;" | docker exec -i intelliattend-db-staging sh -c 'PGPASSWORD="$POSTGRES_PASSWORD" psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -v ON_ERROR_STOP=1 -At' || true
+          printf 'SET ROLE ia_bootstrap;\nALTER ROLE %s NOSUPERUSER NOBYPASSRLS;\n' "$OWNER" | docker exec -i intelliattend-db-staging sh -c 'PGPASSWORD="$POSTGRES_PASSWORD" psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -v ON_ERROR_STOP=1 -At'
+          FLAGS=$(echo "SELECT rolsuper::text || '|' || rolbypassrls::text FROM pg_roles WHERE rolname='$OWNER';" | docker exec -i intelliattend-db-staging sh -c 'PGPASSWORD="$POSTGRES_PASSWORD" psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -At')
           echo "role flags after=$FLAGS"
           [ "$FLAGS" = "f|f" ] || { echo "ABORT: role flags not remediated" >&2; exit 1; }
 
