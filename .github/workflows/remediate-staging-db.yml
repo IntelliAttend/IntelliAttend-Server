@@ -1,24 +1,15 @@
-name: Remediate Staging DB (fresh baseline + RLS role)
+name: Staging role split (app role, no DB rebuild)
 
-# TEMPORARY, manual-dispatch only. This is a deliberate DESTRUCTIVE WRITE
-# workflow for the isolated staging database (synthetic data only). It drops
-# and recreates intelliattend_school_staging from the current committed
-# schema/bootstrap.sql snapshot, then hardens the runtime role. Never on prod.
-#
-# Why a rebuild: the staging DB has alembic_version=0083 but a physical schema
-# from an intermediate snapshot (board_profiles.section_id present,
-# idempotency_keys absent). Replaying 0084..head hits the known
-# 0095_board_profile_section conflict. A fresh baseline is the runbook path.
-#
-# Rollback (only if explicitly instructed):
-#   echo "ALTER ROLE intelliattend SUPERUSER BYPASSRLS;" | docker exec -i \
-#     intelliattend-db-staging sh -c 'PGPASSWORD="$POSTGRES_PASSWORD" psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -v ON_ERROR_STOP=1 -At'
+# Manual, staging-only. Runs on the self-hosted runner (allowed by the DO
+# firewall). Does NOT drop/recreate the database — the schema is already at
+# head. Creates a non-superuser app role, grants DML, retires ia_bootstrap,
+# repoints the API's runtime DSN, and starts the API.
 
 on:
   workflow_dispatch:
 
 concurrency:
-  group: remediate-staging-db
+  group: staging-role-split
   cancel-in-progress: false
 
 permissions:
@@ -28,8 +19,8 @@ env:
   SSH_OPTS: -o ServerAliveInterval=15 -o ServerAliveCountMax=3 -o StrictHostKeyChecking=accept-new -o ConnectTimeout=15 -i ~/.ssh/staging_key
 
 jobs:
-  remediate:
-    name: Guarded staging DB rebuild
+  split:
+    name: Create intelliattend_app and start API
     runs-on: [self-hosted, Linux, staging-runner]
     environment: test
     steps:
@@ -40,71 +31,60 @@ jobs:
           chmod 600 ~/.ssh/staging_key
           ssh-keyscan -H "${{ secrets.STAGING_HOST }}" >> ~/.ssh/known_hosts 2>/dev/null || true
 
-      - name: Guarded rebuild (staging DB only)
+      - name: Role split (no schema changes)
         run: |
-          # pipefail is mandatory: without it the ssh|sed pipeline returns
-          # sed's status and masks an ABORT from the remote shell.
           set -o pipefail
-          ssh $SSH_OPTS "${{ secrets.STAGING_USER }}@${{ secrets.STAGING_HOST }}" bash -s <<'REMEDIATE' | sed -E 's/((password|passwd|pwd|token|secret|api[_-]?key|dsn)[=: ]+)[^ ,;"'"'"']+/\1***REDACTED***/Ig'
+          ssh $SSH_OPTS "${{ secrets.STAGING_USER }}@${{ secrets.STAGING_HOST }}" bash -s <<'ROLESPLIT' | sed -E 's/((password|passwd|pwd|token|secret|api[_-]?key|dsn)[=: ]+)[^ ,;"'"'"']+/\1***REDACTED***/Ig'
           set -euo pipefail
-          # The compose file and .env.staging are relative to the project dir.
           cd /opt/intelliattend-staging
           DB=intelliattend_school_staging
           OWNER=intelliattend
+          APP=intelliattend_app
 
-          echo "===== 0. GUARDS (refuse to touch anything but staging) ====="
+          echo "===== 0. GUARDS ====="
           DBNAME=$(echo "SELECT current_database();" | docker exec -i intelliattend-db-staging sh -c 'PGPASSWORD="$POSTGRES_PASSWORD" psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -At')
           DBUSER=$(echo "SELECT current_user;" | docker exec -i intelliattend-db-staging sh -c 'PGPASSWORD="$POSTGRES_PASSWORD" psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -At')
-          echo "database=$DBNAME user=$DBUSER"
-          [ "$DBNAME" = "$DB" ] || { echo "ABORT: not the staging database" >&2; exit 1; }
-          [ "$DBUSER" = "$OWNER" ] || { echo "ABORT: unexpected DB user" >&2; exit 1; }
+          VNUM=$(echo "SELECT version_num FROM alembic_version;" | docker exec -i intelliattend-db-staging sh -c 'PGPASSWORD="$POSTGRES_PASSWORD" psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -At')
+          echo "database=$DBNAME user=$DBUSER alembic=$VNUM"
+          [ "$DBNAME" = "$DB" ] || { echo "ABORT: wrong database" >&2; exit 1; }
+          [ "$DBUSER" = "$OWNER" ] || { echo "ABORT: wrong bootstrap user" >&2; exit 1; }
+          [ "$VNUM" = "3c722ea4859f" ] || { echo "ABORT: schema is not at expected head" >&2; exit 1; }
 
-          echo "===== 1. PRE-STATE ====="
-          echo "--- alembic current before (API may already be stopped) ---"
-          docker exec intelliattend-api-staging alembic current 2>&1 | tail -3 || echo "(API stopped)"
+          echo "===== 1. CREATE APP ROLE AND GRANT ====="
+          APP_PW=$(openssl rand -hex 24)
+          echo "DROP ROLE IF EXISTS $APP;" | docker exec -i intelliattend-db-staging sh -c 'PGPASSWORD="$POSTGRES_PASSWORD" psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -v ON_ERROR_STOP=1 -At'
+          printf "CREATE ROLE %s LOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE PASSWORD '%s';\n" "$APP" "$APP_PW" | docker exec -i intelliattend-db-staging sh -c 'PGPASSWORD="$POSTGRES_PASSWORD" psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -v ON_ERROR_STOP=1 -At'
+          printf 'GRANT CONNECT ON DATABASE %s TO %s;\nGRANT USAGE ON SCHEMA public TO %s;\nGRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO %s;\nGRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO %s;\nALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO %s;\nALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT USAGE, SELECT ON SEQUENCES TO %s;\n' "$DB" "$APP" "$APP" "$APP" "$APP" "$APP" "$APP" | docker exec -i intelliattend-db-staging sh -c 'PGPASSWORD="$POSTGRES_PASSWORD" psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -v ON_ERROR_STOP=1 -At' | tail -2
 
-          echo "===== 2. STOP API AND REBUILD DATABASE ====="
-          docker stop intelliattend-api-staging
-          echo "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname='$DB' AND pid <> pg_backend_pid();" | docker exec -i intelliattend-db-staging sh -c 'PGPASSWORD="$POSTGRES_PASSWORD" psql -U "$POSTGRES_USER" -d postgres -v ON_ERROR_STOP=1 -At' >/dev/null
-          echo "DROP DATABASE IF EXISTS $DB WITH (FORCE);" | docker exec -i intelliattend-db-staging sh -c 'PGPASSWORD="$POSTGRES_PASSWORD" psql -U "$POSTGRES_USER" -d postgres -v ON_ERROR_STOP=1 -At'
-          echo "CREATE DATABASE $DB OWNER $OWNER;" | docker exec -i intelliattend-db-staging sh -c 'PGPASSWORD="$POSTGRES_PASSWORD" psql -U "$POSTGRES_USER" -d postgres -v ON_ERROR_STOP=1 -At'
-          echo "--- load current committed snapshot, stamp/upgrade head ---"
-          docker compose -f docker-compose.staging.yml --env-file /opt/intelliattend-staging/backend/.env.staging run -T --rm api-staging python scripts/bootstrap_empty_db.py </dev/null
+          echo "===== 2. REMOVE LEFTOVER HELPER ====="
+          echo "DROP ROLE IF EXISTS ia_bootstrap;" | docker exec -i intelliattend-db-staging sh -c 'PGPASSWORD="$POSTGRES_PASSWORD" psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -v ON_ERROR_STOP=1 -At'
 
-          echo "===== 3. HARDEN RUNTIME ROLE ====="
-          # A role cannot revoke its own SUPERUSER attribute, and POSTGRES_USER
-          # replaces the image's `postgres` role. Create a temporary NOLOGIN
-          # superuser and switch to it with SET ROLE; NOLOGIN means it can
-          # never be used to connect, so it is safe to leave behind.
-          echo "CREATE ROLE ia_bootstrap SUPERUSER NOLOGIN;" | docker exec -i intelliattend-db-staging sh -c 'PGPASSWORD="$POSTGRES_PASSWORD" psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -v ON_ERROR_STOP=1 -At' || true
-          printf 'SET ROLE ia_bootstrap;\nALTER ROLE %s NOSUPERUSER NOBYPASSRLS;\n' "$OWNER" | docker exec -i intelliattend-db-staging sh -c 'PGPASSWORD="$POSTGRES_PASSWORD" psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -v ON_ERROR_STOP=1 -At'
-          FLAGS=$(echo "SELECT rolsuper::text || '|' || rolbypassrls::text FROM pg_roles WHERE rolname='$OWNER';" | docker exec -i intelliattend-db-staging sh -c 'PGPASSWORD="$POSTGRES_PASSWORD" psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -At')
-          echo "role flags after=$FLAGS"
-          [ "$FLAGS" = "f|f" ] || { echo "ABORT: role flags not remediated" >&2; exit 1; }
+          echo "===== 3. VERIFY ROLE ====="
+          echo "SELECT rolname,rolsuper,rolbypassrls,rolcanlogin FROM pg_roles WHERE rolname IN ('$APP','$OWNER','ia_bootstrap') ORDER BY rolname;" | docker exec -i intelliattend-db-staging sh -c 'PGPASSWORD="$POSTGRES_PASSWORD" psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -At'
+          FLAGS=$(echo "SELECT rolsuper::text || '|' || rolbypassrls::text FROM pg_roles WHERE rolname='$APP';" | docker exec -i intelliattend-db-staging sh -c 'PGPASSWORD="$POSTGRES_PASSWORD" psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -At')
+          [ "$FLAGS" = "f|f" ] || { echo "ABORT: app role flags wrong" >&2; exit 1; }
+          OWNED=$(echo "SELECT count(*) FROM pg_class c JOIN pg_roles r ON r.oid=c.relowner WHERE r.rolname='$APP' AND c.relkind IN ('r','p');" | docker exec -i intelliattend-db-staging sh -c 'PGPASSWORD="$POSTGRES_PASSWORD" psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -At')
+          echo "app-owned-tables=$OWNED"
 
-          echo "===== 4. START API AND VERIFY ====="
-          docker start intelliattend-api-staging
+          echo "===== 4. REPOINT API DSN AND START API ====="
+          sed -i -E "s|^DATABASE_URL=.*|DATABASE_URL=postgresql+asyncpg://$APP:$APP_PW@db-staging:5432/$DB|" backend/.env.staging
+          grep -E '^DATABASE_URL=' backend/.env.staging | sed -E 's|://[^@]*@|://***REDACTED***@|'
+          export COMPOSE_PROJECT_NAME=intelliattend-staging STAGING_API_PORT=8001 STAGING_DB_PORT=5433
+          docker compose -f docker-compose.staging.yml --env-file ./backend/.env.staging up -d --force-recreate --no-deps api-staging
+
+          echo "===== 5. WAIT FOR HEALTH ====="
           CODE=ERR
           for i in $(seq 1 30); do
             CODE=$(curl -s -o /dev/null -w '%{http_code}' -m 5 http://127.0.0.1:8001/api/v1/health || true)
             [ "$CODE" = "200" ] && break
             sleep 3
           done
-          [ "$CODE" = "200" ] || { echo "ABORT: staging unhealthy after rebuild" >&2; exit 1; }
-          echo "staging healthy (attempt $i)"
-
-          CURRENT=$(docker exec intelliattend-api-staging alembic current 2>&1 | tail -1 | awk '{print $1}')
-          HEAD=$(docker exec intelliattend-api-staging alembic heads 2>&1 | tail -1 | awk '{print $1}')
-          echo "alembic current=$CURRENT head=$HEAD"
-          [ -n "$CURRENT" ] && [ "$CURRENT" = "$HEAD" ] || { echo "ABORT: rebuilt DB is not at head" >&2; exit 1; }
-          echo "--- submitted_at type ---"
-          echo "SELECT data_type FROM information_schema.columns WHERE table_name='attendance_sessions' AND column_name='submitted_at';" | docker exec -i intelliattend-db-staging sh -c 'PGPASSWORD="$POSTGRES_PASSWORD" psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -At'
-          echo "--- post-head marker tables ---"
-          echo "SELECT to_regclass('public.idempotency_keys'), to_regclass('public.platform_audit_events'), to_regclass('public.entitlement_access_modes');" | docker exec -i intelliattend-db-staging sh -c 'PGPASSWORD="$POSTGRES_PASSWORD" psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -At'
-          echo "--- final role flags ---"
-          echo "SELECT rolname,rolsuper,rolbypassrls FROM pg_roles WHERE rolname='$OWNER';" | docker exec -i intelliattend-db-staging sh -c 'PGPASSWORD="$POSTGRES_PASSWORD" psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -At'
-          echo "===== REBUILD COMPLETE ====="
-          REMEDIATE
+          [ "$CODE" = "200" ] || { echo "ABORT: API unhealthy" >&2; exit 1; }
+          echo "health=$CODE (attempt $i)"
+          echo "--- alembic current via API container ---"
+          docker exec intelliattend-api-staging alembic current 2>&1 | tail -1
+          echo "===== ROLE SPLIT COMPLETE ====="
+          ROLESPLIT
 
       - name: Cleanup SSH key
         if: always()
