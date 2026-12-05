@@ -338,6 +338,7 @@ async def _snapshot(payload: Any) -> dict[str, Any]:
         "palette": payload.palette,
         "field_layout": payload.field_layout,
         "animation_preset": payload.animation_preset,
+        "design": payload.design or {},
     }
 
 
@@ -639,6 +640,7 @@ async def select_published_version(
         palette=snapshot.get("palette") or {},
         field_layout=snapshot.get("field_layout") or [],
         animation_preset=snapshot.get("animation_preset"),
+        design=snapshot.get("design") or None,
         enabled=True,
     )
     config = await get_config(session, institution_id)

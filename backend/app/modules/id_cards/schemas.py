@@ -16,6 +16,7 @@ class TemplateCreate(BaseModel):
     palette: dict[str, Any] | None = None
     field_layout: list[Any] | None = None
     animation_preset: str | None = None
+    design: dict[str, Any] | None = None
     enabled: bool = True
 
 
@@ -28,6 +29,7 @@ class TemplateOut(BaseModel):
     palette: dict[str, Any] | None = None
     field_layout: list[Any] | None = None
     animation_preset: str | None = None
+    design: dict[str, Any] | None = None
     enabled: bool
     version: int
 
@@ -83,6 +85,10 @@ class LifecycleAction(BaseModel):
 class BulkIssueRequest(BaseModel):
     person_ids: list[str] = Field(min_length=1, max_length=500)
     person_role: str = Field(min_length=1, max_length=30)
+    # person_id -> template_id. Lets one batch print different designs.
+    # Unknown/disabled/role-mismatched templates are rejected before any card
+    # is created; people not listed fall back to `audience`'s first template.
+    template_assignments: dict[str, int] = Field(default_factory=dict)
     audience: str | None = None
     source: str = "BULK"
     created_by: str | None = None

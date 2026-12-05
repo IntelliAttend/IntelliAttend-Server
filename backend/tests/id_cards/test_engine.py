@@ -3,8 +3,9 @@
 from datetime import datetime, timezone
 
 import pytest
+from sqlalchemy import select
 
-from app.models.id_card import IdCardDomain
+from app.models.id_card import IdCardDomain, IdCardOrder
 from app.models.institution_module import InstitutionModule
 from app.models.user import User
 from app.modules.id_cards.config import IdCardConfig
@@ -122,6 +123,83 @@ async def test_bulk_issue_is_idempotent(seeded):
     assert len(first) == 2
     second = await IdentityCardEngine.bulk_issue(seeded, TENANT, request, IdCardConfig())
     assert second == []
+
+
+async def test_bulk_issue_uses_a_different_template_per_person(seeded):
+    floral = await IdentityCardEngine.create_template(
+        seeded, TENANT,
+        TemplateCreate(code="A-FLORAL", name="Floral", audience="student_floral"),
+        IdCardConfig(),
+    )
+    hero = await IdentityCardEngine.create_template(
+        seeded, TENANT,
+        TemplateCreate(code="B-HERO", name="Hero", audience="student_hero"),
+        IdCardConfig(),
+    )
+    request = BulkIssueRequest(
+        person_ids=["s1@mrcet.ac.in", "w1@mrcet.ac.in", "f1@mrcet.ac.in"],
+        person_role="student",
+        template_assignments={
+            "s1@mrcet.ac.in": floral.id,
+            "w1@mrcet.ac.in": hero.id,
+        },
+        audience="student_floral",
+    )
+    cards = await IdentityCardEngine.bulk_issue(seeded, TENANT, request, IdCardConfig())
+    assert {card.person_id for card in cards} == {
+        "s1@mrcet.ac.in", "w1@mrcet.ac.in", "f1@mrcet.ac.in"
+    }
+    orders = (
+        await seeded.execute(
+            select(IdCardOrder).where(IdCardOrder.institution_id == TENANT)
+        )
+    ).scalars().all()
+    template_by_person = {order.person_id: order.template_id for order in orders}
+    assert template_by_person["s1@mrcet.ac.in"] == floral.id
+    assert template_by_person["w1@mrcet.ac.in"] == hero.id
+    # No assignment -> first template for the audience.
+    assert template_by_person["f1@mrcet.ac.in"] == floral.id
+
+
+async def test_bulk_issue_rejects_bad_template_overrides_before_creating(seeded):
+    student = await IdentityCardEngine.create_template(
+        seeded, TENANT,
+        TemplateCreate(code="A-STUDENT", name="Student", audience="student_floral"),
+        IdCardConfig(),
+    )
+    professional = await _template(seeded)  # audience="professional"
+    request = BulkIssueRequest(
+        person_ids=["s1@mrcet.ac.in", "w1@mrcet.ac.in"],
+        person_role="student",
+        template_assignments={"s1@mrcet.ac.in": student.id, "w1@mrcet.ac.in": professional.id},
+        audience="student_floral",
+    )
+    with pytest.raises(AudienceNotAllowedError):
+        await IdentityCardEngine.bulk_issue(seeded, TENANT, request, IdCardConfig())
+    cards = (await seeded.execute(select(IdCardDomain))).scalars().all()
+    assert cards == []
+
+
+async def test_bulk_issue_skips_people_with_a_live_order(seeded):
+    template = await IdentityCardEngine.create_template(
+        seeded, TENANT,
+        TemplateCreate(code="A-STUDENT", name="Student", audience="student_floral"),
+        IdCardConfig(),
+    )
+    await IdentityCardEngine.book_order(
+        seeded, TENANT,
+        OrderCreate(
+            template_id=template.id, person_id="s1@mrcet.ac.in", person_role="student",
+        ),
+        IdCardConfig(),
+    )
+    request = BulkIssueRequest(
+        person_ids=["s1@mrcet.ac.in", "w1@mrcet.ac.in"],
+        person_role="student",
+        audience="student_floral",
+    )
+    cards = await IdentityCardEngine.bulk_issue(seeded, TENANT, request, IdCardConfig())
+    assert [card.person_id for card in cards] == ["w1@mrcet.ac.in"]
 
 
 async def test_disabled_template_and_audience_are_rejected(seeded):

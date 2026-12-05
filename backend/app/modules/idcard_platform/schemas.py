@@ -21,6 +21,9 @@ class BlueprintCreate(BaseModel):
     palette: dict[str, Any] = Field(default_factory=dict)
     field_layout: list[Any] = Field(default_factory=list)
     animation_preset: str | None = Field(default=None, max_length=50)
+    # Data-driven design document (canvas, backgrounds, positioned elements).
+    # Legacy blueprints leave this empty and keep their hardcoded renderer.
+    design: dict[str, Any] | None = Field(default=None)
     reason: str = Field(default="", max_length=200)
 
 

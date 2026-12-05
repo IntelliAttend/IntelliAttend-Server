@@ -43,6 +43,9 @@ class IdCardTemplate(Base):
     palette: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
     field_layout: Mapped[list[Any] | None] = mapped_column(JSON, nullable=True)
     animation_preset: Mapped[str | None] = mapped_column(String(50), nullable=True)
+    # Data-driven design document copied from a published platform version.
+    # Null on legacy hardcoded themes, which keep their existing renderer.
+    design: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
     enabled: Mapped[bool] = mapped_column(nullable=False, default=True)
     version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
     created_at: Mapped[datetime] = mapped_column(

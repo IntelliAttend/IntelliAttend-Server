@@ -136,6 +136,7 @@ class IdentityCardEngine:
             palette=payload.palette,
             field_layout=payload.field_layout,
             animation_preset=payload.animation_preset,
+            design=payload.design,
             enabled=payload.enabled,
             version=int(previous or 0) + 1,
         )
@@ -323,6 +324,9 @@ class IdentityCardEngine:
                     "palette": template.palette,
                     "field_layout": template.field_layout,
                     "animation_preset": template.animation_preset,
+                    # Immutable copy of the data-driven design (when present).
+                    # Legacy themes leave this null and keep the old renderer.
+                    "design": template.design,
                 },
                 "customisation": order.customisation or {},
                 "animation_id": order.animation_id,
@@ -511,13 +515,25 @@ class IdentityCardEngine:
 
     # --------------------------------------------------------------- bulk
     @staticmethod
+    def _audience_matches_role(audience: str, person_role: str) -> bool:
+        """Students may only receive student_* designs; everyone else professional."""
+        is_student_design = audience.startswith("student_")
+        return is_student_design if person_role == "student" else not is_student_design
+
+    @staticmethod
     async def bulk_issue(
         session: AsyncSession,
         institution_id: str,
         payload: BulkIssueRequest,
         config: IdCardConfig,
     ) -> list[IdCardDomain]:
-        """Backfill existing people. Idempotent: skips those with an active card."""
+        """Backfill existing people, optionally with a different design per person.
+
+        Idempotent: anyone with a live card or live order is skipped. Template
+        overrides are validated up-front so a bad row cannot fail midway.
+        """
+        person_ids = list(dict.fromkeys(payload.person_ids))
+        selected = set(person_ids)
         audience = (payload.audience or IdCardConfig.default_audience_for_role(payload.person_role)).strip().lower()
         templates = await IdentityCardEngine.list_templates(
             session, institution_id, audience=audience
@@ -525,27 +541,57 @@ class IdentityCardEngine:
         if not templates:
             raise TemplateNotFoundError()
 
-        issued: list[IdCardDomain] = []
-        for person_id in dict.fromkeys(payload.person_ids):
-            active = (
+        default_template = templates[0]
+        assignments = {
+            person_id: template_id
+            for person_id, template_id in payload.template_assignments.items()
+            if person_id in selected
+        }
+
+        template_by_id: dict[int, IdCardTemplate] = {default_template.id: default_template}
+        override_ids = {
+            template_id
+            for template_id in assignments.values()
+            if template_id != default_template.id
+        }
+        if override_ids:
+            rows = (
                 await session.execute(
-                    select(func.count())
-                    .select_from(IdCardDomain)
-                    .where(
-                        IdCardDomain.institution_id == institution_id,
-                        IdCardDomain.person_id == person_id,
-                        IdCardDomain.status.notin_(["REPLACED", "REVOKED"]),
-                        IdCardDomain.deleted_at.is_(None),
+                    select(IdCardTemplate).where(
+                        IdCardTemplate.id.in_(override_ids),
+                        IdCardTemplate.institution_id == institution_id,
                     )
                 )
-            ).scalar()
-            if active:
+            ).scalars().all()
+            found = {template.id: template for template in rows}
+            for template_id in sorted(override_ids):
+                template = found.get(template_id)
+                if template is None:
+                    raise TemplateNotFoundError()
+                if not template.enabled:
+                    raise TemplateDisabledError()
+                if template.audience not in config.enabled_audiences:
+                    raise AudienceNotAllowedError(template.audience, payload.person_role)
+                if not IdentityCardEngine._audience_matches_role(
+                    template.audience, payload.person_role
+                ):
+                    raise AudienceNotAllowedError(template.audience, payload.person_role)
+                template_by_id[template_id] = template
+
+        issued: list[IdCardDomain] = []
+        for person_id in person_ids:
+            if await IdentityCardEngine._has_live_card(session, institution_id, person_id):
                 continue
+            if await IdentityCardEngine._has_live_order(session, institution_id, person_id):
+                continue
+            template = template_by_id.get(
+                assignments.get(person_id, default_template.id), default_template
+            )
             order = await IdentityCardEngine.book_order(
                 session,
                 institution_id,
                 OrderCreate(
-                    template_id=templates[0].id,
+                    template_id=template.id,
                     person_id=person_id,
                     person_role=payload.person_role,
                     source=payload.source,
