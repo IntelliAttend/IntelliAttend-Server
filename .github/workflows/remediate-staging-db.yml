@@ -51,8 +51,12 @@ jobs:
 
           echo "===== 1. CREATE APP ROLE AND GRANT ====="
           APP_PW=$(openssl rand -hex 24)
-          echo "DROP ROLE IF EXISTS $APP;" | docker exec -i intelliattend-db-staging sh -c 'PGPASSWORD="$POSTGRES_PASSWORD" psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -v ON_ERROR_STOP=1 -At'
-          printf "CREATE ROLE %s LOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE PASSWORD '%s';\n" "$APP" "$APP_PW" | docker exec -i intelliattend-db-staging sh -c 'PGPASSWORD="$POSTGRES_PASSWORD" psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -v ON_ERROR_STOP=1 -At'
+          ROLE_EXISTS=$(echo "SELECT 1 FROM pg_roles WHERE rolname='$APP';" | docker exec -i intelliattend-db-staging sh -c 'PGPASSWORD="$POSTGRES_PASSWORD" psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -At')
+          if [ "$ROLE_EXISTS" = "1" ]; then
+            printf "ALTER ROLE %s WITH LOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE PASSWORD '%s';\n" "$APP" "$APP_PW" | docker exec -i intelliattend-db-staging sh -c 'PGPASSWORD="$POSTGRES_PASSWORD" psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -v ON_ERROR_STOP=1 -At'
+          else
+            printf "CREATE ROLE %s LOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE PASSWORD '%s';\n" "$APP" "$APP_PW" | docker exec -i intelliattend-db-staging sh -c 'PGPASSWORD="$POSTGRES_PASSWORD" psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -v ON_ERROR_STOP=1 -At'
+          fi
           printf 'GRANT CONNECT ON DATABASE %s TO %s;\nGRANT USAGE ON SCHEMA public TO %s;\nGRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO %s;\nGRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO %s;\nALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO %s;\nALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT USAGE, SELECT ON SEQUENCES TO %s;\n' "$DB" "$APP" "$APP" "$APP" "$APP" "$APP" "$APP" | docker exec -i intelliattend-db-staging sh -c 'PGPASSWORD="$POSTGRES_PASSWORD" psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -v ON_ERROR_STOP=1 -At' | tail -2
 
           echo "===== 2. REMOVE LEFTOVER HELPER ====="
