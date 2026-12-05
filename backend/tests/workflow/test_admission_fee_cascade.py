@@ -105,8 +105,18 @@ async def _seed(session: AsyncSession) -> None:
                 to_state="approved",
                 label="Approve admission",
                 required_capability="admission:approve",
-                is_terminal=True,
+                is_terminal=False,
                 order=2,
+            ),
+            WorkflowTransition(
+                workflow_code="admission.approval",
+                from_state="approved",
+                action="enrol",
+                to_state="student",
+                label="Create student record",
+                required_capability="admission:enrol",
+                is_terminal=True,
+                order=3,
             ),
         ]
     )
@@ -153,6 +163,7 @@ async def _admit_and_enrol(session: AsyncSession, name: str, roll: str) -> str:
         roll_number=roll,
         academic_year="2026-27",
         actor_id="u-1",
+        actor_capabilities=CAPS,
         session=session,
     )
     return enquiry["id"]
@@ -281,7 +292,7 @@ async def test_a_student_whose_structure_vanished_still_enrols(session):
         session=session,
     )
     await AdmissionService.enrol(
-        enquiry["id"], roll_number="26-003", academic_year="2026-27", session=session
+        enquiry["id"], roll_number="26-003", academic_year="2026-27", actor_capabilities=CAPS, session=session
     )
 
     agreements = (
