@@ -62,11 +62,26 @@ jobs:
           echo "ip=${RUNNER_IP}" >> "$GITHUB_OUTPUT"
 
       - name: Setup SSH key
+        env:
+          STAGING_HOST: ${{ secrets.STAGING_HOST }}
         run: |
+          set -u
           mkdir -p ~/.ssh
           echo "${{ secrets.STAGING_SSH_KEY }}" > ~/.ssh/staging_key
           chmod 600 ~/.ssh/staging_key
-          ssh-keyscan -H "${{ secrets.STAGING_HOST }}" >> ~/.ssh/known_hosts 2>/dev/null
+          # DO firewall rules take a few seconds to propagate. Retry the
+          # handshake instead of failing the deploy on the first attempt.
+          ok=0
+          for i in $(seq 1 20); do
+            if ssh-keyscan -T 8 -H "$STAGING_HOST" >> ~/.ssh/known_hosts 2>/dev/null \
+              && grep -q "$STAGING_HOST" ~/.ssh/known_hosts; then
+              echo "Host key captured on attempt $i"
+              ok=1
+              break
+            fi
+            sleep 3
+          done
+          [ "$ok" -eq 1 ] || { echo "::error::Cannot reach staging SSH after firewall allow" >&2; exit 1; }
 
       - name: Install staging env + Firebase key on host
         env:
