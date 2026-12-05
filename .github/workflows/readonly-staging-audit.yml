@@ -54,6 +54,16 @@ jobs:
           echo "===== 2. DATABASE & MIGRATION STATE ====="
           echo "--- alembic current (inside API container -> its configured staging DB) ---"
           docker exec intelliattend-api-staging alembic current 2>&1 | tail -5
+          echo "--- alembic_version rows (authoritative, all rows) ---"
+          echo "SELECT version_num FROM alembic_version ORDER BY version_num;" | docker exec -i intelliattend-db-staging sh -c 'PGPASSWORD="$POSTGRES_PASSWORD" psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -At' 2>&1
+          echo "--- DB connection identity (db, user, session user) ---"
+          echo "SELECT current_database(), current_user, session_user;" | docker exec -i intelliattend-db-staging sh -c 'PGPASSWORD="$POSTGRES_PASSWORD" psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -At' 2>&1
+          echo "--- non-system DB roles (name, super, bypassrls) ---"
+          echo "SELECT rolname,rolsuper,rolbypassrls FROM pg_roles WHERE rolname NOT LIKE 'pg_%' ORDER BY rolname;" | docker exec -i intelliattend-db-staging sh -c 'PGPASSWORD="$POSTGRES_PASSWORD" psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -At' 2>&1
+          echo "--- API app DB target + role (credentials redacted) ---"
+          docker exec intelliattend-api-staging python -c "from app.core.config import settings; u=settings.DATABASE_URL; print('target='+u.split('@')[-1].split('?')[0]); from sqlalchemy import create_engine,text; e=create_engine(u.replace('+asyncpg','+psycopg2')); c=e.connect(); print('app_user='+c.scalar(text('select current_user'))); print('app_db='+c.scalar(text('select current_database()'))); c.close()" 2>&1
+          echo "--- post-0083 migration markers (expect all present) ---"
+          echo "SELECT to_regclass('public.platform_audit_events') AS audit, to_regclass('public.idempotency_keys') AS idem, to_regclass('public.academic_terms') AS terms, to_regclass('public.exam_sessions') AS exams, to_regclass('public.entitlement_access_modes') AS access;" | docker exec -i intelliattend-db-staging sh -c 'PGPASSWORD="$POSTGRES_PASSWORD" psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -At' 2>&1
           echo "--- submitted_at column type ---"
           echo "SELECT data_type FROM information_schema.columns WHERE table_name = 'attendance_sessions' AND column_name = 'submitted_at';" | docker exec -i intelliattend-db-staging sh -c 'PGPASSWORD="$POSTGRES_PASSWORD" psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -At' 2>&1
           echo "--- runtime role (name, super, bypassrls) ---"
