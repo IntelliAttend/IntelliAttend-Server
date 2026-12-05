@@ -15727,7 +15727,13 @@ BEGIN
 END
 $policy$;
 
-GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.timetable_versions TO intelliattend_app;
+DO $grant$
+BEGIN
+    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'intelliattend_app') THEN
+        GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.timetable_versions TO intelliattend_app;
+    END IF;
+END
+$grant$;
 
 ALTER TABLE public.calendar_declarations
     ADD COLUMN IF NOT EXISTS timetable_version_id character varying(64);
