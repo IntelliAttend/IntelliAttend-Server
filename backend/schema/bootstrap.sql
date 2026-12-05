@@ -31,6 +31,69 @@ COMMENT ON SCHEMA public IS '';
 
 
 --
+-- Name: enforce_academic_term_lifecycle(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.enforce_academic_term_lifecycle() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+DECLARE old_rank int; new_rank int;
+BEGIN
+  IF TG_OP = 'DELETE' THEN
+    IF OLD.status <> 'draft' THEN RAISE EXCEPTION 'ACADEMIC_TERM_DELETE_BLOCKED'; END IF;
+    RETURN OLD;
+  END IF;
+  IF NEW.status IS DISTINCT FROM OLD.status THEN
+    old_rank := CASE OLD.status WHEN 'draft' THEN 1 WHEN 'active' THEN 2 WHEN 'closing' THEN 3 WHEN 'archived' THEN 4 END;
+    new_rank := CASE NEW.status WHEN 'draft' THEN 1 WHEN 'active' THEN 2 WHEN 'closing' THEN 3 WHEN 'archived' THEN 4 END;
+    IF new_rank IS NULL OR old_rank IS NULL OR new_rank < old_rank THEN
+      RAISE EXCEPTION 'ACADEMIC_TERM_ILLEGAL_TRANSITION';
+    END IF;
+  END IF;
+  RETURN NEW;
+END; $$;
+
+
+--
+-- Name: prevent_audit_mutation(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.prevent_audit_mutation() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+  RAISE EXCEPTION 'PLATFORM_AUDIT_IMMUTABLE' USING ERRCODE='integrity_constraint_violation';
+END; $$;
+
+
+--
+-- Name: prevent_financial_mutation(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.prevent_financial_mutation() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+DECLARE mutable text[];
+BEGIN
+  IF TG_TABLE_NAME = 'fee_agreement_lines' THEN
+    RAISE EXCEPTION 'FINANCIAL_ROW_IMMUTABLE';
+  END IF;
+  IF TG_OP = 'DELETE' THEN
+    RAISE EXCEPTION 'FINANCIAL_ROW_IMMUTABLE';
+  END IF;
+  mutable := CASE TG_TABLE_NAME
+    WHEN 'fee_receipts' THEN ARRAY['cancelled_at','cancelled_by','remarks']
+    WHEN 'fee_adjustments' THEN ARRAY['approved_at','approved_by','reason']
+    WHEN 'fee_refunds' THEN ARRAY['status','workflow_instance_id','paid_at','paid_by','updated_at']
+    ELSE ARRAY[]::text[] END;
+  IF (to_jsonb(NEW) - mutable) IS DISTINCT FROM (to_jsonb(OLD) - mutable) THEN
+    RAISE EXCEPTION 'FINANCIAL_FIELD_IMMUTABLE';
+  END IF;
+  RETURN NEW;
+END; $$;
+
+
+--
 -- Name: refresh_student_summary(character varying); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -146,7 +209,7 @@ CREATE TABLE public.attendance_records (
     user_agent character varying,
     scanned_at timestamp with time zone DEFAULT now() NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
-    institution_id character varying(20),
+    institution_id character varying(20) NOT NULL,
     CONSTRAINT ck_attendance_status CHECK (((status)::text = ANY (ARRAY[('present'::character varying)::text, ('absent'::character varying)::text, ('late'::character varying)::text, ('suspicious'::character varying)::text, ('excused'::character varying)::text]))),
     CONSTRAINT ck_confidence_score_range CHECK (((confidence_score >= (0)::double precision) AND (confidence_score <= (1)::double precision)))
 );
@@ -160,7 +223,7 @@ ALTER TABLE ONLY public.attendance_records FORCE ROW LEVEL SECURITY;
 
 CREATE TABLE public.attendance_sessions (
     id character varying NOT NULL,
-    institution_id character varying(20),
+    institution_id character varying(20) NOT NULL,
     course_code character varying(20) NOT NULL,
     section_id character varying(50) NOT NULL,
     faculty_id character varying(128) NOT NULL,
@@ -178,8 +241,8 @@ CREATE TABLE public.attendance_sessions (
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
     attendance_finalized boolean DEFAULT false NOT NULL,
     version integer DEFAULT 0 NOT NULL,
-    submitted_at timestamp without time zone,
-    academic_year character varying(9),
+    submitted_at timestamp with time zone,
+    academic_year character varying(7),
     semester character varying(20),
     board_id character varying(128),
     term_id character varying(64),
@@ -196,7 +259,7 @@ ALTER TABLE ONLY public.attendance_sessions FORCE ROW LEVEL SECURITY;
 
 CREATE TABLE public.courses (
     code character varying(20) NOT NULL,
-    institution_id character varying(20),
+    institution_id character varying(20) NOT NULL,
     name character varying(150) NOT NULL,
     department_id character varying(20),
     credits integer,
@@ -234,13 +297,14 @@ CREATE TABLE public.sections (
     id character varying(50) NOT NULL,
     program_id character varying(20),
     name character varying(100) NOT NULL,
-    academic_year character varying(9) NOT NULL,
+    academic_year character varying(7) NOT NULL,
     semester character varying(20) NOT NULL,
     deleted_at timestamp with time zone,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
-    institution_id character varying(20),
-    term_id character varying(64)
+    institution_id character varying(20) NOT NULL,
+    term_id character varying(64),
+    batch_id integer
 );
 
 ALTER TABLE ONLY public.sections FORCE ROW LEVEL SECURITY;
@@ -319,7 +383,7 @@ CREATE TABLE public.faculty_profiles (
     deleted_at timestamp with time zone,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
-    institution_id character varying(20)
+    institution_id character varying(20) NOT NULL
 );
 
 ALTER TABLE ONLY public.faculty_profiles FORCE ROW LEVEL SECURITY;
@@ -346,7 +410,8 @@ CREATE TABLE public.users (
     first_login_completed boolean DEFAULT false,
     department_id character varying(20),
     permission_revoked_at timestamp with time zone,
-    CONSTRAINT ck_users_role CHECK (((role)::text = ANY ((ARRAY['student'::character varying, 'faculty'::character varying, 'admin'::character varying, 'super_admin'::character varying, 'hod'::character varying, 'principal'::character varying, 'board'::character varying, 'watchman'::character varying, 'institution_admin'::character varying])::text[])))
+    CONSTRAINT ck_users_role CHECK (((role)::text = ANY ((ARRAY['student'::character varying, 'faculty'::character varying, 'admin'::character varying, 'super_admin'::character varying, 'hod'::character varying, 'principal'::character varying, 'board'::character varying, 'watchman'::character varying, 'institution_admin'::character varying])::text[]))),
+    CONSTRAINT ck_users_tenant_or_pending CHECK (((institution_id IS NOT NULL) OR ((auth_status)::text = 'pending'::text)))
 );
 
 ALTER TABLE ONLY public.users FORCE ROW LEVEL SECURITY;
@@ -427,7 +492,7 @@ CREATE TABLE public.student_profiles (
     diploma_passout_year smallint,
     btech_cgpa double precision,
     backlogs_count smallint,
-    institution_id character varying(20),
+    institution_id character varying(20) NOT NULL,
     CONSTRAINT ck_student_profiles_year CHECK (((year >= 1) AND (year <= 12))),
     CONSTRAINT ck_student_year_range CHECK (((year >= 1) AND (year <= 5)))
 );
@@ -480,22 +545,91 @@ CREATE TABLE public.academic_terms (
     institution_id character varying(20) NOT NULL,
     code character varying(30) NOT NULL,
     name character varying(80) NOT NULL,
-    academic_year character varying(9) NOT NULL,
+    academic_year character varying(7) NOT NULL,
     semester character varying(20) NOT NULL,
     term_no smallint,
     starts_on date,
     ends_on date,
     source character varying(20) DEFAULT 'convention'::character varying NOT NULL,
-    is_current boolean DEFAULT false NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    term_scheme character varying(20) DEFAULT 'semester'::character varying NOT NULL,
+    status character varying(20) NOT NULL,
     CONSTRAINT ck_academic_terms_academic_year CHECK (((academic_year)::text ~ '^[0-9]{4}-[0-9]{2}$'::text)),
     CONSTRAINT ck_academic_terms_bounds CHECK (((starts_on IS NULL) OR (ends_on IS NULL) OR (starts_on < ends_on))),
+    CONSTRAINT ck_academic_terms_ck_academic_terms_term_scheme CHECK (((term_scheme)::text = ANY ((ARRAY['annual'::character varying, 'semester'::character varying])::text[]))),
     CONSTRAINT ck_academic_terms_semester CHECK ((btrim((semester)::text) <> ''::text)),
-    CONSTRAINT ck_academic_terms_source CHECK (((source)::text = ANY ((ARRAY['observed'::character varying, 'convention'::character varying, 'confirmed'::character varying])::text[])))
+    CONSTRAINT ck_academic_terms_source CHECK (((source)::text = ANY ((ARRAY['observed'::character varying, 'convention'::character varying, 'confirmed'::character varying])::text[]))),
+    CONSTRAINT ck_academic_terms_status CHECK (((status)::text = ANY ((ARRAY['draft'::character varying, 'active'::character varying, 'closing'::character varying, 'archived'::character varying])::text[])))
 );
 
 ALTER TABLE ONLY public.academic_terms FORCE ROW LEVEL SECURITY;
+
+
+--
+-- Name: admission_batches; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.admission_batches (
+    id integer NOT NULL,
+    institution_id character varying(20) NOT NULL,
+    code character varying(30) NOT NULL,
+    name character varying(80) NOT NULL,
+    admission_year integer NOT NULL,
+    program_id character varying(20),
+    regulation_id character varying(20),
+    starts_on date,
+    ends_on date,
+    is_active boolean DEFAULT true NOT NULL,
+    source character varying(20) DEFAULT 'configured'::character varying NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT ck_admission_batches_ck_admission_batches_bounds CHECK (((starts_on IS NULL) OR (ends_on IS NULL) OR (starts_on < ends_on))),
+    CONSTRAINT ck_admission_batches_ck_admission_batches_code CHECK ((TRIM(BOTH FROM code) <> ''::text)),
+    CONSTRAINT ck_admission_batches_ck_admission_batches_source CHECK (((source)::text = ANY ((ARRAY['configured'::character varying, 'observed'::character varying, 'imported'::character varying])::text[]))),
+    CONSTRAINT ck_admission_batches_ck_admission_batches_year CHECK (((admission_year >= 1900) AND (admission_year <= 2200)))
+);
+
+ALTER TABLE ONLY public.admission_batches FORCE ROW LEVEL SECURITY;
+
+
+--
+-- Name: admission_batches_id_seq; Type: SEQUENCE; Schema: public; Owner: -
+--
+
+CREATE SEQUENCE public.admission_batches_id_seq
+    AS integer
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1;
+
+
+--
+-- Name: admission_batches_id_seq; Type: SEQUENCE OWNED BY; Schema: public; Owner: -
+--
+
+ALTER SEQUENCE public.admission_batches_id_seq OWNED BY public.admission_batches.id;
+
+
+--
+-- Name: admission_contacts; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.admission_contacts (
+    id character varying(40) NOT NULL,
+    institution_id character varying(20) NOT NULL,
+    admission_id character varying(40) NOT NULL,
+    kind character varying(20) NOT NULL,
+    name character varying(150),
+    phone character varying(20),
+    email character varying(255),
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL
+);
+
+ALTER TABLE ONLY public.admission_contacts FORCE ROW LEVEL SECURITY;
 
 
 --
@@ -504,7 +638,7 @@ ALTER TABLE ONLY public.academic_terms FORCE ROW LEVEL SECURITY;
 
 CREATE TABLE public.admissions (
     id character varying(40) NOT NULL,
-    institution_id character varying(20),
+    institution_id character varying(20) NOT NULL,
     application_no character varying(40) NOT NULL,
     admission_no character varying(40),
     workflow_code character varying(80) DEFAULT 'admission.approval'::character varying NOT NULL,
@@ -541,7 +675,7 @@ CREATE TABLE public.admissions (
     approved_by character varying(128),
     approved_at timestamp with time zone,
     programme_id character varying(20),
-    campus_id character varying(20),
+    campus_id character varying(50),
     section_id character varying(50),
     roll_number character varying(30),
     batch_year integer,
@@ -554,7 +688,26 @@ CREATE TABLE public.admissions (
     created_by character varying(128),
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
-    deleted_at timestamp with time zone
+    deleted_at timestamp with time zone,
+    academic_year character varying(7),
+    batch_id integer,
+    fee_selected_at timestamp with time zone,
+    surname character varying(80),
+    full_name character varying(200),
+    house_name character varying(80),
+    admission_date date,
+    branch character varying(80),
+    first_name character varying(80),
+    middle_name character varying(80),
+    last_name character varying(80),
+    student_mobile character varying(20),
+    student_email character varying(255),
+    category character varying(20),
+    study_session character varying(10),
+    date_of_joining date,
+    performance_contact character varying(20),
+    emergency_contact character varying(20),
+    contact_emails text
 );
 
 ALTER TABLE ONLY public.admissions FORCE ROW LEVEL SECURITY;
@@ -575,13 +728,13 @@ CREATE TABLE public.alembic_version (
 
 CREATE TABLE public.alumni_records (
     id character varying(40) NOT NULL,
-    institution_id character varying(20),
+    institution_id character varying(20) NOT NULL,
     student_id character varying(128) NOT NULL,
     full_name character varying(150) NOT NULL,
     roll_number character varying(30),
     programme_id character varying(20),
     section_id character varying(50),
-    academic_year character varying(9),
+    academic_year character varying(7),
     batch_year integer,
     left_on date,
     leaving_reason text,
@@ -603,7 +756,7 @@ ALTER TABLE ONLY public.alumni_records FORCE ROW LEVEL SECURITY;
 
 CREATE TABLE public.api_keys (
     id character varying(40) NOT NULL,
-    institution_id character varying(20),
+    institution_id character varying(20) NOT NULL,
     name character varying(120) NOT NULL,
     key_prefix character varying(16) NOT NULL,
     key_hash character varying(128) NOT NULL,
@@ -638,9 +791,12 @@ CREATE TABLE public.attendance_audit (
     is_offline boolean NOT NULL,
     details character varying,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
+    institution_id character varying(20) NOT NULL,
     CONSTRAINT ck_audit_event_type CHECK (((event_type)::text = ANY (ARRAY[('marked'::character varying)::text, ('modified'::character varying)::text, ('disputed'::character varying)::text, ('rejected'::character varying)::text, ('reconciled'::character varying)::text]))),
     CONSTRAINT ck_trust_score_range CHECK (((trust_score >= (0)::double precision) AND (trust_score <= (1)::double precision)))
 );
+
+ALTER TABLE ONLY public.attendance_audit FORCE ROW LEVEL SECURITY;
 
 
 --
@@ -679,8 +835,11 @@ CREATE TABLE public.attendance_decisions (
     supersedes_decision_id bigint,
     actor_type character varying(20) NOT NULL,
     actor_id character varying(128),
-    decision_effective_at timestamp with time zone
+    decision_effective_at timestamp with time zone,
+    institution_id character varying(20) NOT NULL
 );
+
+ALTER TABLE ONLY public.attendance_decisions FORCE ROW LEVEL SECURITY;
 
 
 --
@@ -708,7 +867,7 @@ COMMENT ON COLUMN public.attendance_decisions.decision_source IS 'trust_engine |
 -- Name: COLUMN attendance_decisions.reason_code; Type: COMMENT; Schema: public; Owner: -
 --
 
-COMMENT ON COLUMN public.attendance_decisions.reason_code IS 'ROOTED_DEVICE | GPS_MISMATCH | QR_REPLAY | MANUAL_OVERRIDE | ÔÇª';
+COMMENT ON COLUMN public.attendance_decisions.reason_code IS 'ROOTED_DEVICE | GPS_MISMATCH | QR_REPLAY | MANUAL_OVERRIDE | …';
 
 
 --
@@ -789,10 +948,10 @@ CREATE TABLE public.attendance_summary (
     total_sessions integer NOT NULL,
     attended_sessions integer NOT NULL,
     attendance_percentage double precision NOT NULL,
-    academic_year character varying(9) NOT NULL,
+    academic_year character varying(7) NOT NULL,
     semester character varying(20) NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
-    institution_id character varying(20)
+    institution_id character varying(20) NOT NULL
 );
 
 ALTER TABLE ONLY public.attendance_summary FORCE ROW LEVEL SECURITY;
@@ -824,7 +983,7 @@ ALTER SEQUENCE public.attendance_summary_id_seq OWNED BY public.attendance_summa
 
 CREATE TABLE public.audit_logs (
     id bigint NOT NULL,
-    institution_id character varying(20),
+    institution_id character varying(20) NOT NULL,
     user_id character varying(128),
     action character varying(50) NOT NULL,
     entity_type character varying(50) NOT NULL,
@@ -860,13 +1019,67 @@ ALTER SEQUENCE public.audit_logs_id_seq OWNED BY public.audit_logs.id;
 
 
 --
+-- Name: authority_documents; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.authority_documents (
+    id integer NOT NULL,
+    institution_id character varying(20) NOT NULL,
+    document_type character varying(30) DEFAULT 'other'::character varying NOT NULL,
+    title character varying(160) NOT NULL,
+    source_channel character varying(20) DEFAULT 'manual'::character varying NOT NULL,
+    source_ref character varying(255),
+    file_hash character varying(64),
+    file_path character varying(255),
+    declared_on date NOT NULL,
+    published_on date,
+    effective_from date,
+    effective_to date,
+    status character varying(20) DEFAULT 'received'::character varying NOT NULL,
+    version_no integer DEFAULT 1 NOT NULL,
+    supersedes_id integer,
+    payload json DEFAULT '{}'::json NOT NULL,
+    notes text,
+    declared_by character varying(128),
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT ck_authority_documents_ck_authority_documents_bounds CHECK (((effective_to IS NULL) OR (effective_from IS NULL) OR (effective_to >= effective_from))),
+    CONSTRAINT ck_authority_documents_ck_authority_documents_channel CHECK (((source_channel)::text = ANY ((ARRAY['whatsapp'::character varying, 'email'::character varying, 'portal'::character varying, 'manual'::character varying, 'pdf'::character varying])::text[]))),
+    CONSTRAINT ck_authority_documents_ck_authority_documents_status CHECK (((status)::text = ANY ((ARRAY['received'::character varying, 'validated'::character varying, 'published'::character varying, 'superseded'::character varying, 'rejected'::character varying])::text[]))),
+    CONSTRAINT ck_authority_documents_ck_authority_documents_type CHECK (((document_type)::text = ANY ((ARRAY['holiday'::character varying, 'exam_series'::character varying, 'timetable'::character varying, 'substitute'::character varying, 'event'::character varying, 'fee_schedule'::character varying, 'result'::character varying, 'other'::character varying])::text[])))
+);
+
+ALTER TABLE ONLY public.authority_documents FORCE ROW LEVEL SECURITY;
+
+
+--
+-- Name: authority_documents_id_seq; Type: SEQUENCE; Schema: public; Owner: -
+--
+
+CREATE SEQUENCE public.authority_documents_id_seq
+    AS integer
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1;
+
+
+--
+-- Name: authority_documents_id_seq; Type: SEQUENCE OWNED BY; Schema: public; Owner: -
+--
+
+ALTER SEQUENCE public.authority_documents_id_seq OWNED BY public.authority_documents.id;
+
+
+--
 -- Name: board_configs; Type: TABLE; Schema: public; Owner: -
 --
 
 CREATE TABLE public.board_configs (
     id integer NOT NULL,
     board_id character varying(128),
-    institution_id character varying(20),
+    institution_id character varying(20) NOT NULL,
     config_version integer DEFAULT 1 NOT NULL,
     flags json,
     ui_overrides json,
@@ -914,7 +1127,7 @@ CREATE TABLE public.board_drift_logs (
     screen_state character varying(30),
     drift_detected boolean DEFAULT false NOT NULL,
     recorded_at timestamp with time zone DEFAULT now() NOT NULL,
-    institution_id character varying(20)
+    institution_id character varying(20) NOT NULL
 );
 
 ALTER TABLE ONLY public.board_drift_logs FORCE ROW LEVEL SECURITY;
@@ -950,7 +1163,7 @@ CREATE TABLE public.board_heartbeats (
     uptime_seconds integer,
     app_version character varying(20),
     last_heartbeat_at timestamp with time zone DEFAULT now() NOT NULL,
-    institution_id character varying(20)
+    institution_id character varying(20) NOT NULL
 );
 
 ALTER TABLE ONLY public.board_heartbeats FORCE ROW LEVEL SECURITY;
@@ -1022,7 +1235,7 @@ CREATE TABLE public.board_profiles (
     hardware_details jsonb,
     section_id character varying(50),
     year integer,
-    institution_id character varying(20)
+    institution_id character varying(20) NOT NULL
 );
 
 ALTER TABLE ONLY public.board_profiles FORCE ROW LEVEL SECURITY;
@@ -1060,7 +1273,7 @@ CREATE TABLE public.board_update_logs (
     stable_startups integer DEFAULT 0 NOT NULL,
     rollback_count integer DEFAULT 0 NOT NULL,
     recorded_at timestamp with time zone NOT NULL,
-    institution_id character varying(20)
+    institution_id character varying(20) NOT NULL
 );
 
 ALTER TABLE ONLY public.board_update_logs FORCE ROW LEVEL SECURITY;
@@ -1097,7 +1310,7 @@ CREATE TABLE public.bus_boardings (
     detected_at_utc timestamp with time zone,
     device_generated_at_ms bigint,
     received_at timestamp with time zone DEFAULT now() NOT NULL,
-    institution_id character varying(20)
+    institution_id character varying(20) NOT NULL
 );
 
 ALTER TABLE ONLY public.bus_boardings FORCE ROW LEVEL SECURITY;
@@ -1136,7 +1349,7 @@ CREATE TABLE public.bus_devices (
     last_seen_at timestamp with time zone,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
-    institution_id character varying(20)
+    institution_id character varying(20) NOT NULL
 );
 
 ALTER TABLE ONLY public.bus_devices FORCE ROW LEVEL SECURITY;
@@ -1177,7 +1390,7 @@ CREATE TABLE public.bus_positions (
     sats integer,
     recorded_at_utc timestamp with time zone,
     received_at timestamp with time zone DEFAULT now() NOT NULL,
-    institution_id character varying(20)
+    institution_id character varying(20) NOT NULL
 );
 
 ALTER TABLE ONLY public.bus_positions FORCE ROW LEVEL SECURITY;
@@ -1216,7 +1429,7 @@ CREATE TABLE public.bus_tap_events (
     lng double precision,
     detected_at_utc timestamp with time zone,
     received_at timestamp with time zone NOT NULL,
-    institution_id character varying(20)
+    institution_id character varying(20) NOT NULL
 );
 
 ALTER TABLE ONLY public.bus_tap_events FORCE ROW LEVEL SECURITY;
@@ -1251,7 +1464,7 @@ CREATE TABLE public.bus_trips (
     status character varying(16) DEFAULT 'ACTIVE'::character varying NOT NULL,
     started_at timestamp with time zone DEFAULT now() NOT NULL,
     completed_at timestamp with time zone,
-    institution_id character varying(20)
+    institution_id character varying(20) NOT NULL
 );
 
 ALTER TABLE ONLY public.bus_trips FORCE ROW LEVEL SECURITY;
@@ -1277,6 +1490,108 @@ ALTER SEQUENCE public.bus_trips_id_seq OWNED BY public.bus_trips.id;
 
 
 --
+-- Name: calendar_actions; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.calendar_actions (
+    id integer NOT NULL,
+    institution_id character varying(20) NOT NULL,
+    name character varying(120) NOT NULL,
+    action_type character varying(40) NOT NULL,
+    module_code character varying(30) NOT NULL,
+    trigger_type character varying(20) DEFAULT 'time'::character varying NOT NULL,
+    trigger_date date,
+    trigger_time time without time zone,
+    source_code character varying(30),
+    scope_type character varying(20) DEFAULT 'institution'::character varying NOT NULL,
+    scope_id character varying(50),
+    conditions json DEFAULT '{}'::json NOT NULL,
+    payload json DEFAULT '{}'::json NOT NULL,
+    enabled boolean DEFAULT true NOT NULL,
+    status character varying(20) DEFAULT 'published'::character varying NOT NULL,
+    version_no integer DEFAULT 1 NOT NULL,
+    authority_roles json DEFAULT '[]'::json NOT NULL,
+    last_dispatched_on date,
+    dispatch_count integer DEFAULT 0 NOT NULL,
+    created_by character varying(128),
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT ck_calendar_actions_ck_calendar_actions_source_field CHECK ((((trigger_type)::text <> 'calendar_event'::text) OR (source_code IS NOT NULL))),
+    CONSTRAINT ck_calendar_actions_ck_calendar_actions_status CHECK (((status)::text = ANY ((ARRAY['draft'::character varying, 'published'::character varying, 'paused'::character varying, 'cancelled'::character varying])::text[]))),
+    CONSTRAINT ck_calendar_actions_ck_calendar_actions_time_fields CHECK ((((trigger_type)::text <> 'time'::text) OR ((trigger_date IS NOT NULL) AND (trigger_time IS NOT NULL)))),
+    CONSTRAINT ck_calendar_actions_ck_calendar_actions_trigger CHECK (((trigger_type)::text = ANY ((ARRAY['time'::character varying, 'calendar_event'::character varying, 'threshold'::character varying])::text[])))
+);
+
+ALTER TABLE ONLY public.calendar_actions FORCE ROW LEVEL SECURITY;
+
+
+--
+-- Name: calendar_actions_id_seq; Type: SEQUENCE; Schema: public; Owner: -
+--
+
+CREATE SEQUENCE public.calendar_actions_id_seq
+    AS integer
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1;
+
+
+--
+-- Name: calendar_actions_id_seq; Type: SEQUENCE OWNED BY; Schema: public; Owner: -
+--
+
+ALTER SEQUENCE public.calendar_actions_id_seq OWNED BY public.calendar_actions.id;
+
+
+--
+-- Name: calendar_day_tasks; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.calendar_day_tasks (
+    id integer NOT NULL,
+    institution_id character varying(20) NOT NULL,
+    target_date date NOT NULL,
+    title character varying(120) NOT NULL,
+    notes text,
+    task_type character varying(20) DEFAULT 'task'::character varying NOT NULL,
+    status character varying(20) DEFAULT 'planned'::character varying NOT NULL,
+    start_time time without time zone,
+    end_time time without time zone,
+    assignee_id character varying(128),
+    created_by character varying(128),
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT ck_calendar_day_tasks_ck_calendar_day_tasks_status CHECK (((status)::text = ANY ((ARRAY['planned'::character varying, 'in_progress'::character varying, 'done'::character varying, 'cancelled'::character varying])::text[]))),
+    CONSTRAINT ck_calendar_day_tasks_ck_calendar_day_tasks_time_order_nulls CHECK (((end_time IS NULL) OR (start_time IS NOT NULL))),
+    CONSTRAINT ck_calendar_day_tasks_ck_calendar_day_tasks_type CHECK (((task_type)::text = ANY ((ARRAY['task'::character varying, 'event'::character varying, 'reminder'::character varying, 'follow_up'::character varying])::text[])))
+);
+
+ALTER TABLE ONLY public.calendar_day_tasks FORCE ROW LEVEL SECURITY;
+
+
+--
+-- Name: calendar_day_tasks_id_seq; Type: SEQUENCE; Schema: public; Owner: -
+--
+
+CREATE SEQUENCE public.calendar_day_tasks_id_seq
+    AS integer
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1;
+
+
+--
+-- Name: calendar_day_tasks_id_seq; Type: SEQUENCE OWNED BY; Schema: public; Owner: -
+--
+
+ALTER SEQUENCE public.calendar_day_tasks_id_seq OWNED BY public.calendar_day_tasks.id;
+
+
+--
 -- Name: calendar_days; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -1291,6 +1606,15 @@ CREATE TABLE public.calendar_days (
     scope_type character varying(20) DEFAULT 'institution'::character varying NOT NULL,
     scope_id character varying(50),
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    reason_code character varying(30),
+    notes text,
+    ends_on date,
+    is_half_day boolean DEFAULT false NOT NULL,
+    half_day_part character varying(10),
+    half_day_boundary_time time without time zone,
+    source character varying(20) DEFAULT 'authority'::character varying NOT NULL,
+    declared_by character varying(128),
+    declared_at timestamp with time zone,
     CONSTRAINT ck_calendar_days_follows_day CHECK (((follows_day IS NULL) OR ((follows_day >= 1) AND (follows_day <= 7)))),
     CONSTRAINT ck_calendar_days_kind CHECK (((kind)::text = ANY ((ARRAY['holiday'::character varying, 'working'::character varying, 'exam'::character varying, 'event'::character varying])::text[]))),
     CONSTRAINT ck_calendar_days_scope_type CHECK (((scope_type)::text = ANY ((ARRAY['institution'::character varying, 'campus'::character varying, 'department'::character varying, 'program'::character varying, 'section'::character varying])::text[])))
@@ -1320,12 +1644,111 @@ ALTER SEQUENCE public.calendar_days_id_seq OWNED BY public.calendar_days.id;
 
 
 --
+-- Name: calendar_declarations; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.calendar_declarations (
+    id integer NOT NULL,
+    institution_id character varying(20) NOT NULL,
+    category_code character varying(30) NOT NULL,
+    name character varying(100) NOT NULL,
+    starts_on date NOT NULL,
+    ends_on date,
+    scope_type character varying(20) DEFAULT 'institution'::character varying NOT NULL,
+    scope_id character varying(50),
+    is_half_day boolean DEFAULT false NOT NULL,
+    half_day_part character varying(10),
+    half_day_boundary_time time without time zone,
+    follows_day smallint,
+    reason_code character varying(30),
+    notes text,
+    status character varying(20) DEFAULT 'published'::character varying NOT NULL,
+    version_no integer DEFAULT 1 NOT NULL,
+    source_module character varying(30) DEFAULT 'attendance_core'::character varying NOT NULL,
+    authority_id character varying(128),
+    declared_at timestamp with time zone,
+    payload json DEFAULT '{}'::json NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT ck_calendar_declarations_ck_calendar_declarations_bounds CHECK (((ends_on IS NULL) OR (ends_on >= starts_on))),
+    CONSTRAINT ck_calendar_declarations_ck_calendar_declarations_category CHECK (((category_code)::text = ANY ((ARRAY['holiday'::character varying, 'working'::character varying, 'exam'::character varying, 'academic_plan'::character varying, 'event'::character varying])::text[]))),
+    CONSTRAINT ck_calendar_declarations_ck_calendar_declarations_follows_day CHECK (((follows_day IS NULL) OR ((follows_day >= 1) AND (follows_day <= 7)))),
+    CONSTRAINT ck_calendar_declarations_ck_calendar_declarations_half_day CHECK (((NOT is_half_day) OR ((half_day_part IS NOT NULL) AND (half_day_boundary_time IS NOT NULL)))),
+    CONSTRAINT ck_calendar_declarations_ck_calendar_declarations_scope_type CHECK (((scope_type)::text = ANY ((ARRAY['institution'::character varying, 'campus'::character varying, 'department'::character varying, 'program'::character varying, 'section'::character varying])::text[]))),
+    CONSTRAINT ck_calendar_declarations_ck_calendar_declarations_status CHECK (((status)::text = ANY ((ARRAY['draft'::character varying, 'published'::character varying, 'superseded'::character varying])::text[])))
+);
+
+ALTER TABLE ONLY public.calendar_declarations FORCE ROW LEVEL SECURITY;
+
+
+--
+-- Name: calendar_declarations_id_seq; Type: SEQUENCE; Schema: public; Owner: -
+--
+
+CREATE SEQUENCE public.calendar_declarations_id_seq
+    AS integer
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1;
+
+
+--
+-- Name: calendar_declarations_id_seq; Type: SEQUENCE OWNED BY; Schema: public; Owner: -
+--
+
+ALTER SEQUENCE public.calendar_declarations_id_seq OWNED BY public.calendar_declarations.id;
+
+
+--
+-- Name: calendar_sources; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.calendar_sources (
+    id character varying(64) NOT NULL,
+    institution_id character varying(20) NOT NULL,
+    code character varying(30) NOT NULL,
+    label character varying(80) NOT NULL,
+    color character varying(20) NOT NULL,
+    module character varying(30) NOT NULL,
+    authority_roles json NOT NULL,
+    visible_by_default boolean DEFAULT true NOT NULL,
+    is_active boolean DEFAULT true NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT ck_calendar_sources_ck_calendar_sources_color CHECK (((color)::text ~~ '#%'::text))
+);
+
+ALTER TABLE ONLY public.calendar_sources FORCE ROW LEVEL SECURITY;
+
+
+--
+-- Name: campuses; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.campuses (
+    id character varying(50) NOT NULL,
+    institution_id character varying(20) NOT NULL,
+    code character varying(50) NOT NULL,
+    name character varying(150) NOT NULL,
+    is_active boolean DEFAULT true NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT ck_campuses_ck_campuses_code CHECK ((TRIM(BOTH FROM code) <> ''::text)),
+    CONSTRAINT ck_campuses_ck_campuses_name CHECK ((TRIM(BOTH FROM name) <> ''::text))
+);
+
+ALTER TABLE ONLY public.campuses FORCE ROW LEVEL SECURITY;
+
+
+--
 -- Name: checklist_instances; Type: TABLE; Schema: public; Owner: -
 --
 
 CREATE TABLE public.checklist_instances (
     id character varying(40) NOT NULL,
-    institution_id character varying(20),
+    institution_id character varying(20) NOT NULL,
     template_code character varying(60) NOT NULL,
     family character varying(20) DEFAULT 'issue'::character varying NOT NULL,
     subject_type character varying(60) NOT NULL,
@@ -1347,7 +1770,7 @@ ALTER TABLE ONLY public.checklist_instances FORCE ROW LEVEL SECURITY;
 
 CREATE TABLE public.checklist_items (
     id character varying(40) NOT NULL,
-    institution_id character varying(20),
+    institution_id character varying(20) NOT NULL,
     instance_id character varying(40) NOT NULL,
     item_key character varying(60) NOT NULL,
     label character varying(160) NOT NULL,
@@ -1370,7 +1793,7 @@ ALTER TABLE ONLY public.checklist_items FORCE ROW LEVEL SECURITY;
 
 CREATE TABLE public.checklist_templates (
     id character varying(40) NOT NULL,
-    institution_id character varying(20),
+    institution_id character varying(20) NOT NULL,
     code character varying(60) NOT NULL,
     family character varying(20) DEFAULT 'issue'::character varying NOT NULL,
     name character varying(120) NOT NULL,
@@ -1408,7 +1831,7 @@ CREATE TABLE public.course_outcomes (
     description text NOT NULL,
     bloom_level character varying(20),
     created_at timestamp without time zone NOT NULL,
-    institution_id character varying(20)
+    institution_id character varying(20) NOT NULL
 );
 
 ALTER TABLE ONLY public.course_outcomes FORCE ROW LEVEL SECURITY;
@@ -1485,7 +1908,7 @@ CREATE TABLE public.devices (
     deleted_at timestamp with time zone,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
-    institution_id character varying(20),
+    institution_id character varying(20) NOT NULL,
     CONSTRAINT ck_device_status CHECK (((status)::text = ANY (ARRAY[('active'::character varying)::text, ('pending_approval'::character varying)::text, ('suspended'::character varying)::text])))
 );
 
@@ -1518,7 +1941,7 @@ ALTER SEQUENCE public.devices_id_seq OWNED BY public.devices.id;
 
 CREATE TABLE public.discipline_categories (
     id character varying(40) NOT NULL,
-    institution_id character varying(20),
+    institution_id character varying(20) NOT NULL,
     code character varying(40) NOT NULL,
     name character varying(120) NOT NULL,
     is_active boolean DEFAULT true NOT NULL,
@@ -1536,7 +1959,7 @@ ALTER TABLE ONLY public.discipline_categories FORCE ROW LEVEL SECURITY;
 
 CREATE TABLE public.discipline_records (
     id character varying(40) NOT NULL,
-    institution_id character varying(20),
+    institution_id character varying(20) NOT NULL,
     student_id character varying(128) NOT NULL,
     type_id character varying(40) NOT NULL,
     occurred_on character varying(20),
@@ -1559,7 +1982,7 @@ ALTER TABLE ONLY public.discipline_records FORCE ROW LEVEL SECURITY;
 
 CREATE TABLE public.discipline_types (
     id character varying(40) NOT NULL,
-    institution_id character varying(20),
+    institution_id character varying(20) NOT NULL,
     category_id character varying(40) NOT NULL,
     code character varying(40) NOT NULL,
     name character varying(150) NOT NULL,
@@ -1580,7 +2003,7 @@ ALTER TABLE ONLY public.discipline_types FORCE ROW LEVEL SECURITY;
 
 CREATE TABLE public.dnd_registry (
     id character varying(40) NOT NULL,
-    institution_id character varying(20),
+    institution_id character varying(20) NOT NULL,
     phone character varying(20) NOT NULL,
     reason character varying(120),
     source character varying(60),
@@ -1599,7 +2022,7 @@ ALTER TABLE ONLY public.dnd_registry FORCE ROW LEVEL SECURITY;
 
 CREATE TABLE public.document_series (
     id character varying(40) NOT NULL,
-    institution_id character varying(20),
+    institution_id character varying(20) NOT NULL,
     series_key character varying(60) NOT NULL,
     scope_chain character varying(120) DEFAULT 'default'::character varying NOT NULL,
     prefix character varying(20) DEFAULT ''::character varying NOT NULL,
@@ -1623,7 +2046,7 @@ ALTER TABLE ONLY public.document_series FORCE ROW LEVEL SECURITY;
 
 CREATE TABLE public.domain_events (
     id character varying(40) NOT NULL,
-    institution_id character varying(20),
+    institution_id character varying(20) NOT NULL,
     event_type character varying(80) NOT NULL,
     aggregate_type character varying(60) NOT NULL,
     aggregate_id character varying(80) NOT NULL,
@@ -1652,8 +2075,11 @@ CREATE TABLE public.enrollment_import_queue (
     semester character varying,
     status character varying DEFAULT 'pending'::character varying NOT NULL,
     notes text,
-    created_at timestamp with time zone DEFAULT now()
+    created_at timestamp with time zone DEFAULT now(),
+    institution_id character varying(20) NOT NULL
 );
+
+ALTER TABLE ONLY public.enrollment_import_queue FORCE ROW LEVEL SECURITY;
 
 
 --
@@ -1663,14 +2089,14 @@ CREATE TABLE public.enrollment_import_queue (
 CREATE TABLE public.enrollments (
     id integer NOT NULL,
     student_id character varying(128) NOT NULL,
-    course_code character varying(20) NOT NULL,
+    course_code character varying(20),
     section_id character varying(50) NOT NULL,
-    academic_year character varying(9) NOT NULL,
+    academic_year character varying(7) NOT NULL,
     semester character varying(20) NOT NULL,
     status character varying(20) NOT NULL,
     enrolled_at timestamp with time zone DEFAULT now() NOT NULL,
     dropped_at timestamp with time zone,
-    institution_id character varying(20),
+    institution_id character varying(20) NOT NULL,
     term_id character varying(64),
     CONSTRAINT ck_enrollment_status CHECK (((status)::text = ANY (ARRAY[('active'::character varying)::text, ('completed'::character varying)::text, ('dropped'::character varying)::text, ('failed'::character varying)::text])))
 );
@@ -1704,12 +2130,12 @@ ALTER SEQUENCE public.enrollments_id_seq OWNED BY public.enrollments.id;
 
 CREATE TABLE public.exam_cycles (
     id character varying(40) NOT NULL,
-    institution_id character varying(20),
+    institution_id character varying(20) NOT NULL,
     exam_type_id character varying(40) NOT NULL,
     name character varying(120) NOT NULL,
     section_id character varying(50),
     programme_id character varying(20),
-    academic_year character varying(9),
+    academic_year character varying(7),
     term_id character varying(40),
     exam_date date,
     status character varying(20) DEFAULT 'draft'::character varying NOT NULL,
@@ -1730,7 +2156,7 @@ ALTER TABLE ONLY public.exam_cycles FORCE ROW LEVEL SECURITY;
 
 CREATE TABLE public.exam_marks (
     id character varying(40) NOT NULL,
-    institution_id character varying(20),
+    institution_id character varying(20) NOT NULL,
     exam_cycle_id character varying(40) NOT NULL,
     registration_id character varying(40) NOT NULL,
     exam_subject_id character varying(40) NOT NULL,
@@ -1750,7 +2176,7 @@ ALTER TABLE ONLY public.exam_marks FORCE ROW LEVEL SECURITY;
 
 CREATE TABLE public.exam_registrations (
     id character varying(40) NOT NULL,
-    institution_id character varying(20),
+    institution_id character varying(20) NOT NULL,
     exam_cycle_id character varying(40) NOT NULL,
     student_id character varying(128) NOT NULL,
     roll_number character varying(30),
@@ -1768,7 +2194,7 @@ ALTER TABLE ONLY public.exam_registrations FORCE ROW LEVEL SECURITY;
 
 CREATE TABLE public.exam_seating (
     id character varying(40) NOT NULL,
-    institution_id character varying(20),
+    institution_id character varying(20) NOT NULL,
     exam_cycle_id character varying(40) NOT NULL,
     registration_id character varying(40) NOT NULL,
     room_id character varying(50) NOT NULL,
@@ -1782,12 +2208,128 @@ ALTER TABLE ONLY public.exam_seating FORCE ROW LEVEL SECURITY;
 
 
 --
+-- Name: exam_series; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.exam_series (
+    id integer NOT NULL,
+    institution_id character varying(20) NOT NULL,
+    term_id character varying(64) NOT NULL,
+    regulation_id character varying(20),
+    program_id character varying(20),
+    code character varying(50) NOT NULL,
+    name character varying(120) NOT NULL,
+    exam_kind character varying(20) DEFAULT 'regular'::character varying NOT NULL,
+    eligible_batches json DEFAULT '[]'::json NOT NULL,
+    session_windows json DEFAULT '["FN", "AN"]'::json NOT NULL,
+    starts_on date NOT NULL,
+    ends_on date NOT NULL,
+    fee_start_on date,
+    fee_end_on date,
+    fee_late_slabs json DEFAULT '[]'::json NOT NULL,
+    hall_ticket_rule json DEFAULT '{}'::json NOT NULL,
+    result_release_at timestamp with time zone,
+    result_release_note character varying(200),
+    status character varying(20) DEFAULT 'draft'::character varying NOT NULL,
+    version_no integer DEFAULT 1 NOT NULL,
+    source_notice_ref character varying(200),
+    effective_from date,
+    effective_to date,
+    created_by character varying(128),
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    source_document_id integer,
+    CONSTRAINT ck_exam_series_ck_exam_series_bounds CHECK ((ends_on >= starts_on)),
+    CONSTRAINT ck_exam_series_ck_exam_series_fee_bounds CHECK (((fee_end_on IS NULL) OR (fee_start_on IS NULL) OR (fee_end_on >= fee_start_on))),
+    CONSTRAINT ck_exam_series_ck_exam_series_kind CHECK (((exam_kind)::text = ANY ((ARRAY['mid'::character varying, 'regular'::character varying, 'supplementary'::character varying, 'honors'::character varying])::text[]))),
+    CONSTRAINT ck_exam_series_ck_exam_series_status CHECK (((status)::text = ANY ((ARRAY['draft'::character varying, 'published'::character varying, 'superseded'::character varying, 'cancelled'::character varying])::text[])))
+);
+
+ALTER TABLE ONLY public.exam_series FORCE ROW LEVEL SECURITY;
+
+
+--
+-- Name: exam_series_id_seq; Type: SEQUENCE; Schema: public; Owner: -
+--
+
+CREATE SEQUENCE public.exam_series_id_seq
+    AS integer
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1;
+
+
+--
+-- Name: exam_series_id_seq; Type: SEQUENCE OWNED BY; Schema: public; Owner: -
+--
+
+ALTER SEQUENCE public.exam_series_id_seq OWNED BY public.exam_series.id;
+
+
+--
+-- Name: exam_sessions; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.exam_sessions (
+    id integer NOT NULL,
+    institution_id character varying(20) NOT NULL,
+    declaration_id integer,
+    exam_name character varying(120) NOT NULL,
+    series character varying(40),
+    session_label character varying(40),
+    syllabus character varying(120),
+    course_code character varying(50),
+    section_id character varying(50),
+    exam_date date NOT NULL,
+    start_time time without time zone NOT NULL,
+    end_time time without time zone NOT NULL,
+    seating_start_time time without time zone,
+    seating_end_time time without time zone,
+    room_id character varying(50),
+    status character varying(20) DEFAULT 'scheduled'::character varying NOT NULL,
+    version_no integer DEFAULT 1 NOT NULL,
+    created_by character varying(128),
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    exam_series_id integer,
+    session_window character varying(10),
+    CONSTRAINT ck_exam_sessions_ck_exam_sessions_status CHECK (((status)::text = ANY ((ARRAY['scheduled'::character varying, 'published'::character varying, 'cancelled'::character varying])::text[]))),
+    CONSTRAINT ck_exam_sessions_ck_exam_sessions_time_order CHECK ((end_time > start_time)),
+    CONSTRAINT ck_exam_sessions_ck_exam_sessions_window CHECK (((session_window IS NULL) OR ((session_window)::text = ANY ((ARRAY['FN'::character varying, 'AN'::character varying, 'EVENING'::character varying])::text[]))))
+);
+
+ALTER TABLE ONLY public.exam_sessions FORCE ROW LEVEL SECURITY;
+
+
+--
+-- Name: exam_sessions_id_seq; Type: SEQUENCE; Schema: public; Owner: -
+--
+
+CREATE SEQUENCE public.exam_sessions_id_seq
+    AS integer
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1;
+
+
+--
+-- Name: exam_sessions_id_seq; Type: SEQUENCE OWNED BY; Schema: public; Owner: -
+--
+
+ALTER SEQUENCE public.exam_sessions_id_seq OWNED BY public.exam_sessions.id;
+
+
+--
 -- Name: exam_subjects; Type: TABLE; Schema: public; Owner: -
 --
 
 CREATE TABLE public.exam_subjects (
     id character varying(40) NOT NULL,
-    institution_id character varying(20),
+    institution_id character varying(20) NOT NULL,
     exam_cycle_id character varying(40) NOT NULL,
     subject_code character varying(40) NOT NULL,
     name character varying(150) NOT NULL,
@@ -1806,7 +2348,7 @@ ALTER TABLE ONLY public.exam_subjects FORCE ROW LEVEL SECURITY;
 
 CREATE TABLE public.exam_types (
     id character varying(40) NOT NULL,
-    institution_id character varying(20),
+    institution_id character varying(20) NOT NULL,
     code character varying(40) NOT NULL,
     name character varying(120) NOT NULL,
     weight double precision DEFAULT '1'::double precision NOT NULL,
@@ -1825,7 +2367,7 @@ ALTER TABLE ONLY public.exam_types FORCE ROW LEVEL SECURITY;
 
 CREATE TABLE public.exit_clearances (
     id character varying(40) NOT NULL,
-    institution_id character varying(20),
+    institution_id character varying(20) NOT NULL,
     exit_request_id character varying(40) NOT NULL,
     kind character varying(40) NOT NULL,
     is_cleared boolean DEFAULT false NOT NULL,
@@ -1846,7 +2388,7 @@ ALTER TABLE ONLY public.exit_clearances FORCE ROW LEVEL SECURITY;
 
 CREATE TABLE public.exit_documents (
     id character varying(40) NOT NULL,
-    institution_id character varying(20),
+    institution_id character varying(20) NOT NULL,
     exit_request_id character varying(40) NOT NULL,
     student_id character varying(128) NOT NULL,
     kind character varying(40) NOT NULL,
@@ -1867,7 +2409,7 @@ ALTER TABLE ONLY public.exit_documents FORCE ROW LEVEL SECURITY;
 
 CREATE TABLE public.exit_requests (
     id character varying(40) NOT NULL,
-    institution_id character varying(20),
+    institution_id character varying(20) NOT NULL,
     student_id character varying(128) NOT NULL,
     reason text,
     destination character varying(150),
@@ -1894,7 +2436,7 @@ CREATE TABLE public.faculty_allocations (
     faculty_id character varying(128) NOT NULL,
     course_code character varying(20) NOT NULL,
     section_id character varying(50) NOT NULL,
-    academic_year character varying(9) NOT NULL,
+    academic_year character varying(7) NOT NULL,
     semester integer NOT NULL,
     regulation_id character varying(36) NOT NULL,
     is_primary boolean DEFAULT true NOT NULL,
@@ -1946,7 +2488,7 @@ CREATE TABLE public.faculty_pins (
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
     pin_lookup_hash character varying(64),
-    institution_id character varying(20)
+    institution_id character varying(20) NOT NULL
 );
 
 ALTER TABLE ONLY public.faculty_pins FORCE ROW LEVEL SECURITY;
@@ -1991,17 +2533,19 @@ CREATE TABLE public.feature_flags (
 
 CREATE TABLE public.fee_adjustments (
     id character varying(40) NOT NULL,
-    institution_id character varying(20),
+    institution_id character varying(20) NOT NULL,
     student_id character varying(128) NOT NULL,
     agreement_id character varying(40),
     head_id character varying(40),
     kind character varying(20) DEFAULT 'credit'::character varying NOT NULL,
-    amount double precision DEFAULT '0'::double precision NOT NULL,
+    amount numeric(14,2) DEFAULT '0'::double precision NOT NULL,
     reason text,
     approved_by character varying(128),
     approved_at timestamp with time zone,
     created_by character varying(128),
-    created_at timestamp with time zone DEFAULT now() NOT NULL
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    academic_year character varying(7),
+    currency_code character varying(3) DEFAULT 'INR'::character varying NOT NULL
 );
 
 ALTER TABLE ONLY public.fee_adjustments FORCE ROW LEVEL SECURITY;
@@ -2013,11 +2557,12 @@ ALTER TABLE ONLY public.fee_adjustments FORCE ROW LEVEL SECURITY;
 
 CREATE TABLE public.fee_agreement_lines (
     id character varying(40) NOT NULL,
-    institution_id character varying(20),
+    institution_id character varying(20) NOT NULL,
     agreement_id character varying(40) NOT NULL,
     head_id character varying(40) NOT NULL,
-    agreed_amount double precision DEFAULT '0'::double precision NOT NULL,
-    created_at timestamp with time zone DEFAULT now() NOT NULL
+    agreed_amount numeric(14,2) DEFAULT '0'::double precision NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    currency_code character varying(3) DEFAULT 'INR'::character varying NOT NULL
 );
 
 ALTER TABLE ONLY public.fee_agreement_lines FORCE ROW LEVEL SECURITY;
@@ -2029,17 +2574,18 @@ ALTER TABLE ONLY public.fee_agreement_lines FORCE ROW LEVEL SECURITY;
 
 CREATE TABLE public.fee_agreements (
     id character varying(40) NOT NULL,
-    institution_id character varying(20),
+    institution_id character varying(20) NOT NULL,
     student_id character varying(128) NOT NULL,
     structure_id character varying(40),
     admission_id character varying(40),
-    academic_year character varying(9),
+    academic_year character varying(7),
     status character varying(20) DEFAULT 'active'::character varying NOT NULL,
-    agreed_total double precision DEFAULT '0'::double precision NOT NULL,
+    agreed_total numeric(14,2) DEFAULT '0'::double precision NOT NULL,
     agreed_at timestamp with time zone DEFAULT now() NOT NULL,
     agreed_by character varying(128),
     created_at timestamp with time zone DEFAULT now() NOT NULL,
-    updated_at timestamp with time zone DEFAULT now() NOT NULL
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    currency_code character varying(3) DEFAULT 'INR'::character varying NOT NULL
 );
 
 ALTER TABLE ONLY public.fee_agreements FORCE ROW LEVEL SECURITY;
@@ -2051,7 +2597,7 @@ ALTER TABLE ONLY public.fee_agreements FORCE ROW LEVEL SECURITY;
 
 CREATE TABLE public.fee_firms (
     id character varying(40) NOT NULL,
-    institution_id character varying(20),
+    institution_id character varying(20) NOT NULL,
     code character varying(40) NOT NULL,
     name character varying(120) NOT NULL,
     description text,
@@ -2070,7 +2616,7 @@ ALTER TABLE ONLY public.fee_firms FORCE ROW LEVEL SECURITY;
 
 CREATE TABLE public.fee_heads (
     id character varying(40) NOT NULL,
-    institution_id character varying(20),
+    institution_id character varying(20) NOT NULL,
     firm_id character varying(40) NOT NULL,
     code character varying(40) NOT NULL,
     name character varying(120) NOT NULL,
@@ -2086,17 +2632,36 @@ ALTER TABLE ONLY public.fee_heads FORCE ROW LEVEL SECURITY;
 
 
 --
+-- Name: fee_instalments; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.fee_instalments (
+    id character varying(40) NOT NULL,
+    institution_id character varying(20) NOT NULL,
+    agreement_id character varying(40) NOT NULL,
+    head_id character varying(40),
+    sequence integer NOT NULL,
+    due_date date,
+    amount numeric(14,2) NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    currency_code character varying(3) DEFAULT 'INR'::character varying NOT NULL
+);
+
+ALTER TABLE ONLY public.fee_instalments FORCE ROW LEVEL SECURITY;
+
+
+--
 -- Name: fee_receipts; Type: TABLE; Schema: public; Owner: -
 --
 
 CREATE TABLE public.fee_receipts (
     id character varying(40) NOT NULL,
-    institution_id character varying(20),
+    institution_id character varying(20) NOT NULL,
     student_id character varying(128) NOT NULL,
     agreement_id character varying(40),
     head_id character varying(40),
     number character varying(40) NOT NULL,
-    amount double precision NOT NULL,
+    amount numeric(14,2) NOT NULL,
     mode character varying(20) DEFAULT 'cash'::character varying NOT NULL,
     reference character varying(80),
     received_from character varying(150),
@@ -2106,7 +2671,10 @@ CREATE TABLE public.fee_receipts (
     remarks text,
     cancelled_at timestamp with time zone,
     cancelled_by character varying(128),
-    created_at timestamp with time zone DEFAULT now() NOT NULL
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    academic_year character varying(7),
+    campus_id character varying(50),
+    currency_code character varying(3) DEFAULT 'INR'::character varying NOT NULL
 );
 
 ALTER TABLE ONLY public.fee_receipts FORCE ROW LEVEL SECURITY;
@@ -2118,12 +2686,12 @@ ALTER TABLE ONLY public.fee_receipts FORCE ROW LEVEL SECURITY;
 
 CREATE TABLE public.fee_refunds (
     id character varying(40) NOT NULL,
-    institution_id character varying(20),
+    institution_id character varying(20) NOT NULL,
     student_id character varying(128) NOT NULL,
     agreement_id character varying(40),
     receipt_id character varying(40),
     head_id character varying(40),
-    amount double precision NOT NULL,
+    amount numeric(14,2) NOT NULL,
     reason text,
     status character varying(20) DEFAULT 'requested'::character varying NOT NULL,
     workflow_code character varying(80) DEFAULT 'fee.refund'::character varying NOT NULL,
@@ -2133,7 +2701,8 @@ CREATE TABLE public.fee_refunds (
     requested_by character varying(128),
     requested_at timestamp with time zone DEFAULT now() NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
-    updated_at timestamp with time zone DEFAULT now() NOT NULL
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    currency_code character varying(3) DEFAULT 'INR'::character varying NOT NULL
 );
 
 ALTER TABLE ONLY public.fee_refunds FORCE ROW LEVEL SECURITY;
@@ -2145,11 +2714,12 @@ ALTER TABLE ONLY public.fee_refunds FORCE ROW LEVEL SECURITY;
 
 CREATE TABLE public.fee_structure_lines (
     id character varying(40) NOT NULL,
-    institution_id character varying(20),
+    institution_id character varying(20) NOT NULL,
     structure_id character varying(40) NOT NULL,
     head_id character varying(40) NOT NULL,
-    amount double precision DEFAULT '0'::double precision NOT NULL,
-    created_at timestamp with time zone DEFAULT now() NOT NULL
+    amount numeric(14,2) DEFAULT '0'::double precision NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    currency_code character varying(3) DEFAULT 'INR'::character varying NOT NULL
 );
 
 ALTER TABLE ONLY public.fee_structure_lines FORCE ROW LEVEL SECURITY;
@@ -2161,15 +2731,19 @@ ALTER TABLE ONLY public.fee_structure_lines FORCE ROW LEVEL SECURITY;
 
 CREATE TABLE public.fee_structures (
     id character varying(40) NOT NULL,
-    institution_id character varying(20),
+    institution_id character varying(20) NOT NULL,
     code character varying(60) NOT NULL,
     name character varying(120) NOT NULL,
     programme_id character varying(20),
-    campus_id character varying(20),
-    academic_year character varying(9),
+    campus_id character varying(50),
+    academic_year character varying(7),
     is_active boolean DEFAULT true NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
-    updated_at timestamp with time zone DEFAULT now() NOT NULL
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    version integer DEFAULT 1 NOT NULL,
+    effective_from date,
+    effective_to date,
+    superseded_by_id character varying(40)
 );
 
 ALTER TABLE ONLY public.fee_structures FORCE ROW LEVEL SECURITY;
@@ -2181,7 +2755,7 @@ ALTER TABLE ONLY public.fee_structures FORCE ROW LEVEL SECURITY;
 
 CREATE TABLE public.grade_bands (
     id character varying(40) NOT NULL,
-    institution_id character varying(20),
+    institution_id character varying(20) NOT NULL,
     grade_scale_id character varying(40) NOT NULL,
     code character varying(40) NOT NULL,
     name character varying(80) NOT NULL,
@@ -2202,7 +2776,7 @@ ALTER TABLE ONLY public.grade_bands FORCE ROW LEVEL SECURITY;
 
 CREATE TABLE public.grade_scales (
     id character varying(40) NOT NULL,
-    institution_id character varying(20),
+    institution_id character varying(20) NOT NULL,
     code character varying(60) NOT NULL,
     name character varying(120) NOT NULL,
     scope_type character varying(20) DEFAULT 'institution'::character varying NOT NULL,
@@ -2214,6 +2788,23 @@ CREATE TABLE public.grade_scales (
 );
 
 ALTER TABLE ONLY public.grade_scales FORCE ROW LEVEL SECURITY;
+
+
+--
+-- Name: idempotency_keys; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.idempotency_keys (
+    institution_id character varying(20) NOT NULL,
+    key character varying(128) NOT NULL,
+    endpoint character varying(128) NOT NULL,
+    request_hash character varying(64) NOT NULL,
+    status_code integer,
+    response_body jsonb,
+    created_at timestamp with time zone DEFAULT now() NOT NULL
+);
+
+ALTER TABLE ONLY public.idempotency_keys FORCE ROW LEVEL SECURITY;
 
 
 --
@@ -2280,7 +2871,10 @@ CREATE TABLE public.institution_modules (
     activated_at timestamp with time zone DEFAULT now() NOT NULL,
     disabled_at timestamp with time zone,
     expires_at timestamp with time zone,
-    CONSTRAINT ck_institution_modules_ck_institution_modules_plan_code CHECK (((plan_code IS NULL) OR ((plan_code)::text = ANY ((ARRAY['campus_core'::character varying, 'smart_campus'::character varying, 'campus_enterprise'::character varying])::text[]))))
+    access_mode character varying(20) DEFAULT 'active'::character varying NOT NULL,
+    CONSTRAINT ck_institution_modules_access_mode CHECK (((access_mode)::text = ANY ((ARRAY['active'::character varying, 'grace_read_only'::character varying, 'disabled'::character varying])::text[]))),
+    CONSTRAINT ck_institution_modules_ck_institution_modules_plan_code CHECK (((plan_code IS NULL) OR ((plan_code)::text = ANY ((ARRAY['campus_core'::character varying, 'smart_campus'::character varying, 'campus_enterprise'::character varying])::text[])))),
+    CONSTRAINT ck_institution_modules_enabled_sync CHECK ((enabled = ((access_mode)::text = 'active'::text)))
 );
 
 ALTER TABLE ONLY public.institution_modules FORCE ROW LEVEL SECURITY;
@@ -2444,6 +3038,7 @@ CREATE TABLE public.institutions (
     contact_phone character varying(40),
     fiscal_year_start_month integer DEFAULT 7 NOT NULL,
     progression_rule character varying(20) DEFAULT 'annual_grade'::character varying NOT NULL,
+    entitlement_version integer DEFAULT 1 NOT NULL,
     CONSTRAINT ck_institutions_fiscal_month CHECK (((fiscal_year_start_month >= 1) AND (fiscal_year_start_month <= 12))),
     CONSTRAINT ck_institutions_isolation_mode CHECK (((isolation_mode)::text = ANY ((ARRAY['pool'::character varying, 'dedicated'::character varying])::text[]))),
     CONSTRAINT ck_institutions_progression_rule CHECK (((progression_rule)::text = ANY ((ARRAY['annual_grade'::character varying, 'credit_based'::character varying])::text[]))),
@@ -2479,7 +3074,7 @@ CREATE TABLE public.lab_experiments (
     title character varying(300) NOT NULL,
     description text,
     created_at timestamp without time zone NOT NULL,
-    institution_id character varying(20)
+    institution_id character varying(20) NOT NULL
 );
 
 ALTER TABLE ONLY public.lab_experiments FORCE ROW LEVEL SECURITY;
@@ -2491,7 +3086,7 @@ ALTER TABLE ONLY public.lab_experiments FORCE ROW LEVEL SECURITY;
 
 CREATE TABLE public.leave_requests (
     id character varying(36) NOT NULL,
-    institution_id character varying(20),
+    institution_id character varying(20) NOT NULL,
     faculty_id character varying(128) NOT NULL,
     leave_type character varying(10) NOT NULL,
     from_date date NOT NULL,
@@ -2534,7 +3129,7 @@ CREATE TABLE public.media_push_sessions (
     expires_at timestamp with time zone,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
-    institution_id character varying(20)
+    institution_id character varying(20) NOT NULL
 );
 
 ALTER TABLE ONLY public.media_push_sessions FORCE ROW LEVEL SECURITY;
@@ -2579,7 +3174,7 @@ CREATE TABLE public.notification_audience_members (
     id character varying(36) NOT NULL,
     notification_id character varying(36) NOT NULL,
     user_id character varying(128) NOT NULL,
-    institution_id character varying(20),
+    institution_id character varying(20) NOT NULL,
     created_at timestamp without time zone DEFAULT now() NOT NULL
 );
 
@@ -2592,7 +3187,7 @@ ALTER TABLE ONLY public.notification_audience_members FORCE ROW LEVEL SECURITY;
 
 CREATE TABLE public.notification_channels (
     id character varying(40) NOT NULL,
-    institution_id character varying(20),
+    institution_id character varying(20) NOT NULL,
     scope_type character varying(20) DEFAULT 'institution'::character varying NOT NULL,
     scope_id character varying(40),
     event character varying(60) NOT NULL,
@@ -2615,7 +3210,7 @@ CREATE TABLE public.notification_deliveries (
     id character varying(36) NOT NULL,
     notification_id character varying(36) NOT NULL,
     user_id character varying(128) NOT NULL,
-    institution_id character varying(20),
+    institution_id character varying(20) NOT NULL,
     ws_status character varying(20) DEFAULT 'pending'::character varying,
     fcm_status character varying(20) DEFAULT 'pending'::character varying,
     board_status character varying(20) DEFAULT 'pending'::character varying,
@@ -2643,7 +3238,7 @@ ALTER TABLE ONLY public.notification_deliveries FORCE ROW LEVEL SECURITY;
 
 CREATE TABLE public.notification_metrics (
     notification_id character varying(36) NOT NULL,
-    institution_id character varying(20),
+    institution_id character varying(20) NOT NULL,
     sent_count integer DEFAULT 0,
     ws_delivered integer DEFAULT 0,
     fcm_sent integer DEFAULT 0,
@@ -2707,42 +3302,6 @@ CREATE TABLE public.notifications (
 );
 
 ALTER TABLE ONLY public.notifications FORCE ROW LEVEL SECURITY;
-
-
---
--- Name: org_assignments; Type: TABLE; Schema: public; Owner: -
---
-
-CREATE TABLE public.org_assignments (
-    id character varying(40) NOT NULL,
-    institution_id character varying(20) NOT NULL,
-    user_id character varying(40) NOT NULL,
-    org_unit_id character varying(40) NOT NULL,
-    bundle_id character varying(40) NOT NULL,
-    inherit boolean DEFAULT true NOT NULL,
-    created_at timestamp with time zone DEFAULT now() NOT NULL
-);
-
-ALTER TABLE ONLY public.org_assignments FORCE ROW LEVEL SECURITY;
-
-
---
--- Name: org_units; Type: TABLE; Schema: public; Owner: -
---
-
-CREATE TABLE public.org_units (
-    id character varying(40) NOT NULL,
-    institution_id character varying(20) NOT NULL,
-    parent_id character varying(40),
-    code character varying(60) NOT NULL,
-    name character varying(160) NOT NULL,
-    kind character varying(30) DEFAULT 'unit'::character varying NOT NULL,
-    created_at timestamp with time zone DEFAULT now() NOT NULL,
-    resource_type character varying(30),
-    resource_id character varying(60)
-);
-
-ALTER TABLE ONLY public.org_units FORCE ROW LEVEL SECURITY;
 
 
 --
@@ -2816,9 +3375,12 @@ CREATE TABLE public.periods (
     slot_definition_id integer,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    institution_id character varying(20) NOT NULL,
     CONSTRAINT ck_periods_kind CHECK (((kind)::text = ANY ((ARRAY['class'::character varying, 'break'::character varying, 'lab'::character varying])::text[]))),
     CONSTRAINT ck_periods_time_order CHECK ((start_time < end_time))
 );
+
+ALTER TABLE ONLY public.periods FORCE ROW LEVEL SECURITY;
 
 
 --
@@ -2897,7 +3459,7 @@ CREATE TABLE public.programs (
     code character varying(20),
     duration_years integer NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
-    institution_id character varying(20)
+    institution_id character varying(20) NOT NULL
 );
 
 ALTER TABLE ONLY public.programs FORCE ROW LEVEL SECURITY;
@@ -2933,7 +3495,7 @@ ALTER TABLE ONLY public.regulations FORCE ROW LEVEL SECURITY;
 
 CREATE TABLE public.report_column_defs (
     id character varying(40) NOT NULL,
-    institution_id character varying(20),
+    institution_id character varying(20) NOT NULL,
     report_code character varying(80) NOT NULL,
     column_key character varying(60) NOT NULL,
     label character varying(150) NOT NULL,
@@ -2957,7 +3519,7 @@ ALTER TABLE ONLY public.report_column_defs FORCE ROW LEVEL SECURITY;
 
 CREATE TABLE public.report_definitions (
     id character varying(40) NOT NULL,
-    institution_id character varying(20),
+    institution_id character varying(20) NOT NULL,
     code character varying(80) NOT NULL,
     name character varying(150) NOT NULL,
     description text,
@@ -2982,7 +3544,7 @@ ALTER TABLE ONLY public.report_definitions FORCE ROW LEVEL SECURITY;
 
 CREATE TABLE public.report_saved_views (
     id character varying(40) NOT NULL,
-    institution_id character varying(20),
+    institution_id character varying(20) NOT NULL,
     report_code character varying(80) NOT NULL,
     user_id character varying(128),
     scope_type character varying(20) DEFAULT 'institution'::character varying NOT NULL,
@@ -3002,7 +3564,7 @@ ALTER TABLE ONLY public.report_saved_views FORCE ROW LEVEL SECURITY;
 
 CREATE TABLE public.report_templates (
     id character varying(40) NOT NULL,
-    institution_id character varying(20),
+    institution_id character varying(20) NOT NULL,
     report_code character varying(80) NOT NULL,
     renderer character varying(30) DEFAULT 'json'::character varying NOT NULL,
     template_ref character varying(255),
@@ -3098,8 +3660,11 @@ CREATE TABLE public.room_spaces (
     space_name character varying(20) NOT NULL,
     capacity integer DEFAULT 40 NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
-    updated_at timestamp with time zone DEFAULT now() NOT NULL
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    institution_id character varying(20) NOT NULL
 );
+
+ALTER TABLE ONLY public.room_spaces FORCE ROW LEVEL SECURITY;
 
 
 --
@@ -3108,7 +3673,7 @@ CREATE TABLE public.room_spaces (
 
 CREATE TABLE public.rooms (
     id character varying(50) NOT NULL,
-    institution_id character varying(20),
+    institution_id character varying(20) NOT NULL,
     room_number character varying(20) NOT NULL,
     building character varying(100),
     floor character varying(20),
@@ -3130,12 +3695,50 @@ ALTER TABLE ONLY public.rooms FORCE ROW LEVEL SECURITY;
 
 
 --
+-- Name: scope_assignments; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.scope_assignments (
+    id character varying(40) NOT NULL,
+    institution_id character varying(20) NOT NULL,
+    user_id character varying(40) NOT NULL,
+    scope_node_id character varying(40) NOT NULL,
+    bundle_id character varying(40) NOT NULL,
+    inherit boolean DEFAULT true NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL
+);
+
+ALTER TABLE ONLY public.scope_assignments FORCE ROW LEVEL SECURITY;
+
+
+--
+-- Name: scope_nodes; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.scope_nodes (
+    id character varying(40) NOT NULL,
+    institution_id character varying(20) NOT NULL,
+    parent_id character varying(40),
+    code character varying(60) NOT NULL,
+    name character varying(160) NOT NULL,
+    kind character varying(30) DEFAULT 'unit'::character varying NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    campus_id character varying(50),
+    department_id character varying(50),
+    program_id character varying(50),
+    section_id character varying(50)
+);
+
+ALTER TABLE ONLY public.scope_nodes FORCE ROW LEVEL SECURITY;
+
+
+--
 -- Name: security_events; Type: TABLE; Schema: public; Owner: -
 --
 
 CREATE TABLE public.security_events (
     id bigint NOT NULL,
-    institution_id character varying(20),
+    institution_id character varying(20) NOT NULL,
     event_type character varying(50) NOT NULL,
     severity character varying(20) NOT NULL,
     user_id character varying(128),
@@ -3178,8 +3781,11 @@ CREATE TABLE public.session_attendees (
     student_id character varying(128) NOT NULL,
     student_name character varying(255),
     status character varying(20) DEFAULT 'PRESENT'::character varying NOT NULL,
-    recorded_at timestamp without time zone DEFAULT now() NOT NULL
+    recorded_at timestamp without time zone DEFAULT now() NOT NULL,
+    institution_id character varying(20) NOT NULL
 );
+
+ALTER TABLE ONLY public.session_attendees FORCE ROW LEVEL SECURITY;
 
 
 --
@@ -3231,7 +3837,7 @@ ALTER SEQUENCE public.slot_definitions_id_seq OWNED BY public.slot_definitions.i
 
 CREATE TABLE public.sms_messages (
     id character varying(40) NOT NULL,
-    institution_id character varying(20),
+    institution_id character varying(20) NOT NULL,
     phone character varying(20) NOT NULL,
     body text NOT NULL,
     event character varying(60),
@@ -3277,10 +3883,293 @@ CREATE TABLE public.stored_notifications (
     dismissed boolean DEFAULT false NOT NULL,
     dismissed_at timestamp without time zone,
     created_at timestamp without time zone DEFAULT now() NOT NULL,
-    institution_id character varying(20)
+    institution_id character varying(20) NOT NULL
 );
 
 ALTER TABLE ONLY public.stored_notifications FORCE ROW LEVEL SECURITY;
+
+
+--
+-- Name: student_additional_info; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.student_additional_info (
+    id character varying(40) NOT NULL,
+    institution_id character varying(20) NOT NULL,
+    admission_id character varying(40) NOT NULL,
+    student_id character varying(128),
+    nationality character varying(60),
+    mother_tongue character varying(60),
+    religion character varying(60),
+    caste_category character varying(60),
+    caste character varying(60),
+    aadhaar_card_no character varying(20),
+    pan_ration_card_no character varying(20),
+    father_aadhaar_no character varying(20),
+    mother_aadhaar_no character varying(20),
+    mother_bank_acc_no character varying(30),
+    bank_name character varying(120),
+    apaar_id character varying(30),
+    ifsc_code character varying(20),
+    bank_branch character varying(120),
+    primary_admn_no character varying(40),
+    previous_school_class character varying(60),
+    place_of_birth character varying(120),
+    district character varying(80),
+    taluka character varying(80),
+    country character varying(80),
+    house character varying(80),
+    second_language character varying(60),
+    third_language character varying(60),
+    identification_mark_1 character varying(200),
+    identification_mark_2 character varying(200),
+    child_id character varying(40),
+    pen_no character varying(40),
+    ncc_no character varying(40),
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    deleted_at timestamp with time zone
+);
+
+ALTER TABLE ONLY public.student_additional_info FORCE ROW LEVEL SECURITY;
+
+
+--
+-- Name: student_addresses; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.student_addresses (
+    id character varying(40) NOT NULL,
+    institution_id character varying(20) NOT NULL,
+    admission_id character varying(40) NOT NULL,
+    student_id character varying(128),
+    kind character varying(20) NOT NULL,
+    house_no character varying(50),
+    street character varying(200),
+    city character varying(80),
+    state_name character varying(80),
+    country character varying(80),
+    pincode character varying(12),
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    deleted_at timestamp with time zone
+);
+
+ALTER TABLE ONLY public.student_addresses FORCE ROW LEVEL SECURITY;
+
+
+--
+-- Name: student_documents; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.student_documents (
+    id character varying(40) NOT NULL,
+    institution_id character varying(20) NOT NULL,
+    admission_id character varying(40) NOT NULL,
+    student_id character varying(128),
+    received_on date,
+    document_title character varying(80),
+    doc_type character varying(80),
+    received_by character varying(128),
+    doc_location character varying(120),
+    collected_by character varying(128),
+    remarks text,
+    attachment_key character varying(500),
+    attachment_name character varying(255),
+    size_bytes integer,
+    returned_on date,
+    returned_by character varying(128),
+    signature_thumb_taken boolean DEFAULT false NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    deleted_at timestamp with time zone
+);
+
+ALTER TABLE ONLY public.student_documents FORCE ROW LEVEL SECURITY;
+
+
+--
+-- Name: student_family_photos; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.student_family_photos (
+    id character varying(40) NOT NULL,
+    institution_id character varying(20) NOT NULL,
+    admission_id character varying(40) NOT NULL,
+    student_id character varying(128),
+    attachment_key character varying(500),
+    attachment_name character varying(255),
+    content_type character varying(100),
+    size_bytes integer,
+    sha256 character varying(64),
+    caption text,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    deleted_at timestamp with time zone
+);
+
+ALTER TABLE ONLY public.student_family_photos FORCE ROW LEVEL SECURITY;
+
+
+--
+-- Name: student_guardians; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.student_guardians (
+    id character varying(40) NOT NULL,
+    institution_id character varying(20) NOT NULL,
+    admission_id character varying(40) NOT NULL,
+    student_id character varying(128),
+    relation character varying(30),
+    name character varying(150) NOT NULL,
+    occupation character varying(80),
+    qualification character varying(120),
+    annual_income numeric(14,2),
+    mobile_phone character varying(20),
+    land_phone character varying(20),
+    email character varying(255),
+    pancard_no character varying(20),
+    is_primary boolean DEFAULT false NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    deleted_at timestamp with time zone
+);
+
+ALTER TABLE ONLY public.student_guardians FORCE ROW LEVEL SECURITY;
+
+
+--
+-- Name: student_illness_records; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.student_illness_records (
+    id character varying(40) NOT NULL,
+    institution_id character varying(20) NOT NULL,
+    admission_id character varying(40) NOT NULL,
+    student_id character varying(128),
+    recorded_on date,
+    recorded_at time without time zone,
+    reported_by character varying(120),
+    illness_details text,
+    treatment_details text,
+    further_details text,
+    attachments json,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    deleted_at timestamp with time zone
+);
+
+ALTER TABLE ONLY public.student_illness_records FORCE ROW LEVEL SECURITY;
+
+
+--
+-- Name: student_medical_notes; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.student_medical_notes (
+    id character varying(40) NOT NULL,
+    institution_id character varying(20) NOT NULL,
+    admission_id character varying(40) NOT NULL,
+    student_id character varying(128),
+    notes text,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    deleted_at timestamp with time zone
+);
+
+ALTER TABLE ONLY public.student_medical_notes FORCE ROW LEVEL SECURITY;
+
+
+--
+-- Name: student_medical_observations; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.student_medical_observations (
+    id character varying(40) NOT NULL,
+    institution_id character varying(20) NOT NULL,
+    admission_id character varying(40) NOT NULL,
+    student_id character varying(128),
+    observed_on date,
+    obs_type character varying(80),
+    result character varying(200),
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    deleted_at timestamp with time zone
+);
+
+ALTER TABLE ONLY public.student_medical_observations FORCE ROW LEVEL SECURITY;
+
+
+--
+-- Name: student_notes; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.student_notes (
+    id character varying(40) NOT NULL,
+    institution_id character varying(20) NOT NULL,
+    admission_id character varying(40) NOT NULL,
+    student_id character varying(128),
+    note_text text NOT NULL,
+    recorded_by character varying(128),
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    deleted_at timestamp with time zone
+);
+
+ALTER TABLE ONLY public.student_notes FORCE ROW LEVEL SECURITY;
+
+
+--
+-- Name: student_office_flags; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.student_office_flags (
+    id character varying(40) NOT NULL,
+    institution_id character varying(20) NOT NULL,
+    admission_id character varying(40) NOT NULL,
+    student_id character varying(128),
+    particular character varying(200),
+    kind character varying(20) DEFAULT 'approval'::character varying NOT NULL,
+    approved boolean DEFAULT false NOT NULL,
+    approval_date date,
+    issued_date date,
+    collected boolean DEFAULT false NOT NULL,
+    collected_date date,
+    remarks text,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    deleted_at timestamp with time zone
+);
+
+ALTER TABLE ONLY public.student_office_flags FORCE ROW LEVEL SECURITY;
+
+
+--
+-- Name: student_office_use; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.student_office_use (
+    id character varying(40) NOT NULL,
+    institution_id character varying(20) NOT NULL,
+    admission_id character varying(40) NOT NULL,
+    student_id character varying(128),
+    admission_status character varying(40),
+    hostel_allotted boolean DEFAULT false NOT NULL,
+    transport_allotted boolean DEFAULT false NOT NULL,
+    bus_route character varying(120),
+    stage character varying(80),
+    special_care text,
+    declaration text,
+    special_observations text,
+    special_instructions text,
+    fee_adjustments text,
+    remarks json,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    deleted_at timestamp with time zone
+);
+
+ALTER TABLE ONLY public.student_office_use FORCE ROW LEVEL SECURITY;
 
 
 --
@@ -3309,14 +4198,14 @@ ALTER SEQUENCE public.student_profiles_id_seq OWNED BY public.student_profiles.i
 
 CREATE TABLE public.student_promotions (
     id character varying(40) NOT NULL,
-    institution_id character varying(20),
+    institution_id character varying(20) NOT NULL,
     student_id character varying(128) NOT NULL,
     from_section_id character varying(50),
     to_section_id character varying(50),
     from_programme_id character varying(20),
     to_programme_id character varying(20),
-    from_academic_year character varying(9),
-    to_academic_year character varying(9),
+    from_academic_year character varying(7),
+    to_academic_year character varying(7),
     new_roll_number character varying(30),
     status character varying(20) DEFAULT 'proposed'::character varying NOT NULL,
     workflow_code character varying(80) DEFAULT 'student.promotion'::character varying NOT NULL,
@@ -3334,6 +4223,27 @@ ALTER TABLE ONLY public.student_promotions FORCE ROW LEVEL SECURITY;
 
 
 --
+-- Name: student_siblings; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.student_siblings (
+    id character varying(40) NOT NULL,
+    institution_id character varying(20) NOT NULL,
+    admission_id character varying(40) NOT NULL,
+    student_id character varying(128),
+    name character varying(150) NOT NULL,
+    relation character varying(60),
+    course_studying character varying(120),
+    institution character varying(200),
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    deleted_at timestamp with time zone
+);
+
+ALTER TABLE ONLY public.student_siblings FORCE ROW LEVEL SECURITY;
+
+
+--
 -- Name: student_topic_bookmarks; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -3344,8 +4254,11 @@ CREATE TABLE public.student_topic_bookmarks (
     status character varying(20) DEFAULT 'not_started'::character varying NOT NULL,
     note text,
     created_at timestamp without time zone NOT NULL,
-    updated_at timestamp without time zone NOT NULL
+    updated_at timestamp without time zone NOT NULL,
+    institution_id character varying(20) NOT NULL
 );
+
+ALTER TABLE ONLY public.student_topic_bookmarks FORCE ROW LEVEL SECURITY;
 
 
 --
@@ -3354,7 +4267,7 @@ CREATE TABLE public.student_topic_bookmarks (
 
 CREATE TABLE public.student_transfers (
     id character varying(40) NOT NULL,
-    institution_id character varying(20),
+    institution_id character varying(20) NOT NULL,
     student_id character varying(128) NOT NULL,
     kind character varying(30) DEFAULT 'section'::character varying NOT NULL,
     from_section_id character varying(50),
@@ -3383,7 +4296,7 @@ ALTER TABLE ONLY public.student_transfers FORCE ROW LEVEL SECURITY;
 
 CREATE TABLE public.student_withdrawals (
     id character varying(40) NOT NULL,
-    institution_id character varying(20),
+    institution_id character varying(20) NOT NULL,
     student_id character varying(128) NOT NULL,
     category character varying(40) DEFAULT 'other'::character varying NOT NULL,
     reason text,
@@ -3427,7 +4340,7 @@ CREATE TABLE public.subject_syllabi (
     prerequisites text,
     created_at timestamp without time zone NOT NULL,
     updated_at timestamp without time zone NOT NULL,
-    institution_id character varying(20)
+    institution_id character varying(20) NOT NULL
 );
 
 ALTER TABLE ONLY public.subject_syllabi FORCE ROW LEVEL SECURITY;
@@ -3449,7 +4362,7 @@ CREATE TABLE public.subject_textbooks (
     edition character varying(50),
     url character varying(1000),
     created_at timestamp without time zone NOT NULL,
-    institution_id character varying(20)
+    institution_id character varying(20) NOT NULL
 );
 
 ALTER TABLE ONLY public.subject_textbooks FORCE ROW LEVEL SECURITY;
@@ -3465,8 +4378,11 @@ CREATE TABLE public.syllabus_topics (
     "position" integer NOT NULL,
     title text NOT NULL,
     hours integer,
-    created_at timestamp without time zone NOT NULL
+    created_at timestamp without time zone NOT NULL,
+    institution_id character varying(20) NOT NULL
 );
+
+ALTER TABLE ONLY public.syllabus_topics FORCE ROW LEVEL SECURITY;
 
 
 --
@@ -3482,7 +4398,7 @@ CREATE TABLE public.syllabus_units (
     topics json NOT NULL,
     hours integer,
     created_at timestamp without time zone NOT NULL,
-    institution_id character varying(20)
+    institution_id character varying(20) NOT NULL
 );
 
 ALTER TABLE ONLY public.syllabus_units FORCE ROW LEVEL SECURITY;
@@ -3534,7 +4450,7 @@ ALTER TABLE ONLY public.tenant_audit_events FORCE ROW LEVEL SECURITY;
 
 CREATE TABLE public.tenant_setup_drafts (
     id character varying(40) NOT NULL,
-    institution_id character varying(20),
+    institution_id character varying(20) NOT NULL,
     mode character varying(20) DEFAULT 'new'::character varying NOT NULL,
     status character varying(20) DEFAULT 'draft'::character varying NOT NULL,
     version integer DEFAULT 1 NOT NULL,
@@ -3584,7 +4500,7 @@ CREATE TABLE public.timetable_overrides (
     faculty_id character varying(128) NOT NULL,
     room_id character varying(50),
     created_at timestamp without time zone NOT NULL,
-    institution_id character varying(20)
+    institution_id character varying(20) NOT NULL
 );
 
 ALTER TABLE ONLY public.timetable_overrides FORCE ROW LEVEL SECURITY;
@@ -3629,7 +4545,7 @@ CREATE TABLE public.timetable_slots (
     space_id character varying(50),
     slot_definition_id integer,
     lab_group_id character varying(36),
-    institution_id character varying(20),
+    institution_id character varying(20) NOT NULL,
     CONSTRAINT ck_slot_day_of_week CHECK (((day_of_week >= 1) AND (day_of_week <= 7))),
     CONSTRAINT ck_slot_time_range CHECK ((start_time < end_time))
 );
@@ -3688,7 +4604,7 @@ CREATE TABLE public.topic_completions (
     created_at timestamp without time zone NOT NULL,
     updated_at timestamp without time zone NOT NULL,
     topic_id character varying(36),
-    institution_id character varying(20)
+    institution_id character varying(20) NOT NULL
 );
 
 ALTER TABLE ONLY public.topic_completions FORCE ROW LEVEL SECURITY;
@@ -3725,6 +4641,23 @@ CREATE SEQUENCE public.used_nonces_id_seq
 --
 
 ALTER SEQUENCE public.used_nonces_id_seq OWNED BY public.used_nonces.id;
+
+
+--
+-- Name: user_campuses; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.user_campuses (
+    id character varying(32) NOT NULL,
+    user_id character varying(128) NOT NULL,
+    campus_id character varying(50) NOT NULL,
+    institution_id character varying(20) NOT NULL,
+    is_default boolean DEFAULT false NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    created_by character varying(128)
+);
+
+ALTER TABLE ONLY public.user_campuses FORCE ROW LEVEL SECURITY;
 
 
 --
@@ -3769,7 +4702,7 @@ ALTER TABLE ONLY public.user_roles FORCE ROW LEVEL SECURITY;
 
 CREATE TABLE public.webhook_deliveries (
     id character varying(40) NOT NULL,
-    institution_id character varying(20),
+    institution_id character varying(20) NOT NULL,
     endpoint_id character varying(40) NOT NULL,
     event_type character varying(80) NOT NULL,
     payload jsonb DEFAULT '{}'::jsonb NOT NULL,
@@ -3791,7 +4724,7 @@ ALTER TABLE ONLY public.webhook_deliveries FORCE ROW LEVEL SECURITY;
 
 CREATE TABLE public.webhook_endpoints (
     id character varying(40) NOT NULL,
-    institution_id character varying(20),
+    institution_id character varying(20) NOT NULL,
     name character varying(120) NOT NULL,
     url character varying(500) NOT NULL,
     secret character varying(128) NOT NULL,
@@ -3811,7 +4744,7 @@ ALTER TABLE ONLY public.webhook_endpoints FORCE ROW LEVEL SECURITY;
 
 CREATE TABLE public.whatsapp_group_mappings (
     id integer NOT NULL,
-    institution_id character varying(20),
+    institution_id character varying(20) NOT NULL,
     course_code character varying(20) NOT NULL,
     section_id character varying(50) NOT NULL,
     group_jid character varying(128) NOT NULL,
@@ -3868,7 +4801,7 @@ CREATE TABLE public.workflow_definitions (
 
 CREATE TABLE public.workflow_instances (
     id character varying(40) NOT NULL,
-    institution_id character varying(20),
+    institution_id character varying(20) NOT NULL,
     workflow_code character varying(80) NOT NULL,
     entity_type character varying(60) NOT NULL,
     entity_id character varying(80) NOT NULL,
@@ -3911,6 +4844,13 @@ CREATE TABLE public.workflow_transitions (
 
 
 --
+-- Name: admission_batches id; Type: DEFAULT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.admission_batches ALTER COLUMN id SET DEFAULT nextval('public.admission_batches_id_seq'::regclass);
+
+
+--
 -- Name: attendance_audit id; Type: DEFAULT; Schema: public; Owner: -
 --
 
@@ -3943,6 +4883,13 @@ ALTER TABLE ONLY public.attendance_summary ALTER COLUMN id SET DEFAULT nextval('
 --
 
 ALTER TABLE ONLY public.audit_logs ALTER COLUMN id SET DEFAULT nextval('public.audit_logs_id_seq'::regclass);
+
+
+--
+-- Name: authority_documents id; Type: DEFAULT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.authority_documents ALTER COLUMN id SET DEFAULT nextval('public.authority_documents_id_seq'::regclass);
 
 
 --
@@ -4016,10 +4963,31 @@ ALTER TABLE ONLY public.bus_trips ALTER COLUMN id SET DEFAULT nextval('public.bu
 
 
 --
+-- Name: calendar_actions id; Type: DEFAULT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.calendar_actions ALTER COLUMN id SET DEFAULT nextval('public.calendar_actions_id_seq'::regclass);
+
+
+--
+-- Name: calendar_day_tasks id; Type: DEFAULT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.calendar_day_tasks ALTER COLUMN id SET DEFAULT nextval('public.calendar_day_tasks_id_seq'::regclass);
+
+
+--
 -- Name: calendar_days id; Type: DEFAULT; Schema: public; Owner: -
 --
 
 ALTER TABLE ONLY public.calendar_days ALTER COLUMN id SET DEFAULT nextval('public.calendar_days_id_seq'::regclass);
+
+
+--
+-- Name: calendar_declarations id; Type: DEFAULT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.calendar_declarations ALTER COLUMN id SET DEFAULT nextval('public.calendar_declarations_id_seq'::regclass);
 
 
 --
@@ -4041,6 +5009,20 @@ ALTER TABLE ONLY public.devices ALTER COLUMN id SET DEFAULT nextval('public.devi
 --
 
 ALTER TABLE ONLY public.enrollments ALTER COLUMN id SET DEFAULT nextval('public.enrollments_id_seq'::regclass);
+
+
+--
+-- Name: exam_series id; Type: DEFAULT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.exam_series ALTER COLUMN id SET DEFAULT nextval('public.exam_series_id_seq'::regclass);
+
+
+--
+-- Name: exam_sessions id; Type: DEFAULT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.exam_sessions ALTER COLUMN id SET DEFAULT nextval('public.exam_sessions_id_seq'::regclass);
 
 
 --
@@ -4275,6 +5257,14 @@ ALTER TABLE ONLY public.feature_flags
 
 
 --
+-- Name: idempotency_keys idempotency_keys_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.idempotency_keys
+    ADD CONSTRAINT idempotency_keys_pkey PRIMARY KEY (institution_id, key, endpoint);
+
+
+--
 -- Name: institution_domains institution_domains_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -4387,18 +5377,18 @@ ALTER TABLE ONLY public.notifications
 
 
 --
--- Name: org_assignments org_assignments_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+-- Name: scope_assignments org_assignments_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.org_assignments
+ALTER TABLE ONLY public.scope_assignments
     ADD CONSTRAINT org_assignments_pkey PRIMARY KEY (id);
 
 
 --
--- Name: org_units org_units_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+-- Name: scope_nodes org_units_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.org_units
+ALTER TABLE ONLY public.scope_nodes
     ADD CONSTRAINT org_units_pkey PRIMARY KEY (id);
 
 
@@ -4424,6 +5414,22 @@ ALTER TABLE ONLY public.period_grids
 
 ALTER TABLE ONLY public.periods
     ADD CONSTRAINT periods_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: admission_batches pk_admission_batches; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.admission_batches
+    ADD CONSTRAINT pk_admission_batches PRIMARY KEY (id);
+
+
+--
+-- Name: admission_contacts pk_admission_contacts; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.admission_contacts
+    ADD CONSTRAINT pk_admission_contacts PRIMARY KEY (id);
 
 
 --
@@ -4456,6 +5462,14 @@ ALTER TABLE ONLY public.api_keys
 
 ALTER TABLE ONLY public.attendance_decisions
     ADD CONSTRAINT pk_attendance_decisions PRIMARY KEY (id);
+
+
+--
+-- Name: authority_documents pk_authority_documents; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.authority_documents
+    ADD CONSTRAINT pk_authority_documents PRIMARY KEY (id);
 
 
 --
@@ -4539,11 +5553,51 @@ ALTER TABLE ONLY public.bus_trips
 
 
 --
+-- Name: calendar_actions pk_calendar_actions; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.calendar_actions
+    ADD CONSTRAINT pk_calendar_actions PRIMARY KEY (id);
+
+
+--
+-- Name: calendar_day_tasks pk_calendar_day_tasks; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.calendar_day_tasks
+    ADD CONSTRAINT pk_calendar_day_tasks PRIMARY KEY (id);
+
+
+--
 -- Name: calendar_days pk_calendar_days; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
 ALTER TABLE ONLY public.calendar_days
     ADD CONSTRAINT pk_calendar_days PRIMARY KEY (id);
+
+
+--
+-- Name: calendar_declarations pk_calendar_declarations; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.calendar_declarations
+    ADD CONSTRAINT pk_calendar_declarations PRIMARY KEY (id);
+
+
+--
+-- Name: calendar_sources pk_calendar_sources; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.calendar_sources
+    ADD CONSTRAINT pk_calendar_sources PRIMARY KEY (id);
+
+
+--
+-- Name: campuses pk_campuses; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.campuses
+    ADD CONSTRAINT pk_campuses PRIMARY KEY (id);
 
 
 --
@@ -4659,6 +5713,22 @@ ALTER TABLE ONLY public.exam_seating
 
 
 --
+-- Name: exam_series pk_exam_series; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.exam_series
+    ADD CONSTRAINT pk_exam_series PRIMARY KEY (id);
+
+
+--
+-- Name: exam_sessions pk_exam_sessions; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.exam_sessions
+    ADD CONSTRAINT pk_exam_sessions PRIMARY KEY (id);
+
+
+--
 -- Name: exam_subjects pk_exam_subjects; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -4760,6 +5830,14 @@ ALTER TABLE ONLY public.fee_firms
 
 ALTER TABLE ONLY public.fee_heads
     ADD CONSTRAINT pk_fee_heads PRIMARY KEY (id);
+
+
+--
+-- Name: fee_instalments pk_fee_instalments; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.fee_instalments
+    ADD CONSTRAINT pk_fee_instalments PRIMARY KEY (id);
 
 
 --
@@ -4995,11 +6073,107 @@ ALTER TABLE ONLY public.sms_messages
 
 
 --
+-- Name: student_additional_info pk_student_additional_info; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.student_additional_info
+    ADD CONSTRAINT pk_student_additional_info PRIMARY KEY (id);
+
+
+--
+-- Name: student_addresses pk_student_addresses; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.student_addresses
+    ADD CONSTRAINT pk_student_addresses PRIMARY KEY (id);
+
+
+--
+-- Name: student_documents pk_student_documents; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.student_documents
+    ADD CONSTRAINT pk_student_documents PRIMARY KEY (id);
+
+
+--
+-- Name: student_family_photos pk_student_family_photos; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.student_family_photos
+    ADD CONSTRAINT pk_student_family_photos PRIMARY KEY (id);
+
+
+--
+-- Name: student_guardians pk_student_guardians; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.student_guardians
+    ADD CONSTRAINT pk_student_guardians PRIMARY KEY (id);
+
+
+--
+-- Name: student_illness_records pk_student_illness_records; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.student_illness_records
+    ADD CONSTRAINT pk_student_illness_records PRIMARY KEY (id);
+
+
+--
+-- Name: student_medical_notes pk_student_medical_notes; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.student_medical_notes
+    ADD CONSTRAINT pk_student_medical_notes PRIMARY KEY (id);
+
+
+--
+-- Name: student_medical_observations pk_student_medical_observations; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.student_medical_observations
+    ADD CONSTRAINT pk_student_medical_observations PRIMARY KEY (id);
+
+
+--
+-- Name: student_notes pk_student_notes; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.student_notes
+    ADD CONSTRAINT pk_student_notes PRIMARY KEY (id);
+
+
+--
+-- Name: student_office_flags pk_student_office_flags; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.student_office_flags
+    ADD CONSTRAINT pk_student_office_flags PRIMARY KEY (id);
+
+
+--
+-- Name: student_office_use pk_student_office_use; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.student_office_use
+    ADD CONSTRAINT pk_student_office_use PRIMARY KEY (id);
+
+
+--
 -- Name: student_promotions pk_student_promotions; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
 ALTER TABLE ONLY public.student_promotions
     ADD CONSTRAINT pk_student_promotions PRIMARY KEY (id);
+
+
+--
+-- Name: student_siblings pk_student_siblings; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.student_siblings
+    ADD CONSTRAINT pk_student_siblings PRIMARY KEY (id);
 
 
 --
@@ -5096,6 +6270,14 @@ ALTER TABLE ONLY public.timetable_overrides
 
 ALTER TABLE ONLY public.topic_completions
     ADD CONSTRAINT pk_topic_completions PRIMARY KEY (id);
+
+
+--
+-- Name: user_campuses pk_user_campuses; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.user_campuses
+    ADD CONSTRAINT pk_user_campuses PRIMARY KEY (id);
 
 
 --
@@ -5243,22 +6425,6 @@ ALTER TABLE ONLY public.student_profiles
 
 
 --
--- Name: student_profiles student_profiles_roll_number_key; Type: CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.student_profiles
-    ADD CONSTRAINT student_profiles_roll_number_key UNIQUE (roll_number);
-
-
---
--- Name: student_profiles student_profiles_user_id_key; Type: CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.student_profiles
-    ADD CONSTRAINT student_profiles_user_id_key UNIQUE (user_id);
-
-
---
 -- Name: time_patterns time_patterns_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -5299,6 +6465,30 @@ ALTER TABLE ONLY public.academic_terms
 
 
 --
+-- Name: admission_batches uq_admission_batches_code_program; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.admission_batches
+    ADD CONSTRAINT uq_admission_batches_code_program UNIQUE (institution_id, code, program_id);
+
+
+--
+-- Name: authority_documents uq_authority_documents_source_hash; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.authority_documents
+    ADD CONSTRAINT uq_authority_documents_source_hash UNIQUE (institution_id, file_hash);
+
+
+--
+-- Name: authority_documents uq_authority_documents_title_version; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.authority_documents
+    ADD CONSTRAINT uq_authority_documents_title_version UNIQUE (institution_id, document_type, title, version_no);
+
+
+--
 -- Name: board_profiles uq_board_profiles_user_id; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -5312,6 +6502,22 @@ ALTER TABLE ONLY public.board_profiles
 
 ALTER TABLE ONLY public.bus_boardings
     ADD CONSTRAINT uq_boardings_trip_card UNIQUE (trip_id, card_uid);
+
+
+--
+-- Name: campuses uq_campuses_tenant_code; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.campuses
+    ADD CONSTRAINT uq_campuses_tenant_code UNIQUE (institution_id, code);
+
+
+--
+-- Name: campuses uq_campuses_tenant_id; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.campuses
+    ADD CONSTRAINT uq_campuses_tenant_id UNIQUE (institution_id, id);
 
 
 --
@@ -5371,6 +6577,14 @@ ALTER TABLE ONLY public.exam_seating
 
 
 --
+-- Name: exam_series uq_exam_series_code_version; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.exam_series
+    ADD CONSTRAINT uq_exam_series_code_version UNIQUE (institution_id, code, version_no);
+
+
+--
 -- Name: exam_subjects uq_exam_subjects_cycle_subject; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -5384,6 +6598,22 @@ ALTER TABLE ONLY public.exam_subjects
 
 ALTER TABLE ONLY public.faculty_allocations
     ADD CONSTRAINT uq_faculty_allocations UNIQUE (faculty_id, course_code, section_id, academic_year, semester);
+
+
+--
+-- Name: fee_instalments uq_fee_instalments; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.fee_instalments
+    ADD CONSTRAINT uq_fee_instalments UNIQUE (agreement_id, head_id, sequence);
+
+
+--
+-- Name: fee_receipts uq_fee_receipts_institution_number; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.fee_receipts
+    ADD CONSTRAINT uq_fee_receipts_institution_number UNIQUE (institution_id, number);
 
 
 --
@@ -5515,6 +6745,14 @@ ALTER TABLE ONLY public.slot_definitions
 
 
 --
+-- Name: student_additional_info uq_student_additional_info_admission_id; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.student_additional_info
+    ADD CONSTRAINT uq_student_additional_info_admission_id UNIQUE (admission_id);
+
+
+--
 -- Name: attendance_records uq_student_session; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -5587,6 +6825,14 @@ ALTER TABLE ONLY public.topic_completions
 
 
 --
+-- Name: user_campuses uq_user_campuses_user_campus; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.user_campuses
+    ADD CONSTRAINT uq_user_campuses_user_campus UNIQUE (user_id, campus_id);
+
+
+--
 -- Name: workflow_transitions uq_workflow_transition_action; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -5653,6 +6899,55 @@ CREATE INDEX ix_academic_terms_institution_id ON public.academic_terms USING btr
 
 
 --
+-- Name: ix_admission_batches_institution_id; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX ix_admission_batches_institution_id ON public.admission_batches USING btree (institution_id);
+
+
+--
+-- Name: ix_admission_batches_program; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX ix_admission_batches_program ON public.admission_batches USING btree (institution_id, program_id);
+
+
+--
+-- Name: ix_admission_batches_tenant_year; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX ix_admission_batches_tenant_year ON public.admission_batches USING btree (institution_id, admission_year);
+
+
+--
+-- Name: ix_admission_contacts_admission; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX ix_admission_contacts_admission ON public.admission_contacts USING btree (admission_id);
+
+
+--
+-- Name: ix_admission_contacts_institution_id; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX ix_admission_contacts_institution_id ON public.admission_contacts USING btree (institution_id);
+
+
+--
+-- Name: ix_admissions_academic_year; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX ix_admissions_academic_year ON public.admissions USING btree (academic_year);
+
+
+--
+-- Name: ix_admissions_admission_date; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX ix_admissions_admission_date ON public.admissions USING btree (admission_date);
+
+
+--
 -- Name: ix_admissions_admission_no; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -5667,10 +6962,24 @@ CREATE INDEX ix_admissions_application_no ON public.admissions USING btree (appl
 
 
 --
+-- Name: ix_admissions_batch_id; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX ix_admissions_batch_id ON public.admissions USING btree (batch_id);
+
+
+--
 -- Name: ix_admissions_campus_id; Type: INDEX; Schema: public; Owner: -
 --
 
 CREATE INDEX ix_admissions_campus_id ON public.admissions USING btree (campus_id);
+
+
+--
+-- Name: ix_admissions_category; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX ix_admissions_category ON public.admissions USING btree (category);
 
 
 --
@@ -5863,6 +7172,20 @@ CREATE INDEX ix_api_keys_key_prefix ON public.api_keys USING btree (key_prefix);
 
 
 --
+-- Name: ix_attendance_audit_institution_id; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX ix_attendance_audit_institution_id ON public.attendance_audit USING btree (institution_id);
+
+
+--
+-- Name: ix_attendance_decisions_institution_id; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX ix_attendance_decisions_institution_id ON public.attendance_decisions USING btree (institution_id);
+
+
+--
 -- Name: ix_attendance_records_institution; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -5909,6 +7232,34 @@ CREATE INDEX ix_attendance_summary_institution_id ON public.attendance_summary U
 --
 
 CREATE INDEX ix_audit_logs_institution_id ON public.audit_logs USING btree (institution_id);
+
+
+--
+-- Name: ix_authority_documents_institution_id; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX ix_authority_documents_institution_id ON public.authority_documents USING btree (institution_id);
+
+
+--
+-- Name: ix_authority_documents_status; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX ix_authority_documents_status ON public.authority_documents USING btree (institution_id, status);
+
+
+--
+-- Name: ix_authority_documents_supersedes; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX ix_authority_documents_supersedes ON public.authority_documents USING btree (supersedes_id);
+
+
+--
+-- Name: ix_authority_documents_tenant_type; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX ix_authority_documents_tenant_type ON public.authority_documents USING btree (institution_id, document_type);
 
 
 --
@@ -6143,6 +7494,55 @@ CREATE INDEX ix_bus_trips_institution_id ON public.bus_trips USING btree (instit
 
 
 --
+-- Name: ix_calendar_actions_due; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX ix_calendar_actions_due ON public.calendar_actions USING btree (institution_id, trigger_date, trigger_time);
+
+
+--
+-- Name: ix_calendar_actions_institution_id; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX ix_calendar_actions_institution_id ON public.calendar_actions USING btree (institution_id);
+
+
+--
+-- Name: ix_calendar_actions_source; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX ix_calendar_actions_source ON public.calendar_actions USING btree (institution_id, source_code);
+
+
+--
+-- Name: ix_calendar_actions_type; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX ix_calendar_actions_type ON public.calendar_actions USING btree (institution_id, action_type);
+
+
+--
+-- Name: ix_calendar_day_tasks_date; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX ix_calendar_day_tasks_date ON public.calendar_day_tasks USING btree (institution_id, target_date);
+
+
+--
+-- Name: ix_calendar_day_tasks_institution_id; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX ix_calendar_day_tasks_institution_id ON public.calendar_day_tasks USING btree (institution_id);
+
+
+--
+-- Name: ix_calendar_day_tasks_type; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX ix_calendar_day_tasks_type ON public.calendar_day_tasks USING btree (institution_id, task_type);
+
+
+--
 -- Name: ix_calendar_days_institution_id; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -6154,6 +7554,62 @@ CREATE INDEX ix_calendar_days_institution_id ON public.calendar_days USING btree
 --
 
 CREATE INDEX ix_calendar_days_lookup ON public.calendar_days USING btree (institution_id, date);
+
+
+--
+-- Name: ix_calendar_days_range; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX ix_calendar_days_range ON public.calendar_days USING btree (institution_id, date, ends_on);
+
+
+--
+-- Name: ix_calendar_declarations_category; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX ix_calendar_declarations_category ON public.calendar_declarations USING btree (institution_id, category_code);
+
+
+--
+-- Name: ix_calendar_declarations_institution_id; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX ix_calendar_declarations_institution_id ON public.calendar_declarations USING btree (institution_id);
+
+
+--
+-- Name: ix_calendar_declarations_lookup; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX ix_calendar_declarations_lookup ON public.calendar_declarations USING btree (institution_id, starts_on, ends_on);
+
+
+--
+-- Name: ix_calendar_declarations_scope; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX ix_calendar_declarations_scope ON public.calendar_declarations USING btree (institution_id, scope_type, scope_id);
+
+
+--
+-- Name: ix_calendar_sources_institution_id; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX ix_calendar_sources_institution_id ON public.calendar_sources USING btree (institution_id);
+
+
+--
+-- Name: ix_campuses_institution_id; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX ix_campuses_institution_id ON public.campuses USING btree (institution_id);
+
+
+--
+-- Name: ix_campuses_tenant_active; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX ix_campuses_tenant_active ON public.campuses USING btree (institution_id, is_active);
 
 
 --
@@ -6521,6 +7977,13 @@ CREATE INDEX ix_domain_events_status ON public.domain_events USING btree (status
 
 
 --
+-- Name: ix_enrollment_import_queue_institution_id; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX ix_enrollment_import_queue_institution_id ON public.enrollment_import_queue USING btree (institution_id);
+
+
+--
 -- Name: ix_enrollment_import_queue_status; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -6745,6 +8208,69 @@ CREATE INDEX ix_exam_seating_room_id ON public.exam_seating USING btree (room_id
 
 
 --
+-- Name: ix_exam_series_institution_id; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX ix_exam_series_institution_id ON public.exam_series USING btree (institution_id);
+
+
+--
+-- Name: ix_exam_series_lookup; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX ix_exam_series_lookup ON public.exam_series USING btree (institution_id, starts_on, ends_on);
+
+
+--
+-- Name: ix_exam_series_status; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX ix_exam_series_status ON public.exam_series USING btree (institution_id, status);
+
+
+--
+-- Name: ix_exam_series_tenant_term; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX ix_exam_series_tenant_term ON public.exam_series USING btree (institution_id, term_id);
+
+
+--
+-- Name: ix_exam_sessions_date; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX ix_exam_sessions_date ON public.exam_sessions USING btree (institution_id, exam_date);
+
+
+--
+-- Name: ix_exam_sessions_declaration; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX ix_exam_sessions_declaration ON public.exam_sessions USING btree (declaration_id);
+
+
+--
+-- Name: ix_exam_sessions_institution_id; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX ix_exam_sessions_institution_id ON public.exam_sessions USING btree (institution_id);
+
+
+--
+-- Name: ix_exam_sessions_room_date; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX ix_exam_sessions_room_date ON public.exam_sessions USING btree (institution_id, room_id, exam_date);
+
+
+--
+-- Name: ix_exam_sessions_series; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX ix_exam_sessions_series ON public.exam_sessions USING btree (institution_id, exam_series_id);
+
+
+--
 -- Name: ix_exam_subjects_exam_cycle_id; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -6962,6 +8488,13 @@ CREATE INDEX ix_faculty_profiles_institution_id ON public.faculty_profiles USING
 
 
 --
+-- Name: ix_fee_adjustments_academic_year; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX ix_fee_adjustments_academic_year ON public.fee_adjustments USING btree (academic_year);
+
+
+--
 -- Name: ix_fee_adjustments_agreement_id; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -7095,10 +8628,45 @@ CREATE INDEX ix_fee_heads_institution_id ON public.fee_heads USING btree (instit
 
 
 --
+-- Name: ix_fee_instalments_agreement; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX ix_fee_instalments_agreement ON public.fee_instalments USING btree (agreement_id);
+
+
+--
+-- Name: ix_fee_instalments_due; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX ix_fee_instalments_due ON public.fee_instalments USING btree (due_date);
+
+
+--
+-- Name: ix_fee_instalments_institution_id; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX ix_fee_instalments_institution_id ON public.fee_instalments USING btree (institution_id);
+
+
+--
+-- Name: ix_fee_receipts_academic_year; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX ix_fee_receipts_academic_year ON public.fee_receipts USING btree (academic_year);
+
+
+--
 -- Name: ix_fee_receipts_agreement_id; Type: INDEX; Schema: public; Owner: -
 --
 
 CREATE INDEX ix_fee_receipts_agreement_id ON public.fee_receipts USING btree (agreement_id);
+
+
+--
+-- Name: ix_fee_receipts_campus_id; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX ix_fee_receipts_campus_id ON public.fee_receipts USING btree (campus_id);
 
 
 --
@@ -7358,6 +8926,13 @@ CREATE INDEX ix_institution_function_override_tenant ON public.institution_funct
 --
 
 CREATE INDEX ix_institution_function_overrides_institution_id ON public.institution_function_overrides USING btree (institution_id);
+
+
+--
+-- Name: ix_institution_modules_access_mode; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX ix_institution_modules_access_mode ON public.institution_modules USING btree (institution_id, access_mode);
 
 
 --
@@ -7623,35 +9198,28 @@ CREATE INDEX ix_notifications_institution_id ON public.notifications USING btree
 -- Name: ix_org_assignment_user; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE INDEX ix_org_assignment_user ON public.org_assignments USING btree (user_id);
+CREATE INDEX ix_org_assignment_user ON public.scope_assignments USING btree (user_id);
 
 
 --
 -- Name: ix_org_assignments_institution_id; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE INDEX ix_org_assignments_institution_id ON public.org_assignments USING btree (institution_id);
+CREATE INDEX ix_org_assignments_institution_id ON public.scope_assignments USING btree (institution_id);
 
 
 --
 -- Name: ix_org_unit_parent; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE INDEX ix_org_unit_parent ON public.org_units USING btree (parent_id);
-
-
---
--- Name: ix_org_unit_resource; Type: INDEX; Schema: public; Owner: -
---
-
-CREATE INDEX ix_org_unit_resource ON public.org_units USING btree (institution_id, resource_id);
+CREATE INDEX ix_org_unit_parent ON public.scope_nodes USING btree (parent_id);
 
 
 --
 -- Name: ix_org_units_institution_id; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE INDEX ix_org_units_institution_id ON public.org_units USING btree (institution_id);
+CREATE INDEX ix_org_units_institution_id ON public.scope_nodes USING btree (institution_id);
 
 
 --
@@ -7673,6 +9241,13 @@ CREATE INDEX ix_period_grids_scope ON public.period_grids USING btree (instituti
 --
 
 CREATE INDEX ix_periods_grid ON public.periods USING btree (grid_id, sort_order);
+
+
+--
+-- Name: ix_periods_institution_id; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX ix_periods_institution_id ON public.periods USING btree (institution_id);
 
 
 --
@@ -7858,10 +9433,52 @@ CREATE INDEX ix_role_capability_role ON public.role_capability_overrides USING b
 
 
 --
+-- Name: ix_room_spaces_institution_id; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX ix_room_spaces_institution_id ON public.room_spaces USING btree (institution_id);
+
+
+--
+-- Name: ix_rooms_campus_id; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX ix_rooms_campus_id ON public.rooms USING btree (campus_id);
+
+
+--
 -- Name: ix_rooms_institution_id; Type: INDEX; Schema: public; Owner: -
 --
 
 CREATE INDEX ix_rooms_institution_id ON public.rooms USING btree (institution_id);
+
+
+--
+-- Name: ix_scope_nodes_campus_id; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX ix_scope_nodes_campus_id ON public.scope_nodes USING btree (campus_id);
+
+
+--
+-- Name: ix_scope_nodes_department_id; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX ix_scope_nodes_department_id ON public.scope_nodes USING btree (department_id);
+
+
+--
+-- Name: ix_scope_nodes_program_id; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX ix_scope_nodes_program_id ON public.scope_nodes USING btree (program_id);
+
+
+--
+-- Name: ix_scope_nodes_section_id; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX ix_scope_nodes_section_id ON public.scope_nodes USING btree (section_id);
 
 
 --
@@ -7897,6 +9514,13 @@ CREATE INDEX ix_sections_term ON public.sections USING btree (term_id);
 --
 
 CREATE INDEX ix_security_events_institution_id ON public.security_events USING btree (institution_id);
+
+
+--
+-- Name: ix_session_attendees_institution_id; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX ix_session_attendees_institution_id ON public.session_attendees USING btree (institution_id);
 
 
 --
@@ -8012,6 +9636,188 @@ CREATE INDEX ix_stored_notifications_user_id ON public.stored_notifications USIN
 
 
 --
+-- Name: ix_student_additional_info_admission; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX ix_student_additional_info_admission ON public.student_additional_info USING btree (admission_id);
+
+
+--
+-- Name: ix_student_additional_info_institution_id; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX ix_student_additional_info_institution_id ON public.student_additional_info USING btree (institution_id);
+
+
+--
+-- Name: ix_student_addresses_admission; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX ix_student_addresses_admission ON public.student_addresses USING btree (admission_id);
+
+
+--
+-- Name: ix_student_addresses_admission_kind; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX ix_student_addresses_admission_kind ON public.student_addresses USING btree (admission_id, kind);
+
+
+--
+-- Name: ix_student_addresses_institution_id; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX ix_student_addresses_institution_id ON public.student_addresses USING btree (institution_id);
+
+
+--
+-- Name: ix_student_documents_admission_id; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX ix_student_documents_admission_id ON public.student_documents USING btree (admission_id);
+
+
+--
+-- Name: ix_student_documents_institution_id; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX ix_student_documents_institution_id ON public.student_documents USING btree (institution_id);
+
+
+--
+-- Name: ix_student_family_photos_admission_id; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX ix_student_family_photos_admission_id ON public.student_family_photos USING btree (admission_id);
+
+
+--
+-- Name: ix_student_family_photos_institution_id; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX ix_student_family_photos_institution_id ON public.student_family_photos USING btree (institution_id);
+
+
+--
+-- Name: ix_student_guardians_admission; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX ix_student_guardians_admission ON public.student_guardians USING btree (admission_id);
+
+
+--
+-- Name: ix_student_guardians_admission_active; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX ix_student_guardians_admission_active ON public.student_guardians USING btree (admission_id, deleted_at);
+
+
+--
+-- Name: ix_student_guardians_institution_id; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX ix_student_guardians_institution_id ON public.student_guardians USING btree (institution_id);
+
+
+--
+-- Name: ix_student_illness_records_admission; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX ix_student_illness_records_admission ON public.student_illness_records USING btree (admission_id);
+
+
+--
+-- Name: ix_student_illness_records_admission_id; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX ix_student_illness_records_admission_id ON public.student_illness_records USING btree (admission_id);
+
+
+--
+-- Name: ix_student_illness_records_institution_id; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX ix_student_illness_records_institution_id ON public.student_illness_records USING btree (institution_id);
+
+
+--
+-- Name: ix_student_medical_notes_admission_id; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX ix_student_medical_notes_admission_id ON public.student_medical_notes USING btree (admission_id);
+
+
+--
+-- Name: ix_student_medical_notes_institution_id; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX ix_student_medical_notes_institution_id ON public.student_medical_notes USING btree (institution_id);
+
+
+--
+-- Name: ix_student_medical_observations_admission; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX ix_student_medical_observations_admission ON public.student_medical_observations USING btree (admission_id);
+
+
+--
+-- Name: ix_student_medical_observations_admission_id; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX ix_student_medical_observations_admission_id ON public.student_medical_observations USING btree (admission_id);
+
+
+--
+-- Name: ix_student_medical_observations_institution_id; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX ix_student_medical_observations_institution_id ON public.student_medical_observations USING btree (institution_id);
+
+
+--
+-- Name: ix_student_notes_admission_id; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX ix_student_notes_admission_id ON public.student_notes USING btree (admission_id);
+
+
+--
+-- Name: ix_student_notes_institution_id; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX ix_student_notes_institution_id ON public.student_notes USING btree (institution_id);
+
+
+--
+-- Name: ix_student_office_flags_admission_id; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX ix_student_office_flags_admission_id ON public.student_office_flags USING btree (admission_id);
+
+
+--
+-- Name: ix_student_office_flags_institution_id; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX ix_student_office_flags_institution_id ON public.student_office_flags USING btree (institution_id);
+
+
+--
+-- Name: ix_student_office_use_admission_id; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX ix_student_office_use_admission_id ON public.student_office_use USING btree (admission_id);
+
+
+--
+-- Name: ix_student_office_use_institution_id; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX ix_student_office_use_institution_id ON public.student_office_use USING btree (institution_id);
+
+
+--
 -- Name: ix_student_profiles_institution; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -8030,6 +9836,20 @@ CREATE INDEX ix_student_profiles_institution_id ON public.student_profiles USING
 --
 
 CREATE INDEX ix_student_profiles_section ON public.student_profiles USING btree (section_id);
+
+
+--
+-- Name: ix_student_profiles_tenant_roll; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX ix_student_profiles_tenant_roll ON public.student_profiles USING btree (institution_id, roll_number);
+
+
+--
+-- Name: ix_student_profiles_tenant_user; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX ix_student_profiles_tenant_user ON public.student_profiles USING btree (institution_id, user_id);
 
 
 --
@@ -8114,6 +9934,27 @@ CREATE INDEX ix_student_promotions_workflow_code ON public.student_promotions US
 --
 
 CREATE INDEX ix_student_promotions_workflow_instance_id ON public.student_promotions USING btree (workflow_instance_id);
+
+
+--
+-- Name: ix_student_siblings_admission_id; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX ix_student_siblings_admission_id ON public.student_siblings USING btree (admission_id);
+
+
+--
+-- Name: ix_student_siblings_institution_id; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX ix_student_siblings_institution_id ON public.student_siblings USING btree (institution_id);
+
+
+--
+-- Name: ix_student_topic_bookmarks_institution_id; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX ix_student_topic_bookmarks_institution_id ON public.student_topic_bookmarks USING btree (institution_id);
 
 
 --
@@ -8299,6 +10140,13 @@ CREATE INDEX ix_subject_textbooks_institution_id ON public.subject_textbooks USI
 
 
 --
+-- Name: ix_syllabus_topics_institution_id; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX ix_syllabus_topics_institution_id ON public.syllabus_topics USING btree (institution_id);
+
+
+--
 -- Name: ix_syllabus_topics_syllabus_unit_id; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -8474,6 +10322,27 @@ CREATE INDEX ix_topic_completions_topic_id ON public.topic_completions USING btr
 
 
 --
+-- Name: ix_user_campuses_campus_id; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX ix_user_campuses_campus_id ON public.user_campuses USING btree (campus_id);
+
+
+--
+-- Name: ix_user_campuses_institution_id; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX ix_user_campuses_institution_id ON public.user_campuses USING btree (institution_id);
+
+
+--
+-- Name: ix_user_campuses_user_id; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX ix_user_campuses_user_id ON public.user_campuses USING btree (user_id);
+
+
+--
 -- Name: ix_user_capability_overrides_institution; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -8530,13 +10399,6 @@ CREATE INDEX ix_users_department_role ON public.users USING btree (department_id
 
 
 --
--- Name: ix_users_email; Type: INDEX; Schema: public; Owner: -
---
-
-CREATE UNIQUE INDEX ix_users_email ON public.users USING btree (email);
-
-
---
 -- Name: ix_users_institution; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -8562,6 +10424,13 @@ CREATE INDEX ix_users_institution_role ON public.users USING btree (institution_
 --
 
 CREATE INDEX ix_users_permission_revoked ON public.users USING btree (permission_revoked_at);
+
+
+--
+-- Name: ix_users_tenant_email; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX ix_users_tenant_email ON public.users USING btree (institution_id, email);
 
 
 --
@@ -8705,13 +10574,6 @@ CREATE INDEX ix_workflow_transitions_workflow_code ON public.workflow_transition
 
 
 --
--- Name: uq_academic_terms_current; Type: INDEX; Schema: public; Owner: -
---
-
-CREATE UNIQUE INDEX uq_academic_terms_current ON public.academic_terms USING btree (institution_id) WHERE is_current;
-
-
---
 -- Name: uq_admissions_application_no; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -8733,6 +10595,13 @@ CREATE UNIQUE INDEX uq_calendar_days_scope ON public.calendar_days USING btree (
 
 
 --
+-- Name: uq_calendar_sources_tenant_code; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX uq_calendar_sources_tenant_code ON public.calendar_sources USING btree (institution_id, code);
+
+
+--
 -- Name: uq_domain_events_dedupe; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -8744,6 +10613,20 @@ CREATE UNIQUE INDEX uq_domain_events_dedupe ON public.domain_events USING btree 
 --
 
 CREATE UNIQUE INDEX uq_exit_clearances_kind ON public.exit_clearances USING btree (exit_request_id, kind);
+
+
+--
+-- Name: uq_fee_agreements_student_year_active; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX uq_fee_agreements_student_year_active ON public.fee_agreements USING btree (institution_id, student_id, academic_year) WHERE ((status)::text = 'active'::text);
+
+
+--
+-- Name: uq_fee_structures_tenant_code_year_program; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX uq_fee_structures_tenant_code_year_program ON public.fee_structures USING btree (institution_id, code, academic_year, programme_id) WHERE (is_active = true);
 
 
 --
@@ -8778,14 +10661,14 @@ CREATE UNIQUE INDEX uq_institutions_slug ON public.institutions USING btree (slu
 -- Name: uq_org_assignment; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE UNIQUE INDEX uq_org_assignment ON public.org_assignments USING btree (institution_id, user_id, org_unit_id, bundle_id);
+CREATE UNIQUE INDEX uq_org_assignment ON public.scope_assignments USING btree (institution_id, user_id, scope_node_id, bundle_id);
 
 
 --
 -- Name: uq_org_unit_code; Type: INDEX; Schema: public; Owner: -
 --
 
-CREATE UNIQUE INDEX uq_org_unit_code ON public.org_units USING btree (institution_id, code);
+CREATE UNIQUE INDEX uq_org_unit_code ON public.scope_nodes USING btree (institution_id, code);
 
 
 --
@@ -8831,10 +10714,52 @@ CREATE UNIQUE INDEX uq_time_patterns_default ON public.time_patterns USING btree
 
 
 --
+-- Name: academic_terms trg_academic_term_lifecycle; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER trg_academic_term_lifecycle BEFORE DELETE OR UPDATE ON public.academic_terms FOR EACH ROW EXECUTE FUNCTION public.enforce_academic_term_lifecycle();
+
+
+--
 -- Name: attendance_records trg_attendance_records_summary; Type: TRIGGER; Schema: public; Owner: -
 --
 
 CREATE TRIGGER trg_attendance_records_summary AFTER INSERT OR DELETE OR UPDATE ON public.attendance_records FOR EACH ROW EXECUTE FUNCTION public.trg_refresh_summary();
+
+
+--
+-- Name: fee_adjustments trg_financial_immutable; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER trg_financial_immutable BEFORE DELETE OR UPDATE ON public.fee_adjustments FOR EACH ROW EXECUTE FUNCTION public.prevent_financial_mutation();
+
+
+--
+-- Name: fee_agreement_lines trg_financial_immutable; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER trg_financial_immutable BEFORE DELETE OR UPDATE ON public.fee_agreement_lines FOR EACH ROW EXECUTE FUNCTION public.prevent_financial_mutation();
+
+
+--
+-- Name: fee_receipts trg_financial_immutable; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER trg_financial_immutable BEFORE DELETE OR UPDATE ON public.fee_receipts FOR EACH ROW EXECUTE FUNCTION public.prevent_financial_mutation();
+
+
+--
+-- Name: fee_refunds trg_financial_immutable; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER trg_financial_immutable BEFORE DELETE OR UPDATE ON public.fee_refunds FOR EACH ROW EXECUTE FUNCTION public.prevent_financial_mutation();
+
+
+--
+-- Name: platform_audit_events trg_platform_audit_immutable; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER trg_platform_audit_immutable BEFORE DELETE OR UPDATE ON public.platform_audit_events FOR EACH ROW EXECUTE FUNCTION public.prevent_audit_mutation();
 
 
 --
@@ -9062,6 +10987,62 @@ ALTER TABLE ONLY public.feature_flags
 
 
 --
+-- Name: admission_batches fk_admission_batches_institution_id_institutions; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.admission_batches
+    ADD CONSTRAINT fk_admission_batches_institution_id_institutions FOREIGN KEY (institution_id) REFERENCES public.institutions(id) ON DELETE CASCADE;
+
+
+--
+-- Name: admission_batches fk_admission_batches_program_id_programs; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.admission_batches
+    ADD CONSTRAINT fk_admission_batches_program_id_programs FOREIGN KEY (program_id) REFERENCES public.programs(id) ON DELETE SET NULL;
+
+
+--
+-- Name: admission_batches fk_admission_batches_regulation_id_regulations; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.admission_batches
+    ADD CONSTRAINT fk_admission_batches_regulation_id_regulations FOREIGN KEY (regulation_id) REFERENCES public.regulations(id) ON DELETE SET NULL;
+
+
+--
+-- Name: admission_contacts fk_admission_contacts_admission_id_admissions; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.admission_contacts
+    ADD CONSTRAINT fk_admission_contacts_admission_id_admissions FOREIGN KEY (admission_id) REFERENCES public.admissions(id) ON DELETE CASCADE;
+
+
+--
+-- Name: admission_contacts fk_admission_contacts_institution_id_institutions; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.admission_contacts
+    ADD CONSTRAINT fk_admission_contacts_institution_id_institutions FOREIGN KEY (institution_id) REFERENCES public.institutions(id) ON DELETE CASCADE;
+
+
+--
+-- Name: admissions fk_admissions_batch; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.admissions
+    ADD CONSTRAINT fk_admissions_batch FOREIGN KEY (batch_id) REFERENCES public.admission_batches(id) ON DELETE SET NULL;
+
+
+--
+-- Name: admissions fk_admissions_campus; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.admissions
+    ADD CONSTRAINT fk_admissions_campus FOREIGN KEY (institution_id, campus_id) REFERENCES public.campuses(institution_id, id) ON DELETE RESTRICT;
+
+
+--
 -- Name: admissions fk_admissions_institution_id_institutions; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -9163,6 +11144,30 @@ ALTER TABLE ONLY public.attendance_sessions
 
 ALTER TABLE ONLY public.attendance_summary
     ADD CONSTRAINT fk_attendance_summary_institution FOREIGN KEY (institution_id) REFERENCES public.institutions(id) ON DELETE CASCADE;
+
+
+--
+-- Name: authority_documents fk_authority_documents_declared_by_users; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.authority_documents
+    ADD CONSTRAINT fk_authority_documents_declared_by_users FOREIGN KEY (declared_by) REFERENCES public.users(id) ON DELETE SET NULL;
+
+
+--
+-- Name: authority_documents fk_authority_documents_institution_id_institutions; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.authority_documents
+    ADD CONSTRAINT fk_authority_documents_institution_id_institutions FOREIGN KEY (institution_id) REFERENCES public.institutions(id) ON DELETE CASCADE;
+
+
+--
+-- Name: authority_documents fk_authority_documents_supersedes_id_authority_documents; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.authority_documents
+    ADD CONSTRAINT fk_authority_documents_supersedes_id_authority_documents FOREIGN KEY (supersedes_id) REFERENCES public.authority_documents(id) ON DELETE SET NULL;
 
 
 --
@@ -9358,11 +11363,75 @@ ALTER TABLE ONLY public.bus_trips
 
 
 --
+-- Name: calendar_day_tasks fk_calendar_day_tasks_assignee_id_users; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.calendar_day_tasks
+    ADD CONSTRAINT fk_calendar_day_tasks_assignee_id_users FOREIGN KEY (assignee_id) REFERENCES public.users(id) ON DELETE SET NULL;
+
+
+--
+-- Name: calendar_day_tasks fk_calendar_day_tasks_created_by_users; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.calendar_day_tasks
+    ADD CONSTRAINT fk_calendar_day_tasks_created_by_users FOREIGN KEY (created_by) REFERENCES public.users(id) ON DELETE SET NULL;
+
+
+--
+-- Name: calendar_day_tasks fk_calendar_day_tasks_institution_id_institutions; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.calendar_day_tasks
+    ADD CONSTRAINT fk_calendar_day_tasks_institution_id_institutions FOREIGN KEY (institution_id) REFERENCES public.institutions(id) ON DELETE CASCADE;
+
+
+--
+-- Name: calendar_days fk_calendar_days_declared_by_users; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.calendar_days
+    ADD CONSTRAINT fk_calendar_days_declared_by_users FOREIGN KEY (declared_by) REFERENCES public.users(id) ON DELETE SET NULL;
+
+
+--
 -- Name: calendar_days fk_calendar_days_institution_id_institutions; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
 ALTER TABLE ONLY public.calendar_days
     ADD CONSTRAINT fk_calendar_days_institution_id_institutions FOREIGN KEY (institution_id) REFERENCES public.institutions(id) ON DELETE CASCADE;
+
+
+--
+-- Name: calendar_declarations fk_calendar_declarations_authority_id_users; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.calendar_declarations
+    ADD CONSTRAINT fk_calendar_declarations_authority_id_users FOREIGN KEY (authority_id) REFERENCES public.users(id) ON DELETE SET NULL;
+
+
+--
+-- Name: calendar_declarations fk_calendar_declarations_institution_id_institutions; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.calendar_declarations
+    ADD CONSTRAINT fk_calendar_declarations_institution_id_institutions FOREIGN KEY (institution_id) REFERENCES public.institutions(id) ON DELETE CASCADE;
+
+
+--
+-- Name: calendar_sources fk_calendar_sources_institution_id_institutions; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.calendar_sources
+    ADD CONSTRAINT fk_calendar_sources_institution_id_institutions FOREIGN KEY (institution_id) REFERENCES public.institutions(id) ON DELETE CASCADE;
+
+
+--
+-- Name: campuses fk_campuses_institution_id_institutions; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.campuses
+    ADD CONSTRAINT fk_campuses_institution_id_institutions FOREIGN KEY (institution_id) REFERENCES public.institutions(id) ON DELETE CASCADE;
 
 
 --
@@ -9638,6 +11707,102 @@ ALTER TABLE ONLY public.exam_seating
 
 
 --
+-- Name: exam_series fk_exam_series_created_by_users; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.exam_series
+    ADD CONSTRAINT fk_exam_series_created_by_users FOREIGN KEY (created_by) REFERENCES public.users(id) ON DELETE SET NULL;
+
+
+--
+-- Name: exam_series fk_exam_series_institution_id_institutions; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.exam_series
+    ADD CONSTRAINT fk_exam_series_institution_id_institutions FOREIGN KEY (institution_id) REFERENCES public.institutions(id) ON DELETE CASCADE;
+
+
+--
+-- Name: exam_series fk_exam_series_program_id_programs; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.exam_series
+    ADD CONSTRAINT fk_exam_series_program_id_programs FOREIGN KEY (program_id) REFERENCES public.programs(id) ON DELETE SET NULL;
+
+
+--
+-- Name: exam_series fk_exam_series_regulation_id_regulations; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.exam_series
+    ADD CONSTRAINT fk_exam_series_regulation_id_regulations FOREIGN KEY (regulation_id) REFERENCES public.regulations(id) ON DELETE SET NULL;
+
+
+--
+-- Name: exam_series fk_exam_series_source_document; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.exam_series
+    ADD CONSTRAINT fk_exam_series_source_document FOREIGN KEY (source_document_id) REFERENCES public.authority_documents(id) ON DELETE SET NULL;
+
+
+--
+-- Name: exam_series fk_exam_series_term_id_academic_terms; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.exam_series
+    ADD CONSTRAINT fk_exam_series_term_id_academic_terms FOREIGN KEY (term_id) REFERENCES public.academic_terms(id) ON DELETE RESTRICT;
+
+
+--
+-- Name: exam_sessions fk_exam_sessions_created_by_users; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.exam_sessions
+    ADD CONSTRAINT fk_exam_sessions_created_by_users FOREIGN KEY (created_by) REFERENCES public.users(id) ON DELETE SET NULL;
+
+
+--
+-- Name: exam_sessions fk_exam_sessions_declaration_id_calendar_declarations; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.exam_sessions
+    ADD CONSTRAINT fk_exam_sessions_declaration_id_calendar_declarations FOREIGN KEY (declaration_id) REFERENCES public.calendar_declarations(id) ON DELETE SET NULL;
+
+
+--
+-- Name: exam_sessions fk_exam_sessions_institution_id_institutions; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.exam_sessions
+    ADD CONSTRAINT fk_exam_sessions_institution_id_institutions FOREIGN KEY (institution_id) REFERENCES public.institutions(id) ON DELETE CASCADE;
+
+
+--
+-- Name: exam_sessions fk_exam_sessions_room_id_rooms; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.exam_sessions
+    ADD CONSTRAINT fk_exam_sessions_room_id_rooms FOREIGN KEY (room_id) REFERENCES public.rooms(id) ON DELETE SET NULL;
+
+
+--
+-- Name: exam_sessions fk_exam_sessions_section; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.exam_sessions
+    ADD CONSTRAINT fk_exam_sessions_section FOREIGN KEY (section_id) REFERENCES public.sections(id) ON DELETE SET NULL;
+
+
+--
+-- Name: exam_sessions fk_exam_sessions_series; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.exam_sessions
+    ADD CONSTRAINT fk_exam_sessions_series FOREIGN KEY (exam_series_id) REFERENCES public.exam_series(id) ON DELETE SET NULL;
+
+
+--
 -- Name: exam_subjects fk_exam_subjects_exam_cycle_id_exam_cycles; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -9894,11 +12059,43 @@ ALTER TABLE ONLY public.fee_heads
 
 
 --
+-- Name: fee_instalments fk_fee_instalments_agreement_id_fee_agreements; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.fee_instalments
+    ADD CONSTRAINT fk_fee_instalments_agreement_id_fee_agreements FOREIGN KEY (agreement_id) REFERENCES public.fee_agreements(id) ON DELETE CASCADE;
+
+
+--
+-- Name: fee_instalments fk_fee_instalments_head_id_fee_heads; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.fee_instalments
+    ADD CONSTRAINT fk_fee_instalments_head_id_fee_heads FOREIGN KEY (head_id) REFERENCES public.fee_heads(id) ON DELETE RESTRICT;
+
+
+--
+-- Name: fee_instalments fk_fee_instalments_institution_id_institutions; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.fee_instalments
+    ADD CONSTRAINT fk_fee_instalments_institution_id_institutions FOREIGN KEY (institution_id) REFERENCES public.institutions(id) ON DELETE CASCADE;
+
+
+--
 -- Name: fee_receipts fk_fee_receipts_agreement_id_fee_agreements; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
 ALTER TABLE ONLY public.fee_receipts
     ADD CONSTRAINT fk_fee_receipts_agreement_id_fee_agreements FOREIGN KEY (agreement_id) REFERENCES public.fee_agreements(id) ON DELETE SET NULL;
+
+
+--
+-- Name: fee_receipts fk_fee_receipts_campus; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.fee_receipts
+    ADD CONSTRAINT fk_fee_receipts_campus FOREIGN KEY (institution_id, campus_id) REFERENCES public.campuses(institution_id, id) ON DELETE RESTRICT;
 
 
 --
@@ -9982,6 +12179,14 @@ ALTER TABLE ONLY public.fee_structure_lines
 
 
 --
+-- Name: fee_structures fk_fee_structures_campus; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.fee_structures
+    ADD CONSTRAINT fk_fee_structures_campus FOREIGN KEY (institution_id, campus_id) REFERENCES public.campuses(institution_id, id) ON DELETE RESTRICT;
+
+
+--
 -- Name: fee_structures fk_fee_structures_institution_id_institutions; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -9995,6 +12200,14 @@ ALTER TABLE ONLY public.fee_structures
 
 ALTER TABLE ONLY public.fee_structures
     ADD CONSTRAINT fk_fee_structures_programme_id_programs FOREIGN KEY (programme_id) REFERENCES public.programs(id) ON DELETE RESTRICT;
+
+
+--
+-- Name: fee_structures fk_fee_structures_superseded_by; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.fee_structures
+    ADD CONSTRAINT fk_fee_structures_superseded_by FOREIGN KEY (superseded_by_id) REFERENCES public.fee_structures(id) ON DELETE SET NULL;
 
 
 --
@@ -10278,11 +12491,27 @@ ALTER TABLE ONLY public.role_capability_overrides
 
 
 --
+-- Name: rooms fk_rooms_campus; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.rooms
+    ADD CONSTRAINT fk_rooms_campus FOREIGN KEY (institution_id, campus_id) REFERENCES public.campuses(institution_id, id) ON DELETE RESTRICT;
+
+
+--
 -- Name: rooms fk_rooms_department_id_departments; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
 ALTER TABLE ONLY public.rooms
     ADD CONSTRAINT fk_rooms_department_id_departments FOREIGN KEY (department_id) REFERENCES public.departments(id) ON DELETE SET NULL;
+
+
+--
+-- Name: sections fk_sections_batch; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.sections
+    ADD CONSTRAINT fk_sections_batch FOREIGN KEY (batch_id) REFERENCES public.admission_batches(id) ON DELETE SET NULL;
 
 
 --
@@ -10331,6 +12560,270 @@ ALTER TABLE ONLY public.sms_messages
 
 ALTER TABLE ONLY public.stored_notifications
     ADD CONSTRAINT fk_stored_notifications_institution FOREIGN KEY (institution_id) REFERENCES public.institutions(id) ON DELETE CASCADE;
+
+
+--
+-- Name: student_additional_info fk_student_additional_info_admission_id_admissions; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.student_additional_info
+    ADD CONSTRAINT fk_student_additional_info_admission_id_admissions FOREIGN KEY (admission_id) REFERENCES public.admissions(id) ON DELETE CASCADE;
+
+
+--
+-- Name: student_additional_info fk_student_additional_info_institution_id_institutions; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.student_additional_info
+    ADD CONSTRAINT fk_student_additional_info_institution_id_institutions FOREIGN KEY (institution_id) REFERENCES public.institutions(id) ON DELETE CASCADE;
+
+
+--
+-- Name: student_additional_info fk_student_additional_info_student_id_users; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.student_additional_info
+    ADD CONSTRAINT fk_student_additional_info_student_id_users FOREIGN KEY (student_id) REFERENCES public.users(id) ON DELETE SET NULL;
+
+
+--
+-- Name: student_addresses fk_student_addresses_admission_id_admissions; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.student_addresses
+    ADD CONSTRAINT fk_student_addresses_admission_id_admissions FOREIGN KEY (admission_id) REFERENCES public.admissions(id) ON DELETE CASCADE;
+
+
+--
+-- Name: student_addresses fk_student_addresses_institution_id_institutions; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.student_addresses
+    ADD CONSTRAINT fk_student_addresses_institution_id_institutions FOREIGN KEY (institution_id) REFERENCES public.institutions(id) ON DELETE CASCADE;
+
+
+--
+-- Name: student_addresses fk_student_addresses_student_id_users; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.student_addresses
+    ADD CONSTRAINT fk_student_addresses_student_id_users FOREIGN KEY (student_id) REFERENCES public.users(id) ON DELETE SET NULL;
+
+
+--
+-- Name: student_documents fk_student_documents_admission_id_admissions; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.student_documents
+    ADD CONSTRAINT fk_student_documents_admission_id_admissions FOREIGN KEY (admission_id) REFERENCES public.admissions(id) ON DELETE CASCADE;
+
+
+--
+-- Name: student_documents fk_student_documents_institution_id_institutions; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.student_documents
+    ADD CONSTRAINT fk_student_documents_institution_id_institutions FOREIGN KEY (institution_id) REFERENCES public.institutions(id) ON DELETE CASCADE;
+
+
+--
+-- Name: student_documents fk_student_documents_student_id_users; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.student_documents
+    ADD CONSTRAINT fk_student_documents_student_id_users FOREIGN KEY (student_id) REFERENCES public.users(id) ON DELETE SET NULL;
+
+
+--
+-- Name: student_family_photos fk_student_family_photos_admission_id_admissions; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.student_family_photos
+    ADD CONSTRAINT fk_student_family_photos_admission_id_admissions FOREIGN KEY (admission_id) REFERENCES public.admissions(id) ON DELETE CASCADE;
+
+
+--
+-- Name: student_family_photos fk_student_family_photos_institution_id_institutions; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.student_family_photos
+    ADD CONSTRAINT fk_student_family_photos_institution_id_institutions FOREIGN KEY (institution_id) REFERENCES public.institutions(id) ON DELETE CASCADE;
+
+
+--
+-- Name: student_family_photos fk_student_family_photos_student_id_users; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.student_family_photos
+    ADD CONSTRAINT fk_student_family_photos_student_id_users FOREIGN KEY (student_id) REFERENCES public.users(id) ON DELETE SET NULL;
+
+
+--
+-- Name: student_guardians fk_student_guardians_admission_id_admissions; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.student_guardians
+    ADD CONSTRAINT fk_student_guardians_admission_id_admissions FOREIGN KEY (admission_id) REFERENCES public.admissions(id) ON DELETE CASCADE;
+
+
+--
+-- Name: student_guardians fk_student_guardians_institution_id_institutions; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.student_guardians
+    ADD CONSTRAINT fk_student_guardians_institution_id_institutions FOREIGN KEY (institution_id) REFERENCES public.institutions(id) ON DELETE CASCADE;
+
+
+--
+-- Name: student_guardians fk_student_guardians_student_id_users; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.student_guardians
+    ADD CONSTRAINT fk_student_guardians_student_id_users FOREIGN KEY (student_id) REFERENCES public.users(id) ON DELETE SET NULL;
+
+
+--
+-- Name: student_illness_records fk_student_illness_records_admission_id_admissions; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.student_illness_records
+    ADD CONSTRAINT fk_student_illness_records_admission_id_admissions FOREIGN KEY (admission_id) REFERENCES public.admissions(id) ON DELETE CASCADE;
+
+
+--
+-- Name: student_illness_records fk_student_illness_records_institution_id_institutions; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.student_illness_records
+    ADD CONSTRAINT fk_student_illness_records_institution_id_institutions FOREIGN KEY (institution_id) REFERENCES public.institutions(id) ON DELETE CASCADE;
+
+
+--
+-- Name: student_illness_records fk_student_illness_records_student_id_users; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.student_illness_records
+    ADD CONSTRAINT fk_student_illness_records_student_id_users FOREIGN KEY (student_id) REFERENCES public.users(id) ON DELETE SET NULL;
+
+
+--
+-- Name: student_medical_notes fk_student_medical_notes_admission_id_admissions; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.student_medical_notes
+    ADD CONSTRAINT fk_student_medical_notes_admission_id_admissions FOREIGN KEY (admission_id) REFERENCES public.admissions(id) ON DELETE CASCADE;
+
+
+--
+-- Name: student_medical_notes fk_student_medical_notes_institution_id_institutions; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.student_medical_notes
+    ADD CONSTRAINT fk_student_medical_notes_institution_id_institutions FOREIGN KEY (institution_id) REFERENCES public.institutions(id) ON DELETE CASCADE;
+
+
+--
+-- Name: student_medical_notes fk_student_medical_notes_student_id_users; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.student_medical_notes
+    ADD CONSTRAINT fk_student_medical_notes_student_id_users FOREIGN KEY (student_id) REFERENCES public.users(id) ON DELETE SET NULL;
+
+
+--
+-- Name: student_medical_observations fk_student_medical_observations_admission_id_admissions; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.student_medical_observations
+    ADD CONSTRAINT fk_student_medical_observations_admission_id_admissions FOREIGN KEY (admission_id) REFERENCES public.admissions(id) ON DELETE CASCADE;
+
+
+--
+-- Name: student_medical_observations fk_student_medical_observations_institution_id_institutions; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.student_medical_observations
+    ADD CONSTRAINT fk_student_medical_observations_institution_id_institutions FOREIGN KEY (institution_id) REFERENCES public.institutions(id) ON DELETE CASCADE;
+
+
+--
+-- Name: student_medical_observations fk_student_medical_observations_student_id_users; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.student_medical_observations
+    ADD CONSTRAINT fk_student_medical_observations_student_id_users FOREIGN KEY (student_id) REFERENCES public.users(id) ON DELETE SET NULL;
+
+
+--
+-- Name: student_notes fk_student_notes_admission_id_admissions; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.student_notes
+    ADD CONSTRAINT fk_student_notes_admission_id_admissions FOREIGN KEY (admission_id) REFERENCES public.admissions(id) ON DELETE CASCADE;
+
+
+--
+-- Name: student_notes fk_student_notes_institution_id_institutions; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.student_notes
+    ADD CONSTRAINT fk_student_notes_institution_id_institutions FOREIGN KEY (institution_id) REFERENCES public.institutions(id) ON DELETE CASCADE;
+
+
+--
+-- Name: student_notes fk_student_notes_student_id_users; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.student_notes
+    ADD CONSTRAINT fk_student_notes_student_id_users FOREIGN KEY (student_id) REFERENCES public.users(id) ON DELETE SET NULL;
+
+
+--
+-- Name: student_office_flags fk_student_office_flags_admission_id_admissions; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.student_office_flags
+    ADD CONSTRAINT fk_student_office_flags_admission_id_admissions FOREIGN KEY (admission_id) REFERENCES public.admissions(id) ON DELETE CASCADE;
+
+
+--
+-- Name: student_office_flags fk_student_office_flags_institution_id_institutions; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.student_office_flags
+    ADD CONSTRAINT fk_student_office_flags_institution_id_institutions FOREIGN KEY (institution_id) REFERENCES public.institutions(id) ON DELETE CASCADE;
+
+
+--
+-- Name: student_office_flags fk_student_office_flags_student_id_users; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.student_office_flags
+    ADD CONSTRAINT fk_student_office_flags_student_id_users FOREIGN KEY (student_id) REFERENCES public.users(id) ON DELETE SET NULL;
+
+
+--
+-- Name: student_office_use fk_student_office_use_admission_id_admissions; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.student_office_use
+    ADD CONSTRAINT fk_student_office_use_admission_id_admissions FOREIGN KEY (admission_id) REFERENCES public.admissions(id) ON DELETE CASCADE;
+
+
+--
+-- Name: student_office_use fk_student_office_use_institution_id_institutions; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.student_office_use
+    ADD CONSTRAINT fk_student_office_use_institution_id_institutions FOREIGN KEY (institution_id) REFERENCES public.institutions(id) ON DELETE CASCADE;
+
+
+--
+-- Name: student_office_use fk_student_office_use_student_id_users; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.student_office_use
+    ADD CONSTRAINT fk_student_office_use_student_id_users FOREIGN KEY (student_id) REFERENCES public.users(id) ON DELETE SET NULL;
 
 
 --
@@ -10387,6 +12880,30 @@ ALTER TABLE ONLY public.student_promotions
 
 ALTER TABLE ONLY public.student_promotions
     ADD CONSTRAINT fk_student_promotions_workflow_instance_id_workflow_instances FOREIGN KEY (workflow_instance_id) REFERENCES public.workflow_instances(id) ON DELETE SET NULL;
+
+
+--
+-- Name: student_siblings fk_student_siblings_admission_id_admissions; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.student_siblings
+    ADD CONSTRAINT fk_student_siblings_admission_id_admissions FOREIGN KEY (admission_id) REFERENCES public.admissions(id) ON DELETE CASCADE;
+
+
+--
+-- Name: student_siblings fk_student_siblings_institution_id_institutions; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.student_siblings
+    ADD CONSTRAINT fk_student_siblings_institution_id_institutions FOREIGN KEY (institution_id) REFERENCES public.institutions(id) ON DELETE CASCADE;
+
+
+--
+-- Name: student_siblings fk_student_siblings_student_id_users; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.student_siblings
+    ADD CONSTRAINT fk_student_siblings_student_id_users FOREIGN KEY (student_id) REFERENCES public.users(id) ON DELETE SET NULL;
 
 
 --
@@ -10662,6 +13179,30 @@ ALTER TABLE ONLY public.topic_completions
 
 
 --
+-- Name: user_campuses fk_user_campuses_campus; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.user_campuses
+    ADD CONSTRAINT fk_user_campuses_campus FOREIGN KEY (institution_id, campus_id) REFERENCES public.campuses(institution_id, id) ON DELETE RESTRICT;
+
+
+--
+-- Name: user_campuses fk_user_campuses_institution_id_institutions; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.user_campuses
+    ADD CONSTRAINT fk_user_campuses_institution_id_institutions FOREIGN KEY (institution_id) REFERENCES public.institutions(id) ON DELETE CASCADE;
+
+
+--
+-- Name: user_campuses fk_user_campuses_user_id_users; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.user_campuses
+    ADD CONSTRAINT fk_user_campuses_user_id_users FOREIGN KEY (user_id) REFERENCES public.users(id) ON DELETE CASCADE;
+
+
+--
 -- Name: user_capability_overrides fk_user_capability_overrides_institution_id_institutions; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -10747,6 +13288,14 @@ ALTER TABLE ONLY public.workflow_instances
 
 ALTER TABLE ONLY public.workflow_transitions
     ADD CONSTRAINT fk_workflow_transitions_workflow_code_workflow_definitions FOREIGN KEY (workflow_code) REFERENCES public.workflow_definitions(id) ON DELETE CASCADE;
+
+
+--
+-- Name: idempotency_keys idempotency_keys_institution_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.idempotency_keys
+    ADD CONSTRAINT idempotency_keys_institution_id_fkey FOREIGN KEY (institution_id) REFERENCES public.institutions(id) ON DELETE CASCADE;
 
 
 --
@@ -10862,51 +13411,51 @@ ALTER TABLE ONLY public.notifications
 
 
 --
--- Name: org_assignments org_assignments_bundle_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+-- Name: scope_assignments org_assignments_bundle_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.org_assignments
+ALTER TABLE ONLY public.scope_assignments
     ADD CONSTRAINT org_assignments_bundle_id_fkey FOREIGN KEY (bundle_id) REFERENCES public.role_bundles(id) ON DELETE CASCADE;
 
 
 --
--- Name: org_assignments org_assignments_institution_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+-- Name: scope_assignments org_assignments_institution_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.org_assignments
+ALTER TABLE ONLY public.scope_assignments
     ADD CONSTRAINT org_assignments_institution_id_fkey FOREIGN KEY (institution_id) REFERENCES public.institutions(id) ON DELETE CASCADE;
 
 
 --
--- Name: org_assignments org_assignments_org_unit_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+-- Name: scope_assignments org_assignments_org_unit_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.org_assignments
-    ADD CONSTRAINT org_assignments_org_unit_id_fkey FOREIGN KEY (org_unit_id) REFERENCES public.org_units(id) ON DELETE CASCADE;
+ALTER TABLE ONLY public.scope_assignments
+    ADD CONSTRAINT org_assignments_org_unit_id_fkey FOREIGN KEY (scope_node_id) REFERENCES public.scope_nodes(id) ON DELETE CASCADE;
 
 
 --
--- Name: org_assignments org_assignments_user_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+-- Name: scope_assignments org_assignments_user_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.org_assignments
+ALTER TABLE ONLY public.scope_assignments
     ADD CONSTRAINT org_assignments_user_id_fkey FOREIGN KEY (user_id) REFERENCES public.users(id) ON DELETE CASCADE;
 
 
 --
--- Name: org_units org_units_institution_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+-- Name: scope_nodes org_units_institution_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.org_units
+ALTER TABLE ONLY public.scope_nodes
     ADD CONSTRAINT org_units_institution_id_fkey FOREIGN KEY (institution_id) REFERENCES public.institutions(id) ON DELETE CASCADE;
 
 
 --
--- Name: org_units org_units_parent_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+-- Name: scope_nodes org_units_parent_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
-ALTER TABLE ONLY public.org_units
-    ADD CONSTRAINT org_units_parent_id_fkey FOREIGN KEY (parent_id) REFERENCES public.org_units(id) ON DELETE CASCADE;
+ALTER TABLE ONLY public.scope_nodes
+    ADD CONSTRAINT org_units_parent_id_fkey FOREIGN KEY (parent_id) REFERENCES public.scope_nodes(id) ON DELETE CASCADE;
 
 
 --
@@ -11116,6 +13665,18 @@ ALTER TABLE ONLY public.users
 ALTER TABLE public.academic_terms ENABLE ROW LEVEL SECURITY;
 
 --
+-- Name: admission_batches; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE public.admission_batches ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: admission_contacts; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE public.admission_contacts ENABLE ROW LEVEL SECURITY;
+
+--
 -- Name: admissions; Type: ROW SECURITY; Schema: public; Owner: -
 --
 
@@ -11132,6 +13693,18 @@ ALTER TABLE public.alumni_records ENABLE ROW LEVEL SECURITY;
 --
 
 ALTER TABLE public.api_keys ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: attendance_audit; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE public.attendance_audit ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: attendance_decisions; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE public.attendance_decisions ENABLE ROW LEVEL SECURITY;
 
 --
 -- Name: attendance_records; Type: ROW SECURITY; Schema: public; Owner: -
@@ -11156,6 +13729,12 @@ ALTER TABLE public.attendance_summary ENABLE ROW LEVEL SECURITY;
 --
 
 ALTER TABLE public.audit_logs ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: authority_documents; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE public.authority_documents ENABLE ROW LEVEL SECURITY;
 
 --
 -- Name: board_configs; Type: ROW SECURITY; Schema: public; Owner: -
@@ -11218,10 +13797,40 @@ ALTER TABLE public.bus_tap_events ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.bus_trips ENABLE ROW LEVEL SECURITY;
 
 --
+-- Name: calendar_actions; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE public.calendar_actions ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: calendar_day_tasks; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE public.calendar_day_tasks ENABLE ROW LEVEL SECURITY;
+
+--
 -- Name: calendar_days; Type: ROW SECURITY; Schema: public; Owner: -
 --
 
 ALTER TABLE public.calendar_days ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: calendar_declarations; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE public.calendar_declarations ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: calendar_sources; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE public.calendar_sources ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: campuses; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE public.campuses ENABLE ROW LEVEL SECURITY;
 
 --
 -- Name: checklist_instances; Type: ROW SECURITY; Schema: public; Owner: -
@@ -11308,6 +13917,12 @@ ALTER TABLE public.document_series ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.domain_events ENABLE ROW LEVEL SECURITY;
 
 --
+-- Name: enrollment_import_queue; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE public.enrollment_import_queue ENABLE ROW LEVEL SECURITY;
+
+--
 -- Name: enrollments; Type: ROW SECURITY; Schema: public; Owner: -
 --
 
@@ -11336,6 +13951,18 @@ ALTER TABLE public.exam_registrations ENABLE ROW LEVEL SECURITY;
 --
 
 ALTER TABLE public.exam_seating ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: exam_series; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE public.exam_series ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: exam_sessions; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE public.exam_sessions ENABLE ROW LEVEL SECURITY;
 
 --
 -- Name: exam_subjects; Type: ROW SECURITY; Schema: public; Owner: -
@@ -11422,6 +14049,12 @@ ALTER TABLE public.fee_firms ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.fee_heads ENABLE ROW LEVEL SECURITY;
 
 --
+-- Name: fee_instalments; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE public.fee_instalments ENABLE ROW LEVEL SECURITY;
+
+--
 -- Name: fee_receipts; Type: ROW SECURITY; Schema: public; Owner: -
 --
 
@@ -11456,6 +14089,12 @@ ALTER TABLE public.grade_bands ENABLE ROW LEVEL SECURITY;
 --
 
 ALTER TABLE public.grade_scales ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: idempotency_keys; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE public.idempotency_keys ENABLE ROW LEVEL SECURITY;
 
 --
 -- Name: institution_clients; Type: ROW SECURITY; Schema: public; Owner: -
@@ -11590,22 +14229,16 @@ ALTER TABLE public.notification_preferences ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.notifications ENABLE ROW LEVEL SECURITY;
 
 --
--- Name: org_assignments; Type: ROW SECURITY; Schema: public; Owner: -
---
-
-ALTER TABLE public.org_assignments ENABLE ROW LEVEL SECURITY;
-
---
--- Name: org_units; Type: ROW SECURITY; Schema: public; Owner: -
---
-
-ALTER TABLE public.org_units ENABLE ROW LEVEL SECURITY;
-
---
 -- Name: period_grids; Type: ROW SECURITY; Schema: public; Owner: -
 --
 
 ALTER TABLE public.period_grids ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: periods; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE public.periods ENABLE ROW LEVEL SECURITY;
 
 --
 -- Name: platform_audit_events; Type: ROW SECURITY; Schema: public; Owner: -
@@ -11681,10 +14314,28 @@ CREATE POLICY role_scoped_access ON public.session_attendees USING ((current_set
 
 
 --
+-- Name: room_spaces; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE public.room_spaces ENABLE ROW LEVEL SECURITY;
+
+--
 -- Name: rooms; Type: ROW SECURITY; Schema: public; Owner: -
 --
 
 ALTER TABLE public.rooms ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: scope_assignments; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE public.scope_assignments ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: scope_nodes; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE public.scope_nodes ENABLE ROW LEVEL SECURITY;
 
 --
 -- Name: sections; Type: ROW SECURITY; Schema: public; Owner: -
@@ -11723,6 +14374,72 @@ ALTER TABLE public.sms_messages ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.stored_notifications ENABLE ROW LEVEL SECURITY;
 
 --
+-- Name: student_additional_info; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE public.student_additional_info ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: student_addresses; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE public.student_addresses ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: student_documents; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE public.student_documents ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: student_family_photos; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE public.student_family_photos ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: student_guardians; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE public.student_guardians ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: student_illness_records; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE public.student_illness_records ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: student_medical_notes; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE public.student_medical_notes ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: student_medical_observations; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE public.student_medical_observations ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: student_notes; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE public.student_notes ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: student_office_flags; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE public.student_office_flags ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: student_office_use; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE public.student_office_use ENABLE ROW LEVEL SECURITY;
+
+--
 -- Name: student_profiles; Type: ROW SECURITY; Schema: public; Owner: -
 --
 
@@ -11733,6 +14450,18 @@ ALTER TABLE public.student_profiles ENABLE ROW LEVEL SECURITY;
 --
 
 ALTER TABLE public.student_promotions ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: student_siblings; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE public.student_siblings ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: student_topic_bookmarks; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE public.student_topic_bookmarks ENABLE ROW LEVEL SECURITY;
 
 --
 -- Name: student_transfers; Type: ROW SECURITY; Schema: public; Owner: -
@@ -11757,6 +14486,12 @@ ALTER TABLE public.subject_syllabi ENABLE ROW LEVEL SECURITY;
 --
 
 ALTER TABLE public.subject_textbooks ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: syllabus_topics; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE public.syllabus_topics ENABLE ROW LEVEL SECURITY;
 
 --
 -- Name: syllabus_units; Type: ROW SECURITY; Schema: public; Owner: -
@@ -11784,6 +14519,20 @@ CREATE POLICY tenant_isolation ON public.academic_terms USING (((current_setting
 
 
 --
+-- Name: admission_batches tenant_isolation; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY tenant_isolation ON public.admission_batches USING (((current_setting('app.current_platform'::text, true) = 'true'::text) OR ((institution_id)::text = current_setting('app.current_institution_id'::text, true))));
+
+
+--
+-- Name: admission_contacts tenant_isolation; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY tenant_isolation ON public.admission_contacts USING (((current_setting('app.current_platform'::text, true) = 'true'::text) OR ((institution_id)::text = current_setting('app.current_institution_id'::text, true))));
+
+
+--
 -- Name: admissions tenant_isolation; Type: POLICY; Schema: public; Owner: -
 --
 
@@ -11802,6 +14551,20 @@ CREATE POLICY tenant_isolation ON public.alumni_records USING (((current_setting
 --
 
 CREATE POLICY tenant_isolation ON public.api_keys USING (((current_setting('app.current_platform'::text, true) = 'true'::text) OR ((institution_id)::text = current_setting('app.current_institution_id'::text, true))));
+
+
+--
+-- Name: attendance_audit tenant_isolation; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY tenant_isolation ON public.attendance_audit USING (((current_setting('app.current_platform'::text, true) = 'true'::text) OR ((institution_id)::text = current_setting('app.current_institution_id'::text, true))));
+
+
+--
+-- Name: attendance_decisions tenant_isolation; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY tenant_isolation ON public.attendance_decisions USING (((current_setting('app.current_platform'::text, true) = 'true'::text) OR ((institution_id)::text = current_setting('app.current_institution_id'::text, true))));
 
 
 --
@@ -11830,6 +14593,13 @@ CREATE POLICY tenant_isolation ON public.attendance_summary USING (((current_set
 --
 
 CREATE POLICY tenant_isolation ON public.audit_logs USING (((current_setting('app.current_platform'::text, true) = 'true'::text) OR ((institution_id)::text = current_setting('app.current_institution_id'::text, true))));
+
+
+--
+-- Name: authority_documents tenant_isolation; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY tenant_isolation ON public.authority_documents USING (((current_setting('app.current_platform'::text, true) = 'true'::text) OR ((institution_id)::text = current_setting('app.current_institution_id'::text, true))));
 
 
 --
@@ -11903,10 +14673,45 @@ CREATE POLICY tenant_isolation ON public.bus_trips USING (((current_setting('app
 
 
 --
+-- Name: calendar_actions tenant_isolation; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY tenant_isolation ON public.calendar_actions USING (((current_setting('app.current_platform'::text, true) = 'true'::text) OR ((institution_id)::text = current_setting('app.current_institution_id'::text, true))));
+
+
+--
+-- Name: calendar_day_tasks tenant_isolation; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY tenant_isolation ON public.calendar_day_tasks USING (((current_setting('app.current_platform'::text, true) = 'true'::text) OR ((institution_id)::text = current_setting('app.current_institution_id'::text, true))));
+
+
+--
 -- Name: calendar_days tenant_isolation; Type: POLICY; Schema: public; Owner: -
 --
 
 CREATE POLICY tenant_isolation ON public.calendar_days USING (((current_setting('app.current_platform'::text, true) = 'true'::text) OR ((institution_id)::text = current_setting('app.current_institution_id'::text, true))));
+
+
+--
+-- Name: calendar_declarations tenant_isolation; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY tenant_isolation ON public.calendar_declarations USING (((current_setting('app.current_platform'::text, true) = 'true'::text) OR ((institution_id)::text = current_setting('app.current_institution_id'::text, true))));
+
+
+--
+-- Name: calendar_sources tenant_isolation; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY tenant_isolation ON public.calendar_sources USING (((current_setting('app.current_platform'::text, true) = 'true'::text) OR ((institution_id)::text = current_setting('app.current_institution_id'::text, true))));
+
+
+--
+-- Name: campuses tenant_isolation; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY tenant_isolation ON public.campuses USING (((current_setting('app.current_platform'::text, true) = 'true'::text) OR ((institution_id)::text = current_setting('app.current_institution_id'::text, true))));
 
 
 --
@@ -12008,6 +14813,13 @@ CREATE POLICY tenant_isolation ON public.domain_events USING (((current_setting(
 
 
 --
+-- Name: enrollment_import_queue tenant_isolation; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY tenant_isolation ON public.enrollment_import_queue USING (((current_setting('app.current_platform'::text, true) = 'true'::text) OR ((institution_id)::text = current_setting('app.current_institution_id'::text, true))));
+
+
+--
 -- Name: enrollments tenant_isolation; Type: POLICY; Schema: public; Owner: -
 --
 
@@ -12040,6 +14852,20 @@ CREATE POLICY tenant_isolation ON public.exam_registrations USING (((current_set
 --
 
 CREATE POLICY tenant_isolation ON public.exam_seating USING (((current_setting('app.current_platform'::text, true) = 'true'::text) OR ((institution_id)::text = current_setting('app.current_institution_id'::text, true))));
+
+
+--
+-- Name: exam_series tenant_isolation; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY tenant_isolation ON public.exam_series USING (((current_setting('app.current_platform'::text, true) = 'true'::text) OR ((institution_id)::text = current_setting('app.current_institution_id'::text, true))));
+
+
+--
+-- Name: exam_sessions tenant_isolation; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY tenant_isolation ON public.exam_sessions USING (((current_setting('app.current_platform'::text, true) = 'true'::text) OR ((institution_id)::text = current_setting('app.current_institution_id'::text, true))));
 
 
 --
@@ -12141,6 +14967,13 @@ CREATE POLICY tenant_isolation ON public.fee_heads USING (((current_setting('app
 
 
 --
+-- Name: fee_instalments tenant_isolation; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY tenant_isolation ON public.fee_instalments USING (((current_setting('app.current_platform'::text, true) = 'true'::text) OR ((institution_id)::text = current_setting('app.current_institution_id'::text, true))));
+
+
+--
 -- Name: fee_receipts tenant_isolation; Type: POLICY; Schema: public; Owner: -
 --
 
@@ -12180,6 +15013,13 @@ CREATE POLICY tenant_isolation ON public.grade_bands USING (((current_setting('a
 --
 
 CREATE POLICY tenant_isolation ON public.grade_scales USING (((current_setting('app.current_platform'::text, true) = 'true'::text) OR ((institution_id)::text = current_setting('app.current_institution_id'::text, true))));
+
+
+--
+-- Name: idempotency_keys tenant_isolation; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY tenant_isolation ON public.idempotency_keys USING (((current_setting('app.current_platform'::text, true) = 'true'::text) OR ((institution_id)::text = current_setting('app.current_institution_id'::text, true))));
 
 
 --
@@ -12337,24 +15177,17 @@ CREATE POLICY tenant_isolation ON public.notifications USING (((current_setting(
 
 
 --
--- Name: org_assignments tenant_isolation; Type: POLICY; Schema: public; Owner: -
---
-
-CREATE POLICY tenant_isolation ON public.org_assignments USING (((current_setting('app.current_platform'::text, true) = 'true'::text) OR ((institution_id)::text = current_setting('app.current_institution_id'::text, true))));
-
-
---
--- Name: org_units tenant_isolation; Type: POLICY; Schema: public; Owner: -
---
-
-CREATE POLICY tenant_isolation ON public.org_units USING (((current_setting('app.current_platform'::text, true) = 'true'::text) OR ((institution_id)::text = current_setting('app.current_institution_id'::text, true))));
-
-
---
 -- Name: period_grids tenant_isolation; Type: POLICY; Schema: public; Owner: -
 --
 
 CREATE POLICY tenant_isolation ON public.period_grids USING (((current_setting('app.current_platform'::text, true) = 'true'::text) OR ((institution_id)::text = current_setting('app.current_institution_id'::text, true))));
+
+
+--
+-- Name: periods tenant_isolation; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY tenant_isolation ON public.periods USING (((current_setting('app.current_platform'::text, true) = 'true'::text) OR ((institution_id)::text = current_setting('app.current_institution_id'::text, true))));
 
 
 --
@@ -12435,10 +15268,31 @@ CREATE POLICY tenant_isolation ON public.role_capability_overrides USING (((curr
 
 
 --
+-- Name: room_spaces tenant_isolation; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY tenant_isolation ON public.room_spaces USING (((current_setting('app.current_platform'::text, true) = 'true'::text) OR ((institution_id)::text = current_setting('app.current_institution_id'::text, true))));
+
+
+--
 -- Name: rooms tenant_isolation; Type: POLICY; Schema: public; Owner: -
 --
 
 CREATE POLICY tenant_isolation ON public.rooms USING (((current_setting('app.current_platform'::text, true) = 'true'::text) OR ((institution_id)::text = current_setting('app.current_institution_id'::text, true))));
+
+
+--
+-- Name: scope_assignments tenant_isolation; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY tenant_isolation ON public.scope_assignments USING (((current_setting('app.current_platform'::text, true) = 'true'::text) OR ((institution_id)::text = current_setting('app.current_institution_id'::text, true))));
+
+
+--
+-- Name: scope_nodes tenant_isolation; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY tenant_isolation ON public.scope_nodes USING (((current_setting('app.current_platform'::text, true) = 'true'::text) OR ((institution_id)::text = current_setting('app.current_institution_id'::text, true))));
 
 
 --
@@ -12453,6 +15307,13 @@ CREATE POLICY tenant_isolation ON public.sections USING (((current_setting('app.
 --
 
 CREATE POLICY tenant_isolation ON public.security_events USING (((current_setting('app.current_platform'::text, true) = 'true'::text) OR ((institution_id)::text = current_setting('app.current_institution_id'::text, true))));
+
+
+--
+-- Name: session_attendees tenant_isolation; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY tenant_isolation ON public.session_attendees USING (((current_setting('app.current_platform'::text, true) = 'true'::text) OR ((institution_id)::text = current_setting('app.current_institution_id'::text, true))));
 
 
 --
@@ -12477,6 +15338,83 @@ CREATE POLICY tenant_isolation ON public.stored_notifications USING (((current_s
 
 
 --
+-- Name: student_additional_info tenant_isolation; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY tenant_isolation ON public.student_additional_info USING (((current_setting('app.current_platform'::text, true) = 'true'::text) OR ((institution_id)::text = current_setting('app.current_institution_id'::text, true))));
+
+
+--
+-- Name: student_addresses tenant_isolation; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY tenant_isolation ON public.student_addresses USING (((current_setting('app.current_platform'::text, true) = 'true'::text) OR ((institution_id)::text = current_setting('app.current_institution_id'::text, true))));
+
+
+--
+-- Name: student_documents tenant_isolation; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY tenant_isolation ON public.student_documents USING (((current_setting('app.current_platform'::text, true) = 'true'::text) OR ((institution_id)::text = current_setting('app.current_institution_id'::text, true))));
+
+
+--
+-- Name: student_family_photos tenant_isolation; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY tenant_isolation ON public.student_family_photos USING (((current_setting('app.current_platform'::text, true) = 'true'::text) OR ((institution_id)::text = current_setting('app.current_institution_id'::text, true))));
+
+
+--
+-- Name: student_guardians tenant_isolation; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY tenant_isolation ON public.student_guardians USING (((current_setting('app.current_platform'::text, true) = 'true'::text) OR ((institution_id)::text = current_setting('app.current_institution_id'::text, true))));
+
+
+--
+-- Name: student_illness_records tenant_isolation; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY tenant_isolation ON public.student_illness_records USING (((current_setting('app.current_platform'::text, true) = 'true'::text) OR ((institution_id)::text = current_setting('app.current_institution_id'::text, true))));
+
+
+--
+-- Name: student_medical_notes tenant_isolation; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY tenant_isolation ON public.student_medical_notes USING (((current_setting('app.current_platform'::text, true) = 'true'::text) OR ((institution_id)::text = current_setting('app.current_institution_id'::text, true))));
+
+
+--
+-- Name: student_medical_observations tenant_isolation; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY tenant_isolation ON public.student_medical_observations USING (((current_setting('app.current_platform'::text, true) = 'true'::text) OR ((institution_id)::text = current_setting('app.current_institution_id'::text, true))));
+
+
+--
+-- Name: student_notes tenant_isolation; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY tenant_isolation ON public.student_notes USING (((current_setting('app.current_platform'::text, true) = 'true'::text) OR ((institution_id)::text = current_setting('app.current_institution_id'::text, true))));
+
+
+--
+-- Name: student_office_flags tenant_isolation; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY tenant_isolation ON public.student_office_flags USING (((current_setting('app.current_platform'::text, true) = 'true'::text) OR ((institution_id)::text = current_setting('app.current_institution_id'::text, true))));
+
+
+--
+-- Name: student_office_use tenant_isolation; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY tenant_isolation ON public.student_office_use USING (((current_setting('app.current_platform'::text, true) = 'true'::text) OR ((institution_id)::text = current_setting('app.current_institution_id'::text, true))));
+
+
+--
 -- Name: student_profiles tenant_isolation; Type: POLICY; Schema: public; Owner: -
 --
 
@@ -12488,6 +15426,20 @@ CREATE POLICY tenant_isolation ON public.student_profiles USING (((current_setti
 --
 
 CREATE POLICY tenant_isolation ON public.student_promotions USING (((current_setting('app.current_platform'::text, true) = 'true'::text) OR ((institution_id)::text = current_setting('app.current_institution_id'::text, true))));
+
+
+--
+-- Name: student_siblings tenant_isolation; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY tenant_isolation ON public.student_siblings USING (((current_setting('app.current_platform'::text, true) = 'true'::text) OR ((institution_id)::text = current_setting('app.current_institution_id'::text, true))));
+
+
+--
+-- Name: student_topic_bookmarks tenant_isolation; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY tenant_isolation ON public.student_topic_bookmarks USING (((current_setting('app.current_platform'::text, true) = 'true'::text) OR ((institution_id)::text = current_setting('app.current_institution_id'::text, true))));
 
 
 --
@@ -12516,6 +15468,13 @@ CREATE POLICY tenant_isolation ON public.subject_syllabi USING (((current_settin
 --
 
 CREATE POLICY tenant_isolation ON public.subject_textbooks USING (((current_setting('app.current_platform'::text, true) = 'true'::text) OR ((institution_id)::text = current_setting('app.current_institution_id'::text, true))));
+
+
+--
+-- Name: syllabus_topics tenant_isolation; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY tenant_isolation ON public.syllabus_topics USING (((current_setting('app.current_platform'::text, true) = 'true'::text) OR ((institution_id)::text = current_setting('app.current_institution_id'::text, true))));
 
 
 --
@@ -12572,6 +15531,13 @@ CREATE POLICY tenant_isolation ON public.timetable_slots USING (((current_settin
 --
 
 CREATE POLICY tenant_isolation ON public.topic_completions USING (((current_setting('app.current_platform'::text, true) = 'true'::text) OR ((institution_id)::text = current_setting('app.current_institution_id'::text, true))));
+
+
+--
+-- Name: user_campuses tenant_isolation; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY tenant_isolation ON public.user_campuses USING (((current_setting('app.current_platform'::text, true) = 'true'::text) OR ((institution_id)::text = current_setting('app.current_institution_id'::text, true))));
 
 
 --
@@ -12654,6 +15620,12 @@ ALTER TABLE public.timetable_slots ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.topic_completions ENABLE ROW LEVEL SECURITY;
 
 --
+-- Name: user_campuses; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE public.user_campuses ENABLE ROW LEVEL SECURITY;
+
+--
 -- Name: user_capability_overrides; Type: ROW SECURITY; Schema: public; Owner: -
 --
 
@@ -12694,67 +15666,6 @@ ALTER TABLE public.whatsapp_group_mappings ENABLE ROW LEVEL SECURITY;
 --
 
 ALTER TABLE public.workflow_instances ENABLE ROW LEVEL SECURITY;
-
---
--- Name: artifacts; Type: TABLE; Schema: public; Owner: -
---
-
-CREATE TABLE public.artifacts (
-    id character varying(36) NOT NULL,
-    institution_id character varying(20) NOT NULL,
-    owner_id character varying(128) NOT NULL,
-    entity_type character varying(48) NOT NULL,
-    entity_id character varying(36),
-    kind character varying(48) NOT NULL,
-    storage_path character varying(1024) NOT NULL,
-    sha256 character varying(64) NOT NULL,
-    mime character varying(128) NOT NULL,
-    size_bytes bigint NOT NULL,
-    security_status character varying(32) NOT NULL,
-    is_active boolean NOT NULL,
-    expires_at timestamp without time zone,
-    created_at timestamp without time zone NOT NULL
-);
-
-ALTER TABLE ONLY public.artifacts FORCE ROW LEVEL SECURITY;
-
---
--- Name: artifact_usage; Type: TABLE; Schema: public; Owner: -
---
-
-CREATE TABLE public.artifact_usage (
-    institution_id character varying(20) NOT NULL,
-    user_id character varying(128) NOT NULL,
-    kind character varying(48) NOT NULL,
-    bytes bigint NOT NULL,
-    count integer NOT NULL
-);
-
-ALTER TABLE ONLY public.artifact_usage FORCE ROW LEVEL SECURITY;
-
---
--- Name: artifacts; Type: ROW SECURITY; Schema: public; Owner: -
---
-
-ALTER TABLE public.artifacts ENABLE ROW LEVEL SECURITY;
-
---
--- Name: artifact_usage; Type: ROW SECURITY; Schema: public; Owner: -
---
-
-ALTER TABLE public.artifact_usage ENABLE ROW LEVEL SECURITY;
-
---
--- Name: artifacts tenant_isolation; Type: POLICY; Schema: public; Owner: -
---
-
-CREATE POLICY tenant_isolation ON public.artifacts USING (((current_setting('app.current_platform'::text, true) = 'true'::text) OR ((institution_id)::text = current_setting('app.current_institution_id'::text, true))));
-
---
--- Name: artifact_usage tenant_isolation; Type: POLICY; Schema: public; Owner: -
---
-
-CREATE POLICY tenant_isolation ON public.artifact_usage USING (((current_setting('app.current_platform'::text, true) = 'true'::text) OR ((institution_id)::text = current_setting('app.current_institution_id'::text, true))));
 
 --
 -- PostgreSQL database dump complete
