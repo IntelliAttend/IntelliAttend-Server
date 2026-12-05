@@ -1,0 +1,98 @@
+name: Remediate Staging DB (migrations + RLS role)
+
+# TEMPORARY, manual-dispatch only. This is a deliberate WRITE workflow for the
+# isolated staging database (synthetic data only). It is NOT part of the
+# read-only audit and must never target production.
+#
+# Rollback (only if explicitly instructed):
+#   echo "ALTER ROLE intelliattend SUPERUSER BYPASSRLS;" | docker exec -i \
+#     intelliattend-db-staging sh -c 'PGPASSWORD="$POSTGRES_PASSWORD" psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -v ON_ERROR_STOP=1 -At'
+
+on:
+  workflow_dispatch:
+
+concurrency:
+  group: remediate-staging-db
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  SSH_OPTS: -o ServerAliveInterval=15 -o ServerAliveCountMax=3 -o StrictHostKeyChecking=accept-new -o ConnectTimeout=15 -i ~/.ssh/staging_key
+
+jobs:
+  remediate:
+    name: Guarded staging DB remediation
+    runs-on: [self-hosted, Linux, staging-runner]
+    environment: test
+    steps:
+      - name: Configure staging SSH
+        run: |
+          mkdir -p ~/.ssh
+          echo "${{ secrets.STAGING_SSH_KEY }}" > ~/.ssh/staging_key
+          chmod 600 ~/.ssh/staging_key
+          ssh-keyscan -H "${{ secrets.STAGING_HOST }}" >> ~/.ssh/known_hosts 2>/dev/null || true
+
+      - name: Guarded remediation (staging DB only)
+        run: |
+          ssh $SSH_OPTS "${{ secrets.STAGING_USER }}@${{ secrets.STAGING_HOST }}" bash -s <<'REMEDIATE' | sed -E 's/((password|passwd|pwd|token|secret|api[_-]?key|dsn)[=: ]+)[^ ,;"'"'"']+/\1***REDACTED***/Ig'
+          set -euo pipefail
+
+          echo "===== 0. GUARDS (refuse to touch anything but staging) ====="
+          DBNAME=$(echo "SELECT current_database();" | docker exec -i intelliattend-db-staging sh -c 'PGPASSWORD="$POSTGRES_PASSWORD" psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -At')
+          DBUSER=$(echo "SELECT current_user;" | docker exec -i intelliattend-db-staging sh -c 'PGPASSWORD="$POSTGRES_PASSWORD" psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -At')
+          echo "database=$DBNAME user=$DBUSER"
+          [ "$DBNAME" = "intelliattend_school_staging" ] || { echo "ABORT: not the staging database" >&2; exit 1; }
+          [ "$DBUSER" = "intelliattend" ] || { echo "ABORT: unexpected DB user" >&2; exit 1; }
+
+          echo "--- conflict guard: board_profiles.section_id must be absent ---"
+          HAS_SECTION=$(echo "SELECT count(*) FROM information_schema.columns WHERE table_name='board_profiles' AND column_name='section_id';" | docker exec -i intelliattend-db-staging sh -c 'PGPASSWORD="$POSTGRES_PASSWORD" psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -At')
+          echo "board_profiles.section_id count=$HAS_SECTION"
+          [ "$HAS_SECTION" = "0" ] || { echo "ABORT: 0095_board_profile_section would conflict with an existing column" >&2; exit 1; }
+
+          echo "===== 1. PRE-STATE ====="
+          echo "--- alembic current ---"
+          docker exec intelliattend-api-staging alembic current 2>&1 | tail -3
+          echo "--- runtime role before ---"
+          echo "SELECT rolname,rolsuper,rolbypassrls FROM pg_roles WHERE rolname='intelliattend';" | docker exec -i intelliattend-db-staging sh -c 'PGPASSWORD="$POSTGRES_PASSWORD" psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -At'
+
+          echo "===== 2. MIGRATE TO HEAD ====="
+          docker exec intelliattend-api-staging env PGOPTIONS="-c lock_timeout=5000" alembic upgrade head
+          CURRENT=$(docker exec intelliattend-api-staging alembic current 2>&1 | tail -1 | awk '{print $1}')
+          HEAD=$(docker exec intelliattend-api-staging alembic heads 2>&1 | tail -1 | awk '{print $1}')
+          echo "alembic current=$CURRENT head=$HEAD"
+          [ -n "$CURRENT" ] && [ "$CURRENT" = "$HEAD" ] || { echo "ABORT: migration did not reach head" >&2; exit 1; }
+          echo "--- submitted_at type after ---"
+          echo "SELECT data_type FROM information_schema.columns WHERE table_name='attendance_sessions' AND column_name='submitted_at';" | docker exec -i intelliattend-db-staging sh -c 'PGPASSWORD="$POSTGRES_PASSWORD" psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -At'
+
+          echo "===== 3. RLS ROLE REMEDIATION ====="
+          echo "ALTER ROLE intelliattend NOSUPERUSER NOBYPASSRLS;" | docker exec -i intelliattend-db-staging sh -c 'PGPASSWORD="$POSTGRES_PASSWORD" psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -v ON_ERROR_STOP=1 -At'
+          FLAGS=$(echo "SELECT rolsuper::text || '|' || rolbypassrls::text FROM pg_roles WHERE rolname='intelliattend';" | docker exec -i intelliattend-db-staging sh -c 'PGPASSWORD="$POSTGRES_PASSWORD" psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -At')
+          echo "role flags after=$FLAGS"
+          [ "$FLAGS" = "f|f" ] || { echo "ABORT: role flags not remediated" >&2; exit 1; }
+
+          echo "===== 4. RECYCLE API CONNECTIONS ====="
+          docker restart intelliattend-api-staging
+          CODE=ERR
+          for i in $(seq 1 20); do
+            CODE=$(curl -s -o /dev/null -w '%{http_code}' -m 5 http://127.0.0.1:8001/api/v1/health || true)
+            [ "$CODE" = "200" ] && break
+            sleep 3
+          done
+          [ "$CODE" = "200" ] || { echo "ABORT: staging unhealthy after restart" >&2; exit 1; }
+          echo "staging healthy after restart (attempt $i)"
+
+          echo "===== 5. FINAL VERIFICATION ====="
+          echo "--- role flags (fresh connection) ---"
+          echo "SELECT rolname,rolsuper,rolbypassrls FROM pg_roles WHERE rolname='intelliattend';" | docker exec -i intelliattend-db-staging sh -c 'PGPASSWORD="$POSTGRES_PASSWORD" psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -At'
+          echo "--- alembic current ---"
+          docker exec intelliattend-api-staging alembic current 2>&1 | tail -1
+          echo "--- health ---"
+          echo "/api/v1/health -> $CODE"
+          echo "===== REMEDIATION COMPLETE ====="
+          REMEDIATE
+
+      - name: Cleanup SSH key
+        if: always()
+        run: rm -f ~/.ssh/staging_key
