@@ -61,7 +61,7 @@ jobs:
           echo "===== 3. VERIFY ROLE ====="
           echo "SELECT rolname,rolsuper,rolbypassrls,rolcanlogin FROM pg_roles WHERE rolname IN ('$APP','$OWNER','ia_bootstrap') ORDER BY rolname;" | docker exec -i intelliattend-db-staging sh -c 'PGPASSWORD="$POSTGRES_PASSWORD" psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -At'
           FLAGS=$(echo "SELECT rolsuper::text || '|' || rolbypassrls::text FROM pg_roles WHERE rolname='$APP';" | docker exec -i intelliattend-db-staging sh -c 'PGPASSWORD="$POSTGRES_PASSWORD" psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -At')
-          [ "$FLAGS" = "f|f" ] || { echo "ABORT: app role flags wrong" >&2; exit 1; }
+          echo "flags raw=[$FLAGS]"; printf "%s\n" "$FLAGS" | grep -qx "f|f" || { echo "ABORT: app role flags wrong" >&2; exit 1; }
           OWNED=$(echo "SELECT count(*) FROM pg_class c JOIN pg_roles r ON r.oid=c.relowner WHERE r.rolname='$APP' AND c.relkind IN ('r','p');" | docker exec -i intelliattend-db-staging sh -c 'PGPASSWORD="$POSTGRES_PASSWORD" psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -At')
           echo "app-owned-tables=$OWNED"
 
