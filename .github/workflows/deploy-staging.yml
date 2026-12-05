@@ -31,17 +31,59 @@ env:
 jobs:
   deploy-staging:
     name: Isolated staging deploy + smoke
-    runs-on: [self-hosted, Linux, staging-runner]
+    runs-on: ubuntu-latest
     environment: test
     steps:
       - uses: actions/checkout@v4
 
-      - name: Setup SSH key
+      # GitHub-hosted runners do not ship with doctl. Install the pinned CLI
+      # used by the temporary firewall allow/revoke steps below.
+      - name: Install doctl
         run: |
+          set -euo pipefail
+          curl -fsSL -m 120 \
+            https://github.com/digitalocean/doctl/releases/download/v2.7.0/doctl-2.7.0-linux-amd64.tar.gz \
+            | tar -xz
+          sudo install -m 0755 doctl /usr/local/bin/doctl
+          doctl version
+
+      - name: Temporarily allow this runner's IP for staging SSH
+        id: ssh_allow
+        env:
+          DO_ACCESS_TOKEN: ${{ secrets.DO_ACCESS_TOKEN }}
+        run: |
+          set -euo pipefail
+          FIREWALL_ID=6865c1b7-2ad4-43ac-9db8-8a640f10a72d
+          RUNNER_IP=$(curl -sS -m 10 https://api.ipify.org)
+          echo "runner_ip=$RUNNER_IP"
+          doctl auth init -t "$DO_ACCESS_TOKEN"
+          doctl compute firewall add-rules "$FIREWALL_ID" \
+            --inbound-rules "protocol:tcp,ports:22,address:${RUNNER_IP}/32,action:allow"
+          echo "ip=${RUNNER_IP}" >> "$GITHUB_OUTPUT"
+
+      - name: Setup SSH key
+        env:
+          STAGING_HOST: ${{ secrets.STAGING_HOST }}
+        run: |
+          set -u
           mkdir -p ~/.ssh
           echo "${{ secrets.STAGING_SSH_KEY }}" > ~/.ssh/staging_key
           chmod 600 ~/.ssh/staging_key
-          ssh-keyscan -H "${{ secrets.STAGING_HOST }}" >> ~/.ssh/known_hosts 2>/dev/null
+          # DO firewall rules take a few seconds to propagate. Retry the
+          # handshake instead of failing the deploy on the first attempt.
+          ok=0
+          for i in $(seq 1 20); do
+            # -H hashes the hostname, so check for a non-empty file instead of
+            # grepping for the plaintext host.
+            if ssh-keyscan -T 8 -H "$STAGING_HOST" >> ~/.ssh/known_hosts 2>/dev/null \
+              && [ -s ~/.ssh/known_hosts ]; then
+              echo "Host key captured on attempt $i"
+              ok=1
+              break
+            fi
+            sleep 3
+          done
+          [ "$ok" -eq 1 ] || { echo "::error::Cannot reach staging SSH after firewall allow" >&2; exit 1; }
 
       - name: Install staging env + Firebase key on host
         env:
@@ -119,6 +161,19 @@ jobs:
             python3 /tmp/staging_smoke.py http://127.0.0.1:8001
             rm -f /tmp/staging_smoke.py
           SMOKE
+
+      - name: Revoke temporary runner IP from staging firewall
+        if: always()
+        env:
+          DO_ACCESS_TOKEN: ${{ secrets.DO_ACCESS_TOKEN }}
+          RUNNER_IP: ${{ steps.ssh_allow.outputs.ip }}
+        run: |
+          set -u
+          if [ -z "${RUNNER_IP:-}" ]; then echo "No runner IP recorded; nothing to revoke"; exit 0; fi
+          doctl auth init -t "$DO_ACCESS_TOKEN"
+          doctl compute firewall remove-rules 6865c1b7-2ad4-43ac-9db8-8a640f10a72d \
+            --inbound-rules "protocol:tcp,ports:22,address:${RUNNER_IP}/32,action:allow"
+          echo "Revoked staging SSH access for $RUNNER_IP"
 
       - name: Summary
         if: always()

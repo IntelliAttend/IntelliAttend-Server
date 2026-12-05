@@ -155,7 +155,7 @@ services:
       resources:
         limits:
           cpus: '0.5'
-          memory: 768M
+          memory: 1024M
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:8000/api/v1/health"]
       interval: 30s
