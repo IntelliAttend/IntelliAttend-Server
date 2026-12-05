@@ -44,6 +44,14 @@ async def test_pilot_backfill_and_trigger_contract():
         pytest.skip("no PostgreSQL configured (set DATABASE_URL)")
     conn = await asyncpg.connect(url)
     try:
+        # Self-contained fixture: a fresh CI database has no tenant rows.
+        await conn.execute(
+            "INSERT INTO institutions (id, name, status, created_at, updated_at, slug, "
+            "timezone, isolation_mode, legal_name, display_name, institution_type, country, "
+            "fiscal_year_start_month, progression_rule, entitlement_version) "
+            "VALUES ('tenant_leak_a','Leak Test','active',now(),now(),'leak-a','UTC','pool',"
+            "'','','college','IN',7,'annual_grade',1) ON CONFLICT (id) DO NOTHING"
+        )
         definition = await conn.fetchval(
             "select prosrc from pg_proc where proname='enforce_academic_term_lifecycle'"
         )
