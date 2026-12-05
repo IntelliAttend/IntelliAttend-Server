@@ -4,7 +4,7 @@ No endpoint accepts an object key or an institution id. Both are derived from
 the authenticated tenant context and the ledger row.
 """
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Response, UploadFile
 
 from app.core.authorization import AuthContext, authorize
 from app.core.database import get_session_factory
@@ -16,6 +16,7 @@ from app.modules.artifacts.schemas import (
     ArtifactUrlOut,
 )
 from app.services.storage.artifact_service import ArtifactService, ArtifactServiceError
+from app.services.storage.object_store import ObjectStoreUnavailableError, get_object_store
 
 router = APIRouter(prefix="/api/v1/artifacts", tags=["Artifacts"])
 
@@ -73,6 +74,38 @@ async def artifact_url(
             )
         except ArtifactServiceError as exc:
             raise _fail(exc) from exc
+
+
+@router.get("/{artifact_id}/content")
+async def artifact_content(
+    artifact_id: str,
+    ctx: AuthContext = Depends(authorize()),
+):
+    """Serve an artifact's bytes through its tenant-scoped ledger row.
+
+    Used by the local development adapter, which cannot issue signed object
+    store URLs. Production deployments use provider-signed URLs instead.
+    """
+    factory = get_session_factory()
+    async with factory() as session:
+        try:
+            artifact = await ArtifactService.get_for_read(
+                session, artifact_id=artifact_id, actor_id=ctx.user_id, role=ctx.role
+            )
+        except ArtifactServiceError as exc:
+            raise _fail(exc) from exc
+        file_name = (artifact.original_name or artifact.storage_path.rsplit("/", 1)[-1]).replace('"', "")
+        try:
+            data, _ = await get_object_store().get(artifact.storage_path)
+        except ObjectStoreUnavailableError as exc:
+            raise HTTPException(
+                status_code=503, detail={"error_code": "STORAGE_UNAVAILABLE"}
+            ) from exc
+    return Response(
+        content=data,
+        media_type=artifact.mime or "application/octet-stream",
+        headers={"Content-Disposition": f'inline; filename="{file_name}"'},
+    )
 
 
 @router.get("", response_model=ArtifactListOut)

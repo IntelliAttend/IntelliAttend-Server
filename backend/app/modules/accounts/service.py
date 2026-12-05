@@ -6,12 +6,13 @@ are computed from ledger entries; no mutable balance column is trusted.
 """
 
 import json
+import re
 import uuid
-from datetime import UTC, date, datetime
-from decimal import Decimal, InvalidOperation
+from datetime import UTC, date, datetime, timedelta
+from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from typing import Any
 
-from sqlalchemy import func, select
+from sqlalchemy import case, func, or_, select
 from sqlalchemy.exc import IntegrityError
 
 from app.core.database import get_session_factory
@@ -21,6 +22,21 @@ VOUCHER_TYPES = ("PAYMENT", "RECEIPT", "CONTRA", "JOURNAL", "DEBIT_NOTE", "CREDI
 ACCOUNT_TYPES = ("CASH", "BANK", "RECEIVABLE", "PAYABLE", "GENERAL")
 HEAD_CATEGORIES = ("ASSET", "LIABILITY", "INCOME", "EXPENSE", "CAPITAL")
 CHEQUE_STATES = ("TO_BE_CLEARED", "SENT_FOR_CLEARANCE", "CLEARED", "BOUNCED", "CANCELLED")
+DEFAULT_PAYMENT_MODES = ("CASH", "BANK_TRANSFER", "CHEQUE", "UPI", "NEFT", "RTGS", "OTHER")
+VOUCHER_PREFIXES = {
+    "PAYMENT": "PV",
+    "RECEIPT": "RV",
+    "CONTRA": "CV",
+    "JOURNAL": "JV",
+    "DEBIT_NOTE": "DN",
+    "CREDIT_NOTE": "CN",
+}
+DEFAULT_NUMBER_FORMAT = "{PREFIX}-{SEQ:5}"
+MAX_AMOUNT = Decimal("9999999999999999.99")
+# Types whose first line is the business/head account and second the cash-bank
+# account. RECEIPT/CREDIT_NOTE mirror the sides.
+DEBIT_BUSINESS_TYPES = ("PAYMENT", "DEBIT_NOTE", "JOURNAL")
+CREDIT_BUSINESS_TYPES = ("RECEIPT", "CREDIT_NOTE", "CONTRA")
 
 
 class AccountsError(ValueError):
@@ -57,6 +73,46 @@ def _date(value: Any) -> date:
 
 def _json(value: Any) -> str | None:
     return json.dumps(value, default=str) if value is not None else None
+
+
+def _format_voucher_number(
+    fmt: str | None,
+    prefix: str,
+    voucher_type: str,
+    financial_year_code: str | None,
+    sequence: int,
+) -> str:
+    """Render an admin-configurable voucher number.
+
+    Supported tokens: ``{PREFIX}``, ``{TYPE}``, ``{FY}`` and ``{SEQ}`` with an
+    optional zero-pad width (``{SEQ:5}``). Unknown braces are left untouched so
+    a malformed format is visible rather than silently corrupting the number.
+    """
+    result = fmt or DEFAULT_NUMBER_FORMAT
+    result = result.replace("{PREFIX}", prefix or VOUCHER_PREFIXES.get(voucher_type, "JV"))
+    result = result.replace("{TYPE}", voucher_type)
+    result = result.replace("{FY}", financial_year_code or "")
+
+    def _pad(match: re.Match[str]) -> str:
+        width = int(match.group(1) or 0)
+        return str(sequence).zfill(width) if width else str(sequence)
+
+    return re.sub(r"\{SEQ(?::(\d+))?\}", _pad, result)
+
+
+def _fy_bounds(start_month: int, on_date: date) -> tuple[date, date]:
+    start_month = min(max(int(start_month or 4), 1), 12)
+    start_year = on_date.year if on_date.month >= start_month else on_date.year - 1
+    starts_on = date(start_year, start_month, 1)
+    if start_month == 1:
+        ends_on = date(start_year, 12, 31)
+    else:
+        ends_on = date(start_year + 1, start_month, 1) - timedelta(days=1)
+    return starts_on, ends_on
+
+
+def _fy_code(starts_on: date, ends_on: date) -> str:
+    return f"FY{starts_on.year}-{str(ends_on.year)[-2:]}"
 
 
 def _audit(
@@ -124,6 +180,10 @@ class AccountsService:
                     "dual_approval_ceiling": 0.0,
                     "default_cash_account_id": None,
                     "default_bank_account_id": None,
+                    "voucher_number_format": DEFAULT_NUMBER_FORMAT,
+                    "payment_modes": list(DEFAULT_PAYMENT_MODES),
+                    "allow_past_dates": True,
+                    "past_date_limit_days": 365,
                 }
             return {
                 "institution_id": row.institution_id,
@@ -132,6 +192,10 @@ class AccountsService:
                 "dual_approval_ceiling": _money(row.dual_approval_ceiling),
                 "default_cash_account_id": row.default_cash_account_id,
                 "default_bank_account_id": row.default_bank_account_id,
+                "voucher_number_format": row.voucher_number_format,
+                "payment_modes": list(row.payment_modes or []),
+                "allow_past_dates": row.allow_past_dates,
+                "past_date_limit_days": row.past_date_limit_days,
             }
 
     @staticmethod
@@ -156,12 +220,29 @@ class AccountsService:
                 "dual_approval_ceiling",
                 "default_cash_account_id",
                 "default_bank_account_id",
+                "allow_past_dates",
+                "past_date_limit_days",
             ):
                 if key in data:
                     value = data[key]
                     if key == "dual_approval_ceiling":
                         value = _dec(value)
+                    if key in ("financial_year_start_month", "past_date_limit_days"):
+                        value = int(value)
                     setattr(row, key, value)
+            if "voucher_number_format" in data:
+                fmt = str(data["voucher_number_format"] or "").strip()
+                if not fmt or len(fmt) > 80 or "{SEQ" not in fmt:
+                    raise AccountsError("INVALID_NUMBER_FORMAT")
+                row.voucher_number_format = fmt
+            if "payment_modes" in data:
+                modes_value = data["payment_modes"]
+                if isinstance(modes_value, str):
+                    modes_value = [part.strip() for part in modes_value.split(",")]
+                modes = [str(mode).strip().upper() for mode in (modes_value or []) if str(mode).strip()]
+                if not modes:
+                    raise AccountsError("PAYMENT_MODES_REQUIRED")
+                row.payment_modes = list(dict.fromkeys(modes))
             row.updated_by = actor_id
             row.updated_at = _now()
             await session.commit()
@@ -215,7 +296,7 @@ class AccountsService:
 
     @staticmethod
     async def list_accounts(tenant_id: str) -> list[dict]:
-        from app.models import Account, AccountHead
+        from app.models import Account, AccountHead, LedgerEntry
 
         factory = get_session_factory()
         async with factory() as session:
@@ -227,15 +308,46 @@ class AccountsService:
                     .order_by(Account.name)
                 )
             ).all()
-            return [
-                {
-                    "id": a.id, "code": a.code, "name": a.name, "head_id": a.head_id,
-                    "head_name": hname, "account_type": a.account_type,
-                    "bank_name": a.bank_name, "opening_balance": _money(a.opening_balance),
-                    "opening_nature": a.opening_nature, "is_active": a.is_active,
-                }
-                for a, hname in rows
-            ]
+            ledger_totals = {
+                account_id: Decimal(str(total or 0))
+                for account_id, total in (
+                    await session.execute(
+                        select(
+                            LedgerEntry.account_id,
+                            func.coalesce(
+                                func.sum(LedgerEntry.debit - LedgerEntry.credit), 0
+                            ),
+                        )
+                        .where(LedgerEntry.institution_id == tenant_id)
+                        .group_by(LedgerEntry.account_id)
+                    )
+                ).all()
+            }
+            result = []
+            for account, head_name in rows:
+                opening = Decimal(str(account.opening_balance or 0))
+                if account.opening_nature == "CREDIT":
+                    opening = -opening
+                balance = opening + ledger_totals.get(account.id, Decimal("0"))
+                result.append(
+                    {
+                        "id": account.id,
+                        "code": account.code,
+                        "name": account.name,
+                        "head_id": account.head_id,
+                        "head_name": head_name,
+                        "account_type": account.account_type,
+                        "bank_name": account.bank_name,
+                        "bank_account_number": account.bank_account_number,
+                        "branch": account.branch,
+                        "ifsc": account.ifsc,
+                        "opening_balance": _money(account.opening_balance),
+                        "opening_nature": account.opening_nature,
+                        "balance": _money(balance),
+                        "is_active": account.is_active,
+                    }
+                )
+            return result
 
     @staticmethod
     async def create_account(tenant_id: str, actor_id: str, data: dict) -> dict:
@@ -266,30 +378,161 @@ class AccountsService:
 
     # ── vouchers ────────────────────────────────────────────────────────────
     @staticmethod
-    async def _next_voucher_no(session: Any, tenant_id: str, voucher_type: str) -> str:
+    async def _accounts_settings_row(session: Any, tenant_id: str) -> Any:
+        from app.models import AccountsSettings
+
+        return (
+            await session.execute(
+                select(AccountsSettings).where(AccountsSettings.institution_id == tenant_id)
+            )
+        ).scalar_one_or_none()
+
+    @staticmethod
+    async def _financial_year_for(
+        session: Any, tenant_id: str, on_date: date, required: bool = False
+    ) -> Any:
+        from app.models import FinancialYear
+
+        row = (
+            await session.execute(
+                select(FinancialYear)
+                .where(
+                    FinancialYear.institution_id == tenant_id,
+                    FinancialYear.is_active.is_(True),
+                    FinancialYear.starts_on <= on_date,
+                    FinancialYear.ends_on >= on_date,
+                )
+                .order_by(FinancialYear.starts_on.desc())
+                .limit(1)
+            )
+        ).scalar_one_or_none()
+        if row is None and required:
+            has_any = (
+                await session.execute(
+                    select(FinancialYear.id)
+                    .where(
+                        FinancialYear.institution_id == tenant_id,
+                        FinancialYear.is_active.is_(True),
+                    )
+                    .limit(1)
+                )
+            ).scalar_one_or_none()
+            if has_any is not None:
+                raise AccountsError("DATE_OUTSIDE_FINANCIAL_YEAR")
+        return row
+
+    @staticmethod
+    async def _next_voucher_no(
+        session: Any, tenant_id: str, voucher_type: str, voucher_date: date | None = None
+    ) -> str:
         from app.models import VoucherSequence
 
-        stmt = (
-            select(VoucherSequence)
-            .where(
-                VoucherSequence.institution_id == tenant_id,
-                VoucherSequence.voucher_type == voucher_type,
-                VoucherSequence.financial_year_id.is_(None),
-            )
-            .with_for_update()
+        voucher_date = voucher_date or date.today()
+        settings = await AccountsService._accounts_settings_row(session, tenant_id)
+        fy = await AccountsService._financial_year_for(session, tenant_id, voucher_date)
+        fy_id = fy.id if fy is not None else None
+        fy_condition = (
+            VoucherSequence.financial_year_id.is_(None)
+            if fy_id is None
+            else VoucherSequence.financial_year_id == fy_id
         )
-        seq = (await session.execute(stmt)).scalar_one_or_none()
+        seq = (
+            await session.execute(
+                select(VoucherSequence)
+                .where(
+                    VoucherSequence.institution_id == tenant_id,
+                    VoucherSequence.voucher_type == voucher_type,
+                    fy_condition,
+                )
+                .with_for_update()
+            )
+        ).scalar_one_or_none()
         if seq is None:
             seq = VoucherSequence(
-                id=_id(), institution_id=tenant_id, voucher_type=voucher_type,
-                prefix={"PAYMENT": "PV", "RECEIPT": "RV", "CONTRA": "CV", "JOURNAL": "JV",
-                        "DEBIT_NOTE": "DN", "CREDIT_NOTE": "CN"}.get(voucher_type, "JV"),
+                id=_id(),
+                institution_id=tenant_id,
+                financial_year_id=fy_id,
+                voucher_type=voucher_type,
+                prefix=VOUCHER_PREFIXES.get(voucher_type, "JV"),
                 last_number=0,
             )
             session.add(seq)
             await session.flush()
         seq.last_number += 1
-        return f"{seq.prefix}-{seq.last_number:05d}"
+        fmt = settings.voucher_number_format if settings is not None else DEFAULT_NUMBER_FORMAT
+        return _format_voucher_number(
+            fmt,
+            seq.prefix,
+            voucher_type,
+            fy.code if fy is not None else None,
+            seq.last_number,
+        )
+
+    @staticmethod
+    async def preview_voucher_number(
+        tenant_id: str, voucher_type: str, voucher_date: str | None = None
+    ) -> dict:
+        from app.models import VoucherSequence
+
+        if voucher_type not in VOUCHER_TYPES:
+            raise AccountsError("INVALID_VOUCHER_TYPE")
+        on_date = _date(voucher_date or date.today())
+        factory = get_session_factory()
+        async with factory() as session:
+            settings = await AccountsService._accounts_settings_row(session, tenant_id)
+            fy = await AccountsService._financial_year_for(session, tenant_id, on_date)
+            fy_id = fy.id if fy is not None else None
+            fy_condition = (
+                VoucherSequence.financial_year_id.is_(None)
+                if fy_id is None
+                else VoucherSequence.financial_year_id == fy_id
+            )
+            seq = (
+                await session.execute(
+                    select(VoucherSequence).where(
+                        VoucherSequence.institution_id == tenant_id,
+                        VoucherSequence.voucher_type == voucher_type,
+                        fy_condition,
+                    )
+                )
+            ).scalar_one_or_none()
+            fmt = (
+                settings.voucher_number_format
+                if settings is not None
+                else DEFAULT_NUMBER_FORMAT
+            )
+            prefix = seq.prefix if seq is not None else VOUCHER_PREFIXES.get(voucher_type, "JV")
+            next_sequence = (seq.last_number if seq is not None else 0) + 1
+            return {
+                "voucher_no": _format_voucher_number(
+                    fmt, prefix, voucher_type, fy.code if fy is not None else None, next_sequence
+                ),
+                "voucher_number_format": fmt,
+                "financial_year": fy.code if fy is not None else None,
+                "preview": True,
+            }
+
+    @staticmethod
+    async def voucher_parties(tenant_id: str, search: str | None = None) -> list[dict]:
+        from app.models import Voucher
+
+        factory = get_session_factory()
+        async with factory() as session:
+            stmt = (
+                select(Voucher.party_name, func.max(Voucher.created_at))
+                .where(
+                    Voucher.institution_id == tenant_id,
+                    Voucher.party_name.is_not(None),
+                    Voucher.party_name != "",
+                )
+                .group_by(Voucher.party_name)
+                .order_by(func.max(Voucher.created_at).desc())
+                .limit(50)
+            )
+            if search:
+                stmt = stmt.where(Voucher.party_name.ilike(f"%{search.strip()}%"))
+            rows = (await session.execute(stmt)).all()
+            return [{"name": name, "last_used": used.isoformat() if used else None} for name, used in rows]
 
     @staticmethod
     async def create_voucher(tenant_id: str, actor_id: str, data: dict) -> dict:
@@ -315,12 +558,15 @@ class AccountsService:
         if total_debit <= 0 or total_debit != total_credit:
             raise AccountsError("UNBALANCED_VOUCHER")
 
+        voucher_date = _date(data.get("voucher_date"))
         factory = get_session_factory()
         async with factory() as session:
-            voucher_no = await AccountsService._next_voucher_no(session, tenant_id, voucher_type)
+            voucher_no = await AccountsService._next_voucher_no(
+                session, tenant_id, voucher_type, voucher_date
+            )
             row = Voucher(
                 id=_id(), institution_id=tenant_id, voucher_no=voucher_no,
-                voucher_date=_date(data.get("voucher_date")), voucher_type=voucher_type,
+                voucher_date=voucher_date, voucher_type=voucher_type,
                 source_domain=data.get("source_domain", "ACCOUNTS"),
                 campus_id=data.get("campus_id"), payment_mode=data.get("payment_mode", "CASH"),
                 reference_no=data.get("reference_no"), description=data.get("description"),
@@ -366,78 +612,839 @@ class AccountsService:
             await session.commit()
         return {"id": row.id, "voucher_no": row.voucher_no, "status": row.status}
 
+    # ── voucher entry (single business form -> balanced double entry) ───────
     @staticmethod
-    async def list_vouchers(tenant_id: str, filters: dict | None = None) -> list[dict]:
-        from app.models import Voucher
+    def _entry_amount(data: dict) -> Decimal:
+        amount = _dec(data.get("amount"))
+        if amount <= 0 or amount > MAX_AMOUNT:
+            raise AccountsError("INVALID_AMOUNT")
+        try:
+            return amount.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+        except InvalidOperation as exc:
+            raise AccountsError("INVALID_AMOUNT") from exc
 
-        filters = filters or {}
+    @staticmethod
+    async def _validate_entry_date(
+        session: Any, tenant_id: str, voucher_date: date, settings: Any
+    ) -> Any:
+        today = date.today()
+        if voucher_date > today:
+            raise AccountsError("FUTURE_DATE_NOT_ALLOWED")
+        if settings is not None:
+            if not settings.allow_past_dates and voucher_date < today:
+                raise AccountsError("PAST_DATE_NOT_ALLOWED")
+            limit = int(settings.past_date_limit_days or 0)
+            if limit > 0 and (today - voucher_date).days > limit:
+                raise AccountsError("DATE_OUTSIDE_ALLOWED_PERIOD")
+        return await AccountsService._financial_year_for(
+            session, tenant_id, voucher_date, required=True
+        )
+
+    @staticmethod
+    async def _entry_accounts(session: Any, tenant_id: str, data: dict) -> tuple[Any, Any, Any]:
+        """Resolve and validate the business head/account and the cash-bank side."""
+        from app.models import Account, AccountHead
+
+        voucher_type = str(data.get("voucher_type") or "").upper()
+        account_id = data.get("head_account_id") or data.get("account_id")
+        head_id = data.get("head_id")
+        cash_account_id = data.get("cash_account_id") or data.get("counter_account_id")
+        if not account_id:
+            raise AccountsError("ACCOUNT_REQUIRED")
+        if not cash_account_id:
+            raise AccountsError("CASH_ACCOUNT_REQUIRED")
+
+        business = (
+            await session.execute(
+                select(Account).where(
+                    Account.institution_id == tenant_id, Account.id == account_id
+                )
+            )
+        ).scalar_one_or_none()
+        if business is None or not business.is_active:
+            raise AccountsError("INVALID_VOUCHER_ACCOUNT")
+        cash = (
+            await session.execute(
+                select(Account).where(
+                    Account.institution_id == tenant_id, Account.id == cash_account_id
+                )
+            )
+        ).scalar_one_or_none()
+        if cash is None or not cash.is_active:
+            raise AccountsError("INVALID_VOUCHER_ACCOUNT")
+
+        if voucher_type == "CONTRA":
+            if business.account_type not in ("CASH", "BANK") or cash.account_type not in (
+                "CASH",
+                "BANK",
+            ):
+                raise AccountsError("CONTRA_REQUIRES_CASH_BANK")
+            if business.id == cash.id:
+                raise AccountsError("CONTRA_ACCOUNTS_MUST_DIFFER")
+            head = (
+                await session.execute(
+                    select(AccountHead).where(
+                        AccountHead.institution_id == tenant_id,
+                        AccountHead.id == business.head_id,
+                    )
+                )
+            ).scalar_one_or_none()
+            if head is None:
+                raise AccountsError("INVALID_VOUCHER_ACCOUNT")
+            return business, cash, head
+
+        head_id = head_id or business.head_id
+        if head_id != business.head_id:
+            raise AccountsError("ACCOUNT_HEAD_MISMATCH")
+        head = (
+            await session.execute(
+                select(AccountHead).where(
+                    AccountHead.institution_id == tenant_id, AccountHead.id == head_id
+                )
+            )
+        ).scalar_one_or_none()
+        if head is None or not head.is_active:
+            raise AccountsError("INVALID_VOUCHER_ACCOUNT")
+
+        if voucher_type not in ("JOURNAL", "CONTRA"):
+            mode = str(data.get("payment_mode") or "CASH").upper()
+            if mode == "CASH" and cash.account_type != "CASH":
+                raise AccountsError("PAYMENT_MODE_ACCOUNT_MISMATCH")
+            if mode in ("BANK_TRANSFER", "CHEQUE", "UPI", "NEFT", "RTGS") and (
+                cash.account_type != "BANK"
+            ):
+                raise AccountsError("PAYMENT_MODE_ACCOUNT_MISMATCH")
+        return business, cash, head
+
+    @staticmethod
+    async def _post_lines(
+        session: Any, tenant_id: str, actor_id: str, row: Any, lines: list[Any]
+    ) -> None:
+        """Write the append-only ledger entries for a voucher's lines."""
+        from app.models import LedgerEntry
+
+        for line in lines:
+            current = (
+                await session.execute(
+                    select(
+                        func.coalesce(func.sum(LedgerEntry.debit - LedgerEntry.credit), 0)
+                    ).where(
+                        LedgerEntry.institution_id == tenant_id,
+                        LedgerEntry.account_id == line.account_id,
+                    )
+                )
+            ).scalar_one() or Decimal("0")
+            balance = Decimal(str(current)) + (line.debit - line.credit)
+            session.add(
+                LedgerEntry(
+                    id=_id(),
+                    institution_id=tenant_id,
+                    voucher_id=row.id,
+                    account_id=line.account_id,
+                    head_id=line.head_id,
+                    entry_date=row.voucher_date,
+                    value_date=row.voucher_date,
+                    debit=line.debit,
+                    credit=line.credit,
+                    balance_after=balance,
+                    source_domain=row.source_domain,
+                    reference_no=row.reference_no,
+                    narration=line.narration,
+                    actor_id=actor_id,
+                    posted_at=_now(),
+                )
+            )
+
+    @staticmethod
+    async def _voucher_detail(session: Any, tenant_id: str, voucher_id: str) -> dict:
+        from app.models import (
+            Account,
+            AccountHead,
+            Artifact,
+            User,
+            Voucher,
+            VoucherLine,
+        )
+
+        row = (
+            await session.execute(
+                select(Voucher).where(
+                    Voucher.institution_id == tenant_id, Voucher.id == voucher_id
+                )
+            )
+        ).scalar_one_or_none()
+        if row is None or row.institution_id != tenant_id:
+            raise AccountsError("VOUCHER_NOT_FOUND")
+        lines = (
+            await session.execute(
+                select(
+                    VoucherLine,
+                    Account.name,
+                    Account.code,
+                    Account.account_type,
+                    AccountHead.name,
+                    AccountHead.code,
+                )
+                .join(Account, Account.id == VoucherLine.account_id)
+                .join(AccountHead, AccountHead.id == VoucherLine.head_id)
+                .where(
+                    VoucherLine.institution_id == tenant_id,
+                    VoucherLine.voucher_id == row.id,
+                )
+                .order_by(VoucherLine.line_order)
+            )
+        ).all()
+        attachments = (
+            await session.execute(
+                select(Artifact)
+                .where(
+                    Artifact.institution_id == tenant_id,
+                    Artifact.entity_type == "voucher",
+                    Artifact.entity_id == row.id,
+                    Artifact.is_active.is_(True),
+                )
+                .order_by(Artifact.created_at)
+            )
+        ).scalars().all()
+        actor_ids = {
+            value
+            for value in (
+                row.created_by,
+                row.updated_by,
+                row.approved_by,
+                row.posted_by,
+                row.cancelled_by,
+            )
+            if value
+        }
+        names: dict[str, str] = {}
+        if actor_ids:
+            names = {
+                user_id: name
+                for user_id, name in (
+                    await session.execute(
+                        scope_select(select(User.id, User.name), User)
+                        .where(User.institution_id == tenant_id, User.id.in_(actor_ids))
+                    )
+                ).all()
+            }
+        return {
+            "id": row.id,
+            "voucher_no": row.voucher_no,
+            "voucher_date": row.voucher_date.isoformat(),
+            "voucher_type": row.voucher_type,
+            "source_domain": row.source_domain,
+            "campus_id": row.campus_id,
+            "payment_mode": row.payment_mode,
+            "reference_no": row.reference_no,
+            "party_name": row.party_name,
+            "description": row.description,
+            "remarks": row.remarks,
+            "total_debit": _money(row.total_debit),
+            "total_credit": _money(row.total_credit),
+            "status": row.status,
+            "created_by": row.created_by,
+            "created_by_name": names.get(row.created_by or ""),
+            "updated_by": row.updated_by,
+            "approved_by": row.approved_by,
+            "posted_by": row.posted_by,
+            "cancelled_by": row.cancelled_by,
+            "created_at": row.created_at.isoformat() if row.created_at else None,
+            "updated_at": row.updated_at.isoformat() if row.updated_at else None,
+            "approved_at": row.approved_at.isoformat() if row.approved_at else None,
+            "posted_at": row.posted_at.isoformat() if row.posted_at else None,
+            "cancelled_at": row.cancelled_at.isoformat() if row.cancelled_at else None,
+            "cancellation_reason": row.cancellation_reason,
+            "idempotency_key": row.idempotency_key,
+            "duplicate": False,
+            "lines": [
+                {
+                    "id": line.id,
+                    "account_id": line.account_id,
+                    "account_name": account_name,
+                    "account_code": account_code,
+                    "account_type": account_type,
+                    "head_id": line.head_id,
+                    "head_name": head_name,
+                    "head_code": head_code,
+                    "debit": _money(line.debit),
+                    "credit": _money(line.credit),
+                    "narration": line.narration,
+                }
+                for line, account_name, account_code, account_type, head_name, head_code in lines
+            ],
+            "attachments": [
+                {
+                    "id": artifact.id,
+                    "file_name": artifact.original_name
+                    or artifact.storage_path.rsplit("/", 1)[-1],
+                    "mime": artifact.mime,
+                    "size_bytes": artifact.size_bytes,
+                    "security_status": artifact.security_status,
+                    "created_at": artifact.created_at.isoformat()
+                    if artifact.created_at
+                    else None,
+                }
+                for artifact in attachments
+            ],
+        }
+
+    @staticmethod
+    async def create_voucher_entry(
+        tenant_id: str, actor_id: str, data: dict, can_post: bool = True
+    ) -> dict:
+        """Create one balanced voucher from the single-form entry payload.
+
+        The client never supplies debit/credit totals. The server derives the
+        two lines from the transaction type, validates the accounting period,
+        posts the ledger inside the same transaction and binds attachments.
+        """
+        from app.models import Account, Voucher, VoucherLine
+
+        voucher_type = str(data.get("voucher_type") or "").upper()
+        if voucher_type not in VOUCHER_TYPES:
+            raise AccountsError("INVALID_VOUCHER_TYPE")
+        amount = AccountsService._entry_amount(data)
+        voucher_date = _date(data.get("voucher_date") or date.today())
+        party_name = str(data.get("party_name") or "").strip()
+        narration = str(data.get("narration") or data.get("description") or "").strip()
+        payment_mode = str(data.get("payment_mode") or "CASH").upper()
+        reference_no = (
+            str(data.get("reference_no")).strip() if data.get("reference_no") else None
+        )
+        idempotency_key = (
+            str(data.get("idempotency_key")).strip()
+            if data.get("idempotency_key")
+            else None
+        )
+        if len(party_name) > 150:
+            raise AccountsError("INVALID_PARTY_NAME")
+        if len(narration) > 2000:
+            raise AccountsError("NARRATION_TOO_LONG")
+        if idempotency_key and len(idempotency_key) > 80:
+            raise AccountsError("INVALID_IDEMPOTENCY_KEY")
+        if voucher_type in ("PAYMENT", "RECEIPT", "DEBIT_NOTE", "CREDIT_NOTE") and not party_name:
+            raise AccountsError("PARTY_REQUIRED")
+        attachment_ids = list(dict.fromkeys(str(v) for v in (data.get("attachment_ids") or [])))
+        if len(attachment_ids) > 10:
+            raise AccountsError("TOO_MANY_ATTACHMENTS")
+
         factory = get_session_factory()
         async with factory() as session:
-            stmt = scope_select(select(Voucher), Voucher).where(Voucher.institution_id == tenant_id)
-            if filters.get("voucher_type"):
-                stmt = stmt.where(Voucher.voucher_type == filters["voucher_type"])
-            if filters.get("status"):
-                stmt = stmt.where(Voucher.status == filters["status"])
-            if filters.get("date_from"):
-                stmt = stmt.where(Voucher.voucher_date >= _date(filters["date_from"]))
-            if filters.get("date_to"):
-                stmt = stmt.where(Voucher.voucher_date <= _date(filters["date_to"]))
-            if filters.get("search"):
-                stmt = stmt.where(Voucher.voucher_no.ilike(f"%{filters['search']}%"))
-            rows = (await session.execute(stmt.order_by(Voucher.voucher_date.desc()).limit(500))).scalars().all()
-            return [
-                {
-                    "id": r.id, "voucher_no": r.voucher_no, "voucher_date": r.voucher_date.isoformat(),
-                    "voucher_type": r.voucher_type, "source_domain": r.source_domain,
-                    "total_debit": _money(r.total_debit), "total_credit": _money(r.total_credit),
-                    "status": r.status, "payment_mode": r.payment_mode,
-                }
-                for r in rows
+            if idempotency_key:
+                existing = (
+                    await session.execute(
+                        select(Voucher).where(
+                            Voucher.institution_id == tenant_id,
+                            Voucher.idempotency_key == idempotency_key,
+                        )
+                    )
+                ).scalar_one_or_none()
+                if existing is not None:
+                    detail = await AccountsService._voucher_detail(
+                        session, tenant_id, existing.id
+                    )
+                    detail["duplicate"] = True
+                    return detail
+
+            settings = await AccountsService._accounts_settings_row(session, tenant_id)
+            allowed_modes = list(settings.payment_modes) if settings is not None else list(
+                DEFAULT_PAYMENT_MODES
+            )
+            if voucher_type not in ("CONTRA", "JOURNAL") and payment_mode not in allowed_modes:
+                raise AccountsError("INVALID_PAYMENT_MODE")
+            fy = await AccountsService._validate_entry_date(
+                session, tenant_id, voucher_date, settings
+            )
+            business, cash, head = await AccountsService._entry_accounts(
+                session, tenant_id, {**data, "voucher_type": voucher_type}
+            )
+
+            business_debit = voucher_type in DEBIT_BUSINESS_TYPES
+            voucher_no = await AccountsService._next_voucher_no(
+                session, tenant_id, voucher_type, voucher_date
+            )
+            draft = bool(data.get("save_as_draft"))
+            posted = bool(can_post and not draft)
+            status = "DRAFT" if draft else ("POSTED" if posted else "PENDING_APPROVAL")
+            now = _now()
+            row = Voucher(
+                id=_id(),
+                institution_id=tenant_id,
+                financial_year_id=fy.id if fy is not None else None,
+                voucher_no=voucher_no,
+                voucher_date=voucher_date,
+                voucher_type=voucher_type,
+                source_domain="ACCOUNTS",
+                campus_id=data.get("campus_id"),
+                payment_mode=payment_mode,
+                reference_no=reference_no,
+                party_name=party_name or None,
+                idempotency_key=idempotency_key,
+                description=narration or None,
+                remarks=data.get("remarks"),
+                total_debit=amount,
+                total_credit=amount,
+                status=status,
+                created_by=actor_id,
+                updated_by=actor_id,
+                approved_by=actor_id if posted else None,
+                approved_at=now if posted else None,
+                posted_by=actor_id if posted else None,
+                posted_at=now if posted else None,
+            )
+            session.add(row)
+            await session.flush()
+
+            lines = [
+                VoucherLine(
+                    id=_id(),
+                    institution_id=tenant_id,
+                    voucher_id=row.id,
+                    account_id=business.id,
+                    head_id=head.id,
+                    debit=amount if business_debit else Decimal("0"),
+                    credit=Decimal("0") if business_debit else amount,
+                    narration=narration or None,
+                    line_order=1,
+                ),
+                VoucherLine(
+                    id=_id(),
+                    institution_id=tenant_id,
+                    voucher_id=row.id,
+                    account_id=cash.id,
+                    head_id=cash.head_id,
+                    debit=Decimal("0") if business_debit else amount,
+                    credit=amount if business_debit else Decimal("0"),
+                    narration=narration or None,
+                    line_order=2,
+                ),
             ]
+            for line in lines:
+                session.add(line)
+            if posted:
+                await AccountsService._post_lines(session, tenant_id, actor_id, row, lines)
+
+            if attachment_ids:
+                from app.services.storage.artifact_service import (
+                    ArtifactService,
+                    ArtifactServiceError,
+                )
+
+                try:
+                    await ArtifactService.bind(
+                        session,
+                        artifact_ids=attachment_ids,
+                        entity_type="voucher",
+                        entity_id=row.id,
+                        actor_id=actor_id,
+                    )
+                except ArtifactServiceError as exc:
+                    raise AccountsError(exc.code) from exc
+
+            _audit(
+                session,
+                tenant_id,
+                "voucher",
+                row.id,
+                "created",
+                actor_id,
+                after={
+                    "voucher_no": row.voucher_no,
+                    "voucher_type": voucher_type,
+                    "amount": _money(amount),
+                    "party_name": party_name,
+                    "status": status,
+                },
+            )
+            if posted:
+                _audit(
+                    session,
+                    tenant_id,
+                    "voucher",
+                    row.id,
+                    "posted",
+                    actor_id,
+                    after={"status": "POSTED", "amount": _money(amount)},
+                )
+            try:
+                await session.commit()
+            except IntegrityError as exc:
+                await session.rollback()
+                if idempotency_key:
+                    existing = (
+                        await session.execute(
+                            select(Voucher).where(
+                                Voucher.institution_id == tenant_id,
+                                Voucher.idempotency_key == idempotency_key,
+                            )
+                        )
+                    ).scalar_one_or_none()
+                    if existing is not None:
+                        detail = await AccountsService._voucher_detail(
+                            session, tenant_id, existing.id
+                        )
+                        detail["duplicate"] = True
+                        return detail
+                raise AccountsError("DUPLICATE_VOUCHER_NUMBER") from exc
+            return await AccountsService._voucher_detail(session, tenant_id, row.id)
 
     @staticmethod
-    async def get_voucher(tenant_id: str, voucher_id: str) -> dict:
-        from app.models import Account, Voucher, VoucherLine
+    async def update_voucher_entry(
+        tenant_id: str, actor_id: str, voucher_id: str, data: dict, can_post: bool = True
+    ) -> dict:
+        """Edit a draft/pending voucher. Posted vouchers are corrected by reversal."""
+        from app.models import Voucher, VoucherLine
 
         factory = get_session_factory()
         async with factory() as session:
             row = (
-            await session.execute(
-                select(Voucher).where(
-                    Voucher.institution_id == tenant_id,
-                    Voucher.id == voucher_id,
-                )
-            )
-        ).scalar_one_or_none()
-            if row is None or row.institution_id != tenant_id:
-                raise AccountsError("VOUCHER_NOT_FOUND")
-            lines = (
                 await session.execute(
-                    select(VoucherLine, Account.name)
-                    .join(Account, Account.id == VoucherLine.account_id)
-                    .where(
+                    select(Voucher).where(
+                        Voucher.institution_id == tenant_id, Voucher.id == voucher_id
+                    )
+                )
+            ).scalar_one_or_none()
+            if row is None:
+                raise AccountsError("VOUCHER_NOT_FOUND")
+            if row.status not in ("DRAFT", "PENDING_APPROVAL"):
+                raise AccountsError("VOUCHER_NOT_EDITABLE")
+
+            voucher_type = str(data.get("voucher_type") or row.voucher_type).upper()
+            if voucher_type not in VOUCHER_TYPES:
+                raise AccountsError("INVALID_VOUCHER_TYPE")
+            amount = AccountsService._entry_amount(data)
+            voucher_date = _date(data.get("voucher_date") or row.voucher_date)
+            party_name = str(data.get("party_name") or "").strip()
+            narration = str(data.get("narration") or data.get("description") or "").strip()
+            payment_mode = str(data.get("payment_mode") or row.payment_mode).upper()
+            if len(party_name) > 150:
+                raise AccountsError("INVALID_PARTY_NAME")
+            if len(narration) > 2000:
+                raise AccountsError("NARRATION_TOO_LONG")
+            if voucher_type in ("PAYMENT", "RECEIPT", "DEBIT_NOTE", "CREDIT_NOTE") and not party_name:
+                raise AccountsError("PARTY_REQUIRED")
+            attachment_ids = list(
+                dict.fromkeys(str(v) for v in (data.get("attachment_ids") or []))
+            )
+            if len(attachment_ids) > 10:
+                raise AccountsError("TOO_MANY_ATTACHMENTS")
+
+            settings = await AccountsService._accounts_settings_row(session, tenant_id)
+            allowed_modes = list(settings.payment_modes) if settings is not None else list(
+                DEFAULT_PAYMENT_MODES
+            )
+            if voucher_type not in ("CONTRA", "JOURNAL") and payment_mode not in allowed_modes:
+                raise AccountsError("INVALID_PAYMENT_MODE")
+            fy = await AccountsService._validate_entry_date(
+                session, tenant_id, voucher_date, settings
+            )
+            business, cash, head = await AccountsService._entry_accounts(
+                session, tenant_id, {**data, "voucher_type": voucher_type}
+            )
+            business_debit = voucher_type in DEBIT_BUSINESS_TYPES
+            before = {
+                "voucher_type": row.voucher_type,
+                "voucher_date": row.voucher_date.isoformat(),
+                "amount": _money(row.total_debit),
+                "party_name": row.party_name,
+                "status": row.status,
+            }
+
+            for line in (
+                await session.execute(
+                    select(VoucherLine).where(
                         VoucherLine.institution_id == tenant_id,
                         VoucherLine.voucher_id == row.id,
                     )
-                    .order_by(VoucherLine.line_order)
                 )
-            ).all()
-            return {
-                "id": row.id, "voucher_no": row.voucher_no, "voucher_date": row.voucher_date.isoformat(),
-                "voucher_type": row.voucher_type, "source_domain": row.source_domain,
-                "campus_id": row.campus_id, "payment_mode": row.payment_mode,
-                "reference_no": row.reference_no, "description": row.description,
-                "remarks": row.remarks, "total_debit": _money(row.total_debit),
-                "total_credit": _money(row.total_credit), "status": row.status,
-                "lines": [
-                    {
-                        "id": line.id, "account_id": line.account_id, "account_name": name,
-                        "head_id": line.head_id, "debit": _money(line.debit),
-                        "credit": _money(line.credit), "narration": line.narration,
+            ).scalars().all():
+                await session.delete(line)
+            await session.flush()
+
+            row.voucher_type = voucher_type
+            row.voucher_date = voucher_date
+            row.financial_year_id = fy.id if fy is not None else None
+            row.payment_mode = payment_mode
+            row.reference_no = (
+                str(data.get("reference_no")).strip() if data.get("reference_no") else None
+            )
+            row.party_name = party_name or None
+            row.description = narration or None
+            row.remarks = data.get("remarks")
+            row.total_debit = amount
+            row.total_credit = amount
+            row.updated_by = actor_id
+            row.updated_at = _now()
+            if data.get("save_as_draft"):
+                row.status = "DRAFT"
+            elif can_post:
+                row.status = "POSTED"
+                row.approved_by = row.approved_by or actor_id
+                row.approved_at = row.approved_at or _now()
+                row.posted_by = actor_id
+                row.posted_at = _now()
+            else:
+                row.status = "PENDING_APPROVAL"
+            lines = [
+                VoucherLine(
+                    id=_id(),
+                    institution_id=tenant_id,
+                    voucher_id=row.id,
+                    account_id=business.id,
+                    head_id=head.id,
+                    debit=amount if business_debit else Decimal("0"),
+                    credit=Decimal("0") if business_debit else amount,
+                    narration=narration or None,
+                    line_order=1,
+                ),
+                VoucherLine(
+                    id=_id(),
+                    institution_id=tenant_id,
+                    voucher_id=row.id,
+                    account_id=cash.id,
+                    head_id=cash.head_id,
+                    debit=Decimal("0") if business_debit else amount,
+                    credit=amount if business_debit else Decimal("0"),
+                    narration=narration or None,
+                    line_order=2,
+                ),
+            ]
+            for line in lines:
+                session.add(line)
+            if row.status == "POSTED":
+                await AccountsService._post_lines(session, tenant_id, actor_id, row, lines)
+            if attachment_ids:
+                from app.services.storage.artifact_service import (
+                    ArtifactService,
+                    ArtifactServiceError,
+                )
+
+                try:
+                    await ArtifactService.bind(
+                        session,
+                        artifact_ids=attachment_ids,
+                        entity_type="voucher",
+                        entity_id=row.id,
+                        actor_id=actor_id,
+                    )
+                except ArtifactServiceError as exc:
+                    raise AccountsError(exc.code) from exc
+            _audit(
+                session,
+                tenant_id,
+                "voucher",
+                row.id,
+                "updated",
+                actor_id,
+                before=before,
+                after={
+                    "voucher_type": voucher_type,
+                    "voucher_date": voucher_date.isoformat(),
+                    "amount": _money(amount),
+                    "party_name": party_name,
+                    "status": row.status,
+                },
+            )
+            await session.commit()
+            return await AccountsService._voucher_detail(session, tenant_id, row.id)
+
+    @staticmethod
+    def _voucher_filters(stmt: Any, tenant_id: str, filters: dict) -> Any:
+        from app.models import Voucher, VoucherLine
+
+        if filters.get("voucher_type"):
+            stmt = stmt.where(Voucher.voucher_type == filters["voucher_type"])
+        if filters.get("status"):
+            stmt = stmt.where(Voucher.status == filters["status"])
+        if filters.get("payment_mode"):
+            stmt = stmt.where(Voucher.payment_mode == filters["payment_mode"])
+        if filters.get("date_from"):
+            stmt = stmt.where(Voucher.voucher_date >= _date(filters["date_from"]))
+        if filters.get("date_to"):
+            stmt = stmt.where(Voucher.voucher_date <= _date(filters["date_to"]))
+        if filters.get("party"):
+            stmt = stmt.where(Voucher.party_name.ilike(f"%{filters['party']}%"))
+        if filters.get("search"):
+            term = f"%{filters['search'].strip()}%"
+            stmt = stmt.where(
+                or_(
+                    Voucher.voucher_no.ilike(term),
+                    Voucher.party_name.ilike(term),
+                    Voucher.reference_no.ilike(term),
+                    Voucher.description.ilike(term),
+                )
+            )
+        if filters.get("head_id"):
+            stmt = stmt.where(
+                Voucher.id.in_(
+                    select(VoucherLine.voucher_id).where(
+                        VoucherLine.institution_id == tenant_id,
+                        VoucherLine.head_id == filters["head_id"],
+                    )
+                )
+            )
+        if filters.get("account_id"):
+            stmt = stmt.where(
+                Voucher.id.in_(
+                    select(VoucherLine.voucher_id).where(
+                        VoucherLine.institution_id == tenant_id,
+                        VoucherLine.account_id == filters["account_id"],
+                    )
+                )
+            )
+        return stmt
+
+    @staticmethod
+    async def list_vouchers(tenant_id: str, filters: dict | None = None) -> list[dict]:
+        page = await AccountsService.list_vouchers_page(
+            tenant_id, {**(filters or {}), "page": 1, "page_size": 500}
+        )
+        return page["items"]
+
+    @staticmethod
+    async def list_vouchers_page(tenant_id: str, filters: dict | None = None) -> dict:
+        from app.models import (
+            Account,
+            AccountHead,
+            Artifact,
+            User,
+            Voucher,
+            VoucherLine,
+        )
+
+        filters = filters or {}
+        page = max(1, int(filters.get("page") or 1))
+        page_size = min(100, max(1, int(filters.get("page_size") or 20)))
+        sort_by = str(filters.get("sort_by") or "date").lower()
+        sort_dir = str(filters.get("sort_dir") or "desc").lower()
+        factory = get_session_factory()
+        async with factory() as session:
+            base = scope_select(select(Voucher), Voucher).where(
+                Voucher.institution_id == tenant_id
+            )
+            base = AccountsService._voucher_filters(base, tenant_id, filters)
+            total = (
+                await session.execute(
+                    select(func.count()).select_from(base.order_by(None).subquery())
+                )
+            ).scalar_one()
+            sort_column = {
+                "amount": Voucher.total_debit,
+                "voucher_no": Voucher.voucher_no,
+                "date": Voucher.voucher_date,
+            }.get(sort_by, Voucher.voucher_date)
+            order = sort_column.asc() if sort_dir == "asc" else sort_column.desc()
+            rows = (
+                await session.execute(
+                    base.order_by(order, Voucher.created_at.desc())
+                    .offset((page - 1) * page_size)
+                    .limit(page_size)
+                )
+            ).scalars().all()
+
+            ids = [row.id for row in rows]
+            line_rows = []
+            attachments: dict[str, int] = {}
+            names: dict[str, str] = {}
+            if ids:
+                line_rows = (
+                    await session.execute(
+                        select(
+                            VoucherLine,
+                            Account.name,
+                            Account.code,
+                            Account.account_type,
+                            AccountHead.name,
+                        )
+                        .join(Account, Account.id == VoucherLine.account_id)
+                        .join(AccountHead, AccountHead.id == VoucherLine.head_id)
+                        .where(
+                            VoucherLine.institution_id == tenant_id,
+                            VoucherLine.voucher_id.in_(ids),
+                        )
+                        .order_by(VoucherLine.voucher_id, VoucherLine.line_order)
+                    )
+                ).all()
+                attachment_rows = (
+                    await session.execute(
+                        select(Artifact.entity_id, func.count())
+                        .where(
+                            Artifact.institution_id == tenant_id,
+                            Artifact.entity_type == "voucher",
+                            Artifact.entity_id.in_(ids),
+                            Artifact.is_active.is_(True),
+                        )
+                        .group_by(Artifact.entity_id)
+                    )
+                ).all()
+                attachments = {entity_id: count for entity_id, count in attachment_rows}
+                actor_ids = {row.created_by for row in rows if row.created_by}
+                if actor_ids:
+                    names = {
+                        user_id: name
+                        for user_id, name in (
+                            await session.execute(
+                                scope_select(select(User.id, User.name), User).where(
+                                    User.institution_id == tenant_id,
+                                    User.id.in_(actor_ids),
+                                )
+                            )
+                        ).all()
                     }
-                    for line, name in lines
-                ],
+
+            by_voucher: dict[str, list[Any]] = {}
+            for line, account_name, account_code, account_type, head_name in line_rows:
+                by_voucher.setdefault(line.voucher_id, []).append(
+                    (line, account_name, account_code, account_type, head_name)
+                )
+
+            items = []
+            for row in rows:
+                lines = by_voucher.get(row.id, [])
+                business = next(
+                    (line for line in lines if line[3] not in ("CASH", "BANK")), None
+                )
+                business = business or (lines[0] if lines else None)
+                items.append(
+                    {
+                        "id": row.id,
+                        "voucher_no": row.voucher_no,
+                        "voucher_date": row.voucher_date.isoformat(),
+                        "voucher_type": row.voucher_type,
+                        "source_domain": row.source_domain,
+                        "total_debit": _money(row.total_debit),
+                        "total_credit": _money(row.total_credit),
+                        "status": row.status,
+                        "payment_mode": row.payment_mode,
+                        "party_name": row.party_name,
+                        "reference_no": row.reference_no,
+                        "description": row.description,
+                        "head_id": business[0].head_id if business else None,
+                        "head_name": business[4] if business else None,
+                        "account_id": business[0].account_id if business else None,
+                        "account_name": business[1] if business else None,
+                        "account_code": business[2] if business else None,
+                        "created_by": row.created_by,
+                        "created_by_name": names.get(row.created_by or ""),
+                        "created_at": row.created_at.isoformat() if row.created_at else None,
+                        "attachment_count": attachments.get(row.id, 0),
+                    }
+                )
+            pages = max(1, (int(total) + page_size - 1) // page_size)
+            return {
+                "items": items,
+                "total": int(total),
+                "page": page,
+                "page_size": page_size,
+                "pages": pages,
             }
+
+    @staticmethod
+    async def get_voucher(tenant_id: str, voucher_id: str) -> dict:
+        factory = get_session_factory()
+        async with factory() as session:
+            return await AccountsService._voucher_detail(session, tenant_id, voucher_id)
 
     @staticmethod
     async def approve_voucher(tenant_id: str, actor_id: str, voucher_id: str) -> dict:
@@ -814,6 +1821,90 @@ class AccountsService:
                     ).limit(5)
                 )
             ).scalars().all()
+            month_start = today.replace(day=1)
+            month_end = (
+                date(today.year + 1, 1, 1)
+                if today.month == 12
+                else date(today.year, today.month + 1, 1)
+            )
+            (
+                total_payments,
+                total_receipts,
+                total_vouchers,
+                pending_approvals,
+                today_transactions,
+                monthly_transactions,
+            ) = (
+                await session.execute(
+                    select(
+                        func.coalesce(
+                            func.sum(
+                                case(
+                                    (
+                                        (Voucher.voucher_type == "PAYMENT")
+                                        & (Voucher.status == "POSTED"),
+                                        Voucher.total_debit,
+                                    ),
+                                    else_=0,
+                                )
+                            ),
+                            0,
+                        ),
+                        func.coalesce(
+                            func.sum(
+                                case(
+                                    (
+                                        (Voucher.voucher_type == "RECEIPT")
+                                        & (Voucher.status == "POSTED"),
+                                        Voucher.total_debit,
+                                    ),
+                                    else_=0,
+                                )
+                            ),
+                            0,
+                        ),
+                        func.count(),
+                        func.coalesce(
+                            func.sum(
+                                case(
+                                    (Voucher.status == "PENDING_APPROVAL", 1), else_=0
+                                )
+                            ),
+                            0,
+                        ),
+                        func.coalesce(
+                            func.sum(
+                                case(
+                                    (
+                                        (Voucher.voucher_date == today)
+                                        & (Voucher.status != "CANCELLED"),
+                                        1,
+                                    ),
+                                    else_=0,
+                                )
+                            ),
+                            0,
+                        ),
+                        func.coalesce(
+                            func.sum(
+                                case(
+                                    (
+                                        (Voucher.voucher_date >= month_start)
+                                        & (Voucher.voucher_date < month_end)
+                                        & (Voucher.status != "CANCELLED"),
+                                        1,
+                                    ),
+                                    else_=0,
+                                )
+                            ),
+                            0,
+                        ),
+                    ).where(
+                        Voucher.institution_id == tenant_id,
+                        Voucher.status != "CANCELLED",
+                    )
+                )
+            ).one()
             return {
                 "filters": filters,
                 "total_income": _money(income),
@@ -826,6 +1917,12 @@ class AccountsService:
                 "today_expenses": _money(today_expenses),
                 "pending_payments": pending_payments,
                 "pending_cheques": pending_cheques,
+                "total_payments": _money(Decimal(str(total_payments or 0))),
+                "total_receipts": _money(Decimal(str(total_receipts or 0))),
+                "total_vouchers": int(total_vouchers or 0),
+                "pending_approvals": int(pending_approvals or 0),
+                "today_transactions": int(today_transactions or 0),
+                "monthly_transactions": int(monthly_transactions or 0),
                 "recent_vouchers": [
                     {"id": v.id, "voucher_no": v.voucher_no, "status": v.status,
                      "voucher_type": v.voucher_type, "date": v.voucher_date.isoformat(),

@@ -89,13 +89,17 @@ POLICIES: dict[str, KindPolicy] = {
         module="smartboard", max_bytes=25 * MB, allowed_mime=_DOC | _IMAGE,
         allowed_ext=frozenset({".pdf", ".jpg", ".jpeg", ".png"}),
     ),
+    "voucher": KindPolicy(
+        module="accounts", max_bytes=10 * MB, allowed_mime=_DOC | _IMAGE,
+        allowed_ext=frozenset({".pdf", ".jpg", ".jpeg", ".png"}), max_per_entity=10,
+    ),
 }
 
 ALLOWED_ENTITY_TYPES = frozenset(
     {
         "leave_request", "resource", "admission", "exit_document", "fee_refund",
         "authority_document", "media_push", "promo", "report_export",
-        "board_notice", "diagnostic_bundle",
+        "board_notice", "diagnostic_bundle", "voucher",
     }
 )
 

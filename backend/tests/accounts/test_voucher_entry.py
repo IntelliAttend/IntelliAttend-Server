@@ -1,0 +1,316 @@
+"""Voucher-entry workflow: balanced posting, idempotency, periods and edits.
+
+The entry screen submits business fields only. These tests prove the service
+derives the two ledger lines, enforces the accounting period, prevents
+double-submits and keeps draft edits inside a transaction.
+"""
+
+from datetime import date, timedelta
+
+import pytest
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+from sqlalchemy.pool import StaticPool
+
+from app.core.tenancy.context import tenant_scope
+from app.models import (
+    Account,
+    AccountsSettings,
+    FinancialYear,
+    Institution,
+    LedgerEntry,
+    Voucher,
+)
+from app.models.base import Base
+from app.modules.accounts.service import AccountsError, AccountsService
+
+TENANT = "inst-voucher-entry"
+TODAY = date.today()
+
+
+async def _setup(monkeypatch, *, allow_past=True, past_limit=365):
+    engine = create_async_engine(
+        "sqlite+aiosqlite:///:memory:",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
+    async with engine.begin() as connection:
+        await connection.run_sync(Base.metadata.create_all)
+    factory = async_sessionmaker(engine, expire_on_commit=False)
+    async with factory() as session:
+        session.add(Institution(id=TENANT, name="Voucher Test", slug="voucher-test"))
+        session.add(
+            AccountsSettings(
+                institution_id=TENANT,
+                financial_year_start_month=4,
+                payment_modes=["CASH", "BANK_TRANSFER", "CHEQUE", "UPI", "NEFT", "RTGS", "OTHER"],
+                allow_past_dates=allow_past,
+                past_date_limit_days=past_limit,
+            )
+        )
+        session.add(
+            FinancialYear(
+                id="fy-current",
+                institution_id=TENANT,
+                code="FY2026-27",
+                name="FY 2026-27",
+                starts_on=date(TODAY.year - 1, 4, 1)
+                if TODAY.month < 4
+                else date(TODAY.year, 4, 1),
+                ends_on=date(TODAY.year, 3, 31)
+                if TODAY.month < 4
+                else date(TODAY.year + 1, 3, 31),
+            )
+        )
+        await session.commit()
+    monkeypatch.setattr("app.modules.accounts.service.get_session_factory", lambda: factory)
+
+    asset = await AccountsService.create_head(
+        TENANT, "actor", {"code": "ASSET", "name": "Assets", "category": "ASSET"}
+    )
+    expense = await AccountsService.create_head(
+        TENANT, "actor", {"code": "EXP", "name": "Student Expenses", "category": "EXPENSE"}
+    )
+    cash = await AccountsService.create_account(
+        TENANT,
+        "actor",
+        {"code": "CASH", "name": "Cash in Hand", "head_id": asset["id"], "account_type": "CASH"},
+    )
+    bank = await AccountsService.create_account(
+        TENANT,
+        "actor",
+        {"code": "BANK", "name": "Main Bank", "head_id": asset["id"], "account_type": "BANK"},
+    )
+    student = await AccountsService.create_account(
+        TENANT,
+        "actor",
+        {
+            "code": "ACC-STUDENT",
+            "name": "Student Expenses",
+            "head_id": expense["id"],
+            "account_type": "GENERAL",
+        },
+    )
+    return factory, {"cash": cash, "bank": bank, "head": expense, "account": student}
+
+
+def _payload(ids, **overrides):
+    payload = {
+        "voucher_type": "PAYMENT",
+        "voucher_date": TODAY.isoformat(),
+        "party_name": "Sri Traders",
+        "head_id": ids["head"]["id"],
+        "account_id": ids["account"]["id"],
+        "cash_account_id": ids["cash"]["id"],
+        "payment_mode": "CASH",
+        "amount": "1500.50",
+        "narration": "Stationery purchase",
+    }
+    payload.update(overrides)
+    return payload
+
+
+@pytest.mark.asyncio
+async def test_payment_entry_posts_balanced_ledger(monkeypatch):
+    factory, ids = await _setup(monkeypatch)
+    with tenant_scope(TENANT, role="admin"):
+        result = await AccountsService.create_voucher_entry(
+            TENANT, "actor", _payload(ids, idempotency_key="idem-1")
+        )
+        assert result["status"] == "POSTED"
+        assert result["duplicate"] is not True
+        assert result["party_name"] == "Sri Traders"
+        assert result["total_debit"] == 1500.50
+        assert len(result["lines"]) == 2
+        assert result["lines"][0]["debit"] == 1500.50
+        assert result["lines"][1]["credit"] == 1500.50
+        assert result["voucher_no"] == "PV-00001"
+
+        async with factory() as session:
+            entries = (
+                await session.execute(select(LedgerEntry))
+            ).scalars().all()
+            assert len(entries) == 2
+            assert sum(entry.debit for entry in entries) == sum(
+                entry.credit for entry in entries
+            )
+            vouchers = (await session.execute(select(Voucher))).scalars().all()
+            assert len(vouchers) == 1
+            assert vouchers[0].financial_year_id == "fy-current"
+            assert vouchers[0].party_name == "Sri Traders"
+
+        # Same idempotency key must not post twice.
+        duplicate = await AccountsService.create_voucher_entry(
+            TENANT, "actor", _payload(ids, idempotency_key="idem-1")
+        )
+        assert duplicate["duplicate"] is True
+        assert duplicate["id"] == result["id"]
+
+        async with factory() as session:
+            assert len((await session.execute(select(Voucher))).scalars().all()) == 1
+            assert len((await session.execute(select(LedgerEntry))).scalars().all()) == 2
+
+        page = await AccountsService.list_vouchers_page(TENANT, {"page": 1, "page_size": 10})
+        assert page["total"] == 1
+        item = page["items"][0]
+        assert item["head_name"] == "Student Expenses"
+        assert item["account_name"] == "Student Expenses"
+        assert item["created_by"] == "actor"
+
+        dashboard = await AccountsService.dashboard(TENANT)
+        assert dashboard["total_payments"] == 1500.50
+        assert dashboard["total_receipts"] == 0
+        assert dashboard["total_vouchers"] == 1
+        assert dashboard["pending_approvals"] == 0
+        assert dashboard["today_transactions"] == 1
+        assert dashboard["monthly_transactions"] == 1
+
+
+@pytest.mark.asyncio
+async def test_receipt_debits_cash_and_credits_business(monkeypatch):
+    _, ids = await _setup(monkeypatch)
+    with tenant_scope(TENANT, role="admin"):
+        result = await AccountsService.create_voucher_entry(
+            TENANT,
+            "actor",
+            _payload(
+                ids,
+                voucher_type="RECEIPT",
+                amount="2500",
+                party_name="Parent",
+                payment_mode="CASH",
+            ),
+        )
+        by_account = {line["account_id"]: line for line in result["lines"]}
+        assert by_account[ids["cash"]["id"]]["debit"] == 2500
+        assert by_account[ids["account"]["id"]]["credit"] == 2500
+
+
+@pytest.mark.asyncio
+async def test_contra_transfer_ignores_payment_mode_and_balances_cash_bank(monkeypatch):
+    _, ids = await _setup(monkeypatch)
+    with tenant_scope(TENANT, role="admin"):
+        result = await AccountsService.create_voucher_entry(
+            TENANT,
+            "actor",
+            {
+                "voucher_type": "CONTRA",
+                "voucher_date": TODAY.isoformat(),
+                "account_id": ids["bank"]["id"],
+                "cash_account_id": ids["cash"]["id"],
+                "payment_mode": "CHEQUE",
+                "amount": "700",
+                "narration": "Cash deposited into bank",
+            },
+        )
+        by_account = {line["account_id"]: line for line in result["lines"]}
+        # Contra credits the source (bank) and debits the destination (cash),
+        # regardless of the stored payment mode.
+        assert by_account[ids["bank"]["id"]]["credit"] == 700
+        assert by_account[ids["cash"]["id"]]["debit"] == 700
+
+
+@pytest.mark.asyncio
+async def test_entry_validation_rejects_bad_amounts_dates_and_modes(monkeypatch):
+    _, ids = await _setup(monkeypatch, allow_past=False)
+    with tenant_scope(TENANT, role="admin"):
+        with pytest.raises(AccountsError, match="INVALID_AMOUNT"):
+            await AccountsService.create_voucher_entry(
+                TENANT, "actor", _payload(ids, amount="0")
+            )
+        with pytest.raises(AccountsError, match="PARTY_REQUIRED"):
+            await AccountsService.create_voucher_entry(
+                TENANT, "actor", _payload(ids, party_name="  ")
+            )
+        with pytest.raises(AccountsError, match="PAST_DATE_NOT_ALLOWED"):
+            await AccountsService.create_voucher_entry(
+                TENANT,
+                "actor",
+                _payload(ids, voucher_date=(TODAY - timedelta(days=1)).isoformat()),
+            )
+        with pytest.raises(AccountsError, match="FUTURE_DATE_NOT_ALLOWED"):
+            await AccountsService.create_voucher_entry(
+                TENANT,
+                "actor",
+                _payload(ids, voucher_date=(TODAY + timedelta(days=1)).isoformat()),
+            )
+        with pytest.raises(AccountsError, match="PAYMENT_MODE_ACCOUNT_MISMATCH"):
+            await AccountsService.create_voucher_entry(
+                TENANT,
+                "actor",
+                _payload(ids, cash_account_id=ids["bank"]["id"], payment_mode="CASH"),
+            )
+        with pytest.raises(AccountsError, match="ACCOUNT_HEAD_MISMATCH"):
+            await AccountsService.create_voucher_entry(
+                TENANT,
+                "actor",
+                _payload(ids, head_id="some-other-head"),
+            )
+
+
+@pytest.mark.asyncio
+async def test_date_outside_financial_year_is_rejected(monkeypatch):
+    _, ids = await _setup(monkeypatch, past_limit=0)
+    with tenant_scope(TENANT, role="admin"):
+        with pytest.raises(AccountsError, match="DATE_OUTSIDE_FINANCIAL_YEAR"):
+            await AccountsService.create_voucher_entry(
+                TENANT,
+                "actor",
+                _payload(ids, voucher_date=(TODAY - timedelta(days=400)).isoformat()),
+            )
+
+
+@pytest.mark.asyncio
+async def test_draft_can_be_edited_then_posted(monkeypatch):
+    factory, ids = await _setup(monkeypatch)
+    with tenant_scope(TENANT, role="admin"):
+        draft = await AccountsService.create_voucher_entry(
+            TENANT, "actor", _payload(ids, save_as_draft=True)
+        )
+        assert draft["status"] == "DRAFT"
+        async with factory() as session:
+            assert len((await session.execute(select(LedgerEntry))).scalars().all()) == 0
+
+        updated = await AccountsService.update_voucher_entry(
+            TENANT,
+            "editor",
+            draft["id"],
+            _payload(ids, amount="999.99", narration="Corrected amount"),
+        )
+        assert updated["status"] == "POSTED"
+        assert updated["total_debit"] == 999.99
+        assert updated["updated_by"] == "editor"
+
+        async with factory() as session:
+            entries = (await session.execute(select(LedgerEntry))).scalars().all()
+            assert len(entries) == 2
+            assert float(sum(entry.debit for entry in entries)) == 999.99
+            rows = (await session.execute(select(Voucher))).scalars().all()
+            assert len(rows) == 1
+            assert rows[0].id == draft["id"]
+
+        with pytest.raises(AccountsError, match="VOUCHER_NOT_EDITABLE"):
+            await AccountsService.update_voucher_entry(
+                TENANT, "editor", draft["id"], _payload(ids, amount="10")
+            )
+
+
+@pytest.mark.asyncio
+async def test_cancel_reverses_ledger_without_deleting_history(monkeypatch):
+    factory, ids = await _setup(monkeypatch)
+    with tenant_scope(TENANT, role="admin"):
+        result = await AccountsService.create_voucher_entry(TENANT, "actor", _payload(ids))
+        await AccountsService.cancel_voucher(TENANT, "canceller", result["id"], "Wrong head")
+        async with factory() as session:
+            entries = (
+                await session.execute(select(LedgerEntry))
+            ).scalars().all()
+            assert len(entries) == 4  # two original lines + two reversals
+            assert sum(entry.debit for entry in entries) == sum(
+                entry.credit for entry in entries
+            )
+            voucher = (
+                await session.execute(select(Voucher).where(Voucher.id == result["id"]))
+            ).scalar_one()
+            assert voucher.status == "CANCELLED"
+            assert voucher.cancellation_reason == "Wrong head"

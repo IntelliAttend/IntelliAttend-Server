@@ -1,6 +1,6 @@
 """Accounts API. Every route is capability-gated and tenant-scoped."""
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Response, status
 
 from app.core.authorization import AuthContext, authorize
 from app.core.rbac.permissions import Permission
@@ -25,7 +25,31 @@ _ERROR_STATUS = {
     "VOUCHER_ALREADY_CANCELLED": status.HTTP_409_CONFLICT,
     "VOUCHER_NOT_APPROVABLE": status.HTTP_409_CONFLICT,
     "VOUCHER_NOT_POSTABLE": status.HTTP_409_CONFLICT,
+    "VOUCHER_NOT_EDITABLE": status.HTTP_409_CONFLICT,
+    "DUPLICATE_VOUCHER_NUMBER": status.HTTP_409_CONFLICT,
+    "ARTIFACT_NOT_FOUND": status.HTTP_404_NOT_FOUND,
+    "ARTIFACT_ALREADY_BOUND": status.HTTP_409_CONFLICT,
+    "ARTIFACT_LIMIT": status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+    "MODULE_NOT_ENABLED": status.HTTP_403_FORBIDDEN,
     "CHEQUE_STATE_UNCHANGED": status.HTTP_409_CONFLICT,
+    "PARTY_REQUIRED": status.HTTP_422_UNPROCESSABLE_ENTITY,
+    "INVALID_PARTY_NAME": status.HTTP_422_UNPROCESSABLE_ENTITY,
+    "NARRATION_TOO_LONG": status.HTTP_422_UNPROCESSABLE_ENTITY,
+    "INVALID_IDEMPOTENCY_KEY": status.HTTP_422_UNPROCESSABLE_ENTITY,
+    "INVALID_PAYMENT_MODE": status.HTTP_422_UNPROCESSABLE_ENTITY,
+    "PAYMENT_MODE_ACCOUNT_MISMATCH": status.HTTP_422_UNPROCESSABLE_ENTITY,
+    "DATE_OUTSIDE_FINANCIAL_YEAR": status.HTTP_422_UNPROCESSABLE_ENTITY,
+    "DATE_OUTSIDE_ALLOWED_PERIOD": status.HTTP_422_UNPROCESSABLE_ENTITY,
+    "FUTURE_DATE_NOT_ALLOWED": status.HTTP_422_UNPROCESSABLE_ENTITY,
+    "PAST_DATE_NOT_ALLOWED": status.HTTP_422_UNPROCESSABLE_ENTITY,
+    "ACCOUNT_HEAD_MISMATCH": status.HTTP_422_UNPROCESSABLE_ENTITY,
+    "ACCOUNT_REQUIRED": status.HTTP_422_UNPROCESSABLE_ENTITY,
+    "CASH_ACCOUNT_REQUIRED": status.HTTP_422_UNPROCESSABLE_ENTITY,
+    "CONTRA_REQUIRES_CASH_BANK": status.HTTP_422_UNPROCESSABLE_ENTITY,
+    "CONTRA_ACCOUNTS_MUST_DIFFER": status.HTTP_422_UNPROCESSABLE_ENTITY,
+    "TOO_MANY_ATTACHMENTS": status.HTTP_422_UNPROCESSABLE_ENTITY,
+    "INVALID_NUMBER_FORMAT": status.HTTP_422_UNPROCESSABLE_ENTITY,
+    "PAYMENT_MODES_REQUIRED": status.HTTP_422_UNPROCESSABLE_ENTITY,
 }
 
 
@@ -101,13 +125,54 @@ async def list_vouchers(
     date_from: str | None = None,
     date_to: str | None = None,
     search: str | None = None,
-    ctx: AuthContext = Depends(authorize(permissions=[Permission.ACCOUNTS_VOUCHER_CREATE])),
+    head_id: str | None = None,
+    payment_mode: str | None = None,
+    party: str | None = None,
+    sort_by: str | None = None,
+    sort_dir: str | None = None,
+    page: int = 1,
+    page_size: int = 20,
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.ACCOUNTS_VIEW])),
 ):
-    return await AccountsService.list_vouchers(
+    return await AccountsService.list_vouchers_page(
         _tenant(ctx),
-        {"voucher_type": voucher_type, "status": voucher_status, "date_from": date_from,
-         "date_to": date_to, "search": search},
+        {
+            "voucher_type": voucher_type,
+            "status": voucher_status,
+            "date_from": date_from,
+            "date_to": date_to,
+            "search": search,
+            "head_id": head_id,
+            "payment_mode": payment_mode,
+            "party": party,
+            "sort_by": sort_by,
+            "sort_dir": sort_dir,
+            "page": page,
+            "page_size": page_size,
+        },
     )
+
+
+@router.get("/vouchers/next-number")
+async def next_voucher_number(
+    voucher_type: str = "PAYMENT",
+    voucher_date: str | None = None,
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.ACCOUNTS_VIEW])),
+):
+    try:
+        return await AccountsService.preview_voucher_number(
+            _tenant(ctx), voucher_type, voucher_date
+        )
+    except AccountsError as exc:
+        _fail(exc)
+
+
+@router.get("/vouchers/parties")
+async def voucher_parties(
+    search: str | None = None,
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.ACCOUNTS_VIEW])),
+):
+    return await AccountsService.voucher_parties(_tenant(ctx), search)
 
 
 @router.post("/vouchers", status_code=201)
@@ -121,13 +186,51 @@ async def create_voucher(
         _fail(exc)
 
 
-@router.get("/vouchers/{voucher_id}")
-async def get_voucher(
-    voucher_id: str,
+@router.post("/vouchers/entry", status_code=201)
+async def create_voucher_entry(
+    body: dict,
+    response: Response,
     ctx: AuthContext = Depends(authorize(permissions=[Permission.ACCOUNTS_VOUCHER_CREATE])),
 ):
     try:
+        result = await AccountsService.create_voucher_entry(
+            _tenant(ctx),
+            ctx.user_id,
+            body,
+            can_post=Permission.ACCOUNTS_VOUCHER_APPROVE in ctx.permissions,
+        )
+        if result.get("duplicate"):
+            response.status_code = status.HTTP_200_OK
+        return result
+    except AccountsError as exc:
+        _fail(exc)
+
+
+@router.get("/vouchers/{voucher_id}")
+async def get_voucher(
+    voucher_id: str,
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.ACCOUNTS_VIEW])),
+):
+    try:
         return await AccountsService.get_voucher(_tenant(ctx), voucher_id)
+    except AccountsError as exc:
+        _fail(exc)
+
+
+@router.put("/vouchers/{voucher_id}")
+async def update_voucher(
+    voucher_id: str,
+    body: dict,
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.ACCOUNTS_VOUCHER_EDIT])),
+):
+    try:
+        return await AccountsService.update_voucher_entry(
+            _tenant(ctx),
+            ctx.user_id,
+            voucher_id,
+            body,
+            can_post=Permission.ACCOUNTS_VOUCHER_APPROVE in ctx.permissions,
+        )
     except AccountsError as exc:
         _fail(exc)
 

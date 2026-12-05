@@ -10,6 +10,7 @@ from datetime import UTC, date, datetime
 from decimal import Decimal
 
 from sqlalchemy import (
+    JSON,
     Boolean,
     CheckConstraint,
     Date,
@@ -21,7 +22,9 @@ from sqlalchemy import (
     String,
     Text,
     UniqueConstraint,
+    text,
 )
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.models.base import Base
@@ -48,6 +51,18 @@ class AccountsSettings(Base):
     dual_approval_ceiling: Mapped[Decimal] = mapped_column(Money, nullable=False, default=Decimal("0"))
     default_cash_account_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
     default_bank_account_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    voucher_number_format: Mapped[str] = mapped_column(
+        String(80), nullable=False, default="{PREFIX}-{SEQ:5}"
+    )
+    payment_modes: Mapped[list[str]] = mapped_column(
+        JSON().with_variant(JSONB, "postgresql"),
+        nullable=False,
+        default=lambda: [
+            "CASH", "BANK_TRANSFER", "CHEQUE", "UPI", "NEFT", "RTGS", "OTHER",
+        ],
+    )
+    allow_past_dates: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    past_date_limit_days: Mapped[int] = mapped_column(Integer, nullable=False, default=365)
     updated_by: Mapped[str | None] = mapped_column(String(128), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=_now)
     updated_at: Mapped[datetime] = mapped_column(
@@ -206,12 +221,15 @@ class Voucher(Base):
     campus_id: Mapped[str | None] = mapped_column(String(50), nullable=True)
     payment_mode: Mapped[str] = mapped_column(String(20), nullable=False, default="CASH")
     reference_no: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    party_name: Mapped[str | None] = mapped_column(String(150), nullable=True)
+    idempotency_key: Mapped[str | None] = mapped_column(String(80), nullable=True)
     description: Mapped[str | None] = mapped_column(Text, nullable=True)
     remarks: Mapped[str | None] = mapped_column(Text, nullable=True)
     total_debit: Mapped[Decimal] = mapped_column(Money, nullable=False, default=Decimal("0"))
     total_credit: Mapped[Decimal] = mapped_column(Money, nullable=False, default=Decimal("0"))
     status: Mapped[str] = mapped_column(String(20), nullable=False, default="DRAFT", index=True)
     created_by: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    updated_by: Mapped[str | None] = mapped_column(String(128), nullable=True)
     approved_by: Mapped[str | None] = mapped_column(String(128), nullable=True)
     posted_by: Mapped[str | None] = mapped_column(String(128), nullable=True)
     cancelled_by: Mapped[str | None] = mapped_column(String(128), nullable=True)
@@ -235,6 +253,17 @@ class Voucher(Base):
             name="ck_vouchers_status",
         ),
         Index("ix_vouchers_scope_date_type", "institution_id", "voucher_date", "voucher_type"),
+        Index(
+            "uq_vouchers_scope_idempotency",
+            "institution_id",
+            "idempotency_key",
+            unique=True,
+            postgresql_where=text("idempotency_key IS NOT NULL"),
+            sqlite_where=text("idempotency_key IS NOT NULL"),
+        ),
+        Index(
+            "ix_vouchers_scope_party_date", "institution_id", "party_name", "voucher_date"
+        ),
     )
 
 

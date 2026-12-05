@@ -191,6 +191,7 @@ class ArtifactService:
             entity_type=entity_type,
             entity_id=entity_id,
             kind=kind,
+            original_name=(file_name or "")[:255] or None,
             storage_path=build_storage_path(institution_id, entity_type, entity_id, artifact_id, ext),
             sha256=sha256,
             mime=mime_type or "application/octet-stream",
@@ -198,7 +199,9 @@ class ArtifactService:
             security_status=scan_result,
             is_active=True,
             expires_at=(
-                datetime.now(UTC) + timedelta(days=policy.ttl_days) if policy.ttl_days else None
+                datetime.now(UTC).replace(tzinfo=None) + timedelta(days=policy.ttl_days)
+                if policy.ttl_days
+                else None
             ),
         )
         stamp_instance(artifact)
@@ -264,9 +267,14 @@ class ArtifactService:
         )
         try:
             policy = policy_for(artifact.kind)
-            url = await get_object_store().presign(
-                artifact.storage_path, seconds=policy.presign_seconds
-            )
+            if settings.STORAGE_ADAPTER.strip().lower() == "local":
+                # The local dev adapter cannot issue signed URLs; the router
+                # serves the bytes through the same tenant-scoped ledger row.
+                url = f"/api/v1/artifacts/{artifact.id}/content"
+            else:
+                url = await get_object_store().presign(
+                    artifact.storage_path, seconds=policy.presign_seconds
+                )
         except ArtifactPolicyError as exc:
             raise ArtifactServiceError(exc.code, exc.message) from exc
         except Exception as exc:

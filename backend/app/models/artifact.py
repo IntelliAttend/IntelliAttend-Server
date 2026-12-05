@@ -14,7 +14,9 @@ from app.models.base import Base
 
 
 def _utcnow():
-    return datetime.now(UTC)
+    # The artifacts table stores UTC in a timestamp WITHOUT time zone column,
+    # so values must be timezone-naive for asyncpg.
+    return datetime.now(UTC).replace(tzinfo=None)
 
 
 class Artifact(Base):
@@ -28,6 +30,7 @@ class Artifact(Base):
     entity_type: Mapped[str] = mapped_column(String(48), nullable=False)
     entity_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
     kind: Mapped[str] = mapped_column(String(48), nullable=False)
+    original_name: Mapped[str | None] = mapped_column(String(255), nullable=True)
     storage_path: Mapped[str] = mapped_column(String(1024), nullable=False, unique=True)
     sha256: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
     mime: Mapped[str] = mapped_column(String(128), nullable=False)
