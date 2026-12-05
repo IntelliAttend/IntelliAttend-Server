@@ -31,10 +31,24 @@ env:
 jobs:
   deploy-staging:
     name: Isolated staging deploy + smoke
-    runs-on: [self-hosted, Linux, staging-runner]
+    runs-on: ubuntu-latest
     environment: test
     steps:
       - uses: actions/checkout@v4
+
+      - name: Temporarily allow this runner's IP for staging SSH
+        id: ssh_allow
+        env:
+          DO_ACCESS_TOKEN: ${{ secrets.DO_ACCESS_TOKEN }}
+        run: |
+          set -euo pipefail
+          FIREWALL_ID=6865c1b7-2ad4-43ac-9db8-8a640f10a72d
+          RUNNER_IP=$(curl -sS -m 10 https://api.ipify.org)
+          echo "runner_ip=$RUNNER_IP"
+          doctl auth init -t "$DO_ACCESS_TOKEN"
+          doctl compute firewall add-rules "$FIREWALL_ID" \
+            --inbound-rules "protocol:tcp,ports:22,address:${RUNNER_IP}/32,action:allow"
+          echo "ip=${RUNNER_IP}" >> "$GITHUB_OUTPUT"
 
       - name: Setup SSH key
         run: |
@@ -119,6 +133,19 @@ jobs:
             python3 /tmp/staging_smoke.py http://127.0.0.1:8001
             rm -f /tmp/staging_smoke.py
           SMOKE
+
+      - name: Revoke temporary runner IP from staging firewall
+        if: always()
+        env:
+          DO_ACCESS_TOKEN: ${{ secrets.DO_ACCESS_TOKEN }}
+          RUNNER_IP: ${{ steps.ssh_allow.outputs.ip }}
+        run: |
+          set -u
+          if [ -z "${RUNNER_IP:-}" ]; then echo "No runner IP recorded; nothing to revoke"; exit 0; fi
+          doctl auth init -t "$DO_ACCESS_TOKEN"
+          doctl compute firewall remove-rules 6865c1b7-2ad4-43ac-9db8-8a640f10a72d \
+            --inbound-rules "protocol:tcp,ports:22,address:${RUNNER_IP}/32,action:allow"
+          echo "Revoked staging SSH access for $RUNNER_IP"
 
       - name: Summary
         if: always()

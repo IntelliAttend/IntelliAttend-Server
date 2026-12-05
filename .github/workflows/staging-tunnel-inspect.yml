@@ -16,7 +16,7 @@ env:
 jobs:
   inspect:
     name: Inspect staging cloudflared tunnel
-    runs-on: [self-hosted, Linux, staging-runner]
+    runs-on: ubuntu-latest
     environment: test
     steps:
       - name: Configure staging SSH

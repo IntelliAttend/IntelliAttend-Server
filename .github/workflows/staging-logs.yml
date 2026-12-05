@@ -26,7 +26,7 @@ env:
 jobs:
   tail:
     name: Tail staging API logs
-    runs-on: [self-hosted, Linux, staging-runner]
+    runs-on: ubuntu-latest
     environment: test
     steps:
       - name: Configure staging SSH
