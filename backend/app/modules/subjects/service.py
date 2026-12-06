@@ -39,6 +39,7 @@ class SubjectService:
                     "subject_name": row.Course.name,
                     "department": row.department_name,
                     "department_id": row.Course.department_id,
+                    "regulation_code": row.Course.regulation_code,
                     "credits": row.Course.credits,
                 }
                 for row in rows
@@ -90,6 +91,7 @@ class SubjectService:
                 institution_id=tenant_id,
                 name=name,
                 short_name=data.get("short_name") or None,
+                regulation_code=data.get("regulation_code") or None,
                 department_id=department_id,
                 credits=int(credits) if credits not in (None, "") else None,
                 created_at=stamp,
@@ -104,6 +106,7 @@ class SubjectService:
                 "name": course.name,
                 "subject_name": course.name,
                 "short_name": course.short_name,
+                "regulation_code": course.regulation_code,
                 "department_id": course.department_id,
                 "credits": course.credits,
                 "institution_id": course.institution_id,
@@ -127,6 +130,8 @@ class SubjectService:
                 "code": row.Course.code,
                 "name": row.Course.name,
                 "subject_name": row.Course.name,
+                "short_name": row.Course.short_name,
+                "regulation_code": row.Course.regulation_code,
                 "department": row.department_name,
                 "department_id": row.Course.department_id,
                 "credits": row.Course.credits,
@@ -146,6 +151,10 @@ class SubjectService:
                 course.name = data["name"]
             if "department_id" in data:
                 course.department_id = data["department_id"]
+            if "short_name" in data:
+                course.short_name = data["short_name"] or None
+            if "regulation_code" in data:
+                course.regulation_code = data["regulation_code"] or None
             if "credits" in data:
                 course.credits = int(data["credits"])
 

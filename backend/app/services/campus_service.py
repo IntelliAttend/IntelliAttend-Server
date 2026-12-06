@@ -15,6 +15,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_session_factory
+from app.core.tenancy.ids import tenant_scoped_id
 from app.core.tenancy.repository import (
     belongs_to_current_tenant,
     guard_fetch_or_none,
@@ -77,6 +78,10 @@ class CampusService:
 
         row = Campus(id=campus_id or code, code=code, name=name, is_active=True)
         stamp_instance(row)
+        if not campus_id:
+            # Bare codes are global under campuses_pkey; qualify the new id with
+            # the tenant while leaving `code` clean for humans.
+            row.id = tenant_scoped_id(str(row.institution_id), code, max_len=50)
         session.add(row)
         try:
             await session.flush()

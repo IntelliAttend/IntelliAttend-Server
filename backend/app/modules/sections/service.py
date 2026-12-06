@@ -5,6 +5,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import joinedload
 
 from app.core.database import get_session_factory
+from app.core.tenancy.ids import tenant_scoped_id
 from app.core.tenancy.repository import guard_fetch_or_none, scope_select
 from app.models.department import Section
 from app.models.enrollment import Enrollment
@@ -218,12 +219,12 @@ class SectionService:
             if existing.scalar_one_or_none():
                 raise ValueError("SECTION_EXISTS")
 
-            section_id = f"{data['academic_year']}-{data['semester'][:3].upper()}-{data['name'].replace(' ', '').upper()[:10]}"
+            natural_id = f"{data['academic_year']}-{data['semester'][:3].upper()}-{data['name'].replace(' ', '').upper()[:10]}"
             now = datetime.now(UTC)
             from app.core.tenancy.repository import stamp_if_context
 
             section = Section(
-                id=section_id,
+                id="pending",
                 program_id=data.get("program_id"),
                 term_id=data.get("term_id"),
                 batch_id=data.get("batch_id"),
@@ -234,6 +235,13 @@ class SectionService:
                 updated_at=now,
             )
             stamp_if_context(section)
+            # Bare natural ids collide globally under sections_pkey; qualify
+            # new ids with the tenant and keep the human name in `name`.
+            section.id = tenant_scoped_id(
+                str(section.institution_id or data.get("institution_id") or "unknown"),
+                natural_id,
+                max_len=50,
+            )
             session.add(section)
             await session.commit()
             await session.refresh(section)

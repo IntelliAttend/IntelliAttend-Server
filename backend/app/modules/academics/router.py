@@ -24,6 +24,7 @@ from pydantic import BaseModel, Field
 from app.core.authorization import AuthContext, authorize
 from app.core.database import get_session_factory
 from app.core.rbac.permissions import Permission
+from app.core.tenancy.ids import tenant_scoped_id
 from app.core.tenancy.repository import guard_fetch_or_none, scope_select, stamp_instance
 from app.core.time import utc_now
 from app.models.academic_term import AcademicTerm
@@ -243,7 +244,7 @@ async def transcript(
 
 
 class ProgramCreate(BaseModel):
-    id: str = Field(..., min_length=1, max_length=20)
+    id: str | None = Field(None, min_length=1, max_length=20)
     name: str = Field(..., min_length=1, max_length=150)
     department_id: str = Field(..., min_length=1, max_length=20)
     code: str | None = Field(None, max_length=20)
@@ -286,9 +287,11 @@ async def create_program(
 ):
     factory = get_session_factory()
     async with factory() as session:
+        program_code = (body.code or body.name).strip()
+        program_id = body.id or tenant_scoped_id(ctx.institution_id or "unknown", program_code, max_len=20)
         exists = (
             await session.execute(
-                scope_select(select(Program).where(Program.id == body.id), Program)
+                scope_select(select(Program).where(Program.id == program_id), Program)
             )
         ).scalar_one_or_none()
         if exists is not None:
@@ -303,9 +306,9 @@ async def create_program(
         if dept is None:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="DEPARTMENT_NOT_FOUND")
         row = Program(
-            id=body.id,
+            id=program_id,
             name=body.name,
-            code=body.code or body.id,
+            code=body.code or program_id,
             department_id=body.department_id,
             duration_years=body.duration_years,
         )
