@@ -169,3 +169,16 @@ def test_admission_http_nested_round_trip(client):
     assert [s["name"] for s in d2["siblings"]] == ["Sis"]
     assert len(d2["notes"]) == 2
 
+
+
+def test_repeat_submit_returns_409_not_500(client):
+    """B12: an illegal workflow move over HTTP must surface as 409."""
+    created = client.post("/api/v1/admissions", json=_payload())
+    assert created.status_code == 200, created.text
+    admission_id = created.json()["id"]
+
+    first = client.post(f"/api/v1/admissions/{admission_id}/act", json={"action": "submit"})
+    assert first.status_code == 200, first.text
+
+    repeat = client.post(f"/api/v1/admissions/{admission_id}/act", json={"action": "submit"})
+    assert repeat.status_code == 409, repeat.text

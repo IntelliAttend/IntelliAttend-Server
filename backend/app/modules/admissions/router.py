@@ -24,6 +24,11 @@ from app.core.idempotency import (
     complete_idempotency,
 )
 from app.core.rbac.permissions import Permission
+from app.core.workflow import (
+    CapabilityDeniedError,
+    IllegalTransitionError,
+    WorkflowNotFoundError,
+)
 from app.modules.admissions.schemas import (
     AdmissionAct,
     AdmissionCreate,
@@ -166,10 +171,12 @@ async def act_on_admission(
             comment=body.comment,
             fee_structure_id=body.fee_structure_id,
         )
-    except AdmissionNotFoundError as exc:
+    except (AdmissionNotFoundError, WorkflowNotFoundError) as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
-    except AdmissionStateError as exc:
+    except (AdmissionStateError, IllegalTransitionError) as exc:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
+    except CapabilityDeniedError as exc:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc)) from exc
     except AdmissionError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
 

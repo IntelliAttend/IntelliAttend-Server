@@ -442,11 +442,18 @@ async def provision_operator(
         ))
         for item in responsibilities:
             role = str(item.get("role") or item.get("persona") or "admin")
+            # Institution-wide roles are already scoped by institution_id on
+            # the UserRole row. `institution` is not a legal scope_type value
+            # (ck_user_roles_ck_user_roles_scope_type allows only
+            # department/section/program/campus or NULL), so normalise it.
+            raw_scope = str(item.get("scope_type") or "") or None
+            scope_type = None if raw_scope in (None, "institution", "all") else raw_scope
+            scope_id = None if scope_type is None else (str(item["scope_id"]) if item.get("scope_id") else None)
             session.add(UserRole(
                 id=_new_id("ur"), institution_id=institution_id, user_id=user_id,
                 role_key=role,
-                scope_type=str(item["scope_type"]) if item.get("scope_type") else None,
-                scope_id=str(item["scope_id"]) if item.get("scope_id") else None,
+                scope_type=scope_type,
+                scope_id=scope_id,
                 granted_by=actor_id,
             ))
         await record_audit(

@@ -23,6 +23,10 @@ from pydantic import BaseModel, Field
 from app.core.authorization import AuthContext, authorize
 from app.core.database import get_session_factory
 from app.core.rbac.permissions import Permission
+from app.core.tenancy.repository import guard_fetch_or_none, scope_select
+from app.core.time import utc_now
+from app.models.academic_term import AcademicTerm
+from sqlalchemy import select
 from app.services.academic.batch_service import BatchService
 from app.services.academics_service import (
     AcademicsError,
@@ -89,6 +93,30 @@ async def list_terms(
             return {"items": await TermService.list_terms(session, academic_year=academic_year)}
     except TermError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+
+
+@router.post("/terms/{term_id}/activate")
+async def activate_term(
+    term_id: str,
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.ACADEMIC_MANAGE])),
+):
+    """Make a term the active admission year for its institution."""
+    factory = get_session_factory()
+    async with factory() as session:
+        term = guard_fetch_or_none(
+            (
+                await session.execute(
+                    scope_select(select(AcademicTerm).where(AcademicTerm.id == term_id), AcademicTerm)
+                )
+            ).scalar_one_or_none()
+        )
+        if term is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Academic term not found")
+        if term.status != "active":
+            term.status = "active"
+            term.updated_at = utc_now()
+            await session.commit()
+        return {"id": term.id, "status": term.status, "academic_year": term.academic_year}
 
 
 @router.post("/terms/{term_id}/confirm")
