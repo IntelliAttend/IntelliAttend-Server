@@ -255,6 +255,7 @@ class WorkflowEngine:
         comment: str | None = None,
         context_patch: dict[str, Any] | None = None,
         session: AsyncSession | None = None,
+        allow_admission_enrol: bool = False,
     ) -> dict[str, Any]:
         """Apply an action to an instance.
 
@@ -270,6 +271,7 @@ class WorkflowEngine:
                 actor_capabilities=actor_capabilities,
                 comment=comment,
                 context_patch=context_patch,
+                allow_admission_enrol=allow_admission_enrol,
             )
 
         factory = get_session_factory()
@@ -282,6 +284,7 @@ class WorkflowEngine:
                 actor_capabilities=actor_capabilities,
                 comment=comment,
                 context_patch=context_patch,
+                allow_admission_enrol=allow_admission_enrol,
             )
             await own.commit()
             return result
@@ -296,6 +299,7 @@ class WorkflowEngine:
         actor_capabilities: list[str] | None,
         comment: str | None,
         context_patch: dict[str, Any] | None,
+        allow_admission_enrol: bool = False,
     ) -> dict[str, Any]:
         instance = await WorkflowEngine.get_instance(session, instance_id)
         if instance is None:
@@ -305,7 +309,11 @@ class WorkflowEngine:
         # Enrollment and emits the outbox event. The generic workflow endpoint
         # only knows how to flip state; it must never be allowed to perform
         # that handoff (it would leave a "ghost student" with no records).
-        if instance.workflow_code == "admission.approval" and action == "enrol":
+        if (
+            instance.workflow_code == "admission.approval"
+            and action == "enrol"
+            and not allow_admission_enrol
+        ):
             raise IllegalTransitionError(
                 "Enrol an admission through POST /api/v1/admissions/{id}/enrol; "
                 "the generic workflow act route cannot create the student handoff"

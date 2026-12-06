@@ -84,7 +84,9 @@ async def list_terms(
     from app.services.academic.term_service import TermError, TermService
 
     try:
-        return {"items": await TermService.list_terms(get_session_factory(), academic_year=academic_year)}
+        factory = get_session_factory()
+        async with factory() as session:
+            return {"items": await TermService.list_terms(session, academic_year=academic_year)}
     except TermError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
 

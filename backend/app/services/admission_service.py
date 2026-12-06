@@ -1027,6 +1027,7 @@ class AdmissionService:
             actor_id=actor_id,
             actor_capabilities=actor_capabilities,
             session=session,
+            allow_admission_enrol=True,
         )
         # B2/A5: the year is not caller-controlled truth. It must be a real
         # academic term belonging to this institution.
