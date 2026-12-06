@@ -305,6 +305,10 @@ async def my_context(ctx: AuthContext = Depends(authorize())):
                     "institution_type": inst.institution_type,
                     "archetype": await get_setting("tenant_archetype", session=session),
                     "working_days": await get_setting("working_days", session=session),
+                    **{
+                        f"label_{name}": await get_setting(f"label_{name}", session=session)
+                        for name in ("department", "program", "section", "term")
+                    },
                     "affiliation_board": inst.affiliation_board,
                     "affiliation_code": inst.affiliation_code,
                     "address_line1": inst.address_line1,

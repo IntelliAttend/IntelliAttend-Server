@@ -24,6 +24,10 @@ ALLOWED = {
     "archetype": "tenant_archetype",
     "student_email_domain": "student_email_domain",
     "working_days": "working_days",
+    "label_department": "label_department",
+    "label_program": "label_program",
+    "label_section": "label_section",
+    "label_term": "label_term",
 }
 
 
