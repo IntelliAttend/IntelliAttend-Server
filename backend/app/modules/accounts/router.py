@@ -111,6 +111,12 @@ def _voucher_filters(
     expense_category: str | None = None,
     account_id: str | None = None,
     voucher_id: str | None = None,
+    voucher_no: str | None = None,
+    debit_account_id: str | None = None,
+    credit_account_id: str | None = None,
+    amount_min: str | None = None,
+    amount_max: str | None = None,
+    fuel_type: str | None = None,
 ) -> dict:
     return {
         "voucher_type": voucher_type,
@@ -131,6 +137,12 @@ def _voucher_filters(
         "expense_category": expense_category,
         "account_id": account_id,
         "voucher_id": voucher_id,
+        "voucher_no": voucher_no,
+        "debit_account_id": debit_account_id,
+        "credit_account_id": credit_account_id,
+        "amount_min": amount_min,
+        "amount_max": amount_max,
+        "fuel_type": fuel_type,
     }
 
 
@@ -727,11 +739,18 @@ async def fuel_entry_report(
 @router.get("/fuel-entry/list")
 async def list_fuel_entry_vouchers(
     search: str | None = None,
+    voucher_no: str | None = None,
     date_from: str | None = None,
     date_to: str | None = None,
     payment_mode: str | None = None,
     account_id: str | None = None,
+    debit_account_id: str | None = None,
+    credit_account_id: str | None = None,
+    amount_min: str | None = None,
+    amount_max: str | None = None,
+    fuel_type: str | None = None,
     vehicle_id: str | None = None,
+    vehicle_number: str | None = None,
     voucher_status: str | None = None,
     sort_by: str | None = None,
     sort_dir: str | None = None,
@@ -745,7 +764,42 @@ async def list_fuel_entry_vouchers(
             "PAYMENT", voucher_status, date_from, date_to, search, None,
             payment_mode, None, sort_by, sort_dir, page, page_size,
             source_domain="FUEL_ENTRY", vehicle_id=vehicle_id,
-            account_id=account_id,
+            vehicle_number=vehicle_number, account_id=account_id,
+            voucher_no=voucher_no, debit_account_id=debit_account_id,
+            credit_account_id=credit_account_id, amount_min=amount_min,
+            amount_max=amount_max, fuel_type=fuel_type,
+        ),
+    )
+
+
+@router.get("/fuel-entry/summary")
+async def fuel_entry_summary(
+    search: str | None = None,
+    voucher_no: str | None = None,
+    date_from: str | None = None,
+    date_to: str | None = None,
+    payment_mode: str | None = None,
+    account_id: str | None = None,
+    debit_account_id: str | None = None,
+    credit_account_id: str | None = None,
+    amount_min: str | None = None,
+    amount_max: str | None = None,
+    fuel_type: str | None = None,
+    vehicle_id: str | None = None,
+    vehicle_number: str | None = None,
+    voucher_status: str | None = None,
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.ACCOUNTS_FUEL_VIEW])),
+):
+    return await AccountsService.fuel_entry_summary(
+        _tenant(ctx),
+        _voucher_filters(
+            "PAYMENT", voucher_status, date_from, date_to, search, None,
+            payment_mode, None, None, None, 1, 1,
+            source_domain="FUEL_ENTRY", vehicle_id=vehicle_id,
+            vehicle_number=vehicle_number, account_id=account_id,
+            voucher_no=voucher_no, debit_account_id=debit_account_id,
+            credit_account_id=credit_account_id, amount_min=amount_min,
+            amount_max=amount_max, fuel_type=fuel_type,
         ),
     )
 
@@ -846,9 +900,15 @@ async def export_fuel_entries(
     date_from: str | None = None,
     date_to: str | None = None,
     search: str | None = None,
+    voucher_no: str | None = None,
     payment_mode: str | None = None,
     vehicle_id: str | None = None,
+    vehicle_number: str | None = None,
     account_id: str | None = None,
+    debit_account_id: str | None = None,
+    credit_account_id: str | None = None,
+    amount_min: str | None = None,
+    amount_max: str | None = None,
     voucher_status: str | None = None,
     sort_by: str | None = None,
     sort_dir: str | None = None,
@@ -861,7 +921,10 @@ async def export_fuel_entries(
                 "PAYMENT", voucher_status, date_from, date_to, search, None,
                 payment_mode, None, sort_by, sort_dir,
                 source_domain="FUEL_ENTRY", vehicle_id=vehicle_id,
-                account_id=account_id,
+                vehicle_number=vehicle_number, account_id=account_id,
+                voucher_no=voucher_no, debit_account_id=debit_account_id,
+                credit_account_id=credit_account_id, amount_min=amount_min,
+                amount_max=amount_max,
             ),
             format,
         )

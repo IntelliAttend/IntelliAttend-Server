@@ -2020,6 +2020,41 @@ class AccountsService:
                     )
                 )
             )
+        if filters.get("voucher_no"):
+            stmt = stmt.where(Voucher.voucher_no.ilike(f"%{filters['voucher_no']}%"))
+        if filters.get("debit_account_id"):
+            stmt = stmt.where(
+                Voucher.id.in_(
+                    select(VoucherLine.voucher_id).where(
+                        VoucherLine.institution_id == tenant_id,
+                        VoucherLine.account_id == filters["debit_account_id"],
+                        VoucherLine.debit > 0,
+                    )
+                )
+            )
+        if filters.get("credit_account_id"):
+            stmt = stmt.where(
+                Voucher.id.in_(
+                    select(VoucherLine.voucher_id).where(
+                        VoucherLine.institution_id == tenant_id,
+                        VoucherLine.account_id == filters["credit_account_id"],
+                        VoucherLine.credit > 0,
+                    )
+                )
+            )
+        if filters.get("amount_min") not in (None, ""):
+            stmt = stmt.where(Voucher.total_debit >= _dec(filters["amount_min"]))
+        if filters.get("amount_max") not in (None, ""):
+            stmt = stmt.where(Voucher.total_debit <= _dec(filters["amount_max"]))
+        if filters.get("fuel_type"):
+            stmt = stmt.where(
+                Voucher.id.in_(
+                    select(FuelEntry.voucher_id).where(
+                        FuelEntry.institution_id == tenant_id,
+                        FuelEntry.fuel_type == str(filters["fuel_type"]).upper(),
+                    )
+                )
+            )
         return stmt
 
     @staticmethod
@@ -2055,6 +2090,12 @@ class AccountsService:
                 Voucher.institution_id == tenant_id
             )
             base = AccountsService._voucher_filters(base, tenant_id, filters)
+            if sort_by in ("fuel_quantity", "reading"):
+                base = base.outerjoin(
+                    FuelEntry,
+                    (FuelEntry.voucher_id == Voucher.id)
+                    & (FuelEntry.institution_id == tenant_id),
+                )
             total = (
                 await session.execute(
                     select(func.count()).select_from(base.order_by(None).subquery())
@@ -2064,8 +2105,14 @@ class AccountsService:
                 "amount": Voucher.total_debit,
                 "voucher_no": Voucher.voucher_no,
                 "date": Voucher.voucher_date,
+                "status": Voucher.status,
+                "party": Voucher.party_name,
+                "fuel_quantity": FuelEntry.quantity_litres,
+                "reading": FuelEntry.current_reading,
             }.get(sort_by, Voucher.voucher_date)
-            order = sort_column.asc() if sort_dir == "asc" else sort_column.desc()
+            order = (
+                sort_column.asc() if sort_dir == "asc" else sort_column.desc()
+            )
             rows = (
                 await session.execute(
                     base.order_by(order, Voucher.created_at.desc())
@@ -3751,6 +3798,47 @@ class AccountsService:
         if filters.get("fuel_type"):
             conditions.append(FuelEntry.fuel_type == str(filters["fuel_type"]).upper())
         return conditions
+
+    @staticmethod
+    async def fuel_entry_summary(tenant_id: str, filters: dict | None = None) -> dict:
+        """Filtered totals for the Manage Fuel summary cards."""
+        from app.models import FuelEntry, Voucher
+
+        factory = get_session_factory()
+        async with factory() as session:
+            voucher_ids = AccountsService._voucher_filters(
+                select(Voucher.id).where(
+                    Voucher.institution_id == tenant_id,
+                    Voucher.source_domain == FUEL_ENTRY_SOURCE,
+                ),
+                tenant_id,
+                filters or {},
+            ).subquery()
+            count = (
+                await session.execute(select(func.count()).select_from(voucher_ids))
+            ).scalar_one()
+            amount, quantity = (
+                await session.execute(
+                    select(
+                        func.coalesce(func.sum(FuelEntry.total_amount), 0),
+                        func.coalesce(func.sum(FuelEntry.quantity_litres), 0),
+                    ).where(
+                        FuelEntry.institution_id == tenant_id,
+                        FuelEntry.voucher_id.in_(select(voucher_ids.c.id)),
+                    )
+                )
+            ).one()
+        amount_dec = Decimal(str(amount or 0))
+        quantity_dec = Decimal(str(quantity or 0))
+        return {
+            "count": int(count or 0),
+            "total_amount": _money(amount_dec),
+            "total_quantity": _money(quantity_dec),
+            "avg_cost_per_litre": (
+                _money(amount_dec / quantity_dec) if quantity_dec > 0 else 0.0
+            ),
+            "filters": filters or {},
+        }
 
     @staticmethod
     async def fuel_entry_report(tenant_id: str, filters: dict | None = None) -> dict:

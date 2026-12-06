@@ -275,6 +275,76 @@ async def test_fuel_entry_edit_cancel_and_reversal(monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_manage_fuel_filters_sorting_and_summary(monkeypatch):
+    factory, ids = await _setup(monkeypatch)
+    with tenant_scope(TENANT, role="admin"):
+        await AccountsService.create_voucher_entry(
+            TENANT, "actor", _payload(ids, amount="2000.00", idempotency_key="manage-1")
+        )
+        await AccountsService.create_voucher_entry(
+            TENANT,
+            "actor",
+            _payload(
+                ids,
+                quantity="10.00",
+                amount="900.00",
+                reading="12510.00",
+                payment_mode="BANK_TRANSFER",
+                cash_account_id=ids["bank"]["id"],
+                idempotency_key="manage-2",
+            ),
+        )
+
+        summary = await AccountsService.fuel_entry_summary(TENANT, {"source_domain": "FUEL_ENTRY"})
+        assert summary["count"] == 2
+        assert summary["total_amount"] == 2900.0
+        assert summary["total_quantity"] == 30.0
+        assert summary["avg_cost_per_litre"] == pytest.approx(96.67, rel=0.01)
+
+        filtered = await AccountsService.fuel_entry_summary(
+            TENANT, {"source_domain": "FUEL_ENTRY", "amount_min": "1500"}
+        )
+        assert filtered["count"] == 1
+        assert filtered["total_amount"] == 2000.0
+        bank_only = await AccountsService.fuel_entry_summary(
+            TENANT, {"source_domain": "FUEL_ENTRY", "credit_account_id": ids["bank"]["id"]}
+        )
+        assert bank_only["count"] == 1
+        assert bank_only["total_amount"] == 900.0
+        empty = await AccountsService.fuel_entry_summary(
+            TENANT, {"source_domain": "FUEL_ENTRY", "date_from": (TODAY + timedelta(days=5)).isoformat()}
+        )
+        assert empty["count"] == 0
+        assert empty["total_amount"] == 0.0
+
+        by_number = await AccountsService.list_vouchers_page(
+            TENANT,
+            {"source_domain": "FUEL_ENTRY", "voucher_no": "PV-00001", "page": 1, "page_size": 10},
+        )
+        assert by_number["total"] == 1
+        by_vehicle = await AccountsService.list_vouchers_page(
+            TENANT,
+            {"source_domain": "FUEL_ENTRY", "vehicle_number": "TS09FU", "page": 1, "page_size": 10},
+        )
+        assert by_vehicle["total"] == 2
+        by_amount = await AccountsService.list_vouchers_page(
+            TENANT,
+            {"source_domain": "FUEL_ENTRY", "amount_min": "1000", "amount_max": "2500", "page": 1, "page_size": 10},
+        )
+        assert by_amount["total"] == 1
+        quantity_sorted = await AccountsService.list_vouchers_page(
+            TENANT,
+            {"source_domain": "FUEL_ENTRY", "sort_by": "fuel_quantity", "sort_dir": "asc", "page": 1, "page_size": 10},
+        )
+        assert quantity_sorted["items"][0]["fuel_quantity"] == 10.0
+        reading_sorted = await AccountsService.list_vouchers_page(
+            TENANT,
+            {"source_domain": "FUEL_ENTRY", "sort_by": "reading", "sort_dir": "desc", "page": 1, "page_size": 10},
+        )
+        assert reading_sorted["items"][0]["fuel_reading"] == 12510.0
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize(
     "overrides, expected",
     [

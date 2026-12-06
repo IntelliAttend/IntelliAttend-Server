@@ -333,7 +333,12 @@ def export_vouchers_pdf(
 def voucher_pdf(voucher: dict[str, Any], institution: Any) -> bytes:
     pdf = _PdfBuilder(width=595, height=842)
     pdf.new_page()
-    _header(pdf, institution, "VOUCHER", f"{voucher.get('voucher_no', '')}  |  {voucher.get('voucher_date', '')}")
+    voucher_title = (
+        "FUEL PAYMENT VOUCHER"
+        if voucher.get("source_domain") == "FUEL_ENTRY"
+        else "VOUCHER"
+    )
+    _header(pdf, institution, voucher_title, f"{voucher.get('voucher_no', '')}  |  {voucher.get('voucher_date', '')}")
     y = pdf.height - 66
     pdf.text(_money(voucher.get("total_debit")), 20, y, 18, bold=True)
     y -= 18
@@ -366,7 +371,25 @@ def voucher_pdf(voucher: dict[str, Any], institution: Any) -> bytes:
             if (vehicle := voucher.get("vehicle"))
             else ()
         ),
-        ("Remarks", voucher.get("description")),
+        *(
+            (
+                ("Vehicle Number", fuel.get("vehicle_number")),
+                ("Vehicle Name", fuel.get("vehicle_name")),
+                ("Fuel Type", fuel.get("fuel_type")),
+                ("Fuel Station", fuel.get("fuel_station")),
+                ("Fuel Qty (L)", fuel.get("quantity_litres")),
+                ("Rate per Litre", fuel.get("rate_per_litre")),
+                ("Previous Reading", fuel.get("previous_reading")),
+                ("Current Reading", fuel.get("current_reading")),
+                (
+                    "Consumption (km/L)",
+                    fuel.get("consumption_per_litre"),
+                ),
+            )
+            if (fuel := voucher.get("fuel"))
+            else ()
+        ),
+        ("Remarks / Narration", voucher.get("description")),
         ("Created By", voucher.get("created_by_name") or voucher.get("created_by")),
         ("Created Date", voucher.get("created_at")),
         ("Last Modified By", voucher.get("updated_by")),
@@ -375,7 +398,7 @@ def voucher_pdf(voucher: dict[str, Any], institution: Any) -> bytes:
     for label, value in details:
         if y < 120:
             pdf.new_page()
-            _header(pdf, institution, "VOUCHER", str(voucher.get("voucher_no", "")))
+            _header(pdf, institution, voucher_title, str(voucher.get("voucher_no", "")))
             y = pdf.height - 66
         pdf.text(f"{label}:", 20, y, 8, bold=True)
         text = _pdf_text(value)
@@ -661,6 +684,28 @@ def export_fuel_entries_excel(
                 cell.alignment = Alignment(horizontal="right", vertical="center")
             if key == "voucher_date" and isinstance(cell.value, date):
                 cell.number_format = "dd-mm-yyyy"
+
+    totals_row = len(rows) + 4
+    total_quantity = sum(float(row.get("fuel_quantity") or 0) for row in rows)
+    total_amount = sum(float(row.get("total_debit") or 0) for row in rows)
+    label = sheet.cell(row=totals_row, column=1, value="TOTAL")
+    label.font = Font(bold=True, color=WHITE)
+    label.fill = PatternFill("solid", fgColor=NAVY)
+    quantity_cell = sheet.cell(row=totals_row, column=6, value=total_quantity)
+    amount_cell = sheet.cell(row=totals_row, column=7, value=total_amount)
+    for cell in (quantity_cell, amount_cell):
+        cell.font = Font(bold=True, color=WHITE)
+        cell.fill = PatternFill("solid", fgColor=NAVY)
+        cell.number_format = "#,##0.00"
+        cell.alignment = Alignment(horizontal="right", vertical="center")
+    avg_cell = sheet.cell(
+        row=totals_row,
+        column=8,
+        value=(total_amount / total_quantity) if total_quantity else 0,
+    )
+    avg_cell.font = Font(bold=True, color=WHITE)
+    avg_cell.fill = PatternFill("solid", fgColor=NAVY)
+    avg_cell.number_format = "#,##0.00"
     output = io.BytesIO()
     workbook.save(output)
     return output.getvalue()
