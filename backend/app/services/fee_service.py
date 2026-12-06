@@ -23,7 +23,7 @@ import logging
 from datetime import UTC, date, datetime
 from typing import Any
 
-from sqlalchemy import case, func, select
+from sqlalchemy import case, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_session_factory
@@ -561,7 +561,10 @@ class FeeService:
             await session.execute(
                 scope_select(
                     select(FeeStructure).where(
-                        FeeStructure.code == structure_code,
+                        or_(
+                            FeeStructure.code == structure_code,
+                            FeeStructure.id == structure_code,
+                        ),
                         FeeStructure.is_active.is_(True),
                     ),
                     FeeStructure,
