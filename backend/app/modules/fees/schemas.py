@@ -2,7 +2,7 @@
 
 from datetime import date
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 
 class FeeFirmCreate(BaseModel):
@@ -63,11 +63,19 @@ class FeeCollectRequest(BaseModel):
 class FeeAdjustRequest(BaseModel):
     student_id: str = Field(..., min_length=1, max_length=128)
     amount: float = Field(..., ge=0)
-    kind: str = Field("credit", description="credit | debit")
+    kind: str = Field("credit", description="credit | debit | waiver | concession | advance")
     head_id: str | None = Field(None, max_length=40)
     agreement_id: str | None = Field(None, max_length=40)
     academic_year: str | None = Field(None, max_length=7, description="YYYY-YY")
     reason: str | None = None
+
+    @field_validator("kind")
+    @classmethod
+    def allowed_kind(cls, value: str) -> str:
+        allowed = {"credit", "debit", "waiver", "concession", "advance"}
+        if value not in allowed:
+            raise ValueError(f"kind must be one of {sorted(allowed)}")
+        return value
 
 
 class FeeRolloverRequest(BaseModel):

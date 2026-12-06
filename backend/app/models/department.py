@@ -66,6 +66,7 @@ class Section(Base):
     batch_id: Mapped[int | None] = mapped_column(
         Integer, ForeignKey("admission_batches.id", ondelete="SET NULL"), nullable=True
     )
+    deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=lambda: datetime.now(UTC)
     )

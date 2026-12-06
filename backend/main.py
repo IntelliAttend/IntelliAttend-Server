@@ -633,6 +633,7 @@ from app.modules.rooms.router import router as v2_rooms_router
 from app.modules.sections.router import router as v2_sections_router
 from app.modules.sessions.router import router as v2_sessions_router
 from app.modules.settings.router import router as v2_settings_router
+from app.modules.institution_settings.router import router as institution_settings_router
 from app.modules.smartboards.router import router as v2_smartboards_router
 from app.modules.student_resources.router import router as student_resource_router
 from app.modules.students.router import router as v2_students_router
@@ -1079,6 +1080,9 @@ app.include_router(
 )
 app.include_router(
     v2_settings_router, prefix="/api", tags=["V2 Admin: Settings"], dependencies=_G_ADMIN
+)
+app.include_router(
+    institution_settings_router, tags=["Institution settings"], dependencies=_G_ADMIN
 )
 app.include_router(
     v2_students_router, prefix="/api", tags=["V2 Admin: Students"], dependencies=_G_ADMIN

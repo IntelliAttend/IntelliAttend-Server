@@ -48,6 +48,8 @@ from app.services.system.document_series_service import DocumentSeriesService
 logger = logging.getLogger(__name__)
 
 RECEIPT_SERIES = "fee_receipt"
+CREDIT_KINDS = frozenset({"credit", "waiver", "concession"})
+DEBIT_KINDS = frozenset({"debit", "advance"})
 REFUND_WORKFLOW = "fee.refund"
 
 
@@ -957,8 +959,8 @@ class FeeService:
         session: AsyncSession | None = None,
     ) -> dict[str, Any]:
         """Record a waiver or other non-payment correction."""
-        if kind not in ("credit", "debit"):
-            raise FeeError("Adjustment kind must be 'credit' or 'debit'")
+        if kind not in ("credit", "debit", "waiver", "concession", "advance"):
+            raise FeeError("Adjustment kind must be credit/debit/waiver/concession/advance")
         if session is not None:
             return await FeeService._adjust_in(
                 session,
@@ -1419,7 +1421,7 @@ class FeeService:
         unallocated_credit = 0.0
         unallocated_debit = 0.0
         for adj in adjustments:
-            if adj.kind == "credit":
+            if adj.kind in CREDIT_KINDS:
                 if adj.head_id:
                     credit_by_head[adj.head_id] = _round(
                         credit_by_head.get(adj.head_id, 0) + float(adj.amount or 0)
@@ -1476,8 +1478,8 @@ class FeeService:
 
         total_agreed = _round(sum(agreed_by_head.values()))
         total_paid = _round(sum(float(r.amount or 0) for r in receipts))
-        total_credit = _round(sum(float(a.amount or 0) for a in adjustments if a.kind == "credit"))
-        total_debit = _round(sum(float(a.amount or 0) for a in adjustments if a.kind == "debit"))
+        total_credit = _round(sum(float(a.amount or 0) for a in adjustments if a.kind in CREDIT_KINDS))
+        total_debit = _round(sum(float(a.amount or 0) for a in adjustments if a.kind in DEBIT_KINDS))
         total_refunded = _round(sum(float(rf.amount or 0) for rf in paid_refunds))
         total_due = _round(total_agreed - total_paid - total_credit + total_debit + total_refunded)
 
@@ -1882,8 +1884,8 @@ class FeeService:
                     select(
                         FeeAdjustment.student_id,
                         FeeAdjustment.academic_year,
-                        func.coalesce(func.sum(case((FeeAdjustment.kind == "credit", FeeAdjustment.amount), else_=0)), 0),
-                        func.coalesce(func.sum(case((FeeAdjustment.kind == "debit", FeeAdjustment.amount), else_=0)), 0),
+                        func.coalesce(func.sum(case((FeeAdjustment.kind.in_(tuple(CREDIT_KINDS)), FeeAdjustment.amount), else_=0)), 0),
+                        func.coalesce(func.sum(case((FeeAdjustment.kind.in_(tuple(DEBIT_KINDS)), FeeAdjustment.amount), else_=0)), 0),
                     )
                     .where(FeeAdjustment.student_id.in_(student_ids))
                     .group_by(FeeAdjustment.student_id, FeeAdjustment.academic_year),

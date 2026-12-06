@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import logging
 from datetime import date
+from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel, Field
@@ -23,10 +24,11 @@ from pydantic import BaseModel, Field
 from app.core.authorization import AuthContext, authorize
 from app.core.database import get_session_factory
 from app.core.rbac.permissions import Permission
-from app.core.tenancy.repository import guard_fetch_or_none, scope_select
+from app.core.tenancy.repository import guard_fetch_or_none, scope_select, stamp_instance
 from app.core.time import utc_now
 from app.models.academic_term import AcademicTerm
-from sqlalchemy import select
+from app.models.department import Department, Program, Section
+from sqlalchemy import func, select
 from app.services.academic.batch_service import BatchService
 from app.services.academics_service import (
     AcademicsError,
@@ -238,3 +240,120 @@ async def transcript(
     ctx: AuthContext = Depends(authorize(permissions=[Permission.ACADEMIC_VIEW])),
 ):
     return await TranscriptService.build(student_id=student_id)
+
+
+class ProgramCreate(BaseModel):
+    id: str = Field(..., min_length=1, max_length=20)
+    name: str = Field(..., min_length=1, max_length=150)
+    department_id: str = Field(..., min_length=1, max_length=20)
+    code: str | None = Field(None, max_length=20)
+    duration_years: int = Field(4, ge=1, le=10)
+
+
+class ProgramUpdate(BaseModel):
+    name: str | None = Field(None, max_length=150)
+    code: str | None = Field(None, max_length=20)
+    department_id: str | None = Field(None, max_length=20)
+    duration_years: int | None = Field(None, ge=1, le=10)
+
+
+def _program_out(row: Program) -> dict[str, Any]:
+    return {
+        "id": row.id, "institution_id": row.institution_id,
+        "department_id": row.department_id, "name": row.name,
+        "code": row.code, "duration_years": row.duration_years,
+    }
+
+
+@router.get("/programs")
+async def list_programs(
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.ACADEMIC_VIEW])),
+):
+    factory = get_session_factory()
+    async with factory() as session:
+        rows = (
+            await session.execute(
+                scope_select(select(Program), Program).order_by(Program.name)
+            )
+        ).scalars().all()
+        return {"items": [_program_out(r) for r in rows]}
+
+
+@router.post("/programs", status_code=status.HTTP_201_CREATED)
+async def create_program(
+    body: ProgramCreate,
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.ACADEMIC_MANAGE])),
+):
+    factory = get_session_factory()
+    async with factory() as session:
+        exists = (
+            await session.execute(
+                scope_select(select(Program).where(Program.id == body.id), Program)
+            )
+        ).scalar_one_or_none()
+        if exists is not None:
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="PROGRAM_EXISTS")
+        dept = guard_fetch_or_none(
+            (await session.execute(
+                scope_select(
+                    select(Department).where(Department.id == body.department_id), Department
+                )
+            )).scalar_one_or_none()
+        )
+        if dept is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="DEPARTMENT_NOT_FOUND")
+        row = Program(
+            id=body.id,
+            name=body.name,
+            code=body.code or body.id,
+            department_id=body.department_id,
+            duration_years=body.duration_years,
+        )
+        stamp_instance(row)
+        session.add(row)
+        await session.commit()
+        return _program_out(row)
+
+
+@router.put("/programs/{program_id}")
+async def update_program(
+    program_id: str,
+    body: ProgramUpdate,
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.ACADEMIC_MANAGE])),
+):
+    factory = get_session_factory()
+    async with factory() as session:
+        row = guard_fetch_or_none(
+            (await session.execute(
+                scope_select(select(Program).where(Program.id == program_id), Program)
+            )).scalar_one_or_none()
+        )
+        if row is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="PROGRAM_NOT_FOUND")
+        for key, value in body.model_dump(exclude_unset=True).items():
+            setattr(row, key, value)
+        await session.commit()
+        return _program_out(row)
+
+
+@router.delete("/programs/{program_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_program(
+    program_id: str,
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.ACADEMIC_MANAGE])),
+):
+    factory = get_session_factory()
+    async with factory() as session:
+        row = guard_fetch_or_none(
+            (await session.execute(
+                scope_select(select(Program).where(Program.id == program_id), Program)
+            )).scalar_one_or_none()
+        )
+        if row is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="PROGRAM_NOT_FOUND")
+        linked = (await session.execute(
+            select(func.count()).select_from(Section).where(Section.program_id == program_id)
+        )).scalar() or 0
+        if linked:
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="PROGRAM_IN_USE")
+        await session.delete(row)
+        await session.commit()
