@@ -80,6 +80,20 @@ VEHICLE_CATEGORY_LABELS = {
     "OTHER": "Other",
 }
 VEHICLE_EXPENSE_SOURCE = "VEHICLE_EXPENSE"
+FUEL_ENTRY_SOURCE = "FUEL_ENTRY"
+FUEL_TYPES = ("PETROL", "DIESEL", "CNG", "ELECTRIC", "OTHER")
+FUEL_PAYMENT_MODES = ("CASH", "BANK", "UPI", "CHEQUE", "ONLINE_TRANSFER")
+FUEL_MODE_LABELS = {
+    "CASH": "Cash",
+    "BANK": "Bank",
+    "UPI": "UPI",
+    "CHEQUE": "Cheque",
+    "ONLINE_TRANSFER": "Online Transfer",
+    "BANK_TRANSFER": "Bank Transfer",
+    "NEFT": "NEFT",
+    "RTGS": "RTGS",
+    "OTHER": "Other",
+}
 
 
 class AccountsError(ValueError):
@@ -791,7 +805,7 @@ class AccountsService:
             mode = str(data.get("payment_mode") or "CASH").upper()
             if mode == "CASH" and cash.account_type != "CASH":
                 raise AccountsError("PAYMENT_MODE_ACCOUNT_MISMATCH")
-            if mode in ("BANK_TRANSFER", "CHEQUE", "UPI", "NEFT", "RTGS") and (
+            if mode in ("BANK", "BANK_TRANSFER", "CHEQUE", "UPI", "NEFT", "RTGS", "ONLINE_TRANSFER") and (
                 cash.account_type != "BANK"
             ):
                 raise AccountsError("PAYMENT_MODE_ACCOUNT_MISMATCH")
@@ -904,6 +918,147 @@ class AccountsService:
         linked.payment_mode = voucher.payment_mode
         linked.description = voucher.description
         linked.status = status
+        return linked
+
+    @staticmethod
+    def _fuel_entry_block(data: dict, *, required: bool = False) -> dict | None:
+        """Normalise and validate the optional fuel block on a payment payload."""
+        block = data.get("fuel_entry")
+        if block is None:
+            if required:
+                raise AccountsError("FUEL_ENTRY_REQUIRED")
+            return None
+        if not isinstance(block, dict):
+            raise AccountsError("INVALID_FUEL_ENTRY")
+        vehicle_id = str(block.get("vehicle_id") or "").strip()
+        if not vehicle_id:
+            raise AccountsError("VEHICLE_REQUIRED")
+        quantity = _dec(block.get("quantity_litres"))
+        if quantity <= 0:
+            raise AccountsError("INVALID_FUEL_QUANTITY")
+        reading = _dec(block.get("reading") or 0)
+        if reading < 0:
+            raise AccountsError("INVALID_FUEL_READING")
+        previous = _dec(block.get("previous_reading") or 0)
+        if previous < 0:
+            raise AccountsError("INVALID_FUEL_READING")
+        if previous and reading < previous:
+            raise AccountsError("FUEL_READING_BEHIND_PREVIOUS")
+        fuel_type = str(block.get("fuel_type") or "DIESEL").strip().upper()
+        if fuel_type not in FUEL_TYPES:
+            raise AccountsError("INVALID_FUEL_TYPE")
+        fuel_station = str(block.get("fuel_station") or "").strip()
+        if len(fuel_station) > 150:
+            raise AccountsError("INVALID_FUEL_STATION")
+        driver_name = block.get("driver_name")
+        driver_name = str(driver_name).strip() if driver_name else None
+        if driver_name and len(driver_name) > 150:
+            raise AccountsError("INVALID_DRIVER_NAME")
+        return {
+            "vehicle_id": vehicle_id,
+            "quantity_litres": quantity,
+            "reading": reading,
+            "previous_reading": previous,
+            "fuel_type": fuel_type,
+            "fuel_station": fuel_station,
+            "driver_name": driver_name,
+        }
+
+    @staticmethod
+    async def _linked_fuel_entry(session: Any, tenant_id: str, voucher_id: str) -> Any:
+        from app.models import FuelEntry
+
+        return (
+            await session.execute(
+                select(FuelEntry).where(
+                    FuelEntry.institution_id == tenant_id,
+                    FuelEntry.voucher_id == voucher_id,
+                )
+            )
+        ).scalar_one_or_none()
+
+    @staticmethod
+    async def _last_fuel_reading(
+        session: Any, tenant_id: str, vehicle_id: str, exclude_voucher_id: str | None = None
+    ) -> Decimal:
+        from app.models import FuelEntry, Voucher
+
+        stmt = (
+            select(FuelEntry.current_reading)
+            .join(Voucher, Voucher.id == FuelEntry.voucher_id)
+            .where(
+                FuelEntry.institution_id == tenant_id,
+                Voucher.institution_id == tenant_id,
+                FuelEntry.vehicle_id == vehicle_id,
+                Voucher.status != "CANCELLED",
+            )
+            .order_by(Voucher.voucher_date.desc(), Voucher.created_at.desc())
+            .limit(1)
+        )
+        if exclude_voucher_id:
+            stmt = stmt.where(FuelEntry.voucher_id != exclude_voucher_id)
+        value = (await session.execute(stmt)).scalar_one_or_none()
+        return _dec(value or 0)
+
+    @staticmethod
+    async def _sync_linked_fuel_entry(
+        session: Any,
+        tenant_id: str,
+        voucher: Any,
+        *,
+        actor_id: str,
+        block: dict,
+        vehicle: Any,
+        business: Any,
+        cash: Any,
+    ) -> Any:
+        """Write the fuel row in the same transaction as the voucher/ledger."""
+        from app.models import FuelEntry
+
+        linked = await AccountsService._linked_fuel_entry(session, tenant_id, voucher.id)
+        previous = block["previous_reading"] or await AccountsService._last_fuel_reading(
+            session, tenant_id, vehicle.id, voucher.id
+        )
+        if previous and block["reading"] < previous:
+            raise AccountsError("FUEL_READING_BEHIND_PREVIOUS")
+        status = (
+            "POSTED"
+            if voucher.status == "POSTED"
+            else ("CANCELLED" if voucher.status == "CANCELLED" else "PENDING")
+        )
+        rate = voucher.total_debit / block["quantity_litres"]
+        values = {
+            "entry_no": voucher.voucher_no,
+            "entry_date": voucher.voucher_date,
+            "party_name": voucher.party_name,
+            "vehicle_id": vehicle.id,
+            "fuel_type": block["fuel_type"],
+            "fuel_station": block["fuel_station"] or voucher.party_name or "",
+            "quantity_litres": block["quantity_litres"],
+            "rate_per_litre": rate,
+            "total_amount": voucher.total_debit,
+            "odometer_reading": block["reading"],
+            "previous_reading": previous,
+            "current_reading": block["reading"],
+            "driver_name": block["driver_name"] or vehicle.driver_name,
+            "payment_mode": voucher.payment_mode,
+            "remarks": voucher.description,
+            "debit_account_id": business.id,
+            "credit_account_id": cash.id,
+            "cash_account_id": cash.id,
+            "status": status,
+            "voucher_id": voucher.id,
+            "updated_by": actor_id,
+            "updated_at": _now(),
+        }
+        if linked is None:
+            linked = FuelEntry(
+                id=_id(), institution_id=tenant_id, created_by=actor_id, **values
+            )
+            session.add(linked)
+            return linked
+        for key, value in values.items():
+            setattr(linked, key, value)
         return linked
 
     @staticmethod
@@ -1031,6 +1186,7 @@ class AccountsService:
             AccountHead,
             Artifact,
             Cheque,
+            FuelEntry,
             User,
             Vehicle,
             VehicleExpense,
@@ -1112,6 +1268,41 @@ class AccountsService:
                 ),
                 "expense_status": expense.status,
             }
+        fuel_row = (
+            await session.execute(
+                select(FuelEntry, Vehicle)
+                .join(Vehicle, Vehicle.id == FuelEntry.vehicle_id)
+                .where(
+                    FuelEntry.institution_id == tenant_id,
+                    FuelEntry.voucher_id == row.id,
+                )
+                .limit(1)
+            )
+        ).first()
+        fuel = None
+        if fuel_row is not None:
+            entry, fuel_vehicle = fuel_row
+            previous = _dec(entry.previous_reading or 0)
+            current = _dec(entry.current_reading or entry.odometer_reading or 0)
+            quantity = _dec(entry.quantity_litres)
+            fuel = {
+                "entry_id": entry.id,
+                "vehicle_id": fuel_vehicle.id,
+                "vehicle_number": fuel_vehicle.vehicle_number,
+                "vehicle_name": fuel_vehicle.vehicle_name,
+                "vehicle_type": fuel_vehicle.vehicle_type,
+                "fuel_type": entry.fuel_type or fuel_vehicle.fuel_type,
+                "fuel_station": entry.fuel_station,
+                "driver_name": entry.driver_name or fuel_vehicle.driver_name,
+                "quantity_litres": _money(quantity),
+                "rate_per_litre": _money(entry.rate_per_litre),
+                "previous_reading": _money(previous),
+                "current_reading": _money(current),
+                "consumption_per_litre": (
+                    _money((current - previous) / quantity) if current > previous and quantity > 0 else None
+                ),
+                "entry_status": entry.status,
+            }
         attachments = (
             await session.execute(
                 select(Artifact)
@@ -1176,6 +1367,7 @@ class AccountsService:
             "idempotency_key": row.idempotency_key,
             "duplicate": False,
             "vehicle": vehicle,
+            "fuel": fuel,
             "debit_account_name": (
                 f"{debit_line[1]} ({debit_line[2]})" if debit_line else None
             ),
@@ -1241,8 +1433,11 @@ class AccountsService:
         if voucher_type not in VOUCHER_TYPES:
             raise AccountsError("INVALID_VOUCHER_TYPE")
         vehicle_block = AccountsService._vehicle_expense_block(data)
-        if vehicle_block is not None:
-            # Vehicle expenses are always a payment: expense debit, cash/bank credit.
+        fuel_block = AccountsService._fuel_entry_block(data)
+        if vehicle_block is not None and fuel_block is not None:
+            raise AccountsError("INVALID_FUEL_ENTRY")
+        if vehicle_block is not None or fuel_block is not None:
+            # Both are payments: expense debit, cash/bank credit.
             voucher_type = "PAYMENT"
         amount = AccountsService._entry_amount(data)
         voucher_date = _date(data.get("voucher_date") or date.today())
@@ -1291,6 +1486,8 @@ class AccountsService:
             allowed_modes = list(settings.payment_modes) if settings is not None else list(
                 DEFAULT_PAYMENT_MODES
             )
+            if fuel_block is not None:
+                allowed_modes = list(dict.fromkeys([*allowed_modes, *FUEL_PAYMENT_MODES]))
             if voucher_type not in ("CONTRA", "JOURNAL") and payment_mode not in allowed_modes:
                 raise AccountsError("INVALID_PAYMENT_MODE")
             fy = await AccountsService._validate_entry_date(
@@ -1300,11 +1497,14 @@ class AccountsService:
                 session, tenant_id, {**data, "voucher_type": voucher_type}
             )
             vehicle = None
-            if vehicle_block is not None:
+            if vehicle_block is not None or fuel_block is not None:
                 if head.category != "EXPENSE":
                     raise AccountsError("INVALID_EXPENSE_ACCOUNT")
+                vehicle_id = (
+                    vehicle_block["vehicle_id"] if vehicle_block is not None else fuel_block["vehicle_id"]
+                )
                 vehicle = await AccountsService._resolve_vehicle(
-                    session, tenant_id, vehicle_block["vehicle_id"]
+                    session, tenant_id, vehicle_id
                 )
 
             business_debit = voucher_type in DEBIT_BUSINESS_TYPES
@@ -1323,7 +1523,9 @@ class AccountsService:
                 voucher_date=voucher_date,
                 voucher_type=voucher_type,
                 source_domain=(
-                    VEHICLE_EXPENSE_SOURCE if vehicle_block is not None else "ACCOUNTS"
+                    FUEL_ENTRY_SOURCE
+                    if fuel_block is not None
+                    else (VEHICLE_EXPENSE_SOURCE if vehicle_block is not None else "ACCOUNTS")
                 ),
                 campus_id=data.get("campus_id"),
                 payment_mode=payment_mode,
@@ -1385,6 +1587,17 @@ class AccountsService:
                     block=vehicle_block,
                     vehicle=vehicle,
                     head=head,
+                )
+            if fuel_block is not None and vehicle is not None:
+                await AccountsService._sync_linked_fuel_entry(
+                    session,
+                    tenant_id,
+                    row,
+                    actor_id=actor_id,
+                    block=fuel_block,
+                    vehicle=vehicle,
+                    business=business,
+                    cash=cash,
                 )
 
             if attachment_ids:
@@ -1475,7 +1688,21 @@ class AccountsService:
             linked_expense = await AccountsService._linked_vehicle_expense(
                 session, tenant_id, row.id
             )
+            linked_fuel = await AccountsService._linked_fuel_entry(session, tenant_id, row.id)
             vehicle_block = AccountsService._vehicle_expense_block(data)
+            fuel_block = AccountsService._fuel_entry_block(data)
+            if vehicle_block is not None and fuel_block is not None:
+                raise AccountsError("INVALID_FUEL_ENTRY")
+            if fuel_block is None and linked_fuel is not None:
+                fuel_block = {
+                    "vehicle_id": linked_fuel.vehicle_id,
+                    "quantity_litres": linked_fuel.quantity_litres,
+                    "reading": linked_fuel.current_reading or _dec(0),
+                    "previous_reading": linked_fuel.previous_reading or _dec(0),
+                    "fuel_type": linked_fuel.fuel_type or "DIESEL",
+                    "fuel_station": linked_fuel.fuel_station or "",
+                    "driver_name": linked_fuel.driver_name,
+                }
             if vehicle_block is None and linked_expense is not None:
                 vehicle_block = {
                     "vehicle_id": linked_expense.vehicle_id,
@@ -1484,7 +1711,7 @@ class AccountsService:
                 }
 
             voucher_type = str(data.get("voucher_type") or row.voucher_type).upper()
-            if vehicle_block is not None:
+            if vehicle_block is not None or fuel_block is not None:
                 voucher_type = "PAYMENT"
             if voucher_type not in VOUCHER_TYPES:
                 raise AccountsError("INVALID_VOUCHER_TYPE")
@@ -1509,6 +1736,8 @@ class AccountsService:
             allowed_modes = list(settings.payment_modes) if settings is not None else list(
                 DEFAULT_PAYMENT_MODES
             )
+            if fuel_block is not None:
+                allowed_modes = list(dict.fromkeys([*allowed_modes, *FUEL_PAYMENT_MODES]))
             if voucher_type not in ("CONTRA", "JOURNAL") and payment_mode not in allowed_modes:
                 raise AccountsError("INVALID_PAYMENT_MODE")
             fy = await AccountsService._validate_entry_date(
@@ -1518,14 +1747,17 @@ class AccountsService:
                 session, tenant_id, {**data, "voucher_type": voucher_type}
             )
             vehicle = None
-            if vehicle_block is not None:
+            if vehicle_block is not None or fuel_block is not None:
                 if head.category != "EXPENSE":
                     raise AccountsError("INVALID_EXPENSE_ACCOUNT")
+                vehicle_id = (
+                    vehicle_block["vehicle_id"] if vehicle_block is not None else fuel_block["vehicle_id"]
+                )
                 vehicle = await AccountsService._resolve_vehicle(
                     session,
                     tenant_id,
-                    vehicle_block["vehicle_id"],
-                    require_active=linked_expense is None,
+                    vehicle_id,
+                    require_active=linked_expense is None and linked_fuel is None,
                 )
             business_debit = voucher_type in DEBIT_BUSINESS_TYPES
             before = {
@@ -1549,7 +1781,9 @@ class AccountsService:
 
             row.voucher_type = voucher_type
             row.voucher_date = voucher_date
-            if vehicle_block is not None:
+            if fuel_block is not None:
+                row.source_domain = FUEL_ENTRY_SOURCE
+            elif vehicle_block is not None:
                 row.source_domain = VEHICLE_EXPENSE_SOURCE
             row.financial_year_id = fy.id if fy is not None else None
             row.payment_mode = payment_mode
@@ -1614,6 +1848,17 @@ class AccountsService:
                     vehicle=vehicle,
                     head=head,
                 )
+            if fuel_block is not None and vehicle is not None:
+                await AccountsService._sync_linked_fuel_entry(
+                    session,
+                    tenant_id,
+                    row,
+                    actor_id=actor_id,
+                    block=fuel_block,
+                    vehicle=vehicle,
+                    business=business,
+                    cash=cash,
+                )
             if attachment_ids:
                 from app.services.storage.artifact_service import (
                     ArtifactService,
@@ -1651,7 +1896,7 @@ class AccountsService:
 
     @staticmethod
     def _voucher_filters(stmt: Any, tenant_id: str, filters: dict) -> Any:
-        from app.models import Vehicle, VehicleExpense, Voucher, VoucherLine
+        from app.models import FuelEntry, Vehicle, VehicleExpense, Voucher, VoucherLine
 
         if filters.get("voucher_type"):
             stmt = stmt.where(Voucher.voucher_type == filters["voucher_type"])
@@ -1685,6 +1930,20 @@ class AccountsService:
                     ),
                 )
             )
+            fuel_match = (
+                select(FuelEntry.voucher_id)
+                .join(Vehicle, Vehicle.id == FuelEntry.vehicle_id)
+                .where(
+                    FuelEntry.institution_id == tenant_id,
+                    FuelEntry.voucher_id.is_not(None),
+                    or_(
+                        Vehicle.vehicle_number.ilike(term),
+                        Vehicle.vehicle_name.ilike(term),
+                        FuelEntry.fuel_type.ilike(term),
+                        FuelEntry.party_name.ilike(term),
+                    ),
+                )
+            )
             stmt = stmt.where(
                 or_(
                     Voucher.voucher_no.ilike(term),
@@ -1692,15 +1951,24 @@ class AccountsService:
                     Voucher.reference_no.ilike(term),
                     Voucher.description.ilike(term),
                     Voucher.id.in_(vehicle_match),
+                    Voucher.id.in_(fuel_match),
                 )
             )
         if filters.get("vehicle_id"):
             stmt = stmt.where(
-                Voucher.id.in_(
-                    select(VehicleExpense.voucher_id).where(
-                        VehicleExpense.institution_id == tenant_id,
-                        VehicleExpense.vehicle_id == filters["vehicle_id"],
-                    )
+                or_(
+                    Voucher.id.in_(
+                        select(VehicleExpense.voucher_id).where(
+                            VehicleExpense.institution_id == tenant_id,
+                            VehicleExpense.vehicle_id == filters["vehicle_id"],
+                        )
+                    ),
+                    Voucher.id.in_(
+                        select(FuelEntry.voucher_id).where(
+                            FuelEntry.institution_id == tenant_id,
+                            FuelEntry.vehicle_id == filters["vehicle_id"],
+                        )
+                    ),
                 )
             )
         if filters.get("expense_category"):
@@ -1713,14 +1981,25 @@ class AccountsService:
                 )
             )
         if filters.get("vehicle_number"):
+            term = f"%{filters['vehicle_number']}%"
             stmt = stmt.where(
-                Voucher.id.in_(
-                    select(VehicleExpense.voucher_id)
-                    .join(Vehicle, Vehicle.id == VehicleExpense.vehicle_id)
-                    .where(
-                        VehicleExpense.institution_id == tenant_id,
-                        Vehicle.vehicle_number.ilike(f"%{filters['vehicle_number']}%"),
-                    )
+                or_(
+                    Voucher.id.in_(
+                        select(VehicleExpense.voucher_id)
+                        .join(Vehicle, Vehicle.id == VehicleExpense.vehicle_id)
+                        .where(
+                            VehicleExpense.institution_id == tenant_id,
+                            Vehicle.vehicle_number.ilike(term),
+                        )
+                    ),
+                    Voucher.id.in_(
+                        select(FuelEntry.voucher_id)
+                        .join(Vehicle, Vehicle.id == FuelEntry.vehicle_id)
+                        .where(
+                            FuelEntry.institution_id == tenant_id,
+                            Vehicle.vehicle_number.ilike(term),
+                        )
+                    ),
                 )
             )
         if filters.get("head_id"):
@@ -1757,6 +2036,7 @@ class AccountsService:
             AccountHead,
             Artifact,
             Cheque,
+            FuelEntry,
             User,
             Vehicle,
             VehicleExpense,
@@ -1799,6 +2079,7 @@ class AccountsService:
             attachments: dict[str, int] = {}
             names: dict[str, str] = {}
             vehicles_by_voucher: dict[str, Any] = {}
+            fuels_by_voucher: dict[str, Any] = {}
             if ids:
                 line_rows = (
                     await session.execute(
@@ -1859,6 +2140,20 @@ class AccountsService:
                     expense.voucher_id: (expense, linked_vehicle)
                     for expense, linked_vehicle in vehicle_rows
                 }
+                fuel_rows = (
+                    await session.execute(
+                        select(FuelEntry, Vehicle)
+                        .join(Vehicle, Vehicle.id == FuelEntry.vehicle_id)
+                        .where(
+                            FuelEntry.institution_id == tenant_id,
+                            FuelEntry.voucher_id.in_(ids),
+                        )
+                    )
+                ).all()
+                fuels_by_voucher = {
+                    entry.voucher_id: (entry, linked_vehicle)
+                    for entry, linked_vehicle in fuel_rows
+                }
                 actor_ids = {row.created_by for row in rows if row.created_by}
                 if actor_ids:
                     names = {
@@ -1897,6 +2192,8 @@ class AccountsService:
                 vehicle_expense, vehicle_row = (
                     vehicle_link if vehicle_link is not None else (None, None)
                 )
+                fuel_link = fuels_by_voucher.get(row.id)
+                fuel_entry, fuel_vehicle = fuel_link if fuel_link is not None else (None, None)
                 items.append(
                     {
                         "id": row.id,
@@ -1932,6 +2229,20 @@ class AccountsService:
                         "vehicle_expense_id": (
                             vehicle_expense.id if vehicle_expense is not None else None
                         ),
+                        "fuel_entry_id": fuel_entry.id if fuel_entry is not None else None,
+                        "fuel_type": fuel_entry.fuel_type if fuel_entry is not None else None,
+                        "fuel_quantity": (
+                            _money(fuel_entry.quantity_litres) if fuel_entry is not None else None
+                        ),
+                        "fuel_reading": (
+                            _money(fuel_entry.current_reading or fuel_entry.odometer_reading or 0)
+                            if fuel_entry is not None
+                            else None
+                        ),
+                        "fuel_rate": (
+                            _money(fuel_entry.rate_per_litre) if fuel_entry is not None else None
+                        ),
+                        "fuel_status": fuel_entry.status if fuel_entry is not None else None,
                         "head_id": business[0].head_id if business else None,
                         "head_name": business[5] if business else None,
                         "account_id": business[0].account_id if business else None,
@@ -2064,7 +2375,7 @@ class AccountsService:
 
     @staticmethod
     async def post_voucher(tenant_id: str, actor_id: str, voucher_id: str) -> dict:
-        from app.models import Account, LedgerEntry, VehicleExpense, Voucher, VoucherLine
+        from app.models import Account, FuelEntry, LedgerEntry, VehicleExpense, Voucher, VoucherLine
 
         factory = get_session_factory()
         async with factory() as session:
@@ -2125,6 +2436,16 @@ class AccountsService:
             ).scalar_one_or_none()
             if linked_expense is not None:
                 linked_expense.status = "POSTED"
+            linked_fuel = (
+                await session.execute(
+                    select(FuelEntry).where(
+                        FuelEntry.institution_id == tenant_id,
+                        FuelEntry.voucher_id == row.id,
+                    )
+                )
+            ).scalar_one_or_none()
+            if linked_fuel is not None:
+                linked_fuel.status = "POSTED"
             await session.commit()
             _audit(session, tenant_id, "voucher", row.id, "posted", actor_id,
                    after={"status": "POSTED"})
@@ -2133,7 +2454,7 @@ class AccountsService:
 
     @staticmethod
     async def cancel_voucher(tenant_id: str, actor_id: str, voucher_id: str, reason: str | None) -> dict:
-        from app.models import Cheque, LedgerEntry, Voucher, VehicleExpense
+        from app.models import Cheque, FuelEntry, LedgerEntry, Voucher, VehicleExpense
 
         factory = get_session_factory()
         async with factory() as session:
@@ -2192,6 +2513,19 @@ class AccountsService:
             ).scalar_one_or_none()
             if linked_expense is not None:
                 linked_expense.status = "CANCELLED"
+            linked_fuel = (
+                await session.execute(
+                    select(FuelEntry).where(
+                        FuelEntry.institution_id == tenant_id,
+                        FuelEntry.voucher_id == row.id,
+                    )
+                )
+            ).scalar_one_or_none()
+            if linked_fuel is not None:
+                linked_fuel.status = "CANCELLED"
+                linked_fuel.cancellation_reason = reason
+                linked_fuel.updated_by = actor_id
+                linked_fuel.updated_at = _now()
             cheques = (
                 (
                     await session.execute(
@@ -2700,7 +3034,7 @@ class AccountsService:
             ).scalars().all()
             return [
                 {"id": v.id, "vehicle_number": v.vehicle_number, "vehicle_name": v.vehicle_name,
-                 "vehicle_type": v.vehicle_type,
+                 "vehicle_type": v.vehicle_type, "fuel_type": v.fuel_type,
                  "driver_name": v.driver_name, "is_active": v.is_active}
                 for v in rows
             ]
@@ -2721,12 +3055,15 @@ class AccountsService:
         driver_name = str(data.get("driver_name") or "").strip() or None
         if driver_name and len(driver_name) > 150:
             raise AccountsError("INVALID_DRIVER_NAME")
+        fuel_type = str(data.get("fuel_type") or "").strip().upper() or None
+        if fuel_type and fuel_type not in FUEL_TYPES:
+            raise AccountsError("INVALID_FUEL_TYPE")
         factory = get_session_factory()
         async with factory() as session:
             row = Vehicle(
                 id=_id(), institution_id=tenant_id, vehicle_number=vehicle_number,
                 vehicle_name=vehicle_name, vehicle_type=vehicle_type,
-                driver_name=driver_name,
+                fuel_type=fuel_type, driver_name=driver_name,
             )
             session.add(row)
             try:
@@ -3230,6 +3567,431 @@ class AccountsService:
         if not page["items"]:
             raise AccountsError("VOUCHER_NOT_FOUND")
         return page["items"][0]
+
+    # ── fuel entry: config, reports and exports ──────────────────────────────
+    @staticmethod
+    async def fuel_entry_config(tenant_id: str) -> dict:
+        from app.models import Account, AccountHead, FuelEntry, Vehicle, Voucher
+
+        factory = get_session_factory()
+        async with factory() as session:
+            settings = await AccountsService._accounts_settings_row(session, tenant_id)
+            configured_modes = (
+                list(settings.payment_modes)
+                if settings is not None and settings.payment_modes
+                else list(DEFAULT_PAYMENT_MODES)
+            )
+            modes = list(dict.fromkeys([*configured_modes, *FUEL_PAYMENT_MODES]))
+            today = date.today()
+            month_start = today.replace(day=1)
+            fy_start, _fy_end = _fy_bounds(
+                int(settings.financial_year_start_month or 4) if settings else 4, today
+            )
+            vehicles = (
+                await session.execute(
+                    select(Vehicle).where(
+                        Vehicle.institution_id == tenant_id, Vehicle.is_active.is_(True)
+                    ).order_by(Vehicle.vehicle_number)
+                )
+            ).scalars().all()
+            fuel_rows = (
+                await session.execute(
+                    select(
+                        FuelEntry.vehicle_id,
+                        func.coalesce(func.sum(FuelEntry.total_amount), 0),
+                        func.coalesce(func.sum(FuelEntry.quantity_litres), 0),
+                        func.coalesce(
+                            func.sum(
+                                case(
+                                    (Voucher.voucher_date >= month_start, FuelEntry.total_amount),
+                                    else_=0,
+                                )
+                            ),
+                            0,
+                        ),
+                        func.coalesce(
+                            func.sum(
+                                case(
+                                    (Voucher.voucher_date >= fy_start, FuelEntry.total_amount),
+                                    else_=0,
+                                )
+                            ),
+                            0,
+                        ),
+                        func.max(FuelEntry.current_reading),
+                        func.max(Voucher.voucher_date),
+                        func.count(),
+                    )
+                    .join(Voucher, Voucher.id == FuelEntry.voucher_id)
+                    .where(
+                        FuelEntry.institution_id == tenant_id,
+                        Voucher.institution_id == tenant_id,
+                        Voucher.status != "CANCELLED",
+                    )
+                    .group_by(FuelEntry.vehicle_id)
+                )
+            ).all()
+            totals = {
+                vehicle_id: {
+                    "total": _money(Decimal(str(total or 0))),
+                    "quantity": _money(Decimal(str(quantity or 0))),
+                    "month_total": _money(Decimal(str(month_total or 0))),
+                    "year_total": _money(Decimal(str(year_total or 0))),
+                    "last_reading": _money(Decimal(str(last_reading or 0))),
+                    "last_fuel_date": last_date.isoformat() if last_date else None,
+                    "voucher_count": int(count or 0),
+                }
+                for vehicle_id, total, quantity, month_total, year_total, last_reading, last_date, count in fuel_rows
+            }
+            head_rows = (
+                await session.execute(
+                    select(AccountHead)
+                    .where(
+                        AccountHead.institution_id == tenant_id,
+                        AccountHead.is_active.is_(True),
+                    )
+                    .order_by(AccountHead.category, AccountHead.name)
+                )
+            ).scalars().all()
+            heads = [
+                {
+                    "id": head.id,
+                    "name": head.name,
+                    "code": head.code,
+                    "category": head.category,
+                }
+                for head in head_rows
+            ]
+            account_rows = (
+                await session.execute(
+                    select(Account, AccountHead)
+                    .join(AccountHead, AccountHead.id == Account.head_id)
+                    .where(
+                        Account.institution_id == tenant_id,
+                        Account.is_active.is_(True),
+                        AccountHead.institution_id == tenant_id,
+                        AccountHead.is_active.is_(True),
+                    )
+                    .order_by(AccountHead.name, Account.name)
+                )
+            ).all()
+            accounts = [
+                {
+                    "id": account.id,
+                    "name": account.name,
+                    "code": account.code,
+                    "head_id": head.id,
+                    "head_name": head.name,
+                    "head_code": head.code,
+                    "account_type": account.account_type,
+                    "bank_name": account.bank_name,
+                    "category": head.category,
+                }
+                for account, head in account_rows
+            ]
+        return {
+            "vehicles": [
+                {
+                    "id": vehicle.id,
+                    "vehicle_number": vehicle.vehicle_number,
+                    "vehicle_name": vehicle.vehicle_name,
+                    "vehicle_type": vehicle.vehicle_type,
+                    "fuel_type": vehicle.fuel_type,
+                    "driver_name": vehicle.driver_name,
+                    "totals": totals.get(
+                        vehicle.id,
+                        {
+                            "total": 0.0,
+                            "quantity": 0.0,
+                            "month_total": 0.0,
+                            "year_total": 0.0,
+                            "last_reading": 0.0,
+                            "last_fuel_date": None,
+                            "voucher_count": 0,
+                        },
+                    ),
+                }
+                for vehicle in vehicles
+            ],
+            "heads": heads,
+            "accounts": accounts,
+            "payment_modes": list(FUEL_PAYMENT_MODES),
+            "fuel_types": list(FUEL_TYPES),
+            "default_cash_account_id": (
+                settings.default_cash_account_id if settings is not None else None
+            ),
+            "default_bank_account_id": (
+                settings.default_bank_account_id if settings is not None else None
+            ),
+            "allow_past_dates": bool(settings.allow_past_dates) if settings else True,
+            "past_date_limit_days": (
+                int(settings.past_date_limit_days or 0) if settings else 365
+            ),
+            "financial_year_start": fy_start.isoformat(),
+            "next_voucher_number": "PAYMENT",
+        }
+
+    @staticmethod
+    def _fuel_conditions(tenant_id: str, filters: dict) -> list[Any]:
+        from app.models import FuelEntry, Voucher
+
+        conditions = [
+            FuelEntry.institution_id == tenant_id,
+            Voucher.institution_id == tenant_id,
+            Voucher.status != "CANCELLED",
+        ]
+        if filters.get("date_from"):
+            conditions.append(Voucher.voucher_date >= _date(filters["date_from"]))
+        if filters.get("date_to"):
+            conditions.append(Voucher.voucher_date <= _date(filters["date_to"]))
+        if filters.get("vehicle_id"):
+            conditions.append(FuelEntry.vehicle_id == filters["vehicle_id"])
+        if filters.get("payment_mode"):
+            conditions.append(FuelEntry.payment_mode == filters["payment_mode"])
+        if filters.get("fuel_type"):
+            conditions.append(FuelEntry.fuel_type == str(filters["fuel_type"]).upper())
+        return conditions
+
+    @staticmethod
+    async def fuel_entry_report(tenant_id: str, filters: dict | None = None) -> dict:
+        from app.models import (
+            Account,
+            AccountHead,
+            FuelEntry,
+            LedgerEntry,
+            Vehicle,
+            Voucher,
+        )
+
+        filters = filters or {}
+        factory = get_session_factory()
+        async with factory() as session:
+            settings = await AccountsService._accounts_settings_row(session, tenant_id)
+            today = date.today()
+            month_start = today.replace(day=1)
+            fy_start, fy_end = _fy_bounds(
+                int(settings.financial_year_start_month or 4) if settings else 4, today
+            )
+            conditions = AccountsService._fuel_conditions(tenant_id, filters)
+            totals_row = (
+                await session.execute(
+                    select(
+                        func.coalesce(func.sum(FuelEntry.total_amount), 0),
+                        func.coalesce(func.sum(FuelEntry.quantity_litres), 0),
+                        func.count(),
+                    )
+                    .join(Voucher, Voucher.id == FuelEntry.voucher_id)
+                    .where(*conditions)
+                )
+            ).one()
+            total = Decimal(str(totals_row[0] or 0))
+            quantity = Decimal(str(totals_row[1] or 0))
+
+            async def _period_sum(expression: Any) -> Any:
+                return (
+                    await session.execute(
+                        select(
+                            expression,
+                            func.coalesce(func.sum(FuelEntry.quantity_litres), 0),
+                            func.coalesce(func.sum(FuelEntry.total_amount), 0),
+                            func.count(),
+                        )
+                        .join(Voucher, Voucher.id == FuelEntry.voucher_id)
+                        .where(*conditions)
+                        .group_by(expression)
+                        .order_by(expression)
+                    )
+                ).all()
+
+            daily_rows = await _period_sum(_date_period(Voucher.voucher_date, 10))
+            monthly_rows = await _period_sum(_date_period(Voucher.voucher_date, 7))
+            by_vehicle_rows = (
+                await session.execute(
+                    select(
+                        Vehicle.id,
+                        Vehicle.vehicle_number,
+                        Vehicle.vehicle_name,
+                        Vehicle.vehicle_type,
+                        func.coalesce(func.sum(FuelEntry.quantity_litres), 0),
+                        func.coalesce(func.sum(FuelEntry.total_amount), 0),
+                        func.count(),
+                    )
+                    .join(Voucher, Voucher.id == FuelEntry.voucher_id)
+                    .join(Vehicle, Vehicle.id == FuelEntry.vehicle_id)
+                    .where(
+                        FuelEntry.institution_id == tenant_id,
+                        Voucher.institution_id == tenant_id,
+                        *conditions,
+                    )
+                    .group_by(
+                        Vehicle.id,
+                        Vehicle.vehicle_number,
+                        Vehicle.vehicle_name,
+                        Vehicle.vehicle_type,
+                    )
+                    .order_by(func.sum(FuelEntry.total_amount).desc())
+                )
+            ).all()
+            by_mode_rows = (
+                await session.execute(
+                    select(
+                        FuelEntry.payment_mode,
+                        func.count(),
+                        func.coalesce(func.sum(FuelEntry.total_amount), 0),
+                    )
+                    .join(Voucher, Voucher.id == FuelEntry.voucher_id)
+                    .where(
+                        FuelEntry.institution_id == tenant_id,
+                        Voucher.institution_id == tenant_id,
+                        *conditions,
+                    )
+                    .group_by(FuelEntry.payment_mode)
+                    .order_by(func.sum(FuelEntry.total_amount).desc())
+                )
+            ).all()
+            ledger_rows = (
+                await session.execute(
+                    select(
+                        LedgerEntry,
+                        Account.name,
+                        Account.code,
+                        AccountHead.name,
+                        Voucher.voucher_no,
+                    )
+                    .join(Account, Account.id == LedgerEntry.account_id)
+                    .join(AccountHead, AccountHead.id == LedgerEntry.head_id)
+                    .join(Voucher, Voucher.id == LedgerEntry.voucher_id)
+                    .where(
+                        LedgerEntry.institution_id == tenant_id,
+                        Account.institution_id == tenant_id,
+                        AccountHead.institution_id == tenant_id,
+                        Voucher.institution_id == tenant_id,
+                        Voucher.source_domain == FUEL_ENTRY_SOURCE,
+                    )
+                    .order_by(LedgerEntry.entry_date.desc(), LedgerEntry.posted_at.desc())
+                    .limit(500)
+                )
+            ).all()
+            recent_rows = (
+                await session.execute(
+                    select(FuelEntry, Vehicle)
+                    .join(Voucher, Voucher.id == FuelEntry.voucher_id)
+                    .join(Vehicle, Vehicle.id == FuelEntry.vehicle_id)
+                    .where(
+                        FuelEntry.institution_id == tenant_id,
+                        Voucher.institution_id == tenant_id,
+                        *conditions,
+                    )
+                    .order_by(Voucher.voucher_date.desc(), Voucher.created_at.desc())
+                    .limit(20)
+                )
+            ).all()
+
+        def _avg(amount: Decimal, litres: Decimal) -> float:
+            return _money(amount / litres) if litres > 0 else 0.0
+
+        return {
+            "filters": filters,
+            "summary": {
+                "total": _money(total),
+                "total_quantity": _money(quantity),
+                "count": int(totals_row[2] or 0),
+                "avg_cost_per_litre": _avg(total, quantity),
+                "financial_year_start": fy_start.isoformat(),
+                "financial_year_end": fy_end.isoformat(),
+            },
+            "daily": [
+                {
+                    "date": period,
+                    "quantity": _money(Decimal(str(litres or 0))),
+                    "total": _money(Decimal(str(amount or 0))),
+                    "count": int(count or 0),
+                }
+                for period, litres, amount, count in daily_rows
+            ],
+            "monthly": [
+                {
+                    "period": period,
+                    "quantity": _money(Decimal(str(litres or 0))),
+                    "total": _money(Decimal(str(amount or 0))),
+                    "count": int(count or 0),
+                }
+                for period, litres, amount, count in monthly_rows
+            ],
+            "by_vehicle": [
+                {
+                    "vehicle_id": vehicle_id,
+                    "vehicle_number": number,
+                    "vehicle_name": name,
+                    "vehicle_type": vehicle_type,
+                    "quantity": _money(Decimal(str(litres or 0))),
+                    "total": _money(Decimal(str(amount or 0))),
+                    "count": int(count or 0),
+                    "avg_cost_per_litre": _avg(Decimal(str(amount or 0)), Decimal(str(litres or 0))),
+                }
+                for vehicle_id, number, name, vehicle_type, litres, amount, count in by_vehicle_rows
+            ],
+            "by_payment_mode": [
+                {
+                    "payment_mode": mode,
+                    "count": int(count or 0),
+                    "total": _money(Decimal(str(amount or 0))),
+                }
+                for mode, count, amount in by_mode_rows
+            ],
+            "ledger": [
+                {
+                    "id": entry.id,
+                    "date": entry.entry_date.isoformat(),
+                    "voucher_no": voucher_no,
+                    "account": f"{account_name} ({account_code})",
+                    "head": head_name,
+                    "debit": _money(entry.debit),
+                    "credit": _money(entry.credit),
+                    "narration": entry.narration,
+                }
+                for entry, account_name, account_code, head_name, voucher_no in ledger_rows
+            ],
+            "recent": [
+                {
+                    "id": entry.id,
+                    "voucher_id": entry.voucher_id,
+                    "date": entry.entry_date.isoformat(),
+                    "vehicle_id": entry.vehicle_id,
+                    "vehicle_number": vehicle.vehicle_number,
+                    "vehicle_name": vehicle.vehicle_name,
+                    "fuel_type": entry.fuel_type,
+                    "quantity": _money(entry.quantity_litres),
+                    "amount": _money(entry.total_amount),
+                    "reading": _money(entry.current_reading or entry.odometer_reading or 0),
+                    "payment_mode": entry.payment_mode,
+                    "status": entry.status,
+                }
+                for entry, vehicle in recent_rows
+            ],
+        }
+
+    @staticmethod
+    async def fuel_entry_export(
+        tenant_id: str, filters: dict | None, format: str
+    ) -> bytes:
+        from app.modules.accounts.exports import export_fuel_entries_excel, export_fuel_entries_pdf
+
+        clean_filters = {
+            key: value
+            for key, value in (filters or {}).items()
+            if value not in (None, "", 0)
+            and key not in {"page", "page_size", "sort_by", "sort_dir"}
+        }
+        rows = await AccountsService.list_vouchers_all(
+            tenant_id, {**(filters or {}), "source_domain": FUEL_ENTRY_SOURCE}
+        )
+        institution = await AccountsService._institution_row(tenant_id)
+        if format == "excel":
+            return export_fuel_entries_excel(rows, institution, clean_filters)
+        if format == "pdf":
+            return export_fuel_entries_pdf(rows, institution, clean_filters)
+        raise AccountsError("INVALID_EXPORT_FORMAT")
 
     @staticmethod
     async def create_vehicle_expense(tenant_id: str, actor_id: str, data: dict) -> dict:

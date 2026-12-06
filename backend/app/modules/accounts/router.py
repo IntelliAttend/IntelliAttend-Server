@@ -20,6 +20,14 @@ _ERROR_STATUS = {
     "INVALID_AMOUNT": status.HTTP_422_UNPROCESSABLE_ENTITY,
     "INVALID_DATE": status.HTTP_422_UNPROCESSABLE_ENTITY,
     "DUPLICATE_FUEL_ENTRY": status.HTTP_409_CONFLICT,
+    "FUEL_ENTRY_REQUIRED": status.HTTP_422_UNPROCESSABLE_ENTITY,
+    "INVALID_FUEL_ENTRY": status.HTTP_422_UNPROCESSABLE_ENTITY,
+    "INVALID_FUEL_QUANTITY": status.HTTP_422_UNPROCESSABLE_ENTITY,
+    "INVALID_FUEL_AMOUNT": status.HTTP_422_UNPROCESSABLE_ENTITY,
+    "INVALID_FUEL_READING": status.HTTP_422_UNPROCESSABLE_ENTITY,
+    "FUEL_READING_BEHIND_PREVIOUS": status.HTTP_422_UNPROCESSABLE_ENTITY,
+    "INVALID_FUEL_TYPE": status.HTTP_422_UNPROCESSABLE_ENTITY,
+    "INVALID_FUEL_STATION": status.HTTP_422_UNPROCESSABLE_ENTITY,
     "DUPLICATE_CHEQUE": status.HTTP_409_CONFLICT,
     "CHEQUE_NO_REQUIRED": status.HTTP_422_UNPROCESSABLE_ENTITY,
     "INVALID_CHEQUE_NO": status.HTTP_422_UNPROCESSABLE_ENTITY,
@@ -682,6 +690,194 @@ async def fuel_reports(
 ):
     rows = await AccountsService.list_fuel_entries(_tenant(ctx))
     return {"rows": rows, "summary": {"count": len(rows)}}
+
+
+# ── voucher-backed fuel entry module ────────────────────────────────────────
+@router.get("/fuel-entry/config")
+async def fuel_entry_config(
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.ACCOUNTS_FUEL_VIEW])),
+):
+    return await AccountsService.fuel_entry_config(_tenant(ctx))
+
+
+@router.get("/fuel-entry/report")
+async def fuel_entry_report(
+    date_from: str | None = None,
+    date_to: str | None = None,
+    vehicle_id: str | None = None,
+    payment_mode: str | None = None,
+    fuel_type: str | None = None,
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.ACCOUNTS_FUEL_VIEW])),
+):
+    try:
+        return await AccountsService.fuel_entry_report(
+            _tenant(ctx),
+            {
+                "date_from": date_from,
+                "date_to": date_to,
+                "vehicle_id": vehicle_id,
+                "payment_mode": payment_mode,
+                "fuel_type": fuel_type,
+            },
+        )
+    except AccountsError as exc:
+        _fail(exc)
+
+
+@router.get("/fuel-entry/list")
+async def list_fuel_entry_vouchers(
+    search: str | None = None,
+    date_from: str | None = None,
+    date_to: str | None = None,
+    payment_mode: str | None = None,
+    account_id: str | None = None,
+    vehicle_id: str | None = None,
+    voucher_status: str | None = None,
+    sort_by: str | None = None,
+    sort_dir: str | None = None,
+    page: int = 1,
+    page_size: int = 20,
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.ACCOUNTS_FUEL_VIEW])),
+):
+    return await AccountsService.list_vouchers_page(
+        _tenant(ctx),
+        _voucher_filters(
+            "PAYMENT", voucher_status, date_from, date_to, search, None,
+            payment_mode, None, sort_by, sort_dir, page, page_size,
+            source_domain="FUEL_ENTRY", vehicle_id=vehicle_id,
+            account_id=account_id,
+        ),
+    )
+
+
+@router.post("/fuel-entry/entry", status_code=201)
+async def create_fuel_entry_voucher(
+    body: dict,
+    response: Response,
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.ACCOUNTS_FUEL_CREATE])),
+):
+    try:
+        result = await AccountsService.create_voucher_entry(
+            _tenant(ctx),
+            ctx.user_id,
+            {**body, "voucher_type": "PAYMENT"},
+            can_post=Permission.ACCOUNTS_VOUCHER_APPROVE in ctx.permissions,
+        )
+        if result.get("duplicate"):
+            response.status_code = status.HTTP_200_OK
+        return result
+    except AccountsError as exc:
+        _fail(exc)
+
+
+@router.put("/fuel-entry/vouchers/{voucher_id}")
+async def update_fuel_entry_voucher(
+    voucher_id: str,
+    body: dict,
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.ACCOUNTS_FUEL_EDIT])),
+):
+    try:
+        return await AccountsService.update_voucher_entry(
+            _tenant(ctx),
+            ctx.user_id,
+            voucher_id,
+            {**body, "voucher_type": "PAYMENT"},
+            can_post=Permission.ACCOUNTS_VOUCHER_APPROVE in ctx.permissions,
+        )
+    except AccountsError as exc:
+        _fail(exc)
+
+
+@router.post("/fuel-entry/vouchers/{voucher_id}/cancel")
+async def cancel_fuel_entry_voucher(
+    voucher_id: str,
+    body: dict | None = None,
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.ACCOUNTS_FUEL_CANCEL])),
+):
+    try:
+        return await AccountsService.cancel_voucher(
+            _tenant(ctx), ctx.user_id, voucher_id, (body or {}).get("reason")
+        )
+    except AccountsError as exc:
+        _fail(exc)
+
+
+@router.get("/fuel-entry/vouchers/{voucher_id}/pdf")
+async def fuel_entry_voucher_pdf(
+    voucher_id: str,
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.ACCOUNTS_FUEL_PRINT])),
+):
+    try:
+        data = await AccountsService.voucher_pdf(_tenant(ctx), voucher_id)
+    except AccountsError as exc:
+        _fail(exc)
+    return Response(
+        content=data,
+        media_type="application/pdf",
+        headers={"Content-Disposition": f'inline; filename="Fuel_Voucher_{voucher_id[:8]}.pdf"'},
+    )
+
+
+@router.get("/fuel-entry/vouchers/{voucher_id}/excel")
+async def fuel_entry_voucher_excel(
+    voucher_id: str,
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.ACCOUNTS_FUEL_EXPORT])),
+):
+    try:
+        item = await AccountsService._voucher_list_item(_tenant(ctx), voucher_id)
+        if item.get("source_domain") != "FUEL_ENTRY":
+            raise AccountsError("FUEL_ENTRY_NOT_FOUND")
+        institution = await AccountsService._institution_row(_tenant(ctx))
+        from app.modules.accounts.exports import export_fuel_entries_excel
+
+        data = export_fuel_entries_excel([item], institution, {"Voucher": item["voucher_no"]})
+    except AccountsError as exc:
+        _fail(exc)
+    return Response(
+        content=data,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": f'attachment; filename="Fuel_Voucher_{voucher_id[:8]}.xlsx"'},
+    )
+
+
+@router.get("/fuel-entry/export/{format}")
+async def export_fuel_entries(
+    format: str,
+    date_from: str | None = None,
+    date_to: str | None = None,
+    search: str | None = None,
+    payment_mode: str | None = None,
+    vehicle_id: str | None = None,
+    account_id: str | None = None,
+    voucher_status: str | None = None,
+    sort_by: str | None = None,
+    sort_dir: str | None = None,
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.ACCOUNTS_FUEL_EXPORT])),
+):
+    try:
+        data = await AccountsService.fuel_entry_export(
+            _tenant(ctx),
+            _voucher_filters(
+                "PAYMENT", voucher_status, date_from, date_to, search, None,
+                payment_mode, None, sort_by, sort_dir,
+                source_domain="FUEL_ENTRY", vehicle_id=vehicle_id,
+                account_id=account_id,
+            ),
+            format,
+        )
+    except AccountsError as exc:
+        _fail(exc)
+    media_type = (
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+        if format == "excel"
+        else "application/pdf"
+    )
+    extension = "xlsx" if format == "excel" else "pdf"
+    return Response(
+        content=data,
+        media_type=media_type,
+        headers={"Content-Disposition": f'attachment; filename="Fuel_Entries.{extension}"'},
+    )
 
 
 @router.get("/cheques")

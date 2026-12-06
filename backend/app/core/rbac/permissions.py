@@ -172,6 +172,12 @@ class Permission(str, Enum):
     ACCOUNTS_VEHICLE_EXPENSE_EXPORT = "accounts:vehicle-expense:export"
     ACCOUNTS_FUEL_MANAGE = "accounts:fuel:manage"
     ACCOUNTS_FUEL_APPROVE = "accounts:fuel:approve"
+    ACCOUNTS_FUEL_VIEW = "accounts:fuel:view"
+    ACCOUNTS_FUEL_CREATE = "accounts:fuel:create"
+    ACCOUNTS_FUEL_EDIT = "accounts:fuel:edit"
+    ACCOUNTS_FUEL_CANCEL = "accounts:fuel:cancel"
+    ACCOUNTS_FUEL_PRINT = "accounts:fuel:print"
+    ACCOUNTS_FUEL_EXPORT = "accounts:fuel:export"
     ACCOUNTS_CHEQUE_RECONCILE = "accounts:cheque:reconcile"
     ACCOUNTS_REPORT_VIEW = "accounts:report:view"
     ACCOUNTS_REPORT_EXPORT = "accounts:report:export"
@@ -343,6 +349,12 @@ PERMISSION_MODULE: dict[Permission, str] = {
     Permission.ACCOUNTS_VEHICLE_EXPENSE_EXPORT: "accounts",
     Permission.ACCOUNTS_FUEL_MANAGE: "accounts",
     Permission.ACCOUNTS_FUEL_APPROVE: "accounts",
+    Permission.ACCOUNTS_FUEL_VIEW: "accounts",
+    Permission.ACCOUNTS_FUEL_CREATE: "accounts",
+    Permission.ACCOUNTS_FUEL_EDIT: "accounts",
+    Permission.ACCOUNTS_FUEL_CANCEL: "accounts",
+    Permission.ACCOUNTS_FUEL_PRINT: "accounts",
+    Permission.ACCOUNTS_FUEL_EXPORT: "accounts",
     Permission.ACCOUNTS_CHEQUE_RECONCILE: "accounts",
     Permission.ACCOUNTS_REPORT_VIEW: "accounts",
     Permission.ACCOUNTS_REPORT_EXPORT: "accounts",

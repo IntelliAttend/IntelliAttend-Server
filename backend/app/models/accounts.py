@@ -339,6 +339,7 @@ class Vehicle(Base):
     vehicle_number: Mapped[str] = mapped_column(String(40), nullable=False)
     vehicle_name: Mapped[str] = mapped_column(String(150), nullable=False)
     vehicle_type: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    fuel_type: Mapped[str | None] = mapped_column(String(20), nullable=True)
     driver_name: Mapped[str | None] = mapped_column(String(150), nullable=True)
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=_now)
@@ -395,6 +396,10 @@ class FuelEntry(Base):
     )
     entry_no: Mapped[str] = mapped_column(String(60), nullable=False)
     entry_date: Mapped[date] = mapped_column(Date, nullable=False, index=True)
+    party_name: Mapped[str | None] = mapped_column(String(150), nullable=True)
+    debit_account_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    credit_account_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    cash_account_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
     vehicle_id: Mapped[str] = mapped_column(
         String(36), ForeignKey("vehicles.id", ondelete="RESTRICT"), nullable=False, index=True
     )
@@ -403,7 +408,9 @@ class FuelEntry(Base):
     quantity_litres: Mapped[Decimal] = mapped_column(Money, nullable=False)
     rate_per_litre: Mapped[Decimal] = mapped_column(Money, nullable=False)
     total_amount: Mapped[Decimal] = mapped_column(Money, nullable=False)
-    odometer_reading: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    odometer_reading: Mapped[Decimal | None] = mapped_column(Numeric(18, 2), nullable=True)
+    previous_reading: Mapped[Decimal | None] = mapped_column(Numeric(18, 2), nullable=True)
+    current_reading: Mapped[Decimal | None] = mapped_column(Numeric(18, 2), nullable=True)
     driver_name: Mapped[str | None] = mapped_column(String(150), nullable=True)
     payment_mode: Mapped[str] = mapped_column(String(20), nullable=False, default="CASH")
     bill_artifact_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
@@ -413,11 +420,16 @@ class FuelEntry(Base):
     created_by: Mapped[str | None] = mapped_column(String(128), nullable=True)
     approved_by: Mapped[str | None] = mapped_column(String(128), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=_now)
+    updated_by: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    updated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    cancellation_reason: Mapped[str | None] = mapped_column(String(500), nullable=True)
 
     __table_args__ = (
         UniqueConstraint("institution_id", "entry_no", name="uq_fuel_entries_scope_no"),
         CheckConstraint("quantity_litres > 0 AND rate_per_litre >= 0", name="ck_fuel_positive"),
         Index("ix_fuel_scope_vehicle_date", "institution_id", "vehicle_id", "entry_date"),
+        Index("ix_fuel_scope_voucher", "institution_id", "voucher_id"),
+        Index("ix_fuel_scope_party_date", "institution_id", "party_name", "entry_date"),
     )
 
 

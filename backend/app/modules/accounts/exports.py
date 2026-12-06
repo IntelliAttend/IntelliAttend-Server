@@ -581,3 +581,156 @@ def export_vehicle_expenses_pdf(
         )
         pdf.right_text(f"Page {page_index + 1} of {len(chunks)}", 824, 34, 8)
     return pdf.build()
+
+
+FUEL_ENTRY_COLUMNS: tuple[tuple[str, str, int], ...] = (
+    ("sno", "S.No", 6),
+    ("voucher_no", "Voucher No", 16),
+    ("voucher_date", "Date", 12),
+    ("vehicle_number", "Vehicle No", 15),
+    ("party_name", "Payment To", 20),
+    ("fuel_quantity", "Fuel Qty (L)", 12),
+    ("total_debit", "Amount", 14),
+    ("fuel_reading", "Reading", 12),
+    ("payment_mode", "Payment Mode", 15),
+    ("head_name", "Account", 22),
+    ("description", "Narration", 30),
+    ("created_by_name", "Created By", 18),
+    ("status", "Status", 13),
+)
+
+
+def _fuel_filter_text(filters: dict[str, Any], rows: list[dict[str, Any]]) -> str:
+    return "   |   ".join(
+        f"{key.replace('_', ' ').title()}: {value}"
+        for key, value in filters.items()
+        if value not in (None, "", 0)
+        and key not in {"page", "page_size", "sort_by", "sort_dir"}
+    ) or f"All fuel entries — {len(rows)} records"
+
+
+def export_fuel_entries_excel(
+    rows: list[dict[str, Any]],
+    institution: Any,
+    filters: dict[str, Any],
+) -> bytes:
+    workbook = Workbook()
+    workbook.creator = "IntelliAttend Accounts"
+    workbook.created = datetime.now()
+    sheet = workbook.active
+    sheet.title = "Fuel Entry Register"
+    sheet.freeze_panes = "A4"
+    sheet.page_setup.orientation = "landscape"
+    sheet.page_setup.fitToWidth = 1
+
+    count = len(FUEL_ENTRY_COLUMNS)
+    sheet.merge_cells(start_row=1, start_column=1, end_row=1, end_column=count)
+    title = sheet.cell(
+        row=1, column=1, value=f"{_institution_name(institution)} — Fuel Entry Register"
+    )
+    title.font = Font(bold=True, size=14, color=WHITE)
+    title.fill = PatternFill("solid", fgColor=BLUE)
+    title.alignment = Alignment(vertical="center")
+    sheet.row_dimensions[1].height = 28
+
+    sheet.merge_cells(start_row=2, start_column=1, end_row=2, end_column=count)
+    subtitle = sheet.cell(row=2, column=1, value=_fuel_filter_text(filters, rows))
+    subtitle.font = Font(size=9, color="475569")
+
+    thin = Side(style="thin", color=BORDER)
+    for index, (_, heading, width) in enumerate(FUEL_ENTRY_COLUMNS, start=1):
+        cell = sheet.cell(row=3, column=index, value=heading)
+        cell.font = Font(bold=True, size=9, color=WHITE)
+        cell.fill = PatternFill("solid", fgColor=NAVY)
+        cell.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
+        cell.border = Border(bottom=thin)
+        sheet.column_dimensions[get_column_letter(index)].width = width
+    sheet.row_dimensions[3].height = 26
+
+    for row_index, row in enumerate(rows, start=4):
+        for column_index, (key, _, _) in enumerate(FUEL_ENTRY_COLUMNS, start=1):
+            value = row_index - 3 if key == "sno" else row.get(key)
+            cell = sheet.cell(row=row_index, column=column_index, value=_vehicle_cell(value, key))
+            cell.font = Font(size=9)
+            cell.alignment = Alignment(vertical="center", wrap_text=key in {"party_name", "head_name", "description"})
+            cell.border = Border(bottom=Side(style="hair", color=BORDER))
+            if row_index % 2 == 1:
+                cell.fill = PatternFill("solid", fgColor=LIGHT)
+            if key in {"total_debit", "fuel_quantity", "fuel_reading"}:
+                cell.number_format = "#,##0.00"
+                cell.alignment = Alignment(horizontal="right", vertical="center")
+            if key == "voucher_date" and isinstance(cell.value, date):
+                cell.number_format = "dd-mm-yyyy"
+    output = io.BytesIO()
+    workbook.save(output)
+    return output.getvalue()
+
+
+def export_fuel_entries_pdf(
+    rows: list[dict[str, Any]],
+    institution: Any,
+    filters: dict[str, Any],
+) -> bytes:
+    pdf = _PdfBuilder(width=842, height=595)
+    pdf.new_page()
+    subtitle = _fuel_filter_text(filters, rows)
+    columns = (
+        ("S.No", "sno", 22),
+        ("Voucher No", "voucher_no", 56),
+        ("Date", "voucher_date", 44),
+        ("Vehicle No", "vehicle_number", 54),
+        ("Payment To", "party_name", 74),
+        ("Qty (L)", "fuel_quantity", 38),
+        ("Amount", "total_debit", 54),
+        ("Reading", "fuel_reading", 44),
+        ("Mode", "payment_mode", 54),
+        ("Account", "head_name", 82),
+        ("Status", "status", 52),
+    )
+    per_page = 19
+    chunks = [rows[i : i + per_page] for i in range(0, len(rows), per_page)] or [[]]
+    for page_index, chunk in enumerate(chunks):
+        if page_index:
+            pdf.new_page()
+        _header(
+            pdf,
+            institution,
+            "FUEL ENTRY REGISTER",
+            f"{subtitle}   |   {len(rows)} record(s)",
+        )
+        top = pdf.height - 58
+        x = 18
+        for heading, _, width in columns:
+            pdf.text(heading, x, top, 7, bold=True)
+            x += width
+        pdf.line(18, top - 4, 824, top - 4)
+        y = top - 18
+        for offset, row in enumerate(chunk, start=page_index * per_page + 1):
+            x = 18
+            for _, key, width in columns:
+                value = offset if key == "sno" else row.get(key)
+                if key in {"total_debit", "fuel_quantity", "fuel_reading"}:
+                    value = _money(value)
+                elif key in {"status", "payment_mode"}:
+                    value = _pdf_text(value).replace("_", " ").title()
+                else:
+                    value = _pdf_text(value)
+                pdf.text(value[: max(6, int(width / 4.1))], x, y, 6.8)
+                x += width
+            pdf.line(18, y - 4, 824, y - 4)
+            y -= 18
+        pdf.text(
+            f"Filtered amount: {_money(sum(float(row.get('total_debit') or 0) for row in rows))}",
+            18,
+            34,
+            9,
+            bold=True,
+        )
+        pdf.text(
+            f"Filtered quantity: {sum(float(row.get('fuel_quantity') or 0) for row in rows):.2f} L",
+            18,
+            22,
+            8,
+        )
+        pdf.right_text(f"Page {page_index + 1} of {len(chunks)}", 824, 34, 8)
+    return pdf.build()

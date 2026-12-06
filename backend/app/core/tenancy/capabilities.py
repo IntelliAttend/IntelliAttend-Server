@@ -100,6 +100,12 @@ class Capability(StrEnum):
     ACCOUNTS_VEHICLE_EXPENSE_EXPORT = "accounts.vehicle-expense.export"
     ACCOUNTS_FUEL_MANAGE = "accounts.fuel.manage"
     ACCOUNTS_FUEL_APPROVE = "accounts.fuel.approve"
+    ACCOUNTS_FUEL_VIEW = "accounts.fuel.view"
+    ACCOUNTS_FUEL_CREATE = "accounts.fuel.create"
+    ACCOUNTS_FUEL_EDIT = "accounts.fuel.edit"
+    ACCOUNTS_FUEL_CANCEL = "accounts.fuel.cancel"
+    ACCOUNTS_FUEL_PRINT = "accounts.fuel.print"
+    ACCOUNTS_FUEL_EXPORT = "accounts.fuel.export"
     ACCOUNTS_CHEQUE_RECONCILE = "accounts.cheque.reconcile"
     ACCOUNTS_REPORT_VIEW = "accounts.report.view"
     ACCOUNTS_REPORT_EXPORT = "accounts.report.export"
@@ -177,6 +183,12 @@ CAPABILITY_PERMISSION: dict[Capability, Permission] = {
     Capability.ACCOUNTS_VEHICLE_EXPENSE_EXPORT: Permission.ACCOUNTS_VEHICLE_EXPENSE_EXPORT,
     Capability.ACCOUNTS_FUEL_MANAGE: Permission.ACCOUNTS_FUEL_MANAGE,
     Capability.ACCOUNTS_FUEL_APPROVE: Permission.ACCOUNTS_FUEL_APPROVE,
+    Capability.ACCOUNTS_FUEL_VIEW: Permission.ACCOUNTS_FUEL_VIEW,
+    Capability.ACCOUNTS_FUEL_CREATE: Permission.ACCOUNTS_FUEL_CREATE,
+    Capability.ACCOUNTS_FUEL_EDIT: Permission.ACCOUNTS_FUEL_EDIT,
+    Capability.ACCOUNTS_FUEL_CANCEL: Permission.ACCOUNTS_FUEL_CANCEL,
+    Capability.ACCOUNTS_FUEL_PRINT: Permission.ACCOUNTS_FUEL_PRINT,
+    Capability.ACCOUNTS_FUEL_EXPORT: Permission.ACCOUNTS_FUEL_EXPORT,
     Capability.ACCOUNTS_CHEQUE_RECONCILE: Permission.ACCOUNTS_CHEQUE_RECONCILE,
     Capability.ACCOUNTS_REPORT_VIEW: Permission.ACCOUNTS_REPORT_VIEW,
     Capability.ACCOUNTS_REPORT_EXPORT: Permission.ACCOUNTS_REPORT_EXPORT,
@@ -298,6 +310,9 @@ _ACCOUNTS_VIEWER_CAPABILITIES = frozenset(
         Capability.ACCOUNTS_AUDIT_VIEW,
         Capability.ACCOUNTS_VEHICLE_EXPENSE_VIEW,
         Capability.ACCOUNTS_VEHICLE_EXPENSE_PRINT,
+        Capability.ACCOUNTS_FUEL_VIEW,
+        Capability.ACCOUNTS_FUEL_PRINT,
+        Capability.ACCOUNTS_FUEL_EXPORT,
     }
 )
 _ACCOUNTS_ACCOUNTANT_CAPABILITIES = _ACCOUNTS_VIEWER_CAPABILITIES | frozenset(
@@ -309,6 +324,9 @@ _ACCOUNTS_ACCOUNTANT_CAPABILITIES = _ACCOUNTS_VIEWER_CAPABILITIES | frozenset(
         Capability.ACCOUNTS_VEHICLE_EXPENSE_CREATE,
         Capability.ACCOUNTS_VEHICLE_EXPENSE_EDIT,
         Capability.ACCOUNTS_FUEL_MANAGE,
+        Capability.ACCOUNTS_FUEL_CREATE,
+        Capability.ACCOUNTS_FUEL_EDIT,
+        Capability.ACCOUNTS_FUEL_CANCEL,
         Capability.ACCOUNTS_CHEQUE_RECONCILE,
     }
 )
