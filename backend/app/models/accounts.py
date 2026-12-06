@@ -338,6 +338,7 @@ class Vehicle(Base):
     )
     vehicle_number: Mapped[str] = mapped_column(String(40), nullable=False)
     vehicle_name: Mapped[str] = mapped_column(String(150), nullable=False)
+    vehicle_type: Mapped[str | None] = mapped_column(String(40), nullable=True)
     driver_name: Mapped[str | None] = mapped_column(String(150), nullable=True)
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=_now)
@@ -374,6 +375,13 @@ class VehicleExpense(Base):
         CheckConstraint(
             "category IN ('FUEL','MAINTENANCE','REPAIRS','INSURANCE','VEHICLE_TAX','OTHER')",
             name="ck_vehicle_expenses_category",
+        ),
+        Index("ix_vehicle_expenses_scope_voucher", "institution_id", "voucher_id"),
+        Index(
+            "ix_vehicle_expenses_scope_vehicle_date",
+            "institution_id",
+            "vehicle_id",
+            "expense_date",
         ),
     )
 

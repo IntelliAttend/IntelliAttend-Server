@@ -355,6 +355,17 @@ def voucher_pdf(voucher: dict[str, Any], institution: Any) -> bytes:
         ("Cheque Number", voucher.get("cheque_no")),
         ("Cheque Date", voucher.get("cheque_date")),
         ("Bank Name", voucher.get("bank_name")),
+        *(
+            (
+                ("Vehicle Number", vehicle.get("vehicle_number")),
+                ("Vehicle Name", vehicle.get("vehicle_name")),
+                ("Vehicle Type", vehicle.get("vehicle_type")),
+                ("Expense Category", vehicle.get("category_label") or vehicle.get("category")),
+                ("Driver", vehicle.get("driver_name")),
+            )
+            if (vehicle := voucher.get("vehicle"))
+            else ()
+        ),
         ("Remarks", voucher.get("description")),
         ("Created By", voucher.get("created_by_name") or voucher.get("created_by")),
         ("Created Date", voucher.get("created_at")),
@@ -394,4 +405,179 @@ def voucher_pdf(voucher: dict[str, Any], institution: Any) -> bytes:
     for x, label in ((30, "Prepared By"), (225, "Verified By"), (420, "Authorised Signatory")):
         pdf.line(x, signature_y + 8, x + 140, signature_y + 8)
         pdf.text(label, x, signature_y, 8)
+    return pdf.build()
+
+
+VEHICLE_EXPENSE_COLUMNS: tuple[tuple[str, str, int], ...] = (
+    ("sno", "S.No", 6),
+    ("voucher_no", "Voucher Number", 16),
+    ("voucher_date", "Date", 12),
+    ("vehicle_number", "Vehicle Number", 15),
+    ("vehicle_name", "Vehicle Name", 20),
+    ("party_name", "Payment To", 20),
+    ("head_name", "Expense Account", 22),
+    ("payment_mode", "Payment Mode", 15),
+    ("bank_account_name", "Cash / Bank Account", 20),
+    ("total_debit", "Amount", 14),
+    ("description", "Narration", 30),
+    ("created_by_name", "Created By", 18),
+    ("status", "Status", 13),
+)
+
+
+def _vehicle_cell(value: Any, key: str) -> Any:
+    if key in {"status", "payment_mode"} and isinstance(value, str):
+        return value.replace("_", " ").title()
+    return _cell(value, key)
+
+
+def _vehicle_filter_text(filters: dict[str, Any], rows: list[dict[str, Any]]) -> str:
+    return "   |   ".join(
+        f"{key.replace('_', ' ').title()}: {value}"
+        for key, value in filters.items()
+        if value not in (None, "", 0)
+        and key not in {"page", "page_size", "sort_by", "sort_dir"}
+    ) or f"All vehicle expenses — {len(rows)} records"
+
+
+def export_vehicle_expenses_excel(
+    rows: list[dict[str, Any]],
+    institution: Any,
+    filters: dict[str, Any],
+) -> bytes:
+    workbook = Workbook()
+    workbook.creator = "IntelliAttend Accounts"
+    workbook.created = datetime.now()
+    sheet = workbook.active
+    sheet.title = "Vehicle Expenses"
+    sheet.freeze_panes = "A4"
+    sheet.page_setup.orientation = "landscape"
+    sheet.page_setup.fitToWidth = 1
+
+    count = len(VEHICLE_EXPENSE_COLUMNS)
+    sheet.merge_cells(start_row=1, start_column=1, end_row=1, end_column=count)
+    title = sheet.cell(
+        row=1,
+        column=1,
+        value=f"{_institution_name(institution)} — Vehicle Expense Register",
+    )
+    title.font = Font(bold=True, size=14, color=WHITE)
+    title.fill = PatternFill("solid", fgColor=BLUE)
+    title.alignment = Alignment(vertical="center")
+    sheet.row_dimensions[1].height = 28
+
+    sheet.merge_cells(start_row=2, start_column=1, end_row=2, end_column=count)
+    subtitle = sheet.cell(row=2, column=1, value=_vehicle_filter_text(filters, rows))
+    subtitle.font = Font(size=9, color="475569")
+    sheet.row_dimensions[2].height = 18
+
+    thin = Side(style="thin", color=BORDER)
+    for index, (_, heading, width) in enumerate(VEHICLE_EXPENSE_COLUMNS, start=1):
+        cell = sheet.cell(row=3, column=index, value=heading)
+        cell.font = Font(bold=True, size=9, color=WHITE)
+        cell.fill = PatternFill("solid", fgColor=NAVY)
+        cell.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
+        cell.border = Border(bottom=thin)
+        sheet.column_dimensions[get_column_letter(index)].width = width
+    sheet.row_dimensions[3].height = 26
+
+    for row_index, row in enumerate(rows, start=4):
+        for column_index, (key, _, _) in enumerate(VEHICLE_EXPENSE_COLUMNS, start=1):
+            value = row_index - 3 if key == "sno" else row.get(key)
+            cell = sheet.cell(
+                row=row_index, column=column_index, value=_vehicle_cell(value, key)
+            )
+            cell.font = Font(size=9)
+            cell.alignment = Alignment(
+                vertical="center",
+                wrap_text=key
+                in {
+                    "vehicle_name",
+                    "party_name",
+                    "head_name",
+                    "bank_account_name",
+                    "description",
+                },
+            )
+            cell.border = Border(bottom=Side(style="hair", color=BORDER))
+            if row_index % 2 == 1:
+                cell.fill = PatternFill("solid", fgColor=LIGHT)
+            if key == "total_debit":
+                cell.number_format = "#,##0.00"
+                cell.alignment = Alignment(horizontal="right", vertical="center")
+            if key == "voucher_date" and isinstance(cell.value, date):
+                cell.number_format = "dd-mm-yyyy"
+            if key == "sno":
+                cell.alignment = Alignment(horizontal="center", vertical="center")
+
+    output = io.BytesIO()
+    workbook.save(output)
+    return output.getvalue()
+
+
+def export_vehicle_expenses_pdf(
+    rows: list[dict[str, Any]],
+    institution: Any,
+    filters: dict[str, Any],
+) -> bytes:
+    pdf = _PdfBuilder(width=842, height=595)
+    pdf.new_page()
+    counts = len(rows)
+    subtitle = _vehicle_filter_text(filters, rows)
+    columns = (
+        ("S.No", "sno", 24),
+        ("Voucher No", "voucher_no", 58),
+        ("Date", "voucher_date", 46),
+        ("Vehicle No", "vehicle_number", 54),
+        ("Vehicle Name", "vehicle_name", 66),
+        ("Payment To", "party_name", 78),
+        ("Expense Account", "head_name", 88),
+        ("Mode", "payment_mode", 48),
+        ("Cash / Bank", "bank_account_name", 78),
+        ("Amount", "total_debit", 58),
+        ("Narration", "description", 88),
+        ("Created By", "created_by_name", 54),
+        ("Status", "status", 50),
+    )
+    per_page = 19
+    chunks = [rows[i : i + per_page] for i in range(0, len(rows), per_page)] or [[]]
+    for page_index, chunk in enumerate(chunks):
+        if page_index:
+            pdf.new_page()
+        _header(
+            pdf,
+            institution,
+            "VEHICLE EXPENSE REGISTER",
+            f"{subtitle}   |   {counts} record(s)",
+        )
+        top = pdf.height - 58
+        x = 18
+        for heading, _, width in columns:
+            pdf.text(heading, x, top, 7, bold=True)
+            x += width
+        pdf.line(18, top - 4, 824, top - 4)
+        y = top - 18
+        for offset, row in enumerate(chunk, start=page_index * per_page + 1):
+            x = 18
+            for _, key, width in columns:
+                value = offset if key == "sno" else row.get(key)
+                if key == "total_debit":
+                    value = _money(value)
+                elif key in {"status", "payment_mode"}:
+                    value = _pdf_text(value).replace("_", " ").title()
+                else:
+                    value = _pdf_text(value)
+                limit = max(6, int(width / 4.1))
+                pdf.text(value[:limit], x, y, 6.8)
+                x += width
+            pdf.line(18, y - 4, 824, y - 4)
+            y -= 18
+        pdf.text(
+            f"Filtered total: {_money(sum(float(row.get('total_debit') or 0) for row in rows))}",
+            18,
+            34,
+            9,
+            bold=True,
+        )
+        pdf.right_text(f"Page {page_index + 1} of {len(chunks)}", 824, 34, 8)
     return pdf.build()

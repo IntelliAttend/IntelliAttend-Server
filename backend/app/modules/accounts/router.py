@@ -15,6 +15,8 @@ _ERROR_STATUS = {
     "CHEQUE_NOT_FOUND": status.HTTP_404_NOT_FOUND,
     "UNBALANCED_VOUCHER": status.HTTP_422_UNPROCESSABLE_ENTITY,
     "INVALID_VOUCHER_LINE": status.HTTP_422_UNPROCESSABLE_ENTITY,
+    "INVALID_VOUCHER_TYPE": status.HTTP_422_UNPROCESSABLE_ENTITY,
+    "INVALID_VOUCHER_ACCOUNT": status.HTTP_422_UNPROCESSABLE_ENTITY,
     "INVALID_AMOUNT": status.HTTP_422_UNPROCESSABLE_ENTITY,
     "INVALID_DATE": status.HTTP_422_UNPROCESSABLE_ENTITY,
     "DUPLICATE_FUEL_ENTRY": status.HTTP_409_CONFLICT,
@@ -25,6 +27,18 @@ _ERROR_STATUS = {
     "DUPLICATE_HEAD_CODE": status.HTTP_409_CONFLICT,
     "DUPLICATE_ACCOUNT_CODE": status.HTTP_409_CONFLICT,
     "DUPLICATE_VEHICLE": status.HTTP_409_CONFLICT,
+    "VEHICLE_NOT_FOUND": status.HTTP_404_NOT_FOUND,
+    "VEHICLE_INACTIVE": status.HTTP_409_CONFLICT,
+    "VEHICLE_EXPENSE_NOT_FOUND": status.HTTP_404_NOT_FOUND,
+    "VEHICLE_EXPENSE_REQUIRED": status.HTTP_422_UNPROCESSABLE_ENTITY,
+    "INVALID_VEHICLE_EXPENSE": status.HTTP_422_UNPROCESSABLE_ENTITY,
+    "VEHICLE_REQUIRED": status.HTTP_422_UNPROCESSABLE_ENTITY,
+    "INVALID_VEHICLE_CATEGORY": status.HTTP_422_UNPROCESSABLE_ENTITY,
+    "INVALID_VEHICLE_NUMBER": status.HTTP_422_UNPROCESSABLE_ENTITY,
+    "INVALID_VEHICLE_NAME": status.HTTP_422_UNPROCESSABLE_ENTITY,
+    "INVALID_VEHICLE_TYPE": status.HTTP_422_UNPROCESSABLE_ENTITY,
+    "INVALID_DRIVER_NAME": status.HTTP_422_UNPROCESSABLE_ENTITY,
+    "INVALID_EXPENSE_ACCOUNT": status.HTTP_422_UNPROCESSABLE_ENTITY,
     "VOUCHER_ALREADY_CANCELLED": status.HTTP_409_CONFLICT,
     "VOUCHER_NOT_APPROVABLE": status.HTTP_409_CONFLICT,
     "VOUCHER_NOT_POSTABLE": status.HTTP_409_CONFLICT,
@@ -83,6 +97,12 @@ def _voucher_filters(
     sort_dir: str | None,
     page: int = 1,
     page_size: int = 20,
+    source_domain: str | None = None,
+    vehicle_id: str | None = None,
+    vehicle_number: str | None = None,
+    expense_category: str | None = None,
+    account_id: str | None = None,
+    voucher_id: str | None = None,
 ) -> dict:
     return {
         "voucher_type": voucher_type,
@@ -97,6 +117,12 @@ def _voucher_filters(
         "sort_dir": sort_dir,
         "page": page,
         "page_size": page_size,
+        "source_domain": source_domain,
+        "vehicle_id": vehicle_id,
+        "vehicle_number": vehicle_number,
+        "expense_category": expense_category,
+        "account_id": account_id,
+        "voucher_id": voucher_id,
     }
 
 
@@ -147,9 +173,16 @@ async def create_account(
 
 @router.get("/dashboard")
 async def dashboard(
+    date_from: str | None = None,
+    date_to: str | None = None,
     ctx: AuthContext = Depends(authorize(permissions=[Permission.ACCOUNTS_DASHBOARD_VIEW])),
 ):
-    return await AccountsService.dashboard(_tenant(ctx))
+    try:
+        return await AccountsService.dashboard(
+            _tenant(ctx), {"date_from": date_from, "date_to": date_to}
+        )
+    except AccountsError as exc:
+        _fail(exc)
 
 
 @router.get("/vouchers")
@@ -166,6 +199,11 @@ async def list_vouchers(
     sort_dir: str | None = None,
     page: int = 1,
     page_size: int = 20,
+    source_domain: str | None = None,
+    vehicle_id: str | None = None,
+    vehicle_number: str | None = None,
+    expense_category: str | None = None,
+    account_id: str | None = None,
     ctx: AuthContext = Depends(authorize(permissions=[Permission.ACCOUNTS_VIEW])),
 ):
     return await AccountsService.list_vouchers_page(
@@ -173,6 +211,7 @@ async def list_vouchers(
         _voucher_filters(
             voucher_type, voucher_status, date_from, date_to, search, head_id,
             payment_mode, party, sort_by, sort_dir, page, page_size,
+            source_domain, vehicle_id, vehicle_number, expense_category, account_id,
         ),
     )
 
@@ -197,6 +236,11 @@ async def export_vouchers(
     party: str | None = None,
     sort_by: str | None = None,
     sort_dir: str | None = None,
+    source_domain: str | None = None,
+    vehicle_id: str | None = None,
+    vehicle_number: str | None = None,
+    expense_category: str | None = None,
+    account_id: str | None = None,
     ctx: AuthContext = Depends(authorize(permissions=[Permission.ACCOUNTS_REPORT_EXPORT])),
 ):
     try:
@@ -205,6 +249,11 @@ async def export_vouchers(
             _voucher_filters(
                 voucher_type, voucher_status, date_from, date_to, search, head_id,
                 payment_mode, party, sort_by, sort_dir,
+                source_domain=source_domain,
+                vehicle_id=vehicle_id,
+                vehicle_number=vehicle_number,
+                expense_category=expense_category,
+                account_id=account_id,
             ),
             format,
         )
@@ -404,6 +453,195 @@ async def approve_vehicle_expense(
         return await AccountsService.approve_vehicle_expense(_tenant(ctx), ctx.user_id, expense_id)
     except AccountsError as exc:
         _fail(exc)
+
+
+@router.get("/vehicle-expenses/config")
+async def vehicle_expense_config(
+    ctx: AuthContext = Depends(
+        authorize(permissions=[Permission.ACCOUNTS_VEHICLE_EXPENSE_VIEW])
+    ),
+):
+    return await AccountsService.vehicle_expense_config(_tenant(ctx))
+
+
+@router.get("/vehicle-expenses/report")
+async def vehicle_expense_report(
+    date_from: str | None = None,
+    date_to: str | None = None,
+    vehicle_id: str | None = None,
+    category: str | None = None,
+    ctx: AuthContext = Depends(
+        authorize(permissions=[Permission.ACCOUNTS_VEHICLE_EXPENSE_VIEW])
+    ),
+):
+    try:
+        return await AccountsService.vehicle_expense_report(
+            _tenant(ctx),
+            {
+                "date_from": date_from,
+                "date_to": date_to,
+                "vehicle_id": vehicle_id,
+                "category": category,
+            },
+        )
+    except AccountsError as exc:
+        _fail(exc)
+
+
+@router.get("/vehicle-expenses/export/{format}")
+async def export_vehicle_expenses(
+    format: str,
+    date_from: str | None = None,
+    date_to: str | None = None,
+    search: str | None = None,
+    payment_mode: str | None = None,
+    vehicle_id: str | None = None,
+    head_id: str | None = None,
+    account_id: str | None = None,
+    expense_category: str | None = None,
+    voucher_status: str | None = None,
+    sort_by: str | None = None,
+    sort_dir: str | None = None,
+    ctx: AuthContext = Depends(
+        authorize(permissions=[Permission.ACCOUNTS_VEHICLE_EXPENSE_EXPORT])
+    ),
+):
+    try:
+        data = await AccountsService.vehicle_expense_export(
+            _tenant(ctx),
+            _voucher_filters(
+                "PAYMENT",
+                voucher_status,
+                date_from,
+                date_to,
+                search,
+                head_id,
+                payment_mode,
+                None,
+                sort_by,
+                sort_dir,
+                source_domain="VEHICLE_EXPENSE",
+                vehicle_id=vehicle_id,
+                expense_category=expense_category,
+                account_id=account_id,
+            ),
+            format,
+        )
+    except AccountsError as exc:
+        _fail(exc)
+    media_type = (
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+        if format == "excel"
+        else "application/pdf"
+    )
+    extension = "xlsx" if format == "excel" else "pdf"
+    return Response(
+        content=data,
+        media_type=media_type,
+        headers={
+            "Content-Disposition": f'attachment; filename="Vehicle_Expenses.{extension}"'
+        },
+    )
+
+
+@router.post("/vehicle-expenses/entry", status_code=201)
+async def create_vehicle_expense_voucher(
+    body: dict,
+    response: Response,
+    ctx: AuthContext = Depends(
+        authorize(permissions=[Permission.ACCOUNTS_VEHICLE_EXPENSE_CREATE])
+    ),
+):
+    try:
+        result = await AccountsService.create_voucher_entry(
+            _tenant(ctx),
+            ctx.user_id,
+            {**body, "voucher_type": "PAYMENT"},
+            can_post=Permission.ACCOUNTS_VOUCHER_APPROVE in ctx.permissions,
+        )
+        if result.get("duplicate"):
+            response.status_code = status.HTTP_200_OK
+        return result
+    except AccountsError as exc:
+        _fail(exc)
+
+
+@router.put("/vehicle-expenses/vouchers/{voucher_id}")
+async def update_vehicle_expense_voucher(
+    voucher_id: str,
+    body: dict,
+    ctx: AuthContext = Depends(
+        authorize(permissions=[Permission.ACCOUNTS_VEHICLE_EXPENSE_EDIT])
+    ),
+):
+    try:
+        return await AccountsService.update_voucher_entry(
+            _tenant(ctx),
+            ctx.user_id,
+            voucher_id,
+            {**body, "voucher_type": "PAYMENT"},
+            can_post=Permission.ACCOUNTS_VOUCHER_APPROVE in ctx.permissions,
+        )
+    except AccountsError as exc:
+        _fail(exc)
+
+
+@router.post("/vehicle-expenses/vouchers/{voucher_id}/cancel")
+async def cancel_vehicle_expense_voucher(
+    voucher_id: str,
+    body: dict | None = None,
+    ctx: AuthContext = Depends(
+        authorize(permissions=[Permission.ACCOUNTS_VEHICLE_EXPENSE_CANCEL])
+    ),
+):
+    try:
+        return await AccountsService.cancel_voucher(
+            _tenant(ctx), ctx.user_id, voucher_id, (body or {}).get("reason")
+        )
+    except AccountsError as exc:
+        _fail(exc)
+
+
+@router.get("/vehicle-expenses/vouchers/{voucher_id}/pdf")
+async def vehicle_expense_voucher_pdf(
+    voucher_id: str,
+    ctx: AuthContext = Depends(
+        authorize(permissions=[Permission.ACCOUNTS_VEHICLE_EXPENSE_PRINT])
+    ),
+):
+    try:
+        data = await AccountsService.voucher_pdf(_tenant(ctx), voucher_id)
+    except AccountsError as exc:
+        _fail(exc)
+    return Response(
+        content=data,
+        media_type="application/pdf",
+        headers={
+            "Content-Disposition": f'inline; filename="Vehicle_Voucher_{voucher_id[:8]}.pdf"'
+        },
+    )
+
+
+@router.get("/vehicle-expenses/vouchers/{voucher_id}/excel")
+async def vehicle_expense_voucher_excel(
+    voucher_id: str,
+    ctx: AuthContext = Depends(
+        authorize(permissions=[Permission.ACCOUNTS_VEHICLE_EXPENSE_EXPORT])
+    ),
+):
+    try:
+        data = await AccountsService.vehicle_expense_voucher_excel(
+            _tenant(ctx), voucher_id
+        )
+    except AccountsError as exc:
+        _fail(exc)
+    return Response(
+        content=data,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={
+            "Content-Disposition": f'attachment; filename="Vehicle_Voucher_{voucher_id[:8]}.xlsx"'
+        },
+    )
 
 
 @router.get("/fuel-entries")
