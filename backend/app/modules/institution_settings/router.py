@@ -8,11 +8,13 @@ from __future__ import annotations
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
+from sqlalchemy import select
 
 from app.core.authorization import AuthContext, authorize
 from app.core.database import get_session_factory
 from app.core.rbac.permissions import Permission
 from app.core.settings import get_setting, set_setting
+from app.models.tenant_handover import TenantHandover
 
 router = APIRouter(prefix="/api/v1/institution", tags=["Institution settings"])
 
@@ -29,6 +31,12 @@ ALLOWED = {
     "label_section": "label_section",
     "label_term": "label_term",
 }
+
+# Locked after handover: statutory/policy facts need a platform v2 amendment.
+LOCKED_AFTER_HANDOVER = frozenset({
+    "fiscal_year_start_month", "admission_number_prefix",
+    "receipt_number_prefix", "certificate_number_prefix",
+})
 
 
 class SettingsUpdate(BaseModel):
@@ -63,6 +71,13 @@ async def update_institution_settings(
         raise HTTPException(status_code=400, detail={"error_code": "UNKNOWN_SETTING", "keys": sorted(unknown)})
     factory = get_session_factory()
     async with factory() as session:
+        handed_over = (
+            await session.execute(
+                select(TenantHandover.id).where(TenantHandover.institution_id == ctx.institution_id)
+            )
+        ).scalar_one_or_none() is not None
+        if handed_over and set(body.values) & LOCKED_AFTER_HANDOVER:
+            raise HTTPException(status_code=403, detail={"error_code": "SETTING_LOCKED"})
         for api_key, value in body.values.items():
             try:
                 await set_setting(
