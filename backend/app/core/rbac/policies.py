@@ -107,6 +107,8 @@ ROLE_PERMISSIONS: dict[str, list[Permission]] = {
         # campus or edit it, blocking onboarding.
         Permission.DEPARTMENT_CREATE,
         Permission.DEPARTMENT_UPDATE,
+        Permission.CONFIG_VIEW,
+        Permission.CONFIG_UPDATE,
         # ── the student operating spine ──
         # The administrator runs the campus, so the spine is theirs to
         # operate: admissions, fees, exams, the exit clearance gate,

@@ -255,7 +255,13 @@ async def publish(
                 )
         working_days = config.get("working_days") or identity.get("working_days")
         if working_days:
-            await set_setting("working_days", working_days, session=session, actor_id=actor_id)
+            day_names = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
+            normalized = [
+                day_names[int(v) - 1] if isinstance(v, int) and 1 <= int(v) <= 7
+                else str(v).lower()[:3]
+                for v in working_days
+            ]
+            await set_setting("working_days", normalized, session=session, actor_id=actor_id)
 
         # 2. Modules, with dependency closure validation.
         if "modules" in config:
