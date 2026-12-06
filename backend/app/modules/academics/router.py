@@ -127,7 +127,8 @@ async def confirm_term(
 ):
     from app.services.academic.term_service import TermError, TermService
 
-    async with get_session_factory() as session:
+    factory = get_session_factory()
+    async with factory() as session:
         try:
             return await TermService.confirm_dates(
                 session, term_id, starts_on=body.starts_on, ends_on=body.ends_on
@@ -154,7 +155,8 @@ async def list_batches(
     admission_year: int | None = Query(None),
     ctx: AuthContext = Depends(authorize(permissions=[Permission.ACADEMIC_VIEW])),
 ):
-    async with get_session_factory() as session:
+    factory = get_session_factory()
+    async with factory() as session:
         return {"items": await BatchService.list_batches(session, admission_year=admission_year)}
 
 

@@ -374,6 +374,29 @@ class WorkflowEngine:
 
         await session.flush()
 
+        # Keep the admission state mirror consistent when an approval is
+        # applied through the generic workflow API. Enrol is excluded: it
+        # creates User/StudentProfile/Enrollment and must go through
+        # AdmissionService.enrol, which updates the mirror itself.
+        if (
+            instance.workflow_code == "admission.approval"
+            and instance.entity_type == "admission"
+            and transition.to_state != "student"
+        ):
+            from app.models.admission import Admission
+
+            admission = (
+                await session.execute(
+                    scope_select(
+                        select(Admission).where(Admission.id == instance.entity_id),
+                        Admission,
+                    )
+                )
+            ).scalar_one_or_none()
+            if admission is not None:
+                admission.state = transition.to_state
+                await session.flush()
+
         # Keep fee refund mirror consistent when paid through generic workflow API.
         if instance.workflow_code == "fee.refund" and instance.entity_type == "fee_refund":
             from app.models.fee import FeeRefund
