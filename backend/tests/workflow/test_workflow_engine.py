@@ -440,3 +440,48 @@ async def test_context_patch_is_merged(session):
     row = await session.get(WorkflowInstance, inst["id"])
     assert row is not None
     assert row.context == {"a": 1, "b": 2}
+
+@pytest.mark.asyncio
+async def test_generic_act_cannot_enrol_admission(session):
+    """Enrol must go through /admissions/{id}/enrol, never the generic act route."""
+    from app.core.workflow import IllegalTransitionError, WorkflowEngine
+
+    session.add(
+        WorkflowDefinition(
+            id="admission.approval",
+            module_code="admissions",
+            entity="admission",
+            name="Admission approval",
+            initial_state="draft",
+            version=1,
+            is_active=True,
+        )
+    )
+    session.add(
+        WorkflowTransition(
+            workflow_code="admission.approval",
+            from_state="approved",
+            action="enrol",
+            to_state="student",
+            required_capability="admission:enrol",
+            order=0,
+        )
+    )
+    await session.commit()
+
+    inst = await WorkflowEngine.start(
+        workflow_code="admission.approval",
+        entity_type="admission",
+        entity_id="a-1",
+        session=session,
+    )
+    with pytest.raises(IllegalTransitionError, match="/admissions/"):
+        await WorkflowEngine.act(
+            instance_id=inst["id"],
+            action="enrol",
+            actor_id="u-1",
+            actor_capabilities=["admission:enrol"],
+            session=session,
+        )
+    current = await WorkflowEngine.get_instance(session, inst["id"])
+    assert current.state == "draft"

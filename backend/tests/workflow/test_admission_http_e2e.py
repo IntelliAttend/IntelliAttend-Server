@@ -168,3 +168,4 @@ def test_admission_http_nested_round_trip(client):
     assert d2["student_name"] == "HTTP E2E 2"
     assert [s["name"] for s in d2["siblings"]] == ["Sis"]
     assert len(d2["notes"]) == 2
+

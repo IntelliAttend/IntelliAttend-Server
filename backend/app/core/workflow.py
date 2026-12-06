@@ -301,6 +301,16 @@ class WorkflowEngine:
         if instance is None:
             raise WorkflowNotFoundError(f"No workflow instance {instance_id!r}")
 
+        # The admission enrol transition creates a User, StudentProfile and
+        # Enrollment and emits the outbox event. The generic workflow endpoint
+        # only knows how to flip state; it must never be allowed to perform
+        # that handoff (it would leave a "ghost student" with no records).
+        if instance.workflow_code == "admission.approval" and action == "enrol":
+            raise IllegalTransitionError(
+                "Enrol an admission through POST /api/v1/admissions/{id}/enrol; "
+                "the generic workflow act route cannot create the student handoff"
+            )
+
         transition = None
         for tr in await WorkflowEngine.transitions_for(
             session, instance.workflow_code, instance.state

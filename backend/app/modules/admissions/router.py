@@ -179,7 +179,7 @@ async def enrol_admission(
     admission_id: str,
     body: AdmissionEnrol,
     idempotency_key: str = Header(..., alias="Idempotency-Key"),
-    ctx: AuthContext = Depends(authorize(permissions=[Permission.ADMISSION_APPROVE])),
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.ADMISSION_ENROL])),
 ):
     if not ctx.institution_id:
         raise HTTPException(status_code=403, detail={"error_code": "TENANT_MISMATCH"})
