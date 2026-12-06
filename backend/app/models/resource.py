@@ -35,6 +35,12 @@ class Resource(Base):
     )
     security_status: Mapped[str] = mapped_column(String(20), nullable=False, default="PENDING")
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    board_visible: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default="false"
+    )
+    board_visible_updated_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
     created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, default=_utcnow)
     updated_at: Mapped[datetime] = mapped_column(
         DateTime, nullable=False, default=_utcnow, onupdate=_utcnow
@@ -43,4 +49,10 @@ class Resource(Base):
     __table_args__ = (
         Index("ix_resources_scope", "scope", "institution_id"),
         Index("ix_resources_hash_institution", "sha256_hash", "institution_id"),
+        Index(
+            "ix_resources_board_visible",
+            "institution_id",
+            "faculty_id",
+            "board_visible",
+        ),
     )

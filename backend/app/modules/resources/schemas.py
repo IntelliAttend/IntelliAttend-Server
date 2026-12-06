@@ -28,6 +28,26 @@ class ResourceItem(BaseModel):
     security_status: str
     is_active: bool
     created_at: str | None = None
+    can_delete: bool = False
+    can_toggle: bool = False
+    board_visible: bool = False
+    board_render_kind: str = "download"
+
+
+class BoardVisibilityRequest(BaseModel):
+    enabled: bool
+
+
+class BoardVisibleItem(BaseModel):
+    resource_id: str
+    artifact_id: str | None = None
+    file_name: str
+    mime_type: str
+    board_render_kind: str
+    sha256_hash: str
+    size_bytes: int
+    faculty_id: str
+    version: str | None = None
 
 
 class PresignedUrlResponse(BaseModel):

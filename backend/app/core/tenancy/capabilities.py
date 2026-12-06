@@ -55,6 +55,18 @@ class Capability(StrEnum):
     SETTINGS_EDIT = "settings.edit"
     USER_MANAGE = "user.manage"
 
+    # Teaching resources — operator-switchable through the platform console.
+    RESOURCE_UPLOAD = "resource.upload"
+    RESOURCE_VIEW = "resource.view"
+    RESOURCE_TOGGLE_BOARD = "resource.toggle_board"
+    RESOURCE_TOGGLE_BOARD_ANY = "resource.toggle_board_any"
+    RESOURCE_DELETE_OWN = "resource.delete_own"
+    RESOURCE_DELETE_ANY = "resource.delete_any"
+    RESOURCE_HARD_DELETE = "resource.hard_delete"
+    RESOURCE_RESTORE = "resource.restore"
+    RESOURCE_MANAGE_ANY = "resource.manage_any"
+    RESOURCE_BOARD_VIEW = "resource.board_view"
+
 
 #: Each coarse capability is the alias of exactly one enforcement
 #: permission. This is the single place the two vocabularies meet.
@@ -80,6 +92,16 @@ CAPABILITY_PERMISSION: dict[Capability, Permission] = {
     Capability.LEAVE_APPROVE: Permission.LEAVE_APPROVE,
     Capability.SETTINGS_EDIT: Permission.CONFIG_UPDATE,
     Capability.USER_MANAGE: Permission.USER_UPDATE,
+    Capability.RESOURCE_UPLOAD: Permission.RESOURCE_UPLOAD,
+    Capability.RESOURCE_VIEW: Permission.RESOURCE_VIEW,
+    Capability.RESOURCE_TOGGLE_BOARD: Permission.RESOURCE_TOGGLE_BOARD,
+    Capability.RESOURCE_TOGGLE_BOARD_ANY: Permission.RESOURCE_TOGGLE_BOARD_ANY,
+    Capability.RESOURCE_DELETE_OWN: Permission.RESOURCE_DELETE_OWN,
+    Capability.RESOURCE_DELETE_ANY: Permission.RESOURCE_DELETE_ANY,
+    Capability.RESOURCE_HARD_DELETE: Permission.RESOURCE_HARD_DELETE,
+    Capability.RESOURCE_RESTORE: Permission.RESOURCE_RESTORE,
+    Capability.RESOURCE_MANAGE_ANY: Permission.RESOURCE_MANAGE_ANY,
+    Capability.RESOURCE_BOARD_VIEW: Permission.RESOURCE_BOARD_VIEW,
 }
 
 
@@ -102,6 +124,31 @@ def capabilities_for_modules(modules: frozenset) -> frozenset[Capability]:
 
 ALL_CAPABILITIES: frozenset[Capability] = frozenset(Capability)
 
+FACULTY_RESOURCE_CAPABILITIES = frozenset(
+    {
+        Capability.RESOURCE_UPLOAD,
+        Capability.RESOURCE_VIEW,
+        Capability.RESOURCE_TOGGLE_BOARD,
+        Capability.RESOURCE_DELETE_OWN,
+    }
+)
+
+ADMIN_RESOURCE_CAPABILITIES = frozenset(
+    {
+        Capability.RESOURCE_UPLOAD,
+        Capability.RESOURCE_VIEW,
+        Capability.RESOURCE_TOGGLE_BOARD,
+        Capability.RESOURCE_TOGGLE_BOARD_ANY,
+        Capability.RESOURCE_DELETE_OWN,
+        Capability.RESOURCE_DELETE_ANY,
+        Capability.RESOURCE_HARD_DELETE,
+        Capability.RESOURCE_RESTORE,
+        Capability.RESOURCE_MANAGE_ANY,
+    }
+)
+
+BOARD_RESOURCE_CAPABILITIES = frozenset({Capability.RESOURCE_BOARD_VIEW})
+
 # persona -> capabilities. Values are the template default; per-user
 # overrides (grants/revokes) are resolved at request time on top.
 TEMPLATES: dict[str, dict[str, frozenset[Capability]]] = {
@@ -110,8 +157,11 @@ TEMPLATES: dict[str, dict[str, frozenset[Capability]]] = {
         "dean": ALL_CAPABILITIES,
         "admin": ALL_CAPABILITIES,
         "hod": frozenset({Capability.TIMETABLE_PUBLISH, Capability.REPORT_VIEW}),
-        "faculty": frozenset({Capability.ATTENDANCE_MARK, Capability.ATTENDANCE_VIEW}),
+        "faculty": frozenset(
+            {Capability.ATTENDANCE_MARK, Capability.ATTENDANCE_VIEW}
+        ) | FACULTY_RESOURCE_CAPABILITIES,
         "student": frozenset({Capability.ATTENDANCE_VIEW, Capability.TIMETABLE_VIEW}),
+        "board": BOARD_RESOURCE_CAPABILITIES,
     },
     "departmental": {
         "principal": ALL_CAPABILITIES,
@@ -124,7 +174,7 @@ TEMPLATES: dict[str, dict[str, frozenset[Capability]]] = {
                 Capability.SETTINGS_EDIT,
                 Capability.REPORT_VIEW,
             }
-        ),
+        ) | ADMIN_RESOURCE_CAPABILITIES,
         "hod": frozenset(
             {
                 Capability.TIMETABLE_PUBLISH,
@@ -140,11 +190,12 @@ TEMPLATES: dict[str, dict[str, frozenset[Capability]]] = {
                 Capability.TIMETABLE_VIEW,
                 Capability.SESSION_CREATE,
             }
-        ),
+        ) | FACULTY_RESOURCE_CAPABILITIES,
         "registrar": frozenset(
             {Capability.EXAMS_SCHEDULE, Capability.ADMISSIONS_VERIFY, Capability.OFFICE_WORKFLOW}
         ),
         "accounts": frozenset({Capability.FEES_VIEW, Capability.FEES_RECONCILE}),
+        "board": BOARD_RESOURCE_CAPABILITIES,
     },
     "committee": {
         "principal": ALL_CAPABILITIES,
@@ -163,12 +214,15 @@ TEMPLATES["committee"] = {
             Capability.SETTINGS_EDIT,
             Capability.REPORT_VIEW,
         }
-    ),
+    ) | ADMIN_RESOURCE_CAPABILITIES,
     "registrar": frozenset({Capability.ADMISSIONS_VERIFY, Capability.OFFICE_WORKFLOW}),
     "exam_cell": frozenset({Capability.EXAMS_SCHEDULE, Capability.EXAMS_VIEW}),
     "accounts": frozenset({Capability.FEES_VIEW, Capability.FEES_RECONCILE}),
     "hod": frozenset({Capability.TIMETABLE_PUBLISH, Capability.REPORT_VIEW}),
-    "faculty": frozenset({Capability.ATTENDANCE_MARK, Capability.ATTENDANCE_VIEW}),
+    "faculty": frozenset(
+        {Capability.ATTENDANCE_MARK, Capability.ATTENDANCE_VIEW}
+    ) | FACULTY_RESOURCE_CAPABILITIES,
+    "board": BOARD_RESOURCE_CAPABILITIES,
 }
 
 
@@ -205,7 +259,7 @@ async def effective_template(session: Any, institution_id: str | None) -> str:
 PERSONAS: frozenset[str] = frozenset(
     {
         "principal", "admin", "dean", "hod", "faculty", "student",
-        "registrar", "accounts", "exam_cell", "watchman",
+        "registrar", "accounts", "exam_cell", "watchman", "board",
     }
 )
 """Person-types a tenant operator can toggle — user.role values plus office personas."""
@@ -218,6 +272,7 @@ PERSONA_ORDER: tuple[str, ...] = (
     "hod",
     "faculty",
     "student",
+    "board",
 )
 PERSONA_PARENT: dict[str, str] = {
     "admin": "principal",

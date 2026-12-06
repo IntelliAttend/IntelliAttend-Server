@@ -1,12 +1,16 @@
 import json
 import logging
+from datetime import UTC, datetime
 from datetime import date as DateType
 from typing import Any
 
-from sqlalchemy import select, update
+from sqlalchemy import func, select, update
 
 from app.core.database import get_session_factory
+from app.core.rbac.permissions import Permission
+from app.core.tenancy.audit import record_tenant_audit
 from app.core.tenancy.repository import scope_select
+from app.models.artifact import Artifact
 from app.models.resource import Resource
 from app.services.storage.r2_client import (
     compute_sha256,
@@ -17,6 +21,26 @@ from app.services.storage.resource_cache_service import invalidate_resource_cach
 from app.services.system.broadcast_helper import build_resource_ready_payload
 
 logger = logging.getLogger(__name__)
+
+
+def _permitted(permissions: set[str] | frozenset[str], permission: Permission) -> bool:
+    """Permission check driven by the institution's resolved RBAC grants."""
+    return permission.value in permissions
+
+
+def board_render_kind_for(mime_type: str) -> str:
+    """Derive the board renderer from validated server-side metadata."""
+    mime = (mime_type or "").lower()
+    if mime == "application/pdf":
+        return "pdf"
+    if mime in {
+        "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+        "application/vnd.ms-powerpoint",
+    }:
+        return "slide"
+    if mime.startswith("image/"):
+        return "image"
+    return "download"
 
 
 async def _validate_faculty_teaches_course(faculty_id: str, subject_code: str) -> bool:
@@ -96,9 +120,10 @@ async def upload_resource(
     scope: str = "faculty_private",
     allowed_sections: list[str] | None = None,
     subject_code: str | None = None,
-    is_admin: bool = False,
+    permissions: frozenset[str] | set[str] = frozenset(),
 ) -> dict[str, Any]:
-    if subject_code and not is_admin:
+    manage_any = _permitted(permissions, Permission.RESOURCE_MANAGE_ANY)
+    if subject_code and not manage_any:
         if not await _validate_faculty_teaches_course(faculty_id, subject_code):
             return {"success": False, "error": "ACCESS_DENIED: Not assigned to teach this subject"}
 
@@ -154,7 +179,7 @@ async def upload_resource(
 
     current_ctx = get_tenant_context()
     if current_ctx is None or current_ctx.tenant_id != institution_id:
-        with tenant_scope(institution_id, role="admin" if is_admin else "faculty"):
+        with tenant_scope(institution_id, role="admin" if manage_any else "faculty"):
             artifact = await _store()
     else:
         artifact = await _store()
@@ -293,7 +318,10 @@ async def _get_resource_by_id(resource_id: str) -> Resource | None:
 
 
 async def list_faculty_resources(
-    faculty_id: str, scope: str = "faculty_private", subject_code: str | None = None
+    faculty_id: str,
+    scope: str = "faculty_private",
+    subject_code: str | None = None,
+    permissions: frozenset[str] | set[str] = frozenset(),
 ) -> list[dict[str, Any]]:
     factory = get_session_factory()
     async with factory() as session:
@@ -308,11 +336,17 @@ async def list_faculty_resources(
         stmt = scope_select(select(Resource), Resource).where(*conditions).order_by(Resource.created_at.desc())
         result = await session.execute(stmt)
         resources = result.scalars().all()
-        return [_resource_to_dict(r) for r in resources]
+        return [
+            _resource_to_dict(r, viewer_id=faculty_id, permissions=permissions)
+            for r in resources
+        ]
 
 
 async def list_college_resources(
-    institution_id: str, subject_code: str | None = None
+    institution_id: str,
+    faculty_id: str | None = None,
+    subject_code: str | None = None,
+    permissions: frozenset[str] | set[str] = frozenset(),
 ) -> list[dict[str, Any]]:
     factory = get_session_factory()
     async with factory() as session:
@@ -327,26 +361,160 @@ async def list_college_resources(
         stmt = scope_select(select(Resource), Resource).where(*conditions).order_by(Resource.created_at.desc())
         result = await session.execute(stmt)
         resources = result.scalars().all()
-        return [_resource_to_dict(r) for r in resources]
+        return [
+            _resource_to_dict(r, viewer_id=faculty_id, permissions=permissions)
+            for r in resources
+        ]
 
 
 async def deactivate_resource(
-    resource_id: str, faculty_id: str, is_admin: bool = False
+    resource_id: str,
+    faculty_id: str,
+    permissions: frozenset[str] | set[str] = frozenset(),
+    actor_id: str | None = None,
 ) -> dict[str, Any]:
     resource = await _get_resource_by_id(resource_id)
     if not resource:
         return {"success": False, "error": "RESOURCE_NOT_FOUND"}
-    if not is_admin and resource.faculty_id != faculty_id:
+    owner = resource.faculty_id == faculty_id
+    allowed = _permitted(permissions, Permission.RESOURCE_DELETE_ANY) or (
+        owner and _permitted(permissions, Permission.RESOURCE_DELETE_OWN)
+    )
+    if not allowed:
         return {"success": False, "error": "ACCESS_DENIED"}
 
+    actor = actor_id or faculty_id
     factory = get_session_factory()
     async with factory() as session:
-        stmt = update(Resource).where(Resource.id == resource_id).values(is_active=False)
-        await session.execute(stmt)
+        await session.execute(
+            update(Resource)
+            .where(Resource.id == resource_id)
+            .values(
+                is_active=False,
+                board_visible=False,
+                board_visible_updated_at=datetime.now(UTC),
+            )
+        )
+        artifact = await session.scalar(
+            select(Artifact).where(
+                Artifact.institution_id == resource.institution_id,
+                Artifact.storage_path == resource.storage_path,
+            )
+        )
+        if artifact is not None:
+            artifact.is_active = False
+        await record_tenant_audit(
+            session,
+            institution_id=resource.institution_id,
+            actor_id=actor,
+            action="RESOURCE_DELETED",
+            target_id=resource_id,
+            detail={"file_name": resource.file_name, "scope": resource.scope},
+        )
         await session.commit()
 
     await invalidate_resource_cache()
+    await broadcast_resource_event(resource, "resource_deleted")
     return {"success": True}
+
+
+async def set_board_visibility(
+    resource_id: str,
+    actor_id: str,
+    permissions: frozenset[str] | set[str],
+    enabled: bool,
+) -> dict[str, Any]:
+    """Turn a single file's board visibility on or off."""
+    resource = await _get_resource_by_id(resource_id)
+    if not resource or not resource.is_active:
+        return {"success": False, "error": "RESOURCE_NOT_FOUND"}
+
+    owner = resource.faculty_id == actor_id
+    allowed = _permitted(permissions, Permission.RESOURCE_TOGGLE_BOARD_ANY) or (
+        owner and _permitted(permissions, Permission.RESOURCE_TOGGLE_BOARD)
+    )
+    if not allowed:
+        return {"success": False, "error": "ACCESS_DENIED"}
+
+    timestamp = datetime.now(UTC)
+    factory = get_session_factory()
+    async with factory() as session:
+        await session.execute(
+            update(Resource)
+            .where(Resource.id == resource_id)
+            .values(board_visible=enabled, board_visible_updated_at=timestamp)
+        )
+        artifact_id = await session.scalar(
+            select(Artifact.id).where(
+                Artifact.institution_id == resource.institution_id,
+                Artifact.storage_path == resource.storage_path,
+            )
+        )
+        await record_tenant_audit(
+            session,
+            institution_id=resource.institution_id,
+            actor_id=actor_id,
+            action="RESOURCE_BOARD_VISIBILITY",
+            target_id=resource_id,
+            detail={
+                "enabled": enabled,
+                "file_name": resource.file_name,
+                "faculty_id": resource.faculty_id,
+            },
+        )
+        await session.commit()
+
+    await invalidate_resource_cache()
+    resource.board_visible = enabled
+    resource.board_visible_updated_at = timestamp
+    await broadcast_resource_event(
+        resource,
+        "resource_visibility_changed",
+        detail={"visible": enabled, "artifact_id": artifact_id},
+    )
+    return {"success": True, "visible": enabled, "artifact_id": artifact_id}
+
+
+async def list_board_visible_resources(
+    institution_id: str,
+    faculty_id: str,
+    permissions: frozenset[str] | set[str] = frozenset(),
+) -> list[dict[str, Any]]:
+    """Descriptors for the files a board may show for this faculty."""
+    if not _permitted(permissions, Permission.RESOURCE_BOARD_VIEW):
+        return []
+    factory = get_session_factory()
+    async with factory() as session:
+        stmt = (
+            select(Resource, Artifact.id)
+            .join(Artifact, Artifact.storage_path == Resource.storage_path, isouter=True)
+            .where(
+                Resource.institution_id == institution_id,
+                Resource.faculty_id == faculty_id,
+                Resource.is_active.is_(True),
+                Resource.board_visible.is_(True),
+            )
+            .order_by(Resource.created_at.desc())
+        )
+        rows = (await session.execute(scope_select(stmt, Resource))).all()
+        return [
+            {
+                "resource_id": resource.id,
+                "artifact_id": artifact_id,
+                "file_name": resource.file_name,
+                "mime_type": resource.mime_type,
+                "board_render_kind": board_render_kind_for(resource.mime_type),
+                "sha256_hash": resource.sha256_hash,
+                "size_bytes": resource.file_size,
+                "faculty_id": resource.faculty_id,
+                "version": (
+                    resource.board_visible_updated_at.isoformat()
+                    if resource.board_visible_updated_at
+                    else None
+                ),
+            }
+            for resource, artifact_id in rows
+        ]
 
 
 async def get_resources_for_sections(
@@ -478,6 +646,120 @@ async def push_resource_to_section(
     return {"success": True, "broadcast_count": 1}
 
 
+async def resolve_faculty_board_target(faculty_id: str) -> dict[str, Any]:
+    """Resolve the room and boards where a faculty is currently teaching.
+
+    Active session state in Redis wins; the timetable is the fallback. The
+    board is never trusted to supply its own faculty or room.
+    """
+    from app.core.redis import redis_client, tenant_key
+    from app.models.board_profile import BoardProfile
+    from app.models.enrollment import TimetableSlot
+    from app.services.runtime_state_store import ACTIVE_SESSIONS_SET
+
+    session_id: str | None = None
+    room_id: str | None = None
+    section_id: str | None = None
+
+    if redis_client:
+        try:
+            active_ids = await redis_client.smembers(
+                tenant_key(ACTIVE_SESSIONS_SET)
+            )  # type: ignore
+            for sid in active_ids:
+                sid_str = sid.decode() if isinstance(sid, bytes) else sid
+                session_data = await redis_client.hgetall(f"session:{sid_str}")  # type: ignore
+                if not session_data:
+                    continue
+                raw_faculty = session_data.get(b"faculty_id") or session_data.get("faculty_id")
+                if not raw_faculty:
+                    continue
+                fac_id_str = (
+                    raw_faculty.decode() if isinstance(raw_faculty, bytes) else raw_faculty
+                )
+                if fac_id_str != faculty_id:
+                    continue
+                session_id = sid_str
+                for key, attr in (
+                    (b"room_id", "room_id"),
+                    (b"section_id", "section_id"),
+                ):
+                    raw = session_data.get(key) or session_data.get(attr)
+                    if raw:
+                        value = raw.decode() if isinstance(raw, bytes) else raw
+                        if attr == "room_id":
+                            room_id = value
+                        else:
+                            section_id = value
+                break
+        except Exception as exc:  # pragma: no cover - Redis outage
+            logger.warning("Redis session lookup failed for board target: %s", exc)
+
+    if not room_id:
+        now = datetime.now(UTC)
+        current_time_str = now.strftime("%H:%M:%S")
+        factory = get_session_factory()
+        async with factory() as session:
+            stmt = scope_select(select(TimetableSlot), TimetableSlot).where(
+                TimetableSlot.faculty_id == faculty_id,
+                TimetableSlot.day_of_week == now.isoweekday(),
+            )
+            result = await session.execute(stmt)
+            for slot in result.scalars().all():
+                if slot.start_time <= current_time_str <= slot.end_time:
+                    room_id = slot.room_id
+                    section_id = slot.section_id
+                    break
+
+    boards: list[BoardProfile] = []
+    if room_id:
+        factory = get_session_factory()
+        async with factory() as session:
+            board_stmt = scope_select(select(BoardProfile), BoardProfile).where(
+                BoardProfile.room_id == room_id,
+                BoardProfile.status == "active",
+            )
+            boards = list((await session.execute(board_stmt)).scalars().all())
+
+    return {
+        "session_id": session_id,
+        "room_id": room_id,
+        "section_id": section_id,
+        "boards": boards,
+    }
+
+
+async def broadcast_resource_event(
+    resource: Resource,
+    event: str,
+    *,
+    detail: dict[str, Any] | None = None,
+) -> int:
+    """Notify the boards in the owning faculty's current room."""
+    target = await resolve_faculty_board_target(resource.faculty_id)
+    boards = target["boards"]
+    if not boards:
+        return 0
+
+    payload = {
+        "type": event,
+        "event": event,
+        "resource_id": resource.id,
+        "faculty_id": resource.faculty_id,
+        "board_render_kind": board_render_kind_for(resource.mime_type),
+        "version": (resource.board_visible_updated_at.isoformat()
+                    if resource.board_visible_updated_at else None),
+    }
+    if detail:
+        payload.update(detail)
+
+    from app.services.system.websocket_manager import manager as ws_manager
+
+    for board in boards:
+        await ws_manager.broadcast_to_board(board.user_id, payload)
+    return len(boards)
+
+
 async def push_resource_to_current_smartboard(
     resource_id: str,
     faculty_id: str,
@@ -496,92 +778,17 @@ async def push_resource_to_current_smartboard(
     if resource.faculty_id != faculty_id and resource.scope != "college_shared":
         return {"success": False, "error": "ACCESS_DENIED"}
 
-    # Try to find active session from Redis first
-    from app.core.redis import redis_client, tenant_key
-    from app.services.runtime_state_store import ACTIVE_SESSIONS_SET
-
-    session_id = None
-    room_id = None
-    section_id = None
-
-    if redis_client:
-        try:
-            # Namespaced per campus: the scan must not walk another
-            # campus's sessions.
-            active_ids = await redis_client.smembers(
-                tenant_key(ACTIVE_SESSIONS_SET)
-            )  # type: ignore
-            for sid in active_ids:
-                sid_str = sid.decode() if isinstance(sid, bytes) else sid
-                session_data = await redis_client.hgetall(f"session:{sid_str}")  # type: ignore
-                if session_data:
-                    raw_faculty = session_data.get(b"faculty_id") or session_data.get("faculty_id")
-                    if raw_faculty:
-                        fac_id_str = (
-                            raw_faculty.decode() if isinstance(raw_faculty, bytes) else raw_faculty
-                        )
-                        if fac_id_str == faculty_id:
-                            session_id = sid_str
-                            raw_room = session_data.get(b"room_id") or session_data.get("room_id")
-                            if raw_room:
-                                room_id = (
-                                    raw_room.decode() if isinstance(raw_room, bytes) else raw_room
-                                )
-                            raw_section = session_data.get(b"section_id") or session_data.get(
-                                "section_id"
-                            )
-                            if raw_section:
-                                section_id = (
-                                    raw_section.decode()
-                                    if isinstance(raw_section, bytes)
-                                    else raw_section
-                                )
-                            break
-        except Exception as e:
-            logger.warning("Redis session lookup failed for timetable push: %s", e)
-
-    # Fallback: look up current timetable slot from DB
-    if not room_id:
-        from datetime import datetime as dt_type
-
-        from app.models.enrollment import TimetableSlot
-
-        now = dt_type.utcnow()
-        day_of_week = now.isoweekday()  # 1=Monday, 7=Sunday
-        current_time_str = now.strftime("%H:%M:%S")
-
-        factory = get_session_factory()
-        async with factory() as session:
-            stmt = scope_select(select(TimetableSlot), TimetableSlot).where(
-                TimetableSlot.faculty_id == faculty_id,
-                TimetableSlot.day_of_week == day_of_week,
-            )
-            result = await session.execute(stmt)
-            slots = result.scalars().all()
-            for slot in slots:
-                if slot.start_time <= current_time_str <= slot.end_time:
-                    room_id = slot.room_id
-                    section_id = slot.section_id
-                    break
+    target = await resolve_faculty_board_target(faculty_id)
+    session_id = target["session_id"]
+    room_id = target["room_id"]
+    section_id = target["section_id"]
+    boards = target["boards"]
 
     if not room_id:
         return {
             "success": False,
             "error": "NO_ACTIVE_ROOM: No current timetable slot or active session found",
         }
-
-    # Find active boards in the room
-    from app.models.board_profile import BoardProfile
-
-    factory = get_session_factory()
-    boards = []
-    async with factory() as session:
-        board_stmt = scope_select(select(BoardProfile), BoardProfile).where(
-            BoardProfile.room_id == room_id,
-            BoardProfile.status == "active",
-        )
-        board_result = await session.execute(board_stmt)
-        boards = board_result.scalars().all()
 
     if not boards:
         return {
@@ -622,7 +829,15 @@ async def push_resource_to_current_smartboard(
     }
 
 
-def _resource_to_dict(r: Resource) -> dict[str, Any]:
+def _resource_to_dict(
+    r: Resource,
+    *,
+    viewer_id: str | None = None,
+    permissions: frozenset[str] | set[str] = frozenset(),
+) -> dict[str, Any]:
+    owner = viewer_id is not None and r.faculty_id == viewer_id
+    can_delete_any = _permitted(permissions, Permission.RESOURCE_DELETE_ANY)
+    can_toggle_any = _permitted(permissions, Permission.RESOURCE_TOGGLE_BOARD_ANY)
     return {
         "id": r.id,
         "institution_id": r.institution_id,
@@ -637,6 +852,14 @@ def _resource_to_dict(r: Resource) -> dict[str, Any]:
         "security_status": r.security_status,
         "is_active": r.is_active,
         "created_at": r.created_at.isoformat() if r.created_at else None,
+        "can_delete": can_delete_any or (
+            owner and _permitted(permissions, Permission.RESOURCE_DELETE_OWN)
+        ),
+        "can_toggle": can_toggle_any or (
+            owner and _permitted(permissions, Permission.RESOURCE_TOGGLE_BOARD)
+        ),
+        "board_visible": bool(r.board_visible),
+        "board_render_kind": board_render_kind_for(r.mime_type),
     }
 
 
@@ -651,6 +874,7 @@ async def admin_list_all_resources(
     is_active: bool | None = None,
     subject_code: str | None = None,
     faculty_id: str | None = None,
+    permissions: frozenset[str] | set[str] = frozenset(),
 ) -> list[dict[str, Any]]:
     factory = get_session_factory()
     async with factory() as session:
@@ -667,10 +891,12 @@ async def admin_list_all_resources(
         stmt = scope_select(select(Resource), Resource).where(*conditions).order_by(Resource.created_at.desc())
         result = await session.execute(stmt)
         resources = result.scalars().all()
-        return [_resource_to_dict(r) for r in resources]
+        return [_resource_to_dict(r, permissions=permissions) for r in resources]
 
 
-async def restore_resource(resource_id: str) -> dict[str, Any]:
+async def restore_resource(
+    resource_id: str, actor_id: str | None = None
+) -> dict[str, Any]:
     resource = await _get_resource_by_id(resource_id)
     if not resource:
         return {"success": False, "error": "RESOURCE_NOT_FOUND"}
@@ -679,29 +905,77 @@ async def restore_resource(resource_id: str) -> dict[str, Any]:
 
     factory = get_session_factory()
     async with factory() as session:
-        stmt = update(Resource).where(Resource.id == resource_id).values(is_active=True)
-        await session.execute(stmt)
+        await session.execute(
+            update(Resource).where(Resource.id == resource_id).values(is_active=True)
+        )
+        artifact = await session.scalar(
+            select(Artifact).where(
+                Artifact.institution_id == resource.institution_id,
+                Artifact.storage_path == resource.storage_path,
+            )
+        )
+        if artifact is not None:
+            artifact.is_active = True
+        await record_tenant_audit(
+            session,
+            institution_id=resource.institution_id,
+            actor_id=actor_id or resource.faculty_id,
+            action="RESOURCE_RESTORED",
+            target_id=resource_id,
+            detail={"file_name": resource.file_name},
+        )
         await session.commit()
 
     await invalidate_resource_cache()
     return {"success": True}
 
 
-async def hard_delete_resource(resource_id: str) -> dict[str, Any]:
+async def hard_delete_resource(
+    resource_id: str, actor_id: str | None = None
+) -> dict[str, Any]:
     resource = await _get_resource_by_id(resource_id)
     if not resource:
         return {"success": False, "error": "RESOURCE_NOT_FOUND"}
-
-    if resource.storage_path:
-        await delete_from_r2(resource.storage_path)
 
     factory = get_session_factory()
     async with factory() as session:
         from sqlalchemy import delete as sql_delete
 
-        stmt = sql_delete(Resource).where(Resource.id == resource_id)
-        await session.execute(stmt)
+        other_active = 0
+        if resource.storage_path:
+            other_active = int(
+                await session.scalar(
+                    select(func.count())
+                    .select_from(Resource)
+                    .where(
+                        Resource.storage_path == resource.storage_path,
+                        Resource.id != resource_id,
+                        Resource.is_active.is_(True),
+                    )
+                )
+                or 0
+            )
+        if resource.storage_path and other_active == 0:
+            await delete_from_r2(resource.storage_path)
+            await session.execute(
+                sql_delete(Artifact).where(
+                    Artifact.storage_path == resource.storage_path
+                )
+            )
+        await record_tenant_audit(
+            session,
+            institution_id=resource.institution_id,
+            actor_id=actor_id or resource.faculty_id,
+            action="RESOURCE_HARD_DELETED",
+            target_id=resource_id,
+            detail={
+                "file_name": resource.file_name,
+                "bytes_removed": other_active == 0,
+            },
+        )
+        await session.execute(sql_delete(Resource).where(Resource.id == resource_id))
         await session.commit()
 
     await invalidate_resource_cache()
+    await broadcast_resource_event(resource, "resource_deleted")
     return {"success": True}

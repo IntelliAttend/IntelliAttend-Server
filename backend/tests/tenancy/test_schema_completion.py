@@ -5,6 +5,9 @@ in phase 2 and RLS enforce in phase 3. Backfill completeness is verified by
 scripts/validate_tenant_scope.py against a migrated database.
 """
 
+from pathlib import Path
+
+from app.models.artifact import Artifact, ArtifactUsage
 from app.models.attendance_session import AttendanceRecord, AttendanceSummary
 from app.models.board_drift_log import BoardDriftLog
 from app.models.board_heartbeat import BoardHeartbeat
@@ -28,6 +31,8 @@ from app.models.syllabus import (
 from app.models.transport import BusBoarding, BusDevice, BusPosition, BusTapEvent, BusTrip
 
 SCOPED_MODELS = [
+    Artifact,
+    ArtifactUsage,
     Program,
     Section,
     Enrollment,
@@ -85,3 +90,11 @@ def test_scope_select_covers_new_tables():
         from app.core.tenancy.context import clear_tenant_context
 
         clear_tenant_context()
+
+
+def test_bootstrap_snapshot_contains_artifact_tables():
+    snapshot = (Path(__file__).resolve().parents[2] / "schema" / "bootstrap.sql").read_text()
+    assert "CREATE TABLE public.artifacts" in snapshot
+    assert "CREATE TABLE public.artifact_usage" in snapshot
+    assert "CREATE INDEX ix_resources_board_visible" in snapshot
+    assert "board_visible boolean DEFAULT false NOT NULL" in snapshot

@@ -21,6 +21,7 @@ from fastapi import (
 from app.core.authorization import AuthContext, authorize
 from app.core.config import settings
 from app.core.constants import SessionStatus
+from app.core.rbac.permissions import Permission
 from app.core.tenancy.repository import guard_fetch_or_none, scope_select
 from app.models.student_profile import StudentProfile
 from app.models.user import User
@@ -932,6 +933,7 @@ async def faculty_list_resources(
         faculty_id=ctx.user_id,
         scope=scope,
         subject_code=subject_code,
+        permissions=frozenset(ctx.permissions),
     )
 
 
@@ -944,7 +946,9 @@ async def faculty_list_college_resources(
 
     return await list_college_resources(
         institution_id=ctx.institution_id or "",
+        faculty_id=ctx.user_id,
         subject_code=subject_code,
+        permissions=frozenset(ctx.permissions),
     )
 
 
@@ -977,6 +981,7 @@ async def faculty_upload_resource(
         scope=scope,
         allowed_sections=sections,
         subject_code=subject_code,
+        permissions=frozenset(ctx.permissions),
     )
     if not result.get("success"):
         raise HTTPException(status_code=400, detail=result.get("error", "Upload failed"))
@@ -1012,9 +1017,33 @@ async def faculty_delete_resource(
     result = await deactivate_resource(
         resource_id=resource_id,
         faculty_id=ctx.user_id,
+        permissions=frozenset(ctx.permissions),
+        actor_id=ctx.user_id,
     )
     if not result.get("success"):
         raise HTTPException(status_code=404, detail=result.get("error"))
+    return result
+
+
+@router.patch("/resources/{resource_id}/board-visibility")
+async def faculty_set_board_visibility(
+    resource_id: str,
+    body: dict,
+    ctx: AuthContext = Depends(authorize()),
+):
+    enabled = body.get("enabled")
+    if not isinstance(enabled, bool):
+        raise HTTPException(status_code=400, detail="enabled must be a boolean")
+    from app.services.resource_service import set_board_visibility
+
+    result = await set_board_visibility(
+        resource_id=resource_id,
+        actor_id=ctx.user_id,
+        permissions=frozenset(ctx.permissions),
+        enabled=enabled,
+    )
+    if not result.get("success"):
+        raise HTTPException(status_code=403, detail=result.get("error"))
     return result
 
 

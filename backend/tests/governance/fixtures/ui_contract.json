@@ -3,18 +3,49 @@
   "owner": "IntelliAttend-Server",
   "purpose": "UI gate contract: every catalog module with a visible surface and every capability alias must have an owning AdminPanel route. AdminPanel must mirror this file in src/hooks/useMeContext.ts when that file exists (tracked under INT-73).",
   "module_paths": {
-    "attendance_core": ["/attendance", "/timetable", "/students", "/faculty", "/sessions"],
-    "admissions": ["/admissions"],
-    "admin_console": ["/admin", "/settings", "/users", "/reports"],
-    "examinations": ["/examinations"],
-    "smartboard": ["/smartboard"],
-    "media_push": ["/media-push"],
-    "notifications": ["/notifications"],
-    "student_app": ["/student-app"],
-    "syllabus": ["/syllabus"],
-    "leaves": ["/leaves"],
-    "resources": ["/resources"],
-    "fees": ["/fees"]
+    "attendance_core": [
+      "/attendance",
+      "/timetable",
+      "/students",
+      "/faculty",
+      "/sessions"
+    ],
+    "admissions": [
+      "/admissions"
+    ],
+    "admin_console": [
+      "/admin",
+      "/settings",
+      "/users",
+      "/reports"
+    ],
+    "examinations": [
+      "/examinations"
+    ],
+    "smartboard": [
+      "/smartboard"
+    ],
+    "media_push": [
+      "/media-push"
+    ],
+    "notifications": [
+      "/notifications"
+    ],
+    "student_app": [
+      "/student-app"
+    ],
+    "syllabus": [
+      "/syllabus"
+    ],
+    "leaves": [
+      "/leaves"
+    ],
+    "resources": [
+      "/resources"
+    ],
+    "fees": [
+      "/fees"
+    ]
   },
   "path_capabilities": {
     "/attendance": "attendance.view",
@@ -37,6 +68,16 @@
     "/notifications": "notify.send",
     "/leaves": "leave.approve",
     "/settings": "settings.edit",
-    "/users": "user.manage"
+    "/users": "user.manage",
+    "/faculty/resources": "resource.view",
+    "/faculty/resources/upload": "resource.upload",
+    "/faculty/resources/toggle": "resource.toggle_board",
+    "/faculty/resources/delete": "resource.delete_own",
+    "/resources/admin": "resource.delete_any",
+    "/resources/admin/restore": "resource.restore",
+    "/resources/admin/hard-delete": "resource.hard_delete",
+    "/resources/admin/manage": "resource.manage_any",
+    "/resources/visibility": "resource.toggle_board_any",
+    "/smartboard/resources": "resource.board_view"
   }
 }

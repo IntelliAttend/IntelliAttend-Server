@@ -3,9 +3,11 @@ import logging
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile, status
 
 from app.core.authorization import AuthContext, authorize
-from app.core.constants import UserRole
+from app.core.rbac.permissions import Permission
 from app.core.tenancy.repository import scope_select
 from app.modules.resources.schemas import (
+    BoardVisibilityRequest,
+    BoardVisibleItem,
     PresignedUrlResponse,
     PushResponse,
     PushToSectionRequest,
@@ -66,10 +68,10 @@ async def upload_resource(
     scope: str = Form("faculty_private"),
     allowed_sections: str | None = Form(None),
     subject_code: str | None = Form(None),
-    ctx: AuthContext = Depends(authorize()),
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.RESOURCE_UPLOAD])),
 ):
     faculty_id = ctx.uid
-    is_admin = ctx.role in (UserRole.ADMIN, UserRole.SUPER_ADMIN)
+    is_admin = Permission.RESOURCE_MANAGE_ANY.value in ctx.permissions
     institution_id = (
         await _resolve_institution_for_admin(faculty_id)
         if is_admin
@@ -106,7 +108,7 @@ async def upload_resource(
         scope=scope,
         allowed_sections=sections,
         subject_code=subject_code,
-        is_admin=is_admin,
+        permissions=frozenset(ctx.permissions),
     )
 
     if not result.get("success"):
@@ -121,29 +123,34 @@ async def upload_resource(
 
 @router.get("/my-resources", response_model=list[ResourceItem])
 async def list_my_resources(
-    ctx: AuthContext = Depends(authorize()),
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.RESOURCE_VIEW])),
 ):
-    is_admin = ctx.role in (UserRole.ADMIN, UserRole.SUPER_ADMIN)
+    is_admin = Permission.RESOURCE_MANAGE_ANY.value in ctx.permissions
     if is_admin:
         institution_id = await _resolve_institution_for_admin(ctx.uid)
         return await ResourceService.admin_list_all(
             institution_id=institution_id,
+            permissions=frozenset(ctx.permissions),
         )
-    return await ResourceService.list_my_resources(ctx.uid)
+    return await ResourceService.list_my_resources(
+        ctx.uid, permissions=frozenset(ctx.permissions)
+    )
 
 
 @router.get("/college-resources", response_model=list[ResourceItem])
 async def list_college_resources(
-    ctx: AuthContext = Depends(authorize()),
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.RESOURCE_VIEW])),
 ):
     institution_id = await _resolve_institution(ctx.uid)
-    return await ResourceService.list_college_resources(institution_id)
+    return await ResourceService.list_college_resources(
+        institution_id, ctx.uid, permissions=frozenset(ctx.permissions)
+    )
 
 
 @router.get("/{resource_id}/presigned-url", response_model=PresignedUrlResponse)
 async def get_presigned_url(
     resource_id: str,
-    ctx: AuthContext = Depends(authorize()),
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.RESOURCE_VIEW])),
 ):
     result = await ResourceService.get_presigned_url(resource_id, ctx.uid)
     if not result.get("success"):
@@ -164,10 +171,31 @@ async def delete_resource(
     resource_id: str,
     ctx: AuthContext = Depends(authorize()),
 ):
-    is_admin = ctx.role in (UserRole.ADMIN, UserRole.SUPER_ADMIN)
-    result = await ResourceService.delete(resource_id, ctx.uid, is_admin=is_admin)
+    result = await ResourceService.delete(
+        resource_id,
+        ctx.uid,
+        permissions=frozenset(ctx.permissions),
+        actor_id=ctx.uid,
+    )
     if not result.get("success"):
         raise HTTPException(status_code=404, detail=result.get("error"))
+    return ResourceActionResponse(success=True)
+
+
+@router.patch("/{resource_id}/board-visibility", response_model=ResourceActionResponse)
+async def set_board_visibility(
+    resource_id: str,
+    body: BoardVisibilityRequest,
+    ctx: AuthContext = Depends(authorize()),
+):
+    result = await ResourceService.set_board_visibility(
+        resource_id=resource_id,
+        actor_id=ctx.uid,
+        permissions=frozenset(ctx.permissions),
+        enabled=body.enabled,
+    )
+    if not result.get("success"):
+        raise HTTPException(status_code=403, detail=result.get("error"))
     return ResourceActionResponse(success=True)
 
 
@@ -252,7 +280,7 @@ async def admin_list_all_resources(
     is_active: bool | None = Query(None),
     subject_code: str | None = Query(None),
     faculty_id: str | None = Query(None),
-    ctx: AuthContext = Depends(authorize()),
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.RESOURCE_VIEW])),
 ):
     institution_id = await _resolve_institution_for_admin(ctx.uid)
     return await ResourceService.admin_list_all(
@@ -261,15 +289,18 @@ async def admin_list_all_resources(
         is_active=is_active,
         subject_code=subject_code,
         faculty_id=faculty_id,
+        permissions=frozenset(ctx.permissions),
     )
 
 
 @router.post("/{resource_id}/restore", response_model=ResourceActionResponse)
 async def admin_restore_resource(
     resource_id: str,
-    ctx: AuthContext = Depends(authorize()),
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.RESOURCE_RESTORE])),
 ):
-    result = await ResourceService.admin_restore(resource_id=resource_id)
+    result = await ResourceService.admin_restore(
+        resource_id=resource_id, actor_id=ctx.uid
+    )
     if not result.get("success"):
         raise HTTPException(status_code=404, detail=result.get("error"))
     return ResourceActionResponse(success=True)
@@ -278,9 +309,11 @@ async def admin_restore_resource(
 @router.delete("/{resource_id}/hard-delete", response_model=ResourceActionResponse)
 async def admin_hard_delete_resource(
     resource_id: str,
-    ctx: AuthContext = Depends(authorize()),
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.RESOURCE_HARD_DELETE])),
 ):
-    result = await ResourceService.admin_hard_delete(resource_id=resource_id)
+    result = await ResourceService.admin_hard_delete(
+        resource_id=resource_id, actor_id=ctx.uid
+    )
     if not result.get("success"):
         raise HTTPException(status_code=404, detail=result.get("error"))
     return ResourceActionResponse(success=True)

@@ -17,7 +17,7 @@ class ResourceService:
         scope: str = "faculty_private",
         allowed_sections: list[str] | None = None,
         subject_code: str | None = None,
-        is_admin: bool = False,
+        permissions: frozenset[str] | set[str] = frozenset(),
     ) -> dict[str, Any]:
         return await resource_service.upload_resource(
             institution_id=institution_id,
@@ -28,7 +28,7 @@ class ResourceService:
             scope=scope,
             allowed_sections=allowed_sections,
             subject_code=subject_code,
-            is_admin=is_admin,
+            permissions=frozenset(permissions),
         )
 
     @staticmethod
@@ -39,24 +39,65 @@ class ResourceService:
         )
 
     @staticmethod
-    async def list_my_resources(faculty_id: str) -> list[dict[str, Any]]:
+    async def list_my_resources(
+        faculty_id: str, permissions: frozenset[str] | set[str] = frozenset()
+    ) -> list[dict[str, Any]]:
         return await resource_service.list_faculty_resources(
             faculty_id=faculty_id,
             scope="faculty_private",
+            permissions=frozenset(permissions),
         )
 
     @staticmethod
-    async def list_college_resources(institution_id: str) -> list[dict[str, Any]]:
+    async def list_college_resources(
+        institution_id: str,
+        faculty_id: str | None = None,
+        permissions: frozenset[str] | set[str] = frozenset(),
+    ) -> list[dict[str, Any]]:
         return await resource_service.list_college_resources(
             institution_id=institution_id,
+            faculty_id=faculty_id,
+            permissions=frozenset(permissions),
         )
 
     @staticmethod
-    async def delete(resource_id: str, faculty_id: str, is_admin: bool = False) -> dict[str, Any]:
+    async def delete(
+        resource_id: str,
+        faculty_id: str,
+        permissions: frozenset[str] | set[str] = frozenset(),
+        actor_id: str | None = None,
+    ) -> dict[str, Any]:
         return await resource_service.deactivate_resource(
             resource_id=resource_id,
             faculty_id=faculty_id,
-            is_admin=is_admin,
+            permissions=frozenset(permissions),
+            actor_id=actor_id or faculty_id,
+        )
+
+    @staticmethod
+    async def set_board_visibility(
+        resource_id: str,
+        actor_id: str,
+        permissions: frozenset[str] | set[str],
+        enabled: bool,
+    ) -> dict[str, Any]:
+        return await resource_service.set_board_visibility(
+            resource_id=resource_id,
+            actor_id=actor_id,
+            permissions=frozenset(permissions),
+            enabled=enabled,
+        )
+
+    @staticmethod
+    async def board_visible_resources(
+        institution_id: str,
+        faculty_id: str,
+        permissions: frozenset[str] | set[str],
+    ) -> list[dict[str, Any]]:
+        return await resource_service.list_board_visible_resources(
+            institution_id=institution_id,
+            faculty_id=faculty_id,
+            permissions=frozenset(permissions),
         )
 
     @staticmethod
@@ -100,6 +141,7 @@ class ResourceService:
         is_active: bool | None = None,
         subject_code: str | None = None,
         faculty_id: str | None = None,
+        permissions: frozenset[str] | set[str] = frozenset(),
     ) -> list[dict[str, Any]]:
         return await resource_service.admin_list_all_resources(
             institution_id=institution_id,
@@ -107,12 +149,21 @@ class ResourceService:
             is_active=is_active,
             subject_code=subject_code,
             faculty_id=faculty_id,
+            permissions=frozenset(permissions),
         )
 
     @staticmethod
-    async def admin_restore(resource_id: str) -> dict[str, Any]:
-        return await resource_service.restore_resource(resource_id=resource_id)
+    async def admin_restore(
+        resource_id: str, actor_id: str | None = None
+    ) -> dict[str, Any]:
+        return await resource_service.restore_resource(
+            resource_id=resource_id, actor_id=actor_id
+        )
 
     @staticmethod
-    async def admin_hard_delete(resource_id: str) -> dict[str, Any]:
-        return await resource_service.hard_delete_resource(resource_id=resource_id)
+    async def admin_hard_delete(
+        resource_id: str, actor_id: str | None = None
+    ) -> dict[str, Any]:
+        return await resource_service.hard_delete_resource(
+            resource_id=resource_id, actor_id=actor_id
+        )

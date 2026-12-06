@@ -3595,10 +3595,59 @@ CREATE TABLE public.resources (
     created_at timestamp without time zone NOT NULL,
     updated_at timestamp without time zone NOT NULL,
     subject_code character varying(50),
-    section_id character varying(50)
+    section_id character varying(50),
+    board_visible boolean DEFAULT false NOT NULL,
+    board_visible_updated_at timestamp with time zone
 );
 
 ALTER TABLE ONLY public.resources FORCE ROW LEVEL SECURITY;
+
+--
+-- Name: artifacts; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.artifacts (
+    id character varying(36) NOT NULL,
+    institution_id character varying(20) NOT NULL,
+    owner_id character varying(128) NOT NULL,
+    entity_type character varying(48) NOT NULL,
+    entity_id character varying(36),
+    kind character varying(48) NOT NULL,
+    scope character varying(48) NOT NULL,
+    storage_path character varying(1024) NOT NULL,
+    sha256 character varying(64) NOT NULL,
+    mime character varying(128) NOT NULL,
+    size_bytes bigint NOT NULL,
+    security_status character varying(32) NOT NULL,
+    is_active boolean DEFAULT true NOT NULL,
+    expires_at timestamp with time zone,
+    created_at timestamp with time zone NOT NULL
+);
+
+ALTER TABLE public.artifacts ENABLE ROW LEVEL SECURITY;
+ALTER TABLE ONLY public.artifacts FORCE ROW LEVEL SECURITY;
+
+--
+-- Name: artifact_usage; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.artifact_usage (
+    institution_id character varying(20) NOT NULL,
+    user_id character varying(128) NOT NULL,
+    kind character varying(48) NOT NULL,
+    bytes bigint NOT NULL,
+    count integer NOT NULL
+);
+
+ALTER TABLE public.artifact_usage ENABLE ROW LEVEL SECURITY;
+ALTER TABLE ONLY public.artifact_usage FORCE ROW LEVEL SECURITY;
+
+CREATE INDEX ix_artifacts_entity ON public.artifacts USING btree (institution_id, entity_type, entity_id);
+CREATE INDEX ix_artifacts_kind ON public.artifacts USING btree (institution_id, kind);
+CREATE INDEX ix_artifacts_sha256 ON public.artifacts USING btree (sha256);
+
+CREATE POLICY tenant_isolation ON public.artifacts USING (((current_setting('app.current_platform'::text, true) = 'true'::text) OR ((institution_id)::text = current_setting('app.current_institution_id'::text, true))));
+CREATE POLICY tenant_isolation ON public.artifact_usage USING (((current_setting('app.current_platform'::text, true) = 'true'::text) OR ((institution_id)::text = current_setting('app.current_institution_id'::text, true))));
 
 
 --
@@ -9402,6 +9451,7 @@ CREATE INDEX ix_report_templates_report_code ON public.report_templates USING bt
 --
 
 CREATE INDEX ix_resources_institution_id ON public.resources USING btree (institution_id);
+CREATE INDEX ix_resources_board_visible ON public.resources USING btree (institution_id, faculty_id, board_visible);
 
 
 --

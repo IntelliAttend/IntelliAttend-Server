@@ -75,6 +75,18 @@ class Permission(str, Enum):
     SMARTBOARD_MANAGE = "smartboard:manage"
     SMARTBOARD_DISPATCH = "smartboard:dispatch"
 
+    # ── Teaching resources ─────────────────────────────────────────
+    RESOURCE_UPLOAD = "resource:upload"
+    RESOURCE_VIEW = "resource:view"
+    RESOURCE_TOGGLE_BOARD = "resource:toggle_board"
+    RESOURCE_TOGGLE_BOARD_ANY = "resource:toggle_board_any"
+    RESOURCE_DELETE_OWN = "resource:delete_own"
+    RESOURCE_DELETE_ANY = "resource:delete_any"
+    RESOURCE_HARD_DELETE = "resource:hard_delete"
+    RESOURCE_RESTORE = "resource:restore"
+    RESOURCE_MANAGE_ANY = "resource:manage_any"
+    RESOURCE_BOARD_VIEW = "resource:board_view"
+
     # ── Leave Management ───────────────────────────────────────────
     LEAVE_APPROVE = "leave:approve"
     LEAVE_VIEW = "leave:view"
@@ -235,6 +247,16 @@ PERMISSION_MODULE: dict[Permission, str] = {
     Permission.SMARTBOARD_VIEW: "smartboard",
     Permission.SMARTBOARD_MANAGE: "smartboard",
     Permission.SMARTBOARD_DISPATCH: "smartboard",
+    Permission.RESOURCE_UPLOAD: "attendance_core",
+    Permission.RESOURCE_VIEW: "attendance_core",
+    Permission.RESOURCE_TOGGLE_BOARD: "attendance_core",
+    Permission.RESOURCE_TOGGLE_BOARD_ANY: "attendance_core",
+    Permission.RESOURCE_DELETE_OWN: "attendance_core",
+    Permission.RESOURCE_DELETE_ANY: "attendance_core",
+    Permission.RESOURCE_HARD_DELETE: "attendance_core",
+    Permission.RESOURCE_RESTORE: "attendance_core",
+    Permission.RESOURCE_MANAGE_ANY: "attendance_core",
+    Permission.RESOURCE_BOARD_VIEW: "smartboard",
     # ── the perimeter ──
     Permission.PERIMETER_SCAN: "campus_perimeter",
     Permission.PERIMETER_SYNC: "campus_perimeter",
