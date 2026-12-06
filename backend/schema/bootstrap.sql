@@ -15753,6 +15753,155 @@ BEGIN
 END
 $fk$;
 
+
+-- Five-Gate Onboarding: append-only gate records and one-time handover records
+-- (revision c4d8e9f1a2b3). Scoped to the two new tables and their guardrails.
+
+-- Name: prevent_onboarding_mutation(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.prevent_onboarding_mutation() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    RAISE EXCEPTION 'ONBOARDING_ROW_IMMUTABLE'
+        USING ERRCODE = 'integrity_constraint_violation';
+END;
+$$;
+
+CREATE TABLE IF NOT EXISTS public.tenant_onboarding_records (
+    id character varying(40) NOT NULL,
+    institution_id character varying(20) NOT NULL,
+    version integer DEFAULT 1 NOT NULL,
+    supersedes_id character varying(40),
+    payload_json jsonb NOT NULL,
+    payload_sha256 character varying(64) NOT NULL,
+    attestation_json jsonb NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT ck_tenant_onboarding_record_version CHECK (version >= 1),
+    CONSTRAINT ck_tenant_onboarding_record_sha256 CHECK (length(payload_sha256) = 64),
+    CONSTRAINT uq_tenant_onboarding_record_institution_version UNIQUE (institution_id, version),
+    CONSTRAINT pk_tenant_onboarding_records PRIMARY KEY (id),
+    CONSTRAINT fk_tenant_onboarding_record_institution FOREIGN KEY (institution_id)
+        REFERENCES public.institutions (id) ON DELETE RESTRICT,
+    CONSTRAINT fk_tenant_onboarding_record_supersedes FOREIGN KEY (supersedes_id)
+        REFERENCES public.tenant_onboarding_records (id) ON DELETE RESTRICT
+);
+
+CREATE INDEX IF NOT EXISTS ix_tenant_onboarding_record_institution
+    ON public.tenant_onboarding_records USING btree (institution_id);
+CREATE INDEX IF NOT EXISTS ix_tenant_onboarding_record_supersedes
+    ON public.tenant_onboarding_records USING btree (supersedes_id);
+
+ALTER TABLE public.tenant_onboarding_records ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.tenant_onboarding_records FORCE ROW LEVEL SECURITY;
+
+CREATE TABLE IF NOT EXISTS public.tenant_handovers (
+    id character varying(40) NOT NULL,
+    institution_id character varying(20) NOT NULL,
+    operator_user_id character varying(128) NOT NULL,
+    firebase_uid character varying(128) NOT NULL,
+    operator_email character varying(255) NOT NULL,
+    onboarding_record_id character varying(40) NOT NULL,
+    payload_sha256_ref character varying(64) NOT NULL,
+    handed_over_by character varying(128) NOT NULL,
+    delivered_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT ck_tenant_handover_sha256 CHECK (length(payload_sha256_ref) = 64),
+    CONSTRAINT uq_tenant_handover_institution UNIQUE (institution_id),
+    CONSTRAINT pk_tenant_handovers PRIMARY KEY (id),
+    CONSTRAINT fk_tenant_handover_institution FOREIGN KEY (institution_id)
+        REFERENCES public.institutions (id) ON DELETE RESTRICT,
+    CONSTRAINT fk_tenant_handover_onboarding_record FOREIGN KEY (onboarding_record_id)
+        REFERENCES public.tenant_onboarding_records (id) ON DELETE RESTRICT
+);
+
+CREATE INDEX IF NOT EXISTS ix_tenant_handover_onboarding_record
+    ON public.tenant_handovers USING btree (onboarding_record_id);
+
+ALTER TABLE public.tenant_handovers ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.tenant_handovers FORCE ROW LEVEL SECURITY;
+
+DO $policy$
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_policy
+        WHERE polrelid = 'public.tenant_onboarding_records'::regclass
+          AND polname = 'tenant_isolation'
+    ) THEN
+        CREATE POLICY tenant_isolation ON public.tenant_onboarding_records
+            FOR SELECT USING (
+                (current_setting('app.current_platform', true) = 'true')
+                OR (institution_id::text = current_setting('app.current_institution_id', true))
+            );
+    END IF;
+
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_policy
+        WHERE polrelid = 'public.tenant_onboarding_records'::regclass
+          AND polname = 'platform_admin_insert'
+    ) THEN
+        CREATE POLICY platform_admin_insert ON public.tenant_onboarding_records
+            FOR INSERT WITH CHECK (current_setting('app.current_platform', true) = 'true');
+    END IF;
+
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_policy
+        WHERE polrelid = 'public.tenant_handovers'::regclass
+          AND polname = 'tenant_isolation'
+    ) THEN
+        CREATE POLICY tenant_isolation ON public.tenant_handovers
+            FOR SELECT USING (
+                (current_setting('app.current_platform', true) = 'true')
+                OR (institution_id::text = current_setting('app.current_institution_id', true))
+            );
+    END IF;
+
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_policy
+        WHERE polrelid = 'public.tenant_handovers'::regclass
+          AND polname = 'platform_admin_insert'
+    ) THEN
+        CREATE POLICY platform_admin_insert ON public.tenant_handovers
+            FOR INSERT WITH CHECK (current_setting('app.current_platform', true) = 'true');
+    END IF;
+END
+$policy$;
+
+DO $trg$
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_trigger
+        WHERE tgrelid = 'public.tenant_onboarding_records'::regclass
+          AND tgname = 'trg_tenant_onboarding_record_immutable'
+    ) THEN
+        CREATE TRIGGER trg_tenant_onboarding_record_immutable
+            BEFORE UPDATE OR DELETE ON public.tenant_onboarding_records
+            FOR EACH ROW EXECUTE FUNCTION public.prevent_onboarding_mutation();
+    END IF;
+
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_trigger
+        WHERE tgrelid = 'public.tenant_handovers'::regclass
+          AND tgname = 'trg_tenant_handover_immutable'
+    ) THEN
+        CREATE TRIGGER trg_tenant_handover_immutable
+            BEFORE UPDATE OR DELETE ON public.tenant_handovers
+            FOR EACH ROW EXECUTE FUNCTION public.prevent_onboarding_mutation();
+    END IF;
+END
+$trg$;
+
+DO $grant$
+BEGIN
+    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'intelliattend_app') THEN
+        GRANT SELECT, INSERT ON TABLE public.tenant_onboarding_records TO intelliattend_app;
+        GRANT SELECT, INSERT ON TABLE public.tenant_handovers TO intelliattend_app;
+        REVOKE UPDATE, DELETE ON TABLE public.tenant_onboarding_records FROM intelliattend_app;
+        REVOKE UPDATE, DELETE ON TABLE public.tenant_handovers FROM intelliattend_app;
+    END IF;
+END
+$grant$;
+
 --
 -- PostgreSQL database dump complete
 --
