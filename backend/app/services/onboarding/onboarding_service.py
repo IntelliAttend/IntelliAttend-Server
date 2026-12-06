@@ -21,7 +21,6 @@ from app.core.tenancy.repository import scope_select
 from app.core.time import utc_now
 from app.models.institution import Institution
 from app.models.tenant_onboarding_record import TenantOnboardingRecord
-from app.modules.platform.service import record_audit
 from app.services.onboarding.canonical_hash import (
     canonical_onboarding_payload,
     compute_onboarding_payload_sha256,
@@ -158,6 +157,8 @@ async def publish_onboarding(
     actor_email: str | None,
 ) -> OnboardingPublishResult:
     """Validate, append the locked snapshot, project settings/counters, validate status."""
+    from app.modules.platform.service import record_audit
+
     verdict = validate_all_gates(
         gates, archetype=archetype, state=state, today=today,
         mode=mode, prior_locked_sha256=prior_locked_sha256,
@@ -245,6 +246,7 @@ async def handover_onboarding(
 
     from app.core.config import settings
     from app.core.tenancy.host import tenant_hostname
+    from app.modules.platform.service import record_audit
     from app.models.institution_module import InstitutionModule
     from app.models.institution_role import UserRole
     from app.models.tenant_handover import TenantHandover

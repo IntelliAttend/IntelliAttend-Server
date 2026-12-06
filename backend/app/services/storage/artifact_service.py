@@ -123,17 +123,22 @@ class ArtifactService:
         kind: str,
         entity_type: str,
         owner_id: str,
+        institution_id: str | None = None,
         actor_id: str | None = None,
         entity_id: str | None = None,
     ) -> Artifact:
         try:
-            policy, ext = validate_upload(kind, file_name, mime_type, len(data))
+            policy, ext = validate_upload(kind, file_name, mime_type, len(data), data)
             validate_entity_type(entity_type)
         except ArtifactPolicyError as exc:
             raise ArtifactServiceError(exc.code, exc.message) from exc
 
-        _require_module(policy.module)
-        institution_id = _tenant_id()
+        explicit_tenant = institution_id is not None
+        if institution_id is None:
+            _require_module(policy.module)
+            institution_id = _tenant_id()
+        elif any(c in institution_id for c in ("/", "\\", "..", " ")):
+            raise ArtifactServiceError("INVALID_TENANT", "Invalid institution id")
 
         from app.services.storage.clamav_client import scan_bytes
 
@@ -201,7 +206,8 @@ class ArtifactService:
                 datetime.now(UTC) + timedelta(days=policy.ttl_days) if policy.ttl_days else None
             ),
         )
-        stamp_instance(artifact)
+        if not explicit_tenant:
+            stamp_instance(artifact)
 
         try:
             await get_object_store().put(artifact.storage_path, data, artifact.mime)

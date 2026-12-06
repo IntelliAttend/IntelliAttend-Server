@@ -50,6 +50,7 @@ from app.core.observability.metrics import (
 from app.core.observability.tracing import shutdown_observability
 from app.core.redis import close_redis, init_redis
 from app.core.tenancy.errors import TenancyError
+from app.services.onboarding.gate_validator import RawSecretRejectedError
 from app.services.registration_pipeline_service import RegistrationPipelineError
 
 # Configure structured logging
@@ -252,6 +253,20 @@ async def registration_pipeline_error_handler(request: Request, exc: Registratio
             "success": False,
             "error_code": exc.code,
             "message": exc.message,
+            "trace_id": request_trace_id.get(),
+        },
+    )
+
+
+@app.exception_handler(RawSecretRejectedError)
+async def raw_secret_rejected_handler(request: Request, exc: RawSecretRejectedError):
+    """Raw credentials are refused without echoing the supplied value."""
+    return JSONResponse(
+        status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+        content={
+            "success": False,
+            "error_code": RawSecretRejectedError.code,
+            "message": str(exc),
             "trace_id": request_trace_id.get(),
         },
     )
