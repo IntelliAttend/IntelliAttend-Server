@@ -932,6 +932,7 @@ class AdmissionService:
             actor_id=actor_id,
             actor_capabilities=actor_capabilities,
             comment=comment,
+            fee_structure_id=fee_structure_id,
             session=session,
         )
 

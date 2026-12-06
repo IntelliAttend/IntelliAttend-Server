@@ -256,6 +256,7 @@ class WorkflowEngine:
         context_patch: dict[str, Any] | None = None,
         session: AsyncSession | None = None,
         allow_admission_enrol: bool = False,
+        fee_structure_id: str | None = None,
     ) -> dict[str, Any]:
         """Apply an action to an instance.
 
@@ -272,6 +273,7 @@ class WorkflowEngine:
                 comment=comment,
                 context_patch=context_patch,
                 allow_admission_enrol=allow_admission_enrol,
+                fee_structure_id=fee_structure_id,
             )
 
         factory = get_session_factory()
@@ -285,6 +287,7 @@ class WorkflowEngine:
                 comment=comment,
                 context_patch=context_patch,
                 allow_admission_enrol=allow_admission_enrol,
+                fee_structure_id=fee_structure_id,
             )
             await own.commit()
             return result
@@ -300,6 +303,7 @@ class WorkflowEngine:
         comment: str | None,
         context_patch: dict[str, Any] | None,
         allow_admission_enrol: bool = False,
+        fee_structure_id: str | None = None,
     ) -> dict[str, Any]:
         instance = await WorkflowEngine.get_instance(session, instance_id)
         if instance is None:
@@ -374,6 +378,17 @@ class WorkflowEngine:
 
         await session.flush()
 
+        # The inline admission endpoint refuses agree_fee without a fee
+        # structure. The generic inbox must apply the same rule, otherwise it
+        # can move an admission to fee_selected with no agreement to enrol.
+        if (
+            instance.workflow_code == "admission.approval"
+            and instance.entity_type == "admission"
+            and action == "agree_fee"
+            and not fee_structure_id
+        ):
+            raise WorkflowError("agree_fee requires fee_structure_id")
+
         # Keep the admission state mirror consistent when an approval is
         # applied through the generic workflow API. Enrol is excluded: it
         # creates User/StudentProfile/Enrollment and must go through
@@ -395,6 +410,15 @@ class WorkflowEngine:
             ).scalar_one_or_none()
             if admission is not None:
                 admission.state = transition.to_state
+                # Parity with AdmissionService._act_in: an approval in the
+                # generic inbox must carry the same actor metadata, and fee
+                # selection must remember which structure was agreed.
+                if action == "approve" and transition.to_state == "approved":
+                    admission.approved_by = actor_id
+                    admission.approved_at = stamp
+                if action == "agree_fee" and fee_structure_id:
+                    admission.fee_structure_id = fee_structure_id
+                    admission.fee_selected_at = stamp
                 await session.flush()
 
         # Keep fee refund mirror consistent when paid through generic workflow API.
