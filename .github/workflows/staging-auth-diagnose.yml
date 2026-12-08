@@ -21,7 +21,7 @@ env:
 jobs:
   diagnose:
     name: Diagnose platform admin identity
-    runs-on: [self-hosted, Linux, staging-runner]
+    runs-on: ubuntu-latest
     environment: test
     steps:
       - name: Mint token and inspect claims

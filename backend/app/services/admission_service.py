@@ -1018,6 +1018,16 @@ class AdmissionService:
             raise AdmissionStateError(
                 f"Only an approved admission can be enrolled (state={admission.state!r})"
             )
+        # The workflow is the authority. Check the transition and capability
+        # BEFORE any user/profile/enrolment side effect so a denial cannot
+        # leave a half-enrolled student behind.
+        transition = await WorkflowEngine.act(
+            instance_id=admission.workflow_instance_id,
+            action="enrol",
+            actor_id=actor_id,
+            actor_capabilities=actor_capabilities,
+            session=session,
+        )
         # B2/A5: the year is not caller-controlled truth. It must be a real
         # academic term belonging to this institution.
         from app.core.academic import AcademicYearError, validate_academic_year
@@ -1120,19 +1130,8 @@ class AdmissionService:
         admission.student_id = user_id
         admission.enrolled_at = datetime.now(UTC)
 
-        # Move the workflow to its terminal "student" state. The workflow is
-        # the authority; the mirror (admission.state) follows.
-        try:
-            result = await WorkflowEngine.act(
-                instance_id=admission.workflow_instance_id,
-                action="enrol",
-                actor_id=actor_id,
-                actor_capabilities=actor_capabilities,
-                session=session,
-            )
-            admission.state = result["state"]
-        except Exception as exc:
-            logger.warning("workflow enrol transition failed: %s", exc)
+        # Mirror the authoritative workflow state.
+        admission.state = transition["state"]
 
         # Seat the student when a section is known.
         if admission.section_id:
