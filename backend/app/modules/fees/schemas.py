@@ -11,6 +11,11 @@ class FeeFirmCreate(BaseModel):
     description: str | None = None
 
 
+class FeeFirmUpdate(BaseModel):
+    name: str | None = Field(None, min_length=1, max_length=120)
+    description: str | None = None
+
+
 class FeeHeadCreate(BaseModel):
     firm_code: str = Field(..., min_length=1, max_length=40)
     code: str = Field(..., min_length=1, max_length=40)

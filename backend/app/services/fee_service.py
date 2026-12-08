@@ -183,10 +183,100 @@ class FeeService:
         return {"id": head.id, "code": head.code, "name": head.name, "firm": firm_code}
 
     @staticmethod
+    async def update_firm(
+        *, code: str, name: str | None, description: str | None,
+        session: AsyncSession | None = None,
+    ) -> dict[str, Any]:
+        async def _run(s: AsyncSession) -> dict[str, Any]:
+            firm = (
+                await s.execute(scope_select(select(FeeFirm).where(FeeFirm.code == code), FeeFirm))
+            ).scalar_one_or_none()
+            if firm is None:
+                raise FeeNotFoundError(f"No fee firm {code!r}")
+            if name is not None and name.strip():
+                firm.name = name.strip()
+            if description is not None:
+                firm.description = description
+            await s.flush()
+            return {"id": firm.id, "code": firm.code, "name": firm.name, "is_active": firm.is_active}
+
+        if session is not None:
+            return await _run(session)
+        factory = get_session_factory()
+        async with factory() as own:
+            out = await _run(own)
+            await own.commit()
+            return out
+
+    @staticmethod
+    async def deactivate_head(*, code: str, session: AsyncSession | None = None) -> dict[str, Any]:
+        from app.models.fee import FeeStructureLine
+
+        async def _run(s: AsyncSession) -> dict[str, Any]:
+            head = (
+                await s.execute(scope_select(select(FeeHead).where(FeeHead.code == code), FeeHead))
+            ).scalar_one_or_none()
+            if head is None:
+                raise FeeNotFoundError(f"No fee head {code!r}")
+            # Soft-deactivate only. An active structure line still references
+            # the head, so it must not silently vanish from agreed amounts.
+            in_use = (
+                await s.execute(
+                    scope_select(
+                        select(FeeStructureLine.id).where(FeeStructureLine.head_id == head.id),
+                        FeeStructureLine,
+                    ).limit(1)
+                )
+            ).scalar_one_or_none()
+            if in_use is not None:
+                raise FeeStateError("Fee head is referenced by a fee structure; revise the structure first")
+            head.is_active = False
+            await s.flush()
+            return {"id": head.id, "code": head.code, "is_active": head.is_active}
+
+        if session is not None:
+            return await _run(session)
+        factory = get_session_factory()
+        async with factory() as own:
+            out = await _run(own)
+            await own.commit()
+            return out
+
+    @staticmethod
+    async def deactivate_firm(*, code: str, session: AsyncSession | None = None) -> dict[str, Any]:
+        async def _run(s: AsyncSession) -> dict[str, Any]:
+            firm = (
+                await s.execute(scope_select(select(FeeFirm).where(FeeFirm.code == code), FeeFirm))
+            ).scalar_one_or_none()
+            if firm is None:
+                raise FeeNotFoundError(f"No fee firm {code!r}")
+            active_heads = (
+                await s.execute(
+                    scope_select(
+                        select(FeeHead.id).where(FeeHead.firm_id == firm.id, FeeHead.is_active.is_(True)),
+                        FeeHead,
+                    ).limit(1)
+                )
+            ).scalar_one_or_none()
+            if active_heads is not None:
+                raise FeeStateError("Fee firm still has active heads; deactivate them first")
+            firm.is_active = False
+            await s.flush()
+            return {"id": firm.id, "code": firm.code, "is_active": firm.is_active}
+
+        if session is not None:
+            return await _run(session)
+        factory = get_session_factory()
+        async with factory() as own:
+            out = await _run(own)
+            await own.commit()
+            return out
+
+    @staticmethod
     async def list_structures(
         session: AsyncSession,
     ) -> list[dict[str, Any]]:
-        """Every fee structure, with its total."""
+        """Every fee structure, with its total and version metadata."""
         from app.models.fee import FeeStructureLine
 
         structures = list(
@@ -225,6 +315,17 @@ class FeeService:
                     "programme_id": structure.programme_id,
                     "campus_id": structure.campus_id,
                     "academic_year": structure.academic_year,
+                    "version": getattr(structure, "version", None),
+                    "effective_from": (
+                        structure.effective_from.isoformat() if getattr(structure, "effective_from", None) else None
+                    ),
+                    "effective_to": (
+                        structure.effective_to.isoformat() if getattr(structure, "effective_to", None) else None
+                    ),
+                    "superseded_by_id": getattr(structure, "superseded_by_id", None),
+                    "currency_code": (
+                        lines[0].currency_code if lines and getattr(lines[0], "currency_code", None) else "INR"
+                    ),
                     "total": _round(sum(float(line.amount or 0) for line in lines)),
                     "line_count": len(lines),
                 }
@@ -233,26 +334,15 @@ class FeeService:
 
     @staticmethod
     async def list_catalogue(
-        session: AsyncSession,
+        session: AsyncSession, *, include_inactive: bool = False,
     ) -> dict[str, list[dict[str, Any]]]:
-        firms = list(
-            (
-                await session.execute(
-                    scope_select(select(FeeFirm).where(FeeFirm.is_active.is_(True)), FeeFirm)
-                )
-            )
-            .scalars()
-            .all()
-        )
-        heads = list(
-            (
-                await session.execute(
-                    scope_select(select(FeeHead).where(FeeHead.is_active.is_(True)), FeeHead)
-                )
-            )
-            .scalars()
-            .all()
-        )
+        firm_stmt = scope_select(select(FeeFirm), FeeFirm)
+        head_stmt = scope_select(select(FeeHead), FeeHead)
+        if not include_inactive:
+            firm_stmt = firm_stmt.where(FeeFirm.is_active.is_(True))
+            head_stmt = head_stmt.where(FeeHead.is_active.is_(True))
+        firms = list((await session.execute(firm_stmt)).scalars().all())
+        heads = list((await session.execute(head_stmt)).scalars().all())
         by_firm: dict[str, list[dict[str, Any]]] = {}
         for h in heads:
             by_firm.setdefault(h.firm_id, []).append(
@@ -262,6 +352,7 @@ class FeeService:
                     "name": h.name,
                     "recurrence": h.recurrence,
                     "is_mandatory": h.is_mandatory,
+                    "is_active": h.is_active,
                 }
             )
         return {
@@ -271,6 +362,7 @@ class FeeService:
                     "code": f.code,
                     "name": f.name,
                     "description": f.description,
+                    "is_active": f.is_active,
                     "heads": by_firm.get(f.id, []),
                 }
                 for f in firms
@@ -1492,6 +1584,7 @@ class FeeService:
                     "academic_year": a.academic_year,
                     "agreed_total": a.agreed_total,
                     "agreed_at": a.agreed_at.isoformat() if a.agreed_at else None,
+                    "currency_code": a.currency_code,
                 }
                 for a in agreements
             ],
@@ -1581,6 +1674,7 @@ class FeeService:
                 "sequence": r.sequence,
                 "due_date": r.due_date.isoformat() if r.due_date else None,
                 "amount": r.amount,
+                "currency_code": r.currency_code,
             }
             for r in rows
         ]
@@ -1602,6 +1696,7 @@ class FeeService:
             "id": r.id, "number": r.number, "student_id": r.student_id, "amount": r.amount,
             "mode": r.mode, "reference": r.reference, "received_at": r.received_at.isoformat() if r.received_at else None,
             "period_label": r.period_label, "academic_year": r.academic_year, "remarks": r.remarks, "cancelled_at": r.cancelled_at.isoformat() if r.cancelled_at else None,
+            "currency_code": r.currency_code,
         } for r in rows]
 
     @staticmethod
@@ -1616,6 +1711,7 @@ class FeeService:
             "receipt_id": r.receipt_id, "workflow_instance_id": r.workflow_instance_id,
             "requested_at": r.requested_at.isoformat() if r.requested_at else None,
             "paid_at": r.paid_at.isoformat() if r.paid_at else None,
+            "currency_code": r.currency_code,
         } for r in rows]
 
     @staticmethod
@@ -1639,6 +1735,7 @@ class FeeService:
             "status": FeeService._adjustment_status(r),
             "approved_by": r.approved_by, "approved_at": r.approved_at.isoformat() if r.approved_at else None,
             "created_at": r.created_at.isoformat() if r.created_at else None, "academic_year": r.academic_year,
+            "currency_code": r.currency_code,
         } for r in rows]
 
     @staticmethod
@@ -1684,6 +1781,7 @@ class FeeService:
             "period_label": r.period_label, "academic_year": r.academic_year, "remarks": r.remarks,
             "cancelled_at": r.cancelled_at.isoformat() if r.cancelled_at else None,
             "head_id": r.head_id, "agreement_id": r.agreement_id, "received_from": r.received_from,
+            "currency_code": r.currency_code,
             "print_url": f"/api/v1/fees/receipts/{r.id}/print",
         }
 
@@ -1963,7 +2061,7 @@ class FeeService:
         for sid in student_ids:
             try:
                 res = await FeeService.apply_structure(session, student_id=sid, structure_code=structure_code, academic_year=academic_year)
-                applied.append({"student_id": sid, "agreement_id": res.get("agreement_id")})
+                applied.append({"student_id": sid, "agreement_id": res.get("agreement_id") or res.get("id")})
             except Exception as e:
                 skipped.append({"student_id": sid, "error": str(e)})
         return {"applied": len(applied), "skipped": len(skipped), "items": applied[:50], "errors": skipped[:50]}
