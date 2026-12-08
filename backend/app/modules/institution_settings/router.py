@@ -43,6 +43,18 @@ class SettingsUpdate(BaseModel):
     values: dict[str, object]
 
 
+async def locked_keys_for(session, institution_id: str) -> list[str]:
+    """Keys the tenant may no longer change once credentials were handed over."""
+    handed_over = (
+        await session.execute(
+            select(TenantHandover.id).where(
+                TenantHandover.institution_id == institution_id
+            )
+        )
+    ).scalar_one_or_none() is not None
+    return sorted(LOCKED_AFTER_HANDOVER) if handed_over else []
+
+
 @router.get("/settings")
 async def get_institution_settings(
     ctx: AuthContext = Depends(authorize(permissions=[Permission.CONFIG_VIEW])),
@@ -55,7 +67,8 @@ async def get_institution_settings(
             "values": {
                 api_key: await get_setting(key, session=session)
                 for api_key, key in ALLOWED.items()
-            }
+            },
+            "locked_keys": await locked_keys_for(session, ctx.institution_id),
         }
 
 

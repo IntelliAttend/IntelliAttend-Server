@@ -15902,6 +15902,91 @@ BEGIN
 END
 $grant$;
 
+
+-- Artifact ledger and usage counters (migration 0092 parity: TIMESTAMPTZ,
+-- indexes, RLS policy and guarded grants).
+
+CREATE TABLE IF NOT EXISTS public.artifacts (
+    id character varying(36) NOT NULL,
+    institution_id character varying(20) NOT NULL,
+    owner_id character varying(128) NOT NULL,
+    entity_type character varying(48) NOT NULL,
+    entity_id character varying(36),
+    kind character varying(48) NOT NULL,
+    storage_path character varying(1024) NOT NULL,
+    sha256 character varying(64) NOT NULL,
+    mime character varying(128) NOT NULL,
+    size_bytes bigint DEFAULT 0 NOT NULL,
+    security_status character varying(32) NOT NULL,
+    is_active boolean DEFAULT true NOT NULL,
+    expires_at timestamp with time zone,
+    created_at timestamp with time zone NOT NULL,
+    CONSTRAINT artifacts_pkey PRIMARY KEY (id),
+    CONSTRAINT artifacts_storage_path_key UNIQUE (storage_path),
+    CONSTRAINT artifacts_institution_id_fkey FOREIGN KEY (institution_id)
+        REFERENCES public.institutions (id)
+);
+
+CREATE INDEX IF NOT EXISTS ix_artifacts_entity
+    ON public.artifacts USING btree (institution_id, entity_type, entity_id);
+CREATE INDEX IF NOT EXISTS ix_artifacts_kind
+    ON public.artifacts USING btree (institution_id, kind);
+CREATE INDEX IF NOT EXISTS ix_artifacts_sha256
+    ON public.artifacts USING btree (sha256);
+CREATE INDEX IF NOT EXISTS ix_artifacts_institution_id
+    ON public.artifacts USING btree (institution_id);
+CREATE INDEX IF NOT EXISTS ix_artifacts_owner_id
+    ON public.artifacts USING btree (owner_id);
+
+CREATE TABLE IF NOT EXISTS public.artifact_usage (
+    institution_id character varying(20) NOT NULL,
+    user_id character varying(128) NOT NULL,
+    kind character varying(48) NOT NULL,
+    bytes bigint DEFAULT 0 NOT NULL,
+    count integer DEFAULT 0 NOT NULL,
+    CONSTRAINT artifact_usage_pkey PRIMARY KEY (institution_id, user_id, kind),
+    CONSTRAINT artifact_usage_institution_id_fkey FOREIGN KEY (institution_id)
+        REFERENCES public.institutions (id)
+);
+
+ALTER TABLE ONLY public.artifacts ENABLE ROW LEVEL SECURITY;
+ALTER TABLE ONLY public.artifacts FORCE ROW LEVEL SECURITY;
+ALTER TABLE ONLY public.artifact_usage ENABLE ROW LEVEL SECURITY;
+ALTER TABLE ONLY public.artifact_usage FORCE ROW LEVEL SECURITY;
+
+DO $policy$
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_policy
+        WHERE polrelid = 'public.artifacts'::regclass AND polname = 'tenant_isolation'
+    ) THEN
+        CREATE POLICY tenant_isolation ON public.artifacts FOR ALL USING (
+            (current_setting('app.current_platform', true) = 'true')
+            OR (institution_id::text = current_setting('app.current_institution_id', true))
+        );
+    END IF;
+
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_policy
+        WHERE polrelid = 'public.artifact_usage'::regclass AND polname = 'tenant_isolation'
+    ) THEN
+        CREATE POLICY tenant_isolation ON public.artifact_usage FOR ALL USING (
+            (current_setting('app.current_platform', true) = 'true')
+            OR (institution_id::text = current_setting('app.current_institution_id', true))
+        );
+    END IF;
+END
+$policy$;
+
+DO $grant$
+BEGIN
+    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'intelliattend_app') THEN
+        GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.artifacts TO intelliattend_app;
+        GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.artifact_usage TO intelliattend_app;
+    END IF;
+END
+$grant$;
+
 --
 -- PostgreSQL database dump complete
 --

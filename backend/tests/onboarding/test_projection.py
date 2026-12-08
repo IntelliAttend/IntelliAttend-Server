@@ -47,6 +47,30 @@ async def test_publish_projects_only_runtime_settings(db_session):
     assert not stored & LEGAL_KEYS
 
 
+@pytest.mark.asyncio
+async def test_locked_keys_are_returned_only_after_handover(db_session):
+    from app.models.tenant_handover import TenantHandover
+    from app.models.tenant_onboarding_record import TenantOnboardingRecord
+    from app.modules.institution_settings.router import (
+        LOCKED_AFTER_HANDOVER, locked_keys_for,
+    )
+
+    inst = await _tenant(db_session, "locked-keys")
+    assert await locked_keys_for(db_session, inst.id) == []
+    db_session.add(TenantOnboardingRecord(
+        id="onb-locked", institution_id=inst.id, version=1,
+        payload_json={}, payload_sha256="a" * 64, attestation_json={},
+    ))
+    db_session.add(TenantHandover(
+        id="th-locked", institution_id=inst.id, operator_user_id="u1",
+        firebase_uid="fb1", operator_email="admin@x.edu",
+        onboarding_record_id="onb-locked", payload_sha256_ref="a" * 64,
+        handed_over_by="operator",
+    ))
+    await db_session.flush()
+    assert set(await locked_keys_for(db_session, inst.id)) == set(LOCKED_AFTER_HANDOVER)
+
+
 def test_locked_settings_leave_operational_preferences_editable():
     from pathlib import Path
 
