@@ -170,6 +170,12 @@ async def test_publish_appends_snapshot_projects_and_validates(db_session):
     by_key = {row.series_key: row.next_value for row in series}
     assert by_key["application"] == 1
     assert by_key["fee_receipt"] == 451
+    # Application/admission numbers are per fiscal year; receipts are not.
+    fiscal_rows = {row.series_key: row.fiscal_key for row in series}
+    assert fiscal_rows["application"] == fiscal_rows["admission"] != ""
+    assert fiscal_rows["fee_receipt"] == fiscal_rows["certificate"] == ""
+    assert settings["admission_number_prefix"] == "ADM"
+    assert settings["receipt_number_prefix"] == "RCPT"
 
 
 @pytest.mark.asyncio

@@ -119,7 +119,7 @@ async def _project(
         session=session, actor_id=actor_id,
     )
     await set_setting(
-        "admission_number_prefix", projection["application"][0],
+        "admission_number_prefix", projection["admission"][0],
         session=session, actor_id=actor_id,
     )
     await set_setting(
@@ -131,9 +131,20 @@ async def _project(
         session=session, actor_id=actor_id,
     )
 
+    from app.core.scope import fiscal_year
+
+    # Match the exact scope chain + fiscal key each issuing service uses, or a
+    # second series row is created and numbers can collide.
+    fiscal = fiscal_year(
+        start_month=int(payload.financial.policies.fiscal_year_start_month)
+    )
+    fiscal_by_key = {
+        "application": fiscal, "admission": fiscal,
+        "fee_receipt": "", "certificate": "",
+    }
     for key, (prefix, next_value) in projection.items():
         series = await DocumentSeriesService.ensure_series(
-            series_key=key, scope_chain="institution", fiscal_key="",
+            series_key=key, scope_chain="institution", fiscal_key=fiscal_by_key[key],
             prefix=prefix, padding=6, session=session,
         )
         # Seed the paper-register watermark, but never rewind a live counter.
