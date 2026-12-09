@@ -887,28 +887,30 @@ async def faculty_timetable(
         day_numbers.append(d.isoweekday())
         d += timedelta(days=1)
 
-        factory = get_session_factory()
-        async with factory() as session:
-            from app.models.slot_definition import SlotDefinition
+    factory = get_session_factory()
+    async with factory() as session:
+        from app.models.slot_definition import SlotDefinition
 
-            stmt = (
-                scope_select(select(
-                    TimetableSlot,
-                    Course.name,
-                    SlotDefinition.period_number,
-                    SlotDefinition.period_name,
-                ), TimetableSlot)
-                .outerjoin(Course, TimetableSlot.course_code == Course.code)
-                .outerjoin(SlotDefinition, TimetableSlot.slot_definition_id == SlotDefinition.id)
-                .where(
-                    TimetableSlot.faculty_id == ctx.user_id,
-                    TimetableSlot.day_of_week.in_(day_numbers),
-                )
-                .order_by(TimetableSlot.day_of_week, TimetableSlot.start_time)
+        stmt = (
+            scope_select(select(
+                TimetableSlot,
+                Course.name,
+                SlotDefinition.period_number,
+                SlotDefinition.period_name,
+                User.name,
+            ), TimetableSlot)
+            .outerjoin(Course, TimetableSlot.course_code == Course.code)
+            .outerjoin(SlotDefinition, TimetableSlot.slot_definition_id == SlotDefinition.id)
+            .outerjoin(User, TimetableSlot.faculty_id == User.id)
+            .where(
+                TimetableSlot.faculty_id == ctx.user_id,
+                TimetableSlot.day_of_week.in_(day_numbers),
             )
+            .order_by(TimetableSlot.day_of_week, TimetableSlot.start_time)
+        )
 
-            result = await session.execute(stmt)
-            rows = result.all()
+        result = await session.execute(stmt)
+        rows = result.all()
 
     return [
         {
@@ -917,6 +919,8 @@ async def faculty_timetable(
             "subject_name": course_name or s.course_code,
             "section_id": s.section_id,
             "room_id": s.room_id,
+            "faculty_id": s.faculty_id,
+            "faculty_name": faculty_name,
             "slot_definition_id": s.slot_definition_id,
             "period_number": period_number,
             "period_name": period_name,
@@ -925,7 +929,7 @@ async def faculty_timetable(
             "end_time": s.end_time.isoformat() if s.end_time else None,
             "slot_type": s.slot_type,
         }
-        for s, course_name, period_number, period_name in rows
+        for s, course_name, period_number, period_name, faculty_name in rows
     ]
 
 
