@@ -94,6 +94,7 @@ class SessionEngine:
         academic_year: str | None = None,
         semester: str | None = None,
         smartboard_id: str | None = None,
+        institution_id: str | None = None,
     ) -> SessionHandle:
         """Create a new session in PostgreSQL with status=PREPARING.
 
@@ -109,8 +110,14 @@ class SessionEngine:
         )
 
         now = datetime.now(UTC)
+        if not institution_id:
+            from app.core.tenancy.context import get_tenant_context
+            _ctx = get_tenant_context()
+            if _ctx:
+                institution_id = _ctx.tenant_id
         data = {
             "id": session_id,
+            "institution_id": institution_id,
             "course_code": course_code,
             "section_id": section_id,
             "faculty_id": faculty_id,

@@ -180,6 +180,7 @@ class IgnitionEngine:
                 # 2. Resolve academic year + semester
                 academic_year = None
                 semester = None
+                institution_id = None
                 try:
                     from sqlalchemy import select as _sel
 
@@ -194,6 +195,7 @@ class IgnitionEngine:
                         if _sec:
                             academic_year = _sec.academic_year
                             semester = _sec.semester
+                            institution_id = _sec.institution_id
                 except Exception as _e:
                     logger.warning(
                         "OtpService: failed to resolve academic_year/semester for section=%s: %s",
@@ -211,6 +213,7 @@ class IgnitionEngine:
                     academic_year=academic_year,
                     semester=semester,
                     smartboard_id=smartboard_id,
+                    institution_id=institution_id,
                 )
 
                 # 4. Store OTP hash in PostgreSQL for Redis fallback
