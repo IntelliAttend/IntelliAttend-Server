@@ -3,7 +3,7 @@
 **Date:** June 13, 2026 (Saturday)
 **Board:** IASB-4208 (Room 4208, CSE-AIML-A)
 **Device Fingerprint:** `24b7fc146fc07bb785558998dbc2848b26b6e93629f3cc05299ac4223fb209df`
-**Server:** `https://api-dev.balaseetharamanjaneyulu.com` (Dev — Cloudflare tunnel → localhost:8000)
+**Server:** `https://api-stage.intelliattend.app` (Dev — Cloudflare tunnel → localhost:8000)
 
 ---
 
@@ -20,7 +20,7 @@ The SmartBoard is successfully authenticating via **Firebase Auth** (email/passw
 | Field | Value |
 |-------|-------|
 | **Trace ID** | `2ecbc0e4-0ad7-4c5f-9781-fcf6492fa2f7` |
-| **Request** | `GET https://api-dev.balaseetharamanjaneyulu.com/api/v1/board/time` |
+| **Request** | `GET https://api-stage.intelliattend.app/api/v1/board/time` |
 | **Auth** | `User: anonymous` (no auth required — public endpoint) |
 | **Response** | `⬅️ 200` |
 | **Duration** | 19.70 ms |
@@ -44,7 +44,7 @@ The SmartBoard is successfully authenticating via **Firebase Auth** (email/passw
 | Field | Value |
 |-------|-------|
 | **Trace ID** | `12c4d8e8-ae4f-48df-9520-5721d70006fc` |
-| **Request** | `GET https://api-dev.balaseetharamanjaneyulu.com/api/v1/board/time` |
+| **Request** | `GET https://api-stage.intelliattend.app/api/v1/board/time` |
 | **Auth** | `User: anonymous` (no auth required) |
 | **Response** | `⬅️ 200` |
 | **Duration** | 12.63 ms |
@@ -58,7 +58,7 @@ The SmartBoard is successfully authenticating via **Firebase Auth** (email/passw
 | Field | Value |
 |-------|-------|
 | **Trace ID** | `898f5c0e-3e6a-4a0c-a131-a545b3847e86` |
-| **Request** | `GET https://api-dev.balaseetharamanjaneyulu.com/api/v1/board/preflight?slot_id=SLOT_CSE-AIML-A_2025_Saturday_P2` |
+| **Request** | `GET https://api-stage.intelliattend.app/api/v1/board/preflight?slot_id=SLOT_CSE-AIML-A_2025_Saturday_P2` |
 | **Auth** | Firebase ID Token (validated by `get_current_board` → `firebase_admin.auth.verify_id_token()`) |
 | **Response** | `⬅️ 200` |
 | **Duration** | 7,140.47 ms |
@@ -90,7 +90,7 @@ The SmartBoard is successfully authenticating via **Firebase Auth** (email/passw
 | Field | Value |
 |-------|-------|
 | **Trace ID** | `35231613-1d17-4295-a227-77d1a0ab9c3d` |
-| **Request** | `GET https://api-dev.balaseetharamanjaneyulu.com/api/v1/board/preflight?slot_id=SLOT_CSE-AIML-A_2025_Saturday_P2` |
+| **Request** | `GET https://api-stage.intelliattend.app/api/v1/board/preflight?slot_id=SLOT_CSE-AIML-A_2025_Saturday_P2` |
 | **Auth** | Firebase ID Token (validated by `get_current_board` → ✅) |
 | **Response** | `⬅️ 200` |
 | **Duration** | 1,268.25 ms |
@@ -107,7 +107,7 @@ The SmartBoard is successfully authenticating via **Firebase Auth** (email/passw
 | Field | Value |
 |-------|-------|
 | **Trace ID** | `edc33476-4966-49f5-8df1-9783e050143c` |
-| **Request** | `POST https://api-dev.balaseetharamanjaneyulu.com/api/v1/board/heartbeat` |
+| **Request** | `POST https://api-stage.intelliattend.app/api/v1/board/heartbeat` |
 | **Auth** | Firebase ID Token (validated by `get_current_board` → ✅) |
 | **Response** | `⬅️ 200` |
 | **Duration** | 4,086.16 ms |
@@ -140,7 +140,7 @@ The SmartBoard is successfully authenticating via **Firebase Auth** (email/passw
 | Field | Value |
 |-------|-------|
 | **Trace ID** | `d59199bf-bcaf-472e-9fa2-8c68c461484b` |
-| **Request** | `GET https://api-dev.balaseetharamanjaneyulu.com/api/v1/board/ready` |
+| **Request** | `GET https://api-stage.intelliattend.app/api/v1/board/ready` |
 | **Auth** | Firebase ID Token (validated by `get_current_board` → ✅) |
 | **Response** | `⬅️ 200` |
 | **Duration** | 3,340.83 ms |
@@ -174,7 +174,7 @@ Board re-syncs clock after coming out of idle.
 | Field | Value |
 |-------|-------|
 | **Trace ID** | `28482f10-ed18-4635-b44d-6dcfa9b7b2fa` |
-| **Request** | `POST https://api-dev.balaseetharamanjaneyulu.com/api/v1/board/telemetry` |
+| **Request** | `POST https://api-stage.intelliattend.app/api/v1/board/telemetry` |
 | **Auth** | Firebase ID Token (validated by `get_current_board` → ✅) |
 | **Response** | `⬅️ 200` |
 | **Duration** | 1,126.12 ms |
@@ -195,7 +195,7 @@ Board re-syncs clock after coming out of idle.
 | Field | Value |
 |-------|-------|
 | **Trace ID** | `7d0cbde0-1477-4a24-992a-0a69af1bb229` |
-| **Request** | `GET https://api-dev.balaseetharamanjaneyulu.com/api/v1/board/preflight?slot_id=SLOT_CSE-AIML-A_2025_Saturday_P3` |
+| **Request** | `GET https://api-stage.intelliattend.app/api/v1/board/preflight?slot_id=SLOT_CSE-AIML-A_2025_Saturday_P3` |
 | **Auth** | Firebase ID Token (validated by `get_current_board` → ✅) |
 | **Response** | `⬅️ 200` |
 | **Duration** | 6,970.82 ms |
@@ -209,7 +209,7 @@ Board re-syncs clock after coming out of idle.
 | Field | Value |
 |-------|-------|
 | **Trace ID** | `5ffe4bd7-25a4-4d0f-a1f9-4d0bebceb8b2` |
-| **Request** | `GET https://api-dev.balaseetharamanjaneyulu.com/api/v1/board/preflight?slot_id=SLOT_CSE-AIML-A_2025_Saturday_P3` |
+| **Request** | `GET https://api-stage.intelliattend.app/api/v1/board/preflight?slot_id=SLOT_CSE-AIML-A_2025_Saturday_P3` |
 | **Auth** | Firebase ID Token (validated by `get_current_board` → ✅) |
 | **Response** | `⬅️ 200` |
 | **Duration** | 1,256.10 ms |

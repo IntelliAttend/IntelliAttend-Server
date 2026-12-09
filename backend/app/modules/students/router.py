@@ -1,6 +1,10 @@
-from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile, status
+from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, UploadFile, status
 
 from app.core.authorization import AuthContext, authorize
+from app.core.database import get_session_factory
+from app.core.rbac.permissions import Permission
+from app.core.tenancy.quotas import gated_quota
+from app.core.tenancy.scoped import assert_section_in_scope, request_scope
 from app.modules.students import schemas
 from app.modules.students.service import StudentService
 
@@ -51,17 +55,22 @@ async def upload_student_photo(
 
 @router.get("", response_model=list[schemas.StudentResponse])
 async def list_students(
+    request: Request,
     limit: int = Query(100, ge=1, le=5000),
     offset: int = Query(0, ge=0),
     department: str | None = Query(None),
     section: str | None = Query(None),
     ctx: AuthContext = Depends(authorize()),
 ):
+    factory = get_session_factory()
+    async with factory() as session:
+        resource_ids = await request_scope(session, request, ctx)
     return await StudentService.list_students(
         limit=limit,
         offset=offset,
         department=department,
         section=section,
+        resource_ids=resource_ids,
     )
 
 
@@ -78,11 +87,23 @@ async def get_student(
 
 @router.post("", status_code=status.HTTP_201_CREATED)
 async def create_student(
+    request: Request,
     body: schemas.CreateStudentRequest,
-    ctx: AuthContext = Depends(authorize()),
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.STUDENT_CREATE])),
+    _quota: AuthContext = Depends(gated_quota("student_records")),
 ):
+    from app.core.tenancy.context import get_required_tenant
+
+    payload = body.model_dump(exclude_none=True)
+    factory = get_session_factory()
+    async with factory() as session:
+        await assert_section_in_scope(session, request, ctx, payload.get("section_id"))
+    tctx = get_required_tenant()
     try:
-        result = await StudentService.create_student(body.model_dump(exclude_none=True))
+        result = await StudentService.create_student(
+            payload, actor_id=ctx.user_id,
+            institution_id=tctx.tenant_id if tctx else "",
+        )
         return {"success": True, "student": result}
     except ValueError as e:
         if str(e) == "STUDENT_EXISTS":
@@ -130,6 +151,30 @@ async def reset_student_device(
         return schemas.ResetDeviceResponse(student_id=student_id)
     except ValueError as e:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e))
+
+
+@router.post("/allot-section", status_code=status.HTTP_200_OK)
+async def allot_section(
+    body: schemas.AllotSectionRequest,
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.STUDENT_UPDATE])),
+):
+    try:
+        count = await StudentService.allot_section(body.student_ids, body.section_id)
+        return {"success": True, "allotted": count}
+    except ValueError as e:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
+
+
+@router.post("/allot-roll-numbers", status_code=status.HTTP_200_OK)
+async def allot_roll_numbers(
+    body: schemas.AllotRollNumbersRequest,
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.STUDENT_UPDATE])),
+):
+    try:
+        count = await StudentService.allot_roll_numbers(body.assignments)
+        return {"success": True, "allotted": count}
+    except ValueError as e:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
 
 
 @router.post("/{user_id}/toggle-status", response_model=schemas.ToggleStatusResponse)

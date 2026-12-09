@@ -27,8 +27,34 @@ def upgrade() -> None:
     op.execute("ALTER TABLE institutions ADD COLUMN IF NOT EXISTS timezone VARCHAR(50)")
     op.execute("ALTER TABLE institutions ADD COLUMN IF NOT EXISTS isolation_mode VARCHAR(10)")
 
-    # Backfill. Every existing tenant id is already slug-safe (`mrcet`).
-    op.execute("UPDATE institutions SET slug = lower(id) WHERE slug IS NULL")
+    # Backfill. Existing tenant ids are NOT guaranteed to be slug-safe: a
+    # real production copy carried `mrcet_001` and several `test_*` rows,
+    # which violate the DNS-style slug check added below. Derive a slug
+    # instead of assuming the id already is one.
+    op.execute(
+        """
+        UPDATE institutions
+        SET slug = left(
+            regexp_replace(regexp_replace(lower(id), '[^a-z0-9]+', '-', 'g'), '^-+', ''),
+            27
+        )
+        WHERE slug IS NULL OR slug !~ '^[a-z][a-z0-9-]{2,31}$'
+        """
+    )
+    op.execute(
+        """
+        UPDATE institutions
+        SET slug = slug || '-' || substring(md5(id) from 1 for 4)
+        WHERE EXISTS (
+            SELECT 1 FROM institutions other
+            WHERE other.slug = institutions.slug AND other.id <> institutions.id
+        )
+        """
+    )
+    op.execute(
+        "UPDATE institutions SET slug = slug || '-inst' "
+        "WHERE length(slug) < 3"
+    )
     op.execute("UPDATE institutions SET timezone = 'Asia/Kolkata' WHERE timezone IS NULL")
     op.execute("UPDATE institutions SET isolation_mode = 'pool' WHERE isolation_mode IS NULL")
 

@@ -74,7 +74,7 @@ Everything below is measured against `school-dev` at the time of writing, not es
 | Hand-written tenant filters | **372** `institution_id` references in `app/` |
 | Route operations | **288** (284 HTTP + 4 WebSocket): **243** guarded by `authorize()`, **12** by a custom dependency, **33** with no dependency at all |
 | RLS | Migration `0037` enables RLS on **31** tables; the session-variable listener is **commented out** (`main.py:71`); no dedicated non-owner DB role exists in any migration |
-| Tenant lifecycle | `institutions.status` is **never read** by the auth flow |
+| Tenant lifecycle | `institutions.status` **is** read by the auth flow: seven states, and only `active` plus the three pre-live states may sign in. The state machine lives in `app/core/tenant_lifecycle.py` |
 | Hardcoded single tenant | **12** `mrcet` literals in `app/`, plus `DEFAULT_INSTITUTION`, a `"mrcet_001"` fallback, and tenant derivation from the email domain |
 | Identity | Single Firebase project; `users.email` is **globally unique**; `authorize()` falls back to lookup by email, then by roll number |
 | Cache | Redis keys are not tenant-namespaced (`timetable:`, `doc:`, `manifest:`, `session:`, `board:`); one Redis with `allkeys-lru` |
@@ -374,6 +374,12 @@ Client (Firebase ID token)
 | 2  load user         -> by firebase_uid (no email fallback)  |
 | 3  tenant check      -> claim.tenant_id == institution_id    |
 | 4  tenant status     -> institutions.status == 'active'      |
+|                      |   (or a pre-live state: provisioning /    |
+|                      |    configuring / validating - the school  |
+|                      |    is still building itself and must be  |
+|                      |    able to sign in to configure. The     |
+|                      |    three off states - suspended,         |
+|                      |    exiting, archived - are refused.)     |
 | 5  entitlements      -> ctx.modules = {...}                  |
 | 6  DB scope          -> SET LOCAL app.current_institution_id |
 +--------------------------------------------------------------+
@@ -614,7 +620,12 @@ before Phase 3. Route gating waits until a request actually carries the module s
    `users`.
 8. `bus_*` tables have no tenant path and `bus_devices.device_uid` is globally unique. `media_push_sessions` has no tenant path at all — only a bare `created_by` string.
 9. Redis document cache keys (`doc:`, `manifest:`, `timetable:`) are not tenant-scoped.
-10. `institutions.status` is never enforced, so suspension is not real today.
+10. ~~`institutions.status` is never enforced, so suspension is not real today.~~
+    **Fixed.** The auth choke point reads it, the vocabulary is seven states
+    (`app/core/tenant_lifecycle.py`), and every move between them is declared.
+    `suspended`, `exiting` and `archived` deny sign-in; the three pre-live
+    states permit it, because a school still building itself has to be able
+    to log in and configure.
 11. `CORS_ORIGINS` is a static list — it must become an origin regex covering
     `https://*.intelliattend.app` plus verified vanity domains before school #2.
 12. `PUBLIC_BASE_URL` is a single global value used to build links; it must become the canonical API

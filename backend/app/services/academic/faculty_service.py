@@ -20,6 +20,7 @@ from datetime import UTC, datetime, timezone
 from typing import Any
 
 from app.core.config import settings
+from app.core.tenancy.repository import scope_select
 from app.services.academic.schedule_service import ScheduleService
 
 logger = logging.getLogger(__name__)
@@ -49,9 +50,9 @@ class FacultyService:
         """
         import json
 
-        from app.core.redis import redis_client
+        from app.core.redis import redis_client, tenant_key
 
-        cache_key = f"timetable:{faculty_id}"
+        cache_key = tenant_key(f"timetable:{faculty_id}")
 
         # 1. Tier 1: Redis Cache
         if redis_client:
@@ -90,7 +91,7 @@ class FacultyService:
         """
         import json
 
-        from app.core.redis import redis_client
+        from app.core.redis import redis_client, tenant_key
         from app.services.academic.timetable_assignment_service import TimetableAssignmentService
 
         # Stage 1: Broad Parallel Fetch — try new schema first
@@ -110,7 +111,7 @@ class FacultyService:
             factory = get_session_factory()
             async with factory() as session:
                 f_stmt = (
-                    select(User, FP, Department.name)
+                    scope_select(select(User, FP, Department.name), User)
                     .outerjoin(FP, User.id == FP.user_id)
                     .outerjoin(Department, FP.department_id == Department.id)
                     .where(User.id == faculty_id)
@@ -198,7 +199,7 @@ class FacultyService:
             if redis_client:
                 try:
                     await redis_client.set(
-                        f"timetable:{faculty_id}",
+                        tenant_key(f"timetable:{faculty_id}"),
                         json.dumps(full_payload),
                         ex=settings.REDIS_CACHE_TTL_HOURS * 3600,
                     )
@@ -222,10 +223,10 @@ class FacultyService:
         legacy view. This bumps faculty_manifests manifest_hash so mobile
         apps detect the change on their next sync check.
         """
-        from app.core.redis import redis_client
+        from app.core.redis import redis_client, tenant_key
         from app.services.notification_service import NotificationService
 
-        cache_key = f"timetable:{faculty_id}"
+        cache_key = tenant_key(f"timetable:{faculty_id}")
 
         # 1. Clear Redis cache
         if redis_client:
@@ -318,7 +319,7 @@ class FacultyService:
                 student_list = []
                 async with factory() as session:
                     stmt = (
-                        select(User.id, User.name, User.email, StudentProfile.roll_number)
+                        scope_select(select(User.id, User.name, User.email, StudentProfile.roll_number), User)
                         .join(StudentProfile, User.id == StudentProfile.user_id)
                         .where(StudentProfile.section_id == section_id)
                     )
@@ -348,7 +349,7 @@ class FacultyService:
             profile_meta = {}
             async with factory() as session:
                 stmt = (
-                    select(User, FP)
+                    scope_select(select(User, FP), User)
                     .outerjoin(FP, User.id == FP.user_id)
                     .where(User.id == faculty_email)
                 )

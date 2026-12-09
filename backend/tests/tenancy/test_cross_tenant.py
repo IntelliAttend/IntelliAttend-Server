@@ -101,6 +101,7 @@ def test_belongs_and_guard():
 
 def test_platform_level_is_the_only_opt_out():
     from app.core.tenancy.context import platform_level
+    from app.core.tenancy.errors import TenantContextMissingError
     from app.core.tenancy.repository import scope_select
 
     @platform_level
@@ -108,9 +109,13 @@ def test_platform_level_is_the_only_opt_out():
         return "ok"
 
     assert _admin_query() == "ok"
-    # Platform flag bypasses the missing-context raise for an explicit path.
-    stmt = scope_select(select(_Row), _Row, platform=True)
+    # An explicitly declared cross-tenant path may query without a campus.
+    stmt = scope_select(select(_Row), _Row, allow_no_campus=True)
     assert "WHERE" not in str(stmt)
+
+    # Every other path fails closed when no campus is on the stack.
+    with pytest.raises(TenantContextMissingError):
+        scope_select(select(_Row), _Row)
 
 
 def test_legacy_table_without_tenant_column_passes_through():

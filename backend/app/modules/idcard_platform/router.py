@@ -185,6 +185,23 @@ async def archive_blueprint(
         raise
 
 
+@router.post("/templates/{blueprint_id}/unarchive")
+async def unarchive_blueprint(
+    blueprint_id: str,
+    guard: tuple[AuthContext, AsyncSession] = Depends(_guard),
+):
+    ctx, session = guard
+    try:
+        result = await service.unarchive_blueprint(
+            session, ctx=ctx, blueprint_id=blueprint_id
+        )
+        await session.commit()
+        return result
+    except HTTPException:
+        await session.rollback()
+        raise
+
+
 # ------------------------------------------------ Stage 3: feature governance
 @router.get("/features")
 async def list_features(guard: tuple[AuthContext, AsyncSession] = Depends(_guard)):
@@ -294,6 +311,22 @@ async def archive_qr_config(
         raise
 
 
+@router.post("/qr-configs/{config_id}/unarchive")
+async def unarchive_qr_config(
+    config_id: str,
+    reason: str = "",
+    guard: tuple[AuthContext, AsyncSession] = Depends(_guard),
+):
+    ctx, session = guard
+    try:
+        result = await governance.unarchive_qr_config(session, ctx=ctx, config_id=config_id, reason=reason)
+        await session.commit()
+        return result
+    except HTTPException:
+        await session.rollback()
+        raise
+
+
 # ------------------------------------------- Stage 3: workflow presets
 @router.get("/workflow-presets")
 async def list_presets(guard: tuple[AuthContext, AsyncSession] = Depends(_guard)):
@@ -341,6 +374,22 @@ async def archive_preset(
     ctx, session = guard
     try:
         result = await governance.archive_preset(session, ctx=ctx, preset_id=preset_id, reason=reason)
+        await session.commit()
+        return result
+    except HTTPException:
+        await session.rollback()
+        raise
+
+
+@router.post("/workflow-presets/{preset_id}/unarchive")
+async def unarchive_preset(
+    preset_id: str,
+    reason: str = "",
+    guard: tuple[AuthContext, AsyncSession] = Depends(_guard),
+):
+    ctx, session = guard
+    try:
+        result = await governance.unarchive_preset(session, ctx=ctx, preset_id=preset_id, reason=reason)
         await session.commit()
         return result
     except HTTPException:

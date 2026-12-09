@@ -29,8 +29,7 @@ Redis 7 container (internal only,        redis-staging (identical command:
                                            internal only — NOT on host
 
 database: intelliattend_school           database: intelliattend_school_staging
-  (live prod data)                         (first boot restores
-                                            backup/intelliattend_school.dump)
+  (live prod data)                         (starts EMPTY — no prod copy)
 ```
 
 Deliberate differences (each documented in `docker-compose.staging.yml`):
@@ -62,10 +61,10 @@ rotation, `extra_hosts`, Redis flags — matches `docker-compose.prod.yml`.
 # one-time: generates backend/.env.staging with fresh random secrets
 scripts\staging-setup.ps1
 
-# build + start (first boot auto-restores the prod dump)
+# build + start (first boot starts with an EMPTY database)
 docker compose -f docker-compose.staging.yml --env-file backend/.env.staging up --build -d
 
-# apply alembic migrations (dump is stamped at 0029; code head is 0042)
+# apply alembic migrations to head (empty DB -> current schema)
 scripts\staging-migrate.ps1
 
 # health, resources, restored row counts (exit 0 = healthy)
@@ -96,17 +95,16 @@ logging/tracing, and `/health/ready` self-reports `env=staging`.
 
 | Action | Command | What happens |
 |---|---|---|
-| First boot / fresh clone | `... up --build -d` | Empty volume → `staging-init-restore.sh` restores the prod dump |
-| Apply migrations | `scripts\staging-migrate.ps1` | `alembic upgrade head` in a one-off api container (0029 → 0042; retries while db initializes) |
+| First boot / fresh clone | `... up --build -d` | Empty volume — no production data is copied |
+| Apply migrations | `scripts\staging-migrate.ps1` | `alembic upgrade head` in a one-off api container (empty → head; retries while db initializes) |
 | Verify | `scripts\staging-status.ps1` | Health + `users` / table counts |
-| Reset to snapshot | `scripts\staging-reseed.ps1` | `down -v` → `up --build` → auto-restore → migrations → health wait (type `RESEED`) |
+| Reset to empty | `scripts\staging-reseed.ps1` | `down -v` → `up --build` → migrations → health wait (type `RESEED`) |
 | Backup staging | `scripts\staging-backup.ps1` | `pg_dump -Fc` → `D:\IntelliAttend-Staging-Backups\` (byte-safe `docker cp`) |
 
-The snapshot: `backup/intelliattend_school.dump` (3.03 MB, 2026-10-26 —
-the only credential-free DB source; fresher dumps via SSH need vault
-access from Bala).
+There is no committed production snapshot. Staging starts empty; seed only
+synthetic data. Real backups stay on the production droplet outside the repo.
 
-## 6. Security rules (staging is still production data)
+## 6. Security rules (staging must contain no production data)
 
 - `backend/.env.staging` is **gitignored** (`.env.*` except `*.example`).
   Never commit it, never paste its values into tickets/PRs — the machine's
@@ -115,9 +113,9 @@ access from Bala).
   `staging-setup.ps1`. They are never production values; the setup script
   refuses to write content containing any production host/IP marker
   (`68.183.83.100`, `*.intelliattend.app`, …).
-- The dump contains **real production rows** (password hashes, tokens) —
-  treat backups in `D:\IntelliAttend-Staging-Backups` like production
-  artifacts; do not share.
+- A previous committed dump contained **real production rows** (password
+  hashes, tokens) and was removed. Never restore a production dump into
+  staging or a developer machine; use synthetic data only.
 - Off by default on staging: SMTP, WhatsApp/OpenWA, ClamAV, R2, OTEL,
   GlitchTip — nothing external is ever messaged or billed.
 

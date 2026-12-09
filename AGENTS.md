@@ -24,8 +24,18 @@ Long-lived branches: `school-dev` (development, local MacBook stack) and `school
 
 - NEVER push directly to `school-main`. Work goes: `feature/*` → PR → `school-dev` → validate on dev → PR → `school-main`.
 - Production deploy workflows reject non-merge pushes to `school-main` (guard job). Genuine emergencies: add `(#hotfix)` to the commit message — then immediately port the fix back into `school-dev` via PR.
-- Alembic migrations: run against the LOCAL dev DB first; production upgrades are a deliberate manual step (`alembic upgrade head` in the prod container) after the deploy succeeds.
-- The staging workflow (`deploy-staging.yml`) is manual-dispatch only and uses an isolated directory + separate database — never the production `.env`.
+- Alembic migrations: run against the LOCAL dev DB first; production upgrades are a deliberate manual step (`alembic upgrade head` in the prod container) after the deploy succeeds. An **empty** database cannot reach head with `alembic upgrade head` alone because `0001` is a no-op baseline; bootstrap the structure snapshot first (`python backend/scripts/bootstrap_empty_db.py`), then Alembic owns the database from head.
+- The staging workflow (`deploy-staging.yml`) auto-runs on pushes to `school-dev` that change `backend/**` or the staging compose file, and also supports manual dispatch. It uses an isolated directory + separate database — never the production `.env`.
+
+## Environment separation (MANDATORY)
+
+Dev, staging, and production must not share **any** of: Firebase project, Firebase admin key, database name/data, API base URL, or secrets source.
+See `docs/architecture/ENVIRONMENT_SEPARATION.md` for the full matrix.
+
+- Never copy a production service account key to a laptop or to staging; each environment has its own Firebase project and key.
+- Never restore a production database dump into local or staging. Both start empty; apply migrations and seed synthetic data only.
+- `FIREBASE_PROJECT_ID` comes only from configuration — no hardcoded production fallbacks in code.
+- Run `python3 scripts/audit_environment_separation.py` before pushing; it also runs in CI.
 
 ---
 
@@ -47,6 +57,19 @@ re-enters credentials on-device or re-provisions.
 - Only use `purge_firebase=True` when the hardware is being retired for good.
 - Audit the fleet periodically: `python scripts/audit_board_firebase.py`
   (fails if any active board's Firebase account is missing/disabled/mismatched).
+
+---
+
+## Foundation guardrails (MANDATORY for new work)
+
+These four rules came out of the TimeKernel + tenant-offboarding hardening. They are enforced by CI architecture tests; do not reintroduce the older patterns.
+
+1. **One clock:** use `app.core.time.utc_now()` for every "now"; `Clock` and `context_clock()` delegate to it. Never add `_IST`, `timedelta(hours=5, minutes=30)`, `datetime.utcnow()`, or bare `datetime.now()`. `Asia/Kolkata` is allowed only as a platform config/default value.
+2. **Tenant isolation on every read:** wrap ORM selects in `scope_select(stmt, Model)` and primary-key fetches in `guard_fetch_or_none(...)`. Never write an unscoped select on a model that has `institution_id`. Check with `python scripts/audit_tenant_isolation.py --check-baseline` (baseline stays empty).
+3. **Lifecycle gate on every operational path:** new HTTP routes inherit `authorize()`; new WebSocket handlers must call `bind_tenant_context()`; API-token, background-job and device paths call `assert_tenant_live(tenant_id)`. Off-service tenants (`suspended`, `exiting`, `archived`) are denied; pre-live tenants may still configure themselves.
+4. **One Alembic head:** run `python -m alembic heads` — it must print exactly one revision. When merging branches with competing migrations, add a no-op merge revision, never rebase published history or skip a head.
+
+Production cutover steps live in `docs/infrastructure/SCHOOL_MAIN_CUTOVER_RUNBOOK.md`; the design rationale is in `backend/docs/adr/ADR-006-TIMEKERNEL-AND-RLS-EXPORT.md`.
 
 ---
 

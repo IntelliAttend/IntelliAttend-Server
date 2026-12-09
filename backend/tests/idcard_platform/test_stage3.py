@@ -26,7 +26,7 @@ from app.models.platform_admin import PlatformAdmin
 from app.modules.id_cards.router import router as idcards_router
 from app.modules.idcard_platform import governance, qr, service
 from app.modules.idcard_platform.features import ensure_feature, feature_enabled
-from app.modules.idcard_platform.schemas import WorkflowPresetCreate
+from app.modules.idcard_platform.schemas import QrConfigCreate, WorkflowPresetCreate
 
 
 @pytest_asyncio.fixture
@@ -235,3 +235,48 @@ async def test_workflow_preset_publish_is_immutable_and_optional(stage3_db):
         presets = await governance.published_presets(session)
         codes = {preset["code"] for preset in presets}
         assert {"BASIC_ISSUE", "OPTIONAL"} <= codes
+
+
+async def test_archived_presets_and_qr_configs_can_be_restored(stage3_db):
+    async with stage3_db() as session:
+        ctx = _platform_ctx()
+
+        draft = await governance.create_preset(session, ctx=ctx, payload=WorkflowPresetCreate(
+            code="RESTORE_DRAFT", name="Restorable draft",
+        ))
+        await governance.archive_preset(session, ctx=ctx, preset_id=draft["id"])
+        restored_draft = await governance.unarchive_preset(session, ctx=ctx, preset_id=draft["id"])
+        assert restored_draft["status"] == "DRAFT"
+
+        published = await governance.create_preset(session, ctx=ctx, payload=WorkflowPresetCreate(
+            code="RESTORE_PUBLISHED", name="Restorable published",
+        ))
+        await governance.publish_preset(session, ctx=ctx, preset_id=published["id"])
+        await governance.archive_preset(session, ctx=ctx, preset_id=published["id"])
+        restored_published = await governance.unarchive_preset(session, ctx=ctx, preset_id=published["id"])
+        assert restored_published["status"] == "PUBLISHED"
+        adoptable = {preset["code"] for preset in await governance.published_presets(session)}
+        assert "RESTORE_PUBLISHED" in adoptable
+
+        with pytest.raises(HTTPException) as not_archived:
+            await governance.unarchive_preset(session, ctx=ctx, preset_id=draft["id"])
+        assert not_archived.value.status_code == 409
+
+        qr = await governance.create_qr_config(session, ctx=ctx, payload=QrConfigCreate(config_key="BADGE"))
+        await governance.archive_qr_config(session, ctx=ctx, config_id=qr["id"])
+        restored_qr = await governance.unarchive_qr_config(session, ctx=ctx, config_id=qr["id"])
+        assert restored_qr["status"] == "DRAFT"
+
+        published_qr = await governance.create_qr_config(
+            session, ctx=ctx, payload=QrConfigCreate(config_key="BADGE_PUBLISHED")
+        )
+        await governance.publish_qr_config(session, ctx=ctx, config_id=published_qr["id"])
+        await governance.archive_qr_config(session, ctx=ctx, config_id=published_qr["id"])
+        restored_published_qr = await governance.unarchive_qr_config(
+            session, ctx=ctx, config_id=published_qr["id"]
+        )
+        assert restored_published_qr["status"] == "PUBLISHED"
+
+        with pytest.raises(HTTPException) as qr_not_archived:
+            await governance.unarchive_qr_config(session, ctx=ctx, config_id=qr["id"])
+        assert qr_not_archived.value.status_code == 409

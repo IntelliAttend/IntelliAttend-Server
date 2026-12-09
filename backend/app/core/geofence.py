@@ -1,3 +1,5 @@
+from app.core.redis import tenant_key
+
 """
 Geofence utilities — resolves classroom coordinates for the mobile Bouncer.
 
@@ -19,7 +21,7 @@ _GEOFENCE_CACHE_TTL = 86400
 async def fetch_room_geofence(classroom_id: str) -> dict:
     from app.core import redis as redis_core
 
-    cache_key = f"geofence:{classroom_id}"
+    cache_key = tenant_key(f"geofence:{classroom_id}")
 
     try:
         redis_client = redis_core.redis_client

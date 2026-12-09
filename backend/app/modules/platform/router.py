@@ -1,23 +1,54 @@
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException, Query
+from sqlalchemy import select
 
 from app.core.authorization import AuthContext, authorize
 from app.core.database import get_session_factory
 from app.modules.platform import service
+from app.modules.platform.lifecycle import router as lifecycle_router
 from app.modules.platform.schemas import (
+    ApplyScopePresetRequest,
+    AssignRoleRequest,
+    AssignScopeBundleRequest,
     CloseSupportRequest,
     CreateInstitutionRequest,
+    CreateTokenRequest,
+    GroupMemberRequest,
+    GroupRoleRequest,
+    LinkScopeNodeResourceRequest,
     OpenSupportRequest,
+    OperatorActionRequest,
+    PreviewSetupRequest,
+    ProvisionOperatorRequest,
+    PublishSetupRequest,
     RevokeClientRequest,
+    RoleActionRequest,
+    RoleCapabilitiesRequest,
     RotateClientRequest,
+    SaveGroupRequest,
+    SavePlanRequest,
+    SaveRoleBundleRequest,
+    SaveRoleRequest,
+    SaveSetupDraftRequest,
     SetCapabilityRequest,
-    SetClientScopesRequest,
+    SetCapabilityTemplateRequest,
     SetClientRequest,
+    SetClientScopesRequest,
+    SetDomainRequest,
+    SetFunctionRequest,
     SetModuleRequest,
+    SetModuleSeatRequest,
+    SetPersonaPresenceRequest,
     SetStatusRequest,
+    TokenActionRequest,
+    TransferAssignmentRequest,
     UpdateProfileRequest,
 )
 
 router = APIRouter(tags=["Platform"])
+
+# The tenant lifecycle routes live in their own module but belong to the
+# platform surface, so they are mounted here rather than in main.py.
+router.include_router(lifecycle_router)
 
 
 def _actor(ctx: AuthContext) -> tuple[str, str | None]:
@@ -36,8 +67,32 @@ async def platform_me(ctx: AuthContext = Depends(authorize())):
     }
 
 
+@router.post("/api/v1/platform/me/mfa/enroll")
+async def enroll_platform_mfa(ctx: AuthContext = Depends(authorize(platform_admin=True))):
+    """Record that this platform operator completed second-factor enrolment.
+
+    The second factor itself is verified by the identity provider; this call
+    records the outcome so the platform gate can enforce it.
+    """
+    service.require_super_admin(ctx)
+    from app.models.platform_admin import PlatformAdmin
+
+    factory = get_session_factory()
+    async with factory() as session:
+        row = (
+            await session.execute(
+                select(PlatformAdmin).where(PlatformAdmin.id == ctx.user_id)
+            )
+        ).scalar_one_or_none()
+        if row is None:
+            raise HTTPException(status_code=404, detail={"error_code": "PLATFORM_REQUIRED"})
+        row.mfa_enrolled = True
+        await session.commit()
+    return {"mfa_enrolled": True}
+
+
 @router.get("/api/v1/platform/dashboard")
-async def dashboard(ctx: AuthContext = Depends(authorize())):
+async def dashboard(ctx: AuthContext = Depends(authorize(platform_admin=True))):
     service.require_super_admin(ctx)
     factory = get_session_factory()
     async with factory() as session:
@@ -45,7 +100,7 @@ async def dashboard(ctx: AuthContext = Depends(authorize())):
 
 
 @router.get("/api/v1/platform/catalog")
-async def catalog(ctx: AuthContext = Depends(authorize())):
+async def catalog(ctx: AuthContext = Depends(authorize(platform_admin=True))):
     service.require_super_admin(ctx)
     factory = get_session_factory()
     async with factory() as session:
@@ -53,7 +108,7 @@ async def catalog(ctx: AuthContext = Depends(authorize())):
 
 
 @router.get("/api/v1/platform/capabilities")
-async def capabilities(ctx: AuthContext = Depends(authorize())):
+async def capabilities(ctx: AuthContext = Depends(authorize(platform_admin=True))):
     service.require_super_admin(ctx)
     from app.core.tenancy.capabilities import ALL_CAPABILITIES, CAPABILITY_MODULE
 
@@ -63,14 +118,83 @@ async def capabilities(ctx: AuthContext = Depends(authorize())):
     }
 
 
+# ── Server infrastructure: Cloudflare R2 (platform operator only) ───────────
+# R2 is shared across tenants, so it belongs to the platform console, not to
+# a tenant's admin config. All three endpoints are super-admin gated; the
+# frontend never receives R2 credentials, only a short-lived presigned URL.
+
+
+@router.get("/api/v1/platform/storage/r2/status")
+async def r2_storage_status(ctx: AuthContext = Depends(authorize())):
+    service.require_super_admin(ctx)
+    from app.services.storage.r2_client import r2_status
+
+    return await r2_status()
+
+
+@router.get("/api/v1/platform/storage/r2/objects")
+async def r2_storage_objects(
+    prefix: str = "",
+    max_keys: int = Query(100, ge=1, le=1000),
+    continuation_token: str | None = None,
+    ctx: AuthContext = Depends(authorize()),
+):
+    service.require_super_admin(ctx)
+    from app.services.storage.r2_client import list_r2_objects
+
+    return await list_r2_objects(
+        prefix=prefix, max_keys=max_keys, continuation_token=continuation_token
+    )
+
+
+@router.get("/api/v1/platform/artifacts/usage")
+async def artifact_usage(
+    institution_id: str | None = None,
+    ctx: AuthContext = Depends(authorize()),
+):
+    """Cross-tenant artifact consumption. Platform read audit is automatic."""
+    service.require_super_admin(ctx)
+    from sqlalchemy import func
+
+    from app.models.artifact import Artifact
+
+    stmt = select(
+        Artifact.institution_id, func.sum(Artifact.size_bytes), func.count(Artifact.id)
+    ).where(Artifact.is_active.is_(True))
+    if institution_id:
+        stmt = stmt.where(Artifact.institution_id == institution_id)
+    stmt = stmt.group_by(Artifact.institution_id).order_by(Artifact.institution_id)
+    factory = get_session_factory()
+    async with factory() as session:
+        rows = (await session.execute(stmt)).all()
+    return {
+        "items": [
+            {"institution_id": row[0], "bytes": int(row[1] or 0), "objects": int(row[2] or 0)}
+            for row in rows
+        ]
+    }
+
+
+@router.get("/api/v1/platform/permissions")
+async def permissions_catalog(ctx: AuthContext = Depends(authorize(platform_admin=True))):
+    """The full permission vocabulary for the super-admin role builder."""
+    service.require_super_admin(ctx)
+    from app.core.rbac.permissions import PERMISSION_MODULE, Permission
+
+    by_module: dict[str, list[str]] = {}
+    for permission in Permission:
+        by_module.setdefault(PERMISSION_MODULE.get(permission, "other"), []).append(permission.value)
+    return {"permissions": sorted(p.value for p in Permission), "by_module": by_module}
+
+
 @router.get("/api/v1/platform/templates")
-async def templates(ctx: AuthContext = Depends(authorize())):
+async def templates(ctx: AuthContext = Depends(authorize(platform_admin=True))):
     service.require_super_admin(ctx)
     return service.list_templates()
 
 
 @router.get("/api/v1/platform/institutions")
-async def institutions(q: str = "", status: str = "", ctx: AuthContext = Depends(authorize())):
+async def institutions(q: str = "", status: str = "", ctx: AuthContext = Depends(authorize(platform_admin=True))):
     service.require_super_admin(ctx)
     factory = get_session_factory()
     async with factory() as session:
@@ -78,7 +202,7 @@ async def institutions(q: str = "", status: str = "", ctx: AuthContext = Depends
 
 
 @router.get("/api/v1/platform/institutions/{institution_id}")
-async def institution(institution_id: str, ctx: AuthContext = Depends(authorize())):
+async def institution(institution_id: str, ctx: AuthContext = Depends(authorize(platform_admin=True))):
     service.require_super_admin(ctx)
     factory = get_session_factory()
     async with factory() as session:
@@ -86,56 +210,60 @@ async def institution(institution_id: str, ctx: AuthContext = Depends(authorize(
 
 
 @router.post("/api/v1/platform/institutions", status_code=201)
-async def create_institution(body: CreateInstitutionRequest, ctx: AuthContext = Depends(authorize())):
+async def create_institution(body: CreateInstitutionRequest, ctx: AuthContext = Depends(authorize(platform_admin=True))):
     service.require_super_admin(ctx)
     actor_id, actor_email = _actor(ctx)
     factory = get_session_factory()
     async with factory() as session:
         return await service.create_institution(
-            session, name=body.name, slug=body.slug, timezone=body.timezone, plan=body.plan, reason=body.reason,
+            session, name=body.name, slug=body.slug, timezone=body.timezone, plan=body.plan,
             actor_id=actor_id, actor_email=actor_email,
         )
 
 
 @router.post("/api/v1/platform/institutions/{institution_id}/modules")
-async def set_module(institution_id: str, body: SetModuleRequest, ctx: AuthContext = Depends(authorize())):
+async def set_module(institution_id: str, body: SetModuleRequest, ctx: AuthContext = Depends(authorize(platform_admin=True))):
     service.require_super_admin(ctx)
     actor_id, actor_email = _actor(ctx)
     factory = get_session_factory()
     async with factory() as session:
         return await service.set_module(
             session, institution_id=institution_id, module_code=body.module_code,
-            enabled=body.enabled, plan_code=body.plan_code, with_dependencies=body.with_dependencies, reason=body.reason,
+            enabled=body.enabled, access_mode=body.access_mode,
+            plan_code=body.plan_code, with_dependencies=body.with_dependencies,
             actor_id=actor_id, actor_email=actor_email,
         )
 
 
 @router.post("/api/v1/platform/institutions/{institution_id}/profile")
-async def update_profile(institution_id: str, body: UpdateProfileRequest, ctx: AuthContext = Depends(authorize())):
+async def update_profile(institution_id: str, body: UpdateProfileRequest, ctx: AuthContext = Depends(authorize(platform_admin=True))):
     service.require_super_admin(ctx)
     actor_id, actor_email = _actor(ctx)
     factory = get_session_factory()
     async with factory() as session:
         return await service.update_profile(
-            session, institution_id=institution_id, name=body.name,
-            timezone=body.timezone, reason=body.reason, actor_id=actor_id, actor_email=actor_email,
+            session,
+            institution_id=institution_id,
+            fields=body.model_dump(exclude_none=True),
+            actor_id=actor_id,
+            actor_email=actor_email,
         )
 
 
 @router.post("/api/v1/platform/institutions/{institution_id}/status")
-async def set_status(institution_id: str, body: SetStatusRequest, ctx: AuthContext = Depends(authorize())):
+async def set_status(institution_id: str, body: SetStatusRequest, ctx: AuthContext = Depends(authorize(platform_admin=True))):
     service.require_super_admin(ctx)
     actor_id, actor_email = _actor(ctx)
     factory = get_session_factory()
     async with factory() as session:
         return await service.set_status(
-            session, institution_id=institution_id, status=body.status, reason=body.reason,
+            session, institution_id=institution_id, status=body.status,
             actor_id=actor_id, actor_email=actor_email,
         )
 
 
 @router.get("/api/v1/platform/audit")
-async def audit(institution_id: str = "", limit: int = 50, ctx: AuthContext = Depends(authorize())):
+async def audit(institution_id: str = "", limit: int = 50, ctx: AuthContext = Depends(authorize(platform_admin=True))):
     service.require_super_admin(ctx)
     factory = get_session_factory()
     async with factory() as session:
@@ -143,7 +271,7 @@ async def audit(institution_id: str = "", limit: int = 50, ctx: AuthContext = De
 
 
 @router.post("/api/v1/platform/support-sessions", status_code=201)
-async def open_support(body: OpenSupportRequest, ctx: AuthContext = Depends(authorize())):
+async def open_support(body: OpenSupportRequest, ctx: AuthContext = Depends(authorize(platform_admin=True))):
     service.require_super_admin(ctx)
     actor_id, actor_email = _actor(ctx)
     factory = get_session_factory()
@@ -155,16 +283,16 @@ async def open_support(body: OpenSupportRequest, ctx: AuthContext = Depends(auth
 
 
 @router.post("/api/v1/platform/support-sessions/close")
-async def close_support(body: CloseSupportRequest, ctx: AuthContext = Depends(authorize())):
+async def close_support(body: CloseSupportRequest, ctx: AuthContext = Depends(authorize(platform_admin=True))):
     service.require_super_admin(ctx)
     actor_id, actor_email = _actor(ctx)
     factory = get_session_factory()
     async with factory() as session:
-        return await service.close_support(session, session_id=body.session_id, reason=body.reason, actor_id=actor_id, actor_email=actor_email)
+        return await service.close_support(session, session_id=body.session_id, actor_id=actor_id, actor_email=actor_email)
 
 
 @router.get("/api/v1/platform/institutions/{institution_id}/clients")
-async def list_clients(institution_id: str, ctx: AuthContext = Depends(authorize())):
+async def list_clients(institution_id: str, ctx: AuthContext = Depends(authorize(platform_admin=True))):
     service.require_super_admin(ctx)
     factory = get_session_factory()
     async with factory() as session:
@@ -172,7 +300,7 @@ async def list_clients(institution_id: str, ctx: AuthContext = Depends(authorize
 
 
 @router.post("/api/v1/platform/institutions/{institution_id}/clients")
-async def set_client(institution_id: str, body: SetClientRequest, ctx: AuthContext = Depends(authorize())):
+async def set_client(institution_id: str, body: SetClientRequest, ctx: AuthContext = Depends(authorize(platform_admin=True))):
     service.require_super_admin(ctx)
     actor_id, actor_email = _actor(ctx)
     factory = get_session_factory()
@@ -230,15 +358,23 @@ async def revoke_client(
 
 
 @router.get("/api/v1/platform/institutions/{institution_id}/clients/{client_code}/functions")
-async def list_functions(institution_id: str, client_code: str, ctx: AuthContext = Depends(authorize())):
+async def list_functions(institution_id: str, client_code: str, ctx: AuthContext = Depends(authorize(platform_admin=True))):
     service.require_super_admin(ctx)
     factory = get_session_factory()
     async with factory() as session:
         return await service.list_functions(session, institution_id=institution_id, client_code=client_code)
 
 
+@router.get("/api/v1/platform/institutions/{institution_id}/users")
+async def institution_users(institution_id: str, limit: int = 100, role: str = "", ctx: AuthContext = Depends(authorize(platform_admin=True))):
+    service.require_super_admin(ctx)
+    factory = get_session_factory()
+    async with factory() as session:
+        return await service.list_users(session, institution_id=institution_id, limit=limit, role=role)
+
+
 @router.get("/api/v1/platform/support-sessions")
-async def list_support(limit: int = 20, ctx: AuthContext = Depends(authorize())):
+async def list_support(limit: int = 20, ctx: AuthContext = Depends(authorize(platform_admin=True))):
     service.require_super_admin(ctx)
     factory = get_session_factory()
     async with factory() as session:
@@ -256,7 +392,7 @@ async def support_diagnostics(session_id: str, ctx: AuthContext = Depends(author
 
 
 @router.get("/api/v1/platform/institutions/{institution_id}/capabilities")
-async def get_capabilities(institution_id: str, template: str = "departmental", ctx: AuthContext = Depends(authorize())):
+async def get_capabilities(institution_id: str, template: str | None = None, ctx: AuthContext = Depends(authorize(platform_admin=True))):
     service.require_super_admin(ctx)
     factory = get_session_factory()
     async with factory() as session:
@@ -264,7 +400,7 @@ async def get_capabilities(institution_id: str, template: str = "departmental", 
 
 
 @router.post("/api/v1/platform/institutions/{institution_id}/capabilities")
-async def set_capability(institution_id: str, body: SetCapabilityRequest, ctx: AuthContext = Depends(authorize())):
+async def set_capability(institution_id: str, body: SetCapabilityRequest, ctx: AuthContext = Depends(authorize(platform_admin=True))):
     service.require_super_admin(ctx)
     actor_id, actor_email = _actor(ctx)
     factory = get_session_factory()
@@ -274,3 +410,537 @@ async def set_capability(institution_id: str, body: SetCapabilityRequest, ctx: A
             capability=body.capability, allowed=body.allowed, reason=body.reason,
             actor_id=actor_id, actor_email=actor_email,
         )
+
+
+@router.get("/api/v1/platform/institutions/{institution_id}/personas")
+async def get_personas(institution_id: str, ctx: AuthContext = Depends(authorize(platform_admin=True))):
+    service.require_super_admin(ctx)
+    factory = get_session_factory()
+    async with factory() as session:
+        return await service.get_persona_structure(session, institution_id=institution_id)
+
+
+@router.post("/api/v1/platform/institutions/{institution_id}/personas")
+async def set_persona(institution_id: str, body: SetPersonaPresenceRequest, ctx: AuthContext = Depends(authorize(platform_admin=True))):
+    service.require_super_admin(ctx)
+    actor_id, actor_email = _actor(ctx)
+    factory = get_session_factory()
+    async with factory() as session:
+        return await service.set_persona_presence(
+            session, institution_id=institution_id, persona=body.persona,
+            present=body.present, actor_id=actor_id, actor_email=actor_email,
+        )
+
+
+@router.post("/api/v1/platform/institutions/{institution_id}/capability-template")
+async def set_template(institution_id: str, body: SetCapabilityTemplateRequest, ctx: AuthContext = Depends(authorize(platform_admin=True))):
+    service.require_super_admin(ctx)
+    actor_id, actor_email = _actor(ctx)
+    factory = get_session_factory()
+    async with factory() as session:
+        return await service.set_capability_template(
+            session, institution_id=institution_id, template=body.template,
+            actor_id=actor_id, actor_email=actor_email,
+        )
+
+
+@router.get("/api/v1/platform/org-presets")
+async def scope_presets(ctx: AuthContext = Depends(authorize(platform_admin=True))):
+    service.require_super_admin(ctx)
+    from app.services.scope_preset_service import list_presets
+
+    return {"presets": list_presets()}
+
+
+@router.get("/api/v1/platform/institutions/{institution_id}/org-structure")
+async def get_org_structure(institution_id: str, ctx: AuthContext = Depends(authorize(platform_admin=True))):
+    service.require_super_admin(ctx)
+    factory = get_session_factory()
+    async with factory() as session:
+        return await service.get_org_structure(session, institution_id=institution_id)
+
+
+@router.post("/api/v1/platform/institutions/{institution_id}/org-structure/preset")
+async def apply_scope_preset(institution_id: str, body: ApplyScopePresetRequest, ctx: AuthContext = Depends(authorize(platform_admin=True))):
+    service.require_super_admin(ctx)
+    actor_id, actor_email = _actor(ctx)
+    factory = get_session_factory()
+    async with factory() as session:
+        return await service.apply_scope_preset(
+            session, institution_id=institution_id, preset=body.preset,
+            root_admin_user_id=body.root_admin_user_id,
+            actor_id=actor_id, actor_email=actor_email,
+        )
+
+
+@router.post("/api/v1/platform/institutions/{institution_id}/org-structure/assignments")
+async def assign_org_bundle(institution_id: str, body: AssignScopeBundleRequest, ctx: AuthContext = Depends(authorize(platform_admin=True))):
+    service.require_super_admin(ctx)
+    actor_id, actor_email = _actor(ctx)
+    factory = get_session_factory()
+    async with factory() as session:
+        return await service.assign_org_bundle(
+            session, institution_id=institution_id, user_id=body.user_id,
+            scope_node_id=body.scope_node_id, bundle_id=body.bundle_id,
+            inherit=body.inherit, actor_id=actor_id, actor_email=actor_email,
+        )
+
+
+@router.post("/api/v1/platform/institutions/{institution_id}/org-structure/bundles")
+async def save_bundle(institution_id: str, body: SaveRoleBundleRequest, ctx: AuthContext = Depends(authorize(platform_admin=True))):
+    service.require_super_admin(ctx)
+    actor_id, actor_email = _actor(ctx)
+    factory = get_session_factory()
+    async with factory() as session:
+        return await service.upsert_role_bundle(
+            session, institution_id=institution_id, code=body.code, name=body.name,
+            capabilities=body.capabilities, actor_id=actor_id, actor_email=actor_email,
+        )
+
+
+# ── Setup & customization workspace ──────────────────────────────────────
+from app.modules.platform import groups_service as _groups  # noqa: E402
+from app.modules.platform import roles_service as _roles  # noqa: E402
+from app.modules.platform import tokens_service as _tokens  # noqa: E402
+
+
+@router.get("/api/v1/platform/institutions/{institution_id}/groups")
+async def list_groups(institution_id: str, ctx: AuthContext = Depends(authorize(platform_admin=True))):
+    service.require_super_admin(ctx)
+    factory = get_session_factory()
+    async with factory() as session:
+        return {"items": await _groups.list_groups(session, institution_id)}
+
+
+@router.post("/api/v1/platform/institutions/{institution_id}/groups", status_code=201)
+async def save_group(institution_id: str, body: SaveGroupRequest, ctx: AuthContext = Depends(authorize(platform_admin=True))):
+    service.require_super_admin(ctx)
+    actor_id, actor_email = _actor(ctx)
+    factory = get_session_factory()
+    async with factory() as session:
+        return await _groups.save_group(
+            session, institution_id=institution_id, group_id=body.group_id,
+            group_key=body.group_key, name=body.name, description=body.description,
+            is_active=body.is_active, actor_id=actor_id, actor_email=actor_email,
+        )
+
+
+@router.delete("/api/v1/platform/institutions/{institution_id}/groups/{group_id}")
+async def delete_group(institution_id: str, group_id: str, ctx: AuthContext = Depends(authorize(platform_admin=True))):
+    service.require_super_admin(ctx)
+    actor_id, actor_email = _actor(ctx)
+    factory = get_session_factory()
+    async with factory() as session:
+        return await _groups.delete_group(
+            session, institution_id=institution_id, group_id=group_id,
+            actor_id=actor_id, actor_email=actor_email,
+        )
+
+
+@router.post("/api/v1/platform/institutions/{institution_id}/groups/members")
+async def group_member(institution_id: str, body: GroupMemberRequest, ctx: AuthContext = Depends(authorize(platform_admin=True))):
+    service.require_super_admin(ctx)
+    actor_id, actor_email = _actor(ctx)
+    factory = get_session_factory()
+    async with factory() as session:
+        return await _groups.change_member(
+            session, institution_id=institution_id, group_id=body.group_id,
+            user_id=body.user_id, add=True, actor_id=actor_id, actor_email=actor_email,
+        )
+
+
+@router.post("/api/v1/platform/institutions/{institution_id}/groups/members/remove")
+async def group_member_remove(institution_id: str, body: GroupMemberRequest, ctx: AuthContext = Depends(authorize(platform_admin=True))):
+    service.require_super_admin(ctx)
+    actor_id, actor_email = _actor(ctx)
+    factory = get_session_factory()
+    async with factory() as session:
+        return await _groups.change_member(
+            session, institution_id=institution_id, group_id=body.group_id,
+            user_id=body.user_id, add=False, actor_id=actor_id, actor_email=actor_email,
+        )
+
+
+@router.post("/api/v1/platform/institutions/{institution_id}/groups/roles")
+async def group_role(institution_id: str, body: GroupRoleRequest, ctx: AuthContext = Depends(authorize(platform_admin=True))):
+    service.require_super_admin(ctx)
+    actor_id, actor_email = _actor(ctx)
+    factory = get_session_factory()
+    async with factory() as session:
+        return await _groups.change_group_role(
+            session, institution_id=institution_id, group_id=body.group_id,
+            role_key=body.role_key, scope_type=body.scope_type, scope_id=body.scope_id,
+            add=True, actor_id=actor_id, actor_email=actor_email,
+        )
+
+
+@router.post("/api/v1/platform/institutions/{institution_id}/groups/roles/remove")
+async def group_role_remove(institution_id: str, body: GroupRoleRequest, ctx: AuthContext = Depends(authorize(platform_admin=True))):
+    service.require_super_admin(ctx)
+    actor_id, actor_email = _actor(ctx)
+    factory = get_session_factory()
+    async with factory() as session:
+        return await _groups.change_group_role(
+            session, institution_id=institution_id, group_id=body.group_id,
+            role_key=body.role_key, scope_type=body.scope_type, scope_id=body.scope_id,
+            add=False, actor_id=actor_id, actor_email=actor_email,
+        )
+
+
+@router.get("/api/v1/platform/institutions/{institution_id}/tokens")
+async def list_tokens(institution_id: str, ctx: AuthContext = Depends(authorize(platform_admin=True))):
+    service.require_super_admin(ctx)
+    factory = get_session_factory()
+    async with factory() as session:
+        return {"items": await _tokens.list_tokens(session, institution_id)}
+
+
+@router.post("/api/v1/platform/institutions/{institution_id}/tokens", status_code=201)
+async def create_token(institution_id: str, body: CreateTokenRequest, ctx: AuthContext = Depends(authorize(platform_admin=True))):
+    service.require_super_admin(ctx)
+    actor_id, actor_email = _actor(ctx)
+    factory = get_session_factory()
+    async with factory() as session:
+        return await _tokens.create_token(
+            session, institution_id=institution_id, name=body.name,
+            role_keys=body.role_keys, scope_type=body.scope_type, scope_id=body.scope_id,
+            expires_days=body.expires_days, actor_id=actor_id, actor_email=actor_email,
+        )
+
+
+@router.post("/api/v1/platform/institutions/{institution_id}/tokens/revoke")
+async def revoke_token(institution_id: str, body: TokenActionRequest, ctx: AuthContext = Depends(authorize(platform_admin=True))):
+    service.require_super_admin(ctx)
+    actor_id, actor_email = _actor(ctx)
+    factory = get_session_factory()
+    async with factory() as session:
+        return await _tokens.revoke_token(
+            session, institution_id=institution_id, token_id=body.token_id,
+            actor_id=actor_id, actor_email=actor_email,
+        )
+from app.modules.platform import setup_service as _setup  # noqa: E402
+
+
+@router.get("/api/v1/platform/institutions/{institution_id}/roles")
+async def list_roles(institution_id: str, ctx: AuthContext = Depends(authorize(platform_admin=True))):
+    service.require_super_admin(ctx)
+    factory = get_session_factory()
+    async with factory() as session:
+        return {"items": await _roles.list_roles(session, institution_id)}
+
+
+@router.post("/api/v1/platform/institutions/{institution_id}/roles", status_code=201)
+async def save_role(institution_id: str, body: SaveRoleRequest, ctx: AuthContext = Depends(authorize(platform_admin=True))):
+    service.require_super_admin(ctx)
+    actor_id, actor_email = _actor(ctx)
+    factory = get_session_factory()
+    async with factory() as session:
+        return await _roles.save_role(
+            session, institution_id=institution_id, role_key=body.role_key,
+            name=body.name, description=body.description, axis=body.axis,
+            scope_class=body.scope_class, rank=body.rank,
+            use_static_floor=body.use_static_floor, permissions=body.permissions,
+            actor_id=actor_id, actor_email=actor_email,
+        )
+
+
+@router.delete("/api/v1/platform/institutions/{institution_id}/roles/{role_key}")
+async def delete_role(institution_id: str, role_key: str, ctx: AuthContext = Depends(authorize(platform_admin=True))):
+    service.require_super_admin(ctx)
+    actor_id, actor_email = _actor(ctx)
+    factory = get_session_factory()
+    async with factory() as session:
+        return await _roles.delete_role(
+            session, institution_id=institution_id, role_key=role_key,
+            actor_id=actor_id, actor_email=actor_email,
+        )
+
+
+@router.post("/api/v1/platform/institutions/{institution_id}/roles/{role_key}/capabilities")
+async def save_role_capabilities(
+    institution_id: str, role_key: str, body: RoleCapabilitiesRequest,
+    ctx: AuthContext = Depends(authorize(platform_admin=True)),
+):
+    service.require_super_admin(ctx)
+    actor_id, actor_email = _actor(ctx)
+    factory = get_session_factory()
+    async with factory() as session:
+        return await _roles.save_role_capabilities(
+            session, institution_id=institution_id, role_key=role_key,
+            capabilities=body.capabilities, actor_id=actor_id, actor_email=actor_email,
+        )
+
+
+@router.post("/api/v1/platform/institutions/{institution_id}/roles/assignments")
+async def assign_role(institution_id: str, body: AssignRoleRequest, ctx: AuthContext = Depends(authorize(platform_admin=True))):
+    service.require_super_admin(ctx)
+    actor_id, actor_email = _actor(ctx)
+    factory = get_session_factory()
+    async with factory() as session:
+        return await _roles.assign_role(
+            session, institution_id=institution_id, user_id=body.user_id,
+            role_key=body.role_key, scope_type=body.scope_type, scope_id=body.scope_id,
+            actor_id=actor_id, actor_email=actor_email,
+        )
+
+
+@router.post("/api/v1/platform/institutions/{institution_id}/roles/assignments/remove")
+async def unassign_role(institution_id: str, body: RoleActionRequest, ctx: AuthContext = Depends(authorize(platform_admin=True))):
+    service.require_super_admin(ctx)
+    actor_id, actor_email = _actor(ctx)
+    factory = get_session_factory()
+    async with factory() as session:
+        return await _roles.unassign_role(
+            session, institution_id=institution_id, user_id=body.user_id,
+            role_key=body.role_key, actor_id=actor_id, actor_email=actor_email,
+        )
+
+
+@router.post("/api/v1/platform/institutions/{institution_id}/roles/effective-access")
+async def effective_access(institution_id: str, body: RoleActionRequest, ctx: AuthContext = Depends(authorize(platform_admin=True))):
+    service.require_super_admin(ctx)
+    factory = get_session_factory()
+    async with factory() as session:
+        return await _roles.effective_access(
+            session, institution_id=institution_id, user_id=body.user_id
+        )
+
+
+@router.post("/api/v1/platform/setup/drafts", status_code=201)
+async def save_setup_draft(body: SaveSetupDraftRequest, ctx: AuthContext = Depends(authorize(platform_admin=True))):
+    service.require_super_admin(ctx)
+    actor_id, actor_email = _actor(ctx)
+    factory = get_session_factory()
+    async with factory() as session:
+        return await _setup.save_draft(
+            session, draft_id=body.draft_id, institution_id=body.institution_id,
+            mode=body.mode, config=body.config, actor_id=actor_id, actor_email=actor_email,
+        )
+
+
+@router.get("/api/v1/platform/setup/drafts")
+async def list_setup_drafts(institution_id: str | None = None, ctx: AuthContext = Depends(authorize(platform_admin=True))):
+    service.require_super_admin(ctx)
+    factory = get_session_factory()
+    async with factory() as session:
+        return {"items": await _setup.list_drafts(session, institution_id)}
+
+
+@router.get("/api/v1/platform/setup/drafts/{draft_id}")
+async def get_setup_draft(draft_id: str, ctx: AuthContext = Depends(authorize(platform_admin=True))):
+    service.require_super_admin(ctx)
+    factory = get_session_factory()
+    async with factory() as session:
+        return await _setup.get_draft(session, draft_id)
+
+
+@router.post("/api/v1/platform/setup/preview")
+async def preview_setup(body: PreviewSetupRequest, ctx: AuthContext = Depends(authorize(platform_admin=True))):
+    service.require_super_admin(ctx)
+    factory = get_session_factory()
+    async with factory() as session:
+        return await _setup.preview(
+            session, institution_id=body.institution_id,
+            config=body.config, persona=body.persona,
+        )
+
+
+@router.post("/api/v1/platform/setup/publish")
+async def publish_setup(body: PublishSetupRequest, ctx: AuthContext = Depends(authorize(platform_admin=True))):
+    service.require_super_admin(ctx)
+    actor_id, actor_email = _actor(ctx)
+    factory = get_session_factory()
+    async with factory() as session:
+        return await _setup.publish(
+            session, draft_id=body.draft_id, reason=body.reason,
+            actor_id=actor_id, actor_email=actor_email,
+        )
+
+
+@router.post("/api/v1/platform/setup/operators", status_code=201)
+async def provision_operator(body: ProvisionOperatorRequest, ctx: AuthContext = Depends(authorize(platform_admin=True))):
+    service.require_super_admin(ctx)
+    actor_id, actor_email = _actor(ctx)
+    factory = get_session_factory()
+    async with factory() as session:
+        return await _setup.provision_operator(
+            session, institution_id=body.institution_id, name=body.name,
+            email=body.email, responsibilities=body.responsibilities,
+            actor_id=actor_id, actor_email=actor_email,
+        )
+
+
+@router.post("/api/v1/platform/setup/operators/reset-password")
+async def reset_operator_password(body: OperatorActionRequest, ctx: AuthContext = Depends(authorize(platform_admin=True))):
+    service.require_super_admin(ctx)
+    actor_id, actor_email = _actor(ctx)
+    factory = get_session_factory()
+    async with factory() as session:
+        return await _setup.reset_operator_password(
+            session, institution_id=body.institution_id, user_id=body.user_id,
+            actor_id=actor_id, actor_email=actor_email,
+        )
+
+
+@router.post("/api/v1/platform/setup/operators/revoke")
+async def revoke_operator(body: OperatorActionRequest, ctx: AuthContext = Depends(authorize(platform_admin=True))):
+    service.require_super_admin(ctx)
+    actor_id, actor_email = _actor(ctx)
+    factory = get_session_factory()
+    async with factory() as session:
+        return await _setup.revoke_operator(
+            session, institution_id=body.institution_id, user_id=body.user_id,
+            actor_id=actor_id, actor_email=actor_email,
+        )
+
+
+@router.post("/api/v1/platform/institutions/{institution_id}/module-seats")
+async def set_seat(institution_id: str, body: SetModuleSeatRequest, ctx: AuthContext = Depends(authorize(platform_admin=True))):
+    service.require_super_admin(ctx)
+    actor_id, actor_email = _actor(ctx)
+    factory = get_session_factory()
+    async with factory() as session:
+        return await service.set_module_seat(
+            session, institution_id=institution_id, user_id=body.user_id,
+            module_code=body.module_code, enabled=body.enabled,
+            actor_id=actor_id, actor_email=actor_email,
+        )
+
+
+@router.post("/api/v1/platform/institutions/{institution_id}/org-structure/assignments/transfer")
+async def transfer_org_bundle(institution_id: str, body: TransferAssignmentRequest, ctx: AuthContext = Depends(authorize(platform_admin=True))):
+    service.require_super_admin(ctx)
+    actor_id, actor_email = _actor(ctx)
+    factory = get_session_factory()
+    async with factory() as session:
+        return await service.transfer_org_assignment(
+            session, institution_id=institution_id, user_id=body.user_id,
+            from_unit_id=body.from_unit_id, to_unit_id=body.to_unit_id,
+            bundle_id=body.bundle_id, reason=body.reason,
+            actor_id=actor_id, actor_email=actor_email,
+        )
+
+
+@router.post("/api/v1/platform/institutions/{institution_id}/org-structure/units/{unit_id}/resource")
+async def link_org_resource(institution_id: str, unit_id: str, body: LinkScopeNodeResourceRequest, ctx: AuthContext = Depends(authorize(platform_admin=True))):
+    service.require_super_admin(ctx)
+    actor_id, actor_email = _actor(ctx)
+    factory = get_session_factory()
+    async with factory() as session:
+        return await service.link_scope_node_resource(
+            session, institution_id=institution_id, unit_id=unit_id,
+            resource_type=body.resource_type, resource_id=body.resource_id,
+            actor_id=actor_id, actor_email=actor_email,
+        )
+
+
+@router.delete("/api/v1/platform/institutions/{institution_id}/org-structure/units/{unit_id}")
+async def delete_scope_node(institution_id: str, unit_id: str, ctx: AuthContext = Depends(authorize(platform_admin=True))):
+    service.require_super_admin(ctx)
+    actor_id, actor_email = _actor(ctx)
+    factory = get_session_factory()
+    async with factory() as session:
+        return await service.delete_scope_node(
+            session, institution_id=institution_id, unit_id=unit_id,
+            actor_id=actor_id, actor_email=actor_email,
+        )
+
+
+@router.delete("/api/v1/platform/institutions/{institution_id}/org-structure/assignments/{assignment_id}")
+async def revoke_org_bundle(institution_id: str, assignment_id: str, ctx: AuthContext = Depends(authorize(platform_admin=True))):
+    service.require_super_admin(ctx)
+    actor_id, actor_email = _actor(ctx)
+    factory = get_session_factory()
+    async with factory() as session:
+        return await service.revoke_org_assignment(
+            session, institution_id=institution_id, assignment_id=assignment_id,
+            actor_id=actor_id, actor_email=actor_email,
+        )
+
+
+# ── Control-plane reads for the six-section console ──────────────────────────
+
+@router.get("/api/v1/platform/plans")
+async def plans(ctx: AuthContext = Depends(authorize(platform_admin=True))):
+    service.require_super_admin(ctx)
+    factory = get_session_factory()
+    async with factory() as session:
+        return {"plans": await service.list_plans(session)}
+
+
+@router.post("/api/v1/platform/plans")
+async def save_plan(body: SavePlanRequest, ctx: AuthContext = Depends(authorize(platform_admin=True))):
+    service.require_super_admin(ctx)
+    actor_id, actor_email = _actor(ctx)
+    factory = get_session_factory()
+    async with factory() as session:
+        return await service.save_plan(
+            session, code=body.code, name=body.name, description=body.description,
+            modules=body.modules, quotas=body.quotas, feature_flags=body.feature_flags,
+            is_active=body.is_active, actor_id=actor_id, actor_email=actor_email,
+        )
+
+
+@router.get("/api/v1/platform/institutions/{institution_id}/subscription")
+async def subscription(institution_id: str, ctx: AuthContext = Depends(authorize(platform_admin=True))):
+    service.require_super_admin(ctx)
+    factory = get_session_factory()
+    async with factory() as session:
+        return await service.subscription(session, institution_id=institution_id)
+
+
+@router.get("/api/v1/platform/institutions/{institution_id}/domains")
+async def domains(institution_id: str, ctx: AuthContext = Depends(authorize(platform_admin=True))):
+    service.require_super_admin(ctx)
+    factory = get_session_factory()
+    async with factory() as session:
+        return await service.list_domains(session, institution_id=institution_id)
+
+
+@router.post("/api/v1/platform/institutions/{institution_id}/domains")
+async def set_domain(institution_id: str, body: SetDomainRequest, ctx: AuthContext = Depends(authorize(platform_admin=True))):
+    service.require_super_admin(ctx)
+    actor_id, actor_email = _actor(ctx)
+    factory = get_session_factory()
+    async with factory() as session:
+        return await service.set_domain(
+            session, institution_id=institution_id, domain=body.domain,
+            is_primary=body.is_primary, actor_id=actor_id, actor_email=actor_email,
+        )
+
+
+@router.post("/api/v1/platform/institutions/{institution_id}/functions")
+async def set_function(institution_id: str, body: SetFunctionRequest, ctx: AuthContext = Depends(authorize(platform_admin=True))):
+    service.require_super_admin(ctx)
+    actor_id, actor_email = _actor(ctx)
+    factory = get_session_factory()
+    async with factory() as session:
+        return await service.set_function(
+            session, institution_id=institution_id, client_code=body.client_code,
+            function_code=body.function_code, enabled=body.enabled,
+            actor_id=actor_id, actor_email=actor_email,
+        )
+
+
+@router.get("/api/v1/platform/institutions/{institution_id}/usage")
+async def usage(institution_id: str, ctx: AuthContext = Depends(authorize(platform_admin=True))):
+    service.require_super_admin(ctx)
+    factory = get_session_factory()
+    async with factory() as session:
+        return await service.usage(session, institution_id=institution_id)
+
+
+@router.get("/api/v1/platform/fleet")
+async def fleet(ctx: AuthContext = Depends(authorize(platform_admin=True))):
+    service.require_super_admin(ctx)
+    factory = get_session_factory()
+    async with factory() as session:
+        return await service.fleet(session)
+
+
+@router.get("/api/v1/platform/audit/rows")
+async def audit_rows(institution_id: str = "", limit: int = 100, ctx: AuthContext = Depends(authorize(platform_admin=True))):
+    service.require_super_admin(ctx)
+    factory = get_session_factory()
+    async with factory() as session:
+        return await service.audit_rows(session, institution_id=institution_id, limit=limit)

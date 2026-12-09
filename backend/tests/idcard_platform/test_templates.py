@@ -193,6 +193,45 @@ async def test_archived_blueprint_cannot_be_selected(stage2_db):
             )
 
 
+async def test_archived_blueprint_can_be_restored(stage2_db):
+    async with stage2_db() as session:
+        blueprint = await service.create_blueprint(session, ctx=_ctx(), payload=_payload())
+        version = await service.publish_version(session, ctx=_ctx(), blueprint_id=blueprint["id"])
+        await service.archive_blueprint(session, ctx=_ctx(), blueprint_id=blueprint["id"])
+
+        restored = await service.unarchive_blueprint(
+            session, ctx=_ctx(), blueprint_id=blueprint["id"]
+        )
+        assert restored["status"] == "PUBLISHED"
+        assert (await session.get(IdcardTemplateVersion, version["id"])).status == "PUBLISHED"
+
+        # Published again, so institutions can select it once more.
+        assert await service.list_published_versions(session)
+        selected = await service.select_published_version(
+            session, institution_id="mrcet", version_id=version["id"], actor="admin"
+        )
+        assert selected["blueprint_version_id"] == version["id"]
+
+        # Restoring an already-live blueprint is rejected.
+        with pytest.raises(HTTPException) as not_archived:
+            await service.unarchive_blueprint(
+                session, ctx=_ctx(), blueprint_id=blueprint["id"]
+            )
+        assert not_archived.value.status_code == 409
+
+
+async def test_restore_draft_only_blueprint_returns_to_draft(stage2_db):
+    async with stage2_db() as session:
+        blueprint = await service.create_blueprint(session, ctx=_ctx(), payload=_payload())
+        await service.archive_blueprint(session, ctx=_ctx(), blueprint_id=blueprint["id"])
+
+        restored = await service.unarchive_blueprint(
+            session, ctx=_ctx(), blueprint_id=blueprint["id"]
+        )
+        assert restored["status"] == "DRAFT"
+        assert [v["status"] for v in restored["versions"]] == ["DRAFT"]
+
+
 async def test_platform_template_http_surface(stage2_db):
     async with AsyncClient(
         transport=ASGITransport(app=_platform_app(stage2_db, _ctx())), base_url="http://test"

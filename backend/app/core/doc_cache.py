@@ -1,3 +1,5 @@
+from app.core.redis import tenant_key
+
 """
 Document Cache — Redis-backed cache for frequently-read, rarely-changing documents.
 Eliminates database round-trips on every schedule, cohort,
@@ -24,7 +26,7 @@ DEFAULT_CACHE_TTL = 86400
 async def get_cached_doc(collection: str, doc_id: str, ttl: int = DEFAULT_CACHE_TTL) -> dict | None:
     from app.core import redis as redis_core
 
-    cache_key = f"doc:{collection}:{doc_id}"
+    cache_key = tenant_key(f"doc:{collection}:{doc_id}")
 
     try:
         redis_client = redis_core.redis_client
@@ -42,7 +44,7 @@ async def get_cached_doc(collection: str, doc_id: str, ttl: int = DEFAULT_CACHE_
 async def invalidate_doc_cache(collection: str, doc_id: str) -> None:
     from app.core import redis as redis_core
 
-    cache_key = f"doc:{collection}:{doc_id}"
+    cache_key = tenant_key(f"doc:{collection}:{doc_id}")
     try:
         redis_client = redis_core.redis_client
         if redis_client:

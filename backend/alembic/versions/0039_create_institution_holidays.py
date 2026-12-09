@@ -48,5 +48,5 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    op.drop_index("ix_institution_holidays_inst_date", table_name=TABLE_NAME)
+    op.drop_index("ix_institution_holidays_inst_date", table_name=TABLE_NAME, if_exists=True)
     op.drop_table(TABLE_NAME)

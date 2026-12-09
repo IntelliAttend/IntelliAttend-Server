@@ -15,7 +15,26 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
 from app.core.constants import UserRole
+from app.core.tenancy.context import (
+    TenantContext,
+    clear_tenant_context,
+    set_tenant_context,
+)
 from app.modules.sessions.service import SessionService
+
+
+@pytest.fixture(autouse=True)
+def _campus_on_the_stack():
+    """These are request-path services, so a campus is on the stack.
+
+    The endpoint this file covers sits behind ``authorize()``, which
+    establishes the campus before the service runs. The service now
+    refuses to query a tenant table without one - fail closed - so the
+    test has to reproduce the request it is simulating.
+    """
+    set_tenant_context(TenantContext(tenant_id="campus_a", role="faculty"))
+    yield
+    clear_tenant_context()
 
 
 class FakeDB:

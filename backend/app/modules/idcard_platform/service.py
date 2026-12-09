@@ -571,6 +571,52 @@ async def archive_blueprint(
 
 
 @platform_level
+async def unarchive_blueprint(
+    session: AsyncSession, *, ctx: AuthContext, blueprint_id: str
+) -> dict[str, Any]:
+    """Restore an archived blueprint so it can be edited/published again.
+
+    Returns to PUBLISHED when a published version exists (institutions can
+    select it again); otherwise returns to DRAFT. The most recent archived
+    version is revived as an editable DRAFT so the designer can continue.
+    """
+    blueprint = await session.get(IdcardTemplateBlueprint, blueprint_id)
+    if blueprint is None:
+        raise HTTPException(status_code=404, detail={"error_code": "BLUEPRINT_NOT_FOUND"})
+    if blueprint.status != "ARCHIVED":
+        raise HTTPException(status_code=409, detail={"error_code": "BLUEPRINT_NOT_ARCHIVED"})
+    versions = (
+        await session.execute(
+            select(IdcardTemplateVersion)
+            .where(IdcardTemplateVersion.blueprint_id == blueprint_id)
+            .order_by(IdcardTemplateVersion.version.desc())
+        )
+    ).scalars().all()
+    has_published = any(version.status == "PUBLISHED" for version in versions)
+    # Revive the newest archived version as a draft so the designer stays editable.
+    for version in versions:
+        if version.status == "ARCHIVED":
+            version.status = "DRAFT"
+            version.updated_at = datetime.now(UTC)
+            break
+    blueprint.status = "PUBLISHED" if has_published else "DRAFT"
+    blueprint.updated_at = datetime.now(UTC)
+    await record_audit(
+        session,
+        ctx=ctx,
+        action="ID_CARD_BLUEPRINT_UNARCHIVED",
+        target_type="idcard_template_blueprint",
+        target_id=blueprint_id,
+        detail={
+            "template_code": blueprint.template_code,
+            "restored_status": blueprint.status,
+        },
+    )
+    await session.flush()
+    return await get_blueprint(session, blueprint_id)
+
+
+@platform_level
 async def list_published_versions(session: AsyncSession) -> list[dict[str, Any]]:
     rows = (
         await session.execute(

@@ -97,5 +97,13 @@ async def invalidate_hydration_version(room_id: str) -> None:
         logger.warning("Hydration version invalidation error: %s", e)
 
 
-def get_session():
+def session_maker():
+    """The async session factory, for callers that build their own session.
+
+    Named `session_maker`, not `get_session`, on purpose. `app.core.database`
+    also exports a `get_session`, and it is an async *generator* — so
+    `get_session()()` there is a TypeError, while here it is how you get a
+    session. Two same-named helpers with different calling conventions is
+    a trap; this one says what it returns.
+    """
     return get_session_factory()

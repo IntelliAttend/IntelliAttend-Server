@@ -32,6 +32,7 @@ async def apply_leave(
             from_date=body.from_date,
             to_date=body.to_date,
             reason=body.reason,
+            attachment_ids=body.attachment_ids,
         )
     except ValueError as e:
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(e))

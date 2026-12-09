@@ -46,7 +46,11 @@ async def platform_db():
                     institution_id="mrcet", module_code="id_cards", enabled=True, config={}
                 ),
                 InstitutionModule(
-                    institution_id="other", module_code="id_cards", enabled=False, config={}
+                    institution_id="other",
+                    module_code="id_cards",
+                    enabled=False,
+                    access_mode="disabled",
+                    config={},
                 ),
             ]
         )

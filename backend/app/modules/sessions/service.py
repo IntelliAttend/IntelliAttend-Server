@@ -1,5 +1,6 @@
 import logging
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
+from datetime import time as dt_time
 
 from fastapi import HTTPException
 from sqlalchemy import func, select
@@ -9,6 +10,8 @@ from app.core.authorization import AuthContext
 from app.core.config import settings
 from app.core.constants import UserRole
 from app.core.database import get_session_factory
+from app.core.tenancy.repository import guard_fetch_or_none, scope_select
+from app.core.time import current_timezone, local_to_utc
 from app.models.attendance_session import AttendanceRecord, AttendanceSession
 from app.models.department import Course, Room, Section
 from app.models.enrollment import TimetableSlot
@@ -19,12 +22,35 @@ from app.models.user import User
 logger = logging.getLogger(__name__)
 
 
-def _as_naive_utc(value: str) -> datetime:
-    """Parse an ISO timestamp (with or without offset) as naive UTC for comparison."""
-    dt = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
-    if dt.tzinfo is not None:
-        dt = dt.astimezone(UTC).replace(tzinfo=None)
-    return dt
+def _as_utc(value: str | datetime) -> datetime:
+    """Parse an ISO timestamp as an aware UTC instant.
+
+    Naive input is interpreted as UTC, never as server-local time.
+    """
+    dt = value if isinstance(value, datetime) else datetime.fromisoformat(
+        str(value).replace("Z", "+00:00")
+    )
+    if dt.tzinfo is None:
+        return dt.replace(tzinfo=UTC)
+    return dt.astimezone(UTC)
+
+
+def _date_bounds(
+    date_from: str | None,
+    date_to: str | None,
+    timezone_name: str | None = None,
+) -> tuple[datetime | None, datetime | None]:
+    """Tenant-local calendar day boundaries expressed as aware UTC instants."""
+    zone = timezone_name or current_timezone()
+    start = None
+    end = None
+    if date_from:
+        d0 = date.fromisoformat(date_from)
+        start = local_to_utc(datetime.combine(d0, dt_time.min), zone)
+    if date_to:
+        d1 = date.fromisoformat(date_to) + timedelta(days=1)
+        end = local_to_utc(datetime.combine(d1, dt_time.min), zone)
+    return start, end
 
 
 class SessionService:
@@ -36,30 +62,31 @@ class SessionService:
         section_id: str | None = None,
         date_from: str | None = None,
         date_to: str | None = None,
+        section_ids: set[str] | None = None,
     ) -> list[dict]:
         factory = get_session_factory()
         async with factory() as session:
             present_subq = (
-                select(
+                scope_select(select(
                     AttendanceRecord.session_id,
                     func.count(AttendanceRecord.id).label("present_count"),
-                )
+                ), AttendanceRecord)
                 .where(AttendanceRecord.status == "present")
                 .group_by(AttendanceRecord.session_id)
                 .subquery()
             )
 
             total_subq = (
-                select(
+                scope_select(select(
                     AttendanceRecord.session_id,
                     func.count(AttendanceRecord.id).label("total_count"),
-                )
+                ), AttendanceRecord)
                 .group_by(AttendanceRecord.session_id)
                 .subquery()
             )
 
             stmt = (
-                select(
+                scope_select(select(
                     AttendanceSession.id,
                     AttendanceSession.course_code,
                     AttendanceSession.faculty_id,
@@ -74,7 +101,7 @@ class SessionService:
                     TimetableSlot.end_time.label("slot_end_time"),
                     present_subq.c.present_count,
                     total_subq.c.total_count,
-                )
+                ), AttendanceSession)
                 .join(Course, AttendanceSession.course_code == Course.code)
                 .outerjoin(TimetableSlot, AttendanceSession.slot_id == TimetableSlot.id)
                 .outerjoin(present_subq, AttendanceSession.id == present_subq.c.session_id)
@@ -87,23 +114,14 @@ class SessionService:
                 stmt = stmt.where(AttendanceSession.status == status_filter)
             if section_id:
                 stmt = stmt.where(AttendanceSession.section_id == section_id)
+            if section_ids:
+                stmt = stmt.where(AttendanceSession.section_id.in_(section_ids))
             if date_from or date_to:
-                # The frontend sends IST calendar dates (YYYY-MM-DD). created_at
-                # is stored in UTC. Convert the IST day boundaries to UTC so the
-                # filter matches the session's IST date (the same convention the
-                # frontend uses when it derives a session's date for display).
-                from datetime import UTC, datetime, timedelta
-
-                IST_OFFSET = timedelta(hours=5, minutes=30)
-                if date_from:
-                    d0 = datetime.fromisoformat(date_from).replace(tzinfo=UTC) - IST_OFFSET
+                # Calendar dates are tenant-local; stored timestamps are UTC.
+                d0, d1 = _date_bounds(date_from, date_to)
+                if d0 is not None:
                     stmt = stmt.where(AttendanceSession.created_at >= d0)
-                if date_to:
-                    d1 = (
-                        datetime.fromisoformat(date_to).replace(tzinfo=UTC)
-                        + timedelta(days=1)
-                        - IST_OFFSET
-                    )
+                if d1 is not None:
                     stmt = stmt.where(AttendanceSession.created_at < d1)
 
             result = await session.execute(stmt)
@@ -143,7 +161,7 @@ class SessionService:
             s
             for s in sessions
             if (s["started_at"] or s["created_at"]) is not None
-            and _as_naive_utc(s["started_at"] or s["created_at"]) >= cutoff
+            and _as_utc(s["started_at"] or s["created_at"]) >= cutoff
         ]
 
     @staticmethod
@@ -165,7 +183,7 @@ class SessionService:
                 owns = None
                 factory = get_session_factory()
                 async with factory() as check_db:
-                    owns = await check_db.get(AttendanceSession, session_id)
+                    owns = guard_fetch_or_none(await check_db.get(AttendanceSession, session_id))
                 if owns is None:
                     raise HTTPException(status_code=404, detail="Session not found")
                 if owns.faculty_id != ctx.user_id:
@@ -185,7 +203,7 @@ class SessionService:
         async with factory() as db:
             # Fetch the session with joined course, faculty, section, room
             stmt = (
-                select(
+                scope_select(select(
                     AttendanceSession,
                     Course.name.label("course_name"),
                     Course.credits,
@@ -200,7 +218,7 @@ class SessionService:
                     Room.building,
                     TimetableSlot.start_time.label("slot_start_time"),
                     TimetableSlot.end_time.label("slot_end_time"),
-                )
+                ), AttendanceSession)
                 .join(Course, AttendanceSession.course_code == Course.code)
                 .join(User, AttendanceSession.faculty_id == User.id)
                 .outerjoin(FacultyProfile, User.id == FacultyProfile.user_id)
@@ -218,14 +236,14 @@ class SessionService:
 
             # Fetch attendance records with student details
             records_stmt = (
-                select(
+                scope_select(select(
                     AttendanceRecord.student_id,
                     AttendanceRecord.status,
                     AttendanceRecord.confidence_score,
                     AttendanceRecord.scanned_at,
                     User.name.label("student_name"),
                     StudentProfile.roll_number,
-                )
+                ), AttendanceRecord)
                 .join(User, AttendanceRecord.student_id == User.id)
                 .outerjoin(StudentProfile, User.id == StudentProfile.user_id)
                 .where(AttendanceRecord.session_id == session_id)
@@ -304,7 +322,7 @@ class SessionService:
 
         factory = get_session_factory()
         async with factory() as db:
-            session = await db.get(AttendanceSession, session_id)
+            session = guard_fetch_or_none(await db.get(AttendanceSession, session_id))
             if not session:
                 raise HTTPException(status_code=404, detail="Session not found")
 
@@ -364,7 +382,7 @@ class SessionService:
 
             # Recompute present/absent counts for the response
             counts = await db.execute(
-                select(AttendanceRecord.status, func.count())
+                scope_select(select(AttendanceRecord.status, func.count()), AttendanceRecord)
                 .where(AttendanceRecord.session_id == session_id)
                 .group_by(AttendanceRecord.status)
             )

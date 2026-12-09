@@ -1,6 +1,8 @@
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 
 from app.core.authorization import AuthContext, authorize
+from app.core.database import get_session_factory
+from app.core.tenancy.scoped import request_scope, scoped_section_ids
 from app.modules.timetable import schemas
 from app.modules.timetable.service import TimetableService
 
@@ -9,9 +11,14 @@ router = APIRouter(prefix="/v2/admin/timetable-slots", tags=["Admin: Timetable"]
 
 @router.get("", response_model=list[schemas.TimetableSlotResponse])
 async def list_slots(
+    request: Request,
     ctx: AuthContext = Depends(authorize()),
 ):
-    return await TimetableService.list_slots()
+    factory = get_session_factory()
+    async with factory() as session:
+        resource_ids = await request_scope(session, request, ctx)
+        section_ids = await scoped_section_ids(session, ctx.institution_id, resource_ids)
+    return await TimetableService.list_slots(section_ids=section_ids)
 
 
 @router.post("", status_code=status.HTTP_201_CREATED)

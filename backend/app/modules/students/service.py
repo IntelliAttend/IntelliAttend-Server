@@ -4,6 +4,7 @@ from datetime import UTC
 from sqlalchemy import func, select
 
 from app.core.database import bind_session_tenant, get_session_factory
+from app.core.tenancy.repository import guard_fetch_or_none, scope_select
 from app.models.attendance_session import AttendanceSummary
 from app.models.department import Department, Section
 from app.models.enrollment import Enrollment
@@ -14,7 +15,6 @@ from app.services.notification_service import NotificationService
 
 logger = logging.getLogger(__name__)
 
-
 class StudentService:
     @staticmethod
     async def list_students(
@@ -22,11 +22,12 @@ class StudentService:
         offset: int = 0,
         department: str | None = None,
         section: str | None = None,
+        resource_ids: set[str] | None = None,
     ) -> list[dict]:
         factory = get_session_factory()
         async with factory() as session:
             stmt = (
-                select(
+                scope_select(select(
                     User.id.label("student_id"),
                     User.name,
                     User.email,
@@ -42,11 +43,23 @@ class StudentService:
                     StudentProfile.category,
                     Department.name.label("department_name"),
                     Section.name.label("section_name"),
-                )
+                ), User)
                 .join(StudentProfile, User.id == StudentProfile.user_id, isouter=True)
                 .join(Department, StudentProfile.department_id == Department.id, isouter=True)
                 .join(Section, StudentProfile.section_id == Section.id, isouter=True)
                 .where(User.role == "student", User.is_active == True)
+                .where(
+                    StudentProfile.department_id == department
+                    if department else True
+                )
+                .where(
+                    StudentProfile.section_id == section
+                    if section else True
+                )
+                .where(
+                    StudentProfile.department_id.in_(resource_ids)
+                    if resource_ids else True
+                )
                 .order_by(StudentProfile.roll_number)
                 .offset(offset)
                 .limit(limit)
@@ -82,7 +95,7 @@ class StudentService:
         factory = get_session_factory()
         async with factory() as session:
             stmt = (
-                select(
+                scope_select(select(
                     User.id.label("student_id"),
                     User.name,
                     User.email,
@@ -118,7 +131,7 @@ class StudentService:
                     StudentProfile.category,
                     Department.name.label("department_name"),
                     Section.name.label("section_name"),
-                )
+                ), User)
                 .join(StudentProfile, User.id == StudentProfile.user_id, isouter=True)
                 .join(Department, StudentProfile.department_id == Department.id, isouter=True)
                 .join(Section, StudentProfile.section_id == Section.id, isouter=True)
@@ -132,13 +145,13 @@ class StudentService:
             if not row:
                 return None
 
-            enroll_stmt = select(
+            enroll_stmt = scope_select(select(
                 Enrollment.course_code,
                 Enrollment.section_id,
                 Enrollment.academic_year,
                 Enrollment.semester,
                 Enrollment.status,
-            ).where(Enrollment.student_id == student_id, Enrollment.status == "active")
+            ), Enrollment).where(Enrollment.student_id == student_id, Enrollment.status == "active")
             enrollments = (await session.execute(enroll_stmt)).all()
 
             avg_stmt = select(func.avg(AttendanceSummary.attendance_percentage)).where(
@@ -196,67 +209,113 @@ class StudentService:
             }
 
     @staticmethod
-    async def create_student(data: dict) -> dict:
-        factory = get_session_factory()
-        async with factory() as session:
-            roll = data["roll_number"].upper()
-            user_id = f"{roll.lower()}@mrcet.ac.in"
+    async def create_student(
+        data: dict, *, actor_id: str = "", institution_id: str = ""
+    ) -> dict:
+        """Create a student with one-time credentials, tenant-scoped by design."""
+        import secrets
+        import string
 
-            # Check if user exists
-            existing_user = await session.get(User, user_id)
+        from firebase_admin import auth as firebase_auth
+
+        from app.services.admin.board_admin_service import BoardAdminService
+
+        factory = get_session_factory()
+        fb_uid: str | None = None
+        async with factory() as session:
+            from app.core.identity import student_identity
+
+            roll = data["roll_number"].upper()
+            # The identity is derived from the tenant, never from a literal
+            # school domain, so two schools can both have a "26-001".
+            user_id, email_domain = await student_identity(session, roll)
+            email = user_id
+
+            existing_user = guard_fetch_or_none(await session.get(User, user_id))
             if existing_user:
                 raise ValueError("STUDENT_EXISTS")
 
-            user = User(
-                id=user_id,
-                institution_id="mrcet",
-                email=data["email"],
-                role="student",
-                name=data["name"],
-                phone=data.get("phone"),
-                auth_status="pending",
-                first_login_completed=False,
-                is_test_account=False,
-                is_active=True,
-            )
-            session.add(user)
+            alphabet = string.ascii_letters + string.digits
+            temp_password = "".join(secrets.choice(alphabet) for _ in range(12))
+            try:
+                fb_user = firebase_auth.create_user(
+                    email=email, password=temp_password, display_name=data["name"],
+                )
+                fb_uid = fb_user.uid
+            except firebase_auth.EmailAlreadyExistsError as exc:
+                # Never adopt a Firebase identity that may belong elsewhere.
+                raise ValueError("STUDENT_EXISTS") from exc
+            except Exception as exc:
+                raise ValueError(f"FIREBASE_CREATION_FAILED: {exc}") from exc
+            if not BoardAdminService._verify_firebase_credentials(email, temp_password):
+                firebase_auth.delete_user(fb_uid)
+                fb_uid = None
+                raise ValueError("CREDENTIAL_VERIFICATION_FAILED")
 
-            from app.core.tenancy.repository import stamp_if_context
+            try:
+                user = User(
+                    id=user_id,
+                    email=email,
+                    role="student",
+                    firebase_uid=fb_uid,
+                    name=data["name"],
+                    phone=data.get("phone"),
+                    auth_status="pending",
+                    first_login_completed=False,
+                    is_test_account=False,
+                    is_active=True,
+                )
+                session.add(user)
 
-            sp = StudentProfile(
-                user_id=user_id,
-                roll_number=roll,
-                department_id=data.get("department_id"),
-                section_id=data.get("section_id"),
-                year=data.get("year"),
-                enrollment_year=data.get("enrollment_year"),
-                dob=data.get("dob"),
-                gender=data.get("gender"),
-                personal_email=data.get("personal_email"),
-                father_name=data.get("father_name"),
-                father_phone=data.get("father_phone"),
-                permanent_address=data.get("permanent_address"),
-                admission_type=data.get("admission_type"),
-                entrance_rank=data.get("entrance_rank"),
-                ssc_school=data.get("ssc_school"),
-                ssc_score=data.get("ssc_score"),
-                ssc_passout_year=data.get("ssc_passout_year"),
-                inter_college=data.get("inter_college"),
-                inter_score=data.get("inter_score"),
-                inter_passout_year=data.get("inter_passout_year"),
-                diploma_college=data.get("diploma_college"),
-                diploma_score=data.get("diploma_score"),
-                diploma_passout_year=data.get("diploma_passout_year"),
-                btech_cgpa=data.get("btech_cgpa"),
-                backlogs_count=data.get("backlogs_count"),
-                photo_url=data.get("photo_url"),
-                village=data.get("village"),
-                category=data.get("category"),
-            )
-            stamp_if_context(sp)
-            session.add(sp)
-            await session.commit()
-            logger.info("Created student %s (%s)", user_id, roll)
+                from app.core.tenancy.audit import record_tenant_audit
+                from app.core.tenancy.repository import stamp_if_context
+
+                await record_tenant_audit(
+                    session, institution_id=institution_id or "", actor_id=actor_id,
+                    action="STUDENT_CREATED", target_id=user_id,
+                    detail={"email": email, "roll_number": roll},
+                )
+
+                sp = StudentProfile(
+                    user_id=user_id,
+                    roll_number=roll,
+                    department_id=data.get("department_id"),
+                    section_id=data.get("section_id"),
+                    year=data.get("year"),
+                    enrollment_year=data.get("enrollment_year"),
+                    dob=data.get("dob"),
+                    gender=data.get("gender"),
+                    personal_email=data.get("personal_email"),
+                    father_name=data.get("father_name"),
+                    father_phone=data.get("father_phone"),
+                    permanent_address=data.get("permanent_address"),
+                    admission_type=data.get("admission_type"),
+                    entrance_rank=data.get("entrance_rank"),
+                    ssc_school=data.get("ssc_school"),
+                    ssc_score=data.get("ssc_score"),
+                    ssc_passout_year=data.get("ssc_passout_year"),
+                    inter_college=data.get("inter_college"),
+                    inter_score=data.get("inter_score"),
+                    inter_passout_year=data.get("inter_passout_year"),
+                    diploma_college=data.get("diploma_college"),
+                    diploma_score=data.get("diploma_score"),
+                    diploma_passout_year=data.get("diploma_passout_year"),
+                    btech_cgpa=data.get("btech_cgpa"),
+                    backlogs_count=data.get("backlogs_count"),
+                    photo_url=data.get("photo_url"),
+                    village=data.get("village"),
+                    category=data.get("category"),
+                )
+                stamp_if_context(sp)
+                session.add(sp)
+                await session.commit()
+            except Exception:
+                if fb_uid:
+                    try:
+                        firebase_auth.delete_user(fb_uid)
+                    except Exception:
+                        logger.exception("could not roll back Firebase user %s", fb_uid)
+                raise
 
             # Admission → identity card. This session came from the factory
             # directly (no request TenantContext), so bind it to the student's
@@ -265,7 +324,11 @@ class StudentService:
             await bind_session_tenant(session, user.institution_id)
             await StudentService._issue_card_after_admission(session, user)
 
-            return {"id": user_id, "roll_number": roll, "name": user.name}
+        logger.info("Created student %s (%s)", user_id, roll)
+        return {
+            "id": user_id, "roll_number": roll, "name": data["name"],
+            "email": email, "temporary_password": temp_password,
+        }
 
     @staticmethod
     async def _issue_card_after_admission(session, user: User) -> None:
@@ -327,7 +390,7 @@ class StudentService:
     async def update_student(student_id: str, data: dict) -> None:
         factory = get_session_factory()
         async with factory() as session:
-            user = await session.get(User, student_id)
+            user = guard_fetch_or_none(await session.get(User, student_id))
             if not user or user.role != "student":
                 raise ValueError("STUDENT_NOT_FOUND")
 
@@ -336,13 +399,15 @@ class StudentService:
             if "phone" in data:
                 user.phone = data["phone"]
 
-            sp_stmt = select(StudentProfile).where(StudentProfile.user_id == student_id)
+            sp_stmt = scope_select(select(StudentProfile), StudentProfile).where(StudentProfile.user_id == student_id)
             sp = (await session.execute(sp_stmt)).scalar_one_or_none()
 
             if sp:
                 # Update base profile
                 if "section_id" in data:
                     sp.section_id = data["section_id"]
+                if "roll_number" in data:
+                    sp.roll_number = data["roll_number"]
                 if "department_id" in data:
                     sp.department_id = data["department_id"]
                 if "year" in data:
@@ -389,16 +454,51 @@ class StudentService:
         logger.info("Updated student %s: %s", student_id, data)
 
     @staticmethod
+    async def allot_section(student_ids: list[str], section_id: str) -> int:
+        factory = get_session_factory()
+        async with factory() as session:
+            from sqlalchemy import select, update
+
+            from app.core.tenancy.repository import scope_select
+            from app.models.student_profile import StudentProfile
+
+            stmt = update(StudentProfile).where(
+                StudentProfile.user_id.in_(student_ids)
+            ).values(section_id=section_id)
+            result = await session.execute(stmt)
+            await session.commit()
+            return result.rowcount
+
+    @staticmethod
+    async def allot_roll_numbers(assignments: list[dict]) -> int:
+        factory = get_session_factory()
+        async with factory() as session:
+            from app.models.student_profile import StudentProfile
+            count = 0
+            for a in assignments:
+                sid = a.get("student_id")
+                roll = a.get("roll_number")
+                if sid and roll:
+                    from sqlalchemy import update
+                    stmt = update(StudentProfile).where(
+                        StudentProfile.user_id == sid
+                    ).values(roll_number=roll)
+                    await session.execute(stmt)
+                    count += 1
+            await session.commit()
+            return count
+
+    @staticmethod
     async def delete_student(student_id: str) -> None:
         factory = get_session_factory()
         async with factory() as session:
-            user = await session.get(User, student_id)
+            user = guard_fetch_or_none(await session.get(User, student_id))
             if not user or user.role != "student":
                 raise ValueError("STUDENT_NOT_FOUND")
 
             # Soft delete by marking inactive and recording deleted_at
             user.is_active = False
-            sp_stmt = select(StudentProfile).where(StudentProfile.user_id == student_id)
+            sp_stmt = scope_select(select(StudentProfile), StudentProfile).where(StudentProfile.user_id == student_id)
             sp = (await session.execute(sp_stmt)).scalar_one_or_none()
             if sp:
                 from datetime import datetime, timezone
@@ -414,7 +514,7 @@ class StudentService:
         async with factory() as session:
             from app.models.department import Device
 
-            stmt = select(Device).where(Device.user_id == student_id, Device.status == "active")
+            stmt = scope_select(select(Device), Device).where(Device.user_id == student_id, Device.status == "active")
             devices = (await session.execute(stmt)).scalars().all()
             for d in devices:
                 d.status = "inactive"
@@ -426,7 +526,7 @@ class StudentService:
     async def toggle_status(user_id: str, current_status: str, admin_uid: str) -> str:
         factory = get_session_factory()
         async with factory() as session:
-            user = await session.get(User, user_id)
+            user = guard_fetch_or_none(await session.get(User, user_id))
             if not user:
                 raise ValueError("USER_NOT_FOUND")
 

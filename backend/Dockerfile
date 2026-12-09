@@ -12,6 +12,13 @@ RUN apt-get update && apt-get install -y \
     && rm -rf /var/lib/apt/lists/*
 
 # Copy requirements
+#
+# requirements.txt is the RUNTIME set only: exact pins, no test framework, no
+# linter, no type checker. The development set lives in requirements-dev.txt
+# and is never installed into this image. Regenerate the lock with:
+#
+#     pip-compile requirements.in -o requirements.txt
+#
 COPY requirements.txt .
 
 # Install Python dependencies

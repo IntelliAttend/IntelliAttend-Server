@@ -9,7 +9,11 @@ from app.models.base import Base
 class BoardHeartbeat(Base):
     __tablename__ = "board_heartbeats"
 
-    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    id: Mapped[int] = mapped_column(
+        BigInteger().with_variant(Integer, "sqlite"),
+        primary_key=True,
+        autoincrement=True,
+    )
     institution_id: Mapped[str] = mapped_column(
         String(20), ForeignKey("institutions.id", ondelete="CASCADE"), nullable=True
     )

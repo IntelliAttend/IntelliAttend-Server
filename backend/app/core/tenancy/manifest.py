@@ -39,6 +39,8 @@ class RouteEntry:
 # Matched longest-first; every other authenticated product route defaults
 # to TENANT via the final "/" entry below.
 ROUTE_MANIFEST: tuple[RouteEntry, ...] = (
+    # Detailed diagnostic returns user rows and schema metadata: platform only.
+    RouteEntry("/api/v1/health/diag", RouteClass.PLATFORM),
     RouteEntry("/api/v1/health", RouteClass.PUBLIC),
     RouteEntry("/health", RouteClass.PUBLIC),
     RouteEntry("/docs", RouteClass.PUBLIC),
@@ -57,6 +59,19 @@ ROUTE_MANIFEST: tuple[RouteEntry, ...] = (
     RouteEntry("/api/v1/transport/tap", RouteClass.DEVICE),
     RouteEntry("/api/v1/transport/position", RouteClass.DEVICE),
     RouteEntry("/api/v1/device", RouteClass.DEVICE),
+    # Public branding: a promo poster is fetched by an image tag, which
+    # cannot send an Authorization header. The path is an object-storage
+    # key, not a filesystem path, and the file name is a uuid.
+    RouteEntry("/api/v1/public", RouteClass.PUBLIC),
+    # Pre-login account endpoints. Each authenticates in the body with the
+    # caller's own token, or answers only within the tenant that the
+    # request's hostname resolves to.
+    RouteEntry("/api/v1/auth/status", RouteClass.PUBLIC),
+    RouteEntry("/api/v1/auth/verify-session", RouteClass.PUBLIC),
+    RouteEntry("/api/v1/auth/check-account", RouteClass.PUBLIC),
+    # Server clock and version banner: no tenant data.
+    RouteEntry("/api/v1/time", RouteClass.PUBLIC),
+    RouteEntry("/api/v2/system/version-check", RouteClass.PUBLIC),
     # RFID readers authenticate with device credentials, never a user login.
     # The polling endpoint stays TENANT (admin UI); the longer prefix wins.
     RouteEntry("/api/v1/rfid/reader-events/latest", RouteClass.TENANT),

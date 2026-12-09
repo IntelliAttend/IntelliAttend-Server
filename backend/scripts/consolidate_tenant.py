@@ -29,7 +29,10 @@ import os
 import sys
 from collections import Counter
 
-import psycopg
+try:
+    import psycopg
+except ImportError:  # older hosts only have psycopg2
+    import psycopg2 as psycopg
 
 DEFAULT_DSN = os.environ.get("CONSOLIDATE_DSN") or os.environ.get("DATABASE_URL")
 SAFE_DATABASES = {"intelliattend_dev", "intelliattend_test"}
@@ -135,10 +138,12 @@ def verify(cur, target: str) -> list[str]:
 
 def report(cur, title: str, target: str) -> None:
     print(f"\n=== {title} ===")
-    print("institutions:", [r[0] for r in cur.execute("select id from institutions order by 1")])
-    print("users by tenant:", list(cur.execute(
+    cur.execute("select id from institutions order by 1")
+    print("institutions:", [r[0] for r in cur.fetchall()])
+    cur.execute(
         "select coalesce(institution_id,'(null)'), count(*) from users group by 1 order by 1"
-    )))
+    )
+    print("users by tenant:", list(cur.fetchall()))
     print("live students:", scalar(
         cur,
         "select count(*) from student_profiles sp join users u on u.id=sp.user_id "
@@ -198,7 +203,66 @@ def main() -> int:
         tables = tenant_tables(cur)
         reassigned: Counter[str] = Counter()
 
+        # Tables that point at academic_terms. A source tenant may hold the
+        # same (year, semester) term as the target; the unique index forbids
+        # moving both rows, so repoint references and drop the duplicate first.
+        term_ref_tables = (
+            "attendance_sessions",
+            "enrollments",
+            "exam_cycles",
+            "faculty_allocations",
+            "sections",
+        )
+
         if source_exists:
+            cur.execute(
+                """
+                select s.id, t.id
+                from academic_terms s
+                join academic_terms t
+                  on t.institution_id = %s
+                 and (
+                        t.code = s.code
+                     or (t.academic_year = s.academic_year and t.semester = s.semester)
+                 )
+                where s.institution_id = %s
+                """,
+                (args.target, args.source),
+            )
+            pairs = cur.fetchall()
+            collisions: dict[str, str] = {}
+            for source_term, target_term in pairs:
+                collisions[source_term] = target_term
+            cur.execute(
+                "select table_name from information_schema.tables where table_schema = 'public'"
+            )
+            existing_tables = {row[0] for row in cur.fetchall()}
+            for source_term, target_term in collisions.items():
+                for ref_table in term_ref_tables:
+                    if ref_table not in existing_tables:
+                        continue
+                    cur.execute(
+                        f'update public."{ref_table}" set term_id = %s where term_id = %s',
+                        (target_term, source_term),
+                    )
+                cur.execute("delete from academic_terms where id = %s", (source_term,))
+            print(f"\nacademic term collisions merged: {len(collisions)}")
+
+            # institution_domains allows only one primary per institution. The
+            # target keeps its primary; the source's default domain is demoted
+            # so the reassign does not violate uq_institution_domains_primary.
+            cur.execute(
+                "select 1 from institution_domains where institution_id = %s and is_primary limit 1",
+                (args.target,),
+            )
+            if cur.fetchone():
+                cur.execute(
+                    "update institution_domains set is_primary = false "
+                    "where institution_id = %s and is_primary",
+                    (args.source,),
+                )
+                print("demoted source primary domain(s)")
+
             # 1. Move every tenant-scoped row onto the target.
             for table in tables:
                 cur.execute(
@@ -300,6 +364,16 @@ def main() -> int:
                 (doomed,),
             )
             print(f"\ntest tenants deleted: {len(doomed)} ({', '.join(doomed) if doomed else '-'})")
+
+        # 4b. Any remaining tenant-owned NULLs (boards, heartbeats, update
+        # logs, stored notifications) belong to the one surviving tenant.
+        for table in tables:
+            cur.execute(
+                f'update public."{table}" set institution_id = %s where institution_id is null',
+                (args.target,),
+            )
+            if cur.rowcount:
+                print(f"assigned {cur.rowcount} null institution_id rows in {table}")
 
         # 5. Rename the surviving tenant.
         if args.target_name:

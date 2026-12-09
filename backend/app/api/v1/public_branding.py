@@ -8,6 +8,7 @@ changed poster always has a brand-new URL that force-fetches from origin.
 """
 
 import logging
+import re
 
 from fastapi import APIRouter, HTTPException, Response
 from fastapi.responses import StreamingResponse
@@ -18,9 +19,15 @@ logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/public/promo", tags=["Public: Promo Poster"])
 
+# Institution IDs are slugs. Constrain them so this unauthenticated route can
+# never be used to reach an object outside a tenant's own promo prefix.
+_SAFE_INSTITUTION_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$")
+
 
 @router.get("/{institution_id}/{filename}")
 async def get_promo_poster(institution_id: str, filename: str) -> Response:
+    if not _SAFE_INSTITUTION_ID.fullmatch(institution_id):
+        raise HTTPException(status_code=400, detail="Invalid institution")
     if not filename or "/" in filename or ".." in filename or "\\" in filename:
         raise HTTPException(status_code=400, detail="Invalid filename")
 

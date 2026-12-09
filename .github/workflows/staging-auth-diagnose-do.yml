@@ -1,0 +1,38 @@
+name: Staging Auth Diagnose (DO host)
+
+on:
+  workflow_dispatch:
+
+concurrency:
+  group: staging-auth-diagnose-do
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  SSH_OPTS: -o ServerAliveInterval=15 -o ServerAliveCountMax=3 -o StrictHostKeyChecking=accept-new -i ~/.ssh/do_key
+  APP_DIR: /opt/intelliattend-staging-work
+
+jobs:
+  diagnose:
+    name: Diagnose on DO host
+    runs-on: [self-hosted, Linux, staging-runner]
+    environment: test
+    steps:
+      - name: Configure SSH (DO host)
+        run: |
+          mkdir -p ~/.ssh
+          echo "${{ secrets.DO_SSH_KEY }}" > ~/.ssh/do_key
+          chmod 600 ~/.ssh/do_key
+          ssh-keyscan -H "${{ secrets.DO_HOST }}" >> ~/.ssh/known_hosts 2>/dev/null
+
+      - name: DO host status
+        run: |
+          set -euo pipefail
+          ssh $SSH_OPTS "${{ secrets.DO_USER }}@${{ secrets.DO_HOST }}" \
+            "echo '=== containers ==='; docker ps -a --format '{{.Names}}\t{{.Image}}\t{{.Status}}\t{{.Ports}}' 2>&1; echo '=== compose dir ==='; ls -la /opt/intelliattend-staging-work 2>&1 | head; echo '=== public ip ==='; curl -sS https://api.ipify.org 2>&1; echo"
+
+      - name: Cleanup
+        if: always()
+        run: rm -f ~/.ssh/do_key

@@ -38,7 +38,13 @@ class RuntimeStateStore:
     # ── Session State ────────────────────────────────────────────────
 
     async def get_session_state(self, session_id: str) -> dict[str, str] | None:
-        """Read session:{id} HSET. Returns decoded dict or None."""
+        """Read session:{id} HSET. Returns decoded dict or None.
+
+        The hash is keyed by a globally unique session id, so a caller from
+        another campus could name another campus's session. The hash carries
+        the owning ``institution_id``; a mismatch means the caller is not
+        allowed to see it, and the session reads as absent.
+        """
         r = redis_core.redis_client
         if not r:
             return None
@@ -47,13 +53,53 @@ class RuntimeStateStore:
             data = cast(dict[bytes, bytes], raw_data)
             if not data:
                 return None
-            return {
+            decoded = {
                 k.decode() if isinstance(k, bytes) else k: v.decode() if isinstance(v, bytes) else v
                 for k, v in data.items()
             }
+            if not self._belongs_to_current_tenant(decoded):
+                return None
+            return decoded
         except Exception as e:
             logger.warning("RuntimeStateStore.get_session_state failed for %s: %s", session_id, e)
             return None
+
+    # ── Tenant scoping ───────────────────────────────────────────────
+
+    @staticmethod
+    def _current_institution_id() -> str | None:
+        from app.core.tenancy.context import get_tenant_context
+
+        ctx = get_tenant_context()
+        if ctx is None or ctx.status == "platform":
+            return None
+        return ctx.tenant_id or None
+
+    @classmethod
+    def _belongs_to_current_tenant(cls, state: dict[str, str]) -> bool:
+        """Reject session state that belongs to another campus.
+
+        A hash written before the tenant stamp existed carries no
+        ``institution_id``. Those expire within the session TTL, so they are
+        allowed rather than silently breaking a live classroom.
+        """
+        owner = state.get("institution_id")
+        if not owner:
+            return True
+        current = cls._current_institution_id()
+        if current is None:
+            # No tenant on the stack: the caller is a platform-level or
+            # device-level reader, which is allowed to see the session.
+            return True
+        return owner == current
+
+    @classmethod
+    def _stamp_tenant(cls, mapping: dict) -> dict:
+        """Add the owning institution to a session hash write."""
+        current = cls._current_institution_id()
+        if current and not mapping.get("institution_id"):
+            mapping = {**mapping, "institution_id": current}
+        return mapping
 
     async def set_session_state(self, session_id: str, state: dict, ttl: int = 7200) -> None:
         """Write session:{id} HSET with TTL."""
@@ -61,7 +107,7 @@ class RuntimeStateStore:
         if not r:
             return
         try:
-            await r.hset(f"session:{session_id}", mapping=state)
+            await r.hset(f"session:{session_id}", mapping=self._stamp_tenant(state))
             await r.expire(f"session:{session_id}", ttl)
         except Exception as e:
             logger.warning("RuntimeStateStore.set_session_state failed for %s: %s", session_id, e)
@@ -72,19 +118,24 @@ class RuntimeStateStore:
         if not r:
             return
         try:
-            await r.hset(f"session:{session_id}", mapping=mapping)
+            await r.hset(f"session:{session_id}", mapping=self._stamp_tenant(mapping))
+            await r.expire(f"session:{session_id}", 7200)
         except Exception as e:
             logger.warning(
                 "RuntimeStateStore.update_session_fields failed for %s: %s", session_id, e
             )
 
     async def get_section_state(self, section_id: str) -> dict | None:
-        """Read session:state:{section_id} for student lifecycle events."""
+        """Read session:state:{section_id} for student lifecycle events.
+
+        A section id is a human-readable code ("CSE-3A"), so it is only
+        unique inside a campus. The key is namespaced per campus.
+        """
         r = redis_core.redis_client
         if not r:
             return None
         try:
-            raw = await r.get(f"session:state:{section_id}")
+            raw = await r.get(redis_core.tenant_key(f"session:state:{section_id}"))
             if raw:
                 result: dict[str, Any] = json.loads(raw)
                 return result
@@ -98,7 +149,11 @@ class RuntimeStateStore:
         if not r:
             return
         try:
-            await r.set(f"session:state:{section_id}", json.dumps(state), ex=ttl)
+            await r.set(
+                redis_core.tenant_key(f"session:state:{section_id}"),
+                json.dumps(state),
+                ex=ttl,
+            )
         except Exception as e:
             logger.warning("RuntimeStateStore.set_section_state failed for %s: %s", section_id, e)
 
@@ -208,13 +263,18 @@ class RuntimeStateStore:
     # ── Active Sessions SET ──────────────────────────────────────────
 
     async def add_active_session(self, session_id: str) -> None:
-        """SADD to active_sessions:ids."""
+        """SADD to active_sessions:ids.
+
+        The set is namespaced per campus: a scan of "every active session"
+        must never walk another campus's sessions.
+        """
         r = redis_core.redis_client
         if not r:
             return
         try:
-            await r.sadd(ACTIVE_SESSIONS_SET, session_id)
-            await r.expire(ACTIVE_SESSIONS_SET, 14400)
+            key = redis_core.tenant_key(ACTIVE_SESSIONS_SET)
+            await r.sadd(key, session_id)
+            await r.expire(key, 14400)
         except Exception as e:
             logger.warning("RuntimeStateStore.add_active_session failed for %s: %s", session_id, e)
 
@@ -224,7 +284,7 @@ class RuntimeStateStore:
         if not r:
             return
         try:
-            await r.srem(ACTIVE_SESSIONS_SET, session_id)
+            await r.srem(redis_core.tenant_key(ACTIVE_SESSIONS_SET), session_id)
         except Exception as e:
             logger.warning(
                 "RuntimeStateStore.remove_active_session failed for %s: %s", session_id, e
@@ -236,7 +296,9 @@ class RuntimeStateStore:
         if not r:
             return []
         try:
-            members = cast(set[bytes], await r.smembers(ACTIVE_SESSIONS_SET))  # type: ignore[misc]
+            members = cast(
+                set[bytes], await r.smembers(redis_core.tenant_key(ACTIVE_SESSIONS_SET))
+            )  # type: ignore[misc]
             if members:
                 return [m.decode() if isinstance(m, bytes) else m for m in members]
         except Exception as e:

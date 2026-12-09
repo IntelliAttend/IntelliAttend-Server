@@ -4,6 +4,7 @@ from typing import Any
 from sqlalchemy import select
 
 from app.core.database import get_session_factory
+from app.core.tenancy.repository import scope_select
 from app.models.enrollment import Enrollment
 from app.models.resource import Resource
 from app.services.resource_service import get_resources_for_sections
@@ -17,7 +18,7 @@ class StudentResourceService:
     async def list_resources(student_id: str, institution_id: str) -> list[dict[str, Any]]:
         factory = get_session_factory()
         async with factory() as session:
-            stmt = select(Enrollment.section_id).where(
+            stmt = scope_select(select(Enrollment.section_id), Enrollment).where(
                 Enrollment.student_id == student_id,
                 Enrollment.status == "active",
             )
@@ -40,14 +41,14 @@ class StudentResourceService:
     ) -> dict[str, Any]:
         factory = get_session_factory()
         async with factory() as session:
-            stmt = select(Enrollment.section_id).where(
+            stmt = scope_select(select(Enrollment.section_id), Enrollment).where(
                 Enrollment.student_id == student_id,
                 Enrollment.status == "active",
             )
             result = await session.execute(stmt)
             enrolled_sections = {row[0] for row in result}
 
-            r_stmt = select(Resource).where(Resource.id == resource_id)
+            r_stmt = scope_select(select(Resource), Resource).where(Resource.id == resource_id)
             r_result = await session.execute(r_stmt)
             resource = r_result.scalar_one_or_none()
 

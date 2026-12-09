@@ -1,7 +1,7 @@
 """Backfill schema objects skipped by stamp-ahead histories.
 
-backup/intelliattend_school.dump (and the production database it mirrors)
-is alembic-stamped at ``0029_add_lab_group_id`` — a revision whose chain
+Legacy production databases (stamped at ``0029_add_lab_group_id``) skipped
+these revision objects. That revision's chain
 already contains 0025/0026/0028 — yet those revisions never executed
 against the database. The application code expects their objects
 (rooms.capacity, slot_definitions, timetable_slots.slot_definition_id,

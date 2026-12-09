@@ -22,6 +22,12 @@ class User(Base):
     phone: Mapped[str] = mapped_column(String(20), nullable=True)
     firebase_uid: Mapped[str] = mapped_column(String(128), nullable=True)
     auth_status: Mapped[str] = mapped_column(String(20), nullable=True, default="pending")
+
+    # Stamped when authority is revoked. Any token issued before this instant
+    # is refused immediately, without waiting for natural token expiry.
+    permission_revoked_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
     first_login_completed: Mapped[bool] = mapped_column(Boolean, nullable=True, default=False)
     is_test_account: Mapped[bool] = mapped_column(Boolean, nullable=True, default=False)
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
@@ -36,7 +42,7 @@ class User(Base):
     __table_args__ = (
         CheckConstraint(
             "role IN ('student', 'faculty', 'admin', 'super_admin', 'hod', 'principal', "
-            "'board', 'watchman', 'infrastructure_admin')",
+            "'board', 'watchman', 'institution_admin')",
             name="ck_users_role",
         ),
         Index("ix_users_institution_role", "institution_id", "role"),
@@ -45,6 +51,12 @@ class User(Base):
 
     institution = relationship("Institution", back_populates="users")
     department = relationship("Department", back_populates="users")
+    role_assignments = relationship(
+        "UserRole", back_populates="user", cascade="all, delete-orphan", lazy="selectin"
+    )
+    capability_overrides = relationship(
+        "UserCapabilityOverride", back_populates="user", cascade="all, delete-orphan"
+    )
     student_profile = relationship("StudentProfile", back_populates="user", uselist=False)
     faculty_profile = relationship("FacultyProfile", back_populates="user", uselist=False)
     board_profile = relationship("BoardProfile", back_populates="user", uselist=False)

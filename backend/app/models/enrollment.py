@@ -1,6 +1,16 @@
 from datetime import UTC, datetime
 
-from sqlalchemy import BigInteger, Date, ForeignKey, Index, String, Time, UniqueConstraint
+from sqlalchemy import (
+    BigInteger,
+    Date,
+    DateTime,
+    ForeignKey,
+    Index,
+    Integer,
+    String,
+    Time,
+    UniqueConstraint,
+)
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.models.base import Base
@@ -9,27 +19,31 @@ from app.models.base import Base
 class Enrollment(Base):
     __tablename__ = "enrollments"
 
-    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    # SQLite only auto-increments an INTEGER PRIMARY KEY, so the bigint
+    # key gets a sqlite variant. PostgreSQL behaviour is unchanged.
+    id: Mapped[int] = mapped_column(
+        BigInteger().with_variant(Integer, "sqlite"), primary_key=True, autoincrement=True
+    )
     institution_id: Mapped[str] = mapped_column(
         String(20), ForeignKey("institutions.id", ondelete="CASCADE"), nullable=True
     )
     student_id: Mapped[str] = mapped_column(
         String(128), ForeignKey("users.id", ondelete="CASCADE"), nullable=False
     )
-    course_code: Mapped[str] = mapped_column(
-        String(20), ForeignKey("courses.code", ondelete="RESTRICT"), nullable=False
+    course_code: Mapped[str | None] = mapped_column(
+        String(20), ForeignKey("courses.code", ondelete="SET NULL"), nullable=True
     )
     section_id: Mapped[str] = mapped_column(
         String(50), ForeignKey("sections.id", ondelete="RESTRICT"), nullable=False
     )
-    academic_year: Mapped[str] = mapped_column(String(9), nullable=False)
+    academic_year: Mapped[str] = mapped_column(String(7), nullable=False)
     semester: Mapped[str] = mapped_column(String(20), nullable=False)
     term_id: Mapped[str | None] = mapped_column(
         String(64), ForeignKey("academic_terms.id", ondelete="SET NULL"), nullable=True
     )
     status: Mapped[str] = mapped_column(String(20), nullable=False, default="active")
-    enrolled_at: Mapped[datetime] = mapped_column(nullable=False, default=lambda: datetime.now(UTC))
-    dropped_at: Mapped[datetime] = mapped_column(nullable=True)
+    enrolled_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=lambda: datetime.now(UTC))
+    dropped_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
     __table_args__ = (
         UniqueConstraint(

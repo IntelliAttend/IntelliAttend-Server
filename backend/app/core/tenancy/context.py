@@ -17,19 +17,27 @@ The three concerns stay separate (MULTITENANCY.md):
 from __future__ import annotations
 
 import logging
+from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any, Callable, TypeVar
 
-from fastapi import Depends
+from fastapi import Depends, HTTPException, Request
 
-from app.core.tenancy.entitlements import Module, assert_module, effective_modules
+from app.core.tenancy.entitlements import (
+    Module,
+    assert_module,
+    assert_module_access,
+    effective_access_modes,
+    effective_modules,
+)
 from app.core.tenancy.errors import (
     TenantContextMissingError,
     TenantMismatchError,
     TenantSuspendedError,
 )
+from app.core.tenant_lifecycle import PRE_LIVE_STATES
 
 logger = logging.getLogger(__name__)
 
@@ -48,6 +56,8 @@ class TenantContext:
     user_id: str = ""
     role: str = ""
     modules: frozenset[Module] = field(default_factory=frozenset)
+    module_access: dict[str, str] = field(default_factory=dict)
+    entitlement_version: int = 1
 
 
 _current_tenant: ContextVar[TenantContext | None] = ContextVar(
@@ -63,9 +73,57 @@ def clear_tenant_context() -> None:
     _current_tenant.set(None)
 
 
+@contextmanager
+def system_context(name: str = "system"):
+    """Run a cross-tenant background job with the RLS platform exemption.
+
+    Use plain (not scope_select) queries inside: there is no single tenant to
+    filter on, and the database policy is what limits the job's reach.
+    """
+    previous = get_tenant_context()
+    set_platform_context(user_id=name)
+    try:
+        yield
+    finally:
+        set_tenant_context(previous)
+
+
+def set_platform_context(*, user_id: str = "") -> None:
+    """Mark this request as a platform operator, not a tenant request.
+
+    The database session hook reads this to set ``app.current_platform``.
+    Without it, RLS hides every tenant row from the platform console in
+    production. ``tenant_id`` stays empty: a platform request is not a
+    request on behalf of any one tenant.
+    """
+    set_tenant_context(
+        TenantContext(tenant_id="", status="platform", role="super_admin", user_id=user_id)
+    )
+
+
 def get_tenant_context() -> TenantContext | None:
     """Return the current tenant context, or None for public/platform paths."""
     return _current_tenant.get()
+
+
+@contextmanager
+def tenant_scope(tenant_id: str, *, role: str = "admin", status: str = "active"):
+    """Run a block with a campus on the stack.
+
+    Scripts and background workers write tenant data, and every tenant
+    write now has to say which campus it is for. This is how they say it.
+
+    The previous context is restored on the way out, so a seeder can run
+    inside a process that already had one.
+    """
+    previous = get_tenant_context()
+    set_tenant_context(
+        TenantContext(tenant_id=tenant_id, role=role, status=status, slug="")
+    )
+    try:
+        yield
+    finally:
+        set_tenant_context(previous)
 
 
 def get_required_tenant() -> TenantContext:
@@ -201,10 +259,32 @@ async def resolve_tenant_context(
         inst_status = getattr(institution, "status", "active")
         # DB rows always return a string; tolerate test doubles whose status
         # is not a string (unmocked attribute) as active.
+        #
+        # Two families of non-live state, and they are treated differently.
+        #
+        # **Pre-live** (`provisioning`, `configuring`, `validating`): the
+        # school is still building itself. It MUST be able to sign in and
+        # configure - departments, terms, timetable, staff - because that
+        # is the entire point of the pre-live states. What it may not do is
+        # be *live*: the readiness gate has not passed, the platform has
+        # not declared it ready, and the things that key off a live tenant
+        # (the period-alert sender) key off `active`, not off "signed in".
+        #
+        # **Off** (`suspended`, `exiting`, `archived`): the school is not
+        # using the product. Nobody may sign in. This is the behaviour that
+        # existed before the lifecycle, and it is preserved exactly.
         if isinstance(inst_status, str) and inst_status != "active":
-            raise TenantSuspendedError(
-                f"Institution {institution_id!r} is suspended — access denied."
-            )
+            if inst_status in PRE_LIVE_STATES:
+                logger.info(
+                    "TENANT_PRE_LIVE tenant=%s status=%s — the tenant may sign in "
+                    "to configure itself, but it is not live",
+                    institution_id,
+                    inst_status,
+                )
+            else:
+                raise TenantSuspendedError(
+                    f"Institution {institution_id!r} is {inst_status} — access denied."
+                )
 
         try:
             mod_result = await session.execute(
@@ -212,14 +292,31 @@ async def resolve_tenant_context(
                     InstitutionModule.module_code,
                     InstitutionModule.enabled,
                     InstitutionModule.expires_at,
+                    InstitutionModule.access_mode,
                 ).where(InstitutionModule.institution_id == institution_id)
             )
-            rows = [(code, bool(en), exp) for code, en, exp in mod_result.all()]
-        except Exception as exc:  # table not migrated yet (dev before 0046)
-            logger.warning("Institution modules lookup failed: %s", exc)
-            rows = []
+            rows = [
+                (code, bool(en), exp, mode)
+                for code, en, exp, mode in mod_result.all()
+            ]
+        except Exception as exc:  # pre-0114 schema (dev before access_mode)
+            logger.debug("Institution modules access_mode unavailable: %s", exc)
+            try:
+                mod_result = await session.execute(
+                    select(
+                        InstitutionModule.module_code,
+                        InstitutionModule.enabled,
+                        InstitutionModule.expires_at,
+                    ).where(InstitutionModule.institution_id == institution_id)
+                )
+                rows = [(code, bool(en), exp) for code, en, exp in mod_result.all()]
+            except Exception as exc2:
+                logger.warning("Institution modules lookup failed: %s", exc2)
+                rows = []
 
-    modules = effective_modules(rows, now=datetime.now(UTC))
+    now = datetime.now(UTC)
+    modules = effective_modules(rows, now=now)
+    access_modes = effective_access_modes(rows, now=now)
     return TenantContext(
         tenant_id=str(institution_id),
         slug=getattr(institution, "slug", "") or "",
@@ -229,6 +326,8 @@ async def resolve_tenant_context(
         user_id=getattr(user, "id", "") or "",
         role=getattr(user, "role", "") or "",
         modules=modules,
+        module_access=access_modes,
+        entitlement_version=int(getattr(institution, "entitlement_version", 1) or 1),
     )
 
 
@@ -246,6 +345,30 @@ def require_module(module: Module):
         ctx = get_required_tenant()
         assert_module(ctx.modules, module)
         return ctx
+
+    return _gate
+
+
+def require_module_read(module: Module):
+    """Read gate: `active` and `grace_read_only` pass; `disabled` fails."""
+    from app.core.authorization import AuthContext, authorize
+
+    async def _gate(ctx: AuthContext = Depends(authorize())) -> TenantContext:
+        tctx = get_required_tenant()
+        assert_module_access(tctx.module_access, module, write=False)
+        return tctx
+
+    return _gate
+
+
+def require_module_write(module: Module):
+    """Write gate: only `active` passes; grace and disabled fail closed."""
+    from app.core.authorization import AuthContext, authorize
+
+    async def _gate(ctx: AuthContext = Depends(authorize())) -> TenantContext:
+        tctx = get_required_tenant()
+        assert_module_access(tctx.module_access, module, write=True)
+        return tctx
 
     return _gate
 
@@ -268,10 +391,193 @@ def gated_route(module: Module):
     return _route
 
 
+def gated_client(client_code: str):
+    """Fail closed when the tenant has switched this app surface off."""
+
+    from app.core.authorization import AuthContext, authorize
+
+    async def _client(ctx: AuthContext = Depends(authorize())) -> TenantContext:
+        tctx = get_required_tenant()
+        from app.core.database import get_session_factory
+        from app.core.tenancy.features import effective_surfaces
+        from app.modules.platform.service import CLIENT_SURFACES, SURFACE_FUNCTIONS
+
+        factory = get_session_factory()
+        try:
+            async with factory() as session:
+                surfaces = await effective_surfaces(
+                    session,
+                    tctx.tenant_id,
+                    client_specs=tuple(s for s in CLIENT_SURFACES if s["code"] == client_code),
+                    surface_functions=SURFACE_FUNCTIONS,
+                    modules=tctx.modules,
+                )
+        except Exception as exc:
+            # Pre-0071 schema (or a mocked test session): the switch tables do
+            # not exist yet. Keep the old behaviour rather than locking everyone
+            # out during rollout. Production has the tables.
+            msg = str(exc).lower()
+            if "no such table" not in msg and "does not exist" not in msg:
+                raise
+            return tctx
+        if not surfaces or not surfaces[0]["enabled"]:
+            raise HTTPException(status_code=403, detail={"error_code": "SURFACE_DISABLED"})
+        return tctx
+
+    return _client
+
+
+def gated_function(client_code: str, function_code: str, path_prefix: str):
+    """Function-level kill switch, applied only to matching request paths."""
+
+    from app.core.authorization import AuthContext, authorize
+
+    async def _function(request: Request, ctx: AuthContext = Depends(authorize())) -> TenantContext:
+        tctx = get_required_tenant()
+        if not request.url.path.startswith(path_prefix):
+            return tctx
+        from app.core.database import get_session_factory
+        from app.core.tenancy.features import function_enabled
+
+        factory = get_session_factory()
+        async with factory() as session:
+            allowed = await function_enabled(session, tctx.tenant_id, client_code, function_code)
+        if not allowed:
+            raise HTTPException(status_code=403, detail={"error_code": "FEATURE_DISABLED"})
+        return tctx
+
+    return _function
+
+
+def gated_capability(capability: str, write_capability: str | None = None):
+    """Deny a route family when the operator explicitly switched a capability OFF.
+
+    Only explicit FALSE overrides deny. An untouched capability never changes
+    behaviour, so mounting this gate cannot narrow access by accident.
+    ``write_capability`` selects a second code for mutating HTTP methods.
+    """
+    from app.core.authorization import AuthContext, authorize
+
+    async def _capability(
+        request: Request, ctx: AuthContext = Depends(authorize())
+    ) -> AuthContext:
+        tctx = get_required_tenant()
+        code = capability
+        if write_capability and request.method in {"POST", "PUT", "PATCH", "DELETE"}:
+            code = write_capability
+
+        if tctx is None or not tctx.tenant_id:
+            return ctx
+
+        from app.core.database import get_session_factory
+        from app.core.tenancy.access import effective_capability_denies
+
+        factory = get_session_factory()
+        try:
+            async with factory() as session:
+                denies = await effective_capability_denies(
+                    session, tctx.tenant_id, ctx.user_id, ctx.role or tctx.role
+                )
+        except Exception:
+            return ctx  # pre-0082 schema: no switch exists, keep behaviour
+        if code in denies:
+            raise HTTPException(
+                status_code=403,
+                detail={"error_code": "CAPABILITY_DISABLED", "message": "This capability is disabled for your role."},
+            )
+        return ctx
+
+    return _capability
+
+
+def gated_scoped_capability(capability: str):
+    """Deny unless the actor holds `capability` at the requested tree node.
+
+    Steps 1-3 of the central gate (identity, institution context, entitlement)
+    are already performed by authorize() and the module/subscription gates
+    mounted on the router. This dependency performs step 4: resolve bindings
+    at the target node and its ancestors, merge them, and deny by default.
+
+    The target node comes from the `X-Org-Unit` header. Without the header the
+    gate is a no-op, so existing callers are unaffected.
+    """
+    from app.core.authorization import AuthContext, authorize
+
+    async def _scoped(request: Request, ctx: AuthContext = Depends(authorize())) -> AuthContext:
+        unit_id = request.headers.get("x-org-unit")
+        if not unit_id:
+            return ctx
+        tctx = get_required_tenant()
+        from app.core.database import get_session_factory
+        from app.core.tenancy.scoped import scoped_can
+
+        factory = get_session_factory()
+        async with factory() as session:
+            allowed = await scoped_can(
+                session,
+                institution_id=tctx.tenant_id,
+                user_id=ctx.user_id,
+                unit_id=unit_id,
+                capability=capability,
+                role=ctx.role,
+            )
+        if not allowed:
+            raise HTTPException(
+                status_code=403,
+                detail={
+                    "error_code": "SCOPED_CAPABILITY_DENIED",
+                    "capability": capability,
+                    "scope_node_id": unit_id,
+                },
+            )
+        return ctx
+
+    return _scoped
+
+
+def gated_feature_flag(flag: str):
+    """Deny when the tenant's editable plan does not include `flag`.
+
+    This is the commercial gate (pipeline step 3), kept separate from role
+    permissions. Editing the plan definition takes effect immediately.
+    """
+    from app.core.authorization import AuthContext, authorize
+
+    async def _flag(ctx: AuthContext = Depends(authorize())) -> AuthContext:
+        tctx = get_required_tenant()
+        if tctx is None or not tctx.tenant_id:
+            return ctx
+        from app.core.database import get_session_factory
+        from app.core.tenancy.plan_catalog import effective_plan
+        from app.core.tenancy.quotas import _plan_for
+
+        factory = get_session_factory()
+        async with factory() as session:
+            definition = await effective_plan(session, await _plan_for(session, tctx.tenant_id))
+        if not definition["feature_flags"].get(flag, False):
+            raise HTTPException(
+                status_code=403,
+                detail={
+                    "error_code": "FEATURE_NOT_IN_PLAN",
+                    "flag": flag,
+                    "plan": definition["code"],
+                },
+            )
+        return ctx
+
+    return _flag
+
+
 __all__ = [
     "TenantContext",
     "clear_tenant_context",
     "get_required_tenant",
+    "gated_capability",
+    "gated_client",
+    "gated_function",
+    "gated_feature_flag",
+    "gated_route",
+    "gated_scoped_capability",
     "get_tenant_context",
     "is_platform_level",
     "platform_level",

@@ -14,6 +14,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 from app.core import redis as redis_core
+from app.core.tenancy.repository import scope_select
 
 logger = logging.getLogger(__name__)
 
@@ -134,26 +135,43 @@ class BoardRuntime:
 
         stale_ids = []
         try:
+            # This is a cross-tenant supervisor job with no request context.
+            # scope_select() refuses an unscoped query, so run one scoped pass
+            # per live campus instead. Off-service tenants are excluded by the
+            # same gate used everywhere else after E4.1.
+            from app.core.tenancy.context import tenant_scope
+            from app.core.tenancy.lifecycle_gate import live_tenant_ids
+
+            live_ids = await live_tenant_ids()
             factory = get_session_factory()
+            rows = []
             async with factory() as session:
-                latest_per_board = (
-                    select(
-                        BoardHeartbeat.board_id,
-                        func.max(BoardHeartbeat.last_heartbeat_at).label("last_hb"),
-                    )
-                    .group_by(BoardHeartbeat.board_id)
-                    .subquery()
-                )
-                q = select(BoardHeartbeat).join(
-                    latest_per_board,
-                    (BoardHeartbeat.board_id == latest_per_board.c.board_id)
-                    & (BoardHeartbeat.last_heartbeat_at == latest_per_board.c.last_hb),
-                )
-                rows = (await session.execute(q)).scalars().all()
+                for tenant_id in sorted(live_ids):
+                    with tenant_scope(tenant_id):
+                        latest_per_board = (
+                            scope_select(select(
+                                BoardHeartbeat.board_id,
+                                func.max(BoardHeartbeat.last_heartbeat_at).label("last_hb"),
+                            ), BoardHeartbeat)
+                            .group_by(BoardHeartbeat.board_id)
+                            .subquery()
+                        )
+                        q = scope_select(select(BoardHeartbeat), BoardHeartbeat).join(
+                            latest_per_board,
+                            (BoardHeartbeat.board_id == latest_per_board.c.board_id)
+                            & (BoardHeartbeat.last_heartbeat_at == latest_per_board.c.last_hb),
+                        )
+                        rows.extend((await session.execute(q)).scalars().all())
 
             now = datetime.now(UTC)
+            from app.core.tenancy.expiry import as_utc
+
             for hb in rows:
-                age = (now - hb.last_heartbeat_at).total_seconds()
+                if getattr(hb, "institution_id", None) not in live_ids:
+                    continue
+                # SQLite returns naive datetimes even for DateTime(timezone=True);
+                # treat them as UTC rather than comparing naive with aware.
+                age = (now - as_utc(hb.last_heartbeat_at)).total_seconds()
                 if age > STALE_THRESHOLD_SECONDS:
                     stale_ids.append(hb.board_id)
                     # Staleness alert (silent-board detection): log every board
@@ -218,7 +236,7 @@ class BoardRuntime:
             async with factory() as db:
                 # Get session
                 session_result = await db.execute(
-                    select(AttendanceSession).where(AttendanceSession.id == session_id)
+                    scope_select(select(AttendanceSession), AttendanceSession).where(AttendanceSession.id == session_id)
                 )
                 session = session_result.scalar_one_or_none()
                 if not session:
@@ -233,7 +251,7 @@ class BoardRuntime:
 
                 # Get roster
                 roster_result = await db.execute(
-                    select(Enrollment.student_id).where(
+                    scope_select(select(Enrollment.student_id), Enrollment).where(
                         Enrollment.section_id == session.section_id,
                         Enrollment.status == "active",
                     )

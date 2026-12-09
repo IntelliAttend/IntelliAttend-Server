@@ -1,7 +1,7 @@
 # Architecture context — read this first
 
-**Branch:** `feature/multitenancy-foundation`
-**Status:** choke point + schema completion landed (unpushed) · **Last updated:** 2026-11-09
+**Scope:** architecture baseline for the multitenancy/time work (not a branch status).
+**Status:** model notes below are a snapshot from 2026-11-09 and need re-verification against current `school-dev`; workflow rules now live in [`../DEVELOPER_WORKFLOW.md`](../DEVELOPER_WORKFLOW.md). **Last updated:** 2026-11-28 (docs only)
 **Scope:** design and local changes only. Production is untouched until the cut-over in
 [`MULTITENANCY.md`](./MULTITENANCY.md) Appendix B.5.
 
@@ -124,6 +124,27 @@ payload carries `tenant_id`, `term_id` and `timetable_version` so stale data can
 | **Module** | A purchasable product surface (`attendance_core`, `smartboard`, `transport`) |
 | **Capability** | A fine-grained permission exposed in context (`attendance.mark`) |
 
+### 4.1 Strict vocabulary (approved 2026-12-02)
+
+One word per concept. Never use a word from SKOOL4U's vocabulary for one of
+ours. The tenant remains **Institution** — this name is settled and must not
+be renamed.
+
+| Term | Means | Never |
+|---|---|---|
+| **Institution** | The tenant/customer: the legal school or college. `institutions.id`, `institution_id` everywhere, RLS discriminator. | Call it organization, org, or tenant_id in code |
+| **Campus** | A physical site owned by an institution. A real `campuses` row; every `campus_id` is a FK. | Store it as a bare string |
+| **Department** | An academic unit within an institution (CSE, Commerce). | Model it twice as a generic tree node |
+| **Program** | A degree or grade (B.Tech CSE, Class 8). | Encode it in a role title string |
+| **Batch** | An intake cohort (`admission_batches`). | Assume the year in a roll number decides the semester |
+| **Section** | A stable division within a batch (A/B/C). | Treat it as a one-year record (`academic_year` on a section is legacy) |
+| **ScopeNode** | An internal authority binding point linking to a real campus/department/program/section via typed FK. Never a school-facing entity. | Call it OrgUnit, or give it an untyped `resource_type`/`resource_id` pair |
+| **Organization / Org** | Only when describing SKOOL4U artifacts (`OrgId`, `orgnization_IPAddress`). | Use it in our tables, classes, columns or docs for our own concepts |
+
+The authority tree was renamed `OrgUnit` → `ScopeNode` and `OrgAssignment` →
+`ScopeAssignment` (migration `0094_scope_nodes`) precisely because "Org" meant
+tenant on their side and node on ours. Do not reintroduce it.
+
 ---
 
 ## 5. Contracts
@@ -164,6 +185,12 @@ Done on this branch:
   2026-27 I-Sem with `source='convention'`. All "now"/"today" call sites go through
   `app/core/time.py` — tenant timezone, then `settings.TIMEZONE`. Gate:
   `scripts/validate_time_model.py`.
+  **Correction (2026-11-25):** the schema landed but runtime consumers largely did not —
+  `academic_terms` / `calendar_days` / `period_grids` were read by migrations and validators
+  only. The execution kernel now lives in `app/core/timekernel/` (tenant clock, term,
+  calendar, pattern and session-window resolvers); period alerts, session freshness/expiry,
+  session IDs and attendance exports consume it. Remaining work is in `TODO.md` under
+  "Time & Calendar kernel".
 
 Still open, in order:
 
@@ -240,7 +267,10 @@ cd backend && ../.venv/bin/python -m pytest tests/tenancy -q                # ch
 
 - Local DB: `intelliattend_dev` (`intelliattend_owner` / `intelliattend_owner_dev`).
 - Snapshots: `~/Dev/IntelliAttend-local-db/*.dump`.
-- Alembic: always local first; single head (`0048_academic_terms_calendar`).
+- Alembic: always local first; verify the current head with
+  `.venv/bin/python -m alembic heads` (the ICOP line renumbers revisions, so a
+  hardcoded number is always stale). An empty DB needs
+  `python backend/scripts/bootstrap_empty_db.py` first.
 - New tenant table? It must carry `institution_id` from day one; then stamp it
   at the creation site (`stamp_if_context` for request paths, explicit tenant
   for device paths). New route? It is `TENANT` by default — confirm in the manifest.

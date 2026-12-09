@@ -7,6 +7,8 @@ from typing import Any
 
 from pydantic import BaseModel, Field
 
+from app.core.config import settings
+
 
 class DashboardResponse(BaseModel):
     """Platform-only KPIs — never tenant operational metrics."""
@@ -43,7 +45,7 @@ _REASON = Field(min_length=3, max_length=200)
 class CreateInstitutionRequest(BaseModel):
     name: str = Field(min_length=2, max_length=150)
     slug: str = Field(pattern=r"^[a-z][a-z0-9-]{2,31}$")
-    timezone: str = "Asia/Kolkata"
+    timezone: str = settings.TIMEZONE
     plan: str = "campus_core"
     reason: str = _REASON
 
@@ -51,14 +53,21 @@ class CreateInstitutionRequest(BaseModel):
 class SetModuleRequest(BaseModel):
     module_code: str
     enabled: bool
+    access_mode: str | None = None  # active | grace_read_only | disabled
     plan_code: str | None = None
     with_dependencies: bool = False
     reason: str = _REASON
 
 
 class UpdateProfileRequest(BaseModel):
-    name: str | None = None
+    """Editable tenant identity. Only known fields can be written."""
+
+    name: str | None = Field(default=None, min_length=2, max_length=150)
     timezone: str | None = None
+    fiscal_year_start_month: int | None = Field(default=None, ge=1, le=12)
+    progression_rule: str | None = Field(
+        default=None, pattern=r"^(annual_grade|credit_based)$"
+    )
     reason: str = _REASON
 
 
@@ -67,6 +76,17 @@ class SetClientRequest(BaseModel):
     enabled: bool | None = None
     priority: int | None = None
     reason: str = _REASON
+
+
+class SetDomainRequest(BaseModel):
+    domain: str = Field(max_length=253)
+    is_primary: bool = False
+
+
+class SetFunctionRequest(BaseModel):
+    client_code: str
+    function_code: str
+    enabled: bool
 
 
 class SetStatusRequest(BaseModel):
@@ -102,3 +122,148 @@ class SetClientScopesRequest(BaseModel):
 
 class RevokeClientRequest(BaseModel):
     reason: str = _REASON
+
+
+class SetPersonaPresenceRequest(BaseModel):
+    persona: str
+    present: bool
+
+
+class SetCapabilityTemplateRequest(BaseModel):
+    template: str
+
+
+class SaveRoleRequest(BaseModel):
+    role_key: str
+    name: str
+    description: str | None = None
+    axis: str | None = None
+    scope_class: str = "institution"
+    rank: int = 0
+    use_static_floor: bool = True
+    permissions: dict[str, bool] = {}
+
+
+class AssignRoleRequest(BaseModel):
+    user_id: str
+    role_key: str
+    scope_type: str | None = None
+    scope_id: str | None = None
+
+
+class SaveGroupRequest(BaseModel):
+    group_id: str | None = None
+    group_key: str
+    name: str
+    description: str | None = None
+    is_active: bool = True
+
+
+class GroupMemberRequest(BaseModel):
+    group_id: str
+    user_id: str
+
+
+class GroupRoleRequest(BaseModel):
+    group_id: str
+    role_key: str
+    scope_type: str | None = None
+    scope_id: str | None = None
+
+
+class CreateTokenRequest(BaseModel):
+    name: str
+    role_keys: list[str] = []
+    scope_type: str | None = None
+    scope_id: str | None = None
+    expires_days: int | None = None
+
+
+class TokenActionRequest(BaseModel):
+    token_id: str
+
+
+class RoleCapabilitiesRequest(BaseModel):
+    capabilities: dict[str, bool] = {}
+
+
+class RoleActionRequest(BaseModel):
+    user_id: str
+    role_key: str | None = None
+
+
+class SaveSetupDraftRequest(BaseModel):
+    draft_id: str | None = None
+    institution_id: str | None = None
+    mode: str
+    config: dict[str, Any] = {}
+
+
+class PreviewSetupRequest(BaseModel):
+    institution_id: str
+    config: dict[str, Any]
+    persona: str
+
+
+class PublishSetupRequest(BaseModel):
+    draft_id: str
+    reason: str | None = None
+
+
+class ProvisionOperatorRequest(BaseModel):
+    institution_id: str
+    name: str
+    email: str | None = None
+    responsibilities: list[dict[str, Any]] = []
+
+
+class OperatorActionRequest(BaseModel):
+    institution_id: str
+    user_id: str
+
+
+class SetModuleSeatRequest(BaseModel):
+    user_id: str
+    module_code: str
+    enabled: bool = True
+
+
+class TransferAssignmentRequest(BaseModel):
+    user_id: str
+    from_unit_id: str
+    to_unit_id: str
+    bundle_id: str
+    reason: str
+
+
+class LinkScopeNodeResourceRequest(BaseModel):
+    resource_type: str
+    resource_id: str
+
+
+class SavePlanRequest(BaseModel):
+    code: str
+    name: str
+    description: str | None = None
+    modules: list[str] = []
+    quotas: dict[str, Any] = {}
+    feature_flags: dict[str, bool] = {}
+    is_active: bool = True
+
+
+class ApplyScopePresetRequest(BaseModel):
+    preset: str
+    root_admin_user_id: str
+
+
+class SaveRoleBundleRequest(BaseModel):
+    code: str
+    name: str
+    capabilities: list[str] = []
+
+
+class AssignScopeBundleRequest(BaseModel):
+    user_id: str
+    scope_node_id: str
+    bundle_id: str
+    inherit: bool = True

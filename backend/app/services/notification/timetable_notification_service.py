@@ -16,6 +16,7 @@ from typing import Literal
 from sqlalchemy import select
 
 from app.core.database import get_session_factory
+from app.core.tenancy.repository import scope_select
 from app.models.board_profile import BoardProfile
 from app.models.enrollment import Enrollment, TimetableSlot
 
@@ -36,7 +37,7 @@ class TimetableNotificationService:
         """Push real-time WS event + invalidate caches for a timetable change."""
         factory = get_session_factory()
         async with factory() as session:
-            stmt = select(TimetableSlot).where(TimetableSlot.id == slot_id)
+            stmt = scope_select(select(TimetableSlot), TimetableSlot).where(TimetableSlot.id == slot_id)
             result = await session.execute(stmt)
             slot = result.scalar_one_or_none()
             if not slot:
@@ -79,7 +80,7 @@ async def _resolve_targets(
         faculty_ids.add(slot.faculty_id)
 
     if slot.room_id:
-        board_stmt = select(BoardProfile.user_id).where(
+        board_stmt = scope_select(select(BoardProfile.user_id), BoardProfile).where(
             BoardProfile.room_id == slot.room_id,
             BoardProfile.status == "active",
         )
@@ -88,7 +89,7 @@ async def _resolve_targets(
             board_ids.add(row.user_id)
 
     if slot.section_id:
-        enroll_stmt = select(Enrollment.student_id).where(
+        enroll_stmt = scope_select(select(Enrollment.student_id), Enrollment).where(
             Enrollment.section_id == slot.section_id,
             Enrollment.course_code == slot.course_code,
             Enrollment.status == "active",
@@ -97,7 +98,7 @@ async def _resolve_targets(
         for row in enroll_result.all():
             student_ids.add(row.student_id)
 
-        other_stmt = select(TimetableSlot.faculty_id).where(
+        other_stmt = scope_select(select(TimetableSlot.faculty_id), TimetableSlot).where(
             TimetableSlot.section_id == slot.section_id,
             TimetableSlot.course_code == slot.course_code,
         )

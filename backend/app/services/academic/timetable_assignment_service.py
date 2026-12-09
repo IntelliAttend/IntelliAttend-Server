@@ -14,7 +14,22 @@ import asyncio
 import logging
 from typing import Any
 
+from app.core.tenancy.repository import scope_select
+
 logger = logging.getLogger(__name__)
+
+
+def _current_weekday_name() -> str:
+    """The current weekday in the tenant's own timezone.
+
+    Cache-fill fallbacks used to hardcode a fixed India offset, which silently
+    picked the wrong day for any other campus. Clock resolves the tenant
+    zone (or the platform default when no request context is on the stack).
+    """
+    from app.core.time import weekday_name
+    from app.core.timekernel.clock import context_clock
+
+    return weekday_name(context_clock().now_local())
 
 
 class TimetableAssignmentService:
@@ -46,10 +61,10 @@ class TimetableAssignmentService:
         factory = get_session_factory()
         async with factory() as session:
             stmt = (
-                select(
+                scope_select(select(
                     TimetableSlot,
                     Course.name.label("course_name"),
-                )
+                ), TimetableSlot)
                 .outerjoin(Course, TimetableSlot.course_code == Course.code)
                 .where(TimetableSlot.id == slot_pk)
             )
@@ -64,7 +79,7 @@ class TimetableAssignmentService:
             fname, femail = "", ""
             if ts.faculty_id:
                 f_result = await session.execute(
-                    select(User.name, User.email).where(User.id == ts.faculty_id)
+                    scope_select(select(User.name, User.email), User).where(User.id == ts.faculty_id)
                 )
                 frow = f_result.one_or_none()
                 if frow:
@@ -122,10 +137,10 @@ class TimetableAssignmentService:
 
         factory = get_session_factory()
         async with factory() as session:
-            stmt = select(
+            stmt = scope_select(select(
                 TimetableSlot,
                 Course.name.label("course_name"),
-            ).outerjoin(Course, TimetableSlot.course_code == Course.code)
+            ), TimetableSlot).outerjoin(Course, TimetableSlot.course_code == Course.code)
 
             if filters:
                 day_val = filters.get("day_of_week")
@@ -164,7 +179,7 @@ class TimetableAssignmentService:
             faculty_map: dict[str, tuple[str, str]] = {}
             if faculty_ids:
                 f_result = await session.execute(
-                    select(User.id, User.name, User.email).where(User.id.in_(faculty_ids))
+                    scope_select(select(User.id, User.name, User.email), User).where(User.id.in_(faculty_ids))
                 )
                 for fid, fname, femail in f_result.all():
                     faculty_map[fid] = (fname, femail)
@@ -252,10 +267,10 @@ class TimetableAssignmentService:
         factory = get_session_factory()
         async with factory() as session:
             stmt = (
-                select(
+                scope_select(select(
                     TimetableSlot,
                     Course.name.label("course_name"),
-                )
+                ), TimetableSlot)
                 .outerjoin(Course, TimetableSlot.course_code == Course.code)
                 .where(TimetableSlot.faculty_id == faculty_id)
                 .order_by(TimetableSlot.day_of_week, TimetableSlot.start_time)
@@ -398,21 +413,18 @@ class TimetableAssignmentService:
 
         Falls back to a day-filtered Firestore query (not full scan).
         """
-        from app.core.redis import redis_client
+        from app.core.redis import redis_client, tenant_key
 
         if redis_client:
             try:
-                cached = await redis_client.smembers("distinct:faculty_ids")  # type: ignore[misc]
+                cached = await redis_client.smembers(tenant_key("distinct:faculty_ids"))  # type: ignore[misc]
                 if cached:
                     return list(cached)
             except Exception as e:
                 logger.warning("Failed to read distinct:faculty_ids from Redis: %s", e)
 
-        # Scoped fallback query (current day in IST to avoid full scan)
-        from datetime import datetime, timedelta, timezone
-
-        ist_now = datetime.now(timezone(timedelta(hours=5, minutes=30)))
-        current_day = ist_now.strftime("%A")
+        # Tenant-local current day keeps the fallback scoped without a full scan.
+        current_day = _current_weekday_name()
 
         seen = set()
         assignments = await TimetableAssignmentService.find(filters={"day_of_week": current_day})
@@ -428,21 +440,18 @@ class TimetableAssignmentService:
     @staticmethod
     async def get_distinct_section_ids() -> list[str]:
         """Get all distinct section_id values — reads from Redis cache first."""
-        from app.core.redis import redis_client
+        from app.core.redis import redis_client, tenant_key
 
         if redis_client:
             try:
-                cached = await redis_client.smembers("distinct:section_ids")  # type: ignore[misc]
+                cached = await redis_client.smembers(tenant_key("distinct:section_ids"))  # type: ignore[misc]
                 if cached:
                     return list(cached)
             except Exception as e:
                 logger.warning("Failed to read distinct:section_ids from Redis: %s", e)
 
-        # Scoped fallback query (current day in IST to avoid full scan)
-        from datetime import datetime, timedelta, timezone
-
-        ist_now = datetime.now(timezone(timedelta(hours=5, minutes=30)))
-        current_day = ist_now.strftime("%A")
+        # Tenant-local current day keeps the fallback scoped without a full scan.
+        current_day = _current_weekday_name()
 
         seen = set()
         assignments = await TimetableAssignmentService.find(filters={"day_of_week": current_day})
@@ -455,21 +464,18 @@ class TimetableAssignmentService:
     @staticmethod
     async def get_distinct_classroom_ids() -> list[str]:
         """Get all distinct classroom_id values — reads from Redis cache first."""
-        from app.core.redis import redis_client
+        from app.core.redis import redis_client, tenant_key
 
         if redis_client:
             try:
-                cached = await redis_client.smembers("distinct:classroom_ids")  # type: ignore[misc]
+                cached = await redis_client.smembers(tenant_key("distinct:classroom_ids"))  # type: ignore[misc]
                 if cached:
                     return list(cached)
             except Exception as e:
                 logger.warning("Failed to read distinct:classroom_ids from Redis: %s", e)
 
-        # Scoped fallback query (current day in IST to avoid full scan)
-        from datetime import datetime, timedelta, timezone
-
-        ist_now = datetime.now(timezone(timedelta(hours=5, minutes=30)))
-        current_day = ist_now.strftime("%A")
+        # Tenant-local current day keeps the fallback scoped without a full scan.
+        current_day = _current_weekday_name()
 
         seen = set()
         assignments = await TimetableAssignmentService.find(filters={"day_of_week": current_day})

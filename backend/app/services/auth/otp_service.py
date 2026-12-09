@@ -7,9 +7,9 @@ import json
 import logging
 import secrets
 import string
-from datetime import datetime
 
 from app.core import redis as redis_module
+from app.core import time as time_mod
 from app.utils.email_utils import send_otp_email
 
 logger = logging.getLogger(__name__)
@@ -78,6 +78,6 @@ class OTPService:
             await client.delete(redis_key)
         else:
             data["verified"] = True
-            data["verified_at"] = datetime.utcnow().isoformat()
+            data["verified_at"] = time_mod.utc_now().isoformat()
             await client.set(redis_key, json.dumps(data), keepttl=True)
         return True

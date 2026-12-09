@@ -27,6 +27,7 @@ from app.core.tenancy.errors import (
     UnknownPlanError,
     UnsatisfiedDependencyError,
 )
+from app.core.tenancy.expiry import is_expired
 
 
 class ModuleStatus(StrEnum):
@@ -34,8 +35,15 @@ class ModuleStatus(StrEnum):
     RESERVED = "reserved"
 
 
+class AccessMode(StrEnum):
+    ACTIVE = "active"
+    GRACE_READ_ONLY = "grace_read_only"
+    DISABLED = "disabled"
+
+
 class Module(StrEnum):
     ATTENDANCE_CORE = "attendance_core"
+    ADMISSIONS = "admissions"
     ADMIN_CONSOLE = "admin_console"
     EXAMINATIONS = "examinations"
     SMARTBOARD = "smartboard"
@@ -82,6 +90,13 @@ CATALOG: dict[Module, ModuleSpec] = {
         ModuleStatus.SHIPPING,
         "Sessions, attendance, timetable, sections, faculty, students, enrollments.",
     ),
+    Module.ADMISSIONS: ModuleSpec(
+        Module.ADMISSIONS,
+        frozenset({Module.ATTENDANCE_CORE}),
+        ("Admin", "Faculty"),
+        ModuleStatus.SHIPPING,
+        "Enquiry to enrolment: application, admission, seat, onboarding checklists.",
+    ),
     Module.ADMIN_CONSOLE: ModuleSpec(
         Module.ADMIN_CONSOLE,
         frozenset({Module.ATTENDANCE_CORE}),
@@ -93,8 +108,8 @@ CATALOG: dict[Module, ModuleSpec] = {
         Module.EXAMINATIONS,
         frozenset({Module.ATTENDANCE_CORE}),
         ("Admin", "Faculty", "SmartBoard"),
-        ModuleStatus.RESERVED,
-        "Exam calendar, seating, and the exam-day screen. Slot reserved; no routes yet.",
+        ModuleStatus.SHIPPING,
+        "Exam calendar, seating, marks, grading, and the exam-day board screen.",
     ),
     Module.SMARTBOARD: ModuleSpec(
         Module.SMARTBOARD,
@@ -163,8 +178,8 @@ CATALOG: dict[Module, ModuleSpec] = {
         Module.FEES,
         frozenset({Module.ATTENDANCE_CORE}),
         ("Admin", "Parent", "Student"),
-        ModuleStatus.RESERVED,
-        "Fee structures, invoices, payments, receipts. Slot reserved; no routes yet.",
+        ModuleStatus.SHIPPING,
+        "Fee catalogue, structures, agreements, collection, refunds, and the ledger.",
     ),
     Module.ID_CARDS: ModuleSpec(
         Module.ID_CARDS,
@@ -188,7 +203,15 @@ CATALOG: dict[Module, ModuleSpec] = {
 # Plan shapes are a commercial contract — leave CAMPUS_CORE unchanged.
 # ID cards / RFID are shipping modules activated explicitly (and seeded for
 # existing tenants by migration 0054), not silently folded into a sold plan.
-_CORE = frozenset({Module.ATTENDANCE_CORE, Module.ADMIN_CONSOLE, Module.EXAMINATIONS})
+_CORE = frozenset(
+    {
+        Module.ATTENDANCE_CORE,
+        Module.ADMIN_CONSOLE,
+        Module.ADMISSIONS,
+        Module.FEES,
+        Module.EXAMINATIONS,
+    }
+)
 _SMART = _CORE | frozenset({Module.SMARTBOARD, Module.MEDIA_PUSH})
 _ENTERPRISE = frozenset(CATALOG)
 
@@ -251,22 +274,42 @@ def validate_activation(requested: set[Module]) -> None:
             raise UnsatisfiedDependencyError(code.value, sorted(m.value for m in missing)[0])
 
 
+def infer_plan(modules: frozenset | set) -> str:
+    """Plan code implied by the tenant's effective module set.
+
+    This is the single authoritative plan resolution shared by /me/context
+    (what the UI shows) and the commercial gates (what the API enforces).
+    Deriving it from modules — instead of the stale per-module `plan_code`
+    column — keeps the console honest about what is actually enforced.
+    """
+    codes = {str(m) for m in modules}
+    enterprise = {"notifications", "student_app", "transport", "syllabus", "leaves", "resources"}
+    if enterprise & codes:
+        return "campus_enterprise"
+    if codes & {"smartboard", "media_push"}:
+        return "smart_campus"
+    return "campus_core"
+
+
 def effective_modules(
-    rows: list[tuple[str, bool, datetime | None]],
+    rows: list[tuple] ,
     *,
     now: datetime,
 ) -> frozenset[Module]:
-    """Modules a request may use.
+    """Modules a request may use (read or write).
 
-    `rows` are `(module_code, enabled, expires_at)` as stored. Unknown codes,
-    disabled rows, expired rows, and rows whose dependency is not effective
-    are omitted. The omission is fail-closed: a broken row never grants access.
+    `rows` are `(module_code, enabled, expires_at)` or the newer
+    `(module_code, enabled, expires_at, access_mode)`. Unknown codes, disabled
+    rows, expired rows, and rows whose dependency is not effective are omitted.
+    The omission is fail-closed: a broken row never grants access.
     """
     candidates: set[Module] = set()
-    for code, enabled, expires_at in rows:
-        if not enabled:
+    for row in rows:
+        code, enabled, expires_at = row[:3]
+        mode = row[3] if len(row) > 3 else ("active" if enabled else "disabled")
+        if not enabled or mode == AccessMode.DISABLED.value:
             continue
-        if expires_at is not None and expires_at <= now:
+        if is_expired(expires_at, now=now):
             continue
         try:
             module = parse_module(code)
@@ -284,6 +327,45 @@ def effective_modules(
                 candidates.remove(module)
                 changed = True
     return frozenset(candidates)
+
+
+def effective_access_modes(rows: list[tuple], *, now: datetime) -> dict[str, str]:
+    """Access mode per effective module code (active or grace_read_only)."""
+    modes: dict[str, str] = {}
+    for row in rows:
+        code, enabled, expires_at = row[:3]
+        mode = row[3] if len(row) > 3 else ("active" if enabled else "disabled")
+        if not enabled or mode == AccessMode.DISABLED.value:
+            continue
+        if is_expired(expires_at, now=now):
+            continue
+        try:
+            module = parse_module(code)
+        except UnknownModuleError:
+            continue
+        if spec(module).status is not ModuleStatus.SHIPPING:
+            continue
+        modes[str(module)] = mode
+    # A module whose dependency is not effective is pruned exactly as in
+    # effective_modules.
+    effective = effective_modules(rows, now=now)
+    return {code: mode for code, mode in modes.items() if code in {str(m) for m in effective}}
+
+
+def assert_module_access(
+    modes: dict[str, str] | None,
+    required: Module,
+    *,
+    write: bool = False,
+) -> None:
+    """Three-state gate. Raises ModuleError subclasses with explicit codes."""
+    from app.core.tenancy.errors import ModuleDisabledError, ModuleReadOnlyError
+
+    mode = (modes or {}).get(required.value, AccessMode.DISABLED.value)
+    if mode == AccessMode.DISABLED.value:
+        raise ModuleDisabledError(required.value)
+    if write and mode != AccessMode.ACTIVE.value:
+        raise ModuleReadOnlyError(required.value)
 
 
 def assert_module(granted: frozenset[Module] | None, required: Module) -> None:

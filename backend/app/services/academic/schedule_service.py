@@ -14,6 +14,7 @@ from typing import Any
 from fastapi import HTTPException, status
 
 from app.core import time as time_mod
+from app.core.tenancy.repository import scope_select
 
 logger = logging.getLogger(__name__)
 
@@ -86,14 +87,14 @@ class ScheduleService:
         async with factory() as session:
             # Fetch all timetable slots for this faculty on this day
             stmt = (
-                select(
+                scope_select(select(
                     TimetableSlot,
                     Course.name,
                     Course.short_name,
                     Section.name,
                     Room.room_number,
                     User.name,
-                )
+                ), TimetableSlot)
                 .join(Course, TimetableSlot.course_code == Course.code)
                 .join(Section, TimetableSlot.section_id == Section.id)
                 .outerjoin(Room, TimetableSlot.room_id == Room.id)
@@ -108,7 +109,7 @@ class ScheduleService:
             rows = result.all()
 
             # Check for overrides on this date
-            override_stmt = select(TimetableOverride).where(
+            override_stmt = scope_select(select(TimetableOverride), TimetableOverride).where(
                 TimetableOverride.date == target_date,
             )
             override_result = await session.execute(override_stmt)
@@ -202,7 +203,7 @@ class ScheduleService:
             factory = get_session_factory()
             async with factory() as session:
                 override_stmt = (
-                    select(TimetableOverride, User.name, User.email)
+                    scope_select(select(TimetableOverride, User.name, User.email), TimetableOverride)
                     .join(User, TimetableOverride.faculty_id == User.id)
                     .where(TimetableOverride.slot_id == int(slot_id))
                     .where(TimetableOverride.date == today)
@@ -242,7 +243,7 @@ class ScheduleService:
             factory = get_session_factory()
             async with factory() as session:
                 stmt = (
-                    select(AttendanceSession)
+                    scope_select(select(AttendanceSession), AttendanceSession)
                     .where(AttendanceSession.slot_id == int(slot_id))
                     .where(AttendanceSession.status == "ACTIVE")
                     .limit(1)
@@ -335,12 +336,12 @@ class ScheduleService:
     @staticmethod
     async def get_master_timetable():
         from app.core.json_serializer import safe_json_dumps
-        from app.core.redis import redis_client
+        from app.core.redis import redis_client, tenant_key
 
         # Try to get from Redis first
         if redis_client:
             try:
-                cached = await redis_client.get("timetable:master")
+                cached = await redis_client.get(tenant_key("timetable:master"))
                 if cached:
                     return json.loads(cached)
             except Exception as e:
@@ -364,7 +365,9 @@ class ScheduleService:
                 if redis_client:
                     try:
                         await redis_client.set(
-                            "timetable:master", safe_json_dumps(assignments), ex=3600
+                            tenant_key("timetable:master"),
+                            safe_json_dumps(assignments),
+                            ex=3600,
                         )
                     except Exception as e:
                         logger.error("Redis write error in get_master_timetable: %s", e)

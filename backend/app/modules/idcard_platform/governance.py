@@ -187,6 +187,31 @@ async def active_qr_config(session: AsyncSession) -> dict[str, Any]:
 
 
 @platform_level
+async def unarchive_qr_config(
+    session: AsyncSession, *, ctx: AuthContext, config_id: str, reason: str = ""
+) -> dict[str, Any]:
+    """Restore an archived QR config so it can be edited/published again.
+
+    A published DEFAULT config cannot be archived, so an archived DEFAULT was a
+    draft; published non-default configs return to PUBLISHED, drafts to DRAFT.
+    """
+    row = await session.get(IdcardQrConfiguration, config_id)
+    if row is None:
+        raise HTTPException(status_code=404, detail={"error_code": "QR_CONFIG_NOT_FOUND"})
+    if row.status != "ARCHIVED":
+        raise HTTPException(status_code=409, detail={"error_code": "QR_CONFIG_NOT_ARCHIVED"})
+    row.status = "PUBLISHED" if row.published_at is not None else "DRAFT"
+    row.updated_at = datetime.now(UTC)
+    await audit_service.record_audit(
+        session, ctx=ctx, action="ID_CARD_QR_CONFIG_UNARCHIVED",
+        target_type="idcard_qr_configuration", target_id=row.id,
+        detail={"restored_status": row.status, "reason": reason},
+    )
+    await session.flush()
+    return _qr_view(row)
+
+
+@platform_level
 async def create_qr_config(
     session: AsyncSession, *, ctx: AuthContext, payload: Any
 ) -> dict[str, Any]:
@@ -213,7 +238,7 @@ async def create_qr_config(
     session.add(row)
     await audit_service.record_audit(
         session, ctx=ctx, action="ID_CARD_QR_CONFIG_CREATED",
-        target_type="idcard_qr_configuration", target_id=row.id, detail={"version": row.version, "reason": getattr(payload, "reason", reason) if "payload" in locals() else reason},
+        target_type="idcard_qr_configuration", target_id=row.id, detail={"version": row.version, "reason": getattr(payload, "reason", "")},
     )
     await session.flush()
     return _qr_view(row)
@@ -232,7 +257,7 @@ async def publish_qr_config(
     row.updated_at = datetime.now(UTC)
     await audit_service.record_audit(
         session, ctx=ctx, action="ID_CARD_QR_CONFIG_PUBLISHED",
-        target_type="idcard_qr_configuration", target_id=row.id, detail={"version": row.version, "reason": getattr(payload, "reason", reason) if "payload" in locals() else reason},
+        target_type="idcard_qr_configuration", target_id=row.id, detail={"version": row.version, "reason": reason},
     )
     await session.flush()
     return _qr_view(row)
@@ -342,7 +367,7 @@ async def publish_preset(
     row.updated_at = datetime.now(UTC)
     await audit_service.record_audit(
         session, ctx=ctx, action="ID_CARD_WORKFLOW_PRESET_PUBLISHED",
-        target_type="idcard_workflow_preset", target_id=row.id, detail={"version": row.version, "reason": getattr(payload, "reason", reason) if "payload" in locals() else reason},
+        target_type="idcard_workflow_preset", target_id=row.id, detail={"version": row.version, "reason": reason},
     )
     await session.flush()
     return _preset_view(row)
@@ -365,9 +390,35 @@ async def archive_preset(
     return _preset_view(row)
 
 
+@platform_level
+async def unarchive_preset(
+    session: AsyncSession, *, ctx: AuthContext, preset_id: str, reason: str = ""
+) -> dict[str, Any]:
+    """Restore an archived workflow preset.
+
+    Previously published presets return to PUBLISHED (institutions can adopt
+    them again); unpublished presets return to DRAFT.
+    """
+    row = await session.get(IdcardWorkflowPreset, preset_id)
+    if row is None:
+        raise HTTPException(status_code=404, detail={"error_code": "PRESET_NOT_FOUND"})
+    if row.status != "ARCHIVED":
+        raise HTTPException(status_code=409, detail={"error_code": "PRESET_NOT_ARCHIVED"})
+    row.status = "PUBLISHED" if row.published_at is not None else "DRAFT"
+    row.updated_at = datetime.now(UTC)
+    await audit_service.record_audit(
+        session, ctx=ctx, action="ID_CARD_WORKFLOW_PRESET_UNARCHIVED",
+        target_type="idcard_workflow_preset", target_id=row.id,
+        detail={"restored_status": row.status, "reason": reason},
+    )
+    await session.flush()
+    return _preset_view(row)
+
+
 __all__ = [
     "active_qr_config", "archive_preset", "archive_qr_config", "create_preset",
     "create_qr_config", "list_features", "list_institution_features", "list_presets",
     "list_qr_configs", "publish_preset", "publish_qr_config", "published_presets",
-    "set_institution_feature", "set_platform_feature",
+    "set_institution_feature", "set_platform_feature", "unarchive_preset",
+    "unarchive_qr_config",
 ]

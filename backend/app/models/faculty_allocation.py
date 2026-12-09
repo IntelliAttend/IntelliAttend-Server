@@ -27,7 +27,7 @@ class FacultyAllocation(Base):
     section_id: Mapped[str] = mapped_column(
         String(50), ForeignKey("sections.id", ondelete="RESTRICT"), nullable=False
     )
-    academic_year: Mapped[str] = mapped_column(String(9), nullable=False)
+    academic_year: Mapped[str] = mapped_column(String(7), nullable=False)
     semester: Mapped[int] = mapped_column(Integer, nullable=False)
     term_id: Mapped[str | None] = mapped_column(
         String(64), ForeignKey("academic_terms.id", ondelete="SET NULL"), nullable=True

@@ -1,0 +1,72 @@
+name: Staging Auth Probe (secret-backed)
+
+# Read-only end-to-end auth probe against the staging API.
+# The password comes from the Actions secret STAGING_ADMIN_PASSWORD.
+# Only HTTP status + response bodies are printed. Tokens are never printed.
+# Never run this against production.
+
+on:
+  workflow_dispatch:
+    inputs:
+      email:
+        type: string
+        required: false
+        default: "superadmin@intelliattend.com"
+
+concurrency:
+  group: staging-auth-probe
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    name: Probe staging auth flow
+    runs-on: [self-hosted, Linux, staging-runner]
+    environment: test
+    env:
+      API: https://api-stage.intelliattend.app
+    steps:
+      - name: Mint staging ID token
+        id: mint
+        env:
+          EMAIL: ${{ inputs.email }}
+          PASSWORD: ${{ secrets.STAGING_ADMIN_PASSWORD }}
+          FIREBASE_KEY: ${{ secrets.VITE_FIREBASE_API_KEY_STAGING }}
+        run: |
+          set -euo pipefail
+          # The AdminPanel secret belongs to another repo; use the public web
+          # API key embedded in the deployed staging bundle if unavailable.
+          KEY="$FIREBASE_KEY"
+          if [ -z "$KEY" ]; then KEY="AIzaSyCI7bNsb7gDg315QVQT3nDa6_BkYnV5XQE"; fi
+          RESP=$(curl -sS -X POST \
+            "https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=$KEY" \
+            -H 'Content-Type: application/json' \
+            -d "{\"email\":\"$EMAIL\",\"password\":\"$PASSWORD\",\"returnSecureToken\":true}")
+          TOKEN=$(printf '%s' "$RESP" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("idToken",""))')
+          if [ -z "$TOKEN" ]; then
+            echo "TOKEN_MINT_FAILED"
+            printf '%s' "$RESP" | python3 -c 'import json,sys; d=json.load(sys.stdin); print(d.get("error",{}).get("message","unknown"))'
+            exit 1
+          fi
+          echo "TOKEN_MINTED"
+          echo "id_token=$TOKEN" >> "$GITHUB_OUTPUT"
+
+      - name: Probe auth endpoints
+        env:
+          TOKEN: ${{ steps.mint.outputs.id_token }}
+        run: |
+          set -uo pipefail
+          probe() {
+            local name="$1"; local method="$2"; local path="$3"; local body="$4"
+            echo "--- $name ---"
+            code=$(curl -sS -o /tmp/probe.json -w "%{http_code}" -X "$method" "$API$path" \
+              -H 'Content-Type: application/json' -H "Authorization: Bearer $TOKEN" ${body:+-d "$body"})
+            echo "HTTP $code"
+            head -c 600 /tmp/probe.json; echo
+          }
+          probe "auth/status" POST /api/v1/auth/status "{\"token\":\"$TOKEN\"}"
+          probe "auth/permissions" GET /api/v1/auth/permissions ""
+          probe "me/context" GET /api/v1/me/context ""
+          probe "platform/dashboard" GET /api/v1/platform/dashboard ""
