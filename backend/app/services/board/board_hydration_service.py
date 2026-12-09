@@ -543,7 +543,7 @@ class BoardHydrationService:
                         VALUES
                             (:student_id, :course_code, :section_id,
                              :academic_year, :semester, 'active', NOW(),
-                             (SELECT institution_id FROM sections WHERE id = :section_id))
+                             (SELECT institution_id FROM sections WHERE id = :section_lookup_id))
                         ON CONFLICT DO NOTHING
                         """
                     ),
@@ -551,6 +551,7 @@ class BoardHydrationService:
                         "student_id": user_id,
                         "course_code": course_code,
                         "section_id": section_id,
+                        "section_lookup_id": section_id,
                         "academic_year": academic_year,
                         "semester": semester,
                     },
