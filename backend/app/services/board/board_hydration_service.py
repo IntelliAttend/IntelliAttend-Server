@@ -538,10 +538,12 @@ class BoardHydrationService:
                         """
                         INSERT INTO enrollments
                             (student_id, course_code, section_id,
-                             academic_year, semester, status, enrolled_at)
+                             academic_year, semester, status, enrolled_at,
+                             institution_id)
                         VALUES
                             (:student_id, :course_code, :section_id,
-                             :academic_year, :semester, 'active', NOW())
+                             :academic_year, :semester, 'active', NOW(),
+                             (SELECT institution_id FROM sections WHERE id = :section_id))
                         ON CONFLICT DO NOTHING
                         """
                     ),
