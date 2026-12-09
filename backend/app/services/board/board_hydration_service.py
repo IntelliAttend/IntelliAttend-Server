@@ -457,24 +457,33 @@ class BoardHydrationService:
 
         section_ids = list(section_courses.keys())
 
-        # Find students in student_profiles for these sections who are
-        # missing enrollments for any of the section's courses.
-        rows_result = await session.execute(
+        # A student with an enrollment in some OTHER (older) course still
+        # needs an enrollment for every course in the current timetable.
+        # Compare per (student, course) pair, not per student.
+        students_result = await session.execute(
             sa_text(
                 """
-                SELECT sp.user_id, sp.section_id
-                FROM student_profiles sp
-                WHERE sp.section_id = ANY(:section_ids)
-                AND sp.user_id NOT IN (
-                    SELECT e.student_id FROM enrollments e
-                    WHERE e.section_id = sp.section_id
-                    AND e.status = 'active'
-                )
+                SELECT user_id, section_id FROM student_profiles
+                WHERE section_id = ANY(:section_ids)
                 """
             ),
             {"section_ids": section_ids},
         )
-        missing = rows_result.all()
+        existing_result = await session.execute(
+            sa_text(
+                """
+                SELECT student_id, course_code FROM enrollments
+                WHERE section_id = ANY(:section_ids) AND status = 'active'
+                """
+            ),
+            {"section_ids": section_ids},
+        )
+        existing = {(r[0], r[1]) for r in existing_result.all()}
+        missing = []
+        for user_id, sec_id in students_result.all():
+            for cc in section_courses.get(sec_id, set()):
+                if (user_id, cc) not in existing:
+                    missing.append((user_id, sec_id, cc))
 
         if not missing:
             return
@@ -515,8 +524,7 @@ class BoardHydrationService:
             timetable_courses.setdefault(sid, set()).add(cc)
 
         created = 0
-        for user_id, section_id in missing:
-            courses = timetable_courses.get(section_id, set())
+        for user_id, section_id, course_code in missing:
             year_sem = section_info.get(section_id)
             if not year_sem:
                 # Fallback: derive from section table
@@ -532,31 +540,30 @@ class BoardHydrationService:
 
             academic_year, semester = year_sem
 
-            for course_code in courses:
-                await session.execute(
-                    sa_text(
-                        """
-                        INSERT INTO enrollments
-                            (student_id, course_code, section_id,
-                             academic_year, semester, status, enrolled_at,
-                             institution_id)
-                        VALUES
-                            (:student_id, :course_code, :section_id,
-                             :academic_year, :semester, 'active', NOW(),
-                             (SELECT institution_id FROM sections WHERE id = :section_lookup_id))
-                        ON CONFLICT DO NOTHING
-                        """
-                    ),
-                    {
-                        "student_id": user_id,
-                        "course_code": course_code,
-                        "section_id": section_id,
-                        "section_lookup_id": section_id,
-                        "academic_year": academic_year,
-                        "semester": semester,
-                    },
-                )
-                created += 1
+            await session.execute(
+                sa_text(
+                    """
+                    INSERT INTO enrollments
+                        (student_id, course_code, section_id,
+                         academic_year, semester, status, enrolled_at,
+                         institution_id)
+                    VALUES
+                        (:student_id, :course_code, :section_id,
+                         :academic_year, :semester, 'active', NOW(),
+                         (SELECT institution_id FROM sections WHERE id = :section_lookup_id))
+                    ON CONFLICT DO NOTHING
+                    """
+                ),
+                {
+                    "student_id": user_id,
+                    "course_code": course_code,
+                    "section_id": section_id,
+                    "section_lookup_id": section_id,
+                    "academic_year": academic_year,
+                    "semester": semester,
+                },
+            )
+            created += 1
 
         if created:
             await session.commit()
