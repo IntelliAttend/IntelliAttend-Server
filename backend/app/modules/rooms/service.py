@@ -72,9 +72,17 @@ class RoomService:
 
             room_id = _generate_room_id(data["building"], data["room_number"])
             now = datetime.now(UTC)
+            # The router does not pass institution_id; stamp it from the
+            # tenant context (rooms.institution_id is NOT NULL).
+            institution_id = data.get("institution_id")
+            if not institution_id:
+                from app.core.tenancy.context import get_tenant_context
+
+                ctx = get_tenant_context()
+                institution_id = ctx.tenant_id if ctx else None
             room = Room(
                 id=room_id,
-                institution_id=data.get("institution_id"),
+                institution_id=institution_id,
                 department_id=data.get("department_id"),
                 room_number=data["room_number"],
                 building=data["building"],
