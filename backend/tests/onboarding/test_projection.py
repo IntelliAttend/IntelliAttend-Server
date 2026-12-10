@@ -1,4 +1,11 @@
-"""Publish projects runtime settings only; legal facts stay in the snapshot."""
+"""Publish projects runtime settings + identity display facts.
+
+Secret/compliance facts (PAN, GSTIN, govt codes) stay only in the locked
+snapshot; no legal keys ever land in institution settings. The institution
+row itself does receive the non-secret identity facts the console displays
+(legal name, board, type, state) so the tenant detail screen agrees with
+what the operator entered at the gates.
+"""
 
 from __future__ import annotations
 
@@ -46,6 +53,21 @@ async def test_publish_projects_only_runtime_settings(db_session):
     }
     assert stored <= RUNTIME_KEYS
     assert not stored & LEGAL_KEYS
+
+
+@pytest.mark.asyncio
+async def test_publish_projects_identity_onto_institution_row(db_session):
+    inst = await _tenant(db_session, "projection-identity")
+    await publish_onboarding(
+        db_session, institution_id=inst.id, gates=_gates(), archetype="k12_school",
+        state="Telangana", today=TODAY, reason="identity projection test",
+        actor_id="operator", actor_email=None,
+    )
+    await db_session.refresh(inst)
+    assert inst.legal_name == "Publish Trust"
+    assert inst.affiliation_board == "CBSE"
+    assert inst.institution_type == "k12"
+    assert inst.state == "Telangana"
 
 
 @pytest.mark.asyncio
