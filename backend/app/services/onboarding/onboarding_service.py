@@ -108,11 +108,37 @@ async def _next_version(
     return int(rows[0][1]) + 1, str(rows[0][0])
 
 
+_ARCHETYPE_TO_INSTITUTION_TYPE: dict[str, str] = {
+    "k12_school": "k12",
+    "engineering_college": "college",
+    "university": "university",
+    "coaching_center": "coaching",
+}
+
+
 async def _project(
     session: AsyncSession, *, institution_id: str, payload: OnboardingGatesPayload,
-    archetype: str, actor_id: str,
+    archetype: str, actor_id: str, state: str | None = None,
 ) -> tuple[str, ...]:
     projection = counter_projection(payload.financial)
+    # Identity projection: the locked gates are the source of truth for who
+    # the institution legally is, so publish writes those facts onto the
+    # institution row itself (legal name, board, type, state, fiscal month).
+    # Without this the tenant detail screen shows model defaults (type
+    # "college", blank legal name/board) even though the gates were entered.
+    inst = await session.get(Institution, institution_id)
+    if inst is not None:
+        inst.legal_name = payload.legal.legal_name
+        inst.affiliation_board = payload.legal.govt_codes.board_name
+        inst.affiliation_code = payload.legal.govt_codes.board_affiliation_no
+        inst.fiscal_year_start_month = int(
+            payload.financial.policies.fiscal_year_start_month
+        )
+        mapped_type = _ARCHETYPE_TO_INSTITUTION_TYPE.get(archetype)
+        if mapped_type:
+            inst.institution_type = mapped_type
+        if state:
+            inst.state = state
     await set_setting("tenant_archetype", archetype, session=session, actor_id=actor_id)
     await set_setting(
         "fiscal_year_start_month", payload.financial.policies.fiscal_year_start_month,
@@ -201,7 +227,7 @@ async def publish_onboarding(
 
         counters = await _project(
             session, institution_id=institution_id, payload=gates,
-            archetype=archetype, actor_id=actor_id,
+            archetype=archetype, actor_id=actor_id, state=state,
         )
 
         if inst.status == "provisioning":

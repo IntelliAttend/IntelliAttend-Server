@@ -1103,6 +1103,9 @@ def test_production_hardening_flags_exist():
     assert "PLATFORM_REQUIRE_MFA" in config
     assert "MFA_REQUIRED" in auth
     assert "PLATFORM_READ" in main_py
+    # Read-audit must stay restricted to sensitive paths (audit trail reads
+    # and single-tenant detail), never the polled list/dashboard endpoints.
+    assert "_platform_read_is_sensitive" in main_py
 
 
 async def test_host_resolution_rejects_unregistered_domain(db_session, monkeypatch):

@@ -92,7 +92,39 @@ jobs:
         run: |
           ssh $SSH_OPTS "${{ secrets.STAGING_USER }}@${{ secrets.STAGING_HOST }}" \
             'mkdir -p /opt/intelliattend-staging/backend'
-          printf '%s' "$ENV_FILE" | ssh $SSH_OPTS \
+          # Patch the secret env on the runner before installing it:
+          #  1. Guarantee the deployed admin origin is CORS-allowed. The
+          #     secret predates the Cloudflare frontend, and its localhost-only
+          #     list silently breaks every cross-origin write (masked as
+          #     generic failures in the UI).
+          #  2. If R2 credentials are absent, fall back to the local object
+          #     store so uploads work on staging instead of 503-ing. Real R2
+          #     values in the secret always win (fallback only when empty).
+          PATCHED_FILE=$(mktemp)
+          python3 - "$PATCHED_FILE" <<'PY'
+          import json, os, re, sys
+          text = os.environ.get("ENV_FILE", "")
+          origins = []
+          lines = []
+          for line in text.splitlines():
+              if line.startswith("CORS_ORIGINS="):
+                  origins += re.findall(r'https?://[^"\s,\]]+', line)
+              else:
+                  lines.append(line)
+          for origin in ("https://school-dev.intelliattend-admin.pages.dev",):
+              if origin not in origins:
+                  origins.append(origin)
+          lines.append("CORS_ORIGINS=" + json.dumps(origins))
+          joined = "\n".join(lines)
+          if not re.search(r'^R2_ACCOUNT_ID=\S+', joined, re.M):
+              lines = [l for l in lines if not l.startswith(("STORAGE_ADAPTER=", "STORAGE_LOCAL_PATH="))]
+              lines.append("STORAGE_ADAPTER=local")
+              lines.append("STORAGE_LOCAL_PATH=/tmp/intelliattend-artifacts")
+              print("R2 unconfigured in secret env — staging falls back to local object storage")
+          with open(sys.argv[1], "w", encoding="utf-8") as fh:
+              fh.write("\n".join(lines) + "\n")
+          PY
+          printf '%s' "$(cat "$PATCHED_FILE")" | ssh $SSH_OPTS \
             "${{ secrets.STAGING_USER }}@${{ secrets.STAGING_HOST }}" \
             'cat > /opt/intelliattend-staging/backend/.env.staging'
           printf '%s' "$FB_KEY" | ssh $SSH_OPTS \
@@ -159,6 +191,16 @@ jobs:
           ssh $SSH_OPTS "${{ secrets.STAGING_USER }}@${{ secrets.STAGING_HOST }}" bash -s << 'SMOKE'
             set -e
             python3 /tmp/staging_smoke.py http://127.0.0.1:8001
+            # CORS preflight from the deployed admin origin must succeed —
+            # browser writes die silently otherwise (audit P0).
+            curl -s -D - -o /dev/null -m 8 -X OPTIONS \
+              http://127.0.0.1:8001/api/v1/platform/setup/publish \
+              -H 'Origin: https://school-dev.intelliattend-admin.pages.dev' \
+              -H 'Access-Control-Request-Method: POST' \
+              -H 'Access-Control-Request-Headers: authorization,content-type' \
+              | grep -qi 'access-control-allow-origin: https://school-dev.intelliattend-admin.pages.dev' \
+              || { echo "::error::CORS preflight from admin origin failed on staging"; exit 1; }
+            echo "CORS preflight from admin origin: OK"
             rm -f /tmp/staging_smoke.py
           SMOKE
 

@@ -514,9 +514,25 @@ async def tenant_context_middleware(request: Request, call_next):
         clear_tenant_context()
 
 
+def _platform_read_is_sensitive(path: str) -> bool:
+    """Only genuinely sensitive platform reads earn an audit row.
+
+    The console polls list/dashboard/support endpoints constantly; logging
+    every GET floods the audit trail with PLATFORM_READ noise and pushes
+    real operator actions out of exports. What matters forensically is who
+    read the audit trail itself and who opened a single tenant's detail —
+    those stay recorded. Mutations are already audited explicitly by the
+    services (PLATFORM_AUDIT_REQUIRED), so nothing else needs this net.
+    """
+    if "/audit" in path:
+        return True
+    prefix = "/api/v1/platform/institutions/"
+    return path.startswith(prefix) and path.count("/") == prefix.count("/") + 1
+
+
 @app.middleware("http")
 async def platform_read_audit(request: Request, call_next):
-    """Record platform console reads; mutation audits already cover writes."""
+    """Record sensitive platform console reads; mutations audit themselves."""
     response = await call_next(request)
     path = request.url.path
     actor = getattr(request.state, "user_id", None)
@@ -525,6 +541,7 @@ async def platform_read_audit(request: Request, call_next):
         and path.startswith("/api/v1/platform/")
         and request.method in {"GET", "HEAD"}
         and response.status_code < 400
+        and _platform_read_is_sensitive(path)
     ):
         try:
             from app.core.database import get_session_factory
