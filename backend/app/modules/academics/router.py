@@ -20,6 +20,7 @@ from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel, Field
+from sqlalchemy import func, select
 
 from app.core.authorization import AuthContext, authorize
 from app.core.database import get_session_factory
@@ -29,7 +30,6 @@ from app.core.tenancy.repository import guard_fetch_or_none, scope_select, stamp
 from app.core.time import utc_now
 from app.models.academic_term import AcademicTerm
 from app.models.department import Department, Program, Section
-from sqlalchemy import func, select
 from app.services.academic.batch_service import BatchService
 from app.services.academics_service import (
     AcademicsError,

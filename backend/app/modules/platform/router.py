@@ -10,16 +10,6 @@ from app.models.tenant_handover import TenantHandover
 from app.models.tenant_onboarding_record import TenantOnboardingRecord
 from app.modules.platform import service
 from app.modules.platform.lifecycle import router as lifecycle_router
-from app.services.onboarding.gate_validator import validate_all_gates
-from app.services.onboarding.onboarding_service import (
-    GatesNotClearedError,
-    HandoverCredentialError,
-    OnboardingNotLockedError,
-    OnboardingServiceError,
-    handover_onboarding,
-    publish_onboarding,
-)
-from app.services.storage.artifact_service import ArtifactService, ArtifactServiceError
 from app.modules.platform.schemas import (
     ApplyScopePresetRequest,
     AssignRoleRequest,
@@ -36,7 +26,6 @@ from app.modules.platform.schemas import (
     PreviewSetupRequest,
     ProvisionOperatorRequest,
     PublishOnboardingRequest,
-    ValidateGatesRequest,
     PublishSetupRequest,
     RoleActionRequest,
     RoleCapabilitiesRequest,
@@ -57,7 +46,18 @@ from app.modules.platform.schemas import (
     TokenActionRequest,
     TransferAssignmentRequest,
     UpdateProfileRequest,
+    ValidateGatesRequest,
 )
+from app.services.onboarding.gate_validator import validate_all_gates
+from app.services.onboarding.onboarding_service import (
+    GatesNotClearedError,
+    HandoverCredentialError,
+    OnboardingNotLockedError,
+    OnboardingServiceError,
+    handover_onboarding,
+    publish_onboarding,
+)
+from app.services.storage.artifact_service import ArtifactService, ArtifactServiceError
 
 router = APIRouter(tags=["Platform"])
 

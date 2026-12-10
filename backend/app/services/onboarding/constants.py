@@ -26,7 +26,7 @@ ONBOARDING_SERIES_KEYS: Final[tuple[str, str, str, str]] = (
 # DocumentSeriesService defaults padding to 6 when a caller omits it; none of
 # the four services above override it, so onboarding seeds this same value.
 SERIES_PADDING: Final[Mapping[str, int]] = MappingProxyType(
-    {key: 6 for key in ONBOARDING_SERIES_KEYS}
+    dict.fromkeys(ONBOARDING_SERIES_KEYS, 6)
 )
 
 # ── Languages (Decision 31) ────────────────────────────────────────────────

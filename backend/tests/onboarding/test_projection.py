@@ -8,7 +8,8 @@ from sqlalchemy import select
 from app.models.institution import Institution
 from app.models.institution_setting import InstitutionSetting
 from app.services.onboarding.onboarding_service import publish_onboarding
-from tests.onboarding.test_publish import TODAY, TODAY as _TODAY, _gates
+from tests.onboarding.test_publish import TODAY, _gates
+from tests.onboarding.test_publish import TODAY as _TODAY
 
 RUNTIME_KEYS = {
     "tenant_archetype", "working_days", "fiscal_year_start_month",
@@ -52,7 +53,8 @@ async def test_locked_keys_are_returned_only_after_handover(db_session):
     from app.models.tenant_handover import TenantHandover
     from app.models.tenant_onboarding_record import TenantOnboardingRecord
     from app.modules.institution_settings.router import (
-        LOCKED_AFTER_HANDOVER, locked_keys_for,
+        LOCKED_AFTER_HANDOVER,
+        locked_keys_for,
     )
 
     inst = await _tenant(db_session, "locked-keys")

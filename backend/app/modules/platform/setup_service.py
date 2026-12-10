@@ -19,9 +19,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_session_factory
 from app.core.settings import set_setting
-from app.core.tenant_lifecycle import ARCHETYPES
 from app.core.tenancy.context import tenant_scope
 from app.core.tenancy.versioning import bump_entitlement_version
+from app.core.tenant_lifecycle import ARCHETYPES
 from app.modules.platform.service import record_audit
 
 

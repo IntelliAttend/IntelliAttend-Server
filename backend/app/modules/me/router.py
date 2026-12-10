@@ -278,8 +278,8 @@ async def my_context(ctx: AuthContext = Depends(authorize())):
     if not ctx.institution_id:
         raise HTTPException(status_code=403, detail={"error_code": "TENANT_MISMATCH"})
 
-    from app.core.tenancy.entitlements import effective_access_modes, effective_modules
     from app.core.settings import get_setting
+    from app.core.tenancy.entitlements import effective_access_modes, effective_modules
     from app.models.institution import Institution
     from app.models.institution_module import InstitutionModule
     from app.models.role_capability import RoleCapability

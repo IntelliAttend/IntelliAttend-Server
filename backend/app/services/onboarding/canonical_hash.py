@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import hashlib
 import json
-from datetime import date, datetime, timezone
+from datetime import UTC, date, datetime, timezone
 from decimal import Decimal
 from typing import Any, Mapping
 
@@ -23,7 +23,7 @@ def _utc(value: datetime) -> str:
     """Canonical UTC ISO-8601; equivalent offsets for one instant agree."""
     if value.tzinfo is None:
         return value.isoformat()
-    return value.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
+    return value.astimezone(UTC).isoformat().replace("+00:00", "Z")
 
 
 def _number(value: Decimal | int | float) -> str:

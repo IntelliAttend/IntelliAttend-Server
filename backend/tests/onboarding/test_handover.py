@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import date, datetime, timezone
+from datetime import UTC, date, datetime, timezone
 from decimal import Decimal
 from types import SimpleNamespace
 
@@ -44,7 +44,7 @@ from app.services.onboarding.onboarding_service import (
 
 TODAY = date(2026, 1, 1)
 SHA = "a" * 64
-AWARE = datetime(2025, 12, 1, tzinfo=timezone.utc)
+AWARE = datetime(2025, 12, 1, tzinfo=UTC)
 
 
 @pytest.fixture

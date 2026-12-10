@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime, timezone
 from pathlib import Path
 
 from app.services.onboarding.onboarding_service import HandoverResult
@@ -28,7 +28,7 @@ def test_handover_replay_never_contains_password():
     result = HandoverResult(
         already_handed_over=True, operator_user_id="u1",
         operator_email="admin@school.edu",
-        delivered_at=datetime(2026, 12, 7, tzinfo=timezone.utc),
+        delivered_at=datetime(2026, 12, 7, tzinfo=UTC),
         payload_sha256_ref="a" * 64, temporary_password=None,
     )
     replay = result.replay()

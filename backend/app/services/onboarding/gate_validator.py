@@ -23,15 +23,15 @@ from app.services.onboarding.constants import (
     EMAIL_MODES,
     GRIEVANCE_MAX_SLA_DAYS,
     GSTIN_REGEX,
-    PAN_REGEX,
     ONBOARDING_SERIES_KEYS,
+    PAN_REGEX,
     RAW_SECRET_PATTERNS,
     RETENTION_BUCKETS,
     RETENTION_FLOORS,
     SIGNATORY_DESIGNATIONS,
-    VAULT_REF_REGEX,
     STATE_PRIMARY_LANGUAGES,
     SUPPORTED_NOTICE_LANGUAGES,
+    VAULT_REF_REGEX,
 )
 
 _SHA256: Final[re.Pattern[str]] = re.compile(r"^[0-9a-f]{64}$")

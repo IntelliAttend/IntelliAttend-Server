@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import date, datetime, timezone
+from datetime import UTC, date, datetime, timezone
 from decimal import Decimal
 
 import pytest
@@ -24,8 +24,8 @@ from app.services.onboarding.gate_validator import (
     DomainConfigPayload,
     FeeFirmPayload,
     FinancialGatePayload,
-    GovernanceGatePayload,
     GateValidationResult,
+    GovernanceGatePayload,
     GovtCodesPayload,
     GrievanceOfficerPayload,
     LegalGatePayload,
@@ -43,8 +43,8 @@ from app.services.onboarding.gate_validator import (
     assert_no_raw_secret,
     counter_projection,
     financial_gstin_coverage,
-    validate_all_gates,
     resolved_breach_escalation,
+    validate_all_gates,
     validate_comms_gate,
     validate_compliance_gate,
     validate_financial_gate,
@@ -273,7 +273,7 @@ def _pending(field_name: str, **overrides) -> PendingExceptionPayload:
         expected_by=FUTURE,
         evidence_ref="ticket-123",
         approved_by="platform-admin",
-        approved_at=datetime(2025, 12, 1, tzinfo=timezone.utc),
+        approved_at=datetime(2025, 12, 1, tzinfo=UTC),
     )
     values.update(overrides)
     return PendingExceptionPayload(**values)
@@ -332,7 +332,7 @@ def _compliance(**overrides) -> ComplianceGatePayload:
         "dpa_ref": _asset_ref("dpa"),
         "dpa_accepted": True,
         "dpa_signatory": "Chairman",
-        "dpa_accepted_at": datetime(2025, 12, 1, tzinfo=timezone.utc),
+        "dpa_accepted_at": datetime(2025, 12, 1, tzinfo=UTC),
         "grievance_officer": {
             "name": "Grievance Officer", "email": "grievance@example.com",
             "phone": "9876543210", "address": "Campus address", "sla_days": 90,
@@ -641,7 +641,7 @@ def test_financial_vault_ref_model_is_strict():
 
 
 # ── Gate 4: Domain, TRAI DLT, secret guards ─────────────────────────────────
-_AWARE = datetime(2025, 12, 1, tzinfo=timezone.utc)
+_AWARE = datetime(2025, 12, 1, tzinfo=UTC)
 _VAULT = {"provider": "env_local", "ref": "env://SMTP_PASSWORD_REF"}
 
 
@@ -975,7 +975,7 @@ def test_hash_is_lowercase_hex_and_repeatable():
     (("compliance", "msa_ref", "storage_key"), "other/msa.pdf"),
     (("compliance", "dpa_ref", "storage_key"), "other/dpa.pdf"),
     (("compliance", "notices_by_lang", "en", "signed_pdf", "storage_key"), "other/consent.pdf"),
-    (("comms", "domain", "attestation", "verified_at"), datetime(2020, 1, 1, tzinfo=timezone.utc)),
+    (("comms", "domain", "attestation", "verified_at"), datetime(2020, 1, 1, tzinfo=UTC)),
 ])
 def test_hash_ignores_volatile_metadata(path, value):
     base = _hash_base()

@@ -8,8 +8,8 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from app.core.tenancy.context import clear_tenant_context
 from app.core.tenancy.artifact_policy import ArtifactPolicyError, validate_upload
+from app.core.tenancy.context import clear_tenant_context
 from app.models.institution import Institution
 from app.services.storage import artifact_service
 from app.services.storage.artifact_service import ArtifactService, ArtifactServiceError

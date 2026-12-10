@@ -625,6 +625,7 @@ from app.modules.exit.router import router as exit_router
 from app.modules.faculties.router import router as v2_faculties_router
 from app.modules.fees.router import router as fees_router
 from app.modules.hod.router import router as hod_router
+from app.modules.institution_settings.router import router as institution_settings_router
 from app.modules.integrations.router import (
     public_router as public_api_router,
 )
@@ -648,7 +649,6 @@ from app.modules.rooms.router import router as v2_rooms_router
 from app.modules.sections.router import router as v2_sections_router
 from app.modules.sessions.router import router as v2_sessions_router
 from app.modules.settings.router import router as v2_settings_router
-from app.modules.institution_settings.router import router as institution_settings_router
 from app.modules.smartboards.router import router as v2_smartboards_router
 from app.modules.student_resources.router import router as student_resource_router
 from app.modules.students.router import router as v2_students_router

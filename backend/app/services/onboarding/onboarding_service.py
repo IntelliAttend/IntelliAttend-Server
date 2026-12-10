@@ -257,11 +257,11 @@ async def handover_onboarding(
 
     from app.core.config import settings
     from app.core.tenancy.host import tenant_hostname
-    from app.modules.platform.service import record_audit
     from app.models.institution_module import InstitutionModule
     from app.models.institution_role import UserRole
     from app.models.tenant_handover import TenantHandover
     from app.models.user import User
+    from app.modules.platform.service import record_audit
     from app.services.admin.board_admin_service import BoardAdminService
 
     stmt = select(Institution).where(Institution.id == institution_id)
