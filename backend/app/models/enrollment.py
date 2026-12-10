@@ -16,6 +16,12 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 from app.models.base import Base
 
 
+def _naive_utcnow() -> datetime:
+    """Default for TIMESTAMP WITHOUT TIME ZONE columns (asyncpg rejects
+    aware datetimes bound to naive columns)."""
+    return datetime.now(UTC).replace(tzinfo=None)
+
+
 class Enrollment(Base):
     __tablename__ = "enrollments"
 
@@ -90,8 +96,8 @@ class TimetableSlot(Base):
     slot_definition_id: Mapped[int] = mapped_column(
         ForeignKey("slot_definitions.id", ondelete="SET NULL"), nullable=True
     )
-    created_at: Mapped[datetime] = mapped_column(nullable=False, default=lambda: datetime.now(UTC))
-    updated_at: Mapped[datetime] = mapped_column(nullable=False, default=lambda: datetime.now(UTC))
+    created_at: Mapped[datetime] = mapped_column(nullable=False, default=_naive_utcnow)
+    updated_at: Mapped[datetime] = mapped_column(nullable=False, default=_naive_utcnow)
 
 
 class TimetableOverride(Base):
@@ -111,4 +117,4 @@ class TimetableOverride(Base):
     room_id: Mapped[str] = mapped_column(
         String(50), ForeignKey("rooms.id", ondelete="SET NULL"), nullable=True
     )
-    created_at: Mapped[datetime] = mapped_column(nullable=False, default=lambda: datetime.now(UTC))
+    created_at: Mapped[datetime] = mapped_column(nullable=False, default=_naive_utcnow)
