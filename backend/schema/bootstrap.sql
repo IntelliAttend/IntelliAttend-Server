@@ -1085,7 +1085,7 @@ ALTER SEQUENCE public.authority_documents_id_seq OWNED BY public.authority_docum
 CREATE TABLE public.board_configs (
     id integer NOT NULL,
     board_id character varying(128),
-    institution_id character varying(20) NOT NULL,
+    institution_id character varying(20),
     config_version integer DEFAULT 1 NOT NULL,
     flags json,
     ui_overrides json,
