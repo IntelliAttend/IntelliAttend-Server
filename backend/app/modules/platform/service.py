@@ -2324,6 +2324,7 @@ async def rollback_firmware(
         await _apply_release(session, previous, previous.rollout_percentage or 100)
     else:
         # Nothing to roll back to: halt the rollout at 0% on this release.
+        row.rollout_percentage = 0
         markers = list(session.info.get("platform_audit_event_ids", []))
         await BoardUpdateService.apply_manifest(
             _manifest_for(row, 0), audit_event_ids=markers or None,
