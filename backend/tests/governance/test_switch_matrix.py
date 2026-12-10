@@ -1086,6 +1086,15 @@ def test_mfa_enroll_path_is_exempt_from_mfa_gate():
     assert "is_enroll_path" in auth
 
 
+def test_mfa_enroll_writes_platform_audit():
+    base = Path(__file__).resolve().parents[2]
+    router = (base / "app" / "modules" / "platform" / "router.py").read_text(encoding="utf-8")
+    start = router.index('"/api/v1/platform/me/mfa/enroll"')
+    handler = router[start:start + 1500]
+    assert "PLATFORM_MFA_ENROLLED" in handler
+    assert "record_audit" in handler
+
+
 def test_production_hardening_flags_exist():
     base = Path(__file__).resolve().parents[2]
     config = (base / "app" / "core" / "config.py").read_text(encoding="utf-8")
