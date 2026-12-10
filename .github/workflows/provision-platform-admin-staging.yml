@@ -37,12 +37,42 @@ jobs:
     runs-on: ubuntu-latest
     environment: test
     steps:
+      - name: Install doctl
+        run: |
+          set -euo pipefail
+          curl -fsSL -m 120 \
+            https://github.com/digitalocean/doctl/releases/download/v2.7.0/doctl-2.7.0-linux-amd64.tar.gz \
+            | tar -xz
+          sudo install -m 0755 doctl /usr/local/bin/doctl
+          doctl version
+
+      - name: Temporarily allow this runner's IP for staging SSH
+        id: ssh_allow
+        env:
+          DO_ACCESS_TOKEN: ${{ secrets.DO_ACCESS_TOKEN }}
+        run: |
+          set -euo pipefail
+          FIREWALL_ID=6865c1b7-2ad4-43ac-9db8-8a640f10a72d
+          RUNNER_IP=$(curl -sS -m 10 https://api.ipify.org)
+          echo "runner_ip=$RUNNER_IP"
+          doctl auth init -t "$DO_ACCESS_TOKEN"
+          doctl compute firewall add-rules "$FIREWALL_ID" \
+            --inbound-rules "protocol:tcp,ports:22,address:${RUNNER_IP}/32,action:allow"
+          echo "ip=${RUNNER_IP}" >> "$GITHUB_OUTPUT"
+
       - name: Configure staging SSH
         run: |
           mkdir -p ~/.ssh
           echo "${{ secrets.STAGING_SSH_KEY }}" > ~/.ssh/staging_key
           chmod 600 ~/.ssh/staging_key
-          ssh-keyscan -H "${{ secrets.STAGING_HOST }}" >> ~/.ssh/known_hosts 2>/dev/null
+          for i in $(seq 1 20); do
+            if ssh-keyscan -T 8 -H "${{ secrets.STAGING_HOST }}" >> ~/.ssh/known_hosts 2>/dev/null \
+              && [ -s ~/.ssh/known_hosts ]; then
+              echo "Host key captured on attempt $i"
+              break
+            fi
+            sleep 3
+          done
 
       - name: Generate initial password and provision
         env:
@@ -56,6 +86,19 @@ jobs:
           echo "-----------------------------------------------"
           ssh $SSH_OPTS "${{ secrets.STAGING_USER }}@${{ secrets.STAGING_HOST }}" \
             "cd ${{ env.APP_DIR }} && docker compose -f docker-compose.staging.yml --env-file ${{ env.APP_DIR }}/backend/.env.staging run --rm api-staging python -m scripts.create_platform_admin --email=\"$ADMIN_EMAIL\" --name=\"$ADMIN_NAME\" --password=\"$PASS\""
+
+      - name: Revoke temporary runner IP from staging firewall
+        if: always()
+        env:
+          DO_ACCESS_TOKEN: ${{ secrets.DO_ACCESS_TOKEN }}
+          RUNNER_IP: ${{ steps.ssh_allow.outputs.ip }}
+        run: |
+          set -u
+          if [ -z "${RUNNER_IP:-}" ]; then echo "No runner IP recorded; nothing to revoke"; exit 0; fi
+          doctl auth init -t "$DO_ACCESS_TOKEN"
+          doctl compute firewall remove-rules 6865c1b7-2ad4-43ac-9db8-8a640f10a72d \
+            --inbound-rules "protocol:tcp,ports:22,address:${RUNNER_IP}/32,action:allow"
+          echo "Revoked staging SSH access for $RUNNER_IP"
 
       - name: Cleanup
         if: always()
