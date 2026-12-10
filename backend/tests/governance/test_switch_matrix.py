@@ -1079,6 +1079,13 @@ def test_groups_and_tokens_routes_are_mounted():
         assert fragment in router
 
 
+def test_mfa_enroll_path_is_exempt_from_mfa_gate():
+    base = Path(__file__).resolve().parents[2]
+    auth = (base / "app" / "core" / "authorization.py").read_text(encoding="utf-8")
+    assert '"/api/v1/platform/me/mfa/enroll"' in auth
+    assert "is_enroll_path" in auth
+
+
 def test_production_hardening_flags_exist():
     base = Path(__file__).resolve().parents[2]
     config = (base / "app" / "core" / "config.py").read_text(encoding="utf-8")
