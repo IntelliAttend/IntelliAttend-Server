@@ -13,6 +13,7 @@ from app.modules.platform import service
 from app.modules.platform.lifecycle import router as lifecycle_router
 from app.modules.platform.schemas import (
     ApplyScopePresetRequest,
+    AssignBoardRoomRequest,
     AssignRoleRequest,
     AssignScopeBundleRequest,
     CloseSupportRequest,
@@ -35,6 +36,7 @@ from app.modules.platform.schemas import (
     SaveRoleBundleRequest,
     SaveRoleRequest,
     SaveSetupDraftRequest,
+    SetBoardStatusRequest,
     SetCapabilityRequest,
     SetCapabilityTemplateRequest,
     SetClientRequest,
@@ -1059,6 +1061,42 @@ async def fleet(ctx: AuthContext = Depends(authorize(platform_admin=True))):
     factory = get_session_factory()
     async with factory() as session:
         return await service.fleet(session)
+
+
+@router.get("/api/v1/platform/institutions/{institution_id}/rooms")
+async def tenant_rooms(institution_id: str, ctx: AuthContext = Depends(authorize(platform_admin=True))):
+    service.require_super_admin(ctx)
+    factory = get_session_factory()
+    async with factory() as session:
+        return await service.list_tenant_rooms(session, institution_id=institution_id)
+
+
+@router.post("/api/v1/platform/fleet/{profile_id}/room")
+async def assign_board_room(profile_id: int, body: AssignBoardRoomRequest, ctx: AuthContext = Depends(authorize(platform_admin=True))):
+    service.require_super_admin(ctx)
+    actor_id, actor_email = _actor(ctx)
+    factory = get_session_factory()
+    async with factory() as session:
+        out = await service.assign_board_room(
+            session, profile_id=profile_id, room_id=body.room_id,
+            actor_id=actor_id, actor_email=actor_email,
+        )
+        await session.commit()
+        return out
+
+
+@router.post("/api/v1/platform/fleet/{profile_id}/status")
+async def set_board_status(profile_id: int, body: SetBoardStatusRequest, ctx: AuthContext = Depends(authorize(platform_admin=True))):
+    service.require_super_admin(ctx)
+    actor_id, actor_email = _actor(ctx)
+    factory = get_session_factory()
+    async with factory() as session:
+        out = await service.set_board_status(
+            session, profile_id=profile_id, status=body.status,
+            actor_id=actor_id, actor_email=actor_email,
+        )
+        await session.commit()
+        return out
 
 
 @router.get("/api/v1/platform/audit/rows")

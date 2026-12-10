@@ -49,6 +49,14 @@ class CreateInstitutionRequest(BaseModel):
     plan: str = "campus_core"
 
 
+class AssignBoardRoomRequest(BaseModel):
+    room_id: str | None = None  # null unassigns the board
+
+
+class SetBoardStatusRequest(BaseModel):
+    status: str = Field(pattern=r"^(active|deactivated)$")
+
+
 class SetModuleRequest(BaseModel):
     module_code: str
     enabled: bool

@@ -1835,6 +1835,8 @@ async def set_domain(
 @platform_level
 async def fleet(session: Any) -> list[dict[str, Any]]:
     """Board fleet with last heartbeat and an explicit online calculation."""
+    from app.models.department import Room
+
     boards = (await session.execute(select(BoardProfile).order_by(BoardProfile.device_name))).scalars().all()
     latest: dict[str, datetime] = {}
     for board_id, seen in (
@@ -1843,20 +1845,109 @@ async def fleet(session: Any) -> list[dict[str, Any]]:
         )
     ).all():
         latest[board_id] = seen
+    room_ids = {b.room_id for b in boards if b.room_id}
+    rooms_by_id: dict[str, Room] = {}
+    if room_ids:
+        rooms_by_id = {
+            r.id: r
+            for r in (await session.execute(
+                select(Room).where(Room.id.in_(room_ids))
+            )).scalars().all()
+        }
     now = datetime.now(UTC)
-    return [
-        {
+    out = []
+    for b in boards:
+        room = rooms_by_id.get(b.room_id) if b.room_id else None
+        out.append({
             "id": b.id,
             "board_id": b.user_id,
             "name": b.device_name or b.user_id,
+            "device_name": b.device_name,
+            "serial": b.motherboard_serial or b.hardware_fingerprint or b.user_id,
             "institution_id": b.institution_id,
+            "room_id": b.room_id,
+            "room_label": (
+                f"{room.building} · Room {room.room_number}" if room
+                else ("Unassigned" if not b.room_id else "Unknown room")
+            ),
             "status": b.status,
             "app_version": b.app_version,
             "last_heartbeat_at": latest.get(b.user_id).isoformat() if latest.get(b.user_id) else None,
             "online": bool(latest.get(b.user_id) and (now - latest[b.user_id]) < timedelta(minutes=5)),
+        })
+    return out
+
+
+@platform_level
+async def list_tenant_rooms(session: Any, *, institution_id: str) -> list[dict[str, Any]]:
+    """Active rooms of one tenant, for the fleet assign-room picker."""
+    from app.models.department import Room
+
+    rows = (await session.execute(
+        select(Room)
+        .where(Room.institution_id == institution_id, Room.status == "active")
+        .order_by(Room.building, Room.room_number)
+    )).scalars().all()
+    return [
+        {
+            "id": r.id,
+            "building": r.building,
+            "room_number": r.room_number,
+            "floor": r.floor,
+            "label": f"{r.building} · Room {r.room_number}" if r.building else f"Room {r.room_number}",
         }
-        for b in boards
+        for r in rows
     ]
+
+
+@platform_level
+async def assign_board_room(
+    session: Any, *, profile_id: int, room_id: str | None,
+    actor_id: str, actor_email: str | None,
+) -> dict[str, Any]:
+    """Assign (or unassign with null) a board to a room in its own tenant."""
+    from app.models.department import Room
+
+    board = await session.get(BoardProfile, profile_id)
+    if board is None:
+        raise HTTPException(status_code=404, detail={"error_code": "BOARD_NOT_FOUND"})
+    if room_id is not None:
+        room = await session.get(Room, room_id)
+        if room is None:
+            raise HTTPException(status_code=404, detail={"error_code": "ROOM_NOT_FOUND"})
+        if room.institution_id != board.institution_id:
+            raise HTTPException(status_code=400, detail={"error_code": "ROOM_TENANT_MISMATCH"})
+        if room.status != "active":
+            raise HTTPException(status_code=400, detail={"error_code": "ROOM_NOT_ACTIVE"})
+    board.room_id = room_id
+    board.updated_at = datetime.now(UTC)
+    await record_audit(
+        session, actor_id=actor_id, actor_email=actor_email,
+        institution_id=board.institution_id, action="BOARD_ROOM_ASSIGNED",
+        detail={"board_profile_id": profile_id, "board_id": board.user_id, "room_id": room_id},
+    )
+    return {"id": board.id, "board_id": board.user_id, "room_id": board.room_id}
+
+
+@platform_level
+async def set_board_status(
+    session: Any, *, profile_id: int, status: str,
+    actor_id: str, actor_email: str | None,
+) -> dict[str, Any]:
+    """Activate/deactivate a board (soft state; profile rows are kept)."""
+    if status not in ("active", "deactivated"):
+        raise HTTPException(status_code=400, detail={"error_code": "BOARD_STATUS_INVALID"})
+    board = await session.get(BoardProfile, profile_id)
+    if board is None:
+        raise HTTPException(status_code=404, detail={"error_code": "BOARD_NOT_FOUND"})
+    board.status = status
+    board.updated_at = datetime.now(UTC)
+    await record_audit(
+        session, actor_id=actor_id, actor_email=actor_email,
+        institution_id=board.institution_id, action="BOARD_STATUS_CHANGED",
+        detail={"board_profile_id": profile_id, "board_id": board.user_id, "status": status},
+    )
+    return {"id": board.id, "board_id": board.user_id, "status": board.status}
 
 
 @platform_level
