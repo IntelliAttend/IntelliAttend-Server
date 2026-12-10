@@ -285,14 +285,20 @@ async def publish(
                 if row is None:
                     session.add(InstitutionModule(
                         institution_id=institution_id, module_code=module.value,
-                        enabled=True, activated_at=datetime.now(UTC),
+                        enabled=True, access_mode="active",
+                        activated_at=datetime.now(UTC),
                     ))
                 else:
+                    # enabled must stay in sync with access_mode (DB check
+                    # ck_institution_modules_enabled_sync) — flipping only
+                    # enabled violates the constraint on flush.
                     row.enabled = True
+                    row.access_mode = "active"
                     row.disabled_at = None
             for code, row in existing.items():
                 if code not in {m.value for m in wanted} and row.enabled:
                     row.enabled = False
+                    row.access_mode = "disabled"
                     row.disabled_at = datetime.now(UTC)
 
         # 3. Clients and per-surface functions.

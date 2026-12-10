@@ -785,6 +785,41 @@ async def test_setup_publish_writes_authoritative_tables(db_session):
     assert cap is not None and cap.allowed is False
 
 
+async def test_setup_publish_disables_existing_modules_in_sync(db_session):
+    """Regression: publishing a draft whose module list omits pre-existing
+    enabled modules must disable them with access_mode synced, not flip
+    enabled alone (ck_institution_modules_enabled_sync 500 on staging)."""
+    from app.models.institution_module import InstitutionModule
+    from app.modules.platform import setup_service as setup
+
+    inst = await _institution(db_session, "publish-disable-tenant")
+    for code in ("admin_console", "attendance_core"):
+        db_session.add(InstitutionModule(
+            institution_id=inst, module_code=code, enabled=True,
+            access_mode="active", plan_code="campus_core",
+        ))
+    await db_session.flush()
+
+    saved = await setup.save_draft(
+        db_session, institution_id=inst, mode="subscription",
+        config={"modules": []},
+        actor_id="operator", actor_email=None,
+    )
+    out = await setup.publish(
+        db_session, draft_id=saved["draft_id"], reason="test",
+        actor_id="operator", actor_email=None,
+    )
+    assert out["published"] is True
+    rows = (await db_session.execute(
+        select(InstitutionModule).where(InstitutionModule.institution_id == inst)
+    )).scalars().all()
+    assert rows
+    for row in rows:
+        assert row.enabled is False
+        assert row.access_mode == "disabled"
+        assert row.disabled_at is not None
+
+
 async def test_operator_revoke_invalidates_tokens(db_session):
     from app.modules.platform import setup_service as setup
 
