@@ -143,6 +143,7 @@ jobs:
             --exclude 'serviceAccountKey.json' --exclude '.venv' \
             --exclude 'node_modules' --exclude 'logs' --exclude 'backups' \
             --exclude '__pycache__' --exclude '*.pyc' \
+            --exclude 'backend/updates' --exclude 'backend/static' \
             ./ "${{ secrets.STAGING_USER }}@${{ secrets.STAGING_HOST }}:${{ env.APP_DIR }}/"
 
       - name: Build, migrate and start staging stack
@@ -150,6 +151,12 @@ jobs:
           ssh $SSH_OPTS "${{ secrets.STAGING_USER }}@${{ secrets.STAGING_HOST }}" bash -s << 'BUILD'
             set -e
             cd /opt/intelliattend-staging
+            # The API runs as uid 1000 (appuser) inside the container; the
+            # bind-mounted updates/static dirs are host-owned, so without
+            # this firmware uploads fail with Permission denied (503).
+            mkdir -p backend/updates backend/static/smartboard
+            chown -R 1000:1000 backend/updates backend/static || true
+            chmod -R u+rwX backend/updates backend/static || true
             export COMPOSE_PROJECT_NAME=intelliattend-staging
             export STAGING_API_PORT=8001
             export STAGING_DB_PORT=5433
