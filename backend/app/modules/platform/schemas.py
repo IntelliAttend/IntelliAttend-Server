@@ -57,6 +57,12 @@ class SetBoardStatusRequest(BaseModel):
     status: str = Field(pattern=r"^(active|deactivated)$")
 
 
+class IssueBoardCommandRequest(BaseModel):
+    command: str = Field(pattern=r"^(restart|shutdown|cancel_shutdown)$")
+    delay_seconds: int = 60
+    reason: str = ""
+
+
 class SetModuleRequest(BaseModel):
     module_code: str
     enabled: bool

@@ -1950,6 +1950,177 @@ async def set_board_status(
     return {"id": board.id, "board_id": board.user_id, "status": board.status}
 
 
+BOARD_COMMANDS = ("restart", "shutdown", "cancel_shutdown")
+
+
+def _command_dict(row: Any) -> dict[str, Any]:
+    return {
+        "id": row.id,
+        "board_profile_id": row.board_profile_id,
+        "board_id": row.board_id,
+        "institution_id": row.institution_id,
+        "command": row.command,
+        "delay_seconds": row.delay_seconds,
+        "reason": row.reason,
+        "status": row.status,
+        "issued_by": row.issued_by,
+        "delivered_at": row.delivered_at.isoformat() if row.delivered_at else None,
+        "ack_at": row.ack_at.isoformat() if row.ack_at else None,
+        "created_at": row.created_at.isoformat() if row.created_at else None,
+    }
+
+
+async def _board_reachable(board_id: str) -> bool:
+    """Local WS subscribers, or a Redis presence key from another instance."""
+    try:
+        from app.services.system.websocket_manager import manager
+
+        if manager.get_board_subscriber_count(board_id) > 0:
+            return True
+    except Exception:
+        pass
+    try:
+        from app.core.redis import redis_client
+
+        if redis_client:
+            return await redis_client.get(f"presence:board:{board_id}") is not None
+    except Exception:
+        pass
+    return False
+
+
+@platform_level
+async def issue_board_command(
+    session: Any, *, profile_id: int, command: str, delay_seconds: int = 60,
+    reason: str = "", actor_id: str, actor_email: str | None,
+) -> dict[str, Any]:
+    """Persist a device command and attempt immediate WS delivery.
+
+    The command row is the record of truth: `pending` until the board is
+    reachable (now, or when it next fetches pending commands on reconnect),
+    then `delivered`, then `acknowledged`/`failed` from the device.
+    """
+    from app.models.board_command import BoardCommand
+    from app.services.system.broadcast_helper import build_system_command_payload
+
+    if command not in BOARD_COMMANDS:
+        raise HTTPException(
+            status_code=400,
+            detail={"error_code": "BOARD_COMMAND_INVALID", "message": f"Unsupported command {command!r}"},
+        )
+    board = await session.get(BoardProfile, profile_id)
+    if board is None:
+        raise HTTPException(status_code=404, detail={"error_code": "BOARD_NOT_FOUND"})
+    if board.status != "active":
+        raise HTTPException(status_code=409, detail={"error_code": "BOARD_DEACTIVATED"})
+
+    delay = max(5, min(600, int(delay_seconds or 60)))
+    now = datetime.now(UTC)
+    row = BoardCommand(
+        id=str(uuid.uuid4()),
+        institution_id=board.institution_id,
+        board_profile_id=board.id,
+        board_id=board.user_id,
+        command=command,
+        delay_seconds=delay,
+        reason=reason or "",
+        status="pending",
+        issued_by=actor_email or actor_id,
+        created_at=now,
+        updated_at=now,
+    )
+    session.add(row)
+    await session.flush()
+
+    ws_delivered = False
+    try:
+        from app.services.system.websocket_manager import manager
+
+        payload = build_system_command_payload(
+            command_id=row.id, command=command, delay_seconds=delay, reason=row.reason,
+        )
+        result = await manager.broadcast_to_board(board.user_id, payload)
+        ws_delivered = bool(result.get("subscriber_count", 0) > 0) or await _board_reachable(board.user_id)
+    except Exception:
+        ws_delivered = False
+    if ws_delivered:
+        row.status = "delivered"
+        row.delivered_at = now
+        row.updated_at = now
+
+    await record_audit(
+        session, actor_id=actor_id, actor_email=actor_email,
+        institution_id=board.institution_id, action="BOARD_COMMAND_ISSUED",
+        detail={
+            "command_id": row.id, "board_profile_id": board.id,
+            "board_id": board.user_id, "command": command,
+            "delay_seconds": delay, "ws_delivered": ws_delivered,
+        },
+    )
+    await session.flush()
+    return {**_command_dict(row), "ws_delivered": ws_delivered}
+
+
+@platform_level
+async def list_board_commands(session: Any, *, profile_id: int, limit: int = 20) -> list[dict[str, Any]]:
+    from app.models.board_command import BoardCommand
+
+    rows = (await session.execute(
+        select(BoardCommand)
+        .where(BoardCommand.board_profile_id == profile_id)
+        .order_by(BoardCommand.created_at.desc())
+        .limit(max(1, min(int(limit or 20), 100)))
+    )).scalars().all()
+    return [_command_dict(r) for r in rows]
+
+
+async def fetch_pending_board_commands(
+    session: Any, *, board_id: str, institution_id: str,
+) -> list[dict[str, Any]]:
+    """Board-side: pending commands for this board; fetching marks delivery."""
+    from app.models.board_command import BoardCommand
+    from app.services.system.broadcast_helper import build_system_command_payload
+
+    rows = (await session.execute(
+        select(BoardCommand).where(
+            BoardCommand.board_id == board_id,
+            BoardCommand.institution_id == institution_id,
+            BoardCommand.status == "pending",
+        ).order_by(BoardCommand.created_at)
+    )).scalars().all()
+    now = datetime.now(UTC)
+    payloads: list[dict[str, Any]] = []
+    for row in rows:
+        row.status = "delivered"
+        row.delivered_at = now
+        row.updated_at = now
+        payloads.append(build_system_command_payload(
+            command_id=row.id, command=row.command,
+            delay_seconds=row.delay_seconds, reason=row.reason,
+        ))
+    if rows:
+        await session.flush()
+    return payloads
+
+
+async def ack_board_command(
+    session: Any, *, board_id: str, institution_id: str,
+    command_id: str, status: str,
+) -> dict[str, Any]:
+    from app.models.board_command import BoardCommand
+
+    if status not in ("acknowledged", "failed"):
+        raise HTTPException(status_code=400, detail={"error_code": "BOARD_COMMAND_ACK_INVALID"})
+    row = await session.get(BoardCommand, command_id)
+    if row is None or row.board_id != board_id or row.institution_id != institution_id:
+        raise HTTPException(status_code=404, detail={"error_code": "BOARD_COMMAND_NOT_FOUND"})
+    row.status = status
+    row.ack_at = datetime.now(UTC)
+    row.updated_at = row.ack_at
+    await session.flush()
+    return _command_dict(row)
+
+
 @platform_level
 async def seed_starter_kit(
     session: Any, *, institution_id: str,
