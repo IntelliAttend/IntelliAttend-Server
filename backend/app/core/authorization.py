@@ -348,8 +348,13 @@ def authorize(
                 )
             from app.core.config import settings
 
-            if settings.PLATFORM_REQUIRE_MFA and not bool(
-                getattr(resolved_platform_admin, "mfa_enrolled", False)
+            # The enroll endpoint itself must stay reachable, or a
+            # non-enrolled operator can never enroll (deadlock).
+            is_enroll_path = request.url.path == "/api/v1/platform/me/mfa/enroll"
+            if (
+                settings.PLATFORM_REQUIRE_MFA
+                and not is_enroll_path
+                and not bool(getattr(resolved_platform_admin, "mfa_enrolled", False))
             ):
                 raise HTTPException(
                     status_code=status.HTTP_403_FORBIDDEN,
