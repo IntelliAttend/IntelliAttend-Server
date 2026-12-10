@@ -120,7 +120,7 @@ class BoardUpdateService:
         return installer_filename
 
     @staticmethod
-    async def apply_manifest(manifest: dict) -> None:
+    async def apply_manifest(manifest: dict, audit_event_ids: list[str] | None = None) -> None:
         """Make a manifest the live global update manifest.
 
         Writes the DB force_update row (the canonical source boards read),
@@ -132,6 +132,7 @@ class BoardUpdateService:
             institution_id=None,
             board_id=None,
             update=manifest,
+            audit_event_ids=audit_event_ids,
         )
 
         if redis_core.redis_client:

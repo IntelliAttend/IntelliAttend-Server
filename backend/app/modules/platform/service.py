@@ -2223,7 +2223,14 @@ async def _apply_release(session: Any, row: Any, rollout_percentage: int) -> Non
     row.activated_at = row.activated_at or now
     row.updated_at = now
     row.rollout_percentage = rollout_percentage
-    await BoardUpdateService.apply_manifest(_manifest_for(row, rollout_percentage))
+    # apply_manifest commits through its own session; propagate this
+    # transaction's audit marker so the platform-audit guard accepts it.
+    # Callers must record_audit BEFORE applying for the marker to exist.
+    markers = list(session.info.get("platform_audit_event_ids", []))
+    await BoardUpdateService.apply_manifest(
+        _manifest_for(row, rollout_percentage),
+        audit_event_ids=markers or None,
+    )
 
 
 @platform_level
@@ -2250,12 +2257,12 @@ async def activate_firmware_release(
         old.updated_at = datetime.now(UTC)
 
     row.status = "active"
-    await _apply_release(session, row, target)
     await record_audit(
         session, actor_id=actor_id, actor_email=actor_email,
         institution_id=None, action="FIRMWARE_RELEASE_ACTIVATED",
         detail={"release_id": row.id, "version": row.version, "rollout_percentage": target},
     )
+    await _apply_release(session, row, target)
     await session.flush()
     return _release_dict(row)
 
@@ -2274,12 +2281,12 @@ async def set_firmware_rollout(
         raise HTTPException(status_code=404, detail={"error_code": "FIRMWARE_RELEASE_NOT_FOUND"})
     if row.status != "active":
         raise HTTPException(status_code=409, detail={"error_code": "FIRMWARE_NOT_ACTIVE"})
-    await _apply_release(session, row, int(rollout_percentage))
     await record_audit(
         session, actor_id=actor_id, actor_email=actor_email,
         institution_id=None, action="FIRMWARE_ROLLOUT_CHANGED",
         detail={"release_id": row.id, "version": row.version, "rollout_percentage": int(rollout_percentage)},
     )
+    await _apply_release(session, row, int(rollout_percentage))
     await session.flush()
     return _release_dict(row)
 
@@ -2306,20 +2313,21 @@ async def rollback_firmware(
 
     row.status = "rolled_back"
     row.updated_at = datetime.now(UTC)
-    if previous is not None:
-        previous.status = "active"
-        await _apply_release(session, previous, previous.rollout_percentage or 100)
-        restored = previous.version
-    else:
-        # Nothing to roll back to: halt the rollout at 0% on this release.
-        await BoardUpdateService.apply_manifest(_manifest_for(row, 0))
-        restored = None
-
+    restored = previous.version if previous is not None else None
     await record_audit(
         session, actor_id=actor_id, actor_email=actor_email,
         institution_id=None, action="FIRMWARE_ROLLED_BACK",
         detail={"release_id": row.id, "version": row.version, "restored_version": restored},
     )
+    if previous is not None:
+        previous.status = "active"
+        await _apply_release(session, previous, previous.rollout_percentage or 100)
+    else:
+        # Nothing to roll back to: halt the rollout at 0% on this release.
+        markers = list(session.info.get("platform_audit_event_ids", []))
+        await BoardUpdateService.apply_manifest(
+            _manifest_for(row, 0), audit_event_ids=markers or None,
+        )
     await session.flush()
     return {**_release_dict(row), "restored_version": restored}
 
