@@ -22,6 +22,7 @@ from app.modules.platform.schemas import (
     GroupMemberRequest,
     GroupRoleRequest,
     HandoverRequest,
+    IssueBoardCommandRequest,
     LinkScopeNodeResourceRequest,
     OpenSupportRequest,
     OperatorActionRequest,
@@ -1111,6 +1112,29 @@ async def set_board_status(profile_id: int, body: SetBoardStatusRequest, ctx: Au
         )
         await session.commit()
         return out
+
+
+@router.post("/api/v1/platform/fleet/{profile_id}/command")
+async def issue_board_command(profile_id: int, body: IssueBoardCommandRequest, ctx: AuthContext = Depends(authorize(platform_admin=True))):
+    service.require_super_admin(ctx)
+    actor_id, actor_email = _actor(ctx)
+    factory = get_session_factory()
+    async with factory() as session:
+        out = await service.issue_board_command(
+            session, profile_id=profile_id, command=body.command,
+            delay_seconds=body.delay_seconds, reason=body.reason,
+            actor_id=actor_id, actor_email=actor_email,
+        )
+        await session.commit()
+        return out
+
+
+@router.get("/api/v1/platform/fleet/{profile_id}/commands")
+async def board_command_history(profile_id: int, limit: int = 20, ctx: AuthContext = Depends(authorize(platform_admin=True))):
+    service.require_super_admin(ctx)
+    factory = get_session_factory()
+    async with factory() as session:
+        return {"items": await service.list_board_commands(session, profile_id=profile_id, limit=limit)}
 
 
 @router.get("/api/v1/platform/audit/rows")
