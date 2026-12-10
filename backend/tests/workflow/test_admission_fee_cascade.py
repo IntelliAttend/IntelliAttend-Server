@@ -135,6 +135,22 @@ async def _seed(session: AsyncSession) -> None:
     )
 
 
+async def _seed_verified_documents(session, admission_id):
+    """Mandatory-document gate: seed + verify every required document."""
+    from datetime import UTC, datetime
+
+    from app.models.document import StudentDocument
+    from app.services.admission_service import REQUIRED_DOCUMENTS
+
+    for _key, label in REQUIRED_DOCUMENTS:
+        session.add(StudentDocument(
+            admission_id=admission_id, institution_id=TENANT_ID,
+            document_title=label, doc_type=label,
+            verified_at=datetime.now(UTC), verified_by="u-1",
+        ))
+    await session.flush()
+
+
 async def _admit_and_enrol(session: AsyncSession, name: str, roll: str) -> str:
     """Walk one student all the way to an enrolled student."""
     from app.modules.admissions.service import AdmissionService
@@ -155,6 +171,7 @@ async def _admit_and_enrol(session: AsyncSession, name: str, roll: str) -> str:
         fee_structure_id="2026-27-standard",
         session=session,
     )
+    await _seed_verified_documents(session, enquiry["id"])
     await AdmissionService.act(
         enquiry["id"], "approve", actor_id="u-2", actor_capabilities=CAPS, session=session
     )
@@ -284,6 +301,7 @@ async def test_a_student_whose_structure_vanished_still_enrols(session):
         fee_structure_id="deleted-structure",
         session=session,
     )
+    await _seed_verified_documents(session, enquiry["id"])
     await AdmissionService.act(
         enquiry["id"],
         "approve",

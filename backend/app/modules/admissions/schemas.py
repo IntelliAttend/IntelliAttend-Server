@@ -415,6 +415,34 @@ class AdmissionCreate(BaseModel):
     attachment_ids: list[str] = Field(default_factory=list)
 
 
+class PublicAdmissionApply(BaseModel):
+    """Unauthenticated online application (public portal)."""
+
+    student_name: str = Field(..., min_length=1, max_length=150)
+    dob: date | None = None
+    gender: str | None = Field(None, max_length=10)
+    address: str | None = None
+    city: str | None = Field(None, max_length=80)
+    state_name: str | None = Field(None, max_length=80)
+    pincode: str | None = Field(None, max_length=12)
+    previous_school: str | None = Field(None, max_length=200)
+    previous_class: str | None = Field(None, max_length=60)
+    previous_percentage: float | None = None
+    guardian_name: str | None = Field(None, max_length=150)
+    guardian_relation: str | None = Field(None, max_length=30)
+    guardian_phone: str | None = Field(None, max_length=20)
+    guardian_email: str | None = Field(None, max_length=255)
+    programme_id: str | None = Field(None, max_length=20)
+    section_id: str | None = Field(None, max_length=50)
+    academic_year: str | None = Field(None, max_length=7)
+    admission_type: str | None = Field(None, max_length=30)
+    remarks: str | None = None
+
+
+class DocumentVerifyRequest(BaseModel):
+    verified: bool
+
+
 class AdmissionAct(BaseModel):
     """Move an admission along its workflow."""
 
