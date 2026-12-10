@@ -1,6 +1,7 @@
 import json
 import logging
 import os
+import re
 import shutil
 from datetime import UTC, datetime
 from pathlib import Path
@@ -91,10 +92,17 @@ class BoardUpdateService:
         here without touching the live manifest, so nothing reaches boards
         until an operator activates the release.
         """
+        # The version comes from the uploader; it becomes a filename, so it
+        # must be a plain version token — never a path (CodeQL py/path-injection).
+        if not re.fullmatch(r"[0-9A-Za-z][0-9A-Za-z.\-+]{0,31}", version or ""):
+            raise ValueError(f"Invalid firmware version: {version!r}")
+
         UPDATE_DIR.mkdir(parents=True, exist_ok=True)
 
         installer_filename = f"IntelliAttendSmartBoard-{version}-Setup.exe"
-        installer_path = UPDATE_DIR / installer_filename
+        installer_path = (UPDATE_DIR / installer_filename).resolve()
+        if installer_path.parent != UPDATE_DIR.resolve():
+            raise ValueError(f"Invalid firmware version: {version!r}")
         with open(installer_path, "wb") as f:
             f.write(installer_content)
 
