@@ -131,6 +131,8 @@ from app.models.syllabus import (
 )
 from app.models.tenant_api_token import TenantApiToken
 from app.models.tenant_audit import TenantAuditEvent
+from app.models.tenant_handover import TenantHandover
+from app.models.tenant_onboarding_record import TenantOnboardingRecord
 from app.models.tenant_setup_draft import TenantSetupDraft
 from app.models.timetable_version import TimetableEntry, TimetableEntryOverride, TimetableVersion
 from app.models.transport import BusBoarding, BusDevice, BusPosition, BusTrip
@@ -231,6 +233,8 @@ __all__ = [
     "ScopeAssignment",
     "ModuleSeat",
     "TenantAuditEvent",
+    "TenantHandover",
+    "TenantOnboardingRecord",
     "TenantSetupDraft",
     "ScopeNode",
     "PlanDefinition",

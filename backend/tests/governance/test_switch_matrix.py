@@ -804,6 +804,10 @@ def test_setup_routes_are_mounted():
     for path in (
         "/api/v1/platform/setup/drafts", "/api/v1/platform/setup/preview",
         "/api/v1/platform/setup/publish", "/api/v1/platform/setup/operators",
+        "/api/v1/platform/setup/gates/validate",
+        "/api/v1/platform/setup/onboarding/publish",
+        "/api/v1/platform/setup/assets",
+        "/api/v1/platform/setup/handover",
     ):
         assert path in router
 

@@ -246,6 +246,29 @@ REGISTRY: dict[str, SettingSpec] = {
             ),
             validator=lambda v: v if v in ("", *ARCHETYPES) else _validate_non_empty(v),
         ),
+        *[
+            SettingSpec(
+                key=f"label_{name}",
+                value_type=SettingType.STRING,
+                default="",
+                description=(
+                    f"Optional tenant override for the {name} label. Empty means "
+                    "use the archetype preset; it is a label only, never logic."
+                ),
+                validator=lambda v: v if isinstance(v, str) else _validate_non_empty(v),
+            )
+            for name in ("department", "program", "section", "term")
+        ],
+        SettingSpec(
+            key="working_days",
+            value_type=SettingType.STRING_LIST,
+            default=["mon", "tue", "wed", "thu", "fri"],
+            description="Working weekdays for this tenant, used by the calendar resolver.",
+            validator=lambda v: v if isinstance(v, list) and all(
+                str(x).lower() in ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
+                for x in v
+            ) else _validate_non_empty(v),
+        ),
         SettingSpec(
             key="capability_template",
             value_type=SettingType.STRING,

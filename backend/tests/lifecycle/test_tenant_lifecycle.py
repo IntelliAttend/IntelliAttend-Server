@@ -239,6 +239,12 @@ class TestTheMachine:
         reject = TRANSITIONS[("validating", "reject")]
         assert reject.requires_reason is True
 
+    def test_handover_moves_validating_to_configuring_with_reason(self):
+        handover = TRANSITIONS[("validating", "handover")]
+        assert handover.to_state == "configuring"
+        assert handover.requires_reason is True
+        assert handover.requires_readiness is False
+
 
 # ── the readiness gate ────────────────────────────────────────────────────
 

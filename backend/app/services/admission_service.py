@@ -932,6 +932,7 @@ class AdmissionService:
             actor_id=actor_id,
             actor_capabilities=actor_capabilities,
             comment=comment,
+            fee_structure_id=fee_structure_id,
             session=session,
         )
 
@@ -1027,6 +1028,7 @@ class AdmissionService:
             actor_id=actor_id,
             actor_capabilities=actor_capabilities,
             session=session,
+            allow_admission_enrol=True,
         )
         # B2/A5: the year is not caller-controlled truth. It must be a real
         # academic term belonging to this institution.

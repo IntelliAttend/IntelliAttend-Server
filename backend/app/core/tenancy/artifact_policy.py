@@ -7,7 +7,7 @@ The service resolves the policy from this table; no handler may reimplement it.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Final
 
 MB = 1024 * 1024
 
@@ -89,13 +89,34 @@ POLICIES: dict[str, KindPolicy] = {
         module="smartboard", max_bytes=25 * MB, allowed_mime=_DOC | _IMAGE,
         allowed_ext=frozenset({".pdf", ".jpg", ".jpeg", ".png"}),
     ),
+    "onboarding_logo": KindPolicy(
+        module="admin_console", max_bytes=5 * MB, allowed_mime=_IMAGE,
+        allowed_ext=frozenset({".jpg", ".jpeg", ".png", ".webp"}),
+    ),
+    "onboarding_letterhead": KindPolicy(
+        module="admin_console", max_bytes=5 * MB, allowed_mime=_IMAGE,
+        allowed_ext=frozenset({".jpg", ".jpeg", ".png", ".webp"}),
+    ),
+    "onboarding_signature": KindPolicy(
+        module="admin_console", max_bytes=2 * MB, allowed_mime=_IMAGE,
+        allowed_ext=frozenset({".jpg", ".jpeg", ".png", ".webp"}),
+    ),
+    "onboarding_seal": KindPolicy(
+        module="admin_console", max_bytes=2 * MB, allowed_mime=_IMAGE,
+        allowed_ext=frozenset({".jpg", ".jpeg", ".png", ".webp"}),
+    ),
+    "onboarding_contract": KindPolicy(
+        module="admin_console", max_bytes=25 * MB,
+        allowed_mime=frozenset({"application/pdf"}),
+        allowed_ext=frozenset({".pdf"}),
+    ),
 }
 
 ALLOWED_ENTITY_TYPES = frozenset(
     {
         "leave_request", "resource", "admission", "exit_document", "fee_refund",
         "authority_document", "media_push", "promo", "report_export",
-        "board_notice", "diagnostic_bundle",
+        "board_notice", "diagnostic_bundle", "onboarding",
     }
 )
 
@@ -115,7 +136,18 @@ def normalise_ext(file_name: str) -> str:
     return file_name[idx:].lower() if idx >= 0 else ""
 
 
-def validate_upload(kind: str, file_name: str, mime_type: str, size: int) -> tuple[KindPolicy, str]:
+_MAGIC: Final[dict[str, tuple[bytes, ...]]] = {
+    ".png": (b"\x89PNG\r\n\x1a\n",),
+    ".jpg": (b"\xff\xd8\xff",),
+    ".jpeg": (b"\xff\xd8\xff",),
+    ".webp": (b"RIFF",),
+    ".pdf": (b"%PDF-",),
+}
+
+
+def validate_upload(
+    kind: str, file_name: str, mime_type: str, size: int, data: bytes | None = None
+) -> tuple[KindPolicy, str]:
     """Return (policy, ext) or raise ArtifactPolicyError with a stable code."""
     policy = policy_for(kind)
     ext = normalise_ext(file_name)
@@ -127,6 +159,10 @@ def validate_upload(kind: str, file_name: str, mime_type: str, size: int) -> tup
         raise ArtifactPolicyError("EMPTY_FILE", "Empty file")
     if size > policy.max_bytes:
         raise ArtifactPolicyError("FILE_TOO_LARGE", f"File exceeds {policy.max_bytes // MB} MB limit")
+    if data is not None and kind.startswith("onboarding_"):
+        candidates = _MAGIC.get(ext, ())
+        if not candidates or not any(data.startswith(prefix) for prefix in candidates):
+            raise ArtifactPolicyError("MAGIC_MISMATCH", "File content does not match its type")
     return policy, ext
 
 

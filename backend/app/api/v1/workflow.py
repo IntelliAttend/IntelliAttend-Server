@@ -63,6 +63,7 @@ class WorkflowActRequest(BaseModel):
     action: str = Field(..., min_length=2, max_length=40)
     comment: str | None = Field(None, max_length=2000)
     context_patch: dict | None = None
+    fee_structure_id: str | None = Field(None, max_length=60)
 
 
 class SeriesRequest(BaseModel):
@@ -148,6 +149,7 @@ async def act_on_workflow(
             actor_capabilities=ctx.permissions,
             comment=body.comment,
             context_patch=body.context_patch,
+            fee_structure_id=body.fee_structure_id,
         )
     except WorkflowNotFoundError as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc

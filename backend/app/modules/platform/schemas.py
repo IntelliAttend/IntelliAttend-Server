@@ -8,6 +8,7 @@ from typing import Any
 from pydantic import BaseModel, Field
 
 from app.core.config import settings
+from app.services.onboarding.gate_validator import OnboardingGatesPayload
 
 
 class DashboardResponse(BaseModel):
@@ -209,6 +210,31 @@ class ProvisionOperatorRequest(BaseModel):
     name: str
     email: str | None = None
     responsibilities: list[dict[str, Any]] = []
+
+
+class ValidateGatesRequest(BaseModel):
+    gates: OnboardingGatesPayload
+    archetype: str
+    state: str
+    mode: str = "new"
+    prior_locked_sha256: str | None = None
+
+
+class PublishOnboardingRequest(BaseModel):
+    institution_id: str
+    gates: OnboardingGatesPayload
+    archetype: str
+    state: str
+    mode: str = "new"
+    prior_locked_sha256: str | None = None
+    reason: str
+
+
+class HandoverRequest(BaseModel):
+    institution_id: str
+    operator_name: str
+    operator_email: str | None = None
+    reason: str | None = None
 
 
 class OperatorActionRequest(BaseModel):

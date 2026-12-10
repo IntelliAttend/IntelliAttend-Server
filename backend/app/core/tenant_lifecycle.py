@@ -208,6 +208,13 @@ TRANSITIONS: Final[dict[tuple[str, str], Transition]] = {
         "Send back for more work",
         requires_reason=True,
     ),
+    ("validating", "handover"): _t(
+        "validating",
+        "handover",
+        "configuring",
+        "Release credentials and begin internal setup",
+        requires_reason=True,
+    ),
     ("validating", "cancel"): _t(
         "validating",
         "cancel",
@@ -324,6 +331,11 @@ ONBOARDING_STEPS: Final[tuple[Step, ...]] = (
         key="smoke",
         label="A faculty, a student and (if bought) a board each resolve",
         remedy="Create the missing profile and publish the timetable.",
+    ),
+    Step(
+        key="statutory_pending",
+        label="No unresolved pending statutory codes",
+        remedy="Resolve pending UDISE/AISHE/affiliation codes via a v2 onboarding snapshot.",
     ),
 )
 

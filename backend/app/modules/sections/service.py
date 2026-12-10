@@ -5,6 +5,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import joinedload
 
 from app.core.database import get_session_factory
+from app.core.tenancy.ids import tenant_scoped_id
 from app.core.tenancy.repository import guard_fetch_or_none, scope_select
 from app.models.department import Section
 from app.models.enrollment import Enrollment
@@ -57,6 +58,8 @@ class SectionService:
                         "id": sec.id,
                         "name": sec.name,
                         "program_id": sec.program_id,
+                        "term_id": sec.term_id,
+                        "batch_id": sec.batch_id,
                         "academic_year": sec.academic_year,
                         "semester": sec.semester,
                         "student_count": student_count,
@@ -192,6 +195,8 @@ class SectionService:
                 "academic_year": section.academic_year,
                 "semester": section.semester,
                 "student_count": len(students),
+                "term_id": section.term_id,
+                "batch_id": section.batch_id,
                 "created_at": section.created_at.isoformat() if section.created_at else None,
                 "updated_at": section.updated_at.isoformat() if section.updated_at else None,
                 "students": students,
@@ -214,13 +219,15 @@ class SectionService:
             if existing.scalar_one_or_none():
                 raise ValueError("SECTION_EXISTS")
 
-            section_id = f"{data['academic_year']}-{data['semester'][:3].upper()}-{data['name'].replace(' ', '').upper()[:10]}"
+            natural_id = f"{data['academic_year']}-{data['semester'][:3].upper()}-{data['name'].replace(' ', '').upper()[:10]}"
             now = datetime.now(UTC)
             from app.core.tenancy.repository import stamp_if_context
 
             section = Section(
-                id=section_id,
+                id="pending",
                 program_id=data.get("program_id"),
+                term_id=data.get("term_id"),
+                batch_id=data.get("batch_id"),
                 name=data["name"],
                 academic_year=data["academic_year"],
                 semester=data["semester"],
@@ -228,6 +235,13 @@ class SectionService:
                 updated_at=now,
             )
             stamp_if_context(section)
+            # Bare natural ids collide globally under sections_pkey; qualify
+            # new ids with the tenant and keep the human name in `name`.
+            section.id = tenant_scoped_id(
+                str(section.institution_id or data.get("institution_id") or "unknown"),
+                natural_id,
+                max_len=50,
+            )
             session.add(section)
             await session.commit()
             await session.refresh(section)
@@ -236,6 +250,8 @@ class SectionService:
                 "id": section.id,
                 "name": section.name,
                 "program_id": section.program_id,
+                "term_id": section.term_id,
+                "batch_id": section.batch_id,
                 "academic_year": section.academic_year,
                 "semester": section.semester,
                 "student_count": 0,

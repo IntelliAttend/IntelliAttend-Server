@@ -33,6 +33,7 @@ from app.modules.fees.schemas import (
     FeeApplyRequest,
     FeeCollectRequest,
     FeeFirmCreate,
+    FeeFirmUpdate,
     FeeHeadCreate,
     FeeReceiptCancelRequest,
     FeeRefundPayRequest,
@@ -96,13 +97,50 @@ async def create_head(
         raise _fail(exc) from exc
 
 
+@router.put("/firms/{code}")
+async def update_firm(
+    code: str,
+    body: FeeFirmUpdate,
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.FEE_MANAGE])),
+):
+    try:
+        return await FeeService.update_firm(
+            code=code, name=body.name, description=body.description
+        )
+    except FeeError as exc:
+        raise _fail(exc) from exc
+
+
+@router.post("/firms/{code}/deactivate")
+async def deactivate_firm(
+    code: str,
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.FEE_MANAGE])),
+):
+    try:
+        return await FeeService.deactivate_firm(code=code)
+    except FeeError as exc:
+        raise _fail(exc) from exc
+
+
+@router.post("/heads/{code}/deactivate")
+async def deactivate_head(
+    code: str,
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.FEE_MANAGE])),
+):
+    try:
+        return await FeeService.deactivate_head(code=code)
+    except FeeError as exc:
+        raise _fail(exc) from exc
+
+
 @router.get("/catalogue")
 async def catalogue(
+    include_inactive: bool = Query(False),
     ctx: AuthContext = Depends(authorize(permissions=[Permission.FEE_VIEW])),
 ):
     factory = get_session_factory()
     async with factory() as session:
-        return await FeeService.list_catalogue(session)
+        return await FeeService.list_catalogue(session, include_inactive=include_inactive)
 
 
 @router.get("/structures")

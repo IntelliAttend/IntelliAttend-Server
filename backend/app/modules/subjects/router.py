@@ -19,6 +19,28 @@ async def list_subjects(
     return await SubjectService.list_subjects(resource_ids=resource_ids)
 
 
+@router.post("", status_code=status.HTTP_201_CREATED)
+async def create_subject(
+    body: dict,
+    ctx: AuthContext = Depends(authorize()),
+):
+    try:
+        result = await SubjectService.create_subject(body)
+        return {"success": True, "subject": result}
+    except ValueError as e:
+        message = str(e)
+        if message == "SUBJECT_EXISTS":
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="A course with this code already exists",
+            )
+        if message == "DEPARTMENT_NOT_FOUND":
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=message)
+        if message == "TENANT_MISMATCH":
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=message)
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=message)
+
+
 @router.get("/{code}")
 async def get_subject(
     code: str,

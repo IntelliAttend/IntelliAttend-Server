@@ -1,8 +1,13 @@
-from fastapi import APIRouter, Depends, HTTPException, Query
+from dataclasses import asdict
+
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
 from sqlalchemy import select
 
 from app.core.authorization import AuthContext, authorize
 from app.core.database import get_session_factory
+from app.core.time import utc_now
+from app.models.tenant_handover import TenantHandover
+from app.models.tenant_onboarding_record import TenantOnboardingRecord
 from app.modules.platform import service
 from app.modules.platform.lifecycle import router as lifecycle_router
 from app.modules.platform.schemas import (
@@ -14,11 +19,13 @@ from app.modules.platform.schemas import (
     CreateTokenRequest,
     GroupMemberRequest,
     GroupRoleRequest,
+    HandoverRequest,
     LinkScopeNodeResourceRequest,
     OpenSupportRequest,
     OperatorActionRequest,
     PreviewSetupRequest,
     ProvisionOperatorRequest,
+    PublishOnboardingRequest,
     PublishSetupRequest,
     RoleActionRequest,
     RoleCapabilitiesRequest,
@@ -39,7 +46,18 @@ from app.modules.platform.schemas import (
     TokenActionRequest,
     TransferAssignmentRequest,
     UpdateProfileRequest,
+    ValidateGatesRequest,
 )
+from app.services.onboarding.gate_validator import validate_all_gates
+from app.services.onboarding.onboarding_service import (
+    GatesNotClearedError,
+    HandoverCredentialError,
+    OnboardingNotLockedError,
+    OnboardingServiceError,
+    handover_onboarding,
+    publish_onboarding,
+)
+from app.services.storage.artifact_service import ArtifactService, ArtifactServiceError
 
 router = APIRouter(tags=["Platform"])
 
@@ -692,6 +710,15 @@ async def provision_operator(body: ProvisionOperatorRequest, ctx: AuthContext = 
     actor_id, actor_email = _actor(ctx)
     factory = get_session_factory()
     async with factory() as session:
+        locked = (
+            await session.execute(
+                select(TenantOnboardingRecord.id)
+                .where(TenantOnboardingRecord.institution_id == body.institution_id)
+                .limit(1)
+            )
+        ).scalar_one_or_none()
+        if locked is None:
+            raise HTTPException(status_code=403, detail={"error_code": "HANDOVER_GATE_BLOCKED"})
         return await _setup.provision_operator(
             session, institution_id=body.institution_id, name=body.name,
             email=body.email, responsibilities=body.responsibilities,
@@ -705,6 +732,15 @@ async def reset_operator_password(body: OperatorActionRequest, ctx: AuthContext 
     actor_id, actor_email = _actor(ctx)
     factory = get_session_factory()
     async with factory() as session:
+        locked = (
+            await session.execute(
+                select(TenantOnboardingRecord.id)
+                .where(TenantOnboardingRecord.institution_id == body.institution_id)
+                .limit(1)
+            )
+        ).scalar_one_or_none()
+        if locked is None:
+            raise HTTPException(status_code=403, detail={"error_code": "HANDOVER_GATE_BLOCKED"})
         return await _setup.reset_operator_password(
             session, institution_id=body.institution_id, user_id=body.user_id,
             actor_id=actor_id, actor_email=actor_email,
@@ -721,6 +757,158 @@ async def revoke_operator(body: OperatorActionRequest, ctx: AuthContext = Depend
             session, institution_id=body.institution_id, user_id=body.user_id,
             actor_id=actor_id, actor_email=actor_email,
         )
+
+
+@router.post("/api/v1/platform/setup/gates/validate")
+async def validate_onboarding_gates(
+    body: ValidateGatesRequest, ctx: AuthContext = Depends(authorize(platform_admin=True))
+):
+    service.require_super_admin(ctx)
+    result = validate_all_gates(
+        body.gates, archetype=body.archetype, state=body.state,
+        today=utc_now().date(), mode=body.mode,
+        prior_locked_sha256=body.prior_locked_sha256,
+    )
+    return {
+        "valid": result.valid,
+        "issues": [asdict(issue) for issue in result.issues],
+        "has_pending_exceptions": result.has_pending_exceptions,
+    }
+
+
+@router.post("/api/v1/platform/setup/onboarding/publish")
+async def publish_tenant_onboarding(
+    body: PublishOnboardingRequest, ctx: AuthContext = Depends(authorize(platform_admin=True))
+):
+    service.require_super_admin(ctx)
+    actor_id, actor_email = _actor(ctx)
+    factory = get_session_factory()
+    async with factory() as session:
+        try:
+            result = await publish_onboarding(
+                session, institution_id=body.institution_id, gates=body.gates,
+                archetype=body.archetype, state=body.state, today=utc_now().date(),
+                mode=body.mode, prior_locked_sha256=body.prior_locked_sha256,
+                reason=body.reason, actor_id=actor_id, actor_email=actor_email,
+            )
+        except GatesNotClearedError as exc:
+            raise HTTPException(
+                status_code=409,
+                detail={"error_code": "GATES_NOT_CLEARED",
+                        "issues": [asdict(issue) for issue in exc.issues]},
+            ) from exc
+        await session.commit()
+    return {
+        "onboarding_record_id": result.onboarding_record_id,
+        "payload_sha256": result.payload_sha256,
+        "version": result.version,
+        "status": result.status,
+        "counters_seeded": list(result.counters_seeded),
+    }
+
+
+@router.post("/api/v1/platform/setup/assets", status_code=201)
+async def upload_onboarding_asset(
+    institution_id: str = Form(...),
+    kind: str = Form(...),
+    doc_subtype: str | None = Form(None),
+    file: UploadFile = File(...),
+    ctx: AuthContext = Depends(authorize(platform_admin=True)),
+):
+    service.require_super_admin(ctx)
+    allowed = {
+        "onboarding_logo", "onboarding_letterhead", "onboarding_signature",
+        "onboarding_seal", "onboarding_contract",
+    }
+    if kind not in allowed:
+        raise HTTPException(status_code=400, detail={"error_code": "UNKNOWN_ASSET_KIND"})
+    actor_id, _ = _actor(ctx)
+    factory = get_session_factory()
+    async with factory() as session:
+        locked = (
+            await session.execute(
+                select(TenantOnboardingRecord.id)
+                .where(TenantOnboardingRecord.institution_id == institution_id)
+                .limit(1)
+            )
+        ).scalar_one_or_none()
+        if locked is not None:
+            raise HTTPException(status_code=409, detail={"error_code": "ONBOARDING_LOCKED"})
+        try:
+            artifact = await ArtifactService.upload(
+                session, data=await file.read(),
+                file_name=file.filename or "asset",
+                mime_type=file.content_type or "application/octet-stream",
+                kind=kind, entity_type="onboarding", owner_id=actor_id,
+                institution_id=institution_id, actor_id=actor_id,
+            )
+        except ArtifactServiceError as exc:
+            raise HTTPException(status_code=exc.status_code,
+                                detail={"error_code": exc.code, "message": exc.message}) from exc
+        await session.commit()
+    return {
+        "storage_key": artifact.storage_path, "sha256": artifact.sha256,
+        "mime": artifact.mime, "size_bytes": artifact.size_bytes,
+        "doc_subtype": doc_subtype,
+    }
+
+
+@router.post("/api/v1/platform/setup/handover")
+async def handover_tenant(
+    body: HandoverRequest, ctx: AuthContext = Depends(authorize(platform_admin=True))
+):
+    service.require_super_admin(ctx)
+    actor_id, actor_email = _actor(ctx)
+    factory = get_session_factory()
+    async with factory() as session:
+        try:
+            result = await handover_onboarding(
+                session, institution_id=body.institution_id,
+                operator_name=body.operator_name, operator_email=body.operator_email,
+                actor_id=actor_id, actor_email=actor_email,
+                reason=body.reason or "Onboarding handover complete",
+            )
+        except OnboardingNotLockedError as exc:
+            raise HTTPException(status_code=403, detail={"error_code": "HANDOVER_GATE_BLOCKED",
+                                                         "message": str(exc)}) from exc
+        except HandoverCredentialError as exc:
+            raise HTTPException(status_code=502, detail={"error_code": "CREDENTIAL_FAILED",
+                                                         "message": str(exc)}) from exc
+        except OnboardingServiceError as exc:
+            raise HTTPException(status_code=400, detail={"error_code": "HANDOVER_FAILED",
+                                                         "message": str(exc)}) from exc
+        await session.commit()
+    if result.already_handed_over:
+        return result.replay()
+    return {
+        "already_handed_over": False,
+        "operator_email": result.operator_email,
+        "delivered_at": result.delivered_at.isoformat(),
+        "payload_sha256_ref": result.payload_sha256_ref,
+        "temporary_password": result.temporary_password,
+    }
+
+
+@router.get("/api/v1/platform/setup/handover/{institution_id}")
+async def get_handover_state(
+    institution_id: str, ctx: AuthContext = Depends(authorize(platform_admin=True))
+):
+    service.require_super_admin(ctx)
+    factory = get_session_factory()
+    async with factory() as session:
+        row = (
+            await session.execute(
+                select(TenantHandover).where(TenantHandover.institution_id == institution_id)
+            )
+        ).scalar_one_or_none()
+        if row is None:
+            raise HTTPException(status_code=404, detail={"error_code": "NOT_HANDED_OVER"})
+        return {
+            "already_handed_over": True,
+            "operator_email": row.operator_email,
+            "delivered_at": row.delivered_at.isoformat(),
+            "payload_sha256_ref": row.payload_sha256_ref,
+        }
 
 
 @router.post("/api/v1/platform/institutions/{institution_id}/module-seats")
