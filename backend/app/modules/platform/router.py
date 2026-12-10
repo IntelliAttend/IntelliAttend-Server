@@ -16,6 +16,8 @@ from app.modules.platform.schemas import (
     AssignBoardRoomRequest,
     AssignRoleRequest,
     AssignScopeBundleRequest,
+    AutomationEnabledRequest,
+    AutomationTestRequest,
     CloseSupportRequest,
     CreateInstitutionRequest,
     CreateTokenRequest,
@@ -1223,6 +1225,61 @@ async def rollback_firmware(
         )
         await session.commit()
         return out
+
+
+@router.get("/api/v1/platform/institutions/{institution_id}/automations")
+async def tenant_automations(institution_id: str, ctx: AuthContext = Depends(authorize(platform_admin=True))):
+    service.require_super_admin(ctx)
+    factory = get_session_factory()
+    async with factory() as session:
+        return {"items": await service.tenant_automations(session, institution_id=institution_id)}
+
+
+@router.post("/api/v1/platform/institutions/{institution_id}/automations/calendar/{action_id}/enabled")
+async def set_calendar_action_enabled(
+    institution_id: str, action_id: int, body: AutomationEnabledRequest,
+    ctx: AuthContext = Depends(authorize(platform_admin=True)),
+):
+    service.require_super_admin(ctx)
+    actor_id, actor_email = _actor(ctx)
+    factory = get_session_factory()
+    async with factory() as session:
+        out = await service.set_calendar_action_enabled(
+            session, institution_id=institution_id, action_id=action_id,
+            enabled=body.enabled, actor_id=actor_id, actor_email=actor_email,
+        )
+        await session.commit()
+        return out
+
+
+@router.post("/api/v1/platform/institutions/{institution_id}/automations/media/{session_id}/cancel")
+async def cancel_media_push(
+    institution_id: str, session_id: str,
+    ctx: AuthContext = Depends(authorize(platform_admin=True)),
+):
+    service.require_super_admin(ctx)
+    actor_id, actor_email = _actor(ctx)
+    factory = get_session_factory()
+    async with factory() as session:
+        out = await service.cancel_media_push(
+            session, institution_id=institution_id, session_id=session_id,
+            actor_id=actor_id, actor_email=actor_email,
+        )
+        await session.commit()
+        return out
+
+
+@router.post("/api/v1/platform/institutions/{institution_id}/automations/test")
+async def test_automation(
+    institution_id: str, body: AutomationTestRequest,
+    ctx: AuthContext = Depends(authorize(platform_admin=True)),
+):
+    service.require_super_admin(ctx)
+    factory = get_session_factory()
+    async with factory() as session:
+        return await service.test_automation(
+            session, institution_id=institution_id, kind=body.kind, item_id=body.item_id,
+        )
 
 
 @router.get("/api/v1/platform/audit/rows")

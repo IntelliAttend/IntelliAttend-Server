@@ -2333,6 +2333,203 @@ async def rollback_firmware(
     return {**_release_dict(row), "restored_version": restored}
 
 
+# ── Automations hub (per-tenant rule visibility + control) ───────────────
+
+
+def _calendar_when(row: Any) -> str:
+    if row.trigger_type == "time":
+        return f"Once on {row.trigger_date} at {row.trigger_time}"
+    if row.trigger_type == "calendar_event":
+        return f"When calendar event '{row.source_code}' occurs"
+    return f"Threshold evaluated by {row.module_code}"
+
+
+def _calendar_next_run(row: Any, now: datetime) -> datetime | None:
+    if not row.enabled or row.status != "published" or row.trigger_type != "time":
+        return None
+    if row.trigger_date is None or row.trigger_time is None:
+        return None
+    when = datetime.combine(row.trigger_date, row.trigger_time, tzinfo=UTC)
+    if row.last_dispatched_on == row.trigger_date:
+        return None
+    return when
+
+
+@platform_level
+async def tenant_automations(session: Any, *, institution_id: str) -> list[dict[str, Any]]:
+    """Unified rule cards for one tenant: calendar actions + media pushes."""
+    from app.models.calendar_action import CalendarAction
+    from app.models.media_push import MediaPushSession
+
+    now = datetime.now(UTC)
+    items: list[dict[str, Any]] = []
+
+    cal_rows = (await session.execute(
+        select(CalendarAction)
+        .where(CalendarAction.institution_id == institution_id)
+        .order_by(CalendarAction.trigger_date, CalendarAction.id)
+    )).scalars().all()
+    for row in cal_rows:
+        nxt = _calendar_next_run(row, now)
+        items.append({
+            "kind": "calendar_action",
+            "id": str(row.id),
+            "name": row.name,
+            "when_text": _calendar_when(row),
+            "do_text": row.action_type.replace("_", " ").replace(".", " · "),
+            "audience_text": (
+                f"{row.scope_type}" + (f" {row.scope_id}" if row.scope_id else "")
+            ),
+            "enabled": bool(row.enabled),
+            "status": row.status,
+            "next_run_at": nxt.isoformat() if nxt else None,
+            "last_run_at": (
+                f"{row.last_dispatched_on} (×{row.dispatch_count})" if row.last_dispatched_on else None
+            ),
+            "meta": {
+                "module_code": row.module_code,
+                "trigger_type": row.trigger_type,
+                "dispatch_count": row.dispatch_count,
+            },
+        })
+
+    media_rows = (await session.execute(
+        select(MediaPushSession)
+        .where(
+            MediaPushSession.institution_id == institution_id,
+            MediaPushSession.status.in_(["scheduled", "active"]),
+        )
+        .order_by(MediaPushSession.next_fire_at)
+    )).scalars().all()
+    for row in media_rows:
+        cfg = row.schedule_config or {}
+        recurrence = cfg.get("recurrence") or "once"
+        window = (
+            f"{cfg.get('start_time', '')}-{cfg.get('end_time', '')}".strip("-")
+        )
+        when_text = (
+            f"{recurrence} {window}".strip() if cfg else "Immediate / manual"
+        )
+        target = row.target_config or {}
+        if target.get("board_ids"):
+            audience = f"{len(target['board_ids'])} board(s)"
+        elif target.get("building"):
+            audience = f"Building {target['building']}"
+        elif target.get("department"):
+            audience = f"Department {target['department']}"
+        else:
+            audience = "All boards"
+        items.append({
+            "kind": "media_push",
+            "id": row.id,
+            "name": row.title,
+            "when_text": when_text,
+            "do_text": f"Push {row.media_type} to boards",
+            "audience_text": audience,
+            "enabled": row.status == "active",
+            "status": row.status,
+            "next_run_at": row.next_fire_at.isoformat() if row.next_fire_at else None,
+            "last_run_at": row.last_fired_at.isoformat() if row.last_fired_at else None,
+            "meta": {"media_type": row.media_type, "recurrence": recurrence},
+        })
+
+    items.sort(key=lambda i: (i["next_run_at"] is None, i["next_run_at"] or ""))
+    return items
+
+
+@platform_level
+async def set_calendar_action_enabled(
+    session: Any, *, institution_id: str, action_id: int, enabled: bool,
+    actor_id: str, actor_email: str | None,
+) -> dict[str, Any]:
+    from app.models.calendar_action import CalendarAction
+
+    row = await session.get(CalendarAction, action_id)
+    if row is None or row.institution_id != institution_id:
+        raise HTTPException(status_code=404, detail={"error_code": "AUTOMATION_NOT_FOUND"})
+    row.enabled = bool(enabled)
+    row.updated_at = datetime.now(UTC)
+    await record_audit(
+        session, actor_id=actor_id, actor_email=actor_email,
+        institution_id=institution_id,
+        action="AUTOMATION_RESUMED" if enabled else "AUTOMATION_PAUSED",
+        detail={"kind": "calendar_action", "automation_id": row.id, "name": row.name},
+    )
+    await session.flush()
+    return {"id": str(row.id), "enabled": row.enabled}
+
+
+@platform_level
+async def cancel_media_push(
+    session: Any, *, institution_id: str, session_id: str,
+    actor_id: str, actor_email: str | None,
+) -> dict[str, Any]:
+    from app.models.media_push import MediaPushSession
+
+    row = await session.get(MediaPushSession, session_id)
+    if row is None or row.institution_id != institution_id:
+        raise HTTPException(status_code=404, detail={"error_code": "AUTOMATION_NOT_FOUND"})
+    if row.status not in ("scheduled", "active"):
+        raise HTTPException(status_code=409, detail={"error_code": "AUTOMATION_NOT_CANCELLABLE"})
+    row.status = "cancelled"
+    row.updated_at = datetime.now(UTC)
+    await record_audit(
+        session, actor_id=actor_id, actor_email=actor_email,
+        institution_id=institution_id, action="AUTOMATION_CANCELLED",
+        detail={"kind": "media_push", "automation_id": row.id, "name": row.title},
+    )
+    await session.flush()
+    return {"id": row.id, "status": row.status}
+
+
+@platform_level
+async def test_automation(
+    session: Any, *, institution_id: str, kind: str, item_id: str,
+) -> dict[str, Any]:
+    """Dry-run: would this rule fire if evaluated right now? (No side effects.)"""
+    now = datetime.now(UTC)
+    if kind == "calendar_action":
+        from app.models.calendar_action import CalendarAction
+
+        row = await session.get(CalendarAction, int(item_id))
+        if row is None or row.institution_id != institution_id:
+            raise HTTPException(status_code=404, detail={"error_code": "AUTOMATION_NOT_FOUND"})
+        if not row.enabled or row.status != "published":
+            reason = "Rule is disabled (paused)." if not row.enabled else f"Rule status is '{row.status}', not published."
+            return {"would_fire": False, "reason": reason}
+        if row.trigger_type == "time":
+            when = _calendar_next_run(row, now)
+            if when is not None and when <= now:
+                return {"would_fire": True, "reason": f"Due since {when.isoformat()} and not yet dispatched for {row.trigger_date}."}
+            return {"would_fire": False, "reason": f"Scheduled for {row.trigger_date} at {row.trigger_time}."}
+        if row.trigger_type == "calendar_event":
+            return {
+                "would_fire": False,
+                "reason": f"Needs calendar event '{row.source_code}' today — evaluate from the tenant Calendar day view.",
+            }
+        return {
+            "would_fire": False,
+            "reason": f"Threshold rules are evaluated continuously by {row.module_code}, not on a schedule.",
+        }
+
+    if kind == "media_push":
+        from app.models.media_push import MediaPushSession
+
+        row = await session.get(MediaPushSession, item_id)
+        if row is None or row.institution_id != institution_id:
+            raise HTTPException(status_code=404, detail={"error_code": "AUTOMATION_NOT_FOUND"})
+        if row.status == "scheduled" and row.next_fire_at and row.next_fire_at <= now:
+            return {"would_fire": True, "reason": "Next fire time reached — the scheduler will push it within a minute."}
+        if row.status == "active":
+            return {"would_fire": True, "reason": "Push is live on its targeted boards."}
+        return {
+            "would_fire": False,
+            "reason": f"Next fire at {row.next_fire_at.isoformat() if row.next_fire_at else '—'} (status {row.status}).",
+        }
+
+    raise HTTPException(status_code=400, detail={"error_code": "AUTOMATION_KIND_INVALID"})
+
+
 @platform_level
 async def seed_starter_kit(
     session: Any, *, institution_id: str,
