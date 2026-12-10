@@ -1951,6 +1951,169 @@ async def set_board_status(
 
 
 @platform_level
+async def seed_starter_kit(
+    session: Any, *, institution_id: str,
+    actor_id: str, actor_email: str | None,
+) -> dict[str, Any]:
+    """Seed the minimal academic skeleton a new tenant needs to go live.
+
+    Idempotent: creates only what is missing — one starter Department,
+    Program, Section, AcademicTerm (draft, clearly labelled for review), a
+    starter Course and one template TimetableSlot (only when a staff user
+    exists to hold it). People are never fabricated: the readiness smoke
+    step (real faculty + student profiles) stays the school's own task.
+    Everything seeded is editable/deletable by the tenant afterwards.
+    """
+    from app.core.time import utc_now
+    from app.models.academic_term import AcademicTerm
+    from app.models.department import Course, Department, Program, Section
+    from app.models.enrollment import TimetableSlot
+    from app.models.institution_setting import InstitutionSetting
+    from app.models.user import User
+
+    inst = await session.get(Institution, institution_id)
+    if inst is None:
+        raise HTTPException(status_code=404, detail={"error_code": "NOT_FOUND"})
+
+    today = utc_now().date()
+    year_start = today.year if today.month >= 4 else today.year - 1
+    academic_year = f"{year_start}-{(year_start + 1) % 100:02d}"
+    semester = "Semester 1"
+    created: dict[str, Any] = {}
+
+    # Department (first existing wins; starter kit only fills gaps).
+    dept = (await session.execute(
+        select(Department).where(Department.institution_id == institution_id)
+        .order_by(Department.created_at).limit(1)
+    )).scalar_one_or_none()
+    if dept is None:
+        dept = Department(
+            id=f"dept_{uuid.uuid4().hex[:12]}",
+            institution_id=institution_id, name="General Department", code="GEN",
+        )
+        session.add(dept)
+        await session.flush()
+        created["department_id"] = dept.id
+
+    # Program under that department.
+    program = (await session.execute(
+        select(Program).where(Program.institution_id == institution_id)
+        .order_by(Program.created_at).limit(1)
+    )).scalar_one_or_none()
+    if program is None:
+        archetype = (await session.execute(
+            select(InstitutionSetting.value).where(
+                InstitutionSetting.institution_id == institution_id,
+                InstitutionSetting.key == "tenant_archetype",
+                InstitutionSetting.scope_type == "institution",
+            )
+        )).scalar_one_or_none()
+        duration = 1 if str(archetype or "") in ("k12_school", "coaching_center") else 4
+        program = Program(
+            id=f"prog_{uuid.uuid4().hex[:12]}",
+            institution_id=institution_id, department_id=dept.id,
+            name="General Program", code="GEN1", duration_years=duration,
+        )
+        session.add(program)
+        await session.flush()
+        created["program_id"] = program.id
+
+    # Academic term for this year/semester.
+    term = (await session.execute(
+        select(AcademicTerm).where(
+            AcademicTerm.institution_id == institution_id,
+            AcademicTerm.academic_year == academic_year,
+            AcademicTerm.semester == semester,
+        )
+    )).scalar_one_or_none()
+    if term is None:
+        term = AcademicTerm(
+            id=f"term_{uuid.uuid4().hex[:20]}",
+            institution_id=institution_id,
+            code=f"starter-{year_start}",
+            name=f"Starter Term {academic_year} — review before use",
+            academic_year=academic_year, semester=semester,
+            term_scheme="semester", status="draft", source="convention",
+        )
+        session.add(term)
+        await session.flush()
+        created["term_id"] = term.id
+
+    # Section under the program for this term.
+    section = (await session.execute(
+        select(Section).where(
+            Section.institution_id == institution_id,
+            Section.deleted_at.is_(None),
+        ).order_by(Section.created_at).limit(1)
+    )).scalar_one_or_none()
+    if section is None:
+        section = Section(
+            id=f"sec_{uuid.uuid4().hex[:16]}",
+            institution_id=institution_id, program_id=program.id,
+            name="Section A — starter (rename for your intake)",
+            academic_year=academic_year, semester=semester, term_id=term.id,
+        )
+        session.add(section)
+        await session.flush()
+        created["section_id"] = section.id
+
+    # Starter course (codes.code is a global PK; prefix with the tenant slug).
+    base_code = f"{institution_id.upper()[:12]}-STRT"[:20]
+    course = await session.get(Course, base_code)
+    if course is not None and course.institution_id != institution_id:
+        suffix = 2
+        while course is not None and course.institution_id != institution_id:
+            candidate = f"{base_code[:17]}-{suffix}"[:20]
+            course = await session.get(Course, candidate)
+            suffix += 1
+        base_code = candidate
+    if course is None:
+        course = Course(
+            code=base_code, institution_id=institution_id,
+            name="Starter Course — replace with your first course",
+            department_id=dept.id,
+        )
+        session.add(course)
+        await session.flush()
+        created["course_code"] = course.code
+
+    # One template slot, held by the earliest active staff account. Skipped
+    # (reported, not faked) when the tenant has no staff user yet.
+    slot = (await session.execute(
+        select(TimetableSlot).where(TimetableSlot.institution_id == institution_id).limit(1)
+    )).scalar_one_or_none()
+    if slot is None:
+        holder = (await session.execute(
+            select(User).where(
+                User.institution_id == institution_id,
+                User.is_active.is_(True),
+                User.role != "student",
+            ).order_by(User.created_at).limit(1)
+        )).scalar_one_or_none()
+        if holder is None:
+            created["slot_skipped"] = "no_staff_user"
+        else:
+            from datetime import time as _time
+
+            slot = TimetableSlot(
+                institution_id=institution_id, course_code=course.code,
+                faculty_id=holder.id, section_id=section.id,
+                slot_type="regular", day_of_week=1,
+                start_time=_time(9, 0), end_time=_time(10, 0),
+            )
+            session.add(slot)
+            await session.flush()
+            created["slot_id"] = slot.id
+
+    await record_audit(
+        session, actor_id=actor_id, actor_email=actor_email,
+        institution_id=institution_id, action="STARTER_KIT_SEEDED",
+        detail={"created": created},
+    )
+    return {"institution_id": institution_id, "created": created}
+
+
+@platform_level
 async def audit_rows(session: Any, *, institution_id: str = "", limit: int = 100) -> list[dict[str, Any]]:
     stmt = select(PlatformAuditEvent).order_by(PlatformAuditEvent.created_at.desc()).limit(min(limit, 500))
     if institution_id:
