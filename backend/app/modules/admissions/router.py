@@ -58,6 +58,10 @@ logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/v1/admissions", tags=["Admissions"])
 
+# Public portal router: mounted WITHOUT the admissions auth/module gates
+# (see main.py) — unauthenticated by design, rate-limited per endpoint.
+public_router = APIRouter(prefix="/api/v1/admissions/public", tags=["Admissions Public"])
+
 # Upload allowlists. The client-supplied filename/content-type is metadata, not
 # an authority: the stored object key is derived from the resolved admission and
 # the request's authenticated tenant, and the ContentType comes from the
@@ -144,7 +148,7 @@ async def _public_institution(slug: str):
     return inst
 
 
-@router.get("/public/{slug}")
+@public_router.get("/{slug}")
 async def public_portal_info(slug: str):
     """Public portal metadata: institution name + programme/section choices."""
     from sqlalchemy import select as _select
@@ -179,7 +183,7 @@ async def public_portal_info(slug: str):
     }
 
 
-@router.post("/public/{slug}/apply")
+@public_router.post("/{slug}/apply")
 @limiter.limit("10/minute", key_func=get_ip_key)
 async def public_apply(slug: str, request: Request, body: PublicAdmissionApply):
     """Unauthenticated online application for one institution (by slug)."""

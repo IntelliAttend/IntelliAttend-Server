@@ -630,6 +630,7 @@ from app.modules.admin_reports.exam_sessions_router import (
 )
 from app.modules.admin_reports.holidays_router import router as holidays_router
 from app.modules.admin_reports.router import router as admin_reports_router
+from app.modules.admissions.router import public_router as admissions_public_router
 from app.modules.admissions.router import router as admissions_router
 from app.modules.allocation.router import router as v2_allocation_router
 from app.modules.artifacts.router import router as artifacts_router
@@ -1155,6 +1156,9 @@ app.include_router(
 app.include_router(
     admissions_router, dependencies=[*_G_ADMISSIONS, Depends(_gated_no_impersonation())]
 )
+# Public admissions portal: intentionally NO auth/module gates (unauthenticated
+# by design, rate-limited in the handlers, tenant resolved by slug).
+app.include_router(admissions_public_router)
 app.include_router(fees_router, dependencies=[*_G_FEES, Depends(_gated_no_impersonation())])
 app.include_router(exit_router, dependencies=_G_CORE)
 app.include_router(exams_router, dependencies=_G_EXAMS)
