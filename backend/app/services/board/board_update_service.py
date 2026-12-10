@@ -1,6 +1,7 @@
 import json
 import logging
 import os
+import re
 import shutil
 from datetime import UTC, datetime
 from pathlib import Path
@@ -84,24 +85,24 @@ class BoardUpdateService:
         return version
 
     @staticmethod
-    async def upload_update(
-        version: str,
-        installer_content: bytes,
-        sha256: str,
-        release_notes: str = "",
-        commit_hash: str = "",
-        force: bool = True,
-        rollout_percentage: int = 100,
-        flutter_version: str = "",
-    ) -> dict:
-        """Upload a new update version. Stores installer on disk and manifest in DB.
-        `version` is the 4-part dots format (5.5.0.12) used for filenames.
-        `flutter_version` is the 3+1-part format (5.5.0+12) used for SmartBoard manifest.
+    def store_installer(version: str, installer_content: bytes) -> str:
+        """Write the installer to disk (updates dir + static mirror).
+
+        Storing is separate from applying: staged releases store their file
+        here without touching the live manifest, so nothing reaches boards
+        until an operator activates the release.
         """
-        UPDATE_DIR.mkdir(exist_ok=True)
+        # The version comes from the uploader; it becomes a filename, so it
+        # must be a plain version token — never a path (CodeQL py/path-injection).
+        if not re.fullmatch(r"[0-9A-Za-z][0-9A-Za-z.\-+]{0,31}", version or ""):
+            raise ValueError(f"Invalid firmware version: {version!r}")
+
+        UPDATE_DIR.mkdir(parents=True, exist_ok=True)
 
         installer_filename = f"IntelliAttendSmartBoard-{version}-Setup.exe"
-        installer_path = UPDATE_DIR / installer_filename
+        installer_path = (UPDATE_DIR / installer_filename).resolve()
+        if installer_path.parent != UPDATE_DIR.resolve():
+            raise ValueError(f"Invalid firmware version: {version!r}")
         with open(installer_path, "wb") as f:
             f.write(installer_content)
 
@@ -114,25 +115,15 @@ class BoardUpdateService:
             logger.info("Copied installer to %s", static_path)
         except Exception as e:
             logger.warning("Failed to copy installer to static dir: %s", e)
+        return installer_filename
 
-        now = datetime.now(UTC)
-        # Default to local, never silently to production.
-        base_url = os.environ.get("SERVER_PUBLIC_URL", "http://localhost:8000")
-        download_url = f"{base_url}/api/v1/board/download/latest"
+    @staticmethod
+    async def apply_manifest(manifest: dict) -> None:
+        """Make a manifest the live global update manifest.
 
-        minimum_version = BoardUpdateService._to_flutter_version(version, flutter_version)
-
-        manifest = {
-            "minimum_version": minimum_version,
-            "download_url": download_url,
-            "sha256": sha256,
-            "commit_hash": commit_hash,
-            "force": force,
-            "rollout_percentage": rollout_percentage,
-            "release_notes": release_notes,
-            "published_at": now.isoformat(),
-        }
-
+        Writes the DB force_update row (the canonical source boards read),
+        busts board-config caches, and mirrors to latest.json.
+        """
         from app.services.board.board_config_service import BoardConfigService
 
         await BoardConfigService.set_force_update(
@@ -152,6 +143,43 @@ class BoardUpdateService:
 
         with open(LATEST_JSON, "w") as f:
             json.dump(manifest, f, indent=2)
+
+    @staticmethod
+    async def upload_update(
+        version: str,
+        installer_content: bytes,
+        sha256: str,
+        release_notes: str = "",
+        commit_hash: str = "",
+        force: bool = True,
+        rollout_percentage: int = 100,
+        flutter_version: str = "",
+    ) -> dict:
+        """Upload a new update version. Stores installer on disk and manifest in DB.
+        `version` is the 4-part dots format (5.5.0.12) used for filenames.
+        `flutter_version` is the 3+1-part format (5.5.0+12) used for SmartBoard manifest.
+        """
+        BoardUpdateService.store_installer(version, installer_content)
+
+        now = datetime.now(UTC)
+        # Default to local, never silently to production.
+        base_url = os.environ.get("SERVER_PUBLIC_URL", "http://localhost:8000")
+        download_url = f"{base_url}/api/v1/board/download/latest"
+
+        minimum_version = BoardUpdateService._to_flutter_version(version, flutter_version)
+
+        manifest = {
+            "minimum_version": minimum_version,
+            "download_url": download_url,
+            "sha256": sha256,
+            "commit_hash": commit_hash,
+            "force": force,
+            "rollout_percentage": rollout_percentage,
+            "release_notes": release_notes,
+            "published_at": now.isoformat(),
+        }
+
+        await BoardUpdateService.apply_manifest(manifest)
 
         logger.info("Update uploaded: v%s (sha256=%s)", version, sha256[:16])
         return manifest

@@ -2121,6 +2121,209 @@ async def ack_board_command(
     return _command_dict(row)
 
 
+# ── Firmware rollout control ─────────────────────────────────────────────
+
+
+def _release_dict(row: Any) -> dict[str, Any]:
+    return {
+        "id": row.id,
+        "version": row.version,
+        "flutter_version": row.flutter_version,
+        "filename": row.filename,
+        "sha256": row.sha256,
+        "release_notes": row.release_notes,
+        "force": row.force,
+        "rollout_percentage": row.rollout_percentage,
+        "status": row.status,
+        "created_by": row.created_by,
+        "activated_at": row.activated_at.isoformat() if row.activated_at else None,
+        "created_at": row.created_at.isoformat() if row.created_at else None,
+    }
+
+
+def _manifest_for(row: Any, rollout_percentage: int) -> dict[str, Any]:
+    import os as _os
+
+    from app.services.board.board_update_service import BoardUpdateService
+
+    base_url = _os.environ.get("SERVER_PUBLIC_URL", "http://localhost:8000")
+    return {
+        "minimum_version": BoardUpdateService._to_flutter_version(row.version, row.flutter_version),
+        "download_url": f"{base_url}/api/v1/board/download/latest",
+        "sha256": row.sha256,
+        "commit_hash": "",
+        "force": row.force,
+        "rollout_percentage": rollout_percentage,
+        "release_notes": row.release_notes,
+        "published_at": (row.activated_at or row.created_at).isoformat(),
+    }
+
+
+@platform_level
+async def list_firmware_releases(session: Any) -> list[dict[str, Any]]:
+    from app.models.firmware_release import FirmwareRelease
+
+    rows = (await session.execute(
+        select(FirmwareRelease).order_by(FirmwareRelease.created_at.desc()).limit(50)
+    )).scalars().all()
+    return [_release_dict(r) for r in rows]
+
+
+@platform_level
+async def create_firmware_release(
+    session: Any, *, version: str, flutter_version: str = "", release_notes: str = "",
+    force: bool = True, rollout_percentage: int = 0, content: bytes,
+    actor_id: str, actor_email: str | None,
+) -> dict[str, Any]:
+    """Stage a release: store the installer, record it, apply nothing."""
+    import hashlib
+
+    from app.models.firmware_release import FirmwareRelease
+    from app.services.board.board_update_service import BoardUpdateService
+
+    if not (0 <= int(rollout_percentage) <= 100):
+        raise HTTPException(status_code=400, detail={"error_code": "ROLLOUT_INVALID"})
+    existing = (await session.execute(
+        select(FirmwareRelease).where(FirmwareRelease.version == version)
+    )).scalar_one_or_none()
+    if existing is not None:
+        raise HTTPException(status_code=409, detail={"error_code": "FIRMWARE_VERSION_EXISTS"})
+
+    filename = BoardUpdateService.store_installer(version, content)
+    now = datetime.now(UTC)
+    row = FirmwareRelease(
+        id=str(uuid.uuid4()),
+        version=version,
+        flutter_version=flutter_version or "",
+        filename=filename,
+        sha256=hashlib.sha256(content).hexdigest(),
+        release_notes=release_notes or "",
+        force=bool(force),
+        rollout_percentage=int(rollout_percentage),
+        status="staged",
+        created_by=actor_email or actor_id,
+        created_at=now,
+        updated_at=now,
+    )
+    session.add(row)
+    await session.flush()
+    await record_audit(
+        session, actor_id=actor_id, actor_email=actor_email,
+        institution_id=None, action="FIRMWARE_RELEASE_STAGED",
+        detail={"release_id": row.id, "version": version, "rollout_percentage": row.rollout_percentage},
+    )
+    return _release_dict(row)
+
+
+@platform_level
+async def _apply_release(session: Any, row: Any, rollout_percentage: int) -> None:
+    from app.services.board.board_update_service import BoardUpdateService
+
+    now = datetime.now(UTC)
+    row.activated_at = row.activated_at or now
+    row.updated_at = now
+    row.rollout_percentage = rollout_percentage
+    await BoardUpdateService.apply_manifest(_manifest_for(row, rollout_percentage))
+
+
+@platform_level
+async def activate_firmware_release(
+    session: Any, *, release_id: str, rollout_percentage: int | None = None,
+    actor_id: str, actor_email: str | None,
+) -> dict[str, Any]:
+    from app.models.firmware_release import FirmwareRelease
+
+    row = await session.get(FirmwareRelease, release_id)
+    if row is None:
+        raise HTTPException(status_code=404, detail={"error_code": "FIRMWARE_RELEASE_NOT_FOUND"})
+    if row.status == "active":
+        raise HTTPException(status_code=409, detail={"error_code": "FIRMWARE_ALREADY_ACTIVE"})
+    target = row.rollout_percentage if rollout_percentage is None else int(rollout_percentage)
+    if not (0 <= target <= 100):
+        raise HTTPException(status_code=400, detail={"error_code": "ROLLOUT_INVALID"})
+
+    previous = (await session.execute(
+        select(FirmwareRelease).where(FirmwareRelease.status == "active")
+    )).scalars().all()
+    for old in previous:
+        old.status = "superseded"
+        old.updated_at = datetime.now(UTC)
+
+    row.status = "active"
+    await _apply_release(session, row, target)
+    await record_audit(
+        session, actor_id=actor_id, actor_email=actor_email,
+        institution_id=None, action="FIRMWARE_RELEASE_ACTIVATED",
+        detail={"release_id": row.id, "version": row.version, "rollout_percentage": target},
+    )
+    await session.flush()
+    return _release_dict(row)
+
+
+@platform_level
+async def set_firmware_rollout(
+    session: Any, *, release_id: str, rollout_percentage: int,
+    actor_id: str, actor_email: str | None,
+) -> dict[str, Any]:
+    from app.models.firmware_release import FirmwareRelease
+
+    if not (0 <= int(rollout_percentage) <= 100):
+        raise HTTPException(status_code=400, detail={"error_code": "ROLLOUT_INVALID"})
+    row = await session.get(FirmwareRelease, release_id)
+    if row is None:
+        raise HTTPException(status_code=404, detail={"error_code": "FIRMWARE_RELEASE_NOT_FOUND"})
+    if row.status != "active":
+        raise HTTPException(status_code=409, detail={"error_code": "FIRMWARE_NOT_ACTIVE"})
+    await _apply_release(session, row, int(rollout_percentage))
+    await record_audit(
+        session, actor_id=actor_id, actor_email=actor_email,
+        institution_id=None, action="FIRMWARE_ROLLOUT_CHANGED",
+        detail={"release_id": row.id, "version": row.version, "rollout_percentage": int(rollout_percentage)},
+    )
+    await session.flush()
+    return _release_dict(row)
+
+
+@platform_level
+async def rollback_firmware(
+    session: Any, *, release_id: str,
+    actor_id: str, actor_email: str | None,
+) -> dict[str, Any]:
+    """Roll the active release back to the previous superseded one (or halt)."""
+    from app.models.firmware_release import FirmwareRelease
+    from app.services.board.board_update_service import BoardUpdateService
+
+    row = await session.get(FirmwareRelease, release_id)
+    if row is None:
+        raise HTTPException(status_code=404, detail={"error_code": "FIRMWARE_RELEASE_NOT_FOUND"})
+    if row.status != "active":
+        raise HTTPException(status_code=409, detail={"error_code": "FIRMWARE_NOT_ACTIVE"})
+
+    previous = (await session.execute(
+        select(FirmwareRelease).where(FirmwareRelease.status == "superseded")
+        .order_by(FirmwareRelease.activated_at.desc()).limit(1)
+    )).scalar_one_or_none()
+
+    row.status = "rolled_back"
+    row.updated_at = datetime.now(UTC)
+    if previous is not None:
+        previous.status = "active"
+        await _apply_release(session, previous, previous.rollout_percentage or 100)
+        restored = previous.version
+    else:
+        # Nothing to roll back to: halt the rollout at 0% on this release.
+        await BoardUpdateService.apply_manifest(_manifest_for(row, 0))
+        restored = None
+
+    await record_audit(
+        session, actor_id=actor_id, actor_email=actor_email,
+        institution_id=None, action="FIRMWARE_ROLLED_BACK",
+        detail={"release_id": row.id, "version": row.version, "restored_version": restored},
+    )
+    await session.flush()
+    return {**_release_dict(row), "restored_version": restored}
+
+
 @platform_level
 async def seed_starter_kit(
     session: Any, *, institution_id: str,

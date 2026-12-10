@@ -19,6 +19,7 @@ from app.modules.platform.schemas import (
     CloseSupportRequest,
     CreateInstitutionRequest,
     CreateTokenRequest,
+    FirmwareRolloutRequest,
     GroupMemberRequest,
     GroupRoleRequest,
     HandoverRequest,
@@ -1135,6 +1136,93 @@ async def board_command_history(profile_id: int, limit: int = 20, ctx: AuthConte
     factory = get_session_factory()
     async with factory() as session:
         return {"items": await service.list_board_commands(session, profile_id=profile_id, limit=limit)}
+
+
+@router.get("/api/v1/platform/firmware/releases")
+async def list_firmware_releases(ctx: AuthContext = Depends(authorize(platform_admin=True))):
+    service.require_super_admin(ctx)
+    factory = get_session_factory()
+    async with factory() as session:
+        return {"items": await service.list_firmware_releases(session)}
+
+
+@router.post("/api/v1/platform/firmware/releases", status_code=201)
+async def create_firmware_release(
+    version: str = Form(...),
+    release_notes: str = Form(""),
+    force: bool = Form(True),
+    rollout_percentage: int = Form(0),
+    flutter_version: str = Form(""),
+    file: UploadFile = File(...),
+    ctx: AuthContext = Depends(authorize(platform_admin=True)),
+):
+    """Stage a release (stores the installer only — nothing reaches boards)."""
+    service.require_super_admin(ctx)
+    actor_id, actor_email = _actor(ctx)
+    content = await file.read()
+    factory = get_session_factory()
+    async with factory() as session:
+        out = await service.create_firmware_release(
+            session, version=version, flutter_version=flutter_version,
+            release_notes=release_notes, force=force,
+            rollout_percentage=rollout_percentage, content=content,
+            actor_id=actor_id, actor_email=actor_email,
+        )
+        await session.commit()
+        return out
+
+
+@router.post("/api/v1/platform/firmware/releases/{release_id}/activate")
+async def activate_firmware_release(
+    release_id: str, body: FirmwareRolloutRequest | None = None,
+    ctx: AuthContext = Depends(authorize(platform_admin=True)),
+):
+    service.require_super_admin(ctx)
+    actor_id, actor_email = _actor(ctx)
+    factory = get_session_factory()
+    async with factory() as session:
+        out = await service.activate_firmware_release(
+            session, release_id=release_id,
+            rollout_percentage=body.rollout_percentage if body else None,
+            actor_id=actor_id, actor_email=actor_email,
+        )
+        await session.commit()
+        return out
+
+
+@router.post("/api/v1/platform/firmware/releases/{release_id}/rollout")
+async def set_firmware_rollout(
+    release_id: str, body: FirmwareRolloutRequest,
+    ctx: AuthContext = Depends(authorize(platform_admin=True)),
+):
+    service.require_super_admin(ctx)
+    actor_id, actor_email = _actor(ctx)
+    factory = get_session_factory()
+    async with factory() as session:
+        out = await service.set_firmware_rollout(
+            session, release_id=release_id,
+            rollout_percentage=body.rollout_percentage,
+            actor_id=actor_id, actor_email=actor_email,
+        )
+        await session.commit()
+        return out
+
+
+@router.post("/api/v1/platform/firmware/releases/{release_id}/rollback")
+async def rollback_firmware(
+    release_id: str,
+    ctx: AuthContext = Depends(authorize(platform_admin=True)),
+):
+    service.require_super_admin(ctx)
+    actor_id, actor_email = _actor(ctx)
+    factory = get_session_factory()
+    async with factory() as session:
+        out = await service.rollback_firmware(
+            session, release_id=release_id,
+            actor_id=actor_id, actor_email=actor_email,
+        )
+        await session.commit()
+        return out
 
 
 @router.get("/api/v1/platform/audit/rows")

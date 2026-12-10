@@ -11,6 +11,7 @@ from app.models.attendance_session import (
 )
 from app.models.authority_document import AuthorityDocument
 from app.models.base import Base
+from app.models.board_command import BoardCommand
 from app.models.board_config import BoardConfig
 from app.models.board_drift_log import BoardDriftLog
 from app.models.board_heartbeat import BoardHeartbeat
@@ -62,6 +63,7 @@ from app.models.fee import (
     FeeStructure,
     FeeStructureLine,
 )
+from app.models.firmware_release import FirmwareRelease
 from app.models.idempotency import IdempotencyKey
 from app.models.institution import Institution
 from app.models.institution_client import InstitutionClient

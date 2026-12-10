@@ -63,6 +63,10 @@ class IssueBoardCommandRequest(BaseModel):
     reason: str = ""
 
 
+class FirmwareRolloutRequest(BaseModel):
+    rollout_percentage: int = Field(ge=0, le=100)
+
+
 class SetModuleRequest(BaseModel):
     module_code: str
     enabled: bool
