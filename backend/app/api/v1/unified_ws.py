@@ -366,6 +366,13 @@ async def unified_websocket(websocket: WebSocket):
                 logger.info("WS JOINED ROOM: board=%s room=board:%s (fallback)", user_id, user_id)
 
             await _send_board_sync(websocket, query_session_id)
+        else:
+            # Idle board (connected without a class session): still join its
+            # private room so board-targeted events (commands, notifications,
+            # update_available) reach it. Previously such boards joined no
+            # board room at all and every broadcast missed them.
+            manager.join_room(websocket, f"board:{user_id}")
+            logger.info("WS JOINED ROOM: board=%s room=board:%s (idle)", user_id, user_id)
 
     elif role in ("admin", "super_admin"):
         manager.join_global(websocket, "admin_heatmap")
