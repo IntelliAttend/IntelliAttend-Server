@@ -100,8 +100,9 @@ class BoardUpdateService:
         UPDATE_DIR.mkdir(parents=True, exist_ok=True)
 
         installer_filename = f"IntelliAttendSmartBoard-{version}-Setup.exe"
-        installer_path = (UPDATE_DIR / installer_filename).resolve()
-        if installer_path.parent != UPDATE_DIR.resolve():
+        updates_base = UPDATE_DIR.resolve()
+        installer_path = (updates_base / installer_filename).resolve()
+        if not installer_path.is_relative_to(updates_base):
             raise ValueError(f"Invalid firmware version: {version!r}")
         with open(installer_path, "wb") as f:
             f.write(installer_content)
@@ -110,7 +111,10 @@ class BoardUpdateService:
         # always serves the latest version.
         try:
             STATIC_SMARTBOARD_DIR.mkdir(parents=True, exist_ok=True)
-            static_path = STATIC_SMARTBOARD_DIR / installer_filename
+            static_base = STATIC_SMARTBOARD_DIR.resolve()
+            static_path = (static_base / installer_filename).resolve()
+            if not static_path.is_relative_to(static_base):
+                raise ValueError(f"Invalid firmware version: {version!r}")
             shutil.copy2(installer_path, static_path)
             logger.info("Copied installer to %s", static_path)
         except Exception as e:
