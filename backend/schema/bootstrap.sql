@@ -310,7 +310,8 @@ CREATE TABLE public.sections (
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
     institution_id character varying(20) NOT NULL,
     term_id character varying(64),
-    batch_id integer
+    batch_id integer,
+    capacity integer
 );
 
 ALTER TABLE ONLY public.sections FORCE ROW LEVEL SECURITY;
@@ -3988,7 +3989,9 @@ CREATE TABLE public.student_documents (
     signature_thumb_taken boolean DEFAULT false NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
-    deleted_at timestamp with time zone
+    deleted_at timestamp with time zone,
+    verified_at timestamp with time zone,
+    verified_by character varying(128)
 );
 
 ALTER TABLE ONLY public.student_documents FORCE ROW LEVEL SECURITY;
