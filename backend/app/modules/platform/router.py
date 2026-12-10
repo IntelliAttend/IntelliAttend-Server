@@ -90,6 +90,11 @@ async def enroll_platform_mfa(ctx: AuthContext = Depends(authorize(platform_admi
         if row is None:
             raise HTTPException(status_code=404, detail={"error_code": "PLATFORM_REQUIRED"})
         row.mfa_enrolled = True
+        await service.record_audit(
+            session, actor_id=ctx.user_id, actor_email=getattr(ctx, "email", None),
+            institution_id=None, action="PLATFORM_MFA_ENROLLED",
+            detail={"platform_admin_id": row.id},
+        )
         await session.commit()
     return {"mfa_enrolled": True}
 
