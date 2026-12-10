@@ -1071,6 +1071,20 @@ async def tenant_rooms(institution_id: str, ctx: AuthContext = Depends(authorize
         return await service.list_tenant_rooms(session, institution_id=institution_id)
 
 
+@router.post("/api/v1/platform/institutions/{institution_id}/starter-kit")
+async def seed_starter_kit(institution_id: str, ctx: AuthContext = Depends(authorize(platform_admin=True))):
+    service.require_super_admin(ctx)
+    actor_id, actor_email = _actor(ctx)
+    factory = get_session_factory()
+    async with factory() as session:
+        out = await service.seed_starter_kit(
+            session, institution_id=institution_id,
+            actor_id=actor_id, actor_email=actor_email,
+        )
+        await session.commit()
+        return out
+
+
 @router.post("/api/v1/platform/fleet/{profile_id}/room")
 async def assign_board_room(profile_id: int, body: AssignBoardRoomRequest, ctx: AuthContext = Depends(authorize(platform_admin=True))):
     service.require_super_admin(ctx)
