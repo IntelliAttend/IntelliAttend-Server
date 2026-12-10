@@ -1,3 +1,4 @@
+import hashlib
 import json
 import logging
 import os
@@ -92,18 +93,18 @@ class BoardUpdateService:
         here without touching the live manifest, so nothing reaches boards
         until an operator activates the release.
         """
-        # The version comes from the uploader; it becomes a filename, so it
-        # must be a plain version token — never a path (CodeQL py/path-injection).
+        # The version comes from the uploader, so it must be a plain version
+        # token — never a path (CodeQL py/path-injection). The on-disk
+        # filename is derived from the content hash, not from user input at
+        # all; discovery (glob by prefix/suffix + newest mtime) is unaffected.
         if not re.fullmatch(r"[0-9A-Za-z][0-9A-Za-z.\-+]{0,31}", version or ""):
             raise ValueError(f"Invalid firmware version: {version!r}")
 
         UPDATE_DIR.mkdir(parents=True, exist_ok=True)
 
-        installer_filename = f"IntelliAttendSmartBoard-{version}-Setup.exe"
-        updates_base = UPDATE_DIR.resolve()
-        installer_path = (updates_base / installer_filename).resolve()
-        if not installer_path.is_relative_to(updates_base):
-            raise ValueError(f"Invalid firmware version: {version!r}")
+        digest = hashlib.sha256(installer_content).hexdigest()[:16]
+        installer_filename = f"IntelliAttendSmartBoard-{digest}-Setup.exe"
+        installer_path = UPDATE_DIR / installer_filename
         with open(installer_path, "wb") as f:
             f.write(installer_content)
 
@@ -111,10 +112,7 @@ class BoardUpdateService:
         # always serves the latest version.
         try:
             STATIC_SMARTBOARD_DIR.mkdir(parents=True, exist_ok=True)
-            static_base = STATIC_SMARTBOARD_DIR.resolve()
-            static_path = (static_base / installer_filename).resolve()
-            if not static_path.is_relative_to(static_base):
-                raise ValueError(f"Invalid firmware version: {version!r}")
+            static_path = STATIC_SMARTBOARD_DIR / installer_filename
             shutil.copy2(installer_path, static_path)
             logger.info("Copied installer to %s", static_path)
         except Exception as e:
@@ -190,10 +188,16 @@ class BoardUpdateService:
 
     @staticmethod
     async def get_update_file(filename: str) -> Path | None:
-        """Get path to an uploaded installer file."""
-        file_path = UPDATE_DIR / filename
-        if file_path.exists():
-            return file_path
+        """Get path to an uploaded installer file by directory-scan match.
+
+        The returned path always comes from listing UPDATE_DIR itself, never
+        from joining user input onto a base path.
+        """
+        if Path(filename).name != filename or not UPDATE_DIR.exists():
+            return None
+        for entry in UPDATE_DIR.iterdir():
+            if entry.name == filename and entry.is_file():
+                return entry
         return None
 
     @staticmethod
