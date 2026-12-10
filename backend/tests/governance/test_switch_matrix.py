@@ -820,6 +820,26 @@ async def test_setup_publish_disables_existing_modules_in_sync(db_session):
         assert row.disabled_at is not None
 
 
+async def test_audit_csv_export_carries_full_trail(db_session):
+    """Exports must not inherit the screen's 500-row cap (audit G-22)."""
+    from app.modules.platform import service
+
+    await _institution(db_session, "export-tenant")
+    for action, tenant in (("TENANT_CREATED", "export-tenant"), ("PLATFORM_MFA_ENROLLED", None)):
+        await service.record_audit(
+            db_session, actor_id="operator", actor_email="op@x.edu",
+            institution_id=tenant, action=action, detail={"k": "v"},
+        )
+    await db_session.flush()
+
+    full = await service.export_audit_csv(db_session)
+    assert "TENANT_CREATED" in full and "PLATFORM_MFA_ENROLLED" in full
+    assert full.splitlines()[0] == "id,created_at,action,actor,institution_id,detail"
+
+    scoped = await service.export_audit_csv(db_session, institution_id="export-tenant")
+    assert "TENANT_CREATED" in scoped and "PLATFORM_MFA_ENROLLED" not in scoped
+
+
 async def test_operator_revoke_invalidates_tokens(db_session):
     from app.modules.platform import setup_service as setup
 
