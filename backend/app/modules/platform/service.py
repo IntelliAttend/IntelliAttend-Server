@@ -8,6 +8,9 @@ PlatformAuditEvent row before returning — see record_audit().
 
 from __future__ import annotations
 
+import csv
+import io
+import json
 import logging
 import uuid
 from datetime import UTC, datetime, timedelta
@@ -1873,6 +1876,36 @@ async def audit_rows(session: Any, *, institution_id: str = "", limit: int = 100
         }
         for r in rows
     ]
+
+
+@platform_level
+async def export_audit_csv(session: Any, *, institution_id: str = "") -> str:
+    """Full audit export as CSV text (no 500-row UI cap).
+
+    The rows endpoint stays capped for screen rendering; exports must carry
+    the complete trail or they silently drop evidence.
+    """
+    stmt = (
+        select(PlatformAuditEvent)
+        .order_by(PlatformAuditEvent.created_at.desc())
+        .limit(100_000)
+    )
+    if institution_id:
+        stmt = stmt.where(PlatformAuditEvent.institution_id == institution_id)
+    rows = (await session.execute(stmt)).scalars().all()
+    buf = io.StringIO()
+    writer = csv.writer(buf)
+    writer.writerow(["id", "created_at", "action", "actor", "institution_id", "detail"])
+    for r in rows:
+        writer.writerow([
+            r.id,
+            r.created_at.isoformat() if r.created_at else "",
+            r.action,
+            r.actor_email or r.actor_id,
+            r.institution_id or "",
+            json.dumps(r.detail or {}, default=str),
+        ])
+    return buf.getvalue()
 
 
 @platform_level

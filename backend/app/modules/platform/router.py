@@ -1,6 +1,7 @@
 from dataclasses import asdict
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
+from fastapi.responses import StreamingResponse
 from sqlalchemy import select
 
 from app.core.authorization import AuthContext, authorize
@@ -1066,3 +1067,20 @@ async def audit_rows(institution_id: str = "", limit: int = 100, ctx: AuthContex
     factory = get_session_factory()
     async with factory() as session:
         return await service.audit_rows(session, institution_id=institution_id, limit=limit)
+
+
+@router.get("/api/v1/platform/audit/export")
+async def audit_export(institution_id: str = "", ctx: AuthContext = Depends(authorize(platform_admin=True))):
+    """Full audit trail as CSV (the rows endpoint stays capped for screens)."""
+    service.require_super_admin(ctx)
+    factory = get_session_factory()
+    async with factory() as session:
+        csv_text = await service.export_audit_csv(session, institution_id=institution_id)
+    import io as _io
+
+    filename = f"tenant-audit-{institution_id}.csv" if institution_id else "platform-audit.csv"
+    return StreamingResponse(
+        _io.StringIO(csv_text),
+        media_type="text/csv",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
