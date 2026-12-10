@@ -67,6 +67,15 @@ class FirmwareRolloutRequest(BaseModel):
     rollout_percentage: int = Field(ge=0, le=100)
 
 
+class AutomationEnabledRequest(BaseModel):
+    enabled: bool
+
+
+class AutomationTestRequest(BaseModel):
+    kind: str = Field(pattern=r"^(calendar_action|media_push)$")
+    item_id: str
+
+
 class SetModuleRequest(BaseModel):
     module_code: str
     enabled: bool
