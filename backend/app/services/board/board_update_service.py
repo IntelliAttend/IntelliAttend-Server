@@ -188,15 +188,16 @@ class BoardUpdateService:
 
     @staticmethod
     async def get_update_file(filename: str) -> Path | None:
-        """Get path to an uploaded installer file (must stay inside UPDATE_DIR)."""
-        if Path(filename).name != filename:
+        """Get path to an uploaded installer file by directory-scan match.
+
+        The returned path always comes from listing UPDATE_DIR itself, never
+        from joining user input onto a base path.
+        """
+        if Path(filename).name != filename or not UPDATE_DIR.exists():
             return None
-        base = UPDATE_DIR.resolve()
-        file_path = (base / filename).resolve()
-        if not file_path.is_relative_to(base):
-            return None
-        if file_path.exists():
-            return file_path
+        for entry in UPDATE_DIR.iterdir():
+            if entry.name == filename and entry.is_file():
+                return entry
         return None
 
     @staticmethod
