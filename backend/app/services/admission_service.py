@@ -996,12 +996,13 @@ class AdmissionService:
         ).scalar_one_or_none()
         if admission is None:
             raise AdmissionNotFoundError(f"No admission {admission_id!r}")
-        docs = (await session.execute(
+        docs = (await session.execute(scope_select(
             select(StudentDocument).where(
                 StudentDocument.admission_id == admission_id,
                 StudentDocument.deleted_at.is_(None),
-            )
-        )).scalars().all()
+            ),
+            StudentDocument,
+        ))).scalars().all()
         required = []
         for key, label in REQUIRED_DOCUMENTS:
             match = next((d for d in docs if AdmissionService._doc_matches(d, label)), None)
@@ -1024,7 +1025,10 @@ class AdmissionService:
         session: AsyncSession, admission_id: str, document_id: str,
         *, verified: bool, actor_id: str | None,
     ) -> dict[str, Any]:
-        doc = await session.get(StudentDocument, document_id)
+        doc = (await session.execute(scope_select(
+            select(StudentDocument).where(StudentDocument.id == document_id),
+            StudentDocument,
+        ))).scalar_one_or_none()
         if doc is None or doc.admission_id != admission_id or doc.deleted_at is not None:
             raise AdmissionNotFoundError(f"No document {document_id!r} on this admission")
         if verified:
@@ -1056,9 +1060,10 @@ class AdmissionService:
         sections = (await session.execute(stmt.order_by(Section.name))).scalars().all()
 
         # Workflow states: enrolment lands on "student" (see seed_workflows).
-        counts_stmt = (
+        counts_stmt = scope_select(
             select(Admission.section_id, Admission.state, func.count(Admission.id))
-            .where(Admission.section_id.is_not(None), Admission.state.in_(["approved", "student"]))
+            .where(Admission.section_id.is_not(None), Admission.state.in_(["approved", "student"])),
+            Admission,
         )
         if academic_year:
             counts_stmt = counts_stmt.where(Admission.academic_year == academic_year)
@@ -1477,13 +1482,14 @@ class AdmissionService:
             if section.capacity is not None:
                 # Exclude self: the workflow mirror above already flipped
                 # this admission to "student" inside the same transaction.
-                enrolled_count = await session.scalar(
+                enrolled_count = await session.scalar(scope_select(
                     select(func.count(Admission.id)).where(
                         Admission.section_id == section.id,
                         Admission.state == "student",
                         Admission.id != admission.id,
-                    )
-                )
+                    ),
+                    Admission,
+                ))
                 if (enrolled_count or 0) >= section.capacity:
                     raise AdmissionStateError(
                         f"Section {section.id!r} is full (capacity {section.capacity})"
