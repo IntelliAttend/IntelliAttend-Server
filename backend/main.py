@@ -577,6 +577,7 @@ app.add_middleware(
         "X-Trace-ID",
         "X-Org-Unit",
         "X-Impersonation-Session",
+        "X-IA-Session",
     ],
 )
 

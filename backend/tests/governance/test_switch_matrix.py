@@ -1163,6 +1163,20 @@ def test_production_hardening_flags_exist():
     assert "_platform_read_is_sensitive" in main_py
 
 
+def test_http_only_cookie_session_wiring():
+    """Cookie auth must exist, be httpOnly, and be CSRF-guarded."""
+    base = Path(__file__).resolve().parents[2]
+    authz = (base / "app" / "core" / "authorization.py").read_text(encoding="utf-8")
+    auth = (base / "app" / "api" / "v1" / "auth.py").read_text(encoding="utf-8")
+    main_py = (base / "main.py").read_text(encoding="utf-8")
+    assert 'SESSION_COOKIE = "ia_session"' in authz
+    assert "auto_error=False" in authz
+    assert "CSRF_HEADER_REQUIRED" in authz
+    assert "httponly=True" in auth
+    assert '"/session"' in auth
+    assert "X-IA-Session" in main_py
+
+
 async def test_host_resolution_rejects_unregistered_domain(db_session, monkeypatch):
     from app.core.config import settings
     from app.core.tenancy.host import tenant_from_host
