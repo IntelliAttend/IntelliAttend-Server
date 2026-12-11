@@ -186,6 +186,27 @@ class GuardianOtpService:
         return {"verified": True, "verified_at": now.isoformat()}
 
     @staticmethod
+    async def has_verified_phone(session: AsyncSession, *, phone: str) -> bool:
+        """Non-consuming peek: a verified, unconsumed challenge exists in-window."""
+        normalized = normalize_number(phone)
+        if not normalized:
+            return False
+        stmt = scope_select(
+            select(PhoneOtpChallenge).where(
+                PhoneOtpChallenge.phone == normalized,
+                PhoneOtpChallenge.purpose == PURPOSE,
+                PhoneOtpChallenge.verified_at.is_not(None),
+                PhoneOtpChallenge.consumed_at.is_(None),
+            ),
+            PhoneOtpChallenge,
+        ).order_by(PhoneOtpChallenge.verified_at.desc()).limit(1)
+        row = (await session.execute(stmt)).scalar_one_or_none()
+        if row is None:
+            return False
+        verified_at = _aware(row.verified_at)
+        return verified_at is not None and datetime.now(UTC) - verified_at <= VERIFIED_CONSUME_WINDOW
+
+    @staticmethod
     async def consume_verified_phone(session: AsyncSession, *, phone: str) -> bool:
         """Claim a recently verified challenge for ``phone`` (single-use)."""
         normalized = normalize_number(phone)

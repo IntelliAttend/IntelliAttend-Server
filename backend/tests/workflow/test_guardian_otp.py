@@ -137,8 +137,11 @@ async def test_delivery_unconfigured_is_honest_and_dev_echo_works(session, monke
 
 
 @pytest.mark.asyncio
-async def test_changing_phone_on_update_clears_verified_stamp(session, fake_whatsapp):
-    from app.modules.admissions.service import AdmissionService
+async def test_verified_identity_lock_and_phone_reverify(session, fake_whatsapp):
+    """Once verified, student/guardian identity is locked in the admission:
+    edits refuse, phone changes require re-verification of the new number,
+    and a verified new number restamps the lock."""
+    from app.modules.admissions.service import AdmissionService, AdmissionStateError
     from app.services.guardian_otp import GuardianOtpService
 
     await _seed_flow(session)
@@ -148,17 +151,50 @@ async def test_changing_phone_on_update_clears_verified_stamp(session, fake_what
     await GuardianOtpService.verify_guardian_otp(session, phone="9000000099", code=code)
 
     enquiry = await AdmissionService.create_enquiry(
-        {"student_name": "Change Phone", "guardian_phone": "9000000099"},
+        {
+            "student_name": "Lock Test",
+            "guardian_name": "Lock Parent",
+            "guardian_relation": "Father",
+            "guardian_occupation": "Teacher",
+            "guardian_phone": "9000000099",
+        },
         created_by="u-1", session=session,
     )
     detail = await AdmissionService.get(session, enquiry["id"])
     assert detail["guardian_phone_verified_at"] is not None
 
+    base = {
+        "student_name": "Lock Test",
+        "guardian_name": "Lock Parent",
+        "guardian_relation": "Father",
+        "guardian_occupation": "Teacher",
+        "guardian_phone": "9000000099",
+    }
+
+    # Identity change on a verified admission is refused.
+    with pytest.raises(AdmissionStateError, match="locked"):
+        await AdmissionService.update_enquiry(
+            enquiry["id"], {**base, "student_name": "Changed Name"},
+            actor_id="u-1", session=session,
+        )
+
+    # Phone change without verifying the new number is refused.
+    with pytest.raises(AdmissionStateError, match="Verify the new guardian phone"):
+        await AdmissionService.update_enquiry(
+            enquiry["id"], {**base, "guardian_phone": "9000000088"},
+            actor_id="u-1", session=session,
+        )
+
+    # Verify the new number, then the change goes through and re-stamps.
+    await GuardianOtpService.send_guardian_otp(session, phone="9000000088")
+    await session.commit()
+    code2 = _code_from(fake_whatsapp)
+    await GuardianOtpService.verify_guardian_otp(session, phone="9000000088", code=code2)
+
     await AdmissionService.update_enquiry(
-        enquiry["id"],
-        {"student_name": "Change Phone", "guardian_phone": "9000000088"},
+        enquiry["id"], {**base, "guardian_phone": "9000000088"},
         actor_id="u-1", session=session,
     )
     detail = await AdmissionService.get(session, enquiry["id"])
     assert detail["guardian_phone"] == "9000000088"
-    assert detail["guardian_phone_verified_at"] is None
+    assert detail["guardian_phone_verified_at"] is not None

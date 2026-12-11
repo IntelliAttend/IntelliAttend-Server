@@ -47,7 +47,7 @@ from app.models.office_use import StudentOfficeFlag, StudentOfficeUse
 from app.models.sibling import StudentSibling
 from app.models.student_note import StudentNote
 from app.models.user import User
-from app.services.guardian_otp import consume_verified_phone
+from app.services.guardian_otp import GuardianOtpService, consume_verified_phone
 from app.services.system.document_series_service import DocumentSeriesService
 
 logger = logging.getLogger(__name__)
@@ -380,6 +380,10 @@ class AdmissionService:
         ):
             admission.guardian_phone_verified_at = datetime.now(UTC)
             await session.flush()
+            logger.info(
+                "guardian phone verified stamp consumed: %s (%s)",
+                admission.application_no, admission.id,
+            )
 
         # Restored from cbbe94dc: bind uploaded artifacts inside the same
         # transaction. An ArtifactServiceError must abort the enquiry, not
@@ -475,6 +479,43 @@ class AdmissionService:
             raise AdmissionNotFoundError(f"No admission {admission_id!r}")
         AdmissionService._assert_not_deleted(admission)
         previous_guardian_phone = admission.guardian_phone
+        # Verified-identity lock: once the guardian phone is OTP-verified,
+        # the student/guardian identity block is the onboarding source of
+        # truth (and the fee-collection contact) and cannot be edited.
+        # The phone itself may change only after the new number is verified.
+        if admission.guardian_phone_verified_at is not None:
+            locked_current = {
+                "student_name": admission.student_name,
+                "first_name": admission.first_name,
+                "middle_name": admission.middle_name,
+                "last_name": admission.last_name,
+                "surname": admission.surname,
+                "gender": admission.gender,
+                "blood_group": admission.blood_group,
+                "guardian_name": admission.guardian_name,
+                "guardian_relation": admission.guardian_relation,
+                "guardian_occupation": admission.guardian_occupation,
+                "guardian_email": admission.guardian_email,
+            }
+            conditional_fields = {"first_name", "middle_name", "last_name", "surname"}
+            changed = [
+                field
+                for field, current in locked_current.items()
+                if data.get(field) != current and (field not in conditional_fields or field in data)
+            ]
+            if "dob" in data and AdmissionService._coerce_date(data.get("dob")) != admission.dob:
+                changed.append("dob")
+            if changed:
+                raise AdmissionStateError(
+                    "Verified student/guardian details are locked and cannot be changed: "
+                    + ", ".join(changed)
+                )
+            if data.get("guardian_phone") != admission.guardian_phone and not await GuardianOtpService.has_verified_phone(
+                session, phone=data.get("guardian_phone") or ""
+            ):
+                raise AdmissionStateError(
+                    "Verify the new guardian phone number before changing it"
+                )
         if admission.state not in ("draft", "registered"):
             raise AdmissionStateError(
                 f"Cannot edit an admission in state {admission.state!r}"
