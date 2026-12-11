@@ -142,6 +142,10 @@ class GuardianOtpService:
                 )
 
         logger.info("guardian OTP issued for %s", _mask_phone(normalized))
+        if settings.OTP_DEV_ECHO:
+            # Local/dev demo only: surface the code in logs so the flow can be
+            # proven without a real WhatsApp number. Never in production.
+            logger.info("DEV guardian OTP for %s: %s", _mask_phone(normalized), code)
         return {
             "sent": True,
             "masked_phone": _mask_phone(normalized),
