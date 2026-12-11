@@ -46,6 +46,8 @@ from app.modules.admissions.schemas import (
     AdmissionEnrol,
     AttestRequest,
     DocumentVerifyRequest,
+    GuardianOtpSendRequest,
+    GuardianOtpVerifyRequest,
     PublicAdmissionApply,
 )
 from app.services.admission_service import (
@@ -54,6 +56,7 @@ from app.services.admission_service import (
     AdmissionService,
     AdmissionStateError,
 )
+from app.services.guardian_otp import GuardianOtpService, OtpDeliveryError, OtpError
 
 logger = logging.getLogger(__name__)
 
@@ -130,6 +133,43 @@ async def create_admission(
         )
     except AdmissionError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+
+
+@router.post("/guardian-otp/send")
+async def send_guardian_otp(
+    body: GuardianOtpSendRequest,
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.ADMISSION_SUBMIT])),
+):
+    """Send a WhatsApp OTP to a guardian phone (optional verification)."""
+    factory = get_session_factory()
+    async with factory() as session:
+        try:
+            result = await GuardianOtpService.send_guardian_otp(session, phone=body.phone)
+        except OtpDeliveryError as exc:
+            raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc)) from exc
+        except OtpError as exc:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+        await session.commit()
+        return result
+
+
+@router.post("/guardian-otp/verify")
+async def verify_guardian_otp(
+    body: GuardianOtpVerifyRequest,
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.ADMISSION_SUBMIT])),
+):
+    """Verify a guardian-phone OTP code (attempts persist on failure)."""
+    factory = get_session_factory()
+    async with factory() as session:
+        try:
+            result = await GuardianOtpService.verify_guardian_otp(
+                session, phone=body.phone, code=body.code
+            )
+        except OtpError as exc:
+            await session.commit()
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+        await session.commit()
+        return result
 
 
 async def _public_institution(slug: str):

@@ -451,6 +451,15 @@ class AttestRequest(BaseModel):
     tab: str = Field(..., min_length=3, max_length=30, description="medical | siblings | notes | family_photos")
 
 
+class GuardianOtpSendRequest(BaseModel):
+    phone: str = Field(..., min_length=7, max_length=20)
+
+
+class GuardianOtpVerifyRequest(BaseModel):
+    phone: str = Field(..., min_length=7, max_length=20)
+    code: str = Field(..., min_length=4, max_length=10)
+
+
 class AdmissionAct(BaseModel):
     """Move an admission along its workflow."""
 

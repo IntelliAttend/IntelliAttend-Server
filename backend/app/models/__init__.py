@@ -35,6 +35,7 @@ from app.models.document import StudentDocument
 from app.models.document_series import DocumentSeries
 from app.models.domain_event import DomainEventRecord
 from app.models.enrollment import Enrollment, TimetableSlot
+from app.models.phone_otp import PhoneOtpChallenge
 from app.models.exam import (
     ExamCycle,
     ExamMark,
@@ -191,6 +192,7 @@ __all__ = [
     "FeeStructure",
     "FeeStructureLine",
     "Admission",
+    "PhoneOtpChallenge",
     "AdmissionContact",
     "StudentAddress",
     "StudentAdditionalInfo",

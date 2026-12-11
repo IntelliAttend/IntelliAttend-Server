@@ -47,6 +47,7 @@ from app.models.office_use import StudentOfficeFlag, StudentOfficeUse
 from app.models.sibling import StudentSibling
 from app.models.student_note import StudentNote
 from app.models.user import User
+from app.services.guardian_otp import consume_verified_phone
 from app.services.system.document_series_service import DocumentSeriesService
 
 logger = logging.getLogger(__name__)
@@ -220,6 +221,7 @@ class AdmissionService:
             "guardian_name": row.guardian_name,
             "guardian_relation": row.guardian_relation,
             "guardian_phone": row.guardian_phone,
+            "guardian_phone_verified_at": row.guardian_phone_verified_at.isoformat() if row.guardian_phone_verified_at else None,
             "guardian_email": row.guardian_email,
             "previous_school": row.previous_school,
             "previous_class": row.previous_class,
@@ -370,6 +372,13 @@ class AdmissionService:
         session.add(admission)
         await session.flush()
 
+        # Claim a verified guardian-phone OTP (single-use) for this admission.
+        if admission.guardian_phone and await consume_verified_phone(
+            session, phone=admission.guardian_phone
+        ):
+            admission.guardian_phone_verified_at = datetime.now(UTC)
+            await session.flush()
+
         # Restored from cbbe94dc: bind uploaded artifacts inside the same
         # transaction. An ArtifactServiceError must abort the enquiry, not
         # leave a half-created admission behind.
@@ -463,6 +472,7 @@ class AdmissionService:
         if admission is None:
             raise AdmissionNotFoundError(f"No admission {admission_id!r}")
         AdmissionService._assert_not_deleted(admission)
+        previous_guardian_phone = admission.guardian_phone
         if admission.state not in ("draft", "registered"):
             raise AdmissionStateError(
                 f"Cannot edit an admission in state {admission.state!r}"
@@ -538,6 +548,15 @@ class AdmissionService:
         admission.academic_year = data.get("academic_year")
         admission.batch_id = data.get("batch_id")
         admission.admission_type = data.get("admission_type")
+
+        # A changed guardian phone loses its verified stamp until the new
+        # number is verified (and consumed) again.
+        if admission.guardian_phone != previous_guardian_phone:
+            admission.guardian_phone_verified_at = None
+            if admission.guardian_phone and await consume_verified_phone(
+                session, phone=admission.guardian_phone
+            ):
+                admission.guardian_phone_verified_at = datetime.now(UTC)
 
         await AdmissionService._sync_guardians(session, admission.id, data.get("guardians"), admission.institution_id)
         await AdmissionService._sync_addresses(session, admission.id, data.get("addresses"), admission.institution_id)

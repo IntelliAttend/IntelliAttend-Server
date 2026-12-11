@@ -107,6 +107,10 @@ class Admission(Base):
     guardian_name: Mapped[str | None] = mapped_column(String(150), nullable=True)
     guardian_relation: Mapped[str | None] = mapped_column(String(30), nullable=True)
     guardian_phone: Mapped[str | None] = mapped_column(String(20), nullable=True, index=True)
+    guardian_phone_verified_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True,
+        comment="Stamped when a verified guardian-phone OTP is consumed by this admission.",
+    )
     guardian_email: Mapped[str | None] = mapped_column(String(255), nullable=True)
     guardian_occupation: Mapped[str | None] = mapped_column(String(80), nullable=True)
 
