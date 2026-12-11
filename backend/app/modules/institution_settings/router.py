@@ -148,6 +148,23 @@ async def update_institution_identity(
         }
 
 
+@router.get("/setup-flow")
+async def get_setup_flow(
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.CONFIG_VIEW])),
+):
+    """Branching setup steps for this institution type, computed from real data."""
+    if not ctx.institution_id:
+        raise HTTPException(status_code=403, detail={"error_code": "TENANT_MISMATCH"})
+    from app.services.setup_flow_service import get_setup_flow as build_flow
+
+    factory = get_session_factory()
+    async with factory() as session:
+        try:
+            return await build_flow(session, ctx.institution_id)
+        except ValueError as exc:
+            raise HTTPException(status_code=404, detail={"error_code": "NOT_FOUND", "message": str(exc)}) from exc
+
+
 @router.get("/onboarding-summary")
 async def get_onboarding_summary(
     ctx: AuthContext = Depends(authorize(permissions=[Permission.CONFIG_VIEW])),
