@@ -34,6 +34,7 @@ from app.core.workflow import WorkflowEngine
 from app.models.additional_info import StudentAdditionalInfo
 from app.models.admission import Admission
 from app.models.admission_info import AdmissionContact, StudentAddress, StudentGuardian
+from app.models.campus import Campus
 from app.models.department import Section
 from app.models.document import StudentDocument
 from app.models.family_photo import StudentFamilyPhoto
@@ -137,6 +138,38 @@ class AdmissionService:
         return "institution"
 
     @staticmethod
+    async def _allocate_application_no(
+        session: AsyncSession, *, scope: str, fiscal_key: str, prefix: str
+    ) -> str:
+        """Take the next application number that is free in this institution.
+
+        Numbering may be scoped per campus while the unique index is
+        (institution_id, application_no), so a campus-scoped counter can
+        re-issue a number already used under another scope. Skip ahead
+        until a free number is found. Soft-deleted rows still occupy their
+        number (the index does not filter them), so neither does this check.
+        """
+        for _ in range(50):
+            candidate = await DocumentSeriesService.next_number(
+                series_key=APPLICATION_SERIES,
+                scope_chain=scope,
+                fiscal_key=fiscal_key,
+                prefix=prefix,
+                session=session,
+            )
+            existing = (
+                await session.execute(
+                    scope_select(
+                        select(Admission.id).where(Admission.application_no == candidate),
+                        Admission,
+                    )
+                )
+            ).scalars().first()
+            if existing is None:
+                return candidate
+        raise AdmissionError("Could not allocate a unique application number. Please retry.")
+
+    @staticmethod
     def _serialize(row: Admission) -> dict[str, Any]:
         return {
             "id": row.id,
@@ -219,6 +252,21 @@ class AdmissionService:
             raise AdmissionError("student_name is required")
 
         campus_id = data.get("campus_id")
+        if campus_id:
+            # The wizard's Campus ID is free text; an unknown value would
+            # otherwise reach the composite campus FK as a raw 500 (and
+            # seed a junk per-campus numbering scope). Reject it readably.
+            campus = (
+                await session.execute(
+                    scope_select(select(Campus).where(Campus.id == campus_id), Campus)
+                )
+            ).scalar_one_or_none()
+            if campus is None:
+                raise AdmissionError(
+                    f"Unknown campus {campus_id!r} for this institution. "
+                    "Leave Campus ID blank or use a campus of this school."
+                )
+
         fiscal = await AdmissionService._fiscal_key(session)
         scope = await AdmissionService._series_scope(session, campus_id)
         prefix = str(
@@ -227,12 +275,8 @@ class AdmissionService:
 
         # The number is taken inside the same transaction as the row, so a
         # rollback returns it to the series and the sequence stays gapless.
-        application_no = await DocumentSeriesService.next_number(
-            series_key=APPLICATION_SERIES,
-            scope_chain=scope,
-            fiscal_key=fiscal,
-            prefix=prefix,
-            session=session,
+        application_no = await AdmissionService._allocate_application_no(
+            session, scope=scope, fiscal_key=fiscal, prefix=prefix,
         )
 
         admission = Admission(
