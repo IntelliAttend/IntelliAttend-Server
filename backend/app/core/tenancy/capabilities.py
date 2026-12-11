@@ -37,6 +37,7 @@ class Capability(StrEnum):
     ATTENDANCE_VIEW = "attendance.view"
     TIMETABLE_VIEW = "timetable.view"
     TIMETABLE_PUBLISH = "timetable.publish"
+    TIMETABLE_SUBSTITUTE = "timetable.substitute"
     SESSION_CREATE = "session.create"
     REPORT_VIEW = "report.view"
     REPORT_EXPORT = "report.export"
@@ -75,6 +76,7 @@ CAPABILITY_PERMISSION: dict[Capability, Permission] = {
     Capability.ATTENDANCE_VIEW: Permission.ATTENDANCE_VIEW,
     Capability.TIMETABLE_VIEW: Permission.TIMETABLE_VIEW,
     Capability.TIMETABLE_PUBLISH: Permission.TIMETABLE_PUBLISH,
+    Capability.TIMETABLE_SUBSTITUTE: Permission.TIMETABLE_SUBSTITUTE,
     Capability.SESSION_CREATE: Permission.SESSION_CREATE,
     Capability.REPORT_VIEW: Permission.REPORT_VIEW,
     Capability.REPORT_EXPORT: Permission.REPORT_EXPORT,
@@ -156,7 +158,13 @@ TEMPLATES: dict[str, dict[str, frozenset[Capability]]] = {
         "principal": ALL_CAPABILITIES,
         "dean": ALL_CAPABILITIES,
         "admin": ALL_CAPABILITIES,
-        "hod": frozenset({Capability.TIMETABLE_PUBLISH, Capability.REPORT_VIEW}),
+        "hod": frozenset(
+            {
+                Capability.TIMETABLE_PUBLISH,
+                Capability.TIMETABLE_SUBSTITUTE,
+                Capability.REPORT_VIEW,
+            }
+        ),
         "faculty": frozenset(
             {Capability.ATTENDANCE_MARK, Capability.ATTENDANCE_VIEW}
         ) | FACULTY_RESOURCE_CAPABILITIES,
@@ -173,6 +181,7 @@ TEMPLATES: dict[str, dict[str, frozenset[Capability]]] = {
                 Capability.USER_MANAGE,
                 Capability.SETTINGS_EDIT,
                 Capability.REPORT_VIEW,
+                Capability.TIMETABLE_SUBSTITUTE,
             }
         ) | ADMIN_RESOURCE_CAPABILITIES,
         "hod": frozenset(
@@ -213,6 +222,7 @@ TEMPLATES["committee"] = {
             Capability.USER_MANAGE,
             Capability.SETTINGS_EDIT,
             Capability.REPORT_VIEW,
+            Capability.TIMETABLE_SUBSTITUTE,
         }
     ) | ADMIN_RESOURCE_CAPABILITIES,
     "registrar": frozenset({Capability.ADMISSIONS_VERIFY, Capability.OFFICE_WORKFLOW}),

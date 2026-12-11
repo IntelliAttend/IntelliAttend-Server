@@ -78,6 +78,7 @@
     "/resources/admin/hard-delete": "resource.hard_delete",
     "/resources/admin/manage": "resource.manage_any",
     "/resources/visibility": "resource.toggle_board_any",
-    "/smartboard/resources": "resource.board_view"
+    "/smartboard/resources": "resource.board_view",
+    "/timetable/substitute": "timetable.substitute"
   }
 }

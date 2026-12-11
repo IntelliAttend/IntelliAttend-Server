@@ -14,7 +14,13 @@ from app.models.board_profile import BoardProfile
 from app.models.department import Course, Room, Section
 from app.models.enrollment import Enrollment, TimetableSlot
 from app.models.institution import Institution
+from app.models.period_grid import Period
 from app.models.student_profile import StudentProfile
+from app.models.timetable_version import (
+    TimetableEntry,
+    TimetableEntryOverride,
+    TimetableVersion,
+)
 from app.models.user import User
 from app.services.academic.slot_definition_service import SlotDefinitionService
 from app.services.common.hydration_base import (
@@ -276,6 +282,173 @@ class BoardHydrationService:
             return profile
 
     @staticmethod
+    async def _get_versioned_schedule(
+        room_id: str,
+    ) -> dict[str, list[dict[str, Any]]]:
+        """Weekly schedule from published timetable versions, or empty.
+
+        Overrides for today are folded into today's rows so a substitute
+        appears on the board without waiting for a new version.
+        """
+        today = time_mod.now().date()
+        async with session_maker()() as session:
+            rows = (
+                await session.execute(
+                    scope_select(
+                        select(
+                            TimetableEntry,
+                            TimetableVersion.section_id,
+                            Section.name.label("section_name"),
+                            Course.name.label("course_name"),
+                            User.name.label("faculty_name"),
+                            Room.room_number,
+                            Period.start_time,
+                            Period.end_time,
+                            Period.label.label("period_name"),
+                            Period.kind.label("period_kind"),
+                        ),
+                        TimetableVersion,
+                    )
+                    .join(TimetableEntry, TimetableEntry.version_id == TimetableVersion.id)
+                    .join(Section, TimetableVersion.section_id == Section.id)
+                    .outerjoin(Course, TimetableEntry.course_code == Course.code)
+                    .outerjoin(User, TimetableEntry.faculty_id == User.id)
+                    .outerjoin(Room, TimetableEntry.room_id == Room.id)
+                    .outerjoin(Period, TimetableEntry.period_id == Period.id)
+                    .where(
+                        TimetableVersion.status == "published",
+                        TimetableEntry.room_id == room_id,
+                    )
+                    .order_by(TimetableEntry.day_of_week, Period.start_time)
+                )
+            ).all()
+            if not rows:
+                return {}
+
+            entry_ids = [row[0].id for row in rows]
+            overrides = (
+                await session.execute(
+                    select(TimetableEntryOverride).where(
+                        TimetableEntryOverride.entry_id.in_(entry_ids),
+                        TimetableEntryOverride.date == today,
+                        TimetableEntryOverride.status == "active",
+                    )
+                )
+            ).scalars().all()
+            override_map = {row.entry_id: row for row in overrides}
+            substitute_ids = {row.faculty_id for row in overrides if row.faculty_id}
+            names: dict[str, str] = {}
+            if substitute_ids:
+                user_rows = await session.execute(
+                    scope_select(select(User.id, User.name), User).where(
+                        User.id.in_(substitute_ids)
+                    )
+                )
+                names = {row[0]: row[1] for row in user_rows.all()}
+
+        schedule: dict[str, list[dict[str, Any]]] = {}
+        for (
+            entry,
+            section_id,
+            section_name,
+            course_name,
+            faculty_name,
+            room_number,
+            start_time,
+            end_time,
+            period_name,
+            period_kind,
+        ) in rows:
+            day_name = DAY_NAMES.get(entry.day_of_week, "unknown")
+            override = override_map.get(entry.id) if entry.day_of_week == today.isoweekday() else None
+            effective_faculty = (override.faculty_id if override and override.faculty_id else entry.faculty_id)
+            effective_name = (
+                names.get(effective_faculty, effective_faculty)
+                if override and override.faculty_id
+                else faculty_name
+            )
+            schedule.setdefault(day_name, []).append(
+                {
+                    "slot_id": f"tt-{entry.id}",
+                    "course_code": entry.course_code,
+                    "course_name": course_name,
+                    "subject_code": entry.course_code,
+                    "subject_name": course_name or entry.course_code,
+                    "section_id": section_id,
+                    "section_name": section_name,
+                    "faculty_id": effective_faculty,
+                    "faculty_name": effective_name or "",
+                    "faculty_emails": [effective_name] if effective_name else [],
+                    "room_number": (override.room_id if override and override.room_id else room_number) or entry.room_id or "",
+                    "room_id": (override.room_id if override and override.room_id else entry.room_id),
+                    "day_of_week": day_name,
+                    "start_time": _time_to_str(start_time) if start_time else "",
+                    "end_time": _time_to_str(end_time) if end_time else "",
+                    "slot_type": entry.slot_type,
+                    "class_type": entry.slot_type or "Lecture",
+                    "is_break": period_kind == "break",
+                    "period_number": entry.period_number,
+                    "period_name": period_name,
+                    "slot_definition_id": None,
+                }
+            )
+        return schedule
+
+    @staticmethod
+    def _insert_break_slots(
+        schedule: dict[str, list[dict[str, Any]]],
+        break_slots: list[dict[str, Any]],
+    ) -> dict[str, list[dict[str, Any]]]:
+        if not break_slots:
+            return schedule
+        for day_name in list(schedule.keys()):
+            day_slots = schedule[day_name]
+            if len(day_slots) < 2:
+                continue
+            enriched_slots = []
+            for i, slot in enumerate(day_slots):
+                enriched_slots.append(slot)
+                if i >= len(day_slots) - 1:
+                    continue
+                current_end_mins = _time_to_minutes(slot.get("end_time", ""))
+                next_start_mins = _time_to_minutes(day_slots[i + 1].get("start_time", ""))
+                for brk in break_slots:
+                    brk_start = brk.get("start", "")
+                    brk_end = brk.get("end", "")
+                    if (
+                        _time_to_minutes(brk_start) == current_end_mins
+                        and _time_to_minutes(brk_end) == next_start_mins
+                    ):
+                        enriched_slots.append(
+                            {
+                                "slot_id": f"break-{brk.get('id')}",
+                                "course_code": None,
+                                "course_name": None,
+                                "subject_code": None,
+                                "subject_name": None,
+                                "section_id": None,
+                                "section_name": None,
+                                "faculty_id": None,
+                                "faculty_name": None,
+                                "faculty_emails": [],
+                                "room_number": None,
+                                "room_id": None,
+                                "day_of_week": day_name,
+                                "start_time": brk_start,
+                                "end_time": brk_end,
+                                "slot_type": "break",
+                                "class_type": "Break",
+                                "is_break": True,
+                                "period_number": brk.get("period_number"),
+                                "period_name": brk.get("period_name"),
+                                "slot_definition_id": brk.get("id"),
+                            }
+                        )
+                        break
+            schedule[day_name] = enriched_slots
+        return schedule
+
+    @staticmethod
     async def _get_schedule(
         room_id: str,
         slot_definitions: dict[str, Any] | None = None,
@@ -284,6 +457,10 @@ class BoardHydrationService:
         break_slots = []
         if slot_definitions:
             break_slots = [s for s in slot_definitions.get("slots", []) if s.get("is_break")]
+
+        versioned = await BoardHydrationService._get_versioned_schedule(room_id)
+        if versioned:
+            return BoardHydrationService._insert_break_slots(versioned, break_slots)
 
         async with session_maker()() as session:
             stmt = (
@@ -351,64 +528,7 @@ class BoardHydrationService:
                     schedule[day_name] = []
                 schedule[day_name].append(slot_data)
 
-            # Insert break slots between class slots
-            if break_slots:
-                for day_name in list(schedule.keys()):
-                    day_slots = schedule[day_name]
-                    if len(day_slots) < 2:
-                        continue
-
-                    enriched_slots = []
-                    for i, slot in enumerate(day_slots):
-                        enriched_slots.append(slot)
-
-                        # Check if there's a gap to the next slot
-                        if i < len(day_slots) - 1:
-                            current_end = slot.get("end_time", "")
-                            next_start = day_slots[i + 1].get("start_time", "")
-                            current_end_mins = _time_to_minutes(current_end)
-                            next_start_mins = _time_to_minutes(next_start)
-
-                            # Find matching break slot using minute comparison
-                            for brk in break_slots:
-                                brk_start = brk.get("start", "")
-                                brk_end = brk.get("end", "")
-                                brk_start_mins = _time_to_minutes(brk_start)
-                                brk_end_mins = _time_to_minutes(brk_end)
-                                if (
-                                    brk_start_mins == current_end_mins
-                                    and brk_end_mins == next_start_mins
-                                ):
-                                    # Insert break slot
-                                    break_data = {
-                                        "slot_id": f"break-{brk.get('id')}",
-                                        "course_code": None,
-                                        "course_name": None,
-                                        "subject_code": None,
-                                        "subject_name": None,
-                                        "section_id": None,
-                                        "section_name": None,
-                                        "faculty_id": None,
-                                        "faculty_name": None,
-                                        "faculty_emails": [],
-                                        "room_number": None,
-                                        "room_id": None,
-                                        "day_of_week": day_name,
-                                        "start_time": brk_start,
-                                        "end_time": brk_end,
-                                        "slot_type": "break",
-                                        "class_type": "Break",
-                                        "is_break": True,
-                                        "period_number": brk.get("period_number"),
-                                        "period_name": brk.get("period_name"),
-                                        "slot_definition_id": brk.get("id"),
-                                    }
-                                    enriched_slots.append(break_data)
-                                    break
-
-                    schedule[day_name] = enriched_slots
-
-            return schedule
+            return BoardHydrationService._insert_break_slots(schedule, break_slots)
 
     @staticmethod
     def _build_schedule_flat_list(

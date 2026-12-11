@@ -150,6 +150,11 @@ class BoardContextService:
             },
             "active_exam": exam_sessions[0] if exam_sessions else None,
             "timetable": timetable_context,
+            "timetable_reason": (
+                "no_section"
+                if timetable_context is None
+                else timetable_context.get("reason", "ok")
+            ),
             "term_id": term.id if term else None,
             "schedule_version": day_profile.primary.version_no if day_profile.primary else 1,
             "server": server_time_payload(clock),

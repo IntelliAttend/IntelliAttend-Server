@@ -53,6 +53,9 @@ class TimetableResolver:
             version = res.scalar_one_or_none()
 
         entries = []
+        reason = "ok"
+        dropped_by_window = 0
+        dropped_by_kind = 0
         # resolve grid id
         grid_id = version.grid_id if version else pattern.grid_id
         periods_by_id = {}
@@ -83,6 +86,7 @@ class TimetableResolver:
             )
             for e in e_res.scalars().all():
                 if e.entry_kind not in allowed_kinds:
+                    dropped_by_kind += 1
                     continue
                 period = None
                 if e.period_id is not None:
@@ -90,6 +94,7 @@ class TimetableResolver:
                 elif e.period_number is not None:
                     period = periods_by_number.get(e.period_number)
                 if not within_window(period):
+                    dropped_by_window += 1
                     continue
                 entries.append(
                     {
@@ -137,7 +142,7 @@ class TimetableResolver:
                     }
                 )
 
-        # Apply date-specific overrides
+        # Apply date-specific overrides (substitutions, room changes).
         entry_ids = [e["entry_id"] for e in entries if isinstance(e.get("entry_id"), int)]
         override_map = {}
         if entry_ids:
@@ -145,6 +150,7 @@ class TimetableResolver:
                 select(TimetableEntryOverride).where(
                     TimetableEntryOverride.entry_id.in_(entry_ids),
                     TimetableEntryOverride.date == on_date,
+                    TimetableEntryOverride.status == "active",
                 )
             )
             for o in o_res.scalars().all():
@@ -157,6 +163,20 @@ class TimetableResolver:
                 if o.room_id:
                     e["room_id"] = o.room_id
                 e["override_reason"] = o.reason
+
+        if effective.kind == "exam":
+            reason = "exam_day"
+        elif not entries:
+            if not version:
+                reason = "no_term" if not term_id else "no_version"
+            elif dropped_by_window:
+                reason = "filtered_window"
+            elif dropped_by_kind:
+                reason = "filtered_kind"
+            else:
+                reason = "no_entries"
+        elif not version:
+            reason = "legacy"
 
         # ETag
         import hashlib
@@ -177,6 +197,7 @@ class TimetableResolver:
             "version_id": version.id if version else None,
             "version_no": version.version_no if version else None,
             "entries": entries,
+            "reason": reason,
             "teaching_window_start": effective.teaching_window_start,
             "teaching_window_end": effective.teaching_window_end,
             "etag": etag,

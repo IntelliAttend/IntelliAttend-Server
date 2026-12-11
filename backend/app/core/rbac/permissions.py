@@ -47,6 +47,7 @@ class Permission(str, Enum):
     CURRICULUM_UPDATE = "curriculum:update"
     TIMETABLE_VIEW = "timetable:view"
     TIMETABLE_PUBLISH = "timetable:publish"
+    TIMETABLE_SUBSTITUTE = "timetable:substitute"
 
     # ── Attendance (Phase 5) ───────────────────────────────────────
     SESSION_CREATE = "session:create"
@@ -212,6 +213,7 @@ PERMISSION_MODULE: dict[Permission, str] = {
     Permission.ATTENDANCE_VIEW: "attendance_core",
     Permission.TIMETABLE_VIEW: "attendance_core",
     Permission.TIMETABLE_PUBLISH: "attendance_core",
+    Permission.TIMETABLE_SUBSTITUTE: "attendance_core",
     # ── curriculum ──
     Permission.CURRICULUM_VIEW: "syllabus",
     Permission.CURRICULUM_UPDATE: "syllabus",

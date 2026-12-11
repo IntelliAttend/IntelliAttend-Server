@@ -150,6 +150,11 @@ class TimetableEntryOverride(Base):
         String(50), ForeignKey("rooms.id", ondelete="SET NULL"), nullable=True
     )
     reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    original_faculty_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    leave_request_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    status: Mapped[str] = mapped_column(
+        String(20), nullable=False, default="active", server_default="active"
+    )
     created_by: Mapped[str | None] = mapped_column(
         String(128), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
     )
@@ -159,4 +164,5 @@ class TimetableEntryOverride(Base):
 
     __table_args__ = (
         Index("ix_timetable_entry_overrides_entry_date", "entry_id", "date"),
+        Index("ix_timetable_entry_overrides_leave", "leave_request_id"),
     )
