@@ -29,6 +29,7 @@ from app.core.tenancy.ids import tenant_scoped_id
 from app.core.tenancy.repository import guard_fetch_or_none, scope_select, stamp_instance
 from app.core.time import utc_now
 from app.models.academic_term import AcademicTerm
+from app.models.admission_batch import AdmissionBatch
 from app.models.department import Department, Program, Section
 from app.services.academic.batch_service import BatchService
 from app.services.academics_service import (
@@ -122,6 +123,46 @@ async def activate_term(
         return {"id": term.id, "status": term.status, "academic_year": term.academic_year}
 
 
+@router.delete("/terms/{term_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_term(
+    term_id: str,
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.ACADEMIC_MANAGE])),
+):
+    """Delete an unused term. The active term and terms still referenced by
+    sections cannot be deleted (readable 409, mirroring program delete)."""
+    factory = get_session_factory()
+    async with factory() as session:
+        term = guard_fetch_or_none(
+            (
+                await session.execute(
+                    scope_select(select(AcademicTerm).where(AcademicTerm.id == term_id), AcademicTerm)
+                )
+            ).scalar_one_or_none()
+        )
+        if term is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Academic term not found")
+        if term.status == "active":
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Cannot delete the active term. Activate another term first.",
+            )
+        linked = (
+            await session.execute(
+                scope_select(
+                    select(func.count()).select_from(Section).where(Section.term_id == term_id),
+                    Section,
+                )
+            )
+        ).scalar() or 0
+        if linked:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Term is in use by sections and cannot be deleted.",
+            )
+        await session.delete(term)
+        await session.commit()
+
+
 @router.post("/terms/{term_id}/confirm")
 async def confirm_term(
     term_id: str,
@@ -161,6 +202,53 @@ async def list_batches(
     factory = get_session_factory()
     async with factory() as session:
         return {"items": await BatchService.list_batches(session, admission_year=admission_year)}
+
+
+@router.delete("/batches/{batch_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_batch(
+    batch_id: int,
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.ACADEMIC_MANAGE])),
+):
+    """Delete an unused intake batch (409 while sections/admissions use it)."""
+    from app.models.admission import Admission
+
+    factory = get_session_factory()
+    async with factory() as session:
+        row = guard_fetch_or_none(
+            (
+                await session.execute(
+                    scope_select(
+                        select(AdmissionBatch).where(AdmissionBatch.id == batch_id),
+                        AdmissionBatch,
+                    )
+                )
+            ).scalar_one_or_none()
+        )
+        if row is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Batch not found")
+        linked_sections = (
+            await session.execute(
+                scope_select(
+                    select(func.count()).select_from(Section).where(Section.batch_id == batch_id),
+                    Section,
+                )
+            )
+        ).scalar() or 0
+        linked_admissions = (
+            await session.execute(
+                scope_select(
+                    select(func.count()).select_from(Admission).where(Admission.batch_id == batch_id),
+                    Admission,
+                )
+            )
+        ).scalar() or 0
+        if linked_sections or linked_admissions:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Batch is in use by sections or admissions and cannot be deleted.",
+            )
+        await session.delete(row)
+        await session.commit()
 
 
 class GradeBandSpec(BaseModel):
