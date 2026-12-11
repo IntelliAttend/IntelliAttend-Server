@@ -232,7 +232,7 @@ async def public_apply(slug: str, request: Request, body: PublicAdmissionApply):
 @router.get("")
 async def list_admissions(
     state: str | None = Query(None, max_length=40),
-    campus_id: str | None = Query(None, max_length=20),
+    campus_id: str | None = Query(None, max_length=50),
     section_id: str | None = Query(None, max_length=50),
     search: str | None = Query(None, max_length=150),
     limit: int = Query(100, ge=1, le=500),

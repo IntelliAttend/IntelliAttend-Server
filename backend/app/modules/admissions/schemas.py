@@ -406,7 +406,9 @@ class AdmissionCreate(BaseModel):
 
     # placement
     programme_id: str | None = Field(None, max_length=20)
-    campus_id: str | None = Field(None, max_length=20)
+    # Campuses use composite ids ("<institution>:<code>", up to the
+    # String(50) column) — the old 20-char cap rejected real campus ids.
+    campus_id: str | None = Field(None, max_length=50)
     section_id: str | None = Field(None, max_length=50)
     batch_year: int | None = None
     academic_year: str | None = Field(None, max_length=7, description="YYYY-YY")
