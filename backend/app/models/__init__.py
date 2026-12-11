@@ -90,7 +90,13 @@ from app.models.medical_record import (
     StudentMedicalNote,
     StudentMedicalObservation,
 )
-from app.models.messaging import DndEntry, NotificationChannel, SmsMessage
+from app.models.messaging import (
+    DndEntry,
+    EmailMessage,
+    NotificationChannel,
+    SmsMessage,
+    WhatsappMessage,
+)
 from app.models.module_seat import ModuleSeat
 from app.models.notification import StoredNotification
 from app.models.notification_audience import NotificationAudience, NotificationAudienceMember
@@ -178,6 +184,8 @@ __all__ = [
     "ReportTemplate",
     "NotificationChannel",
     "SmsMessage",
+    "WhatsappMessage",
+    "EmailMessage",
     "StudentPromotion",
     "StudentTransfer",
     "GradeScale",

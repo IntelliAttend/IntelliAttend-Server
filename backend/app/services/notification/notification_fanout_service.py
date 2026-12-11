@@ -254,8 +254,22 @@ class NotificationFanoutService:
             data=request.target_spec.get("data"),
         )
 
-        # Send FCM push notifications (for screen-off / backgrounded devices)
-        await NotificationFanoutService._send_fcm_pushes(
+        # Send FCM push notifications (for screen-off / backgrounded devices).
+        # The platform Communication allowance can switch the app channel
+        # off per institution; stored + WebSocket delivery above still stand.
+        _app_enabled = True
+        try:
+            from app.services.messaging_service import MessagingService
+
+            async with factory() as _session:
+                _eff = await MessagingService.effective_communication_settings(
+                    _session, institution_id
+                )
+            _app_enabled = _eff["channels"].get("app", True)
+        except Exception as _exc:  # allowance check must never block alerts
+            logger.debug("Communication app-channel check skipped: %s", _exc)
+        if _app_enabled:
+            await NotificationFanoutService._send_fcm_pushes(
             user_ids=user_ids,
             notification_id=notif_id,
             title=request.title,

@@ -22,7 +22,11 @@ from app.core.tenancy.scoped import (
     scoped_user_ids,
     scoped_user_phones,
 )
-from app.services.messaging_service import MessagingError, MessagingService
+from app.services.messaging_service import (
+    CommunicationBlockedError,
+    MessagingError,
+    MessagingService,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -42,6 +46,35 @@ class DndAdd(BaseModel):
     phone: str = Field(..., min_length=3, max_length=20)
     reason: str | None = Field(None, max_length=120)
     source: str | None = Field(None, max_length=60)
+
+
+def _blocked_http(exc: CommunicationBlockedError) -> HTTPException:
+    """Map a platform-allowance block to the standard 403 error shape."""
+    code = "CHANNEL_DISABLED" if exc.reason == "channel_disabled" else "QUOTA_EXCEEDED"
+    message = (
+        f"The {exc.channel} channel is turned off for this institution by the platform."
+        if exc.reason == "channel_disabled"
+        else f"This month's {exc.channel} quota is used up ({exc.used}/{exc.limit})."
+    )
+    return HTTPException(
+        status_code=status.HTTP_403_FORBIDDEN,
+        detail={
+            "error_code": code,
+            "channel": exc.channel,
+            "limit": exc.limit,
+            "used": exc.used,
+            "message": message,
+        },
+    )
+
+
+class EmailSend(BaseModel):
+    recipient: str = Field(..., min_length=3, max_length=320)
+    subject: str = Field(..., min_length=1, max_length=300)
+    body: str = Field(..., min_length=1)
+    event: str | None = Field(None, max_length=60)
+    campaign_id: str | None = Field(None, max_length=60)
+    recipient_user_id: str | None = Field(None, max_length=128)
 
 
 class SmsSend(BaseModel):
@@ -129,8 +162,60 @@ async def send_sms(
             campaign_id=body.campaign_id,
             recipient_user_id=body.recipient_user_id or ctx.user_id,
         )
+    except CommunicationBlockedError as exc:
+        raise _blocked_http(exc) from exc
     except MessagingError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/email")
+async def send_email(
+    body: EmailSend,
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.NOTIFICATION_SEND])),
+):
+    try:
+        return await MessagingService.send_email(
+            recipient=body.recipient,
+            subject=body.subject,
+            body=body.body,
+            event=body.event,
+            campaign_id=body.campaign_id,
+            recipient_user_id=body.recipient_user_id or ctx.user_id,
+        )
+    except CommunicationBlockedError as exc:
+        raise _blocked_http(exc) from exc
+    except MessagingError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.get("/status")
+async def communication_status(
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.NOTIFICATION_VIEW])),
+):
+    """Effective Communication allowance + gateway readiness for this tenant."""
+    from app.core.config import settings
+    from app.core.tenancy.context import get_required_tenant
+
+    tctx = get_required_tenant()
+    tenant_id = tctx.tenant_id if tctx is not None else None
+    if not tenant_id:
+        raise HTTPException(status_code=400, detail="Tenant context missing.")
+    factory = get_session_factory()
+    async with factory() as session:
+        status_payload = await MessagingService.communication_status(session, tenant_id)
+    return {
+        **status_payload,
+        "gateways": {
+            "whatsapp": "openwa" if settings.OPENWA_ENABLED else "disabled",
+            "sms": "logged",
+            "email": (
+                "smtp"
+                if settings.SMTP_USER and settings.SMTP_PASSWORD
+                else "not_configured"
+            ),
+            "app": "fcm",
+        },
+    }
 
 
 @router.get("/campaigns/{campaign_id}")

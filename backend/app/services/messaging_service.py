@@ -21,12 +21,19 @@ import logging
 from datetime import UTC, datetime
 from typing import Any, Protocol
 
-from sqlalchemy import or_, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_session_factory
 from app.core.tenancy.repository import scope_select, stamp_instance
-from app.models.messaging import DndEntry, NotificationChannel, SmsMessage
+from app.core.time import utc_now
+from app.models.messaging import (
+    DndEntry,
+    EmailMessage,
+    NotificationChannel,
+    SmsMessage,
+    WhatsappMessage,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -35,6 +42,83 @@ MAX_SMS_LENGTH = 160
 
 class MessagingError(Exception):
     """Base class for messaging failures."""
+
+
+# ── Communication settings (super-admin set, institution enforced) ────
+#
+# Two levels decide what an institution may send:
+#   * the platform (super admin) flips channels and monthly quotas per
+#     institution — stored in institution_modules.config["communication"]
+#     on the notifications row, falling back to the plan's quota defaults;
+#   * the institution admin then works inside that allowance. Every send
+#     path checks it here, in service code, never only in the UI.
+# No config row means today's behaviour: every channel on, unlimited.
+
+COMMUNICATION_CHANNELS = ("whatsapp", "sms", "email", "app")
+
+QUOTA_RESOURCE_BY_CHANNEL = {
+    "whatsapp": "whatsapp_messages",
+    "sms": "sms_messages",
+    "email": "email_messages",
+}
+
+_COUNTED_STATUSES = ("queued", "sent", "delivered")
+
+_COMMUNICATION_CONFIG_MODULE = "notifications"
+_COMMUNICATION_CONFIG_KEY = "communication"
+
+
+class CommunicationBlockedError(MessagingError):
+    """The platform's Communication settings stop this send.
+
+    ``reason`` is ``channel_disabled`` or ``quota_exceeded``; routers map
+    them to 403s with the same ``error_code`` shape as ``QUOTA_EXCEEDED``
+    in ``app.core.tenancy.quotas``.
+    """
+
+    def __init__(
+        self,
+        reason: str,
+        *,
+        channel: str,
+        limit: int | None = None,
+        used: int | None = None,
+    ):
+        super().__init__(reason)
+        self.reason = reason
+        self.channel = channel
+        self.limit = limit
+        self.used = used
+
+
+def merge_communication_config(inst_config: dict | None, plan_quotas: dict) -> dict[str, Any]:
+    """Effective settings: institution override → plan default → unlimited/on.
+
+    Pure, so precedence is unit-testable without a database.
+    """
+    raw = (inst_config or {}).get(_COMMUNICATION_CONFIG_KEY) or {}
+    raw_channels = raw.get("channels") or {}
+    raw_quotas = raw.get("quotas") or {}
+
+    channels = {
+        name: bool(raw_channels[name]) if name in raw_channels else True
+        for name in COMMUNICATION_CHANNELS
+    }
+    quotas: dict[str, int | None] = {}
+    for resource in QUOTA_RESOURCE_BY_CHANNEL.values():
+        override = raw_quotas.get(resource)
+        if isinstance(override, bool):  # bool is an int subclass; never a quota
+            override = None
+        if isinstance(override, int) and override >= 0:
+            quotas[resource] = override
+        else:
+            plan_value = (plan_quotas or {}).get(resource)
+            quotas[resource] = (
+                plan_value
+                if isinstance(plan_value, int) and not isinstance(plan_value, bool)
+                else None
+            )
+    return {"channels": channels, "quotas": quotas}
 
 
 class SmsGateway(Protocol):
@@ -57,6 +141,37 @@ class LoggedSmsGateway:
     async def send(self, phone: str, body: str) -> dict[str, Any]:
         logger.info("[sms-logged] to=%s body=%s", phone, body)
         return {"status": "sent", "provider": self.name, "provider_message_id": None}
+
+
+class EmailGateway(Protocol):
+    """What an email gateway must do, mirroring ``SmsGateway``."""
+
+    async def send(self, recipient: str, subject: str, body: str) -> dict[str, Any]:
+        """Send one email. Returns at least {'status': 'sent'|'failed'}."""
+        ...
+
+
+class SmtpEmailGateway:
+    """The built-in email gateway: SMTP via ``email_utils.send_email``."""
+
+    name = "smtp"
+
+    async def send(self, recipient: str, subject: str, body: str) -> dict[str, Any]:
+        import html as _html
+
+        from app.utils.email_utils import send_email
+
+        html_body = (
+            body
+            if "<html" in body.lower()
+            else f"<html><body><p>{_html.escape(body).replace(chr(10), '<br>')}</p></body></html>"
+        )
+        sent = await send_email(recipient, subject, html_body)
+        return {
+            "status": "sent" if sent else "failed",
+            "provider": self.name,
+            "provider_message_id": None,
+        }
 
 
 class MessagingService:
@@ -203,6 +318,181 @@ class MessagingService:
             channels.append(row.channel)
         return channels
 
+    # ── Communication settings (platform allowance) ───────────────────
+
+    @staticmethod
+    def current_tenant_id() -> str | None:
+        from app.core.tenancy.context import get_required_tenant
+
+        tctx = get_required_tenant()
+        return tctx.tenant_id if tctx is not None else None
+
+    @staticmethod
+    async def effective_communication_settings(
+        session: AsyncSession, institution_id: str
+    ) -> dict[str, Any]:
+        """Channels + monthly quotas in force for one institution."""
+        from app.core.tenancy.plan_catalog import effective_plan
+        from app.core.tenancy.quotas import _plan_for
+        from app.models.institution_module import InstitutionModule
+
+        row = (
+            await session.execute(
+                select(InstitutionModule.config).where(
+                    InstitutionModule.institution_id == institution_id,
+                    InstitutionModule.module_code == _COMMUNICATION_CONFIG_MODULE,
+                )
+            )
+        ).scalar_one_or_none()
+        plan = await effective_plan(session, await _plan_for(session, institution_id))
+        return merge_communication_config(row, plan.get("quotas") or {})
+
+    @staticmethod
+    async def monthly_usage(session: AsyncSession, institution_id: str) -> dict[str, int]:
+        """Counted sends this calendar month (UTC), per channel."""
+        month_start = utc_now().replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+        models = {
+            "sms": SmsMessage,
+            "whatsapp": WhatsappMessage,
+            "email": EmailMessage,
+        }
+        usage: dict[str, int] = {}
+        for channel, model in models.items():
+            count = (
+                await session.execute(
+                    select(func.count())
+                    .select_from(model)
+                    .where(
+                        model.institution_id == institution_id,
+                        model.queued_at >= month_start,
+                        model.status.in_(_COUNTED_STATUSES),
+                    )
+                )
+            ).scalar_one()
+            usage[channel] = int(count)
+        usage["app"] = 0  # in-app delivery is not metered
+        return usage
+
+    @staticmethod
+    async def communication_status(
+        session: AsyncSession, institution_id: str
+    ) -> dict[str, Any]:
+        """Effective settings + this month's usage, for status screens."""
+        settings = await MessagingService.effective_communication_settings(
+            session, institution_id
+        )
+        usage = await MessagingService.monthly_usage(session, institution_id)
+        return {
+            "channels": {
+                channel: {
+                    "enabled": settings["channels"][channel],
+                    "quota_resource": QUOTA_RESOURCE_BY_CHANNEL.get(channel),
+                    "limit": settings["quotas"].get(
+                        QUOTA_RESOURCE_BY_CHANNEL.get(channel, "")
+                    ),
+                    "used_this_month": usage.get(channel, 0),
+                }
+                for channel in COMMUNICATION_CHANNELS
+            }
+        }
+
+    @staticmethod
+    async def assert_can_send(
+        session: AsyncSession,
+        institution_id: str,
+        channel: str,
+        *,
+        quota_exempt: bool = False,
+    ) -> None:
+        """Raise ``CommunicationBlockedError`` when the allowance is spent.
+
+        Channel-enabled is always enforced; the monthly quota is skipped
+        only for auth-critical sends the caller marks ``quota_exempt``
+        (guardian OTP — an exhausted marketing quota must not block an
+        admission).
+        """
+        settings = await MessagingService.effective_communication_settings(
+            session, institution_id
+        )
+        if not settings["channels"].get(channel, True):
+            raise CommunicationBlockedError("channel_disabled", channel=channel)
+        if quota_exempt:
+            return
+        resource = QUOTA_RESOURCE_BY_CHANNEL.get(channel)
+        limit = settings["quotas"].get(resource) if resource else None
+        if limit is None:
+            return
+        used = (await MessagingService.monthly_usage(session, institution_id))[channel]
+        if used >= limit:
+            raise CommunicationBlockedError(
+                "quota_exceeded", channel=channel, limit=limit, used=used
+            )
+
+    @staticmethod
+    async def set_communication_settings(
+        session: AsyncSession,
+        *,
+        institution_id: str,
+        channels: dict[str, bool] | None = None,
+        quotas: dict[str, int | None] | None = None,
+    ) -> dict[str, Any]:
+        """Super-admin write path: merge into the notifications module row.
+
+        Caller commits. Returns the effective settings after the write.
+        Unknown channels/resources and negative quotas are rejected so a
+        typo cannot silently widen an institution's allowance.
+        """
+        from app.models.institution_module import InstitutionModule
+
+        for name in channels or {}:
+            if name not in COMMUNICATION_CHANNELS:
+                raise MessagingError(f"Unknown communication channel: {name}")
+        for resource, value in (quotas or {}).items():
+            if resource not in QUOTA_RESOURCE_BY_CHANNEL.values():
+                raise MessagingError(f"Unknown communication quota resource: {resource}")
+            if value is not None and (not isinstance(value, int) or isinstance(value, bool) or value < 0):
+                raise MessagingError(f"Invalid quota for {resource}: {value!r}")
+
+        row = (
+            await session.execute(
+                select(InstitutionModule).where(
+                    InstitutionModule.institution_id == institution_id,
+                    InstitutionModule.module_code == _COMMUNICATION_CONFIG_MODULE,
+                )
+            )
+        ).scalar_one_or_none()
+        if row is None:
+            row = InstitutionModule(
+                institution_id=institution_id,
+                module_code=_COMMUNICATION_CONFIG_MODULE,
+                access_mode="disabled",
+                enabled=False,
+                config={},
+            )
+            session.add(row)
+            await session.flush()
+
+        config = dict(row.config or {})
+        comm = dict(config.get(_COMMUNICATION_CONFIG_KEY) or {})
+        if channels is not None:
+            comm_channels = dict(comm.get("channels") or {})
+            comm_channels.update({k: bool(v) for k, v in channels.items()})
+            comm["channels"] = comm_channels
+        if quotas is not None:
+            comm_quotas = dict(comm.get("quotas") or {})
+            for resource, value in quotas.items():
+                if value is None:
+                    comm_quotas.pop(resource, None)
+                else:
+                    comm_quotas[resource] = value
+            comm["quotas"] = comm_quotas
+        config[_COMMUNICATION_CONFIG_KEY] = comm
+        row.config = config
+        await session.flush()
+        return await MessagingService.effective_communication_settings(
+            session, institution_id
+        )
+
     # ?? DND ????????????????????????????????????????????????????
     @staticmethod
     async def add_to_dnd(
@@ -301,11 +591,16 @@ class MessagingService:
         recipient_user_id: str | None = None,
         gateway: SmsGateway | None = None,
         session: AsyncSession | None = None,
+        quota_exempt: bool = False,
     ) -> dict[str, Any]:
         """Send one SMS, logging the attempt.
 
         A number on the DND list is skipped, not failed - the difference
-        matters when a campaign reports its numbers.
+        matters when a campaign reports its numbers. The institution's
+        Communication allowance is enforced first (channel on, quota left)
+        unless ``quota_exempt`` — auth codes pass True so an exhausted
+        quota cannot block them; a platform-disabled channel still stops
+        every send.
         """
         if session is not None:
             return await MessagingService._send_sms_in(
@@ -316,6 +611,7 @@ class MessagingService:
                 campaign_id=campaign_id,
                 recipient_user_id=recipient_user_id,
                 gateway=gateway,
+                quota_exempt=quota_exempt,
             )
         factory = get_session_factory()
         async with factory() as own:
@@ -327,6 +623,7 @@ class MessagingService:
                 campaign_id=campaign_id,
                 recipient_user_id=recipient_user_id,
                 gateway=gateway,
+                quota_exempt=quota_exempt,
             )
             await own.commit()
             return out
@@ -341,6 +638,7 @@ class MessagingService:
         campaign_id: str | None,
         recipient_user_id: str | None,
         gateway: SmsGateway | None,
+        quota_exempt: bool = False,
     ) -> dict[str, Any]:
         normalised = MessagingService.normalise_phone(phone)
         text = (body or "").strip()
@@ -369,6 +667,12 @@ class MessagingService:
 
         if not text:
             raise MessagingError("An SMS needs a body")
+
+        tenant_id = MessagingService.current_tenant_id()
+        if tenant_id is not None:
+            await MessagingService.assert_can_send(
+                session, tenant_id, "sms", quota_exempt=quota_exempt
+            )
 
         message = SmsMessage(
             phone=normalised,
@@ -402,6 +706,160 @@ class MessagingService:
             message.sent_at = datetime.now(UTC)
         await session.flush()
         return {"id": message.id, "status": message.status, "phone": normalised}
+
+    @staticmethod
+    async def send_email(
+        *,
+        recipient: str,
+        subject: str,
+        body: str,
+        event: str | None = None,
+        campaign_id: str | None = None,
+        recipient_user_id: str | None = None,
+        gateway: EmailGateway | None = None,
+        session: AsyncSession | None = None,
+        quota_exempt: bool = False,
+    ) -> dict[str, Any]:
+        """Send one email, logging the attempt like SMS does.
+
+        Enforces the institution's Communication allowance (email channel
+        on, monthly quota left) unless ``quota_exempt``.
+        """
+        if session is not None:
+            return await MessagingService._send_email_in(
+                session,
+                recipient=recipient,
+                subject=subject,
+                body=body,
+                event=event,
+                campaign_id=campaign_id,
+                recipient_user_id=recipient_user_id,
+                gateway=gateway,
+                quota_exempt=quota_exempt,
+            )
+        factory = get_session_factory()
+        async with factory() as own:
+            out = await MessagingService._send_email_in(
+                own,
+                recipient=recipient,
+                subject=subject,
+                body=body,
+                event=event,
+                campaign_id=campaign_id,
+                recipient_user_id=recipient_user_id,
+                gateway=gateway,
+                quota_exempt=quota_exempt,
+            )
+            await own.commit()
+            return out
+
+    @staticmethod
+    async def _send_email_in(
+        session: AsyncSession,
+        *,
+        recipient: str,
+        subject: str,
+        body: str,
+        event: str | None,
+        campaign_id: str | None,
+        recipient_user_id: str | None,
+        gateway: EmailGateway | None,
+        quota_exempt: bool = False,
+    ) -> dict[str, Any]:
+        address = (recipient or "").strip()
+        text = (body or "").strip()
+        if not address or "@" not in address:
+            raise MessagingError("An email needs a valid recipient")
+        if not (subject or "").strip():
+            raise MessagingError("An email needs a subject")
+        if not text:
+            raise MessagingError("An email needs a body")
+
+        tenant_id = MessagingService.current_tenant_id()
+        if tenant_id is not None:
+            await MessagingService.assert_can_send(
+                session, tenant_id, "email", quota_exempt=quota_exempt
+            )
+
+        message = EmailMessage(
+            recipient=address,
+            subject=subject.strip()[:300],
+            body=text,
+            event=event,
+            campaign_id=campaign_id,
+            recipient_user_id=recipient_user_id,
+            status="queued",
+            queued_at=datetime.now(UTC),
+        )
+        stamp_instance(message)
+        session.add(message)
+        await session.flush()
+
+        active_gateway = gateway or SmtpEmailGateway()
+        try:
+            result = await active_gateway.send(address, subject.strip(), text)
+        except Exception as exc:
+            message.status = "failed"
+            message.error = f"{type(exc).__name__}: {exc}"
+            message.failed_at = datetime.now(UTC)
+            await session.flush()
+            logger.warning("[email] failed for %s: %s", address, exc)
+            return {"id": message.id, "status": "failed", "recipient": address}
+
+        message.status = str(result.get("status") or "sent")
+        message.provider = result.get("provider") or getattr(active_gateway, "name", None)
+        message.provider_message_id = result.get("provider_message_id")
+        if message.status == "sent":
+            message.sent_at = datetime.now(UTC)
+        await session.flush()
+        return {"id": message.id, "status": message.status, "recipient": address}
+
+    @staticmethod
+    async def log_whatsapp_message(
+        *,
+        phone: str,
+        body: str,
+        event: str | None = None,
+        campaign_id: str | None = None,
+        recipient_user_id: str | None = None,
+        status: str = "sent",
+        error: str | None = None,
+        provider: str = "openwa",
+        session: AsyncSession | None = None,
+    ) -> dict[str, Any]:
+        """Record one WhatsApp attempt in ``whatsapp_messages``.
+
+        Parity with the SMS log: quota counting and campaign reports read
+        these rows. Only counted statuses consume quota.
+        """
+        now = datetime.now(UTC)
+
+        async def _log_in(db: AsyncSession) -> dict[str, Any]:
+            message = WhatsappMessage(
+                phone=MessagingService.normalise_phone(phone),
+                body=body,
+                event=event,
+                campaign_id=campaign_id,
+                recipient_user_id=recipient_user_id,
+                status=status,
+                provider=provider,
+                error=error,
+                queued_at=now,
+                sent_at=now if status == "sent" else None,
+                failed_at=now if status == "failed" else None,
+            )
+            stamp_instance(message)
+            db.add(message)
+            await db.flush()
+            return {"id": message.id, "status": status}
+
+        if session is not None:
+            return await _log_in(session)
+        factory = get_session_factory()
+        async with factory() as own:
+            out = await _log_in(own)
+            await own.commit()
+            return out
 
     @staticmethod
     async def campaign_report(
@@ -451,9 +909,15 @@ class MessagingService:
 
 
 __all__ = [
+    "COMMUNICATION_CHANNELS",
+    "CommunicationBlockedError",
+    "EmailGateway",
     "LoggedSmsGateway",
     "MAX_SMS_LENGTH",
     "MessagingError",
     "MessagingService",
+    "QUOTA_RESOURCE_BY_CHANNEL",
     "SmsGateway",
+    "SmtpEmailGateway",
+    "merge_communication_config",
 ]

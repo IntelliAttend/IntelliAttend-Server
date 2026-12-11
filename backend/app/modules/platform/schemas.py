@@ -84,6 +84,19 @@ class SetModuleRequest(BaseModel):
     with_dependencies: bool = False
 
 
+class CommunicationSettingsRequest(BaseModel):
+    """Super-admin allowance for one institution's Communication channels.
+
+    ``channels``: subset of whatsapp|sms|email|app → on/off.
+    ``quotas``: monthly send caps by resource (whatsapp_messages,
+    sms_messages, email_messages); ``None`` removes the institution
+    override (falls back to the plan quota, then unlimited).
+    """
+
+    channels: dict[str, bool] | None = None
+    quotas: dict[str, int | None] | None = None
+
+
 class UpdateProfileRequest(BaseModel):
     """Editable tenant identity. Only known fields can be written."""
 

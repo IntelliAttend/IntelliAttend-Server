@@ -9,6 +9,45 @@ from app.core.config import settings
 logger = logging.getLogger(__name__)
 
 
+async def send_email(
+    recipient_email: str,
+    subject: str,
+    html_body: str,
+    *,
+    text_body: str | None = None,
+    from_name: str = "IntelliAttend",
+) -> bool:
+    """Send one HTML email via SMTP. The generic Communication-channel sender.
+
+    Returns False (and logs) when SMTP is not configured or delivery fails;
+    never raises, so callers can log the outcome like the SMS gateway does.
+    ``OTP_DEBUG_EMAIL``, when set, redirects every send there (dev/staging).
+    """
+    if not settings.SMTP_USER or not settings.SMTP_PASSWORD:
+        logger.warning("SMTP credentials not configured. Email to %s not sent.", recipient_email)
+        return False
+
+    actual_recipient = settings.OTP_DEBUG_EMAIL or recipient_email
+    message = MIMEMultipart("alternative")
+    message["Subject"] = subject
+    message["From"] = f"{from_name} <{settings.SMTP_USER}>"
+    message["To"] = actual_recipient
+    if text_body:
+        message.attach(MIMEText(text_body, "plain"))
+    message.attach(MIMEText(html_body, "html"))
+
+    try:
+        with smtplib.SMTP(settings.SMTP_HOST, settings.SMTP_PORT) as server:
+            server.starttls()
+            server.login(settings.SMTP_USER, settings.SMTP_PASSWORD)
+            server.sendmail(settings.SMTP_USER, actual_recipient, message.as_string())
+        logger.info("Email sent to %s (subject=%s)", actual_recipient, subject)
+        return True
+    except Exception as exc:
+        logger.error("Failed to send email to %s: %s", recipient_email, exc)
+        return False
+
+
 async def send_otp_email(
     recipient_email: str, otp: str, subject: str = "IntelliAttend - Verification PIN"
 ):

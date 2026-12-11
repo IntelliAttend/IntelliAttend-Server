@@ -19,6 +19,7 @@ from app.modules.platform.schemas import (
     AutomationEnabledRequest,
     AutomationTestRequest,
     CloseSupportRequest,
+    CommunicationSettingsRequest,
     CreateInstitutionRequest,
     CreateTokenRequest,
     FirmwareRolloutRequest,
@@ -248,6 +249,41 @@ async def set_module(institution_id: str, body: SetModuleRequest, ctx: AuthConte
             plan_code=body.plan_code, with_dependencies=body.with_dependencies,
             actor_id=actor_id, actor_email=actor_email,
         )
+
+
+@router.get("/api/v1/platform/institutions/{institution_id}/communication-settings")
+async def get_communication_settings(institution_id: str, ctx: AuthContext = Depends(authorize(platform_admin=True))):
+    from app.services.messaging_service import MessagingService
+
+    service.require_super_admin(ctx)
+    factory = get_session_factory()
+    async with factory() as session:
+        status_payload = await MessagingService.communication_status(session, institution_id)
+        settings = await MessagingService.effective_communication_settings(session, institution_id)
+    return {**status_payload, "settings": settings}
+
+
+@router.post("/api/v1/platform/institutions/{institution_id}/communication-settings")
+async def set_communication_settings(institution_id: str, body: CommunicationSettingsRequest, ctx: AuthContext = Depends(authorize(platform_admin=True))):
+    from app.services.messaging_service import (
+        CommunicationBlockedError,
+        MessagingError,
+        MessagingService,
+    )
+
+    service.require_super_admin(ctx)
+    factory = get_session_factory()
+    try:
+        async with factory() as session:
+            settings = await MessagingService.set_communication_settings(
+                session, institution_id=institution_id,
+                channels=body.channels, quotas=body.quotas,
+            )
+            await session.commit()
+            status_payload = await MessagingService.communication_status(session, institution_id)
+    except (MessagingError, CommunicationBlockedError) as exc:
+        raise HTTPException(status_code=400, detail={"error_code": "INVALID_COMMUNICATION_SETTINGS", "message": str(exc)})
+    return {**status_payload, "settings": settings}
 
 
 @router.post("/api/v1/platform/institutions/{institution_id}/profile")

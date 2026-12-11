@@ -9,9 +9,9 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 
 from app.core.authorization import AuthContext, authorize
-from app.core.rbac.permissions import Permission
 from app.core.config import settings
 from app.core.database import get_session_factory
+from app.core.rbac.permissions import Permission
 from app.core.tenancy.repository import scope_select
 from app.models.whatsapp_group_mapping import WhatsAppGroupMapping
 
@@ -52,6 +52,14 @@ class GroupMappingResponse(BaseModel):
 class SendTextRequest(BaseModel):
     phone: str = Field(..., min_length=3, max_length=20)
     body: str = Field(..., min_length=1)
+    fallback_to_sms: bool = False
+
+
+class SendTemplateRequest(BaseModel):
+    template_key: str = Field(..., min_length=1, max_length=60)
+    phone: str = Field(..., min_length=3, max_length=20)
+    variables: list[str] = Field(default_factory=list)
+    fallback_to_sms: bool = False
 
 
 class SendReportRequest(BaseModel):
@@ -293,37 +301,126 @@ async def send_attendance_report(
     return {"message": "Attendance report sent.", "wa_response": response}
 
 
-@router.post("/whatsapp/send-text")
-async def send_whatsapp_text_message(
-    body: SendTextRequest,
-    ctx: AuthContext = Depends(authorize(permissions=[Permission.NOTIFICATION_SEND])),
-):
-    """Send one WhatsApp message to a phone number (institution admin).
+async def _deliver_whatsapp_or_sms(
+    phone: str, text: str, *, event: str, fallback_to_sms: bool
+) -> dict:
+    """WhatsApp first; SMS when asked and WhatsApp could not deliver.
 
-    A number on the DND registry is skipped, matching SMS. Ad-hoc sends are
-    not written to a delivery log yet (SMS has one in sms_messages).
-    shortcut: add a whatsapp_messages log when bulk WhatsApp campaigns land.
+    A number on the DND registry is skipped on both channels, matching SMS.
+    Every WhatsApp attempt is logged in whatsapp_messages (parity with
+    sms_messages), after the platform Communication allowance check.
     """
-    from app.services.messaging_service import MessagingService
+    from app.services.messaging_service import (
+        CommunicationBlockedError,
+        MessagingService,
+    )
     from app.services.whatsapp_service import normalize_number, send_whatsapp_text
 
-    phone = normalize_number(body.phone) or body.phone.strip()
+    def _blocked(exc: CommunicationBlockedError) -> HTTPException:
+        code = "CHANNEL_DISABLED" if exc.reason == "channel_disabled" else "QUOTA_EXCEEDED"
+        return HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail={
+                "error_code": code,
+                "channel": exc.channel,
+                "limit": exc.limit,
+                "used": exc.used,
+                "message": (
+                    "The whatsapp channel is turned off for this institution by the platform."
+                    if exc.reason == "channel_disabled"
+                    else f"This month's whatsapp quota is used up ({exc.used}/{exc.limit})."
+                ),
+            },
+        )
+
+    normalised = normalize_number(phone) or phone.strip()
     factory = get_session_factory()
     async with factory() as db:
-        if await MessagingService.is_on_dnd(db, body.phone):
-            return {"status": "skipped_dnd", "phone": phone}
+        if await MessagingService.is_on_dnd(db, phone):
+            return {"status": "skipped_dnd", "channel": None, "phone": normalised}
+        tenant_id = MessagingService.current_tenant_id()
+        if tenant_id is not None:
+            try:
+                await MessagingService.assert_can_send(db, tenant_id, "whatsapp")
+            except CommunicationBlockedError as exc:
+                raise _blocked(exc) from exc
 
-    result = await send_whatsapp_text(body.phone, body.body)
+    result = await send_whatsapp_text(phone, text)
+    await MessagingService.log_whatsapp_message(
+        phone=phone,
+        body=text,
+        event=event,
+        status="sent" if result["delivered"] else "failed",
+        error=None if result["delivered"] else result["reason"],
+    )
     if result["delivered"]:
-        return {"status": "sent", "phone": phone}
+        return {"status": "sent", "channel": "whatsapp", "phone": normalised}
     if result["reason"] == "invalid_phone":
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="That phone number cannot be used for WhatsApp.",
         )
+
+    if fallback_to_sms:
+        try:
+            sms = await MessagingService.send_sms(phone=phone, body=text, event=event)
+        except CommunicationBlockedError as exc:
+            raise _blocked(exc) from exc
+        if sms["status"] == "sent":
+            return {"status": "sent", "channel": "sms", "phone": normalised}
+        if sms["status"] == "skipped_dnd":
+            return {"status": "skipped_dnd", "channel": None, "phone": normalised}
+
     if result["reason"] == "disabled":
-        return {"status": "disabled", "phone": phone}
-    return {"status": "failed", "phone": phone}
+        return {"status": "disabled", "channel": None, "phone": normalised}
+    return {"status": "failed", "channel": None, "phone": normalised}
+
+
+@router.get("/whatsapp/templates")
+async def list_whatsapp_templates(
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.NOTIFICATION_VIEW])),
+):
+    """The WhatsApp template catalog (OTP, absence, holiday, exam, fee)."""
+    from app.services.whatsapp_templates import list_templates
+
+    return list_templates()
+
+
+@router.post("/whatsapp/send-text")
+async def send_whatsapp_text_message(
+    body: SendTextRequest,
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.NOTIFICATION_SEND])),
+):
+    """Send one WhatsApp message to a phone number (institution admin)."""
+    return await _deliver_whatsapp_or_sms(
+        body.phone,
+        body.body,
+        event="whatsapp.ad_hoc",
+        fallback_to_sms=body.fallback_to_sms,
+    )
+
+
+@router.post("/whatsapp/send-template")
+async def send_whatsapp_template_message(
+    body: SendTemplateRequest,
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.NOTIFICATION_SEND])),
+):
+    """Render a catalog template and send it (WhatsApp, optional SMS fallback)."""
+    from app.services.whatsapp_templates import render_template
+
+    try:
+        text = render_template(body.template_key, body.variables)
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)
+        ) from exc
+    result = await _deliver_whatsapp_or_sms(
+        body.phone,
+        text,
+        event=f"whatsapp.{body.template_key}",
+        fallback_to_sms=body.fallback_to_sms,
+    )
+    return {**result, "template_key": body.template_key}
 
 
 # ── Faculty PIN delivery (admin/HOD onboarding flow) ─────────────────

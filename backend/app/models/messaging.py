@@ -110,6 +110,74 @@ class SmsMessage(Base):
     )
 
 
+class WhatsappMessage(Base):
+    """One WhatsApp message, and what happened to it.
+
+    Mirrors ``sms_messages`` so the Communication quota can count sends per
+    institution per month, and a campaign can report what actually happened
+    on the WhatsApp channel too.
+    """
+
+    __tablename__ = "whatsapp_messages"
+
+    id: Mapped[str] = mapped_column(String(40), primary_key=True, default=_uuid)
+    institution_id: Mapped[str | None] = mapped_column(
+        String(20), ForeignKey("institutions.id", ondelete="CASCADE"), nullable=True, index=True
+    )
+    phone: Mapped[str] = mapped_column(String(20), nullable=False, index=True)
+    body: Mapped[str] = mapped_column(Text, nullable=False)
+    event: Mapped[str | None] = mapped_column(String(60), nullable=True, index=True)
+    campaign_id: Mapped[str | None] = mapped_column(String(60), nullable=True, index=True)
+    recipient_user_id: Mapped[str | None] = mapped_column(String(128), nullable=True, index=True)
+    status: Mapped[str] = mapped_column(
+        String(20), nullable=False, default="queued", index=True
+    )
+    provider: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    provider_message_id: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    queued_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=lambda: datetime.now(UTC), index=True
+    )
+    sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    delivered_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    failed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=lambda: datetime.now(UTC)
+    )
+
+
+class EmailMessage(Base):
+    """One email, and what happened to it. Mirrors ``sms_messages``."""
+
+    __tablename__ = "email_messages"
+
+    id: Mapped[str] = mapped_column(String(40), primary_key=True, default=_uuid)
+    institution_id: Mapped[str | None] = mapped_column(
+        String(20), ForeignKey("institutions.id", ondelete="CASCADE"), nullable=True, index=True
+    )
+    recipient: Mapped[str] = mapped_column(String(320), nullable=False, index=True)
+    subject: Mapped[str] = mapped_column(String(300), nullable=False)
+    body: Mapped[str] = mapped_column(Text, nullable=False)
+    event: Mapped[str | None] = mapped_column(String(60), nullable=True, index=True)
+    campaign_id: Mapped[str | None] = mapped_column(String(60), nullable=True, index=True)
+    recipient_user_id: Mapped[str | None] = mapped_column(String(128), nullable=True, index=True)
+    status: Mapped[str] = mapped_column(
+        String(20), nullable=False, default="queued", index=True
+    )
+    provider: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    provider_message_id: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    queued_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=lambda: datetime.now(UTC), index=True
+    )
+    sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    delivered_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    failed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=lambda: datetime.now(UTC)
+    )
+
+
 class DndEntry(Base):
     """A number on the do-not-disturb list."""
 
