@@ -39,6 +39,7 @@ ALLOWED = {
     "label_section": "label_section",
     "label_term": "label_term",
     "infrastructure_blocks": "infrastructure_blocks",
+    "institution_subtype": "institution_subtype",
     "institution_bands": "institution_bands",
     "progression_rule": "progression_rule",
     "admission_types": "admission_types",
@@ -60,6 +61,16 @@ class SettingsUpdate(BaseModel):
     values: dict[str, object]
 
 
+class IdentityUpdate(BaseModel):
+    """Self-selected institution identity (the tenant owns this)."""
+
+    institution_type: str | None = None
+    archetype: str | None = None
+    institution_bands: list[str] | None = None
+    institution_subtype: str | None = None
+    progression_rule: str | None = None
+
+
 async def locked_keys_for(session, institution_id: str) -> list[str]:
     """Keys the tenant may no longer change once credentials were handed over."""
     handed_over = (
@@ -70,6 +81,71 @@ async def locked_keys_for(session, institution_id: str) -> list[str]:
         )
     ).scalar_one_or_none() is not None
     return sorted(LOCKED_AFTER_HANDOVER) if handed_over else []
+
+
+@router.put("/identity")
+async def update_institution_identity(
+    body: IdentityUpdate,
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.CONFIG_UPDATE])),
+):
+    """Let the institution choose its own type, subtype, levels and defaults.
+
+    The super admin provisions the tenant, but the institution decides what
+    it actually is. Type↔archetype agreement is still enforced here so no
+    screen can render another institution kind's options. Legal facts locked
+    at onboarding are not touched — only operational identity.
+    """
+    if not ctx.institution_id:
+        raise HTTPException(status_code=403, detail={"error_code": "TENANT_MISMATCH"})
+    from app.core.institution_identity import (
+        ARCHETYPE_TO_TYPE,
+        TYPE_TO_ARCHETYPE,
+        IdentityMismatchError,
+        progression_rule_for,
+        validate_bands,
+        validate_type_archetype,
+        validate_subtype,
+    )
+    from app.models.institution import Institution
+
+    factory = get_session_factory()
+    async with factory() as session:
+        inst = await session.get(Institution, ctx.institution_id)
+        if inst is None:
+            raise HTTPException(status_code=404, detail={"error_code": "NOT_FOUND"})
+        new_type = body.institution_type or inst.institution_type
+        new_archetype = body.archetype or TYPE_TO_ARCHETYPE.get(str(new_type), "")
+        if not new_archetype:
+            raise HTTPException(status_code=400, detail={"error_code": "UNKNOWN_INSTITUTION_TYPE"})
+        try:
+            validate_type_archetype(str(new_type), new_archetype)
+            bands = validate_bands(str(new_type), body.institution_bands or [])
+            subtype = validate_subtype(str(new_type), body.institution_subtype)
+        except IdentityMismatchError as exc:
+            raise HTTPException(
+                status_code=400,
+                detail={"error_code": "IDENTITY_MISMATCH", "message": str(exc)},
+            ) from exc
+        inst.institution_type = str(new_type)
+        rule = body.progression_rule or progression_rule_for(new_archetype)
+        if rule not in ("annual_grade", "credit_based"):
+            raise HTTPException(status_code=400, detail={"error_code": "INVALID_PROGRESSION_RULE"})
+        inst.progression_rule = rule
+        for key, value in (
+            ("tenant_archetype", new_archetype),
+            ("progression_rule", rule),
+            ("institution_bands", bands),
+            ("institution_subtype", subtype or ""),
+        ):
+            await set_setting(key, value, session=session, actor_id=ctx.user_id)
+        await session.commit()
+        return {
+            "institution_type": str(new_type),
+            "archetype": new_archetype,
+            "institution_bands": bands,
+            "institution_subtype": subtype,
+            "progression_rule": rule,
+        }
 
 
 @router.get("/onboarding-summary")

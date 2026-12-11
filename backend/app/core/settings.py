@@ -217,7 +217,7 @@ def _validate_institution_bands(value: Any) -> list[str]:
     core.institution_identity (called by every write path). This validator
     only enforces the vocabulary and shape.
     """
-    from app.core.institution_identity import ALL_BANDS
+    from app.core.institution_identity import ALL_BANDS, canonical_band
 
     if not isinstance(value, (list, tuple)):
         raise InvalidSettingValueError("institution_bands must be a list")
@@ -225,12 +225,23 @@ def _validate_institution_bands(value: Any) -> list[str]:
     for item in value:
         if not isinstance(item, str) or not item.strip():
             raise InvalidSettingValueError("institution_bands entries must be non-empty strings")
-        key = item.strip()
+        key = canonical_band(item.strip())
         if key not in ALL_BANDS:
             raise InvalidSettingValueError(f"Unknown institution band {key!r}")
         if key not in cleaned:
             cleaned.append(key)
     return cleaned
+
+
+def _validate_institution_subtype(value: Any) -> str:
+    if not isinstance(value, str) or not value.strip():
+        raise InvalidSettingValueError("institution_subtype must be a non-empty string")
+    from app.core.institution_identity import ALL_SUBTYPES
+
+    key = value.strip()
+    if key not in ALL_SUBTYPES:
+        raise InvalidSettingValueError(f"Unknown institution subtype {key!r}")
+    return key
 
 
 def _validate_admission_types(value: Any) -> list[str]:
@@ -425,6 +436,18 @@ REGISTRY: dict[str, SettingSpec] = {
             ),
             validator=_validate_progression_rule,
             institution_column="progression_rule",
+        ),
+        SettingSpec(
+            key="institution_subtype",
+            value_type=SettingType.STRING,
+            default="",
+            description=(
+                "Institution's own sub-type within the provisioned type: "
+                "engineering/general degree/polytechnic for colleges, "
+                "government/aided/private for schools, and so on. "
+                "Selected by the institution, never by the platform."
+            ),
+            validator=_validate_institution_subtype,
         ),
         SettingSpec(
             key="infrastructure_blocks",
