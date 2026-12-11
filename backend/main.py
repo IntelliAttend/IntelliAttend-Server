@@ -19,6 +19,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from slowapi import _rate_limit_exceeded_handler
 from slowapi.errors import RateLimitExceeded
+from sqlalchemy.exc import IntegrityError
 
 # Windows' default event loop is the Proactor loop, which psycopg cannot
 # use in async mode - the application fails to start against PostgreSQL with
@@ -283,6 +284,28 @@ async def global_exception_handler(request: Request, exc: Exception):
             "success": False,
             "error_code": "INTERNAL_SERVER_ERROR",
             "message": "An unexpected error occurred. Please try again later.",
+            "trace_id": request_trace_id.get(),
+        },
+    )
+
+
+@app.exception_handler(IntegrityError)
+async def integrity_error_handler(request: Request, exc: IntegrityError):
+    """Constraint violations as a readable 409.
+
+    Registered for the concrete class (not ``Exception``) so it runs inside
+    the CORS middleware. The catch-all handler above sits on the outermost
+    ServerErrorMiddleware, whose responses never get CORS headers stamped —
+    browsers then report a network failure instead of the real error
+    (staging draft-save incident, 2026-12-11).
+    """
+    logger.warning("Integrity conflict: %s", exc)
+    return JSONResponse(
+        status_code=status.HTTP_409_CONFLICT,
+        content={
+            "success": False,
+            "error_code": "CONFLICT",
+            "message": "This change conflicts with existing records (duplicate or referenced data). Please review the details and retry.",
             "trace_id": request_trace_id.get(),
         },
     )
