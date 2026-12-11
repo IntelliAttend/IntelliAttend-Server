@@ -21,15 +21,24 @@ router = APIRouter(prefix="/api/v1/institution", tags=["Institution settings"])
 # API name -> registered setting key. Arbitrary keys are deliberately refused.
 ALLOWED = {
     "admission_number_prefix": "admission_number_prefix",
+    "application_number_prefix": "application_number_prefix",
     "receipt_number_prefix": "receipt_number_prefix",
+    "certificate_number_prefix": "certificate_number_prefix",
     "fiscal_year_start_month": "fiscal_year_start_month",
     "archetype": "tenant_archetype",
+    "tenant_archetype": "tenant_archetype",
     "student_email_domain": "student_email_domain",
     "working_days": "working_days",
     "label_department": "label_department",
     "label_program": "label_program",
     "label_section": "label_section",
     "label_term": "label_term",
+    "admission_types": "admission_types",
+    "admission_services": "admission_services",
+    "capability_template": "capability_template",
+    "numbering_scope": "numbering_scope",
+    "academic_year_label": "academic_year_label",
+    "tenant_exit_retention_days": "tenant_exit_retention_days",
 }
 
 # Locked after handover: statutory/policy facts need a platform v2 amendment.
@@ -98,6 +107,9 @@ async def update_institution_settings(
                 )
             except ValueError as exc:
                 raise HTTPException(status_code=400, detail={"error_code": "INVALID_SETTING", "key": api_key, "message": str(exc)}) from exc
+        # set_setting only flushes; without this commit the handler's
+        # session closes and every save silently rolls back.
+        await session.commit()
         return {
             "values": {
                 api_key: await get_setting(key, session=session)

@@ -19,7 +19,7 @@ import logging
 from datetime import UTC, date, datetime, time
 from typing import Any
 
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_session_factory
@@ -31,6 +31,7 @@ from app.core.tenancy.context import get_tenant_context
 from app.core.tenancy.repository import guard_fetch_or_none, scope_select, stamp_instance
 from app.core.time import now
 from app.core.workflow import WorkflowEngine
+from app.models.academic_term import AcademicTerm
 from app.models.additional_info import StudentAdditionalInfo
 from app.models.admission import Admission
 from app.models.admission_info import AdmissionContact, StudentAddress, StudentGuardian
@@ -253,6 +254,67 @@ class AdmissionService:
     # Stage 0 - enquiry
     # ------------------------------------------------------------------
     @staticmethod
+    async def _validate_placement(
+        session: AsyncSession,
+        data: dict[str, Any],
+        *,
+        previous_type: str | None = None,
+        previous_year: str | None = None,
+    ) -> None:
+        """Enforce the institution-configured Academic-step choices.
+
+        - ``admission_type`` must be one of the types this institution
+          enabled in setup (``admission_types`` setting, archetype-seeded
+          until saved). Free text the office used to type is refused.
+        - ``academic_year`` must not be back-dated: years earlier than
+          the current fiscal year are refused, and when terms exist only
+          configured years at/after the current one are offered (the
+          earliest configured year becomes the floor when a tenant has
+          not configured the current year yet). Enrolment still applies
+          the fail-closed configured-year check later.
+
+        Absent values stay allowed here (the public-apply portal sends
+        neither); the wizard requires both. On update, unchanged legacy
+        values are left alone so old drafts remain editable.
+        """
+        admission_type = (data.get("admission_type") or "").strip() \
+            if isinstance(data.get("admission_type"), str) else data.get("admission_type")
+        if admission_type and admission_type != (previous_type or "").strip():
+            enabled = await get_setting("admission_types", session=session) or []
+            if admission_type not in enabled:
+                raise AdmissionError(
+                    f"Admission type {admission_type!r} is not offered by this "
+                    f"institution. Enabled types: {', '.join(enabled) or 'none'}."
+                )
+
+        academic_year = data.get("academic_year")
+        if academic_year and academic_year != previous_year:
+            from app.core.academic import current_academic_year
+
+            ctx = get_tenant_context()
+            institution_id = ctx.tenant_id if ctx is not None else None
+            current = await current_academic_year(session, institution_id or "")
+            configured = sorted({
+                str(y) for y in (
+                    await session.execute(
+                        scope_select(
+                            select(AcademicTerm.academic_year).distinct(),
+                            AcademicTerm,
+                        )
+                    )
+                ).scalars().all()
+                if y
+            })
+            allowed = [y for y in configured if y >= current]
+            floor = allowed[0] if allowed else (configured[0] if configured else current)
+            if str(academic_year) < floor:
+                raise AdmissionError(
+                    f"Academic year {academic_year!r} is in the past for this "
+                    f"institution. Admissions can only be taken for "
+                    f"{floor} onwards."
+                )
+
+    @staticmethod
     async def create_enquiry(
         data: dict[str, Any],
         *,
@@ -299,6 +361,8 @@ class AdmissionService:
                     f"Unknown campus {campus_id!r} for this institution. "
                     "Leave Campus ID blank or use a campus of this school."
                 )
+
+        await AdmissionService._validate_placement(session, data)
 
         fiscal = await AdmissionService._fiscal_key(session)
         scope = await AdmissionService._series_scope(session, campus_id)
@@ -524,6 +588,13 @@ class AdmissionService:
         name = (data.get("student_name") or "").strip()
         if not name:
             raise AdmissionError("student_name is required")
+
+        await AdmissionService._validate_placement(
+            session,
+            data,
+            previous_type=admission.admission_type,
+            previous_year=admission.academic_year,
+        )
 
         admission.student_name = name
         if "first_name" in data:
@@ -1130,13 +1201,41 @@ class AdmissionService:
             stmt = stmt.where(Admission.academic_year == academic_year)
             count_stmt = count_stmt.where(Admission.academic_year == academic_year)
         if search:
-            like = f"%{search.strip()}%"
-            stmt = stmt.where(
-                Admission.student_name.ilike(like)
-                | Admission.application_no.ilike(like)
-                | Admission.admission_no.ilike(like)
-                | Admission.guardian_phone.ilike(like)
+            # Search every identifying detail collected on the admission,
+            # not just the student name: office staff look people up by
+            # guardian name, phone, email, city and category too. Phone
+            # matching is digit-normalised so "+91 98..." finds "98...".
+            term = search.strip()
+            escaped = (
+                term.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
             )
+            like = f"%{escaped}%"
+            conditions = [
+                Admission.student_name.ilike(like),
+                Admission.first_name.ilike(like),
+                Admission.middle_name.ilike(like),
+                Admission.last_name.ilike(like),
+                Admission.application_no.ilike(like),
+                Admission.admission_no.ilike(like),
+                Admission.guardian_name.ilike(like),
+                Admission.guardian_email.ilike(like),
+                Admission.student_mobile.ilike(like),
+                Admission.student_email.ilike(like),
+                Admission.city.ilike(like),
+                Admission.category.ilike(like),
+            ]
+            digits = "".join(ch for ch in term if ch.isdigit())
+            if digits:
+                digit_like = f"%{digits}%"
+                for column in (Admission.guardian_phone, Admission.student_mobile):
+                    conditions.append(
+                        func.regexp_replace(
+                            func.coalesce(column, ""), r"[^0-9]", "", "g"
+                        ).ilike(digit_like)
+                    )
+            search_filter = or_(*conditions)
+            stmt = stmt.where(search_filter)
+            count_stmt = count_stmt.where(search_filter)
 
         total = int((await session.execute(count_stmt)).scalar() or 0)
 

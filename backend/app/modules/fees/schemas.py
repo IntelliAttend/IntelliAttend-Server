@@ -26,7 +26,17 @@ class FeeHeadCreate(BaseModel):
 
 class FeeStructureLine(BaseModel):
     head_code: str = Field(..., min_length=1, max_length=40)
-    amount: float = Field(..., ge=0)
+    amount: float = Field(
+        ...,
+        description="Line amount; a negative amount is a discount line",
+    )
+
+
+def _structure_total_non_negative(lines: list[FeeStructureLine]) -> list[FeeStructureLine]:
+    total = sum(line.amount for line in lines)
+    if total < 0:
+        raise ValueError("Fee structure total cannot be negative; discount lines must not exceed the charges")
+    return lines
 
 
 class FeeStructureCreate(BaseModel):
@@ -37,11 +47,21 @@ class FeeStructureCreate(BaseModel):
     campus_id: str | None = Field(None, max_length=20)
     academic_year: str | None = Field(None, max_length=9)
 
+    @field_validator("lines")
+    @classmethod
+    def _lines_total(cls, value: list[FeeStructureLine]) -> list[FeeStructureLine]:
+        return _structure_total_non_negative(value)
+
 
 class FeeStructureReviseRequest(BaseModel):
     lines: list[FeeStructureLine] = Field(..., min_length=1)
     name: str | None = Field(None, max_length=120)
     effective_from: date | None = None
+
+    @field_validator("lines")
+    @classmethod
+    def _lines_total(cls, value: list[FeeStructureLine]) -> list[FeeStructureLine]:
+        return _structure_total_non_negative(value)
 
 
 class FeeApplyRequest(BaseModel):

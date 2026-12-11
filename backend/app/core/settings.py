@@ -156,6 +156,56 @@ def _validate_retention_days(value: Any) -> int:
     return value
 
 
+#: Standard admission types every institution may adopt in setup. The
+#: institution enables the subset it actually offers (see
+#: ARCHETYPE_ADMISSION_TYPES for the seed per archetype); the admission
+#: form then offers only the enabled subset.
+STANDARD_ADMISSION_TYPES: tuple[str, ...] = (
+    "Regular",
+    "Lateral Entry",
+    "Transfer / Migration",
+    "Re-admission",
+    "Spot Admission",
+)
+
+#: Seed enabled-list per tenant archetype, applied only until the
+#: institution saves its own `admission_types` override in setup.
+ARCHETYPE_ADMISSION_TYPES: dict[str, list[str]] = {
+    "k12_school": ["Regular", "Transfer / Migration", "Re-admission"],
+    "engineering_college": [
+        "Regular", "Lateral Entry", "Transfer / Migration", "Re-admission",
+    ],
+    "university": [
+        "Regular", "Lateral Entry", "Transfer / Migration", "Re-admission",
+    ],
+    "coaching_center": ["Regular", "Re-admission"],
+}
+
+
+def _validate_admission_types(value: Any) -> list[str]:
+    """Enabled admission types (how a student enters: Regular, Lateral...).
+
+    At least one type must stay enabled and "Regular" (first-time entry)
+    is always offered — an institution that offers nothing else still
+    admits new students. Names are capped at 30 chars to fit labels like
+    "Transfer / Migration" on the admission form.
+    """
+    if not isinstance(value, (list, tuple)) or not value:
+        raise InvalidSettingValueError("admission_types must be a non-empty list")
+    cleaned: list[str] = []
+    for item in value:
+        if not isinstance(item, str) or not item.strip():
+            raise InvalidSettingValueError("admission_types entries must be non-empty strings")
+        name = item.strip()
+        if len(name) > 30:
+            raise InvalidSettingValueError("admission_types entries must be 30 characters or fewer")
+        if name not in cleaned:
+            cleaned.append(name)
+    if "Regular" not in cleaned:
+        raise InvalidSettingValueError("admission_types must include 'Regular'")
+    return cleaned
+
+
 def _validate_admission_services(value: Any) -> list[str]:
     """Enabled admission categories/services (e.g. DayScholar, Residential).
 
@@ -313,6 +363,21 @@ REGISTRY: dict[str, SettingSpec] = {
             validator=_validate_retention_days,
         ),
         SettingSpec(
+            key="admission_types",
+            value_type=SettingType.STRING_LIST,
+            default=list(ARCHETYPE_ADMISSION_TYPES["k12_school"]),
+            description=(
+                "Admission types this institution offers (how a student "
+                "enters: Regular, Lateral Entry, Transfer / Migration, "
+                "Re-admission, Spot Admission, or a custom label). Until "
+                "the institution saves its own list in setup, the seed "
+                "comes from its archetype: schools get Regular/Transfer/"
+                "Re-admission, colleges and universities also get Lateral "
+                "Entry. The admission form offers only these."
+            ),
+            validator=_validate_admission_types,
+        ),
+        SettingSpec(
             key="admission_services",
             value_type=SettingType.STRING_LIST,
             default=["DayScholar", "Residential", "Semi-Residential", "Transport"],
@@ -424,6 +489,15 @@ async def resolve_setting(
                 value = getattr(inst, spec.institution_column, None)
                 if value is not None:
                     return _coerce(spec, value)
+        if key == "admission_types":
+            # No explicit override saved yet: seed from the tenant's
+            # archetype so a school is never offered Lateral Entry and a
+            # college always is, until setup decides otherwise.
+            archetype = await resolve_setting(
+                session, "tenant_archetype", institution_id=institution_id
+            )
+            seed = ARCHETYPE_ADMISSION_TYPES.get(str(archetype or ""))
+            return list(seed) if seed else list(spec.default)
         return spec.default
 
     by_scope = {(r.scope_type, r.scope_id): r for r in rows}

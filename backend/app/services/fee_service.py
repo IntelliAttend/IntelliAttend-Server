@@ -277,7 +277,7 @@ class FeeService:
         session: AsyncSession,
     ) -> list[dict[str, Any]]:
         """Every fee structure, with its total and version metadata."""
-        from app.models.fee import FeeStructureLine
+        from app.models.fee import FeeHead, FeeStructureLine
 
         structures = list(
             (
@@ -291,6 +291,16 @@ class FeeService:
             .scalars()
             .all()
         )
+        heads = list(
+            (
+                await session.execute(
+                    scope_select(select(FeeHead), FeeHead)
+                )
+            )
+            .scalars()
+            .all()
+        )
+        head_names = {h.id: h.name for h in heads}
         out: list[dict[str, Any]] = []
         for structure in structures:
             lines = list(
@@ -327,7 +337,21 @@ class FeeService:
                         lines[0].currency_code if lines and getattr(lines[0], "currency_code", None) else "INR"
                     ),
                     "total": _round(sum(float(line.amount or 0) for line in lines)),
+                    "subtotal": _round(
+                        sum(float(line.amount or 0) for line in lines if float(line.amount or 0) > 0)
+                    ),
+                    "discount_total": _round(
+                        sum(float(line.amount or 0) for line in lines if float(line.amount or 0) < 0)
+                    ),
                     "line_count": len(lines),
+                    "lines": [
+                        {
+                            "head_id": line.head_id,
+                            "head_name": head_names.get(line.head_id),
+                            "amount": _round(float(line.amount or 0)),
+                        }
+                        for line in lines
+                    ],
                 }
             )
         return out
@@ -591,6 +615,12 @@ class FeeService:
             stamp_instance(line)
             session.add(line)
             total += amount
+
+        if total < 0:
+            raise FeeError(
+                "Fee structure total cannot be negative; discount lines "
+                "must not exceed the charges"
+            )
 
         await session.flush()
         return {
