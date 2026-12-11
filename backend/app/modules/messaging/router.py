@@ -52,6 +52,15 @@ class SmsSend(BaseModel):
     recipient_user_id: str | None = Field(None, max_length=128)
 
 
+@router.get("/channels")
+async def list_channels(
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.NOTIFICATION_VIEW])),
+):
+    factory = get_session_factory()
+    async with factory() as session:
+        return {"items": await MessagingService.list_channels(session)}
+
+
 @router.post("/channels")
 async def set_channel(
     body: ChannelSet,

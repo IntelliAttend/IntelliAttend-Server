@@ -294,10 +294,20 @@ async def test_a_channel_is_configuration_not_code(session):
     await MessagingService.set_channel(
         event="attendance.absence", channel="sms", session=session
     )
+    await MessagingService.set_channel(
+        event="attendance.absence", channel="whatsapp", session=session
+    )
     channels = await MessagingService.channels_for_event(
         session, "attendance.absence"
     )
     assert "sms" in channels
+    assert "whatsapp" in channels
+
+    listed = await MessagingService.list_channels(session)
+    by_channel = {row["channel"]: row for row in listed}
+    assert by_channel["sms"]["event"] == "attendance.absence"
+    assert by_channel["sms"]["is_enabled"] is True
+    assert by_channel["whatsapp"]["is_enabled"] is True
 
 
 # ── API keys ──────────────────────────────────────────────────────────

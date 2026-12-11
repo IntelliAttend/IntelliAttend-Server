@@ -154,6 +154,25 @@ class MessagingService:
         }
 
     @staticmethod
+    async def list_channels(session: AsyncSession) -> list[dict[str, Any]]:
+        """All channel rows for this tenant, for the admin channels screen."""
+        stmt = scope_select(
+            select(NotificationChannel), NotificationChannel
+        ).order_by(NotificationChannel.event, NotificationChannel.channel)
+        rows = (await session.execute(stmt)).scalars().all()
+        return [
+            {
+                "id": row.id,
+                "event": row.event,
+                "channel": row.channel,
+                "scope_type": row.scope_type,
+                "scope_id": row.scope_id,
+                "is_enabled": row.is_enabled,
+            }
+            for row in rows
+        ]
+
+    @staticmethod
     async def channels_for_event(
         session: AsyncSession,
         event: str,

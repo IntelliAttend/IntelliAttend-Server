@@ -358,3 +358,33 @@ async def send_faculty_pin(
 
     logger.info("PIN delivered via WhatsApp to %s (faculty=%s)", _mask_phone(phone), faculty_id)
     return {"delivered": True, "reason": None, "masked_phone": _mask_phone(phone)}
+
+
+async def send_whatsapp_text(phone: str, text: str) -> dict:
+    """Send one ad-hoc WhatsApp message to a phone number (institution admin).
+
+    Same contract as send_faculty_pin: {"delivered", "reason", "masked_phone"}
+    with reason one of "disabled" / "invalid_phone" / "gateway_error".
+    """
+    if not settings.OPENWA_ENABLED:
+        return {"delivered": False, "reason": "disabled", "masked_phone": None}
+
+    jid = phone_to_jid(phone)
+    if not jid:
+        return {
+            "delivered": False,
+            "reason": "invalid_phone",
+            "masked_phone": _mask_phone(phone),
+        }
+
+    result = await send_text(jid, text)
+    if result is None:
+        logger.error("WhatsApp text delivery failed: gateway_error (to=%s)", _mask_phone(phone))
+        return {
+            "delivered": False,
+            "reason": "gateway_error",
+            "masked_phone": _mask_phone(phone),
+        }
+
+    logger.info("WhatsApp message delivered (to=%s)", _mask_phone(phone))
+    return {"delivered": True, "reason": None, "masked_phone": _mask_phone(phone)}

@@ -5,10 +5,11 @@ WhatsApp API — manage group mappings and send attendance reports.
 import logging
 
 from fastapi import APIRouter, Depends, HTTPException, status
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy import select
 
 from app.core.authorization import AuthContext, authorize
+from app.core.rbac.permissions import Permission
 from app.core.config import settings
 from app.core.database import get_session_factory
 from app.core.tenancy.repository import scope_select
@@ -46,6 +47,11 @@ class GroupMappingResponse(BaseModel):
 
     class Config:
         from_attributes = True
+
+
+class SendTextRequest(BaseModel):
+    phone: str = Field(..., min_length=3, max_length=20)
+    body: str = Field(..., min_length=1)
 
 
 class SendReportRequest(BaseModel):
@@ -285,6 +291,39 @@ async def send_attendance_report(
         )
 
     return {"message": "Attendance report sent.", "wa_response": response}
+
+
+@router.post("/whatsapp/send-text")
+async def send_whatsapp_text_message(
+    body: SendTextRequest,
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.NOTIFICATION_SEND])),
+):
+    """Send one WhatsApp message to a phone number (institution admin).
+
+    A number on the DND registry is skipped, matching SMS. Ad-hoc sends are
+    not written to a delivery log yet (SMS has one in sms_messages).
+    shortcut: add a whatsapp_messages log when bulk WhatsApp campaigns land.
+    """
+    from app.services.messaging_service import MessagingService
+    from app.services.whatsapp_service import normalize_number, send_whatsapp_text
+
+    phone = normalize_number(body.phone) or body.phone.strip()
+    factory = get_session_factory()
+    async with factory() as db:
+        if await MessagingService.is_on_dnd(db, body.phone):
+            return {"status": "skipped_dnd", "phone": phone}
+
+    result = await send_whatsapp_text(body.phone, body.body)
+    if result["delivered"]:
+        return {"status": "sent", "phone": phone}
+    if result["reason"] == "invalid_phone":
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="That phone number cannot be used for WhatsApp.",
+        )
+    if result["reason"] == "disabled":
+        return {"status": "disabled", "phone": phone}
+    return {"status": "failed", "phone": phone}
 
 
 # ── Faculty PIN delivery (admin/HOD onboarding flow) ─────────────────

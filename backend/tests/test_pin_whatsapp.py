@@ -27,6 +27,7 @@ from app.services.whatsapp_service import (
     normalize_number,
     phone_to_jid,
     send_faculty_pin,
+    send_whatsapp_text,
 )
 
 FUTURE_EXPIRY = datetime.now(UTC) + timedelta(hours=72)
@@ -276,6 +277,58 @@ class TestExtractConnectedNumber:
 
 
 # ── regression guard: pin_service untouched behaviour ────────────────
+
+
+# ── send_whatsapp_text (ad-hoc admin message) ────────────────────────
+
+
+class TestSendWhatsappText:
+    async def test_disabled_skips_send(self, monkeypatch):
+        monkeypatch.setattr(settings, "OPENWA_ENABLED", False)
+        sent = []
+
+        async def _fake_send(chat_id, text):
+            sent.append((chat_id, text))
+            return {"ok": True}
+
+        monkeypatch.setattr(whatsapp_service, "send_text", _fake_send)
+
+        result = await send_whatsapp_text("9876543210", "Hello parents")
+        assert result["delivered"] is False
+        assert result["reason"] == "disabled"
+        assert sent == []
+
+    async def test_invalid_phone_skips_send(self, monkeypatch):
+        monkeypatch.setattr(settings, "OPENWA_ENABLED", True)
+        result = await send_whatsapp_text("not-a-phone", "Hello")
+        assert result["delivered"] is False
+        assert result["reason"] == "invalid_phone"
+
+    async def test_gateway_error(self, monkeypatch):
+        monkeypatch.setattr(settings, "OPENWA_ENABLED", True)
+
+        async def _fake_send(chat_id, text):
+            return None
+
+        monkeypatch.setattr(whatsapp_service, "send_text", _fake_send)
+        result = await send_whatsapp_text("9876543210", "Hello")
+        assert result["delivered"] is False
+        assert result["reason"] == "gateway_error"
+
+    async def test_success_sends_to_individual_jid(self, monkeypatch):
+        monkeypatch.setattr(settings, "OPENWA_ENABLED", True)
+        sent = []
+
+        async def _fake_send(chat_id, text):
+            sent.append((chat_id, text))
+            return {"ok": True, "id": "wamid.1"}
+
+        monkeypatch.setattr(whatsapp_service, "send_text", _fake_send)
+        result = await send_whatsapp_text("+91 98765-43210", "Fee reminder")
+        assert result["delivered"] is True
+        assert result["reason"] is None
+        assert result["masked_phone"] == "***210"
+        assert sent == [("919876543210@c.us", "Fee reminder")]
 
 
 class TestPinServiceConstants:
