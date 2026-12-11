@@ -414,6 +414,8 @@ class AdmissionCreate(BaseModel):
     academic_year: str | None = Field(None, max_length=7, description="YYYY-YY")
     batch_id: int | None = Field(None, description="admission_batches.id")
     admission_type: str | None = Field(None, max_length=30)
+    quota: str | None = Field(None, max_length=30, description="Institution-configured reservation/category basis")
+    term_id: str | None = Field(None, max_length=40, description="academic_terms.id for the intended term")
     fee_structure_id: str | None = Field(
         None, max_length=40, description="Preferred fee structure chosen in the wizard; agreement still happens via agree_fee."
     )
@@ -441,6 +443,10 @@ class PublicAdmissionApply(BaseModel):
     section_id: str | None = Field(None, max_length=50)
     academic_year: str | None = Field(None, max_length=7)
     admission_type: str | None = Field(None, max_length=30)
+    quota: str | None = Field(None, max_length=30)
+    term_id: str | None = Field(None, max_length=40)
+    category: str | None = Field(None, max_length=20, description="Admission service enabled by the institution")
+    campus_id: str | None = Field(None, max_length=50)
     remarks: str | None = None
 
 

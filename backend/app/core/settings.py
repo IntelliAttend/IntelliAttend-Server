@@ -182,6 +182,46 @@ ARCHETYPE_ADMISSION_TYPES: dict[str, list[str]] = {
 }
 
 
+#: Admission quota / category basis is a separate dimension from admission
+#: type (how they enter) and service (what they pay for). Defaults seeded by
+#: archetype; an empty saved list disables the field entirely.
+STANDARD_ADMISSION_QUOTAS: tuple[str, ...] = (
+    "General", "OBC", "SC", "ST", "EWS",
+    "Convenor / Category A", "Management / Category B",
+    "NRI / NRI Sponsored", "Foreign / OCI / CIWG",
+)
+ARCHETYPE_ADMISSION_QUOTAS: dict[str, list[str]] = {
+    "k12_school": ["General", "OBC", "SC", "ST", "EWS"],
+    "engineering_college": [
+        "General", "OBC", "SC", "ST", "EWS",
+        "Convenor / Category A", "Management / Category B",
+        "NRI / NRI Sponsored", "Foreign / OCI / CIWG",
+    ],
+    "university": [
+        "General", "OBC", "SC", "ST", "EWS",
+        "Convenor / Category A", "Management / Category B",
+        "NRI / NRI Sponsored", "Foreign / OCI / CIWG",
+    ],
+    "coaching_center": ["General"],
+}
+
+
+def _validate_admission_quotas(value: Any) -> list[str]:
+    """Enabled quota labels. Empty list means the institution does not track it."""
+    if not isinstance(value, (list, tuple)):
+        raise InvalidSettingValueError("admission_quotas must be a list")
+    cleaned: list[str] = []
+    for item in value:
+        if not isinstance(item, str) or not item.strip():
+            raise InvalidSettingValueError("admission_quotas entries must be non-empty strings")
+        name = item.strip()
+        if len(name) > 30:
+            raise InvalidSettingValueError("admission_quotas entries must be 30 characters or fewer")
+        if name not in cleaned:
+            cleaned.append(name)
+    return cleaned
+
+
 def _validate_infrastructure_blocks(value: Any) -> list[str]:
     """Names of the institution's own blocks/buildings/hostels/wings.
 
@@ -491,6 +531,19 @@ REGISTRY: dict[str, SettingSpec] = {
             validator=_validate_admission_types,
         ),
         SettingSpec(
+            key="admission_quotas",
+            value_type=SettingType.STRING_LIST,
+            default=list(ARCHETYPE_ADMISSION_QUOTAS["k12_school"]),
+            description=(
+                "Reservation/category basis tracked by this institution "
+                "(General/OBC/SC/ST/EWS for schools; Convenor, Management, "
+                "NRI and Foreign categories for higher education). Separate "
+                "from admission type and service. An empty list disables "
+                "the quota field in the admission form."
+            ),
+            validator=_validate_admission_quotas,
+        ),
+        SettingSpec(
             key="admission_services",
             value_type=SettingType.STRING_LIST,
             default=["DayScholar", "Residential", "Semi-Residential", "Transport"],
@@ -610,6 +663,12 @@ async def resolve_setting(
                 session, "tenant_archetype", institution_id=institution_id
             )
             seed = ARCHETYPE_ADMISSION_TYPES.get(str(archetype or ""))
+            return list(seed) if seed else list(spec.default)
+        if key == "admission_quotas":
+            archetype = await resolve_setting(
+                session, "tenant_archetype", institution_id=institution_id
+            )
+            seed = ARCHETYPE_ADMISSION_QUOTAS.get(str(archetype or ""))
             return list(seed) if seed else list(spec.default)
         return spec.default
 

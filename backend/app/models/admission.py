@@ -160,6 +160,10 @@ class Admission(Base):
         Integer, ForeignKey("admission_batches.id", ondelete="SET NULL"), nullable=True, index=True
     )
     admission_type: Mapped[str | None] = mapped_column(String(30), nullable=True)
+    # Reservation/category basis — distinct from admission type and service.
+    quota: Mapped[str | None] = mapped_column(String(30), nullable=True, index=True)
+    # The actual academic term this application belongs to.
+    term_id: Mapped[str | None] = mapped_column(String(40), nullable=True, index=True)
 
     # ── fee ──────────────────────────────────────────────────────────
     fee_structure_id: Mapped[str | None] = mapped_column(

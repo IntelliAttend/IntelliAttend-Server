@@ -43,6 +43,7 @@ ALLOWED = {
     "institution_bands": "institution_bands",
     "progression_rule": "progression_rule",
     "admission_types": "admission_types",
+    "admission_quotas": "admission_quotas",
     "admission_services": "admission_services",
     "capability_template": "capability_template",
     "numbering_scope": "numbering_scope",
