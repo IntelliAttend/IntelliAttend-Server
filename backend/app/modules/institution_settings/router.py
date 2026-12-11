@@ -14,6 +14,11 @@ from app.core.authorization import AuthContext, authorize
 from app.core.database import get_session_factory
 from app.core.rbac.permissions import Permission
 from app.core.settings import get_setting, set_setting
+from app.core.institution_identity import (
+    IdentityMismatchError,
+    assert_bands_for,
+    assert_identity_agreement,
+)
 from app.models.tenant_handover import TenantHandover
 
 router = APIRouter(prefix="/api/v1/institution", tags=["Institution settings"])
@@ -33,6 +38,9 @@ ALLOWED = {
     "label_program": "label_program",
     "label_section": "label_section",
     "label_term": "label_term",
+    "infrastructure_blocks": "infrastructure_blocks",
+    "institution_bands": "institution_bands",
+    "progression_rule": "progression_rule",
     "admission_types": "admission_types",
     "admission_services": "admission_services",
     "capability_template": "capability_template",
@@ -64,6 +72,80 @@ async def locked_keys_for(session, institution_id: str) -> list[str]:
     return sorted(LOCKED_AFTER_HANDOVER) if handed_over else []
 
 
+@router.get("/onboarding-summary")
+async def get_onboarding_summary(
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.CONFIG_VIEW])),
+):
+    """Read-only identity facts this institution locked at onboarding.
+
+    Gate payloads are already canonical and digest-bound; this endpoint only
+    projects the non-secret fields an institution admin must be able to see
+    (legal identity, statutory codes, pending exceptions, retention, owners).
+    No secrets, vault refs or asset bytes are ever returned.
+    """
+    if not ctx.institution_id:
+        raise HTTPException(status_code=403, detail={"error_code": "TENANT_MISMATCH"})
+    from app.models.institution import Institution
+    from app.models.tenant_onboarding_record import TenantOnboardingRecord
+
+    factory = get_session_factory()
+    async with factory() as session:
+        inst = await session.get(Institution, ctx.institution_id)
+        identity = {
+            "name": inst.name if inst else None,
+            "legal_name": inst.legal_name if inst else None,
+            "display_name": inst.display_name if inst else None,
+            "institution_type": inst.institution_type if inst else None,
+            "state": inst.state if inst else None,
+            "affiliation_board": inst.affiliation_board if inst else None,
+            "affiliation_code": inst.affiliation_code if inst else None,
+            "progression_rule": inst.progression_rule if inst else None,
+        }
+        row = (
+            await session.execute(
+                select(TenantOnboardingRecord)
+                .where(TenantOnboardingRecord.institution_id == ctx.institution_id)
+                .order_by(TenantOnboardingRecord.version.desc())
+                .limit(1)
+            )
+        ).scalar_one_or_none()
+        if row is None:
+            return {"locked": False, "version": None, "payload_sha256": None, **identity}
+        payload = dict(row.payload_json or {})
+        legal = dict(payload.get("legal") or {})
+        codes = dict(legal.get("govt_codes") or {})
+        compliance = dict(payload.get("compliance") or {})
+        governance = dict(payload.get("governance") or {})
+        return {
+            **identity,
+            "locked": True,
+            "version": row.version,
+            "payload_sha256": row.payload_sha256,
+            "legal_name": legal.get("legal_name"),
+            "entity_type": legal.get("entity_type"),
+            "registration_no": legal.get("registration_no"),
+            "registration_authority": legal.get("registration_authority"),
+            "pan": legal.get("pan"),
+            "govt_codes": codes,
+            "pending_exceptions": [
+                {
+                    "field": e.get("field"),
+                    "expected_by": e.get("expected_by"),
+                    "evidence_ref": e.get("evidence_ref"),
+                    "approved_by": e.get("approved_by"),
+                    "approved_at": e.get("approved_at"),
+                }
+                for e in (legal.get("pending_exceptions") or [])
+            ],
+            "dpa_accepted": compliance.get("dpa_accepted"),
+            "grievance_officer": compliance.get("grievance_officer"),
+            "retention": compliance.get("retention"),
+            "academic_owner": governance.get("academic_owner"),
+            "accounts_owner": governance.get("accounts_owner"),
+            "single_owner_attested": governance.get("single_owner_attested"),
+        }
+
+
 @router.get("/settings")
 async def get_institution_settings(
     ctx: AuthContext = Depends(authorize(permissions=[Permission.CONFIG_VIEW])),
@@ -91,6 +173,27 @@ async def update_institution_settings(
     unknown = set(body.values) - set(ALLOWED)
     if unknown:
         raise HTTPException(status_code=400, detail={"error_code": "UNKNOWN_SETTING", "keys": sorted(unknown)})
+    wanted_archetype = body.values.get("archetype") or body.values.get("tenant_archetype")
+    wanted_bands = body.values.get("institution_bands")
+    if wanted_archetype is not None or wanted_bands is not None:
+        factory_check = get_session_factory()
+        async with factory_check() as check:
+            try:
+                if wanted_archetype is not None:
+                    await assert_identity_agreement(
+                        check,
+                        ctx.institution_id,
+                        archetype=str(wanted_archetype),
+                    )
+                if wanted_bands is not None and isinstance(wanted_bands, (list, tuple)):
+                    await assert_bands_for(
+                        check, ctx.institution_id, list(wanted_bands)
+                    )
+            except IdentityMismatchError as exc:
+                raise HTTPException(
+                    status_code=400,
+                    detail={"error_code": "IDENTITY_MISMATCH", "message": str(exc)},
+                ) from exc
     factory = get_session_factory()
     async with factory() as session:
         handed_over = (

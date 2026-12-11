@@ -182,6 +182,57 @@ ARCHETYPE_ADMISSION_TYPES: dict[str, list[str]] = {
 }
 
 
+def _validate_infrastructure_blocks(value: Any) -> list[str]:
+    """Names of the institution's own blocks/buildings/hostels/wings.
+
+    Institutional local data — the tenant records it once and owns it.
+    Counts of campuses/departments/courses stay authoritative in their
+    own tables; this list is only for the physical/organisational blocks
+    the institution wants to name for its own use.
+    """
+    if not isinstance(value, (list, tuple)):
+        raise InvalidSettingValueError("infrastructure_blocks must be a list")
+    cleaned: list[str] = []
+    for item in value:
+        if not isinstance(item, str) or not item.strip():
+            raise InvalidSettingValueError("infrastructure_blocks entries must be non-empty strings")
+        name = item.strip()
+        if len(name) > 60:
+            raise InvalidSettingValueError("infrastructure_blocks entries must be 60 characters or fewer")
+        if name not in cleaned:
+            cleaned.append(name)
+    return cleaned
+
+
+def _validate_progression_rule(value: Any) -> str:
+    if value not in ("annual_grade", "credit_based"):
+        raise InvalidSettingValueError("progression_rule must be annual_grade or credit_based")
+    return str(value)
+
+
+def _validate_institution_bands(value: Any) -> list[str]:
+    """Stage bands an institution actually serves (pre-primary, 6–10, 11–12…).
+
+    The type/band agreement check needs a DB read and lives in
+    core.institution_identity (called by every write path). This validator
+    only enforces the vocabulary and shape.
+    """
+    from app.core.institution_identity import ALL_BANDS
+
+    if not isinstance(value, (list, tuple)):
+        raise InvalidSettingValueError("institution_bands must be a list")
+    cleaned: list[str] = []
+    for item in value:
+        if not isinstance(item, str) or not item.strip():
+            raise InvalidSettingValueError("institution_bands entries must be non-empty strings")
+        key = item.strip()
+        if key not in ALL_BANDS:
+            raise InvalidSettingValueError(f"Unknown institution band {key!r}")
+        if key not in cleaned:
+            cleaned.append(key)
+    return cleaned
+
+
 def _validate_admission_types(value: Any) -> list[str]:
     """Enabled admission types (how a student enters: Regular, Lateral...).
 
@@ -361,6 +412,45 @@ REGISTRY: dict[str, SettingSpec] = {
                 "the data may be purged as soon as the exit is approved."
             ),
             validator=_validate_retention_days,
+        ),
+        SettingSpec(
+            key="progression_rule",
+            value_type=SettingType.STRING,
+            default="annual_grade",
+            description=(
+                "How students move between years: annual_grade for schools "
+                "and coaching centres, credit_based for colleges/universities. "
+                "The institutions.progression_rule column is authoritative "
+                "until this scoped setting overrides it."
+            ),
+            validator=_validate_progression_rule,
+            institution_column="progression_rule",
+        ),
+        SettingSpec(
+            key="infrastructure_blocks",
+            value_type=SettingType.STRING_LIST,
+            default=[],
+            description=(
+                "The institution's own physical/organisational blocks — "
+                "buildings, hostels, wings or campus blocks. Recorded and "
+                "owned by the institution admin, never by the platform."
+            ),
+            validator=_validate_infrastructure_blocks,
+        ),
+        SettingSpec(
+            key="institution_bands",
+            value_type=SettingType.STRING_LIST,
+            default=[],
+            description=(
+                "Which part of the education ladder this institution serves. "
+                "Schools may select pre-primary, primary 1–5, middle 6–8, "
+                "secondary 9–10, senior-secondary 11–12, a combined 6–10 "
+                "school, or composite K–12; colleges/universities select "
+                "diploma, UG, PG or university-with-colleges; coaching "
+                "centres select their own variants. Chosen by the super "
+                "admin in the setup draft, shown read-only to the institution."
+            ),
+            validator=_validate_institution_bands,
         ),
         SettingSpec(
             key="admission_types",

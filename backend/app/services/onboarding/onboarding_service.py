@@ -120,6 +120,8 @@ async def _project(
     session: AsyncSession, *, institution_id: str, payload: OnboardingGatesPayload,
     archetype: str, actor_id: str, state: str | None = None,
 ) -> tuple[str, ...]:
+    from app.core.institution_identity import progression_rule_for
+
     projection = counter_projection(payload.financial)
     # Identity projection: the locked gates are the source of truth for who
     # the institution legally is, so publish writes those facts onto the
@@ -139,7 +141,14 @@ async def _project(
             inst.institution_type = mapped_type
         if state:
             inst.state = state
+        inst.progression_rule = progression_rule_for(archetype)
     await set_setting("tenant_archetype", archetype, session=session, actor_id=actor_id)
+    await set_setting(
+        "progression_rule",
+        progression_rule_for(archetype),
+        session=session,
+        actor_id=actor_id,
+    )
     await set_setting(
         "fiscal_year_start_month", payload.financial.policies.fiscal_year_start_month,
         session=session, actor_id=actor_id,
