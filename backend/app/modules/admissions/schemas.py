@@ -414,6 +414,9 @@ class AdmissionCreate(BaseModel):
     academic_year: str | None = Field(None, max_length=7, description="YYYY-YY")
     batch_id: int | None = Field(None, description="admission_batches.id")
     admission_type: str | None = Field(None, max_length=30)
+    fee_structure_id: str | None = Field(
+        None, max_length=40, description="Preferred fee structure chosen in the wizard; agreement still happens via agree_fee."
+    )
     attachment_ids: list[str] = Field(default_factory=list)
 
 

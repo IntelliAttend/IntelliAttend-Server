@@ -233,6 +233,7 @@ class AdmissionService:
             "section_id": row.section_id,
             "roll_number": row.roll_number,
             "batch_year": row.batch_year,
+            "academic_year": row.academic_year,
             "admission_type": row.admission_type,
             "fee_structure_id": row.fee_structure_id,
             "student_id": row.student_id,
@@ -366,6 +367,7 @@ class AdmissionService:
             academic_year=data.get("academic_year"),
             batch_id=data.get("batch_id"),
             admission_type=data.get("admission_type"),
+            fee_structure_id=data.get("fee_structure_id"),
             created_by=created_by,
         )
         stamp_instance(admission)
