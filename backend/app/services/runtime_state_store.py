@@ -13,6 +13,8 @@ Redis Key Patterns Owned:
   - session_auth:{session_id}     STRING — OTP auth payload (Phase 1)
   - session_auth:otp:{otp}        STRING — OTP → session_id reverse index
   - otp_attempt:{session_id}      STRING (INCR) — OTP attempt counter
+  - guardian_otp:{phone}          STRING — admission guardian OTP hash (tenant-namespaced)
+  - guardian_otp_attempt:{phone}  STRING (INCR) — guardian OTP attempt counter
   - ws_ticket:{ticket}            STRING — short-lived WebSocket auth ticket
   - presence:board:{board_id}     STRING — board presence heartbeat
 """
@@ -29,6 +31,8 @@ logger = logging.getLogger(__name__)
 SESSION_AUTH_PREFIX = "session_auth:"
 OTP_INDEX_PREFIX = "session_auth:otp:"
 OTP_ATTEMPT_PREFIX = "otp_attempt:"
+GUARDIAN_OTP_PREFIX = "guardian_otp:"
+GUARDIAN_OTP_ATTEMPT_PREFIX = "guardian_otp_attempt:"
 ACTIVE_SESSIONS_SET = "active_sessions:ids"
 
 
@@ -428,6 +432,70 @@ class RuntimeStateStore:
         except Exception as e:
             logger.warning(
                 "RuntimeStateStore.increment_otp_attempt failed for %s: %s", session_id, e
+            )
+            return 0
+
+    # ── Guardian OTP (admissions phone verification) ─────────────────
+
+    async def store_guardian_otp(self, phone: str, otp_hash: str, ttl: int = 300) -> bool:
+        """Store a guardian OTP hash. False when Redis is unavailable."""
+        r = redis_core.redis_client
+        if not r:
+            return False
+        try:
+            await r.set(redis_core.tenant_key(f"{GUARDIAN_OTP_PREFIX}{phone}"), otp_hash, ex=ttl)
+            return True
+        except Exception as e:
+            logger.warning("RuntimeStateStore.store_guardian_otp failed for %s: %s", phone, e)
+            return False
+
+    async def get_guardian_otp(self, phone: str) -> str | None:
+        r = redis_core.redis_client
+        if not r:
+            return None
+        try:
+            raw = await r.get(redis_core.tenant_key(f"{GUARDIAN_OTP_PREFIX}{phone}"))
+            return str(raw) if raw else None
+        except Exception as e:
+            logger.warning("RuntimeStateStore.get_guardian_otp failed for %s: %s", phone, e)
+            return None
+
+    async def delete_guardian_otp(self, phone: str) -> None:
+        r = redis_core.redis_client
+        if not r:
+            return
+        try:
+            await r.delete(
+                redis_core.tenant_key(f"{GUARDIAN_OTP_PREFIX}{phone}"),
+                redis_core.tenant_key(f"{GUARDIAN_OTP_ATTEMPT_PREFIX}{phone}"),
+            )
+        except Exception as e:
+            logger.warning("RuntimeStateStore.delete_guardian_otp failed for %s: %s", phone, e)
+
+    async def guardian_otp_attempt_count(self, phone: str) -> int:
+        r = redis_core.redis_client
+        if not r:
+            return 0
+        try:
+            raw = await r.get(redis_core.tenant_key(f"{GUARDIAN_OTP_ATTEMPT_PREFIX}{phone}"))
+            return int(raw) if raw else 0
+        except Exception:
+            return 0
+
+    async def increment_guardian_otp_attempt(self, phone: str, ttl: int = 300) -> int:
+        """INCR guardian OTP attempts; the counter dies with the OTP window."""
+        r = redis_core.redis_client
+        if not r:
+            return 0
+        try:
+            key = redis_core.tenant_key(f"{GUARDIAN_OTP_ATTEMPT_PREFIX}{phone}")
+            count: int = cast(int, await r.incr(key))
+            if count == 1:
+                await r.expire(key, ttl)
+            return count
+        except Exception as e:
+            logger.warning(
+                "RuntimeStateStore.increment_guardian_otp_attempt failed for %s: %s", phone, e
             )
             return 0
 

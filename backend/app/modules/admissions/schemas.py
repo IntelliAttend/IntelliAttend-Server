@@ -526,3 +526,12 @@ class AdmissionListOut(BaseModel):
     total: int
     limit: int
     offset: int
+
+
+class GuardianOtpSend(BaseModel):
+    phone: str = Field(..., min_length=3, max_length=20)
+
+
+class GuardianOtpVerify(BaseModel):
+    phone: str = Field(..., min_length=3, max_length=20)
+    code: str = Field(..., min_length=4, max_length=10)

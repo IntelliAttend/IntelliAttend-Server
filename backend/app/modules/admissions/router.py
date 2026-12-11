@@ -46,6 +46,8 @@ from app.modules.admissions.schemas import (
     AdmissionEnrol,
     AttestRequest,
     DocumentVerifyRequest,
+    GuardianOtpSend,
+    GuardianOtpVerify,
     PublicAdmissionApply,
 )
 from app.services.admission_service import (
@@ -130,6 +132,62 @@ async def create_admission(
         )
     except AdmissionError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+
+
+@router.post("/guardian-otp/send")
+@limiter.limit("5/minute", key_func=get_ip_key)
+async def guardian_otp_send(
+    request: Request,
+    body: GuardianOtpSend,
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.ADMISSION_SUBMIT])),
+):
+    """Send a WhatsApp verification code to a guardian phone (SMS fallback)."""
+    from app.core.config import PRODUCTION_ENVIRONMENTS, settings
+    from app.services.guardian_otp_service import GuardianOtpError, send_guardian_otp
+
+    try:
+        result = await send_guardian_otp(body.phone)
+    except GuardianOtpError as exc:
+        code = status.HTTP_503_SERVICE_UNAVAILABLE if exc.reason == "unavailable" else status.HTTP_400_BAD_REQUEST
+        detail = "Verification is temporarily unavailable." if exc.reason == "unavailable" else "That phone number cannot receive a verification code."
+        raise HTTPException(status_code=code, detail=detail) from exc
+
+    if not result["sent"]:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="Could not deliver the verification code on WhatsApp or SMS.",
+        )
+
+    is_prod = settings.ENVIRONMENT.strip().lower() in PRODUCTION_ENVIRONMENTS
+    return {
+        "sent": True,
+        "channel": result["channel"],
+        "masked_phone": result["masked_phone"],
+        "expires_in_seconds": result["expires_in_seconds"],
+        "dev_code": None if is_prod else result["code"],
+    }
+
+
+@router.post("/guardian-otp/verify")
+async def guardian_otp_verify(
+    body: GuardianOtpVerify,
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.ADMISSION_SUBMIT])),
+):
+    """Verify a guardian code. Success locks the number on the admission UI."""
+    from app.services.guardian_otp_service import GuardianOtpError, verify_guardian_otp
+
+    try:
+        verified_at = await verify_guardian_otp(body.phone, body.code)
+    except GuardianOtpError as exc:
+        detail = (
+            "Too many incorrect attempts. Please request a new code."
+            if exc.reason == "too_many_attempts"
+            else "Invalid or expired verification code."
+        )
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST, detail=detail
+        ) from exc
+    return {"verified": True, "verified_at": verified_at}
 
 
 async def _public_institution(slug: str):
