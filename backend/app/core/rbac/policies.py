@@ -125,6 +125,7 @@ ROLE_PERMISSIONS: dict[str, list[Permission]] = {
         Permission.ADMISSION_APPROVE,
         Permission.ADMISSION_CANCEL,
         Permission.ADMISSION_ENROL,
+        Permission.ADMISSION_DELETE,
         Permission.PROMOTION_APPROVE,
         Permission.TC_SUBMIT,
         Permission.TC_CLEAR,

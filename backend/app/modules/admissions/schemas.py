@@ -445,6 +445,12 @@ class DocumentVerifyRequest(BaseModel):
     verified: bool
 
 
+class AttestRequest(BaseModel):
+    """Mark an onboarding tab as attested-none (truthfully empty)."""
+
+    tab: str = Field(..., min_length=3, max_length=30, description="medical | siblings | notes | family_photos")
+
+
 class AdmissionAct(BaseModel):
     """Move an admission along its workflow."""
 

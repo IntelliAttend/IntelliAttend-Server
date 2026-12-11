@@ -98,6 +98,7 @@ TRANSITIONS: dict[str, list[tuple[str, str, str, str, str | None, bool, int | No
         ("fee_selected", "cancel", "cancelled", "Cancel", "admission:submit", True, None, False),
         ("draft", "cancel", "cancelled", "Cancel", "admission:submit", True, None, False),
         ("approved", "enrol", "student", "Create student record", "admission:enrol", True, None, False),
+        ("cancelled", "resume", "draft", "Resume admission", "admission:submit", False, None, False),
     ],
     "fee.refund": [
         ("requested", "approve", "approved", "Approve refund", "refund:approve", False, 24, False),

@@ -94,6 +94,7 @@ class Permission(str, Enum):
     ADMISSION_APPROVE = "admission:approve"
     ADMISSION_CANCEL = "admission:cancel"
     ADMISSION_ENROL = "admission:enrol"
+    ADMISSION_DELETE = "admission:delete"
     PROMOTION_APPROVE = "promotion:approve"
     TC_SUBMIT = "tc:submit"
     TC_CLEAR = "tc:clear"
@@ -210,6 +211,7 @@ PERMISSION_MODULE: dict[Permission, str] = {
     Permission.ADMISSION_APPROVE: "admissions",
     Permission.ADMISSION_CANCEL: "admissions",
     Permission.ADMISSION_ENROL: "admissions",
+    Permission.ADMISSION_DELETE: "admissions",
     # ── money ──
     Permission.FEE_VIEW: "fees",
     Permission.FEE_MANAGE: "fees",
