@@ -65,6 +65,28 @@ REQUIRED_DOCUMENTS: tuple[tuple[str, str], ...] = (
     ("previous_report_card", "Previous Report Card"),
 )
 
+# Entry-page tabs in display order. Onboarding progress = completed / total;
+# 100% means the student is fully onboarded (admission info is captured by
+# the wizard, the rest is completed on the entry screen).
+ONBOARDING_TABS = (
+    "admission_info",
+    "additional_info",
+    "fee_record",
+    "medical",
+    "sibling",
+    "office_use",
+    "documents",
+    "family_photos",
+    "notes",
+    "subjects",
+)
+
+# Tabs an office user may attest as "nothing to record" (no medical
+# conditions, no siblings, no notes, no family photo) instead of leaving
+# progress stranded below 100% for a truthfully empty section.
+ATTESTABLE_TABS = {"medical", "siblings", "notes", "family_photos"}
+
+
 class AdmissionError(Exception):
     """Base class for admission failures."""
 
@@ -214,7 +236,15 @@ class AdmissionService:
             "student_id": row.student_id,
             "enrolled_at": row.enrolled_at.isoformat() if row.enrolled_at else None,
             "created_at": row.created_at.isoformat() if row.created_at else None,
+            "deleted_at": row.deleted_at.isoformat() if row.deleted_at else None,
+            "onboarding_attestations": row.onboarding_attestations or {},
         }
+
+    @staticmethod
+    def _assert_not_deleted(admission: Admission) -> None:
+        """Deleted admissions are display-only tombstones: never editable."""
+        if admission.deleted_at is not None:
+            raise AdmissionStateError("Admission is deleted and read-only")
 
     # ------------------------------------------------------------------
     # Stage 0 - enquiry
@@ -432,6 +462,7 @@ class AdmissionService:
         ).scalar_one_or_none()
         if admission is None:
             raise AdmissionNotFoundError(f"No admission {admission_id!r}")
+        AdmissionService._assert_not_deleted(admission)
         if admission.state not in ("draft", "registered"):
             raise AdmissionStateError(
                 f"Cannot edit an admission in state {admission.state!r}"
@@ -865,6 +896,139 @@ class AdmissionService:
                 "url": url,
             })
         out["family_photos"] = photo_out
+        out.update(
+            (await AdmissionService._progress_map(session, [row])).get(row.id, {})
+        )
+        return out
+
+    @staticmethod
+    async def _progress_map(
+        session: AsyncSession, rows: list[Admission]
+    ) -> dict[str, dict[str, Any]]:
+        """Per-admission onboarding completion over ONBOARDING_TABS.
+
+        Bulk-loads tab presence with a handful of IN queries (no N+1), and
+        mirrors the checklist/subjects rules used by the detail endpoints.
+        """
+        if not rows:
+            return {}
+        from app.models.department import Course, Program
+
+        ids = [r.id for r in rows]
+
+        async def _present(model: Any) -> set[str]:
+            got = (
+                await session.execute(
+                    scope_select(
+                        select(model.admission_id).where(model.admission_id.in_(ids)),
+                        model,
+                    )
+                )
+            ).scalars().all()
+            return set(got)
+
+        async def _counts(model: Any) -> dict[str, int]:
+            got = (
+                await session.execute(
+                    scope_select(
+                        select(model.admission_id, func.count())
+                        .where(model.admission_id.in_(ids))
+                        .group_by(model.admission_id),
+                        model,
+                    )
+                )
+            ).all()
+            return {aid: int(n) for aid, n in got}
+
+        additional_ids = await _present(StudentAdditionalInfo)
+        office_ids = await _present(StudentOfficeUse)
+        sibling_counts = await _counts(StudentSibling)
+        note_counts = await _counts(StudentNote)
+        photo_counts = await _counts(StudentFamilyPhoto)
+        medical_obs_ids = await _present(StudentMedicalObservation)
+        medical_ill_ids = await _present(StudentIllnessRecord)
+
+        all_docs = (
+            await session.execute(
+                scope_select(
+                    select(StudentDocument).where(
+                        StudentDocument.admission_id.in_(ids),
+                        StudentDocument.deleted_at.is_(None),
+                    ),
+                    StudentDocument,
+                )
+            )
+        ).scalars().all()
+        docs_by_adm: dict[str, list[Any]] = {}
+        for doc in all_docs:
+            docs_by_adm.setdefault(doc.admission_id, []).append(doc)
+
+        # Subjects resolve programme/section -> department -> courses
+        # (same rule as GET /admissions/{id}/subjects).
+        section_ids = {r.section_id for r in rows if r.section_id}
+        section_prog: dict[str, str] = {}
+        if section_ids:
+            sec_rows = (
+                await session.execute(
+                    scope_select(select(Section).where(Section.id.in_(section_ids)), Section)
+                )
+            ).scalars().all()
+            section_prog = {s.id: s.program_id for s in sec_rows if s.program_id}
+        prog_ids = {r.programme_id for r in rows if r.programme_id} | set(section_prog.values())
+        prog_dept: dict[str, str] = {}
+        if prog_ids:
+            prog_rows = (
+                await session.execute(
+                    scope_select(select(Program).where(Program.id.in_(prog_ids)), Program)
+                )
+            ).scalars().all()
+            prog_dept = {p.id: p.department_id for p in prog_rows if p.department_id}
+        course_depts: set[str] = set()
+        if prog_dept:
+            course_rows = (
+                await session.execute(
+                    scope_select(
+                        select(Course.department_id).where(
+                            Course.department_id.in_(set(prog_dept.values()))
+                        ),
+                        Course,
+                    )
+                )
+            ).scalars().all()
+            course_depts = set(course_rows)
+
+        out: dict[str, dict[str, Any]] = {}
+        for r in rows:
+            attest = r.onboarding_attestations or {}
+            docs_for = docs_by_adm.get(r.id, [])
+            documents_complete = all(
+                bool(
+                    (match := next((d for d in docs_for if AdmissionService._doc_matches(d, label)), None))
+                    and match.verified_at
+                )
+                for _key, label in REQUIRED_DOCUMENTS
+            )
+            medical_data = bool(
+                r.medical_notes or r.allergies or r.chronic_conditions or r.medication
+            ) or r.id in medical_obs_ids or r.id in medical_ill_ids
+            dept_id = prog_dept.get(r.programme_id or section_prog.get(r.section_id or "", ""), "")
+            tabs = {
+                "admission_info": True,
+                "additional_info": r.id in additional_ids,
+                "fee_record": bool(r.fee_structure_id),
+                "medical": medical_data or "medical" in attest,
+                "sibling": sibling_counts.get(r.id, 0) > 0 or "siblings" in attest,
+                "office_use": r.id in office_ids,
+                "documents": documents_complete,
+                "family_photos": photo_counts.get(r.id, 0) > 0 or "family_photos" in attest,
+                "notes": note_counts.get(r.id, 0) > 0 or "notes" in attest,
+                "subjects": dept_id in course_depts,
+            }
+            done = sum(1 for v in tabs.values() if v)
+            out[r.id] = {
+                "onboarding_progress": round(100 * done / len(ONBOARDING_TABS)),
+                "onboarding_tabs": tabs,
+            }
         return out
 
     @staticmethod
@@ -874,17 +1038,35 @@ class AdmissionService:
         state: str | None = None,
         campus_id: str | None = None,
         section_id: str | None = None,
+        academic_year: str | None = None,
+        deleted: bool = False,
         search: str | None = None,
         limit: int = 100,
         offset: int = 0,
     ) -> tuple[list[dict[str, Any]], int]:
         stmt = scope_select(select(Admission), Admission)
+        count_stmt = scope_select(
+            select(func.count()).select_from(Admission), Admission
+        )
+        # Deleted rows are tombstones: hidden from the working list, and
+        # shown only when explicitly requested (admin read-only view).
+        deleted_filter = (
+            Admission.deleted_at.is_not(None) if deleted else Admission.deleted_at.is_(None)
+        )
+        stmt = stmt.where(deleted_filter)
+        count_stmt = count_stmt.where(deleted_filter)
         if state:
             stmt = stmt.where(Admission.state == state)
+            count_stmt = count_stmt.where(Admission.state == state)
         if campus_id:
             stmt = stmt.where(Admission.campus_id == campus_id)
+            count_stmt = count_stmt.where(Admission.campus_id == campus_id)
         if section_id:
             stmt = stmt.where(Admission.section_id == section_id)
+            count_stmt = count_stmt.where(Admission.section_id == section_id)
+        if academic_year:
+            stmt = stmt.where(Admission.academic_year == academic_year)
+            count_stmt = count_stmt.where(Admission.academic_year == academic_year)
         if search:
             like = f"%{search.strip()}%"
             stmt = stmt.where(
@@ -894,15 +1076,6 @@ class AdmissionService:
                 | Admission.guardian_phone.ilike(like)
             )
 
-        count_stmt = scope_select(
-            select(func.count()).select_from(Admission), Admission
-        )
-        if state:
-            count_stmt = count_stmt.where(Admission.state == state)
-        if campus_id:
-            count_stmt = count_stmt.where(Admission.campus_id == campus_id)
-        if section_id:
-            count_stmt = count_stmt.where(Admission.section_id == section_id)
         total = int((await session.execute(count_stmt)).scalar() or 0)
 
         rows = (
@@ -910,7 +1083,13 @@ class AdmissionService:
                 stmt.order_by(Admission.created_at.desc()).limit(limit).offset(offset)
             )
         ).scalars().all()
-        return [AdmissionService._serialize(r) for r in rows], total
+        progress = await AdmissionService._progress_map(session, rows)
+        items = []
+        for r in rows:
+            item = AdmissionService._serialize(r)
+            item.update(progress.get(r.id, {}))
+            items.append(item)
+        return items, total
 
     # ------------------------------------------------------------------
     # flow
@@ -974,6 +1153,7 @@ class AdmissionService:
         ).scalar_one_or_none()
         if admission is None:
             raise AdmissionNotFoundError(f"No admission {admission_id!r}")
+        AdmissionService._assert_not_deleted(admission)
         if not admission.workflow_instance_id:
             raise AdmissionStateError("Admission has no workflow instance")
 
@@ -1019,6 +1199,86 @@ class AdmissionService:
                 session, admission, action, comment=comment,
             )
         return out
+
+    # ------------------------------------------------------------------
+    # delete (admin tombstone) + onboarding attestations
+    # ------------------------------------------------------------------
+    @staticmethod
+    async def delete_admission(
+        admission_id: str,
+        *,
+        actor_id: str | None = None,
+        session: AsyncSession | None = None,
+    ) -> dict[str, Any]:
+        """Soft-delete an admission permanently (display-only afterwards).
+
+        Enrolled students can never be deleted — they exit through the
+        withdrawal flow, because fees/attendance/exams already hang off
+        the student record. Cancelled admissions can be resumed instead;
+        deletion is the terminal, irreversible path.
+        """
+        if session is not None:
+            return await AdmissionService._delete_in(session, admission_id, actor_id=actor_id)
+        factory = get_session_factory()
+        async with factory() as own:
+            result = await AdmissionService._delete_in(own, admission_id, actor_id=actor_id)
+            await own.commit()
+            return result
+
+    @staticmethod
+    async def _delete_in(
+        session: AsyncSession, admission_id: str, *, actor_id: str | None
+    ) -> dict[str, Any]:
+        admission = (
+            await session.execute(
+                scope_select(select(Admission).where(Admission.id == admission_id), Admission)
+            )
+        ).scalar_one_or_none()
+        if admission is None:
+            raise AdmissionNotFoundError(f"No admission {admission_id!r}")
+        if admission.deleted_at is not None:
+            raise AdmissionStateError("Admission is already deleted")
+        if admission.state == "student" or admission.student_id:
+            raise AdmissionStateError(
+                "Enrolled student admissions cannot be deleted; use the withdrawal flow"
+            )
+        admission.deleted_at = datetime.now(UTC)
+        await session.flush()
+        logger.info(
+            "admission deleted (tombstone): %s (%s) by %s",
+            admission.application_no, admission.id, actor_id,
+        )
+        return AdmissionService._serialize(admission)
+
+    @staticmethod
+    async def attest(
+        session: AsyncSession,
+        admission_id: str,
+        tab: str,
+        *,
+        actor_id: str | None = None,
+    ) -> dict[str, Any]:
+        """Stamp a tab as attested-none (truthfully empty) for progress."""
+        if tab not in ATTESTABLE_TABS:
+            raise AdmissionError(
+                f"Tab {tab!r} cannot be attested; attestable tabs: {sorted(ATTESTABLE_TABS)}"
+            )
+        admission = (
+            await session.execute(
+                scope_select(select(Admission).where(Admission.id == admission_id), Admission)
+            )
+        ).scalar_one_or_none()
+        if admission is None:
+            raise AdmissionNotFoundError(f"No admission {admission_id!r}")
+        AdmissionService._assert_not_deleted(admission)
+        attestations = dict(admission.onboarding_attestations or {})
+        attestations[tab] = {"by": actor_id, "at": datetime.now(UTC).isoformat()}
+        admission.onboarding_attestations = attestations
+        await session.flush()
+        progress = (
+            await AdmissionService._progress_map(session, [admission])
+        ).get(admission.id, {})
+        return {"admission_id": admission.id, "tab": tab, "attestations": attestations, **progress}
 
     # ------------------------------------------------------------------
     # document checklist, merit/seats, guardian notification, printing
@@ -1075,6 +1335,13 @@ class AdmissionService:
         ))).scalar_one_or_none()
         if doc is None or doc.admission_id != admission_id or doc.deleted_at is not None:
             raise AdmissionNotFoundError(f"No document {document_id!r} on this admission")
+        owning = (
+            await session.execute(
+                scope_select(select(Admission).where(Admission.id == admission_id), Admission)
+            )
+        ).scalar_one_or_none()
+        if owning is not None:
+            AdmissionService._assert_not_deleted(owning)
         if verified:
             doc.verified_at = datetime.now(UTC)
             doc.verified_by = actor_id

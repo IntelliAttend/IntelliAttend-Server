@@ -187,6 +187,13 @@ class Admission(Base):
         onupdate=lambda: datetime.now(UTC),
     )
     deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    onboarding_attestations: Mapped[dict[str, Any]] = mapped_column(
+        JSONB().with_variant(JSON, "sqlite"),
+        nullable=False,
+        default=dict,
+        server_default=text("'{}'"),
+        comment="Per-tab 'none/confirmed' attestations for onboarding progress: {tab: {by, at}}.",
+    )
 
     __table_args__ = (
         Index("uq_admissions_application_no", "institution_id", "application_no", unique=True),

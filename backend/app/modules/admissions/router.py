@@ -44,6 +44,7 @@ from app.modules.admissions.schemas import (
     AdmissionAct,
     AdmissionCreate,
     AdmissionEnrol,
+    AttestRequest,
     DocumentVerifyRequest,
     PublicAdmissionApply,
 )
@@ -234,6 +235,8 @@ async def list_admissions(
     state: str | None = Query(None, max_length=40),
     campus_id: str | None = Query(None, max_length=50),
     section_id: str | None = Query(None, max_length=50),
+    academic_year: str | None = Query(None, max_length=7),
+    deleted: bool = Query(False),
     search: str | None = Query(None, max_length=150),
     limit: int = Query(100, ge=1, le=500),
     offset: int = Query(0, ge=0),
@@ -246,6 +249,8 @@ async def list_admissions(
             state=state,
             campus_id=campus_id,
             section_id=section_id,
+            academic_year=academic_year,
+            deleted=deleted,
             search=search,
             limit=limit,
             offset=offset,
@@ -436,6 +441,45 @@ async def print_admission(
         except AdmissionNotFoundError as exc:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
     return HTMLResponse(content=html)
+
+
+@router.delete("/{admission_id}")
+async def delete_admission(
+    admission_id: str,
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.ADMISSION_DELETE])),
+):
+    """Permanently soft-delete an admission (admin only, display-only tombstone)."""
+    try:
+        return await AdmissionService.delete_admission(admission_id, actor_id=ctx.user_id)
+    except AdmissionNotFoundError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except AdmissionStateError as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
+    except AdmissionError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+
+
+@router.post("/{admission_id}/attest")
+async def attest_admission_tab(
+    admission_id: str,
+    body: AttestRequest,
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.ADMISSION_SUBMIT])),
+):
+    """Stamp a tab as attested-none for onboarding progress."""
+    factory = get_session_factory()
+    async with factory() as session:
+        try:
+            result = await AdmissionService.attest(
+                session, admission_id, body.tab, actor_id=ctx.user_id
+            )
+        except AdmissionNotFoundError as exc:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+        except AdmissionStateError as exc:
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
+        except AdmissionError as exc:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+        await session.commit()
+        return result
 
 
 @router.get("/{admission_id}/subjects")

@@ -156,6 +156,26 @@ def _validate_retention_days(value: Any) -> int:
     return value
 
 
+def _validate_admission_services(value: Any) -> list[str]:
+    """Enabled admission categories/services (e.g. DayScholar, Residential).
+
+    At least one service must stay enabled — an admission always has a
+    category. Names are capped at 20 chars to fit admissions.category.
+    """
+    if not isinstance(value, (list, tuple)) or not value:
+        raise InvalidSettingValueError("admission_services must be a non-empty list")
+    cleaned: list[str] = []
+    for item in value:
+        if not isinstance(item, str) or not item.strip():
+            raise InvalidSettingValueError("admission_services entries must be non-empty strings")
+        name = item.strip()
+        if len(name) > 20:
+            raise InvalidSettingValueError("admission_services entries must be 20 characters or fewer")
+        if name not in cleaned:
+            cleaned.append(name)
+    return cleaned
+
+
 # ── the registry ──────────────────────────────────────────────────────
 # Every key the platform knows. A key not listed here cannot be stored.
 REGISTRY: dict[str, SettingSpec] = {
@@ -291,6 +311,18 @@ REGISTRY: dict[str, SettingSpec] = {
                 "the data may be purged as soon as the exit is approved."
             ),
             validator=_validate_retention_days,
+        ),
+        SettingSpec(
+            key="admission_services",
+            value_type=SettingType.STRING_LIST,
+            default=["DayScholar", "Residential", "Semi-Residential", "Transport"],
+            description=(
+                "Admission categories/services this institution offers "
+                "(e.g. DayScholar, Residential, Semi-Residential, Transport). "
+                "The admission forms offer only these, so setup decides what "
+                "the office can pick."
+            ),
+            validator=_validate_admission_services,
         ),
     )
 }

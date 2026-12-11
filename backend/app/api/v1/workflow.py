@@ -41,6 +41,7 @@ from app.services.system.document_series_service import (
     DocumentSeriesError,
     DocumentSeriesService,
     SeriesInactiveError,
+    SeriesLockedError,
     SeriesNotFoundError,
 )
 
@@ -73,6 +74,15 @@ class SeriesRequest(BaseModel):
     prefix: str = Field("", max_length=20)
     suffix: str = Field("", max_length=20)
     padding: int = Field(6, ge=1, le=12)
+
+
+class SeriesConfigureRequest(BaseModel):
+    scope_chain: str = Field("default", max_length=120)
+    fiscal_key: str = Field("", max_length=20)
+    prefix: str | None = Field(None, max_length=20)
+    suffix: str | None = Field(None, max_length=20)
+    padding: int | None = Field(None, ge=1, le=12)
+    next_value: int | None = Field(None, ge=1)
 
 
 class NumberRequest(BaseModel):
@@ -319,4 +329,37 @@ async def read_series(
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND, detail="No such series"
             )
+        return state
+
+
+@documents_router.post("/series/{series_key}/configure")
+async def configure_series(
+    series_key: str,
+    body: SeriesConfigureRequest,
+    ctx: AuthContext = Depends(authorize(permissions=[Permission.WORKFLOW_ADMIN])),
+):
+    """Administer a numbering series: format + starting number.
+
+    Format locks once the series has issued a number; the next number may
+    only be raised (legacy-register continuation). See
+    DocumentSeriesService.configure_series for the guarded rules.
+    """
+    factory = get_session_factory()
+    async with factory() as session:
+        try:
+            state = await DocumentSeriesService.configure_series(
+                session,
+                series_key=series_key,
+                scope_chain=body.scope_chain,
+                fiscal_key=body.fiscal_key,
+                prefix=body.prefix,
+                suffix=body.suffix,
+                padding=body.padding,
+                next_value=body.next_value,
+            )
+        except SeriesLockedError as exc:
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
+        except DocumentSeriesError as exc:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+        await session.commit()
         return state
