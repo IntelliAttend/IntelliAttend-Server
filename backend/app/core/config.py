@@ -65,6 +65,11 @@ class Settings(BaseSettings):
     # Firebase
     GOOGLE_APPLICATION_CREDENTIALS: str | None = "serviceAccountKey.json"
     FIREBASE_PROJECT_ID: str = ""
+    # Local development ONLY: when set (e.g. "127.0.0.1:9099"), the Admin SDK
+    # verifies tokens against the Firebase Auth emulator instead of real
+    # Firebase. Must never be set in staging/production — an emulator-backed
+    # deployment would accept locally minted tokens.
+    FIREBASE_AUTH_EMULATOR_HOST: str = ""
     # Firebase Web API key for Identity Toolkit REST calls (credential self-tests).
     # Not a secret — shipped in every SmartBoard client. Also aliased as
     # FIREBASE_API_KEY in the running container for backward compatibility.

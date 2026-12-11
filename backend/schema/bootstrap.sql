@@ -2,8 +2,9 @@
 -- PostgreSQL database dump
 --
 
--- Dumped from database version 16.2
--- Dumped by pg_dump version 16.2
+
+-- Dumped from database version 16.15 (Homebrew)
+-- Dumped by pg_dump version 16.15 (Homebrew)
 
 SET statement_timeout = 0;
 SET lock_timeout = 0;
@@ -21,6 +22,13 @@ SET row_security = off;
 --
 
 CREATE SCHEMA analytics;
+
+
+--
+-- Name: public; Type: SCHEMA; Schema: -; Owner: -
+--
+
+-- *not* creating schema, since initdb creates it
 
 
 --
@@ -91,6 +99,20 @@ BEGIN
   END IF;
   RETURN NEW;
 END; $$;
+
+
+--
+-- Name: prevent_onboarding_mutation(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.prevent_onboarding_mutation() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+    RAISE EXCEPTION 'ONBOARDING_ROW_IMMUTABLE'
+        USING ERRCODE = 'integrity_constraint_violation';
+END;
+$$;
 
 
 --
@@ -417,7 +439,7 @@ CREATE TABLE public.users (
     first_login_completed boolean DEFAULT false,
     department_id character varying(20),
     permission_revoked_at timestamp with time zone,
-    CONSTRAINT ck_users_role CHECK (((role)::text = ANY ((ARRAY['student'::character varying, 'faculty'::character varying, 'admin'::character varying, 'super_admin'::character varying, 'hod'::character varying, 'principal'::character varying, 'board'::character varying, 'watchman'::character varying, 'institution_admin'::character varying])::text[]))),
+    CONSTRAINT ck_users_role CHECK (((role)::text = ANY (ARRAY[('student'::character varying)::text, ('faculty'::character varying)::text, ('admin'::character varying)::text, ('super_admin'::character varying)::text, ('hod'::character varying)::text, ('principal'::character varying)::text, ('board'::character varying)::text, ('watchman'::character varying)::text, ('institution_admin'::character varying)::text]))),
     CONSTRAINT ck_users_tenant_or_pending CHECK (((institution_id IS NOT NULL) OR ((auth_status)::text = 'pending'::text)))
 );
 
@@ -564,10 +586,10 @@ CREATE TABLE public.academic_terms (
     status character varying(20) NOT NULL,
     CONSTRAINT ck_academic_terms_academic_year CHECK (((academic_year)::text ~ '^[0-9]{4}-[0-9]{2}$'::text)),
     CONSTRAINT ck_academic_terms_bounds CHECK (((starts_on IS NULL) OR (ends_on IS NULL) OR (starts_on < ends_on))),
-    CONSTRAINT ck_academic_terms_ck_academic_terms_term_scheme CHECK (((term_scheme)::text = ANY ((ARRAY['annual'::character varying, 'semester'::character varying])::text[]))),
+    CONSTRAINT ck_academic_terms_ck_academic_terms_term_scheme CHECK (((term_scheme)::text = ANY (ARRAY[('annual'::character varying)::text, ('semester'::character varying)::text]))),
     CONSTRAINT ck_academic_terms_semester CHECK ((btrim((semester)::text) <> ''::text)),
-    CONSTRAINT ck_academic_terms_source CHECK (((source)::text = ANY ((ARRAY['observed'::character varying, 'convention'::character varying, 'confirmed'::character varying])::text[]))),
-    CONSTRAINT ck_academic_terms_status CHECK (((status)::text = ANY ((ARRAY['draft'::character varying, 'active'::character varying, 'closing'::character varying, 'archived'::character varying])::text[])))
+    CONSTRAINT ck_academic_terms_source CHECK (((source)::text = ANY (ARRAY[('observed'::character varying)::text, ('convention'::character varying)::text, ('confirmed'::character varying)::text]))),
+    CONSTRAINT ck_academic_terms_status CHECK (((status)::text = ANY (ARRAY[('draft'::character varying)::text, ('active'::character varying)::text, ('closing'::character varying)::text, ('archived'::character varying)::text])))
 );
 
 ALTER TABLE ONLY public.academic_terms FORCE ROW LEVEL SECURITY;
@@ -593,7 +615,7 @@ CREATE TABLE public.admission_batches (
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
     CONSTRAINT ck_admission_batches_ck_admission_batches_bounds CHECK (((starts_on IS NULL) OR (ends_on IS NULL) OR (starts_on < ends_on))),
     CONSTRAINT ck_admission_batches_ck_admission_batches_code CHECK ((TRIM(BOTH FROM code) <> ''::text)),
-    CONSTRAINT ck_admission_batches_ck_admission_batches_source CHECK (((source)::text = ANY ((ARRAY['configured'::character varying, 'observed'::character varying, 'imported'::character varying])::text[]))),
+    CONSTRAINT ck_admission_batches_ck_admission_batches_source CHECK (((source)::text = ANY (ARRAY[('configured'::character varying)::text, ('observed'::character varying)::text, ('imported'::character varying)::text]))),
     CONSTRAINT ck_admission_batches_ck_admission_batches_year CHECK (((admission_year >= 1900) AND (admission_year <= 2200)))
 );
 
@@ -779,6 +801,45 @@ CREATE TABLE public.api_keys (
 );
 
 ALTER TABLE ONLY public.api_keys FORCE ROW LEVEL SECURITY;
+
+
+--
+-- Name: artifact_usage; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.artifact_usage (
+    institution_id character varying(20) NOT NULL,
+    user_id character varying(128) NOT NULL,
+    kind character varying(48) NOT NULL,
+    bytes bigint DEFAULT 0 NOT NULL,
+    count integer DEFAULT 0 NOT NULL
+);
+
+ALTER TABLE ONLY public.artifact_usage FORCE ROW LEVEL SECURITY;
+
+
+--
+-- Name: artifacts; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.artifacts (
+    id character varying(36) NOT NULL,
+    institution_id character varying(20) NOT NULL,
+    owner_id character varying(128) NOT NULL,
+    entity_type character varying(48) NOT NULL,
+    entity_id character varying(36),
+    kind character varying(48) NOT NULL,
+    storage_path character varying(1024) NOT NULL,
+    sha256 character varying(64) NOT NULL,
+    mime character varying(128) NOT NULL,
+    size_bytes bigint DEFAULT 0 NOT NULL,
+    security_status character varying(32) NOT NULL,
+    is_active boolean DEFAULT true NOT NULL,
+    expires_at timestamp with time zone,
+    created_at timestamp with time zone NOT NULL
+);
+
+ALTER TABLE ONLY public.artifacts FORCE ROW LEVEL SECURITY;
 
 
 --
@@ -1051,9 +1112,9 @@ CREATE TABLE public.authority_documents (
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
     CONSTRAINT ck_authority_documents_ck_authority_documents_bounds CHECK (((effective_to IS NULL) OR (effective_from IS NULL) OR (effective_to >= effective_from))),
-    CONSTRAINT ck_authority_documents_ck_authority_documents_channel CHECK (((source_channel)::text = ANY ((ARRAY['whatsapp'::character varying, 'email'::character varying, 'portal'::character varying, 'manual'::character varying, 'pdf'::character varying])::text[]))),
-    CONSTRAINT ck_authority_documents_ck_authority_documents_status CHECK (((status)::text = ANY ((ARRAY['received'::character varying, 'validated'::character varying, 'published'::character varying, 'superseded'::character varying, 'rejected'::character varying])::text[]))),
-    CONSTRAINT ck_authority_documents_ck_authority_documents_type CHECK (((document_type)::text = ANY ((ARRAY['holiday'::character varying, 'exam_series'::character varying, 'timetable'::character varying, 'substitute'::character varying, 'event'::character varying, 'fee_schedule'::character varying, 'result'::character varying, 'other'::character varying])::text[])))
+    CONSTRAINT ck_authority_documents_ck_authority_documents_channel CHECK (((source_channel)::text = ANY (ARRAY[('whatsapp'::character varying)::text, ('email'::character varying)::text, ('portal'::character varying)::text, ('manual'::character varying)::text, ('pdf'::character varying)::text]))),
+    CONSTRAINT ck_authority_documents_ck_authority_documents_status CHECK (((status)::text = ANY (ARRAY[('received'::character varying)::text, ('validated'::character varying)::text, ('published'::character varying)::text, ('superseded'::character varying)::text, ('rejected'::character varying)::text]))),
+    CONSTRAINT ck_authority_documents_ck_authority_documents_type CHECK (((document_type)::text = ANY (ARRAY[('holiday'::character varying)::text, ('exam_series'::character varying)::text, ('timetable'::character varying)::text, ('substitute'::character varying)::text, ('event'::character varying)::text, ('fee_schedule'::character varying)::text, ('result'::character varying)::text, ('other'::character varying)::text])))
 );
 
 ALTER TABLE ONLY public.authority_documents FORCE ROW LEVEL SECURITY;
@@ -1077,6 +1138,31 @@ CREATE SEQUENCE public.authority_documents_id_seq
 --
 
 ALTER SEQUENCE public.authority_documents_id_seq OWNED BY public.authority_documents.id;
+
+
+--
+-- Name: board_commands; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.board_commands (
+    id character varying(36) NOT NULL,
+    institution_id character varying(20) NOT NULL,
+    board_profile_id bigint NOT NULL,
+    board_id character varying(128) NOT NULL,
+    command character varying(32) NOT NULL,
+    delay_seconds integer DEFAULT 60 NOT NULL,
+    reason text DEFAULT ''::text NOT NULL,
+    status character varying(20) DEFAULT 'pending'::character varying NOT NULL,
+    issued_by character varying(128) DEFAULT ''::character varying NOT NULL,
+    delivered_at timestamp with time zone,
+    ack_at timestamp with time zone,
+    created_at timestamp with time zone NOT NULL,
+    updated_at timestamp with time zone NOT NULL,
+    CONSTRAINT ck_board_commands_command CHECK (((command)::text = ANY (ARRAY[('restart'::character varying)::text, ('shutdown'::character varying)::text, ('cancel_shutdown'::character varying)::text]))),
+    CONSTRAINT ck_board_commands_status CHECK (((status)::text = ANY (ARRAY[('pending'::character varying)::text, ('delivered'::character varying)::text, ('acknowledged'::character varying)::text, ('failed'::character varying)::text])))
+);
+
+ALTER TABLE ONLY public.board_commands FORCE ROW LEVEL SECURITY;
 
 
 --
@@ -1524,9 +1610,9 @@ CREATE TABLE public.calendar_actions (
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
     CONSTRAINT ck_calendar_actions_ck_calendar_actions_source_field CHECK ((((trigger_type)::text <> 'calendar_event'::text) OR (source_code IS NOT NULL))),
-    CONSTRAINT ck_calendar_actions_ck_calendar_actions_status CHECK (((status)::text = ANY ((ARRAY['draft'::character varying, 'published'::character varying, 'paused'::character varying, 'cancelled'::character varying])::text[]))),
+    CONSTRAINT ck_calendar_actions_ck_calendar_actions_status CHECK (((status)::text = ANY (ARRAY[('draft'::character varying)::text, ('published'::character varying)::text, ('paused'::character varying)::text, ('cancelled'::character varying)::text]))),
     CONSTRAINT ck_calendar_actions_ck_calendar_actions_time_fields CHECK ((((trigger_type)::text <> 'time'::text) OR ((trigger_date IS NOT NULL) AND (trigger_time IS NOT NULL)))),
-    CONSTRAINT ck_calendar_actions_ck_calendar_actions_trigger CHECK (((trigger_type)::text = ANY ((ARRAY['time'::character varying, 'calendar_event'::character varying, 'threshold'::character varying])::text[])))
+    CONSTRAINT ck_calendar_actions_ck_calendar_actions_trigger CHECK (((trigger_type)::text = ANY (ARRAY[('time'::character varying)::text, ('calendar_event'::character varying)::text, ('threshold'::character varying)::text])))
 );
 
 ALTER TABLE ONLY public.calendar_actions FORCE ROW LEVEL SECURITY;
@@ -1570,9 +1656,9 @@ CREATE TABLE public.calendar_day_tasks (
     created_by character varying(128),
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
-    CONSTRAINT ck_calendar_day_tasks_ck_calendar_day_tasks_status CHECK (((status)::text = ANY ((ARRAY['planned'::character varying, 'in_progress'::character varying, 'done'::character varying, 'cancelled'::character varying])::text[]))),
+    CONSTRAINT ck_calendar_day_tasks_ck_calendar_day_tasks_status CHECK (((status)::text = ANY (ARRAY[('planned'::character varying)::text, ('in_progress'::character varying)::text, ('done'::character varying)::text, ('cancelled'::character varying)::text]))),
     CONSTRAINT ck_calendar_day_tasks_ck_calendar_day_tasks_time_order_nulls CHECK (((end_time IS NULL) OR (start_time IS NOT NULL))),
-    CONSTRAINT ck_calendar_day_tasks_ck_calendar_day_tasks_type CHECK (((task_type)::text = ANY ((ARRAY['task'::character varying, 'event'::character varying, 'reminder'::character varying, 'follow_up'::character varying])::text[])))
+    CONSTRAINT ck_calendar_day_tasks_ck_calendar_day_tasks_type CHECK (((task_type)::text = ANY (ARRAY[('task'::character varying)::text, ('event'::character varying)::text, ('reminder'::character varying)::text, ('follow_up'::character varying)::text])))
 );
 
 ALTER TABLE ONLY public.calendar_day_tasks FORCE ROW LEVEL SECURITY;
@@ -1623,8 +1709,8 @@ CREATE TABLE public.calendar_days (
     declared_by character varying(128),
     declared_at timestamp with time zone,
     CONSTRAINT ck_calendar_days_follows_day CHECK (((follows_day IS NULL) OR ((follows_day >= 1) AND (follows_day <= 7)))),
-    CONSTRAINT ck_calendar_days_kind CHECK (((kind)::text = ANY ((ARRAY['holiday'::character varying, 'working'::character varying, 'exam'::character varying, 'event'::character varying])::text[]))),
-    CONSTRAINT ck_calendar_days_scope_type CHECK (((scope_type)::text = ANY ((ARRAY['institution'::character varying, 'campus'::character varying, 'department'::character varying, 'program'::character varying, 'section'::character varying])::text[])))
+    CONSTRAINT ck_calendar_days_kind CHECK (((kind)::text = ANY (ARRAY[('holiday'::character varying)::text, ('working'::character varying)::text, ('exam'::character varying)::text, ('event'::character varying)::text]))),
+    CONSTRAINT ck_calendar_days_scope_type CHECK (((scope_type)::text = ANY (ARRAY[('institution'::character varying)::text, ('campus'::character varying)::text, ('department'::character varying)::text, ('program'::character varying)::text, ('section'::character varying)::text])))
 );
 
 ALTER TABLE ONLY public.calendar_days FORCE ROW LEVEL SECURITY;
@@ -1677,12 +1763,13 @@ CREATE TABLE public.calendar_declarations (
     payload json DEFAULT '{}'::json NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    timetable_version_id character varying(64),
     CONSTRAINT ck_calendar_declarations_ck_calendar_declarations_bounds CHECK (((ends_on IS NULL) OR (ends_on >= starts_on))),
-    CONSTRAINT ck_calendar_declarations_ck_calendar_declarations_category CHECK (((category_code)::text = ANY ((ARRAY['holiday'::character varying, 'working'::character varying, 'exam'::character varying, 'academic_plan'::character varying, 'event'::character varying])::text[]))),
+    CONSTRAINT ck_calendar_declarations_ck_calendar_declarations_category CHECK (((category_code)::text = ANY (ARRAY[('holiday'::character varying)::text, ('working'::character varying)::text, ('exam'::character varying)::text, ('academic_plan'::character varying)::text, ('event'::character varying)::text]))),
     CONSTRAINT ck_calendar_declarations_ck_calendar_declarations_follows_day CHECK (((follows_day IS NULL) OR ((follows_day >= 1) AND (follows_day <= 7)))),
     CONSTRAINT ck_calendar_declarations_ck_calendar_declarations_half_day CHECK (((NOT is_half_day) OR ((half_day_part IS NOT NULL) AND (half_day_boundary_time IS NOT NULL)))),
-    CONSTRAINT ck_calendar_declarations_ck_calendar_declarations_scope_type CHECK (((scope_type)::text = ANY ((ARRAY['institution'::character varying, 'campus'::character varying, 'department'::character varying, 'program'::character varying, 'section'::character varying])::text[]))),
-    CONSTRAINT ck_calendar_declarations_ck_calendar_declarations_status CHECK (((status)::text = ANY ((ARRAY['draft'::character varying, 'published'::character varying, 'superseded'::character varying])::text[])))
+    CONSTRAINT ck_calendar_declarations_ck_calendar_declarations_scope_type CHECK (((scope_type)::text = ANY (ARRAY[('institution'::character varying)::text, ('campus'::character varying)::text, ('department'::character varying)::text, ('program'::character varying)::text, ('section'::character varying)::text]))),
+    CONSTRAINT ck_calendar_declarations_ck_calendar_declarations_status CHECK (((status)::text = ANY (ARRAY[('draft'::character varying)::text, ('published'::character varying)::text, ('superseded'::character varying)::text])))
 );
 
 ALTER TABLE ONLY public.calendar_declarations FORCE ROW LEVEL SECURITY;
@@ -2070,6 +2157,33 @@ ALTER TABLE ONLY public.domain_events FORCE ROW LEVEL SECURITY;
 
 
 --
+-- Name: email_messages; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.email_messages (
+    recipient character varying(320) NOT NULL,
+    subject character varying(300) NOT NULL,
+    id character varying(40) NOT NULL,
+    institution_id character varying(20),
+    body text NOT NULL,
+    event character varying(60),
+    campaign_id character varying(60),
+    recipient_user_id character varying(128),
+    status character varying(20) DEFAULT 'queued'::character varying NOT NULL,
+    provider character varying(40),
+    provider_message_id character varying(120),
+    error text,
+    queued_at timestamp with time zone DEFAULT now() NOT NULL,
+    sent_at timestamp with time zone,
+    delivered_at timestamp with time zone,
+    failed_at timestamp with time zone,
+    created_at timestamp with time zone DEFAULT now() NOT NULL
+);
+
+ALTER TABLE ONLY public.email_messages FORCE ROW LEVEL SECURITY;
+
+
+--
 -- Name: enrollment_import_queue; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -2248,8 +2362,8 @@ CREATE TABLE public.exam_series (
     source_document_id integer,
     CONSTRAINT ck_exam_series_ck_exam_series_bounds CHECK ((ends_on >= starts_on)),
     CONSTRAINT ck_exam_series_ck_exam_series_fee_bounds CHECK (((fee_end_on IS NULL) OR (fee_start_on IS NULL) OR (fee_end_on >= fee_start_on))),
-    CONSTRAINT ck_exam_series_ck_exam_series_kind CHECK (((exam_kind)::text = ANY ((ARRAY['mid'::character varying, 'regular'::character varying, 'supplementary'::character varying, 'honors'::character varying])::text[]))),
-    CONSTRAINT ck_exam_series_ck_exam_series_status CHECK (((status)::text = ANY ((ARRAY['draft'::character varying, 'published'::character varying, 'superseded'::character varying, 'cancelled'::character varying])::text[])))
+    CONSTRAINT ck_exam_series_ck_exam_series_kind CHECK (((exam_kind)::text = ANY (ARRAY[('mid'::character varying)::text, ('regular'::character varying)::text, ('supplementary'::character varying)::text, ('honors'::character varying)::text]))),
+    CONSTRAINT ck_exam_series_ck_exam_series_status CHECK (((status)::text = ANY (ARRAY[('draft'::character varying)::text, ('published'::character varying)::text, ('superseded'::character varying)::text, ('cancelled'::character varying)::text])))
 );
 
 ALTER TABLE ONLY public.exam_series FORCE ROW LEVEL SECURITY;
@@ -2302,9 +2416,9 @@ CREATE TABLE public.exam_sessions (
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
     exam_series_id integer,
     session_window character varying(10),
-    CONSTRAINT ck_exam_sessions_ck_exam_sessions_status CHECK (((status)::text = ANY ((ARRAY['scheduled'::character varying, 'published'::character varying, 'cancelled'::character varying])::text[]))),
+    CONSTRAINT ck_exam_sessions_ck_exam_sessions_status CHECK (((status)::text = ANY (ARRAY[('scheduled'::character varying)::text, ('published'::character varying)::text, ('cancelled'::character varying)::text]))),
     CONSTRAINT ck_exam_sessions_ck_exam_sessions_time_order CHECK ((end_time > start_time)),
-    CONSTRAINT ck_exam_sessions_ck_exam_sessions_window CHECK (((session_window IS NULL) OR ((session_window)::text = ANY ((ARRAY['FN'::character varying, 'AN'::character varying, 'EVENING'::character varying])::text[]))))
+    CONSTRAINT ck_exam_sessions_ck_exam_sessions_window CHECK (((session_window IS NULL) OR ((session_window)::text = ANY (ARRAY[('FN'::character varying)::text, ('AN'::character varying)::text, ('EVENING'::character varying)::text]))))
 );
 
 ALTER TABLE ONLY public.exam_sessions FORCE ROW LEVEL SECURITY;
@@ -2476,7 +2590,7 @@ CREATE TABLE public.faculty_period_alerts (
     session_exists boolean,
     context_data json,
     created_at timestamp with time zone NOT NULL,
-    CONSTRAINT ck_faculty_period_alerts_ck_faculty_period_alerts_alert_type CHECK (((alert_type)::text = ANY ((ARRAY['pre_class_reminder'::character varying, 'late_start_alert'::character varying, 'overdue_start_alert'::character varying, 'assigned_alert'::character varying, 'reassigned_alert'::character varying, 'admin_escalation'::character varying])::text[]))),
+    CONSTRAINT ck_faculty_period_alerts_ck_faculty_period_alerts_alert_type CHECK (((alert_type)::text = ANY (ARRAY[('pre_class_reminder'::character varying)::text, ('late_start_alert'::character varying)::text, ('overdue_start_alert'::character varying)::text, ('assigned_alert'::character varying)::text, ('reassigned_alert'::character varying)::text, ('admin_escalation'::character varying)::text]))),
     CONSTRAINT ck_faculty_period_alerts_ck_period_alerts_status CHECK (((delivery_status)::text = ANY (ARRAY[('sent'::character varying)::text, ('failed'::character varying)::text])))
 );
 
@@ -2757,6 +2871,31 @@ ALTER TABLE ONLY public.fee_structures FORCE ROW LEVEL SECURITY;
 
 
 --
+-- Name: firmware_releases; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.firmware_releases (
+    id character varying(36) NOT NULL,
+    version character varying(32) NOT NULL,
+    flutter_version character varying(32) DEFAULT ''::character varying NOT NULL,
+    filename character varying(255) NOT NULL,
+    sha256 character varying(64) NOT NULL,
+    release_notes text DEFAULT ''::text NOT NULL,
+    force boolean DEFAULT true NOT NULL,
+    rollout_percentage integer DEFAULT 0 NOT NULL,
+    status character varying(20) DEFAULT 'staged'::character varying NOT NULL,
+    created_by character varying(128) DEFAULT ''::character varying NOT NULL,
+    activated_at timestamp with time zone,
+    created_at timestamp with time zone NOT NULL,
+    updated_at timestamp with time zone NOT NULL,
+    CONSTRAINT ck_firmware_releases_rollout CHECK (((rollout_percentage >= 0) AND (rollout_percentage <= 100))),
+    CONSTRAINT ck_firmware_releases_status CHECK (((status)::text = ANY (ARRAY[('staged'::character varying)::text, ('active'::character varying)::text, ('superseded'::character varying)::text, ('rolled_back'::character varying)::text])))
+);
+
+ALTER TABLE ONLY public.firmware_releases FORCE ROW LEVEL SECURITY;
+
+
+--
 -- Name: grade_bands; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -2842,7 +2981,7 @@ CREATE TABLE public.institution_domains (
     verified_at timestamp with time zone,
     tls_status character varying(20) DEFAULT 'pending'::character varying NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
-    CONSTRAINT ck_institution_domains_tls_status CHECK (((tls_status)::text = ANY ((ARRAY['pending'::character varying, 'issued'::character varying, 'failed'::character varying])::text[])))
+    CONSTRAINT ck_institution_domains_tls_status CHECK (((tls_status)::text = ANY (ARRAY[('pending'::character varying)::text, ('issued'::character varying)::text, ('failed'::character varying)::text])))
 );
 
 ALTER TABLE ONLY public.institution_domains FORCE ROW LEVEL SECURITY;
@@ -2879,8 +3018,8 @@ CREATE TABLE public.institution_modules (
     disabled_at timestamp with time zone,
     expires_at timestamp with time zone,
     access_mode character varying(20) DEFAULT 'active'::character varying NOT NULL,
-    CONSTRAINT ck_institution_modules_access_mode CHECK (((access_mode)::text = ANY ((ARRAY['active'::character varying, 'grace_read_only'::character varying, 'disabled'::character varying])::text[]))),
-    CONSTRAINT ck_institution_modules_ck_institution_modules_plan_code CHECK (((plan_code IS NULL) OR ((plan_code)::text = ANY ((ARRAY['campus_core'::character varying, 'smart_campus'::character varying, 'campus_enterprise'::character varying])::text[])))),
+    CONSTRAINT ck_institution_modules_access_mode CHECK (((access_mode)::text = ANY (ARRAY[('active'::character varying)::text, ('grace_read_only'::character varying)::text, ('disabled'::character varying)::text]))),
+    CONSTRAINT ck_institution_modules_ck_institution_modules_plan_code CHECK (((plan_code IS NULL) OR ((plan_code)::text = ANY (ARRAY[('campus_core'::character varying)::text, ('smart_campus'::character varying)::text, ('campus_enterprise'::character varying)::text])))),
     CONSTRAINT ck_institution_modules_enabled_sync CHECK ((enabled = ((access_mode)::text = 'active'::text)))
 );
 
@@ -2937,7 +3076,7 @@ CREATE TABLE public.institution_roles (
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
     axis character varying(40),
     use_static_floor boolean DEFAULT true NOT NULL,
-    CONSTRAINT ck_institution_roles_ck_institution_roles_scope_class CHECK (((scope_class)::text = ANY ((ARRAY['self'::character varying, 'class'::character varying, 'department'::character varying, 'program'::character varying, 'campus'::character varying, 'institution'::character varying, 'platform'::character varying])::text[])))
+    CONSTRAINT ck_institution_roles_ck_institution_roles_scope_class CHECK (((scope_class)::text = ANY (ARRAY[('self'::character varying)::text, ('class'::character varying)::text, ('department'::character varying)::text, ('program'::character varying)::text, ('campus'::character varying)::text, ('institution'::character varying)::text, ('platform'::character varying)::text])))
 );
 
 ALTER TABLE ONLY public.institution_roles FORCE ROW LEVEL SECURITY;
@@ -3047,11 +3186,11 @@ CREATE TABLE public.institutions (
     progression_rule character varying(20) DEFAULT 'annual_grade'::character varying NOT NULL,
     entitlement_version integer DEFAULT 1 NOT NULL,
     CONSTRAINT ck_institutions_fiscal_month CHECK (((fiscal_year_start_month >= 1) AND (fiscal_year_start_month <= 12))),
-    CONSTRAINT ck_institutions_isolation_mode CHECK (((isolation_mode)::text = ANY ((ARRAY['pool'::character varying, 'dedicated'::character varying])::text[]))),
-    CONSTRAINT ck_institutions_progression_rule CHECK (((progression_rule)::text = ANY ((ARRAY['annual_grade'::character varying, 'credit_based'::character varying])::text[]))),
+    CONSTRAINT ck_institutions_isolation_mode CHECK (((isolation_mode)::text = ANY (ARRAY[('pool'::character varying)::text, ('dedicated'::character varying)::text]))),
+    CONSTRAINT ck_institutions_progression_rule CHECK (((progression_rule)::text = ANY (ARRAY[('annual_grade'::character varying)::text, ('credit_based'::character varying)::text]))),
     CONSTRAINT ck_institutions_slug_format CHECK (((slug)::text ~ '^[a-z][a-z0-9-]{2,31}$'::text)),
-    CONSTRAINT ck_institutions_status CHECK (((status)::text = ANY ((ARRAY['provisioning'::character varying, 'configuring'::character varying, 'validating'::character varying, 'active'::character varying, 'suspended'::character varying, 'exiting'::character varying, 'archived'::character varying])::text[]))),
-    CONSTRAINT ck_institutions_type CHECK (((institution_type)::text = ANY ((ARRAY['k12'::character varying, 'college'::character varying, 'university'::character varying, 'coaching'::character varying])::text[])))
+    CONSTRAINT ck_institutions_status CHECK (((status)::text = ANY (ARRAY[('provisioning'::character varying)::text, ('configuring'::character varying)::text, ('validating'::character varying)::text, ('active'::character varying)::text, ('suspended'::character varying)::text, ('exiting'::character varying)::text, ('archived'::character varying)::text]))),
+    CONSTRAINT ck_institutions_type CHECK (((institution_type)::text = ANY (ARRAY[('k12'::character varying)::text, ('college'::character varying)::text, ('university'::character varying)::text, ('coaching'::character varying)::text])))
 );
 
 
@@ -3109,8 +3248,8 @@ CREATE TABLE public.leave_requests (
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
     applicant_type character varying(10) DEFAULT 'faculty'::character varying NOT NULL,
     CONSTRAINT ck_leave_requests_ck_leave_requests_dates CHECK ((from_date <= to_date)),
-    CONSTRAINT ck_leave_requests_ck_leave_requests_status CHECK (((status)::text = ANY ((ARRAY['pending'::character varying, 'approved'::character varying, 'rejected'::character varying, 'cancelled'::character varying])::text[]))),
-    CONSTRAINT ck_leave_requests_ck_leave_requests_type CHECK (((leave_type)::text = ANY ((ARRAY['CL'::character varying, 'SL'::character varying, 'EL'::character varying, 'OD'::character varying])::text[])))
+    CONSTRAINT ck_leave_requests_ck_leave_requests_status CHECK (((status)::text = ANY (ARRAY[('pending'::character varying)::text, ('approved'::character varying)::text, ('rejected'::character varying)::text, ('cancelled'::character varying)::text]))),
+    CONSTRAINT ck_leave_requests_ck_leave_requests_type CHECK (((leave_type)::text = ANY (ARRAY[('CL'::character varying)::text, ('SL'::character varying)::text, ('EL'::character varying)::text, ('OD'::character varying)::text])))
 );
 
 ALTER TABLE ONLY public.leave_requests FORCE ROW LEVEL SECURITY;
@@ -3359,8 +3498,8 @@ CREATE TABLE public.period_grids (
     source character varying(20) DEFAULT 'backfill'::character varying NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
-    CONSTRAINT ck_period_grids_scope_type CHECK (((scope_type)::text = ANY ((ARRAY['institution'::character varying, 'campus'::character varying, 'department'::character varying, 'program'::character varying])::text[]))),
-    CONSTRAINT ck_period_grids_source CHECK (((source)::text = ANY ((ARRAY['backfill'::character varying, 'configured'::character varying])::text[])))
+    CONSTRAINT ck_period_grids_scope_type CHECK (((scope_type)::text = ANY (ARRAY[('institution'::character varying)::text, ('campus'::character varying)::text, ('department'::character varying)::text, ('program'::character varying)::text]))),
+    CONSTRAINT ck_period_grids_source CHECK (((source)::text = ANY (ARRAY[('backfill'::character varying)::text, ('configured'::character varying)::text])))
 );
 
 ALTER TABLE ONLY public.period_grids FORCE ROW LEVEL SECURITY;
@@ -3383,7 +3522,7 @@ CREATE TABLE public.periods (
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
     institution_id character varying(20) NOT NULL,
-    CONSTRAINT ck_periods_kind CHECK (((kind)::text = ANY ((ARRAY['class'::character varying, 'break'::character varying, 'lab'::character varying])::text[]))),
+    CONSTRAINT ck_periods_kind CHECK (((kind)::text = ANY (ARRAY[('class'::character varying)::text, ('break'::character varying)::text, ('lab'::character varying)::text]))),
     CONSTRAINT ck_periods_time_order CHECK ((start_time < end_time))
 );
 
@@ -3434,7 +3573,7 @@ CREATE TABLE public.platform_admins (
     mfa_enrolled boolean DEFAULT false NOT NULL,
     last_login_at timestamp with time zone,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
-    CONSTRAINT ck_platform_admins_ck_platform_admins_status CHECK (((status)::text = ANY ((ARRAY['active'::character varying, 'suspended'::character varying])::text[])))
+    CONSTRAINT ck_platform_admins_ck_platform_admins_status CHECK (((status)::text = ANY (ARRAY[('active'::character varying)::text, ('suspended'::character varying)::text])))
 );
 
 
@@ -3811,7 +3950,7 @@ CREATE TABLE public.slot_definitions (
     sort_order integer NOT NULL,
     created_at timestamp without time zone DEFAULT now() NOT NULL,
     updated_at timestamp without time zone DEFAULT now() NOT NULL,
-    CONSTRAINT ck_slot_definitions_slot_type CHECK (((slot_type)::text = ANY ((ARRAY['regular'::character varying, 'break'::character varying, 'lab'::character varying])::text[]))),
+    CONSTRAINT ck_slot_definitions_slot_type CHECK (((slot_type)::text = ANY (ARRAY[('regular'::character varying)::text, ('break'::character varying)::text, ('lab'::character varying)::text]))),
     CONSTRAINT ck_slot_definitions_time_order CHECK ((start_time < end_time))
 );
 
@@ -4454,6 +4593,46 @@ ALTER TABLE ONLY public.tenant_audit_events FORCE ROW LEVEL SECURITY;
 
 
 --
+-- Name: tenant_handovers; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.tenant_handovers (
+    id character varying(40) NOT NULL,
+    institution_id character varying(20) NOT NULL,
+    operator_user_id character varying(128) NOT NULL,
+    firebase_uid character varying(128) NOT NULL,
+    operator_email character varying(255) NOT NULL,
+    onboarding_record_id character varying(40) NOT NULL,
+    payload_sha256_ref character varying(64) NOT NULL,
+    handed_over_by character varying(128) NOT NULL,
+    delivered_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT ck_tenant_handover_sha256 CHECK ((length((payload_sha256_ref)::text) = 64))
+);
+
+ALTER TABLE ONLY public.tenant_handovers FORCE ROW LEVEL SECURITY;
+
+
+--
+-- Name: tenant_onboarding_records; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.tenant_onboarding_records (
+    id character varying(40) NOT NULL,
+    institution_id character varying(20) NOT NULL,
+    version integer DEFAULT 1 NOT NULL,
+    supersedes_id character varying(40),
+    payload_json jsonb NOT NULL,
+    payload_sha256 character varying(64) NOT NULL,
+    attestation_json jsonb NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT ck_tenant_onboarding_record_sha256 CHECK ((length((payload_sha256)::text) = 64)),
+    CONSTRAINT ck_tenant_onboarding_record_version CHECK ((version >= 1))
+);
+
+ALTER TABLE ONLY public.tenant_onboarding_records FORCE ROW LEVEL SECURITY;
+
+
+--
 -- Name: tenant_setup_drafts; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -4491,8 +4670,8 @@ CREATE TABLE public.time_patterns (
     source character varying(20) DEFAULT 'convention'::character varying NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
-    CONSTRAINT ck_time_patterns_scope_type CHECK (((scope_type)::text = ANY ((ARRAY['institution'::character varying, 'campus'::character varying, 'department'::character varying, 'program'::character varying])::text[]))),
-    CONSTRAINT ck_time_patterns_source CHECK (((source)::text = ANY ((ARRAY['observed'::character varying, 'convention'::character varying, 'confirmed'::character varying])::text[])))
+    CONSTRAINT ck_time_patterns_scope_type CHECK (((scope_type)::text = ANY (ARRAY[('institution'::character varying)::text, ('campus'::character varying)::text, ('department'::character varying)::text, ('program'::character varying)::text]))),
+    CONSTRAINT ck_time_patterns_source CHECK (((source)::text = ANY (ARRAY[('observed'::character varying)::text, ('convention'::character varying)::text, ('confirmed'::character varying)::text])))
 );
 
 ALTER TABLE ONLY public.time_patterns FORCE ROW LEVEL SECURITY;
@@ -4580,6 +4759,32 @@ CREATE SEQUENCE public.timetable_slots_id_seq
 --
 
 ALTER SEQUENCE public.timetable_slots_id_seq OWNED BY public.timetable_slots.id;
+
+
+--
+-- Name: timetable_versions; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.timetable_versions (
+    id character varying(64) NOT NULL,
+    institution_id character varying(20) NOT NULL,
+    section_id character varying(50) NOT NULL,
+    term_id character varying(64),
+    grid_id character varying(64),
+    status character varying(20) DEFAULT 'draft'::character varying NOT NULL,
+    version_no integer DEFAULT 1 NOT NULL,
+    effective_from date,
+    source_version_id character varying(64),
+    created_by character varying(128),
+    published_by character varying(128),
+    published_at timestamp with time zone,
+    notes text,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT ck_timetable_versions_status CHECK (((status)::text = ANY ((ARRAY['draft'::character varying, 'published'::character varying, 'retired'::character varying])::text[])))
+);
+
+ALTER TABLE ONLY public.timetable_versions FORCE ROW LEVEL SECURITY;
 
 
 --
@@ -4699,7 +4904,7 @@ CREATE TABLE public.user_roles (
     granted_by character varying(128),
     granted_at timestamp with time zone DEFAULT now() NOT NULL,
     expires_at timestamp with time zone,
-    CONSTRAINT ck_user_roles_ck_user_roles_scope_type CHECK (((scope_type IS NULL) OR ((scope_type)::text = ANY ((ARRAY['department'::character varying, 'section'::character varying, 'program'::character varying, 'campus'::character varying])::text[]))))
+    CONSTRAINT ck_user_roles_ck_user_roles_scope_type CHECK (((scope_type IS NULL) OR ((scope_type)::text = ANY (ARRAY[('department'::character varying)::text, ('section'::character varying)::text, ('program'::character varying)::text, ('campus'::character varying)::text]))))
 );
 
 ALTER TABLE ONLY public.user_roles FORCE ROW LEVEL SECURITY;
@@ -4784,6 +4989,32 @@ CREATE SEQUENCE public.whatsapp_group_mappings_id_seq
 --
 
 ALTER SEQUENCE public.whatsapp_group_mappings_id_seq OWNED BY public.whatsapp_group_mappings.id;
+
+
+--
+-- Name: whatsapp_messages; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.whatsapp_messages (
+    phone character varying(20) NOT NULL,
+    id character varying(40) NOT NULL,
+    institution_id character varying(20),
+    body text NOT NULL,
+    event character varying(60),
+    campaign_id character varying(60),
+    recipient_user_id character varying(128),
+    status character varying(20) DEFAULT 'queued'::character varying NOT NULL,
+    provider character varying(40),
+    provider_message_id character varying(120),
+    error text,
+    queued_at timestamp with time zone DEFAULT now() NOT NULL,
+    sent_at timestamp with time zone,
+    delivered_at timestamp with time zone,
+    failed_at timestamp with time zone,
+    created_at timestamp with time zone DEFAULT now() NOT NULL
+);
+
+ALTER TABLE ONLY public.whatsapp_messages FORCE ROW LEVEL SECURITY;
 
 
 --
@@ -5130,6 +5361,30 @@ ALTER TABLE ONLY public.alembic_version
 
 
 --
+-- Name: artifact_usage artifact_usage_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.artifact_usage
+    ADD CONSTRAINT artifact_usage_pkey PRIMARY KEY (institution_id, user_id, kind);
+
+
+--
+-- Name: artifacts artifacts_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.artifacts
+    ADD CONSTRAINT artifacts_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: artifacts artifacts_storage_path_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.artifacts
+    ADD CONSTRAINT artifacts_storage_path_key UNIQUE (storage_path);
+
+
+--
 -- Name: attendance_audit attendance_audit_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -5167,6 +5422,14 @@ ALTER TABLE ONLY public.attendance_summary
 
 ALTER TABLE ONLY public.audit_logs
     ADD CONSTRAINT audit_logs_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: board_commands board_commands_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.board_commands
+    ADD CONSTRAINT board_commands_pkey PRIMARY KEY (id);
 
 
 --
@@ -5263,6 +5526,22 @@ ALTER TABLE ONLY public.faculty_profiles
 
 ALTER TABLE ONLY public.feature_flags
     ADD CONSTRAINT feature_flags_pkey PRIMARY KEY (key);
+
+
+--
+-- Name: firmware_releases firmware_releases_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.firmware_releases
+    ADD CONSTRAINT firmware_releases_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: firmware_releases firmware_releases_version_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.firmware_releases
+    ADD CONSTRAINT firmware_releases_version_key UNIQUE (version);
 
 
 --
@@ -5687,6 +5966,14 @@ ALTER TABLE ONLY public.document_series
 
 ALTER TABLE ONLY public.domain_events
     ADD CONSTRAINT pk_domain_events PRIMARY KEY (id);
+
+
+--
+-- Name: email_messages pk_email_messages; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.email_messages
+    ADD CONSTRAINT pk_email_messages PRIMARY KEY (id);
 
 
 --
@@ -6258,6 +6545,22 @@ ALTER TABLE ONLY public.tenant_audit_events
 
 
 --
+-- Name: tenant_handovers pk_tenant_handovers; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.tenant_handovers
+    ADD CONSTRAINT pk_tenant_handovers PRIMARY KEY (id);
+
+
+--
+-- Name: tenant_onboarding_records pk_tenant_onboarding_records; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.tenant_onboarding_records
+    ADD CONSTRAINT pk_tenant_onboarding_records PRIMARY KEY (id);
+
+
+--
 -- Name: tenant_setup_drafts pk_tenant_setup_drafts; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -6271,6 +6574,14 @@ ALTER TABLE ONLY public.tenant_setup_drafts
 
 ALTER TABLE ONLY public.timetable_overrides
     ADD CONSTRAINT pk_timetable_overrides PRIMARY KEY (id);
+
+
+--
+-- Name: timetable_versions pk_timetable_versions; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.timetable_versions
+    ADD CONSTRAINT pk_timetable_versions PRIMARY KEY (id);
 
 
 --
@@ -6327,6 +6638,14 @@ ALTER TABLE ONLY public.webhook_endpoints
 
 ALTER TABLE ONLY public.whatsapp_group_mappings
     ADD CONSTRAINT pk_whatsapp_group_mappings PRIMARY KEY (id);
+
+
+--
+-- Name: whatsapp_messages pk_whatsapp_messages; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.whatsapp_messages
+    ADD CONSTRAINT pk_whatsapp_messages PRIMARY KEY (id);
 
 
 --
@@ -6818,11 +7137,35 @@ ALTER TABLE ONLY public.tenant_api_tokens
 
 
 --
+-- Name: tenant_handovers uq_tenant_handover_institution; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.tenant_handovers
+    ADD CONSTRAINT uq_tenant_handover_institution UNIQUE (institution_id);
+
+
+--
+-- Name: tenant_onboarding_records uq_tenant_onboarding_record_institution_version; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.tenant_onboarding_records
+    ADD CONSTRAINT uq_tenant_onboarding_record_institution_version UNIQUE (institution_id, version);
+
+
+--
 -- Name: time_patterns uq_time_patterns_inst_code; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
 ALTER TABLE ONLY public.time_patterns
     ADD CONSTRAINT uq_time_patterns_inst_code UNIQUE (institution_id, code);
+
+
+--
+-- Name: timetable_versions uq_timetable_versions_section_term_version; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.timetable_versions
+    ADD CONSTRAINT uq_timetable_versions_section_term_version UNIQUE (section_id, term_id, version_no);
 
 
 --
@@ -7181,6 +7524,41 @@ CREATE INDEX ix_api_keys_key_prefix ON public.api_keys USING btree (key_prefix);
 
 
 --
+-- Name: ix_artifacts_entity; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX ix_artifacts_entity ON public.artifacts USING btree (institution_id, entity_type, entity_id);
+
+
+--
+-- Name: ix_artifacts_institution_id; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX ix_artifacts_institution_id ON public.artifacts USING btree (institution_id);
+
+
+--
+-- Name: ix_artifacts_kind; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX ix_artifacts_kind ON public.artifacts USING btree (institution_id, kind);
+
+
+--
+-- Name: ix_artifacts_owner_id; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX ix_artifacts_owner_id ON public.artifacts USING btree (owner_id);
+
+
+--
+-- Name: ix_artifacts_sha256; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX ix_artifacts_sha256 ON public.artifacts USING btree (sha256);
+
+
+--
 -- Name: ix_attendance_audit_institution_id; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -7269,6 +7647,27 @@ CREATE INDEX ix_authority_documents_supersedes ON public.authority_documents USI
 --
 
 CREATE INDEX ix_authority_documents_tenant_type ON public.authority_documents USING btree (institution_id, document_type);
+
+
+--
+-- Name: ix_board_commands_board_status; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX ix_board_commands_board_status ON public.board_commands USING btree (board_id, status);
+
+
+--
+-- Name: ix_board_commands_institution_created; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX ix_board_commands_institution_created ON public.board_commands USING btree (institution_id, created_at DESC);
+
+
+--
+-- Name: ix_board_commands_profile_created; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX ix_board_commands_profile_created ON public.board_commands USING btree (board_profile_id, created_at DESC);
 
 
 --
@@ -7598,6 +7997,13 @@ CREATE INDEX ix_calendar_declarations_lookup ON public.calendar_declarations USI
 --
 
 CREATE INDEX ix_calendar_declarations_scope ON public.calendar_declarations USING btree (institution_id, scope_type, scope_id);
+
+
+--
+-- Name: ix_calendar_declarations_timetable_version; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX ix_calendar_declarations_timetable_version ON public.calendar_declarations USING btree (timetable_version_id);
 
 
 --
@@ -7983,6 +8389,55 @@ CREATE INDEX ix_domain_events_pending ON public.domain_events USING btree (statu
 --
 
 CREATE INDEX ix_domain_events_status ON public.domain_events USING btree (status);
+
+
+--
+-- Name: ix_email_messages_campaign_id; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX ix_email_messages_campaign_id ON public.email_messages USING btree (campaign_id);
+
+
+--
+-- Name: ix_email_messages_event; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX ix_email_messages_event ON public.email_messages USING btree (event);
+
+
+--
+-- Name: ix_email_messages_institution_id; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX ix_email_messages_institution_id ON public.email_messages USING btree (institution_id);
+
+
+--
+-- Name: ix_email_messages_queued_at; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX ix_email_messages_queued_at ON public.email_messages USING btree (queued_at);
+
+
+--
+-- Name: ix_email_messages_recipient; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX ix_email_messages_recipient ON public.email_messages USING btree (recipient);
+
+
+--
+-- Name: ix_email_messages_recipient_user_id; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX ix_email_messages_recipient_user_id ON public.email_messages USING btree (recipient_user_id);
+
+
+--
+-- Name: ix_email_messages_status; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX ix_email_messages_status ON public.email_messages USING btree (status);
 
 
 --
@@ -8837,6 +9292,13 @@ CREATE INDEX ix_fee_structures_institution_id ON public.fee_structures USING btr
 --
 
 CREATE INDEX ix_fee_structures_programme_id ON public.fee_structures USING btree (programme_id);
+
+
+--
+-- Name: ix_firmware_releases_status_created; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX ix_firmware_releases_status_created ON public.firmware_releases USING btree (status, created_at DESC);
 
 
 --
@@ -10212,6 +10674,27 @@ CREATE INDEX ix_tenant_audit_target ON public.tenant_audit_events USING btree (t
 
 
 --
+-- Name: ix_tenant_handover_onboarding_record; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX ix_tenant_handover_onboarding_record ON public.tenant_handovers USING btree (onboarding_record_id);
+
+
+--
+-- Name: ix_tenant_onboarding_record_institution; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX ix_tenant_onboarding_record_institution ON public.tenant_onboarding_records USING btree (institution_id);
+
+
+--
+-- Name: ix_tenant_onboarding_record_supersedes; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX ix_tenant_onboarding_record_supersedes ON public.tenant_onboarding_records USING btree (supersedes_id);
+
+
+--
 -- Name: ix_tenant_setup_drafts_institution_id; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -10293,6 +10776,20 @@ CREATE INDEX ix_timetable_slots_section_day ON public.timetable_slots USING btre
 --
 
 CREATE INDEX ix_timetable_slots_slot_definition ON public.timetable_slots USING btree (slot_definition_id);
+
+
+--
+-- Name: ix_timetable_versions_institution; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX ix_timetable_versions_institution ON public.timetable_versions USING btree (institution_id);
+
+
+--
+-- Name: ix_timetable_versions_section; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX ix_timetable_versions_section ON public.timetable_versions USING btree (section_id, status);
 
 
 --
@@ -10496,6 +10993,55 @@ CREATE INDEX ix_webhook_endpoints_institution_id ON public.webhook_endpoints USI
 --
 
 CREATE INDEX ix_whatsapp_group_mappings_institution_id ON public.whatsapp_group_mappings USING btree (institution_id);
+
+
+--
+-- Name: ix_whatsapp_messages_campaign_id; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX ix_whatsapp_messages_campaign_id ON public.whatsapp_messages USING btree (campaign_id);
+
+
+--
+-- Name: ix_whatsapp_messages_event; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX ix_whatsapp_messages_event ON public.whatsapp_messages USING btree (event);
+
+
+--
+-- Name: ix_whatsapp_messages_institution_id; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX ix_whatsapp_messages_institution_id ON public.whatsapp_messages USING btree (institution_id);
+
+
+--
+-- Name: ix_whatsapp_messages_phone; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX ix_whatsapp_messages_phone ON public.whatsapp_messages USING btree (phone);
+
+
+--
+-- Name: ix_whatsapp_messages_queued_at; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX ix_whatsapp_messages_queued_at ON public.whatsapp_messages USING btree (queued_at);
+
+
+--
+-- Name: ix_whatsapp_messages_recipient_user_id; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX ix_whatsapp_messages_recipient_user_id ON public.whatsapp_messages USING btree (recipient_user_id);
+
+
+--
+-- Name: ix_whatsapp_messages_status; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX ix_whatsapp_messages_status ON public.whatsapp_messages USING btree (status);
 
 
 --
@@ -10772,11 +11318,41 @@ CREATE TRIGGER trg_platform_audit_immutable BEFORE DELETE OR UPDATE ON public.pl
 
 
 --
+-- Name: tenant_handovers trg_tenant_handover_immutable; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER trg_tenant_handover_immutable BEFORE DELETE OR UPDATE ON public.tenant_handovers FOR EACH ROW EXECUTE FUNCTION public.prevent_onboarding_mutation();
+
+
+--
+-- Name: tenant_onboarding_records trg_tenant_onboarding_record_immutable; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER trg_tenant_onboarding_record_immutable BEFORE DELETE OR UPDATE ON public.tenant_onboarding_records FOR EACH ROW EXECUTE FUNCTION public.prevent_onboarding_mutation();
+
+
+--
 -- Name: academic_terms academic_terms_institution_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
 ALTER TABLE ONLY public.academic_terms
     ADD CONSTRAINT academic_terms_institution_id_fkey FOREIGN KEY (institution_id) REFERENCES public.institutions(id) ON DELETE CASCADE;
+
+
+--
+-- Name: artifact_usage artifact_usage_institution_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.artifact_usage
+    ADD CONSTRAINT artifact_usage_institution_id_fkey FOREIGN KEY (institution_id) REFERENCES public.institutions(id);
+
+
+--
+-- Name: artifacts artifacts_institution_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.artifacts
+    ADD CONSTRAINT artifacts_institution_id_fkey FOREIGN KEY (institution_id) REFERENCES public.institutions(id);
 
 
 --
@@ -10889,6 +11465,22 @@ ALTER TABLE ONLY public.audit_logs
 
 ALTER TABLE ONLY public.audit_logs
     ADD CONSTRAINT audit_logs_user_id_fkey FOREIGN KEY (user_id) REFERENCES public.users(id) ON DELETE SET NULL;
+
+
+--
+-- Name: board_commands board_commands_board_profile_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.board_commands
+    ADD CONSTRAINT board_commands_board_profile_id_fkey FOREIGN KEY (board_profile_id) REFERENCES public.board_profiles(id) ON DELETE CASCADE;
+
+
+--
+-- Name: board_commands board_commands_institution_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.board_commands
+    ADD CONSTRAINT board_commands_institution_id_fkey FOREIGN KEY (institution_id) REFERENCES public.institutions(id) ON DELETE CASCADE;
 
 
 --
@@ -11425,6 +12017,14 @@ ALTER TABLE ONLY public.calendar_declarations
 
 ALTER TABLE ONLY public.calendar_declarations
     ADD CONSTRAINT fk_calendar_declarations_institution_id_institutions FOREIGN KEY (institution_id) REFERENCES public.institutions(id) ON DELETE CASCADE;
+
+
+--
+-- Name: calendar_declarations fk_calendar_declarations_timetable_version; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.calendar_declarations
+    ADD CONSTRAINT fk_calendar_declarations_timetable_version FOREIGN KEY (timetable_version_id) REFERENCES public.timetable_versions(id) ON DELETE SET NULL;
 
 
 --
@@ -13092,6 +13692,38 @@ ALTER TABLE ONLY public.tenant_audit_events
 
 
 --
+-- Name: tenant_handovers fk_tenant_handover_institution; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.tenant_handovers
+    ADD CONSTRAINT fk_tenant_handover_institution FOREIGN KEY (institution_id) REFERENCES public.institutions(id) ON DELETE RESTRICT;
+
+
+--
+-- Name: tenant_handovers fk_tenant_handover_onboarding_record; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.tenant_handovers
+    ADD CONSTRAINT fk_tenant_handover_onboarding_record FOREIGN KEY (onboarding_record_id) REFERENCES public.tenant_onboarding_records(id) ON DELETE RESTRICT;
+
+
+--
+-- Name: tenant_onboarding_records fk_tenant_onboarding_record_institution; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.tenant_onboarding_records
+    ADD CONSTRAINT fk_tenant_onboarding_record_institution FOREIGN KEY (institution_id) REFERENCES public.institutions(id) ON DELETE RESTRICT;
+
+
+--
+-- Name: tenant_onboarding_records fk_tenant_onboarding_record_supersedes; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.tenant_onboarding_records
+    ADD CONSTRAINT fk_tenant_onboarding_record_supersedes FOREIGN KEY (supersedes_id) REFERENCES public.tenant_onboarding_records(id) ON DELETE RESTRICT;
+
+
+--
 -- Name: tenant_setup_drafts fk_tenant_setup_drafts_institution_id_institutions; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -13145,6 +13777,62 @@ ALTER TABLE ONLY public.timetable_slots
 
 ALTER TABLE ONLY public.timetable_slots
     ADD CONSTRAINT fk_timetable_slots_slot_definition FOREIGN KEY (slot_definition_id) REFERENCES public.slot_definitions(id) ON DELETE SET NULL;
+
+
+--
+-- Name: timetable_versions fk_timetable_versions_created_by; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.timetable_versions
+    ADD CONSTRAINT fk_timetable_versions_created_by FOREIGN KEY (created_by) REFERENCES public.users(id) ON DELETE SET NULL;
+
+
+--
+-- Name: timetable_versions fk_timetable_versions_grid; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.timetable_versions
+    ADD CONSTRAINT fk_timetable_versions_grid FOREIGN KEY (grid_id) REFERENCES public.period_grids(id) ON DELETE SET NULL;
+
+
+--
+-- Name: timetable_versions fk_timetable_versions_institution; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.timetable_versions
+    ADD CONSTRAINT fk_timetable_versions_institution FOREIGN KEY (institution_id) REFERENCES public.institutions(id) ON DELETE CASCADE;
+
+
+--
+-- Name: timetable_versions fk_timetable_versions_published_by; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.timetable_versions
+    ADD CONSTRAINT fk_timetable_versions_published_by FOREIGN KEY (published_by) REFERENCES public.users(id) ON DELETE SET NULL;
+
+
+--
+-- Name: timetable_versions fk_timetable_versions_section; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.timetable_versions
+    ADD CONSTRAINT fk_timetable_versions_section FOREIGN KEY (section_id) REFERENCES public.sections(id) ON DELETE CASCADE;
+
+
+--
+-- Name: timetable_versions fk_timetable_versions_source; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.timetable_versions
+    ADD CONSTRAINT fk_timetable_versions_source FOREIGN KEY (source_version_id) REFERENCES public.timetable_versions(id) ON DELETE SET NULL;
+
+
+--
+-- Name: timetable_versions fk_timetable_versions_term; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.timetable_versions
+    ADD CONSTRAINT fk_timetable_versions_term FOREIGN KEY (term_id) REFERENCES public.academic_terms(id) ON DELETE SET NULL;
 
 
 --
@@ -13704,6 +14392,18 @@ ALTER TABLE public.alumni_records ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.api_keys ENABLE ROW LEVEL SECURITY;
 
 --
+-- Name: artifact_usage; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE public.artifact_usage ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: artifacts; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE public.artifacts ENABLE ROW LEVEL SECURITY;
+
+--
 -- Name: attendance_audit; Type: ROW SECURITY; Schema: public; Owner: -
 --
 
@@ -13744,6 +14444,12 @@ ALTER TABLE public.audit_logs ENABLE ROW LEVEL SECURITY;
 --
 
 ALTER TABLE public.authority_documents ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: board_commands; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE public.board_commands ENABLE ROW LEVEL SECURITY;
 
 --
 -- Name: board_configs; Type: ROW SECURITY; Schema: public; Owner: -
@@ -13926,6 +14632,12 @@ ALTER TABLE public.document_series ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.domain_events ENABLE ROW LEVEL SECURITY;
 
 --
+-- Name: email_messages; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE public.email_messages ENABLE ROW LEVEL SECURITY;
+
+--
 -- Name: enrollment_import_queue; Type: ROW SECURITY; Schema: public; Owner: -
 --
 
@@ -14086,6 +14798,12 @@ ALTER TABLE public.fee_structure_lines ENABLE ROW LEVEL SECURITY;
 --
 
 ALTER TABLE public.fee_structures ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: firmware_releases; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE public.firmware_releases ENABLE ROW LEVEL SECURITY;
 
 --
 -- Name: grade_bands; Type: ROW SECURITY; Schema: public; Owner: -
@@ -14250,10 +14968,31 @@ ALTER TABLE public.period_grids ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.periods ENABLE ROW LEVEL SECURITY;
 
 --
+-- Name: tenant_handovers platform_admin_insert; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY platform_admin_insert ON public.tenant_handovers FOR INSERT WITH CHECK ((current_setting('app.current_platform'::text, true) = 'true'::text));
+
+
+--
+-- Name: tenant_onboarding_records platform_admin_insert; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY platform_admin_insert ON public.tenant_onboarding_records FOR INSERT WITH CHECK ((current_setting('app.current_platform'::text, true) = 'true'::text));
+
+
+--
 -- Name: platform_audit_events; Type: ROW SECURITY; Schema: public; Owner: -
 --
 
 ALTER TABLE public.platform_audit_events ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: firmware_releases platform_only; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY platform_only ON public.firmware_releases USING ((current_setting('app.current_platform'::text, true) = 'true'::text));
+
 
 --
 -- Name: programs; Type: ROW SECURITY; Schema: public; Owner: -
@@ -14314,12 +15053,6 @@ ALTER TABLE public.role_capabilities ENABLE ROW LEVEL SECURITY;
 --
 
 ALTER TABLE public.role_capability_overrides ENABLE ROW LEVEL SECURITY;
-
---
--- Name: session_attendees role_scoped_access; Type: POLICY; Schema: public; Owner: -
---
-
-
 
 --
 -- Name: room_spaces; Type: ROW SECURITY; Schema: public; Owner: -
@@ -14520,6 +15253,12 @@ ALTER TABLE public.tenant_api_tokens ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.tenant_audit_events ENABLE ROW LEVEL SECURITY;
 
 --
+-- Name: tenant_handovers; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE public.tenant_handovers ENABLE ROW LEVEL SECURITY;
+
+--
 -- Name: academic_terms tenant_isolation; Type: POLICY; Schema: public; Owner: -
 --
 
@@ -14559,6 +15298,20 @@ CREATE POLICY tenant_isolation ON public.alumni_records USING (((current_setting
 --
 
 CREATE POLICY tenant_isolation ON public.api_keys USING (((current_setting('app.current_platform'::text, true) = 'true'::text) OR ((institution_id)::text = current_setting('app.current_institution_id'::text, true))));
+
+
+--
+-- Name: artifact_usage tenant_isolation; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY tenant_isolation ON public.artifact_usage USING (((current_setting('app.current_platform'::text, true) = 'true'::text) OR ((institution_id)::text = current_setting('app.current_institution_id'::text, true))));
+
+
+--
+-- Name: artifacts tenant_isolation; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY tenant_isolation ON public.artifacts USING (((current_setting('app.current_platform'::text, true) = 'true'::text) OR ((institution_id)::text = current_setting('app.current_institution_id'::text, true))));
 
 
 --
@@ -14608,6 +15361,13 @@ CREATE POLICY tenant_isolation ON public.audit_logs USING (((current_setting('ap
 --
 
 CREATE POLICY tenant_isolation ON public.authority_documents USING (((current_setting('app.current_platform'::text, true) = 'true'::text) OR ((institution_id)::text = current_setting('app.current_institution_id'::text, true))));
+
+
+--
+-- Name: board_commands tenant_isolation; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY tenant_isolation ON public.board_commands USING (((current_setting('app.current_platform'::text, true) = 'true'::text) OR ((institution_id)::text = current_setting('app.current_institution_id'::text, true))));
 
 
 --
@@ -14818,6 +15578,13 @@ CREATE POLICY tenant_isolation ON public.document_series USING (((current_settin
 --
 
 CREATE POLICY tenant_isolation ON public.domain_events USING (((current_setting('app.current_platform'::text, true) = 'true'::text) OR ((institution_id)::text = current_setting('app.current_institution_id'::text, true))));
+
+
+--
+-- Name: email_messages tenant_isolation; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY tenant_isolation ON public.email_messages USING (((current_setting('app.current_platform'::text, true) = 'true'::text) OR ((institution_id)::text = current_setting('app.current_institution_id'::text, true))));
 
 
 --
@@ -15507,6 +16274,20 @@ CREATE POLICY tenant_isolation ON public.tenant_audit_events USING (((current_se
 
 
 --
+-- Name: tenant_handovers tenant_isolation; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY tenant_isolation ON public.tenant_handovers FOR SELECT USING (((current_setting('app.current_platform'::text, true) = 'true'::text) OR ((institution_id)::text = current_setting('app.current_institution_id'::text, true))));
+
+
+--
+-- Name: tenant_onboarding_records tenant_isolation; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY tenant_isolation ON public.tenant_onboarding_records FOR SELECT USING (((current_setting('app.current_platform'::text, true) = 'true'::text) OR ((institution_id)::text = current_setting('app.current_institution_id'::text, true))));
+
+
+--
 -- Name: tenant_setup_drafts tenant_isolation; Type: POLICY; Schema: public; Owner: -
 --
 
@@ -15532,6 +16313,13 @@ CREATE POLICY tenant_isolation ON public.timetable_overrides USING (((current_se
 --
 
 CREATE POLICY tenant_isolation ON public.timetable_slots USING (((current_setting('app.current_platform'::text, true) = 'true'::text) OR ((institution_id)::text = current_setting('app.current_institution_id'::text, true))));
+
+
+--
+-- Name: timetable_versions tenant_isolation; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY tenant_isolation ON public.timetable_versions USING (((current_setting('app.current_platform'::text, true) = 'true'::text) OR ((institution_id)::text = current_setting('app.current_institution_id'::text, true))));
 
 
 --
@@ -15591,11 +16379,24 @@ CREATE POLICY tenant_isolation ON public.whatsapp_group_mappings USING (((curren
 
 
 --
+-- Name: whatsapp_messages tenant_isolation; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY tenant_isolation ON public.whatsapp_messages USING (((current_setting('app.current_platform'::text, true) = 'true'::text) OR ((institution_id)::text = current_setting('app.current_institution_id'::text, true))));
+
+
+--
 -- Name: workflow_instances tenant_isolation; Type: POLICY; Schema: public; Owner: -
 --
 
 CREATE POLICY tenant_isolation ON public.workflow_instances USING (((current_setting('app.current_platform'::text, true) = 'true'::text) OR ((institution_id)::text = current_setting('app.current_institution_id'::text, true))));
 
+
+--
+-- Name: tenant_onboarding_records; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE public.tenant_onboarding_records ENABLE ROW LEVEL SECURITY;
 
 --
 -- Name: tenant_setup_drafts; Type: ROW SECURITY; Schema: public; Owner: -
@@ -15620,6 +16421,12 @@ ALTER TABLE public.timetable_overrides ENABLE ROW LEVEL SECURITY;
 --
 
 ALTER TABLE public.timetable_slots ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: timetable_versions; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE public.timetable_versions ENABLE ROW LEVEL SECURITY;
 
 --
 -- Name: topic_completions; Type: ROW SECURITY; Schema: public; Owner: -
@@ -15670,451 +16477,19 @@ ALTER TABLE public.webhook_endpoints ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.whatsapp_group_mappings ENABLE ROW LEVEL SECURITY;
 
 --
+-- Name: whatsapp_messages; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE public.whatsapp_messages ENABLE ROW LEVEL SECURITY;
+
+--
 -- Name: workflow_instances; Type: ROW SECURITY; Schema: public; Owner: -
 --
 
 ALTER TABLE public.workflow_instances ENABLE ROW LEVEL SECURITY;
 
 --
--- Name: timetable_versions; Type: TABLE; Schema: public; Owner: -
---
--- Kept in sync with Alembic revision b7e3f1a94c20. Guarded so this snapshot
--- can be applied to an already-partially-upgraded database.
---
-
-CREATE TABLE IF NOT EXISTS public.timetable_versions (
-    id character varying(64) NOT NULL,
-    institution_id character varying(20) NOT NULL,
-    section_id character varying(50) NOT NULL,
-    term_id character varying(64),
-    grid_id character varying(64),
-    status character varying(20) DEFAULT 'draft'::character varying NOT NULL,
-    version_no integer DEFAULT 1 NOT NULL,
-    effective_from date,
-    source_version_id character varying(64),
-    created_by character varying(128),
-    published_by character varying(128),
-    published_at timestamp with time zone,
-    notes text,
-    created_at timestamp with time zone DEFAULT now() NOT NULL,
-    updated_at timestamp with time zone DEFAULT now() NOT NULL,
-    CONSTRAINT pk_timetable_versions PRIMARY KEY (id),
-    CONSTRAINT uq_timetable_versions_section_term_version UNIQUE (section_id, term_id, version_no),
-    CONSTRAINT ck_timetable_versions_status CHECK (status IN ('draft', 'published', 'retired')),
-    CONSTRAINT fk_timetable_versions_institution FOREIGN KEY (institution_id) REFERENCES public.institutions (id) ON DELETE CASCADE,
-    CONSTRAINT fk_timetable_versions_section FOREIGN KEY (section_id) REFERENCES public.sections (id) ON DELETE CASCADE,
-    CONSTRAINT fk_timetable_versions_term FOREIGN KEY (term_id) REFERENCES public.academic_terms (id) ON DELETE SET NULL,
-    CONSTRAINT fk_timetable_versions_grid FOREIGN KEY (grid_id) REFERENCES public.period_grids (id) ON DELETE SET NULL,
-    CONSTRAINT fk_timetable_versions_source FOREIGN KEY (source_version_id) REFERENCES public.timetable_versions (id) ON DELETE SET NULL,
-    CONSTRAINT fk_timetable_versions_created_by FOREIGN KEY (created_by) REFERENCES public.users (id) ON DELETE SET NULL,
-    CONSTRAINT fk_timetable_versions_published_by FOREIGN KEY (published_by) REFERENCES public.users (id) ON DELETE SET NULL
-);
-
-CREATE INDEX IF NOT EXISTS ix_timetable_versions_section ON public.timetable_versions (section_id, status);
-CREATE INDEX IF NOT EXISTS ix_timetable_versions_institution ON public.timetable_versions (institution_id);
-
-ALTER TABLE public.timetable_versions ENABLE ROW LEVEL SECURITY;
-ALTER TABLE public.timetable_versions FORCE ROW LEVEL SECURITY;
-
-DO $policy$
-BEGIN
-    IF NOT EXISTS (
-        SELECT 1 FROM pg_policy
-        WHERE polrelid = 'public.timetable_versions'::regclass AND polname = 'tenant_isolation'
-    ) THEN
-        CREATE POLICY tenant_isolation ON public.timetable_versions USING (
-            (current_setting('app.current_platform', true) = 'true')
-            OR (institution_id::text = current_setting('app.current_institution_id', true))
-        );
-    END IF;
-END
-$policy$;
-
-DO $grant$
-BEGIN
-    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'intelliattend_app') THEN
-        GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.timetable_versions TO intelliattend_app;
-    END IF;
-END
-$grant$;
-
-ALTER TABLE public.calendar_declarations
-    ADD COLUMN IF NOT EXISTS timetable_version_id character varying(64);
-CREATE INDEX IF NOT EXISTS ix_calendar_declarations_timetable_version
-    ON public.calendar_declarations (timetable_version_id);
-
-DO $fk$
-BEGIN
-    IF NOT EXISTS (
-        SELECT 1 FROM pg_constraint WHERE conname = 'fk_calendar_declarations_timetable_version'
-    ) THEN
-        ALTER TABLE public.calendar_declarations
-            ADD CONSTRAINT fk_calendar_declarations_timetable_version
-            FOREIGN KEY (timetable_version_id)
-            REFERENCES public.timetable_versions (id) ON DELETE SET NULL;
-    END IF;
-END
-$fk$;
-
-
--- Five-Gate Onboarding: append-only gate records and one-time handover records
--- (revision c4d8e9f1a2b3). Scoped to the two new tables and their guardrails.
-
--- Name: prevent_onboarding_mutation(); Type: FUNCTION; Schema: public; Owner: -
---
-
-CREATE FUNCTION public.prevent_onboarding_mutation() RETURNS trigger
-    LANGUAGE plpgsql
-    AS $$
-BEGIN
-    RAISE EXCEPTION 'ONBOARDING_ROW_IMMUTABLE'
-        USING ERRCODE = 'integrity_constraint_violation';
-END;
-$$;
-
-CREATE TABLE IF NOT EXISTS public.tenant_onboarding_records (
-    id character varying(40) NOT NULL,
-    institution_id character varying(20) NOT NULL,
-    version integer DEFAULT 1 NOT NULL,
-    supersedes_id character varying(40),
-    payload_json jsonb NOT NULL,
-    payload_sha256 character varying(64) NOT NULL,
-    attestation_json jsonb NOT NULL,
-    created_at timestamp with time zone DEFAULT now() NOT NULL,
-    CONSTRAINT ck_tenant_onboarding_record_version CHECK (version >= 1),
-    CONSTRAINT ck_tenant_onboarding_record_sha256 CHECK (length(payload_sha256) = 64),
-    CONSTRAINT uq_tenant_onboarding_record_institution_version UNIQUE (institution_id, version),
-    CONSTRAINT pk_tenant_onboarding_records PRIMARY KEY (id),
-    CONSTRAINT fk_tenant_onboarding_record_institution FOREIGN KEY (institution_id)
-        REFERENCES public.institutions (id) ON DELETE RESTRICT,
-    CONSTRAINT fk_tenant_onboarding_record_supersedes FOREIGN KEY (supersedes_id)
-        REFERENCES public.tenant_onboarding_records (id) ON DELETE RESTRICT
-);
-
-CREATE INDEX IF NOT EXISTS ix_tenant_onboarding_record_institution
-    ON public.tenant_onboarding_records USING btree (institution_id);
-CREATE INDEX IF NOT EXISTS ix_tenant_onboarding_record_supersedes
-    ON public.tenant_onboarding_records USING btree (supersedes_id);
-
-ALTER TABLE public.tenant_onboarding_records ENABLE ROW LEVEL SECURITY;
-ALTER TABLE public.tenant_onboarding_records FORCE ROW LEVEL SECURITY;
-
-CREATE TABLE IF NOT EXISTS public.tenant_handovers (
-    id character varying(40) NOT NULL,
-    institution_id character varying(20) NOT NULL,
-    operator_user_id character varying(128) NOT NULL,
-    firebase_uid character varying(128) NOT NULL,
-    operator_email character varying(255) NOT NULL,
-    onboarding_record_id character varying(40) NOT NULL,
-    payload_sha256_ref character varying(64) NOT NULL,
-    handed_over_by character varying(128) NOT NULL,
-    delivered_at timestamp with time zone DEFAULT now() NOT NULL,
-    CONSTRAINT ck_tenant_handover_sha256 CHECK (length(payload_sha256_ref) = 64),
-    CONSTRAINT uq_tenant_handover_institution UNIQUE (institution_id),
-    CONSTRAINT pk_tenant_handovers PRIMARY KEY (id),
-    CONSTRAINT fk_tenant_handover_institution FOREIGN KEY (institution_id)
-        REFERENCES public.institutions (id) ON DELETE RESTRICT,
-    CONSTRAINT fk_tenant_handover_onboarding_record FOREIGN KEY (onboarding_record_id)
-        REFERENCES public.tenant_onboarding_records (id) ON DELETE RESTRICT
-);
-
-CREATE INDEX IF NOT EXISTS ix_tenant_handover_onboarding_record
-    ON public.tenant_handovers USING btree (onboarding_record_id);
-
-ALTER TABLE public.tenant_handovers ENABLE ROW LEVEL SECURITY;
-ALTER TABLE public.tenant_handovers FORCE ROW LEVEL SECURITY;
-
-DO $policy$
-BEGIN
-    IF NOT EXISTS (
-        SELECT 1 FROM pg_policy
-        WHERE polrelid = 'public.tenant_onboarding_records'::regclass
-          AND polname = 'tenant_isolation'
-    ) THEN
-        CREATE POLICY tenant_isolation ON public.tenant_onboarding_records
-            FOR SELECT USING (
-                (current_setting('app.current_platform', true) = 'true')
-                OR (institution_id::text = current_setting('app.current_institution_id', true))
-            );
-    END IF;
-
-    IF NOT EXISTS (
-        SELECT 1 FROM pg_policy
-        WHERE polrelid = 'public.tenant_onboarding_records'::regclass
-          AND polname = 'platform_admin_insert'
-    ) THEN
-        CREATE POLICY platform_admin_insert ON public.tenant_onboarding_records
-            FOR INSERT WITH CHECK (current_setting('app.current_platform', true) = 'true');
-    END IF;
-
-    IF NOT EXISTS (
-        SELECT 1 FROM pg_policy
-        WHERE polrelid = 'public.tenant_handovers'::regclass
-          AND polname = 'tenant_isolation'
-    ) THEN
-        CREATE POLICY tenant_isolation ON public.tenant_handovers
-            FOR SELECT USING (
-                (current_setting('app.current_platform', true) = 'true')
-                OR (institution_id::text = current_setting('app.current_institution_id', true))
-            );
-    END IF;
-
-    IF NOT EXISTS (
-        SELECT 1 FROM pg_policy
-        WHERE polrelid = 'public.tenant_handovers'::regclass
-          AND polname = 'platform_admin_insert'
-    ) THEN
-        CREATE POLICY platform_admin_insert ON public.tenant_handovers
-            FOR INSERT WITH CHECK (current_setting('app.current_platform', true) = 'true');
-    END IF;
-END
-$policy$;
-
-DO $trg$
-BEGIN
-    IF NOT EXISTS (
-        SELECT 1 FROM pg_trigger
-        WHERE tgrelid = 'public.tenant_onboarding_records'::regclass
-          AND tgname = 'trg_tenant_onboarding_record_immutable'
-    ) THEN
-        CREATE TRIGGER trg_tenant_onboarding_record_immutable
-            BEFORE UPDATE OR DELETE ON public.tenant_onboarding_records
-            FOR EACH ROW EXECUTE FUNCTION public.prevent_onboarding_mutation();
-    END IF;
-
-    IF NOT EXISTS (
-        SELECT 1 FROM pg_trigger
-        WHERE tgrelid = 'public.tenant_handovers'::regclass
-          AND tgname = 'trg_tenant_handover_immutable'
-    ) THEN
-        CREATE TRIGGER trg_tenant_handover_immutable
-            BEFORE UPDATE OR DELETE ON public.tenant_handovers
-            FOR EACH ROW EXECUTE FUNCTION public.prevent_onboarding_mutation();
-    END IF;
-END
-$trg$;
-
-DO $grant$
-BEGIN
-    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'intelliattend_app') THEN
-        GRANT SELECT, INSERT ON TABLE public.tenant_onboarding_records TO intelliattend_app;
-        GRANT SELECT, INSERT ON TABLE public.tenant_handovers TO intelliattend_app;
-        REVOKE UPDATE, DELETE ON TABLE public.tenant_onboarding_records FROM intelliattend_app;
-        REVOKE UPDATE, DELETE ON TABLE public.tenant_handovers FROM intelliattend_app;
-    END IF;
-END
-$grant$;
-
-
--- Artifact ledger and usage counters (migration 0092 parity: TIMESTAMPTZ,
--- indexes, RLS policy and guarded grants).
-
-CREATE TABLE IF NOT EXISTS public.artifacts (
-    id character varying(36) NOT NULL,
-    institution_id character varying(20) NOT NULL,
-    owner_id character varying(128) NOT NULL,
-    entity_type character varying(48) NOT NULL,
-    entity_id character varying(36),
-    kind character varying(48) NOT NULL,
-    storage_path character varying(1024) NOT NULL,
-    sha256 character varying(64) NOT NULL,
-    mime character varying(128) NOT NULL,
-    size_bytes bigint DEFAULT 0 NOT NULL,
-    security_status character varying(32) NOT NULL,
-    is_active boolean DEFAULT true NOT NULL,
-    expires_at timestamp with time zone,
-    created_at timestamp with time zone NOT NULL,
-    CONSTRAINT artifacts_pkey PRIMARY KEY (id),
-    CONSTRAINT artifacts_storage_path_key UNIQUE (storage_path),
-    CONSTRAINT artifacts_institution_id_fkey FOREIGN KEY (institution_id)
-        REFERENCES public.institutions (id)
-);
-
-CREATE INDEX IF NOT EXISTS ix_artifacts_entity
-    ON public.artifacts USING btree (institution_id, entity_type, entity_id);
-CREATE INDEX IF NOT EXISTS ix_artifacts_kind
-    ON public.artifacts USING btree (institution_id, kind);
-CREATE INDEX IF NOT EXISTS ix_artifacts_sha256
-    ON public.artifacts USING btree (sha256);
-CREATE INDEX IF NOT EXISTS ix_artifacts_institution_id
-    ON public.artifacts USING btree (institution_id);
-CREATE INDEX IF NOT EXISTS ix_artifacts_owner_id
-    ON public.artifacts USING btree (owner_id);
-
-CREATE TABLE IF NOT EXISTS public.artifact_usage (
-    institution_id character varying(20) NOT NULL,
-    user_id character varying(128) NOT NULL,
-    kind character varying(48) NOT NULL,
-    bytes bigint DEFAULT 0 NOT NULL,
-    count integer DEFAULT 0 NOT NULL,
-    CONSTRAINT artifact_usage_pkey PRIMARY KEY (institution_id, user_id, kind),
-    CONSTRAINT artifact_usage_institution_id_fkey FOREIGN KEY (institution_id)
-        REFERENCES public.institutions (id)
-);
-
-ALTER TABLE ONLY public.artifacts ENABLE ROW LEVEL SECURITY;
-ALTER TABLE ONLY public.artifacts FORCE ROW LEVEL SECURITY;
-ALTER TABLE ONLY public.artifact_usage ENABLE ROW LEVEL SECURITY;
-ALTER TABLE ONLY public.artifact_usage FORCE ROW LEVEL SECURITY;
-
-DO $policy$
-BEGIN
-    IF NOT EXISTS (
-        SELECT 1 FROM pg_policy
-        WHERE polrelid = 'public.artifacts'::regclass AND polname = 'tenant_isolation'
-    ) THEN
-        CREATE POLICY tenant_isolation ON public.artifacts FOR ALL USING (
-            (current_setting('app.current_platform', true) = 'true')
-            OR (institution_id::text = current_setting('app.current_institution_id', true))
-        );
-    END IF;
-
-    IF NOT EXISTS (
-        SELECT 1 FROM pg_policy
-        WHERE polrelid = 'public.artifact_usage'::regclass AND polname = 'tenant_isolation'
-    ) THEN
-        CREATE POLICY tenant_isolation ON public.artifact_usage FOR ALL USING (
-            (current_setting('app.current_platform', true) = 'true')
-            OR (institution_id::text = current_setting('app.current_institution_id', true))
-        );
-    END IF;
-END
-$policy$;
-
-DO $grant$
-BEGIN
-    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'intelliattend_app') THEN
-        GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.artifacts TO intelliattend_app;
-        GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.artifact_usage TO intelliattend_app;
-    END IF;
-END
-$grant$;
-
-
--- Persisted SmartBoard device commands (migration f8b9c0d1e2f3 parity:
--- indexes, FORCE RLS, tenant_isolation policy and guarded grants).
-
-CREATE TABLE IF NOT EXISTS public.board_commands (
-    id character varying(36) NOT NULL,
-    institution_id character varying(20) NOT NULL,
-    board_profile_id bigint NOT NULL,
-    board_id character varying(128) NOT NULL,
-    command character varying(32) NOT NULL,
-    delay_seconds integer DEFAULT 60 NOT NULL,
-    reason text DEFAULT ''::text NOT NULL,
-    status character varying(20) DEFAULT 'pending'::character varying NOT NULL,
-    issued_by character varying(128) DEFAULT ''::character varying NOT NULL,
-    delivered_at timestamp with time zone,
-    ack_at timestamp with time zone,
-    created_at timestamp with time zone NOT NULL,
-    updated_at timestamp with time zone NOT NULL,
-    CONSTRAINT board_commands_pkey PRIMARY KEY (id),
-    CONSTRAINT board_commands_institution_id_fkey FOREIGN KEY (institution_id)
-        REFERENCES public.institutions (id) ON DELETE CASCADE,
-    CONSTRAINT board_commands_board_profile_id_fkey FOREIGN KEY (board_profile_id)
-        REFERENCES public.board_profiles (id) ON DELETE CASCADE,
-    CONSTRAINT ck_board_commands_command CHECK (
-        (command)::text = ANY (ARRAY[
-            'restart'::character varying, 'shutdown'::character varying,
-            'cancel_shutdown'::character varying]::text[])
-    ),
-    CONSTRAINT ck_board_commands_status CHECK (
-        (status)::text = ANY (ARRAY[
-            'pending'::character varying, 'delivered'::character varying,
-            'acknowledged'::character varying, 'failed'::character varying]::text[])
-    )
-);
-
-CREATE INDEX IF NOT EXISTS ix_board_commands_board_status
-    ON public.board_commands USING btree (board_id, status);
-CREATE INDEX IF NOT EXISTS ix_board_commands_institution_created
-    ON public.board_commands USING btree (institution_id, created_at DESC);
-CREATE INDEX IF NOT EXISTS ix_board_commands_profile_created
-    ON public.board_commands USING btree (board_profile_id, created_at DESC);
-
-ALTER TABLE ONLY public.board_commands ENABLE ROW LEVEL SECURITY;
-ALTER TABLE ONLY public.board_commands FORCE ROW LEVEL SECURITY;
-
-DO $policy$
-BEGIN
-    IF NOT EXISTS (
-        SELECT 1 FROM pg_policy
-        WHERE polrelid = 'public.board_commands'::regclass AND polname = 'tenant_isolation'
-    ) THEN
-        CREATE POLICY tenant_isolation ON public.board_commands FOR ALL USING (
-            (current_setting('app.current_platform', true) = 'true')
-            OR (institution_id::text = current_setting('app.current_institution_id', true))
-        );
-    END IF;
-END
-$policy$;
-
-DO $grant$
-BEGIN
-    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'intelliattend_app') THEN
-        GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.board_commands TO intelliattend_app;
-    END IF;
-END
-$grant$;
-
-
--- Firmware release control records (migration f9c0d1e2f3a4 parity:
--- platform-only RLS, guarded grants).
-
-CREATE TABLE IF NOT EXISTS public.firmware_releases (
-    id character varying(36) NOT NULL,
-    version character varying(32) NOT NULL,
-    flutter_version character varying(32) DEFAULT ''::character varying NOT NULL,
-    filename character varying(255) NOT NULL,
-    sha256 character varying(64) NOT NULL,
-    release_notes text DEFAULT ''::text NOT NULL,
-    force boolean DEFAULT true NOT NULL,
-    rollout_percentage integer DEFAULT 0 NOT NULL,
-    status character varying(20) DEFAULT 'staged'::character varying NOT NULL,
-    created_by character varying(128) DEFAULT ''::character varying NOT NULL,
-    activated_at timestamp with time zone,
-    created_at timestamp with time zone NOT NULL,
-    updated_at timestamp with time zone NOT NULL,
-    CONSTRAINT firmware_releases_pkey PRIMARY KEY (id),
-    CONSTRAINT firmware_releases_version_key UNIQUE (version),
-    CONSTRAINT ck_firmware_releases_status CHECK (
-        (status)::text = ANY (ARRAY[
-            'staged'::character varying, 'active'::character varying,
-            'superseded'::character varying, 'rolled_back'::character varying]::text[])
-    ),
-    CONSTRAINT ck_firmware_releases_rollout CHECK (
-        rollout_percentage >= 0 AND rollout_percentage <= 100
-    )
-);
-
-CREATE INDEX IF NOT EXISTS ix_firmware_releases_status_created
-    ON public.firmware_releases USING btree (status, created_at DESC);
-
-ALTER TABLE ONLY public.firmware_releases ENABLE ROW LEVEL SECURITY;
-ALTER TABLE ONLY public.firmware_releases FORCE ROW LEVEL SECURITY;
-
-DO $policy$
-BEGIN
-    IF NOT EXISTS (
-        SELECT 1 FROM pg_policy
-        WHERE polrelid = 'public.firmware_releases'::regclass AND polname = 'platform_only'
-    ) THEN
-        CREATE POLICY platform_only ON public.firmware_releases FOR ALL USING (
-            current_setting('app.current_platform', true) = 'true'
-        );
-    END IF;
-END
-$policy$;
-
-DO $grant$
-BEGIN
-    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'intelliattend_app') THEN
-        GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.firmware_releases TO intelliattend_app;
-    END IF;
-END
-$grant$;
-
---
 -- PostgreSQL database dump complete
 --
+
 

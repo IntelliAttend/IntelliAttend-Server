@@ -71,7 +71,9 @@ def initialize_firebase():
             # fail loudly rather than silently attaching dev code to prod.
             project_id = settings.FIREBASE_PROJECT_ID
 
-            emulator_host = os.getenv("FIREBASE_AUTH_EMULATOR_HOST")
+            emulator_host = settings.FIREBASE_AUTH_EMULATOR_HOST or os.getenv(
+                "FIREBASE_AUTH_EMULATOR_HOST"
+            )
             if emulator_host:
                 # The Auth emulator signs and verifies its own tokens, and
                 # asks for no Google credentials. Asking for them anyway
@@ -79,6 +81,9 @@ def initialize_firebase():
                 # the app is initialised with a credential that reaches
                 # nothing and the SDK's emulator path takes over.
                 logger.info("Using the Firebase Auth emulator at %s", emulator_host)
+                # The SDK detects emulator mode from the process env only;
+                # settings may have come from .env, so publish it there.
+                os.environ.setdefault("FIREBASE_AUTH_EMULATOR_HOST", emulator_host)
                 firebase_admin.initialize_app(
                     _EmulatorCredential(project_id),
                     {"projectId": project_id},
