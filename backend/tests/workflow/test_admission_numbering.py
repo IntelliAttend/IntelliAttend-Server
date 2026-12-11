@@ -94,6 +94,19 @@ async def test_campus_scoped_number_skips_existing_institution_number(session):
     assert {r.application_no for r in rows} == {"APP000001", "APP000002"}
 
 
+def test_create_schema_accepts_composite_campus_id():
+    """Campus ids are composite ("<institution>:<code>", up to 50 chars).
+
+    Staging campuses look like ``fresh-test-tenant:AIML BLOCK`` (28 chars);
+    the create schema's old 20-char cap rejected them with a 422 even
+    though the column is String(50).
+    """
+    from app.modules.admissions.schemas import AdmissionCreate
+
+    body = AdmissionCreate(student_name="Bala", campus_id="fresh-test-tenant:AIML BLOCK")
+    assert body.campus_id == "fresh-test-tenant:AIML BLOCK"
+
+
 @pytest.mark.asyncio
 async def test_integrity_error_handler_returns_readable_409():
     import json
