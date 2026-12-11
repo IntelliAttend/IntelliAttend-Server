@@ -93,6 +93,16 @@ def main() -> None:
             cwd=BACKEND, env=env, check=True,
         )
     print("alembic at head")
+    # Stamping at head means data migrations never replay on a fresh database.
+    # Workflow definitions/transitions are required reference data (admission
+    # creation starts an `admission.approval` instance), not demo seed, so
+    # provision them explicitly. Idempotent — also covered for upgraded
+    # databases by migration j3d4e5f6a7b8.
+    subprocess.run(
+        [sys.executable, "-m", "scripts.seed_workflows"],
+        cwd=BACKEND, env=env, check=True,
+    )
+    print("workflow definitions seeded")
 
 
 if __name__ == "__main__":
