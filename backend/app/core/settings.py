@@ -461,7 +461,7 @@ REGISTRY: dict[str, SettingSpec] = {
                 ),
                 validator=lambda v: v if isinstance(v, str) else _validate_non_empty(v),
             )
-            for name in ("department", "program", "section", "term")
+            for name in ("department", "program", "section", "term", "class")
         ],
         SettingSpec(
             key="working_days",
@@ -671,6 +671,7 @@ async def resolve_setting(
     *,
     scope_chain: list[tuple[str, str | None]] | None = None,
     institution_id: str | None = None,
+    exact_scope: bool = False,
 ) -> Any:
     """Resolve a setting, most specific scope first, then the default.
 
@@ -725,6 +726,24 @@ async def resolve_setting(
 
     by_scope = {(r.scope_type, r.scope_id): r for r in rows}
 
+    # Admin settings reads must not pick up another scope's row: an
+    # institution-level read stays the institution's own value even when a
+    # program has overridden the same key.
+    if exact_scope:
+        wanted = scope_chain[0] if scope_chain else ("institution", None)
+        row = by_scope.get(wanted)
+        if row is not None:
+            return row.value
+        if spec.institution_column:
+            from app.models.institution import Institution
+
+            inst = await session.get(Institution, institution_id)
+            if inst is not None:
+                value = getattr(inst, spec.institution_column, None)
+                if value is not None:
+                    return _coerce(spec, value)
+        return spec.default
+
     # Walk the caller's chain, most specific first.
     for scope_type, scope_id in scope_chain or []:
         row = by_scope.get((scope_type, scope_id))
@@ -743,14 +762,19 @@ async def get_setting(
     *,
     scope_chain: list[tuple[str, str | None]] | None = None,
     session: AsyncSession | None = None,
+    exact_scope: bool = False,
 ) -> Any:
     """Read a setting. Convenience wrapper over :func:`resolve_setting`."""
     if session is not None:
-        return await resolve_setting(session, key, scope_chain=scope_chain)
+        return await resolve_setting(
+            session, key, scope_chain=scope_chain, exact_scope=exact_scope
+        )
 
     factory = get_session_factory()
     async with factory() as own:
-        return await resolve_setting(own, key, scope_chain=scope_chain)
+        return await resolve_setting(
+            own, key, scope_chain=scope_chain, exact_scope=exact_scope
+        )
 
 
 async def set_setting(

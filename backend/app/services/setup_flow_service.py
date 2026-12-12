@@ -51,6 +51,13 @@ STEP_CATALOGUE: Final[dict[str, dict[str, Any]]] = {
         "href": "/dashboard/academic/settings#identity-levels",
         "control": "settings",
     },
+    "class_levels": {
+        "label": "Classes / years you teach",
+        "detail": "Your own ordered class levels — Class 10, Inter I, 1st Year — per program where needed.",
+        "source": "setting:class_levels",
+        "href": "/dashboard/academic/settings#class-levels",
+        "control": "settings",
+    },
     "calendar": {
         "label": "Academic year & terms",
         "detail": "The session dates that all admissions, fees and attendance hang from.",
@@ -141,19 +148,19 @@ STEP_CATALOGUE: Final[dict[str, dict[str, Any]]] = {
 #: dependency: step N must be saved before step N+1 is offered.
 FLOW_BY_TYPE: Final[dict[str, tuple[str, ...]]] = {
     "k12": (
-        "type_kind", "levels", "calendar", "campuses", "classes", "sections",
+        "type_kind", "levels", "class_levels", "calendar", "campuses", "classes", "sections",
         "subjects", "staff", "fees", "admissions",
     ),
     "coaching": (
-        "type_kind", "levels", "calendar", "campuses", "classes", "batches",
+        "type_kind", "levels", "class_levels", "calendar", "campuses", "classes", "batches",
         "subjects", "staff", "fees", "tests", "admissions",
     ),
     "college": (
-        "type_kind", "affiliation", "levels", "calendar", "departments",
+        "type_kind", "affiliation", "levels", "class_levels", "calendar", "departments",
         "classes", "batches", "sections", "subjects", "staff", "fees", "admissions",
     ),
     "university": (
-        "type_kind", "affiliation", "levels", "calendar", "departments",
+        "type_kind", "affiliation", "levels", "class_levels", "calendar", "departments",
         "classes", "batches", "sections", "subjects", "staff", "fees", "admissions",
     ),
 }

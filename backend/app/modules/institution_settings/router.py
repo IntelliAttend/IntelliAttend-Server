@@ -6,7 +6,7 @@ nothing; this router is the authoritative tenant configuration surface.
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
 from sqlalchemy import select
 
@@ -38,6 +38,7 @@ ALLOWED = {
     "label_program": "label_program",
     "label_section": "label_section",
     "label_term": "label_term",
+    "label_class": "label_class",
     "infrastructure_blocks": "infrastructure_blocks",
     "class_levels": "class_levels",
     "institution_subtype": "institution_subtype",
@@ -61,6 +62,10 @@ LOCKED_AFTER_HANDOVER = frozenset({
 
 class SettingsUpdate(BaseModel):
     values: dict[str, object]
+    # Scoped tenant settings: class levels belong to a program, not just the
+    # whole institution. Omitted means institution scope.
+    scope_type: str | None = None
+    scope_id: str | None = None
 
 
 class IdentityUpdate(BaseModel):
@@ -241,17 +246,55 @@ async def get_onboarding_summary(
         }
 
 
+#: Only keys explicitly listed here may be written at a sub-institution scope.
+#: Scope ids are validated against the tenant's own rows — never accepted raw.
+SCOPED_KEYS = frozenset({"class_levels"})
+SCOPE_MODELS = {
+    "program": "app.models.department.Program",
+    "department": "app.models.department.Department",
+    "campus": "app.models.campus.Campus",
+    "section": "app.models.department.Section",
+}
+
+
+async def _validated_scope(session, tenant_id: str, scope_type: str | None, scope_id: str | None):
+    """Return a scope chain tuple, or raise on a scope that is not this tenant's."""
+    if not scope_type or scope_type == "institution":
+        return None
+    if scope_type not in SCOPE_MODELS:
+        raise HTTPException(status_code=400, detail={"error_code": "INVALID_SCOPE"})
+    if not scope_id:
+        raise HTTPException(status_code=400, detail={"error_code": "SCOPE_ID_REQUIRED"})
+    import importlib
+
+    from app.core.tenancy.repository import scope_select
+
+    module_name, class_name = SCOPE_MODELS[scope_type].rsplit(".", 1)
+    model = getattr(importlib.import_module(module_name), class_name)
+    row = await session.scalar(
+        scope_select(select(model.id).where(model.id == scope_id), model)
+    )
+    if row is None:
+        raise HTTPException(status_code=404, detail={"error_code": "SCOPE_NOT_FOUND"})
+    return [(scope_type, scope_id)]
+
+
 @router.get("/settings")
 async def get_institution_settings(
+    scope_type: str | None = Query(None),
+    scope_id: str | None = Query(None),
     ctx: AuthContext = Depends(authorize(permissions=[Permission.CONFIG_VIEW])),
 ):
     if not ctx.institution_id:
         raise HTTPException(status_code=403, detail={"error_code": "TENANT_MISMATCH"})
     factory = get_session_factory()
     async with factory() as session:
+        chain = await _validated_scope(session, ctx.institution_id, scope_type, scope_id)
         return {
             "values": {
-                api_key: await get_setting(key, session=session)
+                api_key: await get_setting(
+                    key, session=session, scope_chain=chain, exact_scope=True
+                )
                 for api_key, key in ALLOWED.items()
             },
             "locked_keys": await locked_keys_for(session, ctx.institution_id),
@@ -268,6 +311,12 @@ async def update_institution_settings(
     unknown = set(body.values) - set(ALLOWED)
     if unknown:
         raise HTTPException(status_code=400, detail={"error_code": "UNKNOWN_SETTING", "keys": sorted(unknown)})
+    scoped = bool(body.scope_type and body.scope_type != "institution")
+    if scoped and not set(body.values) <= SCOPED_KEYS:
+        raise HTTPException(
+            status_code=400,
+            detail={"error_code": "SETTING_NOT_SCOPABLE", "keys": sorted(set(body.values) - SCOPED_KEYS)},
+        )
     wanted_archetype = body.values.get("archetype") or body.values.get("tenant_archetype")
     wanted_bands = body.values.get("institution_bands")
     if wanted_archetype is not None or wanted_bands is not None:
@@ -298,10 +347,16 @@ async def update_institution_settings(
         ).scalar_one_or_none() is not None
         if handed_over and set(body.values) & LOCKED_AFTER_HANDOVER:
             raise HTTPException(status_code=403, detail={"error_code": "SETTING_LOCKED"})
+        chain = await _validated_scope(session, ctx.institution_id, body.scope_type, body.scope_id)
         for api_key, value in body.values.items():
             try:
+                # Class levels can be defined per program; every other key is
+                # owned at institution scope only.
+                is_scoped = api_key in SCOPED_KEYS and scoped
                 await set_setting(
-                    ALLOWED[api_key], value, session=session, actor_id=ctx.user_id
+                    ALLOWED[api_key], value, session=session, actor_id=ctx.user_id,
+                    scope_type=(body.scope_type or "institution") if is_scoped else "institution",
+                    scope_id=body.scope_id if is_scoped else None,
                 )
             except ValueError as exc:
                 raise HTTPException(status_code=400, detail={"error_code": "INVALID_SETTING", "key": api_key, "message": str(exc)}) from exc
@@ -310,7 +365,10 @@ async def update_institution_settings(
         await session.commit()
         return {
             "values": {
-                api_key: await get_setting(key, session=session)
+                api_key: await get_setting(
+                    key, session=session,
+                    scope_chain=chain, exact_scope=True,
+                )
                 for api_key, key in ALLOWED.items()
             }
         }
