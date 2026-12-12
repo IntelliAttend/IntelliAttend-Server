@@ -248,7 +248,7 @@ async def get_onboarding_summary(
 
 #: Only keys explicitly listed here may be written at a sub-institution scope.
 #: Scope ids are validated against the tenant's own rows — never accepted raw.
-SCOPED_KEYS = frozenset({"class_levels"})
+SCOPED_KEYS = frozenset({"class_levels", "working_days"})
 SCOPE_MODELS = {
     "program": "app.models.department.Program",
     "department": "app.models.department.Department",
