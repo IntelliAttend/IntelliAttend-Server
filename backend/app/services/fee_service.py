@@ -28,6 +28,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_session_factory
 from app.core.outbox import Outbox
+from app.core.settings import get_setting
 from app.core.tenancy.audit import record_tenant_audit
 from app.core.tenancy.repository import guard_fetch_or_none, scope_select, stamp_instance
 from app.core.workflow import WorkflowEngine
@@ -324,6 +325,7 @@ class FeeService:
                     "name": structure.name,
                     "programme_id": structure.programme_id,
                     "campus_id": structure.campus_id,
+                    "service": structure.service,
                     "academic_year": structure.academic_year,
                     "version": getattr(structure, "version", None),
                     "effective_from": (
@@ -539,6 +541,7 @@ class FeeService:
         lines: list[dict[str, Any]],
         programme_id: str | None = None,
         campus_id: str | None = None,
+        service: str | None = None,
         academic_year: str | None = None,
         session: AsyncSession | None = None,
     ) -> dict[str, Any]:
@@ -551,6 +554,7 @@ class FeeService:
                 lines=lines,
                 programme_id=programme_id,
                 campus_id=campus_id,
+                service=service,
                 academic_year=academic_year,
             )
         factory = get_session_factory()
@@ -562,6 +566,7 @@ class FeeService:
                 lines=lines,
                 programme_id=programme_id,
                 campus_id=campus_id,
+                service=service,
                 academic_year=academic_year,
             )
             await own.commit()
@@ -576,6 +581,7 @@ class FeeService:
         lines: list[dict[str, Any]],
         programme_id: str | None,
         campus_id: str | None,
+        service: str | None,
         academic_year: str | None,
     ) -> dict[str, Any]:
         if not lines:
@@ -587,12 +593,20 @@ class FeeService:
         ).scalar_one_or_none()
         if existing is not None:
             raise FeeStateError(f"A fee structure with code {code!r} already exists")
+        if service:
+            enabled = await get_setting("admission_services", session=session) or []
+            if service not in enabled:
+                raise FeeError(
+                    f"Service {service!r} is not enabled by this institution. "
+                    f"Enabled services: {', '.join(enabled) or 'none'}"
+                )
 
         structure = FeeStructure(
             code=code,
             name=name,
             programme_id=programme_id,
             campus_id=campus_id,
+            service=service,
             academic_year=academic_year,
             is_active=True,
         )
@@ -796,6 +810,35 @@ class FeeService:
             "lines": len(template_lines),
         }
 
+    @staticmethod
+    async def _allocate_receipt_no(
+        session: AsyncSession, *, scope: str, prefix: str
+    ) -> str:
+        """Issue a receipt number that is free in this institution.
+
+        The series may be per-campus, but the receipt number is unique per
+        tenant. Skip a value already issued under a different scope instead
+        of failing the unique constraint.
+        """
+        for _ in range(50):
+            candidate = await DocumentSeriesService.next_number(
+                series_key=RECEIPT_SERIES,
+                scope_chain=scope,
+                prefix=prefix,
+                session=session,
+            )
+            existing = (
+                await session.execute(
+                    scope_select(
+                        select(FeeReceipt.id).where(FeeReceipt.number == candidate),
+                        FeeReceipt,
+                    )
+                )
+            ).scalars().first()
+            if existing is None:
+                return candidate
+        raise FeeError("Could not allocate a unique receipt number. Please retry.")
+
     # ------------------------------------------------------------------
     # collection
     # ------------------------------------------------------------------
@@ -930,11 +973,8 @@ class FeeService:
         )
         prefix = str(await get_setting("receipt_number_prefix", session=session) or "RCPT")
 
-        number = await DocumentSeriesService.next_number(
-            series_key=RECEIPT_SERIES,
-            scope_chain=scope,
-            prefix=prefix,
-            session=session,
+        number = await FeeService._allocate_receipt_no(
+            session, scope=scope, prefix=prefix
         )
 
         receipt = FeeReceipt(

@@ -376,6 +376,27 @@ class AdmissionService:
                     f"not academic year {academic_year}"
                 )
 
+        structure_id = data.get("fee_structure_id")
+        service = data.get("category")
+        if structure_id and service:
+            from app.models.fee import FeeStructure
+
+            structure = (
+                await session.execute(
+                    scope_select(
+                        select(FeeStructure).where(FeeStructure.id == structure_id),
+                        FeeStructure,
+                    )
+                )
+            ).scalar_one_or_none()
+            if structure is None:
+                raise AdmissionError(f"Unknown fee structure {structure_id!r} for this institution")
+            if structure.service and structure.service != service:
+                raise AdmissionError(
+                    f"Fee structure {structure.code!r} is for service "
+                    f"{structure.service!r}, not {service!r}"
+                )
+
     @staticmethod
     async def create_enquiry(
         data: dict[str, Any],

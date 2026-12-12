@@ -45,6 +45,10 @@ class FeeStructureCreate(BaseModel):
     lines: list[FeeStructureLine] = Field(..., min_length=1)
     programme_id: str | None = Field(None, max_length=20)
     campus_id: str | None = Field(None, max_length=20)
+    service: str | None = Field(
+        None, max_length=20,
+        description="Admission service this structure belongs to; null = all services",
+    )
     academic_year: str | None = Field(None, max_length=9)
 
     @field_validator("lines")
