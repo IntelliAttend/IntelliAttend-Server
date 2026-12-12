@@ -151,6 +151,9 @@ class Admission(Base):
     section_id: Mapped[str | None] = mapped_column(
         String(50), ForeignKey("sections.id", ondelete="RESTRICT"), nullable=True, index=True
     )
+    # Institution-defined class level (Class 10 / Inter I / 1st Year ...) chosen
+    # from the program's class_levels. Distinct from the intake batch.
+    class_level: Mapped[str | None] = mapped_column(String(60), nullable=True, index=True)
     roll_number: Mapped[str | None] = mapped_column(String(30), nullable=True, index=True)
     batch_year: Mapped[int | None] = mapped_column(Integer, nullable=True)
     # B1/B5: an enquiry already knows the academic year it belongs to and

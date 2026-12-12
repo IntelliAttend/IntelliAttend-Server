@@ -262,6 +262,7 @@ class AdmissionService:
             "programme_id": row.programme_id,
             "campus_id": row.campus_id,
             "section_id": row.section_id,
+            "class_level": row.class_level,
             "roll_number": row.roll_number,
             "batch_year": row.batch_year,
             "academic_year": row.academic_year,
@@ -459,6 +460,17 @@ class AdmissionService:
             session, scope=scope, fiscal_key=fiscal, prefix=prefix,
         )
 
+        class_level = data.get("class_level")
+        if not class_level and data.get("section_id"):
+            from app.models.department import Section
+
+            class_level = await session.scalar(
+                scope_select(
+                    select(Section.class_level).where(Section.id == data["section_id"]),
+                    Section,
+                )
+            )
+
         admission = Admission(
             application_no=application_no,
             state="draft",
@@ -510,6 +522,7 @@ class AdmissionService:
             programme_id=data.get("programme_id"),
             campus_id=campus_id,
             section_id=data.get("section_id"),
+            class_level=class_level,
             batch_year=data.get("batch_year"),
             academic_year=data.get("academic_year"),
             batch_id=data.get("batch_id"),
@@ -2123,9 +2136,12 @@ class AdmissionService:
             user_id=user_id,
             roll_number=roll,
             section_id=admission.section_id,
+            # The class level is the institution's own label, carried from the
+            # application (or the section) — never inferred from batch year.
+            class_level=admission.class_level,
             department_id=None,
             program_id=admission.programme_id,
-            year=1,  # current year of study (1..12); batch_year is the intake year
+            year=1,  # legacy numeric year; class_level is authoritative for display
             enrollment_year=admission.batch_year,
             dob=admission.dob,
             gender=admission.gender,
@@ -2219,6 +2235,7 @@ class AdmissionService:
                 "student_name": admission.student_name,
                 "roll_number": roll,
                 "section_id": admission.section_id,
+                "class_level": admission.class_level,
                 "programme_id": admission.programme_id,
                 "campus_id": admission.campus_id,
                 "fee_structure_id": admission.fee_structure_id,

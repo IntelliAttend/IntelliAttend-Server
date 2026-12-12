@@ -410,6 +410,7 @@ class AdmissionCreate(BaseModel):
     # String(50) column) — the old 20-char cap rejected real campus ids.
     campus_id: str | None = Field(None, max_length=50)
     section_id: str | None = Field(None, max_length=50)
+    class_level: str | None = Field(None, max_length=60, description="Institution-defined class level from the program's class_levels")
     batch_year: int | None = None
     academic_year: str | None = Field(None, max_length=7, description="YYYY-YY")
     batch_id: int | None = Field(None, description="admission_batches.id")
@@ -441,6 +442,7 @@ class PublicAdmissionApply(BaseModel):
     guardian_email: str | None = Field(None, max_length=255)
     programme_id: str | None = Field(None, max_length=20)
     section_id: str | None = Field(None, max_length=50)
+    class_level: str | None = Field(None, max_length=60)
     academic_year: str | None = Field(None, max_length=7)
     admission_type: str | None = Field(None, max_length=30)
     quota: str | None = Field(None, max_length=30)
@@ -521,6 +523,7 @@ class AdmissionOut(BaseModel):
     programme_id: str | None = None
     campus_id: str | None = None
     section_id: str | None = None
+    class_level: str | None = None
     roll_number: str | None = None
     fee_structure_id: str | None = None
     student_id: str | None = None

@@ -227,6 +227,16 @@ async def public_portal_info(slug: str):
             admission_types = await get_setting("admission_types", session=session)
             admission_services = await get_setting("admission_services", session=session)
             admission_quotas = await get_setting("admission_quotas", session=session)
+            institution_class_levels = await get_setting(
+                "class_levels", session=session, exact_scope=True
+            )
+            class_levels_by_program = {
+                p.id: await get_setting(
+                    "class_levels", session=session,
+                    scope_chain=[("program", p.id)], exact_scope=True,
+                )
+                for p in programmes
+            }
     return {
         "institution_id": inst.id,
         "institution_name": inst.name,
@@ -237,6 +247,8 @@ async def public_portal_info(slug: str):
         "admission_quotas": admission_quotas,
         "campuses": [{"id": c.id, "name": c.name} for c in campuses],
         "programmes": [{"id": p.id, "name": p.name} for p in programmes],
+        "institution_class_levels": institution_class_levels,
+        "class_levels_by_program": class_levels_by_program,
         "sections": [
             {"id": s.id, "name": s.name, "programme_id": s.program_id} for s in sections
         ],
