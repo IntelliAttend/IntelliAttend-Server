@@ -680,7 +680,6 @@ from app.modules.leaves.student_router import router as student_leaves_router
 from app.modules.me.router import router as me_router
 from app.modules.media_push.router import router as v2_media_push_router
 from app.modules.messaging.router import router as messaging_router
-from app.modules.planning.router import router as planning_grids_router
 from app.modules.platform.router import router as platform_router
 from app.modules.principal.router import router as principal_router
 from app.modules.progression.router import router as progression_router
@@ -1253,9 +1252,6 @@ app.include_router(
 app.include_router(
     calendar_actions_router, tags=["Admin: Calendar Actions"], dependencies=_G_ADMIN
 )
-app.include_router(
-    planning_grids_router, tags=["Admin: Planning Grids"], dependencies=_G_ADMIN
-)
 
 # Artifact engine — module gating is per-kind inside ArtifactService, not here.
 app.include_router(artifacts_router, tags=["Artifacts"])
@@ -1353,6 +1349,11 @@ async def update_slot_definitions(
             raise HTTPException(
                 status_code=400, detail=f"Slot at index {i} has invalid time format. Use HH:MM"
             )
+        if slot.get("slot_type", "regular") not in ("regular", "lab", "break"):
+            raise HTTPException(
+                status_code=400,
+                detail=f"Slot at index {i} has invalid slot_type; use regular, lab or break",
+            )
 
     updated_ids = await SlotDefinitionService.save_definitions(institution_id, new_slots)
     return {"message": "Slot definitions saved", "updated_slot_ids": updated_ids}
@@ -1381,6 +1382,10 @@ async def create_slot_definition(
             raise ValueError
     except (ValueError, AttributeError):
         raise HTTPException(status_code=400, detail="Invalid time format. Use HH:MM")
+    if body.get("slot_type", "regular") not in ("regular", "lab", "break"):
+        raise HTTPException(
+            status_code=400, detail="Invalid slot_type; use regular, lab or break"
+        )
 
     # Add to existing definitions
     existing = await SlotDefinitionService.get_definitions(institution_id)
