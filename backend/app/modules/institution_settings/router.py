@@ -39,6 +39,7 @@ ALLOWED = {
     "label_section": "label_section",
     "label_term": "label_term",
     "infrastructure_blocks": "infrastructure_blocks",
+    "class_levels": "class_levels",
     "institution_subtype": "institution_subtype",
     "institution_bands": "institution_bands",
     "progression_rule": "progression_rule",

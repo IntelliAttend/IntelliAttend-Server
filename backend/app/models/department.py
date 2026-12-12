@@ -55,6 +55,12 @@ class Section(Base):
         String(20), ForeignKey("programs.id", ondelete="RESTRICT"), nullable=True
     )
     name: Mapped[str] = mapped_column(String(100), nullable=False)
+    # The institution's own class level (Class 10 / Inter I / 1st Year ...),
+    # chosen from tenant-owned class_levels. Distinct from the intake batch.
+    class_level: Mapped[str | None] = mapped_column(
+        String(60), nullable=True, index=True,
+        comment="Institution-defined class level / year of study, not a batch",
+    )
     # A2 (legacy): academic_year/semester are kept until the offering engine
     # (A8) exists, because enrolment still reads them. They are NOT the
     # authority for "which term is current" — term_id + academic_terms are.

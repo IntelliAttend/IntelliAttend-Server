@@ -89,6 +89,8 @@ class TimetableService:
                     Course.name.label("course_name"),
                     Course.short_name.label("course_short_name"),
                     Section.name.label("section_name"),
+                    Section.class_level.label("class_level"),
+                    Section.term_id.label("term_id"),
                     Section.academic_year.label("academic_year"),
                     SectionProgram.code.label("program_code"),
                     SectionDept.name.label("department_name"),
@@ -128,7 +130,9 @@ class TimetableService:
                     "subject_name": row.course_name,
                     "section_id": row.section_id,
                     "section": row.section_name,
-                    "year": int(str(row.academic_year)[:4]) if row.academic_year else None,
+                    "class_level": row.class_level,
+                    "term_id": row.term_id,
+                    "academic_year": row.academic_year,
                     "program_code": row.program_code or "",
                     **dict(zip(("department", "department_code"), resolve_dept(row))),
                     "class_teacher": row.faculty_name or "",
@@ -194,10 +198,13 @@ class TimetableService:
                     SlotDefinition.is_break.label("is_break"),
                     Course.name.label("course_name"),
                     Course.short_name.label("course_short_name"),
+                    Section.class_level.label("class_level"),
+                    Section.term_id.label("term_id"),
                     User.name.label("faculty_name"),
                     Room.room_number,
                 ), TimetableSlot)
                 .join(Course, TimetableSlot.course_code == Course.code)
+                .join(Section, TimetableSlot.section_id == Section.id)
                 .join(User, TimetableSlot.faculty_id == User.id)
                 .outerjoin(Room, TimetableSlot.room_id == Room.id)
                 .outerjoin(SlotDefinition, TimetableSlot.slot_definition_id == SlotDefinition.id)
@@ -215,6 +222,8 @@ class TimetableService:
                     "short_name": row.course_short_name,
                     "subject_name": row.course_name,
                     "section_id": row.section_id,
+                    "class_level": row.class_level,
+                    "term_id": row.term_id,
                     "faculty_id": "",
                     "class_teacher": row.faculty_name or "",
                     "room": row.room_number or "",

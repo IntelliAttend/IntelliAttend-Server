@@ -57,6 +57,7 @@ class SectionService:
                     {
                         "id": sec.id,
                         "name": sec.name,
+                        "class_level": sec.class_level,
                         "program_id": sec.program_id,
                         "term_id": sec.term_id,
                         "batch_id": sec.batch_id,
@@ -191,6 +192,7 @@ class SectionService:
             return {
                 "id": section.id,
                 "name": section.name,
+                "class_level": section.class_level,
                 "program_id": section.program_id,
                 "academic_year": section.academic_year,
                 "semester": section.semester,
@@ -229,6 +231,7 @@ class SectionService:
                 term_id=data.get("term_id"),
                 batch_id=data.get("batch_id"),
                 name=data["name"],
+                class_level=data.get("class_level"),
                 academic_year=data["academic_year"],
                 semester=data["semester"],
                 created_at=now,
@@ -249,6 +252,7 @@ class SectionService:
             return {
                 "id": section.id,
                 "name": section.name,
+                "class_level": section.class_level,
                 "program_id": section.program_id,
                 "term_id": section.term_id,
                 "batch_id": section.batch_id,

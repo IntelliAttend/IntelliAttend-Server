@@ -4,8 +4,11 @@ import pytest
 from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 from sqlalchemy.pool import StaticPool
 
+from app.core.settings import InvalidSettingValueError, _validate_class_levels
 from app.core.tenancy.context import TenantContext, clear_tenant_context, set_tenant_context
 from app.models.base import Base
+from app.modules.institution_settings.router import ALLOWED as SETTINGS_ALLOWED
+from app.modules.sections.schemas import CreateSectionRequest, SectionResponse
 from app.modules.timetable import service as timetable_service
 from app.modules.timetable.schemas import TimetableSlotCreate
 from app.services.academic.slot_definition_service import SlotDefinitionService
@@ -78,6 +81,28 @@ def test_timetable_create_accepts_slot_component_fields() -> None:
     assert data["slotType"] == "lab"
     assert data["sectionId"] == "tenant:2026-27-A"
     assert data["roomId"] == "MAIN-R101"
+
+
+def test_class_levels_are_tenant_owned_ordered_labels() -> None:
+    assert SETTINGS_ALLOWED["class_levels"] == "class_levels"
+    assert _validate_class_levels(["Class 10", "Inter I", "Inter II", "Class 10"]) == [
+        "Class 10", "Inter I", "Inter II"
+    ]
+    with pytest.raises(InvalidSettingValueError):
+        _validate_class_levels(["", "Class 10"])
+
+
+def test_section_carries_class_level_not_batch_year() -> None:
+    body = CreateSectionRequest(
+        name="A", class_level="1st Year", academic_year="2026-27", semester="I-Sem",
+        program_id="program-1",
+    )
+    assert body.class_level == "1st Year"
+    response = SectionResponse(
+        id="s1", name="A", class_level="1st Year",
+        academic_year="2026-27", semester="I-Sem",
+    )
+    assert response.class_level == "1st Year"
 
 
 async def test_create_slot_passes_slot_identity_through(monkeypatch) -> None:

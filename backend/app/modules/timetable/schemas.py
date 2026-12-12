@@ -43,6 +43,8 @@ class TimetableSlotResponse(BaseModel):
     short_name: str | None = None
     year: int | None = None
     section: str
+    class_level: str | None = None
+    term_id: str | None = None
     class_teacher: str | None = None
     room: str
     subject_name: str

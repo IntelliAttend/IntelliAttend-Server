@@ -244,6 +244,38 @@ def _validate_infrastructure_blocks(value: Any) -> list[str]:
     return cleaned
 
 
+#: Class levels / years of study are the institution's own vocabulary. They
+#: are NOT intake batches: a school runs Class 10 or Inter I, a college runs
+#: 1st–4th year, a coaching centre runs its own stages. The timetable, sections
+#: and class displays use these labels; batch year stays an admission cohort.
+ARCHETYPE_CLASS_LEVELS: dict[str, list[str]] = {
+    "k12_school": [
+        "Pre-primary", "Class 1", "Class 2", "Class 3", "Class 4", "Class 5",
+        "Class 6", "Class 7", "Class 8", "Class 9", "Class 10",
+        "Inter I", "Inter II",
+    ],
+    "engineering_college": ["1st Year", "2nd Year", "3rd Year", "4th Year"],
+    "university": ["1st Year", "2nd Year", "3rd Year", "4th Year", "PG"],
+    "coaching_center": ["Foundation", "Intermediate", "Advanced"],
+}
+
+
+def _validate_class_levels(value: Any) -> list[str]:
+    """Ordered, labelled class levels chosen by the institution itself."""
+    if not isinstance(value, (list, tuple)):
+        raise InvalidSettingValueError("class_levels must be a list")
+    cleaned: list[str] = []
+    for item in value:
+        if not isinstance(item, str) or not item.strip():
+            raise InvalidSettingValueError("class_levels entries must be non-empty strings")
+        label = item.strip()
+        if len(label) > 60:
+            raise InvalidSettingValueError("class_levels entries must be 60 characters or fewer")
+        if label not in cleaned:
+            cleaned.append(label)
+    return cleaned
+
+
 def _validate_progression_rule(value: Any) -> str:
     if value not in ("annual_grade", "credit_based"):
         raise InvalidSettingValueError("progression_rule must be annual_grade or credit_based")
@@ -501,6 +533,19 @@ REGISTRY: dict[str, SettingSpec] = {
             validator=_validate_infrastructure_blocks,
         ),
         SettingSpec(
+            key="class_levels",
+            value_type=SettingType.STRING_LIST,
+            default=[],
+            description=(
+                "Ordered class levels / years of study as the institution "
+                "names them (Class 10, Inter I, 1st Year B.Tech, and so on). "
+                "Tenant-owned: sections, class displays and the timetable "
+                "filter use these labels, never the admission batch year. "
+                "Until saved, the archetype seed supplies sensible defaults."
+            ),
+            validator=_validate_class_levels,
+        ),
+        SettingSpec(
             key="institution_bands",
             value_type=SettingType.STRING_LIST,
             default=[],
@@ -655,6 +700,12 @@ async def resolve_setting(
                 value = getattr(inst, spec.institution_column, None)
                 if value is not None:
                     return _coerce(spec, value)
+        if key == "class_levels":
+            archetype = await resolve_setting(
+                session, "tenant_archetype", institution_id=institution_id
+            )
+            seed = ARCHETYPE_CLASS_LEVELS.get(str(archetype or ""))
+            return list(seed) if seed else list(spec.default)
         if key == "admission_types":
             # No explicit override saved yet: seed from the tenant's
             # archetype so a school is never offered Lateral Entry and a
