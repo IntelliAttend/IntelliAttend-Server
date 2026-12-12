@@ -2146,6 +2146,14 @@ class AdmissionService:
         admission.student_id = user_id
         admission.enrolled_at = datetime.now(UTC)
 
+        # Phase 5: the roll series only proposes a number — the person at the
+        # enrol dialog confirmed `roll`. Advance it by one so the next
+        # proposal moves on. Advisory: a numbering failure never leaves a
+        # half-enrolled student (the service logs and returns cleanly).
+        from app.services.roll_number_service import consume as _consume_roll
+
+        await _consume_roll(session, admission.section_id)
+
         # Mirror the authoritative workflow state.
         admission.state = transition["state"]
 
