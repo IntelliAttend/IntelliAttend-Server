@@ -20,7 +20,7 @@ from starlette.responses import RedirectResponse
 from app.core import redis as _redis_module
 from app.core.authorization import AuthContext, authorize
 from app.core.config import settings
-from app.core.constants import SessionStatus
+from app.core.constants import SessionStatus, UserRole
 from app.core.json_serializer import safe_json_dumps
 from app.core.tenancy.repository import guard_fetch_or_none, scope_select
 from app.core.timekernel.clock import context_clock, server_time_payload
@@ -30,6 +30,40 @@ from app.services.runtime_state_store import runtime_state_store
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
+
+
+# ── SMARTBOARD-002 ownership guards ───────────────────────────────────────
+def _require_board(ctx: AuthContext) -> None:
+    """Attendance marking/termination is a board-only capability.
+
+    A bare authorize() let any active faculty/student token forge attendance
+    or terminate sessions. The board identity always comes from ctx, never
+    from the request body.
+    """
+    if getattr(ctx, "role", "") != UserRole.BOARD:
+        raise HTTPException(
+            status_code=403,
+            detail={
+                "error_code": "BOARD_ONLY",
+                "message": "Only a SmartBoard account may perform this action.",
+            },
+        )
+
+
+async def _assert_board_owns_session(session: Any, ctx: AuthContext) -> None:
+    """Refuse a session that is not bound to this board's id or room."""
+    from app.services.board.board_mark_service import BoardMarkService
+
+    try:
+        await BoardMarkService.assert_board_session_binding(session, ctx.user_id)
+    except ValueError as exc:
+        if str(exc) in ("BOARD_SESSION_MISMATCH", "BOARD_ROOM_MISMATCH"):
+            raise HTTPException(
+                status_code=403,
+                detail={"error_code": str(exc), "message": "Session does not belong to this board."},
+            ) from None
+        raise
+
 
 # Background task tracking for graceful shutdown
 _pending_tasks: set[asyncio.Task] = set()
@@ -1096,6 +1130,7 @@ async def submit_attendance(
     """
     from app.services.board.board_mark_service import BoardMarkService
 
+    _require_board(ctx)
     board_id = ctx.user_id
 
     try:
@@ -1104,6 +1139,7 @@ async def submit_attendance(
             present_student_ids=request.present_emails,
             absent_student_ids=request.absent_emails,
             board_id=board_id,
+            enforce_binding=True,
         )
 
         logger.info(
@@ -1126,6 +1162,8 @@ async def submit_attendance(
         error_code = str(e)
         if error_code == "SESSION_NOT_FOUND":
             raise HTTPException(status_code=404, detail="Session not found")
+        elif error_code in ("BOARD_SESSION_MISMATCH", "BOARD_ROOM_MISMATCH"):
+            raise HTTPException(status_code=403, detail=error_code)
         elif error_code == "SESSION_INACTIVE":
             raise HTTPException(status_code=400, detail="Session is not active")
         else:
@@ -1163,12 +1201,14 @@ async def tap_attendance(
     from app.services.system.broadcast_helper import build_student_verified_payload
     from app.services.system.websocket_manager import manager
 
+    _require_board(ctx)
     board_id = ctx.user_id
 
     # Validate session exists and is ACTIVE/IGNITING, or CLOSED within grace period
     session = await SessionRepository().find_one(id=request.session_id)
     if not session:
         raise HTTPException(status_code=404, detail="Session not found")
+    await _assert_board_owns_session(session, ctx)
 
     is_active = session.status in ("active", "ACTIVE", "igniting", "IGNITING")
     is_recently_closed = False
@@ -1262,12 +1302,16 @@ async def offline_sync_attendance(
     from app.repositories.attendance_repository import AttendanceRepository
     from app.repositories.session_repository import SessionRepository
 
-    board_id = request.board_id or ctx.user_id
+    _require_board(ctx)
+    # SMARTBOARD-002/003: identity comes from the authenticated context only.
+    # A client-supplied board_id was a spoof vector.
+    board_id = ctx.user_id
 
     # 1. Validate session exists and is ACTIVE/IGNITING, or CLOSED within grace period
     session = await SessionRepository().find_one(id=request.session_id)
     if not session:
         raise HTTPException(status_code=404, detail="Session not found")
+    await _assert_board_owns_session(session, ctx)
 
     is_active = session.status in ("active", "ACTIVE", "igniting", "IGNITING")
     is_recently_closed = False
@@ -1405,7 +1449,14 @@ async def terminate_session(
     Always uses force=True — the board is the authority on slot schedules.
     Idempotent: if session is already CLOSED, returns current state.
     """
+    from app.repositories.session_repository import SessionRepository
     from app.services.session_engine import session_engine
+
+    _require_board(ctx)
+    session = await SessionRepository().find_one(id=request.session_id)
+    if not session:
+        raise HTTPException(status_code=404, detail="Session not found")
+    await _assert_board_owns_session(session, ctx)
 
     try:
         result = await session_engine.end_session(request.session_id, force=True)

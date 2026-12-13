@@ -5,6 +5,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from pydantic import BaseModel
 
 from app.core.authorization import AuthContext, authorize
+from app.core.rbac.permissions import Permission
 from app.modules.smartboards.schemas import (
     BoardCommandRequest,
     BoardUpdateHistoryResponse,
@@ -18,7 +19,18 @@ from app.services.admin.board_admin_service import BoardAdminService
 
 logger = logging.getLogger(__name__)
 
-router = APIRouter(prefix="/v2/admin/smartboards", tags=["Admin: SmartBoards"])
+# SMARTBOARD-001: this is an ADMIN router. A bare authorize() let any active
+# tenant user (faculty/student/board) provision boards, read temporary
+# passwords, push updates, send commands, reset and delete boards. The module
+# mount gate (/v2 module entitlement) is not an authorization gate. Require a
+# real admin permission on EVERY handler here, including future ones.
+_BOARD_ADMIN = Depends(authorize(permissions=[Permission.SMARTBOARD_MANAGE]))
+
+router = APIRouter(
+    prefix="/v2/admin/smartboards",
+    tags=["Admin: SmartBoards"],
+    dependencies=[_BOARD_ADMIN],
+)
 
 
 class BoardStatusUpdate(BaseModel):
