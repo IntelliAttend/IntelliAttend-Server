@@ -194,6 +194,13 @@ async def create_parent_link(
         admission = await AdmissionService.get(session, admission_id)
         if admission is None:
             raise HTTPException(status_code=404, detail="Admission not found")
+        # The office must verify the guardian's WhatsApp number in the
+        # five-step admission wizard before a parent link can be issued.
+        if not admission.get("guardian_phone_verified_at"):
+            raise HTTPException(
+                status_code=409,
+                detail="Verify the guardian phone with OTP in the admission wizard first",
+            )
         inst = await session.get(Institution, ctx.institution_id)
         slug = getattr(inst, "slug", "") or ""
         token, expires = make_token(
@@ -381,13 +388,12 @@ async def parent_link_info(token: str, request: Request):
         raise HTTPException(status_code=404, detail="Admission not found")
     return {
         "application_no": admission["application_no"],
-        "student_name": admission["student_name"],
         "institution_id": payload["i"],
         "slug": payload["s"],
-        "academic_year": admission.get("academic_year"),
-        "class_level": admission.get("class_level"),
-        "guardian_phone": admission.get("guardian_phone"),
-        "onboarding_progress": admission.get("onboarding_progress"),
+        # Full draft is returned so the parent form starts from the office's
+        # saved data; identity fields stay locked after the wizard OTP.
+        "admission": admission,
+        "phone_verified": bool(admission.get("guardian_phone_verified_at")),
     }
 
 
