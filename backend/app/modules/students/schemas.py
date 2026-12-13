@@ -1,6 +1,8 @@
 from datetime import date
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
+
+from app.core.validation import email_format, past_date
 
 
 class StudentResponse(BaseModel):
@@ -74,6 +76,16 @@ class CreateStudentRequest(BaseModel):
     btech_cgpa: float | None = None
     backlogs_count: int | None = None
 
+    @field_validator("dob")
+    @classmethod
+    def _dob_not_future(cls, value):
+        return past_date(value)
+
+    @field_validator("email", "personal_email")
+    @classmethod
+    def _emails_valid(cls, value):
+        return email_format(value)
+
 
 class UpdateStudentRequest(BaseModel):
     name: str | None = Field(None, min_length=2, max_length=150)
@@ -103,6 +115,16 @@ class UpdateStudentRequest(BaseModel):
     diploma_passout_year: int | None = None
     btech_cgpa: float | None = None
     backlogs_count: int | None = None
+
+    @field_validator("dob")
+    @classmethod
+    def _dob_not_future(cls, value):
+        return past_date(value)
+
+    @field_validator("personal_email")
+    @classmethod
+    def _emails_valid(cls, value):
+        return email_format(value)
 
 
 class ToggleStatusRequest(BaseModel):

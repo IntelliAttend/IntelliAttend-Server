@@ -2035,6 +2035,54 @@ class AdmissionService:
             return result
 
     @staticmethod
+    @staticmethod
+    async def _validate_enrolment_placement(
+        session: AsyncSession, admission: Admission
+    ) -> str | None:
+        """STUDENT-002/003: batch, section and programme must agree.
+
+        Returns the department derived from the programme so enrolment never
+        hardcodes ``department_id=None``. Refuses an ECE batch being enrolled
+        into an AIML programme, or a section that belongs to another programme.
+        """
+        from app.core.validation import email_format
+        from app.models.admission_batch import AdmissionBatch
+        from app.models.department import Program
+
+        programme_id = admission.programme_id
+        if admission.batch_id:
+            batch = guard_fetch_or_none(
+                await session.get(AdmissionBatch, admission.batch_id)
+            )
+            if batch is None:
+                raise AdmissionError("BATCH_NOT_FOUND")
+            if programme_id and batch.program_id and batch.program_id != programme_id:
+                raise AdmissionError("BATCH_PROGRAMME_MISMATCH")
+
+        if admission.section_id:
+            section = guard_fetch_or_none(
+                await session.get(Section, admission.section_id)
+            )
+            if section is None:
+                raise AdmissionError("SECTION_NOT_FOUND")
+            if programme_id and section.program_id and section.program_id != programme_id:
+                raise AdmissionError("SECTION_PROGRAMME_MISMATCH")
+            if not programme_id and section.program_id:
+                admission.programme_id = section.program_id
+                programme_id = section.program_id
+
+        department_id = None
+        if programme_id:
+            program = guard_fetch_or_none(await session.get(Program, programme_id))
+            department_id = program.department_id if program else None
+
+        if admission.guardian_email:
+            try:
+                email_format(admission.guardian_email)
+            except ValueError as exc:
+                raise AdmissionError("INVALID_GUARDIAN_EMAIL") from exc
+        return department_id
+
     async def _enrol_in(
         session: AsyncSession,
         *,
@@ -2056,6 +2104,11 @@ class AdmissionService:
             raise AdmissionStateError(
                 f"Only an approved admission can be enrolled (state={admission.state!r})"
             )
+        # STUDENT-002/003: validate cross-entity placement BEFORE any side
+        # effect (user, profile, numbering, workflow publication).
+        department_id = await AdmissionService._validate_enrolment_placement(
+            session, admission
+        )
         # The workflow is the authority. Check the transition and capability
         # BEFORE any user/profile/enrolment side effect so a denial cannot
         # leave a half-enrolled student behind.
@@ -2145,7 +2198,7 @@ class AdmissionService:
             # The class level is the institution's own label, carried from the
             # application (or the section) — never inferred from batch year.
             class_level=admission.class_level,
-            department_id=None,
+            department_id=department_id,
             program_id=admission.programme_id,
             year=1,  # legacy numeric year; class_level is authoritative for display
             enrollment_year=admission.batch_year,
