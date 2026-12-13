@@ -12,13 +12,13 @@ from sqlalchemy import select
 
 from app.core.authorization import AuthContext, authorize
 from app.core.database import get_session_factory
-from app.core.rbac.permissions import Permission
-from app.core.settings import get_setting, set_setting
 from app.core.institution_identity import (
     IdentityMismatchError,
     assert_bands_for,
     assert_identity_agreement,
 )
+from app.core.rbac.permissions import Permission
+from app.core.settings import get_setting, set_setting
 from app.models.tenant_handover import TenantHandover
 
 router = APIRouter(prefix="/api/v1/institution", tags=["Institution settings"])
@@ -110,8 +110,8 @@ async def update_institution_identity(
         IdentityMismatchError,
         progression_rule_for,
         validate_bands,
-        validate_type_archetype,
         validate_subtype,
+        validate_type_archetype,
     )
     from app.models.institution import Institution
 

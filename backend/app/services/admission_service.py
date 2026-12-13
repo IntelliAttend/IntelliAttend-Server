@@ -1677,7 +1677,13 @@ class AdmissionService:
         seat_detail = "No section assigned — seat check not applicable"
         seat_ok = admission.section_id is None
         if admission.section_id:
-            section = await session.get(Section, admission.section_id)
+            section = (
+                await session.execute(
+                    scope_select(
+                        select(Section).where(Section.id == admission.section_id), Section
+                    )
+                )
+            ).scalar_one_or_none()
             if section is None:
                 seat_detail = "Assigned section no longer exists"
             elif section.capacity is None:

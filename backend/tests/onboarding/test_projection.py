@@ -21,7 +21,7 @@ from tests.onboarding.test_publish import TODAY as _TODAY
 RUNTIME_KEYS = {
     "tenant_archetype", "working_days", "fiscal_year_start_month",
     "student_email_domain", "admission_number_prefix", "receipt_number_prefix",
-    "certificate_number_prefix",
+    "certificate_number_prefix", "progression_rule",
 }
 LEGAL_KEYS = {"pan", "gstin", "udise_plus", "aishe_code", "dpa_accepted", "grievance_officer"}
 

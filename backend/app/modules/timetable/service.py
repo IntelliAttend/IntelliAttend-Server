@@ -292,8 +292,9 @@ class TimetableService:
 
         # Placement integrity: the subject must be offered to this class.
         # The office cannot put an unconfigured subject into a timetable cell.
-        from app.models.department import CourseOffering, Section
         from sqlalchemy import or_
+
+        from app.models.department import CourseOffering
 
         factory = get_session_factory()
         async with factory() as session:

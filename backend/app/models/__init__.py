@@ -25,7 +25,13 @@ from app.models.checklist import (
     ChecklistTemplate,
 )
 from app.models.department import (
-    Course, CourseOffering, Department, Device, Program, Room, Section,
+    Course,
+    CourseOffering,
+    Department,
+    Device,
+    Program,
+    Room,
+    Section,
 )
 from app.models.device_token import DeviceToken
 from app.models.discipline import (
@@ -37,7 +43,6 @@ from app.models.document import StudentDocument
 from app.models.document_series import DocumentSeries
 from app.models.domain_event import DomainEventRecord
 from app.models.enrollment import Enrollment, TimetableSlot
-from app.models.phone_otp import PhoneOtpChallenge
 from app.models.exam import (
     ExamCycle,
     ExamMark,
@@ -104,6 +109,7 @@ from app.models.notification_preference import NotificationPreference
 from app.models.office_use import StudentOfficeFlag, StudentOfficeUse
 from app.models.org_structure import RoleBundle, ScopeAssignment, ScopeNode
 from app.models.period_grid import Period, PeriodGrid, TimePattern
+from app.models.phone_otp import PhoneOtpChallenge
 from app.models.plan_definition import PlanDefinition
 from app.models.platform_admin import PlatformAdmin
 from app.models.platform_audit import PlatformAuditEvent
