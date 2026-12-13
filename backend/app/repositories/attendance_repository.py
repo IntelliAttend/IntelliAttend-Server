@@ -6,9 +6,11 @@ import logging
 from datetime import UTC
 from typing import Any, cast
 
+from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
-from app.models.attendance_session import AttendanceRecord
+from app.core.tenancy.repository import scope_select
+from app.models.attendance_session import AttendanceRecord, AttendanceSession
 from app.repositories.base_repository import BaseRepository
 
 logger = logging.getLogger(__name__)
@@ -156,6 +158,27 @@ class AttendanceRepository(BaseRepository[AttendanceRecord]):
         institution_id = get_required_tenant().tenant_id
 
         async with self.session_factory() as session:
+            # ATTENDANCE-004: roster is the authority. Every write path —
+            # board tap, offline vault, faculty manual — funnels through this
+            # method, so validate here. A student not actively enrolled in
+            # the session's section (or a session with no section) is refused.
+            from app.models.enrollment import Enrollment
+
+            session_stmt = scope_select(
+                select(AttendanceSession.section_id), AttendanceSession
+            ).where(AttendanceSession.id == session_id)
+            section_id = (await session.execute(session_stmt)).scalar_one_or_none()
+            if not section_id:
+                raise ValueError("SESSION_SECTION_UNKNOWN")
+
+            roster_stmt = scope_select(select(Enrollment.id), Enrollment).where(
+                Enrollment.student_id == student_id,
+                Enrollment.section_id == section_id,
+                Enrollment.status == "active",
+            )
+            if (await session.execute(roster_stmt)).first() is None:
+                raise ValueError("STUDENT_NOT_IN_ROSTER")
+
             now = datetime.now(UTC)
 
             stmt = (
