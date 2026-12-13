@@ -290,6 +290,40 @@ class TimetableService:
         if not section_id:
             section_id = f"{department}-{section_name}"
 
+        # Placement integrity: the subject must be offered to this class.
+        # The office cannot put an unconfigured subject into a timetable cell.
+        from app.models.department import CourseOffering, Section
+        from sqlalchemy import or_
+
+        factory = get_session_factory()
+        async with factory() as session:
+            target = await session.scalar(
+                scope_select(select(Section).where(Section.id == section_id), Section)
+            )
+            offered = await session.scalar(
+                scope_select(
+                    select(CourseOffering.id).where(
+                        CourseOffering.course_code == data.get("subjectCode"),
+                        or_(
+                            CourseOffering.program_id == (target.program_id if target else None),
+                            CourseOffering.program_id.is_(None),
+                        ),
+                        or_(
+                            CourseOffering.class_level == (target.class_level if target else None),
+                            CourseOffering.class_level.is_(None),
+                        ),
+                        or_(
+                            CourseOffering.term_id == (target.term_id if target else None),
+                            CourseOffering.term_id.is_(None),
+                        ),
+                        CourseOffering.is_active.is_(True),
+                    ),
+                    CourseOffering,
+                ).limit(1)
+            )
+            if offered is None:
+                raise ValueError("SUBJECT_NOT_OFFERED_FOR_CLASS")
+
         # Resolve room_id: an explicit real id wins; the legacy room_<number>
         # pattern is only a fallback for clients that still send a label.
         room_id = data.get("roomId")

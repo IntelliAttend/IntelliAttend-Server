@@ -115,6 +115,33 @@ async def test_create_slot_passes_slot_identity_through(monkeypatch) -> None:
     async def noop(*args, **kwargs):
         return None
 
+    class _Section:
+        program_id = "program-1"
+        class_level = "1st Year"
+        term_id = "term-1"
+
+    class _FakeSession:
+        def __init__(self):
+            self.calls = 0
+
+        async def scalar(self, stmt):
+            self.calls += 1
+            return _Section() if self.calls == 1 else 1
+
+    class _Factory:
+        def __init__(self):
+            self.session = _FakeSession()
+
+        def __call__(self):
+            class _Ctx:
+                async def __aenter__(self):
+                    return self.session
+                async def __aexit__(self, *args):
+                    return None
+            _Ctx.session = self.session
+            return _Ctx()
+
+    monkeypatch.setattr(timetable_service, "get_session_factory", _Factory)
     monkeypatch.setattr("app.services.admin.admin_service.AdminService.create_timetable_slot", fake_create)
     monkeypatch.setattr("app.services.common.cache_invalidator.invalidate_timetable_slot", noop)
     monkeypatch.setattr(timetable_service.TimetableNotificationService, "notify_slot_changed", noop)

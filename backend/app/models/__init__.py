@@ -24,7 +24,9 @@ from app.models.checklist import (
     ChecklistItem,
     ChecklistTemplate,
 )
-from app.models.department import Course, Department, Device, Program, Room, Section
+from app.models.department import (
+    Course, CourseOffering, Department, Device, Program, Room, Section,
+)
 from app.models.device_token import DeviceToken
 from app.models.discipline import (
     DisciplineCategory,

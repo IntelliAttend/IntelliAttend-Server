@@ -111,6 +111,47 @@ class Course(Base):
     institution = relationship("Institution", back_populates="courses")
 
 
+class CourseOffering(Base):
+    """A subject as offered to a real programme/class level/term.
+
+    A Course is the subject catalogue entry; an offering says who it is taught
+    to. Without this row a timetable cannot know which subjects belong to a
+    class — a department alone is not an offering.
+    """
+
+    __tablename__ = "course_offerings"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    institution_id: Mapped[str] = mapped_column(
+        String(20), ForeignKey("institutions.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    course_code: Mapped[str] = mapped_column(
+        String(20), ForeignKey("courses.code", ondelete="CASCADE"), nullable=False, index=True
+    )
+    program_id: Mapped[str | None] = mapped_column(
+        String(20), ForeignKey("programs.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    class_level: Mapped[str | None] = mapped_column(String(60), nullable=True, index=True)
+    term_id: Mapped[str | None] = mapped_column(
+        String(64), ForeignKey("academic_terms.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    is_active: Mapped[bool] = mapped_column(nullable=False, default=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=lambda: datetime.now(UTC)
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=lambda: datetime.now(UTC)
+    )
+
+    __table_args__ = (
+        Index(
+            "uq_course_offerings_scope",
+            "institution_id", "course_code", "program_id", "class_level", "term_id",
+            unique=True,
+        ),
+    )
+
+
 class Room(Base):
     __tablename__ = "rooms"
 
